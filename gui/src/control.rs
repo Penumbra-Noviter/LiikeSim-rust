@@ -65,6 +65,14 @@ pub enum RuntimeOp {
         /// 限行车型 id 列表。
         types: Vec<i32>,
     },
+    /// `setRsuSpeedLimit`：提交 RSU 目标限速（km/h）。主库 `legacy_api` 需要 `ServerState`，
+    /// GUI 侧按 `legacy_api.rs` 同等校验顺序与逐字串实现，成功后调用 `Simulator::set_rsu_speed_limit`。
+    SetRsuSpeedLimit {
+        /// RSU 名称（`rsuId`）。
+        rsu_id: String,
+        /// 目标限速（km/h，必须有限且非负）。
+        kmh: f64,
+    },
 }
 
 /// 一次控制操作的结果（协议原文，不重写）。
@@ -84,6 +92,7 @@ impl RuntimeOp {
             Self::SetLaneSpeedLimit { .. }
             | Self::SetLaneOpen { .. }
             | Self::SetLaneVehicleTypeRestriction { .. } => "车道",
+            Self::SetRsuSpeedLimit { .. } => "RSU",
         }
     }
 
@@ -111,6 +120,9 @@ impl RuntimeOp {
             }
             Self::SetLaneVehicleTypeRestriction { edge, lane, types } => {
                 format!("设置车道限行：路段{edge} 车道{lane} → {types:?}")
+            }
+            Self::SetRsuSpeedLimit { rsu_id, kmh } => {
+                format!("设置RSU目标限速：{rsu_id} → {kmh} km/h")
             }
         }
     }
@@ -185,14 +197,87 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
             sim,
             liikesim_rs::lane_api::dispatch,
         ),
+        RuntimeOp::SetRsuSpeedLimit { rsu_id, kmh } => execute_rsu_speed_limit(sim, rsu_id, *kmh),
     }
+}
+
+/// `setRsuSpeedLimit` 的族失败前缀（与主库 `legacy_api.rs` 逐字一致）。
+const RSU_SET_SPEED_FAIL: &str = "设置RSU目标限速失败：";
+
+fn rsu_fail(inner: impl AsRef<str>) -> ControlOutcome {
+    ControlOutcome {
+        ok: false,
+        message: format!("{RSU_SET_SPEED_FAIL}{}", inner.as_ref()),
+    }
+}
+
+/// 与主库 `legacy_api::set_rsu_speed_limit` 同序校验：kmh → RSU 活跃 → VSL 控制区 → 提交目标。
+fn execute_rsu_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: f64) -> ControlOutcome {
+    if !kmh.is_finite() || kmh < 0.0 {
+        return rsu_fail("speedLimitKmh must be finite and non-negative");
+    }
+    let active = sim
+        .net()
+        .rsu
+        .as_ref()
+        .is_some_and(|rsu| rsu.enabled && rsu.name == rsu_id);
+    if !active {
+        return rsu_fail(format!("RSU does not exist or is inactive: {rsu_id}"));
+    }
+    if !sim.has_vsl_zone() {
+        return rsu_fail(format!("RSU has no VSL control zone: {rsu_id}"));
+    }
+    sim.set_rsu_speed_limit(kmh);
+    outcome_from_protocol("设置RSU目标限速成功".to_string())
 }
 
 #[cfg(test)]
 pub(crate) mod test_support {
     //! 跨模块测试共用的手搓路网 fixture（仅 `cfg(test)` 编译）。
 
-    use liikesim_rs::network::{ConnKind, Connector, LaneInfo, Network, Node, Road, SignalPhase};
+    use liikesim_rs::network::{
+        ConnKind, Connector, LaneInfo, Network, Node, Road, Rsu, SignalPhase,
+    };
+
+    /// RSU 测试路网（等价主库 `legacy_api::tests::net_with_rsu_and_accel_lane`）：
+    /// RSU_1 启用 + 路段 3 单车道；`acceleration` 决定是否有 VSL 控制区。
+    pub(crate) fn rsu_net(acceleration: bool) -> Network {
+        let mut net = Network::default();
+        net.rsu = Some(Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 3,
+            enabled: true,
+        });
+        net.roads.insert(
+            3,
+            Road {
+                edge: 3,
+                length: 100.0,
+                lane_num: 1,
+                width: 3.5,
+                points: vec![(0.0, 0.0), (100.0, 0.0)],
+                lane_widths: vec![3.5],
+                lane_numbers: vec![1],
+                lanes: vec![LaneInfo {
+                    no: 1,
+                    width: 3.5,
+                    speed: 30.0,
+                    acceleration,
+                    solid_left: Vec::new(),
+                    solid_right: Vec::new(),
+                    node_id: 0,
+                }],
+                speed_limit: 30.0,
+                name: String::new(),
+            },
+        );
+        net.edge_order = vec![3];
+        net
+    }
 
     /// 最小双车道路网（路段 1 × 车道 1/2），用于车道操作测试。
     pub(crate) fn lane_net() -> Network {
@@ -317,7 +402,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{lane_net, signal_net};
+    use super::test_support::{lane_net, rsu_net, signal_net};
     use super::*;
 
     fn lane_sim() -> Simulator {
@@ -593,5 +678,116 @@ mod tests {
         assert!(outcome_from_protocol("设置信号灯相位成功".to_string()).ok);
         assert!(!outcome_from_protocol("设置信号灯相位失败：x".to_string()).ok);
         assert!(!outcome_from_protocol("请求失败：未实现".to_string()).ok);
+    }
+
+    fn rsu_sim(acceleration: bool) -> Simulator {
+        Simulator::new(rsu_net(acceleration), 0.1)
+    }
+
+    #[test]
+    fn rsu_success_commits_target_and_reflects_frame_state() {
+        let mut sim = rsu_sim(true);
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_1".to_string(),
+                kmh: 60.0,
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "设置RSU目标限速成功");
+        let rsu = sim.view_frame(0).rsu.expect("RSU 状态");
+        assert!(rsu.has_target);
+        assert_eq!(rsu.target_kmh, 60.0);
+        assert!(!rsu.has_broadcast, "提交只记目标，不立即广播");
+
+        // 0 km/h 也是合法目标。
+        let zero = execute(
+            &mut sim,
+            &RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_1".to_string(),
+                kmh: 0.0,
+            },
+        );
+        assert!(zero.ok, "{zero:?}");
+        let rsu = sim.view_frame(0).rsu.expect("RSU 状态");
+        assert!(rsu.has_target);
+        assert_eq!(rsu.target_kmh, 0.0);
+    }
+
+    #[test]
+    fn rsu_error_strings_and_validation_order_follow_legacy_api() {
+        let mut sim = rsu_sim(true);
+        let inactive = execute(
+            &mut sim,
+            &RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_9".to_string(),
+                kmh: 30.0,
+            },
+        );
+        assert!(!inactive.ok);
+        assert_eq!(
+            inactive.message,
+            "设置RSU目标限速失败：RSU does not exist or is inactive: RSU_9"
+        );
+
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            let out = execute(
+                &mut sim,
+                &RuntimeOp::SetRsuSpeedLimit {
+                    rsu_id: "RSU_9".to_string(),
+                    kmh: bad,
+                },
+            );
+            assert!(!out.ok);
+            assert_eq!(
+                out.message,
+                "设置RSU目标限速失败：speedLimitKmh must be finite and non-negative",
+                "kmh={bad} 先于 RSU 存在性校验（与 legacy_api 同序）"
+            );
+        }
+
+        let mut no_zone = rsu_sim(false);
+        let out = execute(
+            &mut no_zone,
+            &RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_1".to_string(),
+                kmh: 30.0,
+            },
+        );
+        assert!(!out.ok);
+        assert_eq!(
+            out.message,
+            "设置RSU目标限速失败：RSU has no VSL control zone: RSU_1"
+        );
+
+        let mut disabled_net = rsu_net(true);
+        if let Some(rsu) = disabled_net.rsu.as_mut() {
+            rsu.enabled = false;
+        }
+        let mut disabled = Simulator::new(disabled_net, 0.1);
+        let out = execute(
+            &mut disabled,
+            &RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_1".to_string(),
+                kmh: 30.0,
+            },
+        );
+        assert!(!out.ok);
+        assert_eq!(
+            out.message,
+            "设置RSU目标限速失败：RSU does not exist or is inactive: RSU_1",
+            "enabled=false 视为不活跃"
+        );
+    }
+
+    #[test]
+    fn rsu_family_and_label_are_stable() {
+        let op = RuntimeOp::SetRsuSpeedLimit {
+            rsu_id: "RSU_1".to_string(),
+            kmh: 45.0,
+        };
+        assert_eq!(op.family(), "RSU");
+        assert!(op.label().contains("RSU_1") && op.label().contains("45"));
     }
 }

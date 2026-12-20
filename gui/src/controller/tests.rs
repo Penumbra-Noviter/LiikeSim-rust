@@ -47,6 +47,14 @@ fn lane_core() -> WorkerCore {
     )
 }
 
+fn rsu_core(acceleration: bool) -> WorkerCore {
+    WorkerCore::new_with_config(
+        crate::control::test_support::rsu_net(acceleration),
+        0.1,
+        &SimConfig::default(),
+    )
+}
+
 fn recv_until<F>(handle: &WorkerHandle, mut pred: F, timeout: Duration) -> WorkerEvent
 where
     F: FnMut(&WorkerEvent) -> bool,
@@ -690,4 +698,64 @@ fn control_lane_open_refreshes_frame_overlay_with_same_seq() {
         other => panic!("应为 ControlResult，实际 {other:?}"),
     }
     assert_eq!(core.state(), before);
+}
+
+#[test]
+fn control_rsu_success_and_failure_events_carry_expected_refresh() {
+    let mut core = rsu_core(true);
+    let before = core.state();
+    let (events, _) = apply_command(
+        &mut core,
+        SimCommand::Control(RuntimeOp::SetRsuSpeedLimit {
+            rsu_id: "RSU_1".to_string(),
+            kmh: 50.0,
+        }),
+    );
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert!(*ok, "{message}");
+            assert_eq!(message, "设置RSU目标限速成功");
+            let frame = refresh.as_ref().expect("成功带刷新帧");
+            assert_eq!(frame.state, before);
+            let rsu = frame.view.rsu.as_ref().expect("帧带 RSU 状态");
+            assert!(rsu.has_target);
+            assert_eq!(rsu.target_kmh, 50.0);
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+
+    let (events, _) = apply_command(
+        &mut core,
+        SimCommand::Control(RuntimeOp::SetRsuSpeedLimit {
+            rsu_id: "RSU_9".to_string(),
+            kmh: 50.0,
+        }),
+    );
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert!(!ok);
+            assert_eq!(
+                message,
+                "设置RSU目标限速失败：RSU does not exist or is inactive: RSU_9"
+            );
+            assert!(refresh.is_none());
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    // 失败后已提交的目标不变。
+    let after = core.state();
+    assert_eq!(after, before);
+    let frame = core.build_frame();
+    assert_eq!(frame.view.rsu.as_ref().expect("RSU").target_kmh, 50.0);
 }

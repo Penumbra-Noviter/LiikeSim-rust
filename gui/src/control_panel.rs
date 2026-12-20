@@ -58,6 +58,11 @@ pub struct ControlPanel {
     pub lane_speed: f64,
     /// 限行车型文本（逗号分隔，空 = 不限行）。
     pub lane_banned: String,
+    // ---- RSU ----
+    /// RSU 名称。
+    pub rsu_id: String,
+    /// 目标限速（km/h）。
+    pub rsu_kmh: f64,
     // ---- 日志 ----
     /// 结果日志（最新在前）。
     pub log: VecDeque<ControlLogEntry>,
@@ -79,6 +84,8 @@ impl Default for ControlPanel {
             lane_lane: 1,
             lane_speed: 20.0,
             lane_banned: String::new(),
+            rsu_id: "RSU_1".to_string(),
+            rsu_kmh: 60.0,
             log: VecDeque::new(),
             last_error: None,
             log_epoch: None,
@@ -149,6 +156,24 @@ impl ControlPanel {
         }
     }
 
+    /// 构造 RSU 目标限速操作。
+    pub fn request_set_rsu_speed_limit(&self) -> RuntimeOp {
+        RuntimeOp::SetRsuSpeedLimit {
+            rsu_id: self.rsu_id.trim().to_string(),
+            kmh: self.rsu_kmh,
+        }
+    }
+
+    /// 输入框为空且静态视图带 RSU 名称时预填 `rsu_id`（不覆盖用户已有输入）。
+    pub fn sync_rsu_default(&mut self, static_view: Option<&StaticView>) {
+        if !self.rsu_id.trim().is_empty() {
+            return;
+        }
+        if let Some(rsu) = static_view.and_then(|v| v.rsu.as_ref()) {
+            self.rsu_id = rsu.name.clone();
+        }
+    }
+
     /// 记录一条 worker 回传的控制结果（最新在前，超限丢最旧）。
     ///
     /// 若结果来自新 epoch，先清空旧 epoch 日志。
@@ -199,7 +224,7 @@ pub fn parse_banned_types(text: &str) -> Result<Vec<i32>, String> {
 pub fn control_panel_ui(
     ui: &mut egui::Ui,
     panel: &mut ControlPanel,
-    _info: &ControlContext<'_>,
+    info: &ControlContext<'_>,
 ) -> Option<RuntimeOp> {
     if !panel.visible {
         return None;
@@ -280,6 +305,56 @@ pub fn control_panel_ui(
                     }
                 }
             });
+            ui.separator();
+            ui.strong("RSU");
+            panel.sync_rsu_default(info.static_view);
+            match info.static_view.and_then(|v| v.rsu.as_ref()) {
+                Some(rsu) => {
+                    ui.label(format!(
+                        "静态：{}（启用: {}，VSL 控制区: {}）",
+                        rsu.name,
+                        if rsu.enabled { "是" } else { "否" },
+                        if rsu.has_vsl_zone { "有" } else { "无" }
+                    ));
+                }
+                None => {
+                    ui.label("静态：当前路网无 RSU");
+                }
+            }
+            match info.frame.and_then(|f| f.rsu.as_ref()) {
+                Some(state) => {
+                    ui.label(format!(
+                        "运行期：目标 {} / 广播 {}",
+                        if state.has_target {
+                            format!("{:.1} km/h", state.target_kmh)
+                        } else {
+                            "未设置".to_string()
+                        },
+                        if state.has_broadcast {
+                            format!("{} km/h @ {:.1}s", state.last_broadcast_kmh, state.last_broadcast_time)
+                        } else {
+                            "未广播".to_string()
+                        }
+                    ));
+                }
+                None => {
+                    ui.label("运行期：暂无 RSU 状态");
+                }
+            }
+            egui::Grid::new("control_rsu_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("RSU 名称");
+                    ui.add(egui::TextEdit::singleline(&mut panel.rsu_id).desired_width(140.0));
+                    ui.end_row();
+                    ui.label("目标限速（km/h）");
+                    ui.add(egui::DragValue::new(&mut panel.rsu_kmh).speed(1.0));
+                    ui.end_row();
+                });
+            if ui.button("设置RSU限速").clicked() {
+                panel.last_error = None;
+                requested = Some(panel.request_set_rsu_speed_limit());
+            }
             if let Some(err) = &panel.last_error {
                 ui.colored_label(egui::Color32::from_rgb(255, 130, 120), err);
             }
@@ -482,5 +557,59 @@ mod tests {
         let _ = ctx.run_ui(raw, |ui| {
             assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
         });
+    }
+
+    #[test]
+    fn rsu_request_builder_and_default_prefill() {
+        let mut panel = ControlPanel::default();
+        panel.rsu_id = "  RSU_7 ".to_string();
+        panel.rsu_kmh = 42.0;
+        assert_eq!(
+            panel.request_set_rsu_speed_limit(),
+            RuntimeOp::SetRsuSpeedLimit {
+                rsu_id: "RSU_7".to_string(),
+                kmh: 42.0
+            }
+        );
+
+        let sim = liikesim_rs::sim::Simulator::new(crate::control::test_support::rsu_net(true), 0.1);
+        let static_view = sim.view_static();
+        let rsu = static_view.rsu.as_ref().expect("静态 RSU");
+        assert_eq!(rsu.name, "RSU_1");
+        assert!(rsu.has_vsl_zone);
+        // 用户已有输入：不覆盖。
+        panel.sync_rsu_default(Some(&static_view));
+        assert_eq!(panel.rsu_id, "  RSU_7 ");
+        // 空输入：预填静态 RSU 名称。
+        panel.rsu_id.clear();
+        panel.sync_rsu_default(Some(&static_view));
+        assert_eq!(panel.rsu_id, "RSU_1");
+        // 无静态视图：不动。
+        panel.rsu_id.clear();
+        panel.sync_rsu_default(None);
+        assert!(panel.rsu_id.is_empty());
+    }
+
+    #[test]
+    fn rsu_section_renders_with_static_and_frame_headlessly() {
+        let ctx = eframe::egui::Context::default();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let sim = liikesim_rs::sim::Simulator::new(crate::control::test_support::rsu_net(true), 0.1);
+        let static_view = sim.view_static();
+        let frame = sim.view_frame(0);
+        let info = ControlContext {
+            static_view: Some(&static_view),
+            frame: Some(&frame),
+        };
+        let mut panel = ControlPanel::default();
+        panel.visible = true;
+        panel.rsu_id.clear();
+        let _ = ctx.run_ui(raw, |ui| {
+            assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
+        });
+        assert_eq!(panel.rsu_id, "RSU_1", "渲染时完成空值预填");
     }
 }
