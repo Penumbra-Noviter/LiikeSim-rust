@@ -1122,34 +1122,47 @@
         assert!(structs >= 12, "至少应扫到 12 个 DTO，实得 {structs}");
     }
 
-    // ============ TD-216 / 批次 142：静态投影 DTO ↔ 源类型字段集绑定 ============
+    // ============ TD-216 / 批次 142 + TD-221 / 批次 147：投影 DTO ↔ 源类型字段集绑定 ============
 
-    /// 一条 DTO ↔ 源类型的字段集绑定声明（TD-216 / 批次 142）。
+    /// 一条 DTO ↔ 源类型的字段集绑定声明（TD-216 / 批次 142；TD-221 / T-147D 扩到帧侧）。
     ///
+    /// - `source_file`：源类型所在文件（相对仓库根；测试按本文件目录 `src/sim/view/` 用 `include_str!` 加载）；
     /// - `projected`：`(源字段, DTO 字段)` —— **同名也要显式写出**；
-    /// - `ignored`：源类型有、DTO **有意不投影** 的字段（不在这声明就红）；
-    /// - `derived`：DTO 有、由投影**计算派生**（不取自源字段）的字段。
+    /// - `nested`：`(源字段, 嵌套 DTO 字段)` —— 源字段的类型是另一个已绑定源类型、DTO 侧是对应的嵌套
+    ///   DTO（`Vehicle.conn: Option<Conn>` → `VehicleFrame.conn: Option<ConnRef>`）；该 DTO 字段算已声明
+    ///   来源，不再重复写进 `projected` / `derived`；
+    /// - `ignored`：源类型有、DTO **有意不投影**（或由另一条绑定接管，如 `Vehicle.params` → `VehicleParams`
+    ///   那条）的字段（不在这声明就红）；
+    /// - `derived`：DTO 有、由投影**计算/访问器派生**（不直接取自源字段）的字段。
     ///
-    /// 两侧并集必须**双向精确相等**（[`view_dto_field_sets_are_bound_to_network_sources`]）：
-    /// 源类型加字段 ⇒ 红（必须在此声明 `projected` 还是 `ignored`）；DTO 加字段 ⇒ 红（必须声明
-    /// `projected` 还是 `derived`）。本表是这些字段关系的**唯一 owner**（不要另抄字段清单）。
+    /// 不变量（[`view_dto_field_sets_are_bound_to_network_sources`]）：
+    /// - 每条绑定：`projected.src ∪ nested.src ∪ ignored == 源字段集`（重复 / 缺 / 多都红）；
+    /// - 同一 `view` 的全部绑定：`projected.dto ∪ nested.dto ∪ derived` **跨绑定不相交**且并集 `== DTO 字段集`
+    ///   （`VehicleFrame` 由 `Vehicle` + `VehicleParams` 两条绑定拼出全部 13 字段）。
+    ///
+    /// 本表是这些字段关系的**唯一 owner**（不要另抄字段清单）。`LinkLightView` 无结构体源
+    /// （来自 `Intersection::now_lights()` 的 `(i32, Light)` 迭代项 + `Light` 枚举穷尽 `match`，无源字段可绑）。
     struct FieldBinding {
         source: &'static str,
+        source_file: &'static str,
         view: &'static str,
         projected: &'static [(&'static str, &'static str)],
+        nested: &'static [(&'static str, &'static str)],
         ignored: &'static [&'static str],
         derived: &'static [&'static str],
     }
 
-    /// 8 条静态投影绑定。
+    /// 17 条绑定 = 静态投影 8 条（`network.rs`）+ 帧侧 9 条（`Conn` / `Vehicle` / `VehicleParams` /
+    /// `LaneState` / `RsuStatus` / `Intersection` / `Obstacle` / `Person` / `CapturePoint`）。
     ///
-    /// `SignalPhaseView` 的字段经 `signal::Phase` 中转（`signal.rs` 的 `build_one` 里 `Phase { … }` 构造：
-    /// `Phase.no/name/state/next/duration`
-    /// 由 `network::SignalPhase` 的 `phase_no/phase_name/phase_state/next_phase/duration` 构造）；
-    /// 本表按 `network::SignalPhase` 的字段名声明。
+    /// 静态 8 条：`SignalPhaseView` 的字段经 `signal::Phase` 中转（`signal.rs` 的 `build_one` 里
+    /// `Phase { … }` 构造：`Phase.no/name/state/next/duration` 由 `network::SignalPhase` 的
+    /// `phase_no/phase_name/phase_state/next_phase/duration` 构造）；本表按 `network::SignalPhase`
+    /// 的字段名声明。
     const SOURCE_FIELD_BINDINGS: &[FieldBinding] = &[
         FieldBinding {
             source: "Road",
+            source_file: "src/network.rs",
             view: "RoadView",
             projected: &[
                 ("edge", "edge"),
@@ -1159,12 +1172,14 @@
                 ("speed_limit", "speed_limit"),
                 ("lanes", "lanes"),
             ],
+            nested: &[],
             // 源有、视图有意不投影：车道号的冗余副本 / 路段折线点 / 逐车道宽度表 / 车道号表。
             ignored: &["lane_num", "points", "lane_widths", "lane_numbers"],
             derived: &[],
         },
         FieldBinding {
             source: "LaneInfo",
+            source_file: "src/network.rs",
             view: "LaneView",
             projected: &[
                 ("no", "no"),
@@ -1175,12 +1190,14 @@
                 ("solid_left", "solid_left"),
                 ("solid_right", "solid_right"),
             ],
+            nested: &[],
             ignored: &[],
             // 几何投影（`view.rs` 生产段的 `lane_centerline` / `lane_edge_polyline`）。
             derived: &["centerline", "left_edge", "right_edge"],
         },
         FieldBinding {
             source: "Connector",
+            source_file: "src/network.rs",
             view: "ConnectorView",
             projected: &[
                 ("from_edge", "from_edge"),
@@ -1193,19 +1210,23 @@
                 ("link_index", "link_index"),
                 ("kind", "kind"),
             ],
+            nested: &[],
             ignored: &[],
             // 曲线（`connector_curve`）。
             derived: &["path", "control"],
         },
         FieldBinding {
             source: "Node",
+            source_file: "src/network.rs",
             view: "NodeView",
             projected: &[("num", "num"), ("tl", "tl"), ("node_type", "node_type")],
+            nested: &[],
             ignored: &[],
             derived: &[],
         },
         FieldBinding {
             source: "Rsu",
+            source_file: "src/network.rs",
             view: "RsuView",
             projected: &[
                 ("name", "name"),
@@ -1213,13 +1234,15 @@
                 ("road_no", "road_no"),
                 ("enabled", "enabled"),
             ],
+            nested: &[],
             // 源有、视图有意不投影：RSU 内部编号与几何位置（视图只用名字/覆盖半径/路段/开关）。
             ignored: &["rsu_no", "x", "y"],
-            // 由 `vsl_zone_edges` 判据派生（`rsu_view` 生产段）。
+            // 由 `vsl::has_vsl_zone` 唯一 owner 判据派生（`rsu_view` 生产段；T-147B）。
             derived: &["has_vsl_zone"],
         },
         FieldBinding {
             source: "VehicleType",
+            source_file: "src/network.rs",
             view: "VehicleTypeView",
             projected: &[
                 ("id", "id"),
@@ -1228,6 +1251,7 @@
                 ("length", "length"),
                 ("width", "width"),
             ],
+            nested: &[],
             // 源有、视图有意不投影：除 id/class_name/max_speed/length/width 之外的 12 个字段
             // （加速度/速度/间距等动力学参数 + load_obu）。
             ignored: &[
@@ -1248,6 +1272,7 @@
         },
         FieldBinding {
             source: "CapturePointSpec",
+            source_file: "src/network.rs",
             view: "CapturePointView",
             projected: &[
                 ("dc_no", "id"),
@@ -1256,11 +1281,13 @@
                 ("lane_no", "lane_no"),
                 ("location", "location"),
             ],
+            nested: &[],
             ignored: &["node_id"],
             derived: &[],
         },
         FieldBinding {
             source: "SignalPhase",
+            source_file: "src/network.rs",
             view: "SignalPhaseView",
             projected: &[
                 ("phase_no", "phase_no"),
@@ -1269,35 +1296,231 @@
                 ("next_phase", "next_phase"),
                 ("duration", "duration"),
             ],
+            nested: &[],
             ignored: &["node_id", "offset"],
             derived: &[],
         },
+        // ---------------- 帧侧（TD-221 / T-147D / C3） ----------------
+        FieldBinding {
+            source: "Conn",
+            source_file: "src/sim/vehicle.rs",
+            view: "ConnRef",
+            projected: &[
+                ("from_edge", "from_edge"),
+                ("from_lane", "from_lane"),
+                ("to_edge", "to_edge"),
+                ("to_lane", "to_lane"),
+            ],
+            nested: &[],
+            // 长度有意不投影（join `ConnectorView::length`，ADR-13）。
+            ignored: &["len"],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "Vehicle",
+            source_file: "src/sim/vehicle.rs",
+            view: "VehicleFrame",
+            projected: &[
+                ("id", "id"),
+                ("edge", "edge"),
+                ("lane", "lane"),
+                ("pos", "pos"),
+                ("speed", "speed"),
+                ("accel", "accel"),
+            ],
+            // `conn: Option<Conn>` → `conn: Option<ConnRef>`（`Conn` 那条绑定管它内部字段）。
+            nested: &[("conn", "conn")],
+            ignored: &[
+                "conn_t0",
+                "last_speed",
+                "distance",
+                "edge_enter_time",
+                "route",
+                // 由下面 `VehicleParams → VehicleFrame` 那条绑定接管（不是丢弃）。
+                "params",
+                "change",
+                "left_speed_gain",
+                "left_space_gain",
+                "right_speed_gain",
+                "right_space_gain",
+                "willing",
+                "mandatory",
+                "inject_next_speed",
+                "final_target_lane",
+                "route_map",
+                "route_edge",
+                "spawn_hold",
+                "ped_stopped_frame_count",
+                "frozen",
+            ],
+            // 几何走 `sim::observer::VehicleSample` 的 seam：`x_y()` / `heading_radian()`。
+            derived: &["x", "y", "heading"],
+        },
+        FieldBinding {
+            source: "VehicleParams",
+            source_file: "src/sim/vehicle.rs",
+            view: "VehicleFrame",
+            projected: &[("type_id", "type_id"), ("length", "length"), ("width", "width")],
+            nested: &[],
+            // 动力学参数其余 11 个字段：帧侧不投影（只画车身与车型）。
+            ignored: &[
+                "max_speed",
+                "norm_speed",
+                "desired_speed",
+                "max_accel",
+                "norm_accel",
+                "max_decel",
+                "norm_decel",
+                "emergency_decel",
+                "min_gap",
+                "tau",
+                "load_obu",
+            ],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "LaneState",
+            source_file: "src/lane_state.rs",
+            view: "LaneOverlayView",
+            projected: &[
+                ("speed_limit", "speed_limit"),
+                ("open", "open"),
+                ("banned_types", "banned_types"),
+            ],
+            nested: &[],
+            ignored: &[],
+            // 覆盖层 map 的键 `(edge, lane)`。
+            derived: &["edge", "lane"],
+        },
+        FieldBinding {
+            source: "RsuStatus",
+            source_file: "src/sim/vsl.rs",
+            view: "RsuStateView",
+            projected: &[
+                ("has_target", "has_target"),
+                ("target_kmh", "target_kmh"),
+                ("has_broadcast", "has_broadcast"),
+                ("last_broadcast_kmh", "last_broadcast_kmh"),
+                ("last_broadcast_time", "last_broadcast_time"),
+            ],
+            nested: &[],
+            ignored: &[],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "Intersection",
+            source_file: "src/signal.rs",
+            view: "SignalStateView",
+            projected: &[("id", "node_id")],
+            nested: &[],
+            // 11 个字段里除 `id` 外的全部私有状态都不直接投影。
+            ignored: &[
+                "phases",
+                "phase_time",
+                "now_to_next",
+                "phase_light",
+                "now_light",
+                "cycle_time",
+                "now_phase",
+                "now_cycle_time",
+                "offset",
+                "link_indices",
+            ],
+            // 全部经 `Intersection` 只读访问器取运行期值（`now_phase()` / `phase(now)` /
+            // `cycle_time()` / `now_lights()`，`Light` 枚举穷尽映射成字符串）。
+            derived: &["phase", "phase_duration", "next_phase", "cycle_time", "lights"],
+        },
+        FieldBinding {
+            source: "Obstacle",
+            source_file: "src/obstacle.rs",
+            view: "ObstacleView",
+            projected: &[
+                ("id", "id"),
+                ("obstacle_type", "obstacle_type"),
+                ("center", "center"),
+                ("points", "points"),
+            ],
+            nested: &[],
+            ignored: &[],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "Person",
+            source_file: "src/people.rs",
+            view: "PersonView",
+            projected: &[
+                ("id", "id"),
+                ("x", "x"),
+                ("y", "y"),
+                ("speed", "speed"),
+                ("vx", "vx"),
+                ("vy", "vy"),
+            ],
+            nested: &[],
+            ignored: &["dvx", "dvy"],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "CapturePoint",
+            source_file: "src/detector.rs",
+            view: "DetectorView",
+            projected: &[],
+            nested: &[],
+            // 私有字段：`spec` 经 `road_no()` / `lane_no()` 访问器读；`id` 来自 `DetectorTable::id_list()` 键；
+            // 两个统计表帧侧不投影。
+            ignored: &["spec", "vehicle_num", "vehicle_average_speed"],
+            derived: &["id", "road_no", "lane_no"],
+        },
     ];
 
-    /// 从源码行里提取全部顶格 `pub struct <Name> { … }` 的 `pub` 字段名。
+    /// 按 `source_file` 加载源文件并扫出全部 `pub struct` 字段（`include_str!` 相对本文件目录 `src/sim/view/`）。
+    fn source_structs(source_file: &str) -> Vec<(&'static str, Vec<&'static str>)> {
+        let lines: Vec<&'static str> = match source_file {
+            "src/network.rs" => include_str!("../../network.rs").lines().collect(),
+            "src/sim/vehicle.rs" => include_str!("../vehicle.rs").lines().collect(),
+            "src/lane_state.rs" => include_str!("../../lane_state.rs").lines().collect(),
+            "src/sim/vsl.rs" => include_str!("../vsl.rs").lines().collect(),
+            "src/signal.rs" => include_str!("../../signal.rs").lines().collect(),
+            "src/obstacle.rs" => include_str!("../../obstacle.rs").lines().collect(),
+            "src/people.rs" => include_str!("../../people.rs").lines().collect(),
+            "src/detector.rs" => include_str!("../../detector.rs").lines().collect(),
+            other => panic!("未知 source_file：{other}（在 source_structs 的 match 里补一行 include_str!）"),
+        };
+        struct_fields(&lines)
+    }
+
+    /// 从源码行里提取全部顶格 `pub struct <Name> { … }` 的**全部字段名**（`pub` 或私有）。
     ///
-    /// 只认两种行形态：列 0 的 `pub struct <Name> {` 起、列 0 的 `}` 止；结构体内只收 4 空格缩进的
-    /// `    pub <field>:`（字段名须为 `[A-Za-z0-9_]+`）。`network.rs` / `view.rs` 生产段均满足该格式。
-    fn pub_struct_fields<'a>(lines: &[&'a str]) -> Vec<(&'a str, Vec<&'a str>)> {
+    /// TD-221 / T-147D：原 `pub_struct_fields` 只收 `    pub ` 前缀字段 ⇒ 对 `Obstacle`（4 个私有字段）
+    /// 与 `CapturePoint`（3 个私有字段）恒扫出空集（绑定形同虚设）。现在字段行允许可选
+    /// `pub` / `pub(crate)` / `pub(super)` 前缀；其余规则不变：列 0 的 `pub struct <Name> {` 起、列 0 的
+    /// `}` 止；结构体内 4 空格缩进的 `<field>: <Type>,` 才算字段（`///`、`//`、`#[…]` 与更深缩进的行自然不匹配）。
+    fn struct_fields<'a>(lines: &[&'a str]) -> Vec<(&'a str, Vec<&'a str>)> {
         let mut out: Vec<(&'a str, Vec<&'a str>)> = Vec::new();
         let mut cur: Option<(&'a str, Vec<&'a str>)> = None;
-        for line in lines {
+        for &line in lines {
             if let Some((name, fields)) = cur.as_mut() {
-                if *line == "}" {
+                if line == "}" {
                     out.push((*name, std::mem::take(fields)));
                     cur = None;
                     continue;
                 }
-                if let Some(rest) = line.strip_prefix("    pub ") {
-                    // `split(..).next()` 恒 `Some`；保留空串/字符集守卫（畸形或多余空格的行不算合法字段）。
-                    let field = rest.split(':').next().unwrap_or("");
-                    if !field.is_empty()
-                        && field
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    {
-                        fields.push(field);
+                if !line.starts_with("    ") || line.starts_with("     ") {
+                    continue;
+                }
+                let mut body = &line[4..];
+                for prefix in ["pub(crate) ", "pub(super) ", "pub "] {
+                    if let Some(rest) = body.strip_prefix(prefix) {
+                        body = rest;
+                        break;
                     }
+                }
+                let field = body.split(':').next().unwrap_or("");
+                if !field.is_empty()
+                    && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && body[field.len()..].starts_with(':')
+                {
+                    fields.push(field);
                 }
                 continue;
             }
@@ -1316,18 +1539,16 @@
         out
     }
 
-    /// **静态投影 DTO ↔ 源类型字段集绑定**（TD-216 / 批次 142，架构审查 C3）。
+    /// **投影 DTO ↔ 源类型字段集绑定**（TD-216 / 批次 142 静态侧；TD-221 / T-147D 扩到帧侧全部 8 个源绑定 DTO）。
     ///
     /// 可失败性（各条独立可红，均已实测）：
-    /// - 源类型加字段未声明处置 ⇒「源字段集不匹配 · missing」红（批次 142 证伪 (a)）；
-    /// - DTO 加字段未声明来源 ⇒「DTO 字段集不匹配 · missing」红（证伪 (b)）；
-    /// - 声明表漏/错一项 ⇒「extra」红（证伪 (c)）；
-    /// - 同一字段在两处置之间重复 ⇒ 重复守卫红。
+    /// - 源类型加字段未声明处置 ⇒「源字段集不匹配 · missing」红（LaneState 加 `pub dummy` 变异）；
+    /// - DTO 加字段未声明来源 ⇒「DTO 字段集不匹配 · missing」红（RsuStateView 加 `pub dummy` 变异）；
+    /// - 多源聚合漏一个 DTO 字段 ⇒ 并集缺项红（VehicleParams 把 `width` 挪进 ignored 变异）；
+    /// - 声明表漏/错一项 ⇒「extra」红；同一字段重复声明 ⇒ 重复守卫红。
     #[test]
     fn view_dto_field_sets_are_bound_to_network_sources() {
-        let view_structs = pub_struct_fields(&include_str!("../view.rs").lines().collect::<Vec<_>>());
-        let net_lines: Vec<&str> = include_str!("../../network.rs").lines().collect();
-        let net_structs = pub_struct_fields(&net_lines);
+        let view_structs = struct_fields(&include_str!("../view.rs").lines().collect::<Vec<_>>());
 
         let find = |structs: &[(&str, Vec<&str>)], name: &str| -> Vec<String> {
             structs
@@ -1337,24 +1558,24 @@
                 .unwrap_or_else(|| panic!("找不到 `pub struct {name} {{ … }}`（源或 DTO 是否被改名/删除？）"))
         };
 
+        // ---- 1. 每条绑定的源侧：projected.src ∪ nested.src ∪ ignored == 源字段集 ----
         for b in SOURCE_FIELD_BINDINGS {
-            let src_fields = find(&net_structs, b.source);
-            let dto_fields = find(&view_structs, b.view);
+            let src_structs = source_structs(b.source_file);
+            let src_fields = find(&src_structs, b.source);
 
-            // ---- 源侧：projected.src ∪ ignored == 源字段集（重复 / 缺 / 多都红）----
             let mut src_seen: Vec<&str> = Vec::new();
-            for (s, _) in b.projected {
+            for &(s, _) in b.projected.iter().chain(b.nested.iter()) {
                 assert!(
-                    !src_seen.contains(s),
-                    "{} 绑定的源字段 {s} 在 projected / ignored 里重复出现",
+                    !src_seen.contains(&s),
+                    "{} 绑定的源字段 {s} 在 projected / nested / ignored 里重复出现",
                     b.source
                 );
                 src_seen.push(s);
             }
-            for s in b.ignored {
+            for &s in b.ignored {
                 assert!(
-                    !src_seen.contains(s),
-                    "{} 绑定的源字段 {s} 在 projected / ignored 里重复出现",
+                    !src_seen.contains(&s),
+                    "{} 绑定的源字段 {s} 在 projected / nested / ignored 里重复出现",
                     b.source
                 );
                 src_seen.push(s);
@@ -1371,29 +1592,45 @@
                 .collect();
             assert!(
                 src_missing.is_empty() && src_extra.is_empty(),
-                "{} → {} 的源字段集不匹配：源新增字段必须在 projected / ignored 声明处置；\
+                "{}（{}）→ {} 的源字段集不匹配：源新增字段必须在 projected / nested / ignored 声明处置；\
                  missing(源有、表无)={src_missing:?}；extra(表有、源无)={src_extra:?}",
                 b.source,
+                b.source_file,
                 b.view
             );
+        }
 
-            // ---- DTO 侧：projected.dto ∪ derived == DTO 字段集 ----
-            let mut dto_seen: Vec<&str> = Vec::new();
-            for (_, d) in b.projected {
-                assert!(
-                    !dto_seen.contains(d),
-                    "{} 绑定的 DTO 字段 {d} 在 projected / derived 里重复出现",
-                    b.view
-                );
-                dto_seen.push(d);
+        // ---- 2. DTO 侧按 `view` 聚合：同 view 全部绑定的三类并集 == DTO 字段集，且跨绑定不相交 ----
+        let mut done_views: Vec<&str> = Vec::new();
+        for b in SOURCE_FIELD_BINDINGS {
+            if done_views.contains(&b.view) {
+                continue;
             }
-            for d in b.derived {
-                assert!(
-                    !dto_seen.contains(d),
-                    "{} 绑定的 DTO 字段 {d} 在 projected / derived 里重复出现",
-                    b.view
-                );
-                dto_seen.push(d);
+            done_views.push(b.view);
+            let dto_fields = find(&view_structs, b.view);
+            let group: Vec<&FieldBinding> =
+                SOURCE_FIELD_BINDINGS.iter().filter(|x| x.view == b.view).collect();
+
+            let mut dto_seen: Vec<&str> = Vec::new();
+            for g in &group {
+                for &(_, d) in g.projected.iter().chain(g.nested.iter()) {
+                    assert!(
+                        !dto_seen.contains(&d),
+                        "{} 的 DTO 字段 {d} 被多条绑定（或同一绑定的多处置）重复声明（源 {}）",
+                        b.view,
+                        g.source
+                    );
+                    dto_seen.push(d);
+                }
+                for &d in g.derived {
+                    assert!(
+                        !dto_seen.contains(&d),
+                        "{} 的 DTO 字段 {d} 被多条绑定（或同一绑定的多处置）重复声明（源 {}）",
+                        b.view,
+                        g.source
+                    );
+                    dto_seen.push(d);
+                }
             }
             let dto_missing: Vec<&str> = dto_fields
                 .iter()
@@ -1407,21 +1644,23 @@
                 .collect();
             assert!(
                 dto_missing.is_empty() && dto_extra.is_empty(),
-                "{} → {} 的 DTO 字段集不匹配：DTO 新增字段必须在 projected / derived 声明来源；\
+                "{}（聚合 {} 条绑定）的 DTO 字段集不匹配：DTO 新增字段必须在 projected / nested / derived 声明来源；\
                  missing(DTO 有、表无)={dto_missing:?}；extra(表有、DTO 无)={dto_extra:?}",
-                b.source,
-                b.view
+                b.view,
+                group.len()
             );
         }
 
-        // 表自检：条数与 DTO 唯一性（8 条已知静态投影；同一条 DTO 不得被两条绑定重复声明）。
+        // ---- 3. 表自检：17 条绑定、16 个 DTO（VehicleFrame = Vehicle + VehicleParams 两条） ----
         assert_eq!(
             SOURCE_FIELD_BINDINGS.len(),
-            8,
-            "静态投影绑定应为 8 条（Road / LaneInfo / Connector / Node / Rsu / VehicleType / CapturePointSpec / SignalPhase）"
+            17,
+            "绑定应为 17 条（静态 8 + 帧侧 9：Conn / Vehicle / VehicleParams / LaneState / RsuStatus / \
+             Intersection / Obstacle / Person / CapturePoint）"
         );
         let mut views: Vec<&str> = SOURCE_FIELD_BINDINGS.iter().map(|b| b.view).collect();
         views.sort_unstable();
         views.dedup();
-        assert_eq!(views.len(), SOURCE_FIELD_BINDINGS.len(), "同一 DTO 被多条绑定重复声明");
+        assert_eq!(views.len(), 16, "去重后应为 16 个 DTO（仅 VehicleFrame 有两条绑定）");
+        assert_eq!(done_views.len(), 16, "按 view 聚合的检查轮数应为 16");
     }

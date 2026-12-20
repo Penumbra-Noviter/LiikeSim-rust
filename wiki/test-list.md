@@ -787,7 +787,7 @@
 | `deserialization_rejects_unknown_fields` | `src/sim/view/tests.rs:1018` |
 | `integer_typed_fields_serialize_without_a_decimal_point` | `src/sim/view/tests.rs:1056` |
 | `every_dto_declares_deny_unknown_fields` | `src/sim/view/tests.rs:1086` |
-| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1326` |
+| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1549` |
 | `trim_bsms_drops_oldest_when_over_capacity` | `src/sim/vsl.rs:591` |
 | `build_vsl_zone_tail_is_capped_at_100m` | `src/sim/vsl.rs:612` |
 | `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road` | `src/sim/vsl.rs:642` |
