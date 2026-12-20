@@ -1664,3 +1664,150 @@
         assert_eq!(views.len(), 16, "去重后应为 16 个 DTO（仅 VehicleFrame 有两条绑定）");
         assert_eq!(done_views.len(), 16, "按 view 聚合的检查轮数应为 16");
     }
+
+    /// 退化连接器（零长弦）：`connector_curve` 返回 `None` ⇒ 视图里 `path` 为空、`control` 为
+    /// `None`（**不是**画一条假直线），其余字段照常带出。
+    ///
+    /// 夹具：上游 `[(0, 0), (300, 0)]`、下游 `[(300, 0), (300, 300)]` 单车道（单车道中心偏移
+    /// 为 0）⇒ 上游车道末端 == 下游车道起点（弦长 0）⇒ `seg_normal` 返回 `None`。
+    #[test]
+    fn degenerate_connector_has_empty_path_and_no_control() {
+        let mut net = Network::default();
+        let mut up = straight_road_t102(1, 300.0, 1);
+        up.points = vec![(0.0, 0.0), (300.0, 0.0)];
+        let mut down = straight_road_t102(2, 300.0, 1);
+        down.points = vec![(300.0, 0.0), (300.0, 300.0)];
+        net.roads.insert(1, up);
+        net.roads.insert(2, down);
+        net.edge_order = vec![1, 2];
+        net.connectors.push(crate::network::Connector {
+            from_edge: 1,
+            from_lane: 1,
+            to_edge: 2,
+            to_lane: 1,
+            node_id: 7,
+            speed: 12.5,
+            length: 9.75,
+            link_index: 3,
+            kind: ConnKind::RdConnector,
+        });
+
+        // 前提：零长弦确实让上游 `connector_curve` 返回 `None`（否则本测试没测到退化分支）。
+        assert!(
+            crate::geom::connector_curve(&net, &net.connectors[0]).is_none(),
+            "前提：零长弦使 connector_curve 返回 None"
+        );
+
+        let v = StaticView::from_network(&net, 0.1);
+        assert_eq!(v.connectors.len(), 1);
+        let c = &v.connectors[0];
+        assert!(
+            c.path.is_empty(),
+            "退化时 path 为空表（不画假直线），实得 {:?}",
+            c.path
+        );
+        assert!(c.control.is_none(), "退化时 control 为 None，实得 {:?}", c.control);
+        // 其余字段照常带出（不是「整条连接器被丢掉」）。
+        assert_eq!((c.from_edge, c.from_lane, c.to_edge, c.to_lane), (1, 1, 2, 1));
+        assert_eq!(c.node_id, 7);
+        assert_eq!(c.speed, 12.5);
+        assert_eq!(c.length, 9.75);
+        assert_eq!(c.link_index, 3);
+        assert_eq!(c.kind, "rdConnector");
+    }
+
+    /// 空路网（退化输入）的 `bounds` 是全 0 框（不表示有效范围），`roads` / `connectors` 为空表；
+    /// 阳性对照：非空夹具的 `bounds` 不是全 0（防「恒全 0」假绿）。
+    #[test]
+    fn empty_network_bounds_are_all_zero() {
+        let empty = StaticView::from_network(&Network::default(), 0.1);
+        assert_eq!(
+            empty.bounds,
+            Bounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 0.0,
+                max_y: 0.0
+            },
+            "空路网 ⇒ 全 0 框（bounds_of 的 unwrap_or 兜底）"
+        );
+        assert!(empty.roads.is_empty(), "空路网没有 roads");
+        assert!(empty.connectors.is_empty(), "空路网没有 connectors");
+
+        let live = StaticView::from_network(&net_with_points(1000.0, 2, &[]), 0.1);
+        assert!(!live.roads.is_empty(), "阳性对照必须是非空路网");
+        assert_eq!(live.bounds.min_x, 0.0);
+        assert_eq!(live.bounds.max_x, 1000.0, "直路几何顶点 x ∈ [0, 1000]");
+        assert_ne!(
+            live.bounds,
+            Bounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 0.0,
+                max_y: 0.0
+            },
+            "阳性对照：非空路网的 bounds 不应是全 0 框"
+        );
+    }
+
+    /// `push_point` 对非有限点（NaN / ±inf）静默忽略：既不初始化累加器，也不污染/扩张已有框。
+    #[test]
+    fn push_point_ignores_non_finite_and_keeps_finite_box() {
+        let mut acc: Option<Bounds> = None;
+        push_point(&mut acc, f64::NAN, 0.0);
+        assert!(acc.is_none(), "NaN 不触发初始化");
+        push_point(&mut acc, 0.0, f64::INFINITY);
+        assert!(acc.is_none(), "+inf 不触发初始化");
+        push_point(&mut acc, f64::NEG_INFINITY, f64::NAN);
+        assert!(acc.is_none(), "-inf / NaN 不触发初始化");
+
+        push_point(&mut acc, 1.0, 2.0);
+        assert_eq!(
+            acc,
+            Some(Bounds {
+                min_x: 1.0,
+                min_y: 2.0,
+                max_x: 1.0,
+                max_y: 2.0
+            }),
+            "首个有限点初始化框"
+        );
+
+        // 已初始化后，非有限点不改变框（一个 NaN 也不能把框污染成 NaN）。
+        push_point(&mut acc, f64::NAN, 5.0);
+        push_point(&mut acc, 5.0, f64::INFINITY);
+        push_point(&mut acc, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        assert_eq!(
+            acc,
+            Some(Bounds {
+                min_x: 1.0,
+                min_y: 2.0,
+                max_x: 1.0,
+                max_y: 2.0
+            }),
+            "非有限点不扩张也不污染已有框"
+        );
+
+        push_point(&mut acc, -3.0, 10.0);
+        assert_eq!(
+            acc,
+            Some(Bounds {
+                min_x: -3.0,
+                min_y: 2.0,
+                max_x: 1.0,
+                max_y: 10.0
+            }),
+            "(-3, 10) 扩张 min_x 与 max_y"
+        );
+        push_point(&mut acc, 5.0, 4.0);
+        assert_eq!(
+            acc,
+            Some(Bounds {
+                min_x: -3.0,
+                min_y: 2.0,
+                max_x: 5.0,
+                max_y: 10.0
+            }),
+            "(5, 4) 再扩张到 (-3..5, 2..10)"
+        );
+    }

@@ -157,10 +157,17 @@ pub struct RoadView {
 
 /// 一条连接器的静态视图。
 ///
-/// `path` 的端点与内核**逐位一致**：`path[0] == lane_point_at(from, from.length)`、
-/// `path[last] == lane_point_at(to, 0.0)`（`connector_curve` 与 `connector_endpoint_len`
-/// 共用同一套端点算术）。消费者据此在连接器相位（车辆 [`VehicleFrame::conn`] 为 `Some`，
-/// 其 `pos ∈ [-length, 0.0]`）插值时，接缝处不会跳变。
+/// **非退化时**（`geom::connector_curve` 返回 `Some`）`path` 的端点与内核**逐位一致**：
+/// `path[0] == lane_point_at(from, from.length)`、`path[last] == lane_point_at(to, 0.0)`
+/// （`connector_curve` 与 `connector_endpoint_len` 共用同一套端点算术）。消费者据此在连接器相位
+/// （车辆 [`VehicleFrame::conn`] 为 `Some`，其 `pos ∈ [-length, 0.0]`）插值时，接缝处不会跳变。
+///
+/// **退化时**（`connector_curve` 返回 `None`：零长弦使 `seg_normal` 返回 `None`——与
+/// `geom::connector_endpoint_len` 共用的退化判据——、引用的边/车道不存在、几何不足两顶点、
+/// 坐标非有限）：整条连接器**不带折线** —— `path` 为空、`control` 为 `None`（投影侧
+/// `connector_curve(..).unwrap_or_default()`，不是画一条假直线），其余字段（编号/节点/限速/
+/// 长度/灯位/类别）照常带出。此时上面的端点等式**不成立**（没有 `path[0]`）——
+/// 消费 `path` 前须先判 `path.is_empty()`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectorView {
@@ -186,8 +193,9 @@ pub struct ConnectorView {
     /// 用字符串而非枚举：DTO 要能被不依赖本 crate 的消费者反序列化。
     pub kind: String,
     /// 显示折线：`< 10°` 为两个端点（直线），其余为二次 Bezier 的 11 个采样点。
+    /// **退化时为空表**（见结构体文档的「退化时」）。
     pub path: Vec<[f64; 2]>,
-    /// 二次 Bezier 控制点；`< 10°` 的直线连接器为 `None`。
+    /// 二次 Bezier 控制点；`< 10°` 的直线连接器为 `None`；退化时（`path` 为空）同样为 `None`。
     pub control: Option<[f64; 2]>,
 }
 
@@ -321,6 +329,10 @@ pub struct StaticView {
     /// 仿真结束时刻（秒，XML `endTime`）。
     pub end_time: f64,
     /// 路网外包框。
+    ///
+    /// **退化时**（路网无任何可用顶点，如空路网）为全 0 框
+    /// `Bounds { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0 }` —— **不表示有效范围**
+    /// （不是「原点处有一个点」），消费者不要据此定视口。
     pub bounds: Bounds,
     /// 各路段，按 `edge` 升序。
     pub roads: Vec<RoadView>,
@@ -364,7 +376,10 @@ impl StaticView {
     }
 }
 
-/// 把一个点并入外包框累加器（`None` ⇒ 用它初始化；非有限点直接忽略）。
+/// 把一个点并入外包框累加器（`None` ⇒ 用它初始化）。
+///
+/// **非有限点**（`NaN` / `±inf`）静默忽略：不参与外包框，也不触发累加器初始化
+/// （宁可框住其余有限顶点，也不让一个 NaN/∞ 污染整框）。
 ///
 /// 写成自由函数而不是闭包：闭包会长期可变借用累加器，后面 `acc.is_none()` 的只读
 /// 判断就与之冲突（E0502）。
@@ -396,7 +411,9 @@ fn push_point(acc: &mut Option<Bounds>, x: f64, y: f64) {
 /// （3 车道 × 3.5 m 时中心线 `y ∈ {-3.5, 0, 3.5}`、边界 `±5.25`），只框中心线会让最外侧
 /// 车道的**外边界**越框 1.75 m —— 消费者拿本框定视口就会把那条边裁掉，正是本 DTO 要避免的失效。
 ///
-/// 路网无车道（退化输入）时退化为路段折线顶点。
+/// 路网无车道（退化输入）时退化为路段折线顶点；**再无顶点**（空路网、路段折线为空或顶点
+/// 全非有限）⇒ 全 0 框 `Bounds { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0 }`（见
+/// [`StaticView::bounds`] 的退化说明 —— 不表示有效范围）。
 fn bounds_of(net: &Network) -> Bounds {
     let mut acc: Option<Bounds> = None;
     let mut edges: Vec<i32> = net.roads.keys().copied().collect();
