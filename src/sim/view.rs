@@ -253,7 +253,7 @@ pub struct RsuView {
     /// 是否启用。
     pub enabled: bool,
     /// 本路网**有没有 VSL 控制区**（判据 = 是否存在加速车道；
-    /// 与内核 `Simulator::has_vsl_zone()` 同一判据 `vsl_zone_edges`）。
+    /// 与内核 `Simulator::has_vsl_zone()` 共用唯一 owner `sim::vsl::has_vsl_zone`）。
     pub has_vsl_zone: bool,
 }
 
@@ -542,7 +542,7 @@ fn rsu_view(net: &Network) -> Option<RsuView> {
         radius: rsu.radius,
         road_no: rsu.road_no,
         enabled: rsu.enabled,
-        has_vsl_zone: !crate::sim::vsl::vsl_zone_edges(net).is_empty(),
+        has_vsl_zone: crate::sim::vsl::has_vsl_zone(net),
     })
 }
 

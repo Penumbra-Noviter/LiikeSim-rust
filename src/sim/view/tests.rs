@@ -253,25 +253,83 @@
         }
     }
 
+    /// `has_vsl_zone` 的**唯一 owner** 是 `sim::vsl::has_vsl_zone`（内核方法 + 只读投影共用），
+    /// 判据 = 存在带加速车道的路段。
+    ///
+    /// 夹具恒真陷阱（TD-222 / C4，T-147B）：旧版只拿 `highm_topology_net(true)`（无加速车道）
+    /// 断言「投影 == 内核」——两侧恒 `false`，把任一侧改坏都看不出来。本测试用三夹具 + 字面
+    /// `true`/`false` 钉死真/假两向：
+    /// 1. 无加速车道 → 三者全 `false`（`highm_topology_net(true)` 本身不带 RSU ⇒ 投影 `rsu=None`，
+    ///    旧版测试只走 `(None, None) => {}` 空分支、从未断言过 `has_vsl_zone`——这就是恒真空转；
+    ///    「有 RSU 无加速」的假向由 `net_with_rsu_and_acceleration_lane()` 关掉 acceleration 取得）；
+    /// 2. 有加速车道网（road 1 lane 1）→ 三者全 `true`；
+    /// 3. 无 RSU 的加速车道网 → 判据只看加速车道，`sim.has_vsl_zone()` 仍 `true`、投影 `rsu=None`；
+    /// 4. 加速车道落在有上游的路段（road 2 有 5→2 / 1→2 两个 connector）→ `vsl_upstream` 非空
+    ///    与 `has_vsl_zone() == true` 同时成立：删掉旧 `|| !vsl_upstream.is_empty()` 子句不改真向语义。
     #[test]
     fn rsu_view_has_vsl_zone_matches_the_kernel_predicate() {
+        // 组 1a：highm 裸网（无 RSU、无加速车道）⇒ 投影 rsu=None，两侧判据全 false。
         let net = highm_topology_net(true);
+        assert!(net.rsu.is_none(), "夹具事实：highm_topology_net(true) 不带 RSU（旧测试因此空转）");
         let sim = Simulator::new(net.clone(), 0.1);
         let v = StaticView::from_network(&net, 0.1);
-        match (&v.rsu, net.rsu.as_ref()) {
-            (Some(view), Some(rsu)) => {
-                assert_eq!(view.name, rsu.name);
-                assert_eq!(view.radius, rsu.radius);
-                assert_eq!(view.enabled, rsu.enabled);
-                assert_eq!(
-                    view.has_vsl_zone,
-                    sim.has_vsl_zone(),
-                    "has_vsl_zone 必须与内核判据同值"
-                );
+        assert!(v.rsu.is_none(), "无 RSU ⇒ 投影 rsu=None");
+        assert_eq!(sim.has_vsl_zone(), false, "无加速车道 ⇒ 内核 false");
+        assert_eq!(crate::sim::vsl::has_vsl_zone(&net), false, "无加速车道 ⇒ owner 纯函数 false");
+
+        // 组 1b：有 RSU 但无加速车道（把夹具的 acceleration 关掉）⇒ 假向要真的打到投影字段上。
+        let mut net = net_with_rsu_and_acceleration_lane();
+        for road in net.roads.values_mut() {
+            for lane in road.lanes.iter_mut() {
+                lane.acceleration = false;
             }
-            (None, None) => {}
-            _ => panic!("投影与路网的 RSU 存在性必须一致"),
         }
+        let sim = Simulator::new(net.clone(), 0.1);
+        let v = StaticView::from_network(&net, 0.1);
+        let rsu = net.rsu.as_ref().expect("夹具前提：带 RSU");
+        let view = v.rsu.as_ref().expect("投影与路网的 RSU 存在性必须一致");
+        assert_eq!(view.name, rsu.name);
+        assert_eq!(view.radius, rsu.radius);
+        assert_eq!(view.enabled, rsu.enabled);
+        assert_eq!(view.has_vsl_zone, false, "有 RSU 无加速车道 ⇒ 投影 false");
+        assert_eq!(sim.has_vsl_zone(), false, "有 RSU 无加速车道 ⇒ 内核 false");
+        assert_eq!(crate::sim::vsl::has_vsl_zone(&net), false, "有 RSU 无加速车道 ⇒ owner 纯函数 false");
+
+        // 组 2：road 1 lane 1 acceleration=true ⇒ 真向。
+        let net = net_with_rsu_and_acceleration_lane();
+        let sim = Simulator::new(net.clone(), 0.1);
+        let v = StaticView::from_network(&net, 0.1);
+        let view = v.rsu.as_ref().expect("夹具前提：带 RSU");
+        assert_eq!(view.has_vsl_zone, true, "有加速车道 ⇒ 投影 true");
+        assert_eq!(sim.has_vsl_zone(), true, "有加速车道 ⇒ 内核 true");
+        assert_eq!(crate::sim::vsl::has_vsl_zone(&net), true, "有加速车道 ⇒ owner 纯函数 true");
+
+        // 组 3：无 RSU 的加速车道网 ⇒ 判据与 RSU 在不在无关。
+        let mut net = net_with_rsu_and_acceleration_lane();
+        net.rsu = None;
+        let sim = Simulator::new(net.clone(), 0.1);
+        let v = StaticView::from_network(&net, 0.1);
+        assert!(v.rsu.is_none(), "无 RSU ⇒ 投影 rsu=None");
+        assert_eq!(sim.has_vsl_zone(), true, "无 RSU 但有加速车道 ⇒ 内核仍 true");
+        assert_eq!(crate::sim::vsl::has_vsl_zone(&net), true, "无 RSU 但有加速车道 ⇒ owner 仍 true");
+
+        // 组 4：加速车道在 road 2（有 5→2 / 1→2 connector）⇒ vsl_upstream 非空且 has_vsl_zone=true。
+        let mut net = net_with_rsu_and_acceleration_lane();
+        if let Some(road) = net.roads.get_mut(&2) {
+            if let Some(lane) = road.lanes.iter_mut().find(|l| l.no == 1) {
+                lane.acceleration = true;
+            }
+        }
+        let sim = Simulator::new(net.clone(), 0.1);
+        let v = StaticView::from_network(&net, 0.1);
+        let view = v.rsu.as_ref().expect("夹具前提：带 RSU");
+        assert!(
+            !sim.vsl.vsl_upstream.is_empty(),
+            "夹具前提：加速车道在 road 2 ⇒ connector 5→2 / 1→2 写入 vsl_upstream"
+        );
+        assert_eq!(sim.has_vsl_zone(), true, "vsl_upstream 非空时 has_vsl_zone 仍 true");
+        assert_eq!(crate::sim::vsl::has_vsl_zone(&net), true, "owner 判据与内核一致");
+        assert_eq!(view.has_vsl_zone, true, "投影一致");
     }
 
     #[test]

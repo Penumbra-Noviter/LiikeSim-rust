@@ -144,6 +144,17 @@ pub(crate) fn vsl_zone_edges(net: &Network) -> Vec<i32> {
     zone_edges
 }
 
+/// 是否有 VSL 控制区 —— 判据唯一 owner（内核 `Simulator::has_vsl_zone` 与只读投影
+/// `sim::view::rsu_view` 共用，TD-222 / T-147B）。
+///
+/// 判据 = 存在带加速车道的路段（[`vsl_zone_edges`] 非空）。`build_vsl_zone` 只在
+/// `to_edge ∈ zone_edges` 且 `from_edge > 0` 的 connector 上写 `vsl_upstream`
+/// ⇒ `vsl_upstream` 非空 ⇒ `zone_edges` 非空，故内核旧判据里的
+/// `|| !vsl_upstream.is_empty()` 恒冗余、已删（不再读 `self.vsl` 派生缓存）。
+pub(crate) fn has_vsl_zone(net: &Network) -> bool {
+    !vsl_zone_edges(net).is_empty()
+}
+
 impl Simulator {
     /// 推导 VSL 控制区（原版：加速车道所在路段整幅 + 上游 100 m 延伸）。
     pub(super) fn build_vsl_zone(&mut self) {
@@ -360,8 +371,11 @@ impl Simulator {
     }
 
     /// 是否有 VSL 控制区（原版 `zoneProvider.isVslEnabled()`）：无区时 `setRsuSpeedLimit` 必须失败。
+    ///
+    /// 与只读投影 [`crate::sim::view::StaticView`] 的 `rsu.has_vsl_zone` 共用同一纯函数
+    /// [`has_vsl_zone`]（判据唯一 owner，TD-222 / T-147B）；不读 `self.vsl` 派生缓存。
     pub fn has_vsl_zone(&self) -> bool {
-        !self.vsl.vsl_zone_edges.is_empty() || !self.vsl.vsl_upstream.is_empty()
+        crate::sim::vsl::has_vsl_zone(&self.net)
     }
 
     /// 读 RSU 状态快照（[`RsuStatus`]）：目标是否已提交 / 目标值 / 是否已广播 /
