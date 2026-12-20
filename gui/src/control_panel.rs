@@ -49,6 +49,15 @@ pub struct ControlPanel {
     pub signal_state: String,
     /// 相位时长（秒）。
     pub signal_duration: i32,
+    // ---- 车道 ----
+    /// 路段号。
+    pub lane_edge: i32,
+    /// 车道号。
+    pub lane_lane: i32,
+    /// 限速值（m/s）。
+    pub lane_speed: f64,
+    /// 限行车型文本（逗号分隔，空 = 不限行）。
+    pub lane_banned: String,
     // ---- 日志 ----
     /// 结果日志（最新在前）。
     pub log: VecDeque<ControlLogEntry>,
@@ -66,6 +75,10 @@ impl Default for ControlPanel {
             signal_phase: 1,
             signal_state: "GGG".to_string(),
             signal_duration: 20,
+            lane_edge: 1,
+            lane_lane: 1,
+            lane_speed: 20.0,
+            lane_banned: String::new(),
             log: VecDeque::new(),
             last_error: None,
             log_epoch: None,
@@ -100,6 +113,42 @@ impl ControlPanel {
         }
     }
 
+    /// 构造车道开闭操作（`open=true` 开放 / `false` 关闭）。
+    pub fn request_set_lane_open(&self, open: bool) -> RuntimeOp {
+        RuntimeOp::SetLaneOpen {
+            edge: self.lane_edge,
+            lane: self.lane_lane,
+            open,
+        }
+    }
+
+    /// 构造车道限速操作。
+    pub fn request_set_lane_speed_limit(&self) -> RuntimeOp {
+        RuntimeOp::SetLaneSpeedLimit {
+            edge: self.lane_edge,
+            lane: self.lane_lane,
+            limit: self.lane_speed,
+        }
+    }
+
+    /// 解析并构造车道限行操作；非法文本写 `last_error` 并返回 `Err`（不发送命令）。
+    pub fn request_set_lane_restriction(&mut self) -> Result<RuntimeOp, String> {
+        match parse_banned_types(&self.lane_banned) {
+            Ok(types) => {
+                self.last_error = None;
+                Ok(RuntimeOp::SetLaneVehicleTypeRestriction {
+                    edge: self.lane_edge,
+                    lane: self.lane_lane,
+                    types,
+                })
+            }
+            Err(message) => {
+                self.last_error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
     /// 记录一条 worker 回传的控制结果（最新在前，超限丢最旧）。
     ///
     /// 若结果来自新 epoch，先清空旧 epoch 日志。
@@ -124,6 +173,26 @@ impl ControlPanel {
             self.log_epoch = None;
         }
     }
+}
+
+/// 解析限行车型文本：中英文逗号分隔的整数（空白容忍；空串 = 空列表）。
+pub fn parse_banned_types(text: &str) -> Result<Vec<i32>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut types = Vec::new();
+    for part in trimmed.split([',', '，']) {
+        let item = part.trim();
+        if item.is_empty() {
+            return Err(format!("限行车型列表有空项: {text}"));
+        }
+        let value: i32 = item
+            .parse()
+            .map_err(|_| format!("限行车型不是整数: {item}"))?;
+        types.push(value);
+    }
+    Ok(types)
 }
 
 /// 画运行期控制浮窗；返回本帧用户触发的操作（`None` = 无动作 / 浮窗未打开）。
@@ -170,6 +239,45 @@ pub fn control_panel_ui(
                 }
                 if ui.button("设置相位时长").clicked() {
                     requested = Some(panel.request_set_phase_duration());
+                }
+            });
+            ui.separator();
+            ui.strong("车道");
+            egui::Grid::new("control_lane_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("路段 id");
+                    ui.add(egui::DragValue::new(&mut panel.lane_edge));
+                    ui.end_row();
+                    ui.label("车道号");
+                    ui.add(egui::DragValue::new(&mut panel.lane_lane));
+                    ui.end_row();
+                    ui.label("限速（m/s）");
+                    ui.add(egui::DragValue::new(&mut panel.lane_speed).speed(0.5));
+                    ui.end_row();
+                    ui.label("限行车型（逗号分隔）");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut panel.lane_banned).desired_width(140.0),
+                    );
+                    ui.end_row();
+                });
+            ui.horizontal(|ui| {
+                if ui.button("开放车道").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_set_lane_open(true));
+                }
+                if ui.button("关闭车道").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_set_lane_open(false));
+                }
+                if ui.button("设置限速").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_set_lane_speed_limit());
+                }
+                if ui.button("设置限行").clicked() {
+                    if let Ok(op) = panel.request_set_lane_restriction() {
+                        requested = Some(op);
+                    }
                 }
             });
             if let Some(err) = &panel.last_error {
@@ -307,5 +415,72 @@ mod tests {
             assert_eq!(control_panel_ui(ui, &mut open, &info), None);
         });
         assert!(open.visible, "未点 × 时保持打开");
+    }
+
+    #[test]
+    fn parse_banned_types_tolerates_whitespace_and_rejects_bad_items() {
+        assert_eq!(parse_banned_types(""), Ok(Vec::new()), "空串 = 不限行");
+        assert_eq!(parse_banned_types("  "), Ok(Vec::new()));
+        assert_eq!(parse_banned_types(" 1, 2 ，3 "), Ok(vec![1, 2, 3]));
+        assert!(parse_banned_types("1,,2").is_err(), "空项拒绝");
+        assert!(parse_banned_types("1,a").is_err(), "非整数拒绝");
+    }
+
+    #[test]
+    fn lane_request_builders_and_restriction_error_keeps_last_error() {
+        let mut panel = ControlPanel::default();
+        panel.lane_edge = 3;
+        panel.lane_lane = 2;
+        panel.lane_speed = 12.5;
+        assert_eq!(
+            panel.request_set_lane_open(false),
+            RuntimeOp::SetLaneOpen {
+                edge: 3,
+                lane: 2,
+                open: false
+            }
+        );
+        assert_eq!(
+            panel.request_set_lane_speed_limit(),
+            RuntimeOp::SetLaneSpeedLimit {
+                edge: 3,
+                lane: 2,
+                limit: 12.5
+            }
+        );
+
+        panel.lane_banned = "1,x".to_string();
+        assert!(panel.request_set_lane_restriction().is_err());
+        assert!(panel.last_error.as_deref().is_some_and(|e| e.contains("不是整数")));
+
+        panel.lane_banned = " 1, 4 ".to_string();
+        assert_eq!(
+            panel.request_set_lane_restriction(),
+            Ok(RuntimeOp::SetLaneVehicleTypeRestriction {
+                edge: 3,
+                lane: 2,
+                types: vec![1, 4]
+            })
+        );
+        assert!(panel.last_error.is_none(), "成功解析清错误");
+    }
+
+    #[test]
+    fn lane_section_renders_headlessly() {
+        let ctx = eframe::egui::Context::default();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let info = ControlContext {
+            static_view: None,
+            frame: None,
+        };
+        let mut panel = ControlPanel::default();
+        panel.visible = true;
+        panel.lane_banned = "1,2".to_string();
+        let _ = ctx.run_ui(raw, |ui| {
+            assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
+        });
     }
 }

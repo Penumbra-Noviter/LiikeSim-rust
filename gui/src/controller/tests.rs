@@ -39,6 +39,14 @@ fn signal_core() -> WorkerCore {
     )
 }
 
+fn lane_core() -> WorkerCore {
+    WorkerCore::new_with_config(
+        crate::control::test_support::lane_net(),
+        0.1,
+        &SimConfig::default(),
+    )
+}
+
 fn recv_until<F>(handle: &WorkerHandle, mut pred: F, timeout: Duration) -> WorkerEvent
 where
     F: FnMut(&WorkerEvent) -> bool,
@@ -644,4 +652,42 @@ fn worker_thread_control_roundtrip_keeps_stepping() {
     assert!(matches!(ev, WorkerEvent::Frame(_)));
     drop(handle);
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn control_lane_open_refreshes_frame_overlay_with_same_seq() {
+    let mut core = lane_core();
+    let before = core.state();
+    let op = RuntimeOp::SetLaneOpen {
+        edge: 1,
+        lane: 2,
+        open: false,
+    };
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Control(op));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            seq,
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert_eq!(*seq, before.seq);
+            assert!(*ok, "{message}");
+            assert_eq!(message, "设置车道开闭状态成功");
+            let frame = refresh.as_ref().expect("成功带刷新帧");
+            assert_eq!(frame.state.seq, before.seq);
+            let overlay = frame
+                .view
+                .lane_overlays
+                .iter()
+                .find(|o| o.edge == 1 && o.lane == 2)
+                .expect("覆盖层");
+            assert_eq!(overlay.open, Some(false));
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    assert_eq!(core.state(), before);
 }

@@ -38,6 +38,33 @@ pub enum RuntimeOp {
         /// 相位时长（秒）。
         duration: i32,
     },
+    /// `setLaneSpeedLimit`：设车道限速覆盖值（m/s）。
+    SetLaneSpeedLimit {
+        /// 路段号（`edgeId`）。
+        edge: i32,
+        /// 车道号（`laneId`）。
+        lane: i32,
+        /// 限速值（`speedLimit`，m/s）。
+        limit: f64,
+    },
+    /// `setLaneOpen`：开闭车道（`isOpen` 1=开 / 0=关）。
+    SetLaneOpen {
+        /// 路段号。
+        edge: i32,
+        /// 车道号。
+        lane: i32,
+        /// 是否开放。
+        open: bool,
+    },
+    /// `setLaneVehicleTypeRestriction`：设置限行车型列表（空列表 = 不限行）。
+    SetLaneVehicleTypeRestriction {
+        /// 路段号。
+        edge: i32,
+        /// 车道号。
+        lane: i32,
+        /// 限行车型 id 列表。
+        types: Vec<i32>,
+    },
 }
 
 /// 一次控制操作的结果（协议原文，不重写）。
@@ -54,6 +81,9 @@ impl RuntimeOp {
     pub fn family(&self) -> &'static str {
         match self {
             Self::SetPhase { .. } | Self::SetPhaseState { .. } | Self::SetPhaseDuration { .. } => "信号",
+            Self::SetLaneSpeedLimit { .. }
+            | Self::SetLaneOpen { .. }
+            | Self::SetLaneVehicleTypeRestriction { .. } => "车道",
         }
     }
 
@@ -73,6 +103,15 @@ impl RuntimeOp {
                 phase_no,
                 duration,
             } => format!("设置相位时长：节点{node_id} 相位{phase_no} → {duration}s"),
+            Self::SetLaneSpeedLimit { edge, lane, limit } => {
+                format!("设置车道限速：路段{edge} 车道{lane} → {limit} m/s")
+            }
+            Self::SetLaneOpen { edge, lane, open } => {
+                format!("{}车道：路段{edge} 车道{lane}", if *open { "开放" } else { "关闭" })
+            }
+            Self::SetLaneVehicleTypeRestriction { edge, lane, types } => {
+                format!("设置车道限行：路段{edge} 车道{lane} → {types:?}")
+            }
         }
     }
 }
@@ -128,6 +167,24 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
             sim,
             liikesim_rs::signal_api::dispatch,
         ),
+        RuntimeOp::SetLaneSpeedLimit { edge, lane, limit } => dispatch_or_missing(
+            "setLaneSpeedLimit",
+            &json!({"edgeId": edge, "laneId": lane, "speedLimit": limit}),
+            sim,
+            liikesim_rs::lane_api::dispatch,
+        ),
+        RuntimeOp::SetLaneOpen { edge, lane, open } => dispatch_or_missing(
+            "setLaneOpen",
+            &json!({"edgeId": edge, "laneId": lane, "isOpen": if *open { 1 } else { 0 }}),
+            sim,
+            liikesim_rs::lane_api::dispatch,
+        ),
+        RuntimeOp::SetLaneVehicleTypeRestriction { edge, lane, types } => dispatch_or_missing(
+            "setLaneVehicleTypeRestriction",
+            &json!({"edgeId": edge, "laneId": lane, "vehicleTypeRestriction": types}),
+            sim,
+            liikesim_rs::lane_api::dispatch,
+        ),
     }
 }
 
@@ -135,7 +192,40 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
 pub(crate) mod test_support {
     //! 跨模块测试共用的手搓路网 fixture（仅 `cfg(test)` 编译）。
 
-    use liikesim_rs::network::{ConnKind, Connector, Network, Node, Road, SignalPhase};
+    use liikesim_rs::network::{ConnKind, Connector, LaneInfo, Network, Node, Road, SignalPhase};
+
+    /// 最小双车道路网（路段 1 × 车道 1/2），用于车道操作测试。
+    pub(crate) fn lane_net() -> Network {
+        let mut net = Network::default();
+        let lanes: Vec<LaneInfo> = (1..=2)
+            .map(|no| LaneInfo {
+                no,
+                width: 3.5,
+                speed: 30.0,
+                acceleration: false,
+                solid_left: Vec::new(),
+                solid_right: Vec::new(),
+                node_id: 0,
+            })
+            .collect();
+        net.roads.insert(
+            1,
+            Road {
+                edge: 1,
+                length: 100.0,
+                lane_num: 2,
+                width: 7.0,
+                points: vec![(0.0, 0.0), (100.0, 0.0)],
+                lane_widths: vec![3.5, 3.5],
+                lane_numbers: vec![1, 2],
+                lanes,
+                speed_limit: 30.0,
+                name: String::new(),
+            },
+        );
+        net.edge_order = vec![1];
+        net
+    }
 
     /// 与主库 `signal_api::tests::signal_net` 同构的最小信号路网（2 个节点 × 2 相位）。
     pub(crate) fn signal_net() -> Network {
@@ -227,8 +317,143 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::signal_net;
+    use super::test_support::{lane_net, signal_net};
     use super::*;
+
+    fn lane_sim() -> Simulator {
+        Simulator::new(lane_net(), 0.1)
+    }
+
+    fn lane_overlay(
+        view: &liikesim_rs::sim::view::FrameView,
+        edge: i32,
+        lane: i32,
+    ) -> liikesim_rs::sim::view::LaneOverlayView {
+        view.lane_overlays
+            .iter()
+            .find(|o| o.edge == edge && o.lane == lane)
+            .expect("车道覆盖层存在")
+            .clone()
+    }
+
+    #[test]
+    fn lane_speed_limit_success_and_missing_edge_fail() {
+        let mut sim = lane_sim();
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneSpeedLimit {
+                edge: 1,
+                lane: 2,
+                limit: 22.5,
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "设置车道限速成功");
+        let overlay = lane_overlay(&sim.view_frame(0), 1, 2);
+        assert_eq!(overlay.speed_limit, Some(22.5));
+
+        let bad = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneSpeedLimit {
+                edge: 99,
+                lane: 1,
+                limit: 10.0,
+            },
+        );
+        assert!(!bad.ok);
+        assert_eq!(bad.message, "设置车道限速失败：路段99不存在");
+    }
+
+    #[test]
+    fn lane_open_success_maps_bool_to_is_open_flag_and_reflects_overlay() {
+        let mut sim = lane_sim();
+        let closed = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneOpen {
+                edge: 1,
+                lane: 1,
+                open: false,
+            },
+        );
+        assert!(closed.ok, "{closed:?}");
+        assert_eq!(closed.message, "设置车道开闭状态成功");
+        assert_eq!(lane_overlay(&sim.view_frame(0), 1, 1).open, Some(false));
+
+        let opened = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneOpen {
+                edge: 1,
+                lane: 1,
+                open: true,
+            },
+        );
+        assert!(opened.ok);
+        assert_eq!(lane_overlay(&sim.view_frame(0), 1, 1).open, Some(true));
+
+        let missing_lane = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneOpen {
+                edge: 1,
+                lane: 99,
+                open: true,
+            },
+        );
+        assert!(!missing_lane.ok);
+        assert_eq!(missing_lane.message, "设置车道开闭状态失败：车道99不存在");
+    }
+
+    #[test]
+    fn lane_restriction_success_and_missing_edge_fail() {
+        let mut sim = lane_sim();
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneVehicleTypeRestriction {
+                edge: 1,
+                lane: 1,
+                types: vec![1, 3],
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "设置车道限行类型成功");
+        assert_eq!(
+            lane_overlay(&sim.view_frame(0), 1, 1).banned_types,
+            Some(vec![1, 3])
+        );
+
+        let bad = execute(
+            &mut sim,
+            &RuntimeOp::SetLaneVehicleTypeRestriction {
+                edge: 99,
+                lane: 1,
+                types: vec![1],
+            },
+        );
+        assert!(!bad.ok);
+        assert_eq!(bad.message, "设置车道限行类型失败：路段99不存在");
+    }
+
+    #[test]
+    fn lane_family_and_label_are_stable() {
+        let speed = RuntimeOp::SetLaneSpeedLimit {
+            edge: 1,
+            lane: 2,
+            limit: 10.0,
+        };
+        assert_eq!(speed.family(), "车道");
+        assert!(speed.label().contains("路段1") && speed.label().contains("车道2"));
+        let closed = RuntimeOp::SetLaneOpen {
+            edge: 1,
+            lane: 2,
+            open: false,
+        };
+        assert!(closed.label().starts_with("关闭车道"));
+        let restrict = RuntimeOp::SetLaneVehicleTypeRestriction {
+            edge: 1,
+            lane: 2,
+            types: vec![2],
+        };
+        assert!(restrict.label().contains("[2]"));
+    }
 
     fn sim() -> Simulator {
         Simulator::new(signal_net(), 0.1)
