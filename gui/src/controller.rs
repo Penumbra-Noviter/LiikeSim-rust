@@ -6,15 +6,19 @@
 //! - `Reset` 语义固定：`seq = 0`、`epoch += 1`、`playing = false`、静态视图重建并重发；
 //!   旧 epoch 的延迟帧由消费者按 `epoch` 丢弃。
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use liikesim_rs::network::{load_network, Network};
+use liikesim_rs::result::ResultRecorder;
+use liikesim_rs::result_api;
 use liikesim_rs::sim::view::{FrameView, StaticView};
 use liikesim_rs::sim::{SimConfig, Simulator};
+use serde_json::json;
 
 use crate::control::{self, RuntimeOp};
 
@@ -47,6 +51,9 @@ pub enum SimCommand {
     /// 运行期控制操作（信号/车道/RSU/障碍物/行人）：由 worker 在独占的 `Simulator` 上执行，
     /// 回一条 `WorkerEvent::ControlResult`（成功附同 seq 刷新帧）。
     Control(RuntimeOp),
+    /// 把当前结果记账导出到指定目录（与 socket `showSimulationResult` 共用 `result_api`），
+    /// 回一条 `WorkerEvent::ExportResult`；不推进仿真、不改 seq。
+    ExportResults(PathBuf),
 }
 
 /// worker 向外发布的只读运行状态（随帧/状态事件携带）。
@@ -117,6 +124,17 @@ pub enum WorkerEvent {
         /// 成功时的同 seq 刷新帧。
         refresh: Option<FrameEnvelope>,
     },
+    /// 结果导出结果：`message` 为主库成功串，`files` 为本次在 `dir` 下新增的结果文件绝对路径。
+    ExportResult {
+        /// 所属复位代数。
+        epoch: u64,
+        /// 当前帧序号（不因导出改变）。
+        seq: u64,
+        /// 主库 `showSimulationResult` 返回文本。
+        message: String,
+        /// 本次新增的结果文件路径（绝对路径，按名字升序）。
+        files: Vec<String>,
+    },
 }
 
 /// 把速度倍率钳到合法范围；非有限值回落 `DEFAULT_SPEED`。
@@ -151,6 +169,8 @@ pub struct WorkerCore {
     playing: bool,
     speed: f64,
     finished: bool,
+    /// 与 socket 路径同一 `ResultRecorder`：每步 `record_step`，导出经 `result_api`。
+    recorder: ResultRecorder,
 }
 
 impl WorkerCore {
@@ -169,6 +189,7 @@ impl WorkerCore {
             playing: false,
             speed: DEFAULT_SPEED,
             finished: false,
+            recorder: ResultRecorder::default(),
         }
     }
 
@@ -249,6 +270,7 @@ impl WorkerCore {
             return None;
         }
         self.sim.step();
+        self.recorder.record_step(&self.sim);
         self.seq += 1;
         self.finished = reached_end(self.sim.current_time(), self.sim.net().end_time);
         if self.finished {
@@ -266,6 +288,7 @@ impl WorkerCore {
         let dt = self.sim.dt();
         let new_sim = Simulator::new_with_config(net, dt, &self.cfg);
         self.sim = new_sim;
+        self.recorder = ResultRecorder::default();
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
@@ -300,6 +323,7 @@ impl WorkerCore {
     /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
         self.sim.reset();
+        self.recorder.clear();
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
@@ -308,6 +332,56 @@ impl WorkerCore {
         let frame = self.build_frame();
         (static_view, frame)
     }
+
+    /// 导出当前结果记账：与 socket 路径共用 `result_api::dispatch("showSimulationResult", …)`。
+    ///
+    /// `files` 只列本次在 `dir` 下新增的 `.csv` 文件（按名字升序）；写盘失败仍回主库成功串
+    /// （主库 R1 吞掉 IO 错误），此时 `files` 为空。不推进仿真、不改 seq/epoch。
+    pub fn export_results(&mut self, dir: &Path) -> WorkerEvent {
+        let before = result_file_names(dir);
+        let message = result_api::dispatch(
+            "showSimulationResult",
+            &json!({}),
+            &mut self.recorder,
+            dir,
+        )
+        .unwrap_or_else(|| "请求失败：未实现 showSimulationResult".to_string());
+        let after = result_file_names(dir);
+        let files = after
+            .difference(&before)
+            .map(|name| dir.join(name).display().to_string())
+            .collect();
+        WorkerEvent::ExportResult {
+            epoch: self.epoch,
+            seq: self.seq,
+            message,
+            files,
+        }
+    }
+
+    /// 测试用：只读/可变访问内部 `Simulator`（生产代码不暴露，保持 worker 独占）。
+    #[cfg(test)]
+    pub(crate) fn sim_for_test(&mut self) -> &mut Simulator {
+        &mut self.sim
+    }
+
+    /// 测试用：读取记账器（验证复位清空与步进记账）。
+    #[cfg(test)]
+    pub(crate) fn recorder_for_test(&self) -> &ResultRecorder {
+        &self.recorder
+    }
+}
+
+/// 目录下现有 `.csv` 文件名集合（目录不存在/不可读 → 空集合，导出后再比对）。
+fn result_file_names(dir: &Path) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".csv"))
+        .collect()
 }
 
 /// 把一条命令应用到核心并返回要发出的事件 + 是否请求退出。
@@ -366,6 +440,7 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
         },
         SimCommand::Shutdown => (Vec::new(), true),
         SimCommand::Control(op) => (vec![core.apply_control(op)], false),
+        SimCommand::ExportResults(dir) => (vec![core.export_results(&dir)], false),
     }
 }
 

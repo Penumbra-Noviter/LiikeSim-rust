@@ -120,6 +120,7 @@ impl ViewState {
                 }
                 None
             }
+            WorkerEvent::ExportResult { .. } => None,
         }
     }
 

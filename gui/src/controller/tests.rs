@@ -1,6 +1,8 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use liikesim_rs::sim::{Landing, VehicleParams};
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 const MINIMAL_XML: &str = r#"<root>
@@ -839,4 +841,105 @@ fn control_people_add_is_pending_and_visible_after_step() {
         .find(|p| p.id == 7)
         .expect("下一步后落地");
     assert_eq!((person.x, person.y), (10.0, 20.0));
+}
+
+#[test]
+fn step_records_trajectory_and_clear_on_reset_and_load() {
+    let mut core = minimal_core("record");
+    core.sim_for_test().insert_external_vehicle(
+        "v1",
+        &VehicleParams::default(),
+        Landing::on_road(1, 1, 10.0),
+    );
+    let frame = core.step_once().expect("step");
+    assert_eq!(frame.state.seq, 1);
+    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    assert!(core.recorder_for_test().queue_csv_text().starts_with("时间,路段编号,车道编号,排队长度\r\n"));
+
+    let (static_view, reset_frame) = core.reset();
+    assert_eq!(static_view.schema_version, reset_frame.view.schema_version);
+    assert_eq!(reset_frame.state.seq, 0);
+    assert!(core.recorder_for_test().is_empty(), "reset 必须清空记账");
+
+    core.sim_for_test().insert_external_vehicle(
+        "v2",
+        &VehicleParams::default(),
+        Landing::on_road(1, 1, 10.0),
+    );
+    core.step_once().expect("step");
+    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    let path = temp_network("record_load");
+    let (_, loaded) = core.load_network(&path).expect("load");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(loaded.state.seq, 0);
+    assert!(core.recorder_for_test().is_empty(), "load_network 必须清空记账");
+}
+
+#[test]
+fn export_results_uses_show_simulation_result_and_reports_new_files() {
+    let mut core = minimal_core("export");
+    core.sim_for_test().insert_external_vehicle(
+        "v1",
+        &VehicleParams::default(),
+        Landing::on_road(1, 1, 10.0),
+    );
+    core.step_once().expect("step1");
+    core.step_once().expect("step2");
+    let before = core.state();
+
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "liikesim_gui_export_{}_{}",
+        std::process::id(),
+        id
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (events, shutdown) = apply_command(&mut core, SimCommand::ExportResults(dir.clone()));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    let WorkerEvent::ExportResult {
+        epoch,
+        seq,
+        message,
+        files,
+    } = &events[0]
+    else {
+        panic!("应为 ExportResult，实际 {:?}", events[0]);
+    };
+    assert_eq!(*epoch, before.epoch);
+    assert_eq!(*seq, before.seq);
+    assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert_eq!(core.state(), before, "导出不推进仿真/不改 seq/epoch");
+    assert_eq!(files.len(), 2, "队列 + 轨迹：{files:?}");
+    assert!(files.iter().any(|f| f.ends_with("-simQueue.csv")));
+    assert!(files.iter().any(|f| f.ends_with("-simTrajectory.csv")));
+
+    let queue_file = files
+        .iter()
+        .find(|f| f.ends_with("-simQueue.csv"))
+        .expect("queue file");
+    let traj_file = files
+        .iter()
+        .find(|f| f.ends_with("-simTrajectory.csv"))
+        .expect("traj file");
+    let queue_text = std::fs::read_to_string(queue_file).expect("读队列");
+    let traj_text = std::fs::read_to_string(traj_file).expect("读轨迹");
+    assert!(queue_text.starts_with("时间,路段编号,车道编号,排队长度\r\n"));
+    assert_eq!(queue_text.lines().count(), 1, "无信控车道 ⇒ 仅表头");
+    let traj_lines: Vec<_> = traj_text.lines().collect();
+    assert_eq!(traj_lines[0], "simTime,vehicleId,x,y,z,radian,speed");
+    assert_eq!(traj_lines.len(), 3, "表头 + 2 步 × 1 车");
+    assert!(traj_lines.iter().skip(1).all(|l| l.split(',').nth(1) == Some("v1")));
+    assert_eq!(queue_text, core.recorder_for_test().queue_csv_text(), "队列文件与 record_step 记账逐字节同源");
+    assert_eq!(traj_text, core.recorder_for_test().trajectory_csv_text(), "轨迹文件与 record_step 记账逐字节同源");
+
+    // 第二次导出只报新增的两个文件（旧文件不在 files 里）。
+    let second = core.export_results(&dir);
+    let WorkerEvent::ExportResult { files: files2, .. } = second else {
+        panic!("应为 ExportResult");
+    };
+    assert_eq!(files2.len(), 2);
+    assert!(files2.iter().all(|f| !files.contains(f)));
+    let _ = std::fs::remove_dir_all(&dir);
 }
