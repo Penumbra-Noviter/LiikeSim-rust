@@ -117,6 +117,23 @@ pub struct LaneEdit {
     pub input_right_line: String,
 }
 
+/// 节点可编辑视图：只暴露 `<node x/y/z>` 三个坐标属性。
+///
+/// 语义边界（预研 §2，勿越界）：原版 `<node x/y/z>` 只是元数据——画布徽标位置取关联路段
+/// 端点平均，仿真只消费 `num/tl/type`。本视图只提供 XML 坐标编辑，**不**联动路段端点几何、
+/// 不重算 connector shape/length。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NodeEdit {
+    /// `num`（稳定键）。
+    pub num: i32,
+    /// `x`（缺失按 `0.0` 读，更新时补写属性）。
+    pub x: f64,
+    /// `y`。
+    pub y: f64,
+    /// `z`。
+    pub z: f64,
+}
+
 /// 非机动车输入视图（XML 六属性）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NmvInputEdit {
@@ -140,6 +157,7 @@ pub struct NetworkEditModel {
     doc: NetworkDoc,
     routes: Vec<RouteEdit>,
     lanes: Vec<LaneEdit>,
+    nodes: Vec<NodeEdit>,
     nmv_inputs: Vec<NmvInputEdit>,
     dirty: bool,
 }
@@ -170,11 +188,13 @@ impl NetworkEditModel {
     pub fn from_doc(doc: NetworkDoc) -> Result<Self, String> {
         let routes = read_routes(&doc)?;
         let lanes = read_lanes(&doc)?;
+        let nodes = read_nodes(&doc)?;
         let nmv_inputs = read_nmv_inputs(&doc)?;
         Ok(Self {
             doc,
             routes,
             lanes,
+            nodes,
             nmv_inputs,
             dirty: false,
         })
@@ -198,6 +218,11 @@ impl NetworkEditModel {
     /// 非机动车输入视图。
     pub fn nmv_inputs(&self) -> &[NmvInputEdit] {
         &self.nmv_inputs
+    }
+
+    /// 节点视图（文档顺序；`num` 必须唯一，重复时 `from_doc` 已报错）。
+    pub fn nodes(&self) -> &[NodeEdit] {
+        &self.nodes
     }
 
     /// 是否有未保存修改。
@@ -579,6 +604,33 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 更新一个节点的 `x/y/z` 三个属性（只改这三个属性，其余属性与顺序不动）。
+    ///
+    /// 语义边界：节点坐标是元数据（见 [`NodeEdit`]），本方法不改路段几何、不重算连接器。
+    pub fn update_node_coords(&mut self, num: i32, x: f64, y: f64, z: f64) -> Result<(), String> {
+        for (label, value) in [("x", x), ("y", y), ("z", z)] {
+            if !value.is_finite() {
+                return Err(format!("节点 {num} 坐标 {label} 必须为有限数: {value}"));
+            }
+        }
+        let index = self
+            .nodes
+            .iter()
+            .position(|node| node.num == num)
+            .ok_or_else(|| format!("节点不存在: {num}"))?;
+        let element = find_node_element_mut(&mut self.doc, num)
+            .ok_or_else(|| format!("文档中找不到 <node num=\"{num}\">"))?;
+        element.set_attr("x", x.to_string());
+        element.set_attr("y", y.to_string());
+        element.set_attr("z", z.to_string());
+        let node = &mut self.nodes[index];
+        node.x = x;
+        node.y = y;
+        node.z = z;
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn add_nmv_input(&mut self, input: NmvInputEdit) -> Result<(), String> {
         self.validate_nmv_input(&input)?;
         if !self
@@ -784,6 +836,46 @@ fn read_lanes(doc: &NetworkDoc) -> Result<Vec<LaneEdit>, String> {
         });
     }
     Ok(lanes)
+}
+
+/// 读取 `<nodes><node num x y z .../>`（缺失 `x/y/z` 按 `0.0`；`num` 重复报错不静默取首项）。
+fn read_nodes(doc: &NetworkDoc) -> Result<Vec<NodeEdit>, String> {
+    let Some(section) = doc.section("nodes") else {
+        return Ok(Vec::new());
+    };
+    let mut nodes = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "node" {
+            continue;
+        }
+        let num = required_i32(element, "num")?;
+        if nodes.iter().any(|existing: &NodeEdit| existing.num == num) {
+            return Err(format!("<nodes> 中节点 num 重复: {num}"));
+        }
+        nodes.push(NodeEdit {
+            num,
+            x: optional_f64(element, "x")?.unwrap_or(0.0),
+            y: optional_f64(element, "y")?.unwrap_or(0.0),
+            z: optional_f64(element, "z")?.unwrap_or(0.0),
+        });
+    }
+    Ok(nodes)
+}
+
+fn find_node_element_mut(doc: &mut NetworkDoc, num: i32) -> Option<&mut XmlElement> {
+    let section = doc.section_mut("nodes")?;
+    section.children.iter_mut().find_map(|node| match node {
+        XmlNode::Element(element)
+            if element.name == "node"
+                && element.attr("num").and_then(|v| v.parse::<i32>().ok()) == Some(num) =>
+        {
+            Some(element)
+        }
+        _ => None,
+    })
 }
 
 fn read_nmv_inputs(doc: &NetworkDoc) -> Result<Vec<NmvInputEdit>, String> {
@@ -1610,6 +1702,106 @@ mod tests {
             )
             .is_err());
         assert!((model.routes()[0].width - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn node_coords_update_touches_only_xyz_and_preserves_everything_else() {
+        let xml = SAMPLE.replace(
+            "  <routes>",
+            r#"  <nodes>
+    <node num="1" directionNum="4" tl="0" x="0.0" y="0.0" z="0.0" nodeName="N1" unknownNode="keep"/>
+    <node num="2" directionNum="4" tl="1" nodeName="N2"/>
+  </nodes>
+  <routes>"#,
+        );
+        let mut model = NetworkEditModel::from_text(&xml).expect("解析含节点样本");
+        assert_eq!(model.nodes().len(), 2);
+        assert_eq!(model.nodes()[0], NodeEdit { num: 1, x: 0.0, y: 0.0, z: 0.0 });
+        // 缺 x/y/z 的节点按 0.0 读取。
+        assert_eq!(model.nodes()[1], NodeEdit { num: 2, x: 0.0, y: 0.0, z: 0.0 });
+
+        model.update_node_coords(1, 12.5, -7.25, 3.0).expect("改节点 1 坐标");
+        assert!(model.dirty());
+        let nodes = model.doc().section("nodes").unwrap();
+        let first = nodes.child("node").unwrap();
+        assert_eq!(first.attr("x"), Some("12.5"));
+        assert_eq!(first.attr("y"), Some("-7.25"));
+        assert_eq!(first.attr("z"), Some("3"));
+        // 其它属性与未知属性、属性顺序保持。
+        assert_eq!(first.attr("unknownNode"), Some("keep"));
+        assert_eq!(first.attr("nodeName"), Some("N1"));
+        assert_eq!(first.attr("tl"), Some("0"));
+        let keys: Vec<&str> = first.attrs.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys.first(), Some(&"num"));
+        assert_eq!(keys.last(), Some(&"unknownNode"));
+        // 未编辑的节点逐字节不变。
+        let second = model
+            .doc()
+            .section("nodes")
+            .unwrap()
+            .children
+            .iter()
+            .filter_map(|n| match n {
+                XmlNode::Element(e) if e.name == "node" => Some(e),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        assert_eq!(second.attr("x"), None, "未编辑节点不补写 x");
+        assert_eq!(second.attr("nodeName"), Some("N2"));
+        // 主库解析：节点数不变、type/tl 不受坐标影响。
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_node_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存并验证");
+        let net = load_network(&out).expect("主库读回");
+        assert_eq!(net.nodes.len(), 2);
+        let reloaded = NetworkEditModel::from_file(&out).expect("读回编辑模型");
+        assert_eq!(reloaded.nodes()[0].x, 12.5);
+        assert_eq!(reloaded.nodes()[0].y, -7.25);
+        assert_eq!(reloaded.nodes()[0].z, 3.0);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn node_coords_reject_unknown_node_and_non_finite_without_mutation() {
+        let xml = SAMPLE.replace(
+            "  <routes>",
+            r#"  <nodes>
+    <node num="1" tl="0" x="0.0" y="0.0" z="0.0"/>
+  </nodes>
+  <routes>"#,
+        );
+        let mut model = NetworkEditModel::from_text(&xml).expect("解析含节点样本");
+        let before = model.doc().clone();
+        for (x, y, z) in [
+            (f64::NAN, 0.0, 0.0),
+            (0.0, f64::INFINITY, 0.0),
+            (0.0, 0.0, f64::NEG_INFINITY),
+        ] {
+            let err = model.update_node_coords(1, x, y, z).unwrap_err();
+            assert!(err.contains("有限数"), "{err}");
+        }
+        let err = model.update_node_coords(99, 1.0, 2.0, 3.0).unwrap_err();
+        assert!(err.contains("节点不存在"), "{err}");
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+    }
+
+    #[test]
+    fn duplicate_node_num_is_rejected_when_reading() {
+        let xml = SAMPLE.replace(
+            "  <routes>",
+            r#"  <nodes>
+    <node num="1" tl="0" x="0.0" y="0.0" z="0.0"/>
+    <node num="1" tl="1" x="1.0" y="1.0" z="1.0"/>
+  </nodes>
+  <routes>"#,
+        );
+        let err = NetworkEditModel::from_text(&xml).unwrap_err();
+        assert!(err.contains("num 重复"), "{err}");
     }
 
     #[test]

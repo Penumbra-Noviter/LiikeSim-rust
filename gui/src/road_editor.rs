@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use liikesim_rs::network_edit::{LaneUpdate, NetworkEditModel, NmvInputEdit, RoutePoint, RouteUpdate};
+use liikesim_rs::network_edit::{
+    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate,
+};
 
 use crate::camera::Camera;
 
@@ -76,6 +78,26 @@ struct NmvRow {
     volume: String,
 }
 
+/// 节点坐标草稿行（只承载 `<node x/y/z>` 元数据，不联动路段几何）。
+#[derive(Clone)]
+struct NodeRow {
+    num: i32,
+    x: String,
+    y: String,
+    z: String,
+}
+
+impl NodeRow {
+    fn from_edit(node: &NodeEdit) -> Self {
+        Self {
+            num: node.num,
+            x: node.x.to_string(),
+            y: node.y.to_string(),
+            z: node.z.to_string(),
+        }
+    }
+}
+
 impl NmvRow {
     fn from_edit(e: &NmvInputEdit) -> Self {
         Self {
@@ -117,6 +139,7 @@ struct EditorSnapshot {
     model: NetworkEditModel,
     routes: Vec<RouteRow>,
     lanes: Vec<LaneRow>,
+    nodes: Vec<NodeRow>,
     nmv: Vec<NmvRow>,
     draft_dirty: bool,
 }
@@ -146,6 +169,7 @@ struct EditorSession {
     path: PathBuf,
     routes: Vec<RouteRow>,
     lanes: Vec<LaneRow>,
+    nodes: Vec<NodeRow>,
     nmv: Vec<NmvRow>,
     new_nmv: NmvRow,
     draft_dirty: bool,
@@ -202,11 +226,13 @@ impl EditorSession {
             .iter()
             .map(NmvRow::from_edit)
             .collect();
+        let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
             routes: routes.clone(),
             lanes: lanes.clone(),
+            nodes: nodes.clone(),
             nmv: nmv.clone(),
             draft_dirty: false,
         };
@@ -215,6 +241,7 @@ impl EditorSession {
             path: path.to_path_buf(),
             routes,
             lanes,
+            nodes,
             nmv,
             new_nmv: NmvRow::empty(),
             draft_dirty: false,
@@ -231,6 +258,7 @@ impl EditorSession {
             model: self.model.clone(),
             routes: self.routes.clone(),
             lanes: self.lanes.clone(),
+            nodes: self.nodes.clone(),
             nmv: self.nmv.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -240,6 +268,7 @@ impl EditorSession {
         self.model = snapshot.model;
         self.routes = snapshot.routes;
         self.lanes = snapshot.lanes;
+        self.nodes = snapshot.nodes;
         self.nmv = snapshot.nmv;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -288,7 +317,7 @@ impl EditorSession {
     /// （先在模型副本上应用，全部成功才替换，保证失败路径无副作用）。
     fn apply_drafts(&mut self) -> Result<(), String> {
         let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes)?;
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
         self.model = model;
         self.backfill_route_drafts();
         Ok(())
@@ -311,7 +340,7 @@ impl EditorSession {
     /// 外侧调整路段车道数：草稿与车道数调整在模型副本上一次成事，失败不留任何改动。
     fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<(), String> {
         let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes)?;
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
         model.set_lane_num(road_no, new_lane_num)?;
         self.model = model;
         self.refresh_lane_drafts();
@@ -562,6 +591,22 @@ impl EditorSession {
                 out.push(format!("车道 {}/{}: 删除", base.road_no, base.lane_no));
             }
         }
+        // 节点坐标：只报 x/y/z 元数据变化（不涉及路段几何）。
+        for cur in &self.nodes {
+            let Some(base) = self.baseline.nodes.iter().find(|n| n.num == cur.num) else {
+                out.push(format!("节点 {}: 新增", cur.num));
+                continue;
+            };
+            for (axis, old, new) in [
+                ("x", &base.x, &cur.x),
+                ("y", &base.y, &cur.y),
+                ("z", &base.z, &cur.z),
+            ] {
+                if old != new {
+                    out.push(format!("节点 {} {axis}: {old} → {new}", cur.num));
+                }
+            }
+        }
         // 应急车道勾选会直接改模型线属性；按基线模型逐条对比（即使应急标志已来回切换）。
         for cur in self.model.lanes() {
             let Some(base) = self.baseline.model.lanes().iter().find(|l| l.road_no == cur.road_no && l.lane_no == cur.lane_no) else { continue; };
@@ -634,7 +679,16 @@ fn apply_drafts_to(
     model: &mut NetworkEditModel,
     routes: &[RouteRow],
     lanes: &[LaneRow],
+    nodes: &[NodeRow],
 ) -> Result<(), String> {
+    for node in nodes {
+        model.update_node_coords(
+            node.num,
+            parse_f64(&node.x, "节点 x")?,
+            parse_f64(&node.y, "节点 y")?,
+            parse_f64(&node.z, "节点 z")?,
+        )?;
+    }
     for row in routes {
         let update = RouteUpdate {
             name: Some(row.name.clone()),
@@ -1388,6 +1442,38 @@ impl RoadEditor {
             }
 
             ui.separator();
+            ui.label("节点（x/y/z 元数据）");
+            ui.small("只改 XML 坐标；不联动路段端点与连接器（原版节点徽标位置取路段端点平均）");
+            egui::ScrollArea::vertical()
+                .id_salt("road_editor_nodes")
+                .max_height(140.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("road_editor_nodes_grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in ["节点号", "x", "y", "z"] {
+                                ui.label(h);
+                            }
+                            ui.end_row();
+                            for row in session.nodes.iter_mut() {
+                                ui.label(row.num.to_string());
+                                for field in [&mut row.x, &mut row.y, &mut row.z] {
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(field).desired_width(80.0),
+                                        )
+                                        .changed()
+                                    {
+                                        session.draft_dirty = true;
+                                        mutated = true;
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+
+            ui.separator();
             ui.label("车道");
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_lanes")
@@ -2091,6 +2177,71 @@ mod tests {
         assert!(!ed.dirty());
         assert!(ed.diff_lines().is_empty());
         let _ = std::fs::remove_file(p2);
+    }
+
+    #[test]
+    fn node_table_edits_coords_with_undo_redo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><nodes><node num="1" tl="0" x="0.0" y="0.0" z="0.0" nodeName="N1"/><node num="2" tl="1" x="10.0" y="10.0" z="0.0" nodeName="N2"/></nodes><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("nodes", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            assert_eq!(s.nodes.len(), 2);
+            assert_eq!(s.nodes[0].num, 1);
+            assert_eq!(s.nodes[0].x, "0");
+            s.nodes[0].x = "12.5".into();
+            s.nodes[0].y = "-7.25".into();
+            s.draft_dirty = true;
+        }
+        assert!(ed.dirty());
+        let lines = ed.diff_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("节点 1 x: 0 → 12.5")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("节点 1 y: 0 → -7.25")),
+            "{lines:?}"
+        );
+        // 保存并回读：坐标落盘、主库可解析、未编辑节点与未知属性不变。
+        ed.save().unwrap();
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.nodes()[0].x, 12.5);
+        assert_eq!(model.nodes()[0].y, -7.25);
+        assert_eq!(model.nodes()[1].x, 10.0);
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("nodeName=\"N1\""), "{raw}");
+        assert!(raw.contains("nodeName=\"N2\""), "{raw}");
+        assert!(ed.diff_lines().is_empty());
+        // 非数值输入阻断保存且不写盘。
+        let before = std::fs::read(&p).unwrap();
+        ed.session.as_mut().unwrap().nodes[1].z = "oops".into();
+        assert!(ed.save().is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+        assert!(ed.error.as_deref().unwrap().contains("不是数字"));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn node_edit_undo_redo_restores_coords() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><nodes><node num="1" tl="0" x="0.0" y="0.0" z="0.0"/></nodes><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("nodes_undo", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let before = s.snapshot();
+            s.nodes[0].x = "5".into();
+            s.draft_dirty = true;
+            s.push_undo(before);
+        }
+        assert_eq!(ed.session.as_ref().unwrap().nodes[0].x, "5");
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().nodes[0].x, "0");
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().nodes[0].x, "5");
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]
