@@ -28,7 +28,7 @@ use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
-use crate::road_editor::{RoadEditor, RoadEditorAction};
+use crate::road_editor::{self, RoadEditor, RoadEditorAction};
 use crate::signals;
 use crate::smoke::{SmokeConfig, SmokeTracker};
 
@@ -230,6 +230,8 @@ pub struct GuiApp {
     draw_stats: DrawStats,
     /// 当前选中的车辆（点击画布拾取；epoch 变化时清除）。
     selection: Selection,
+    /// 正在拖拽的路段几何控制点下标（画布几何编辑模式）。
+    geo_drag: Option<usize>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
     events: EventLog,
     /// 帧间平滑状态（最近两帧 + 到达时刻）。
@@ -283,6 +285,7 @@ impl GuiApp {
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
             selection: Selection::default(),
+            geo_drag: None,
             events: EventLog::default(),
             interp: FrameInterpolator::default(),
             history: SeriesHistory::default(),
@@ -548,6 +551,47 @@ impl GuiApp {
             }
         }
 
+        // 几何编辑覆盖层：仅在「路网编辑」可见且勾选「地图拖拽控制点」时显示/拾取。
+        let geo_drag_enabled = self.editor.visible && self.editor.geometry_edit_enabled();
+        let geo_points = if geo_drag_enabled {
+            self.editor.geometry_draft().map(|(_, pts)| pts)
+        } else {
+            None
+        };
+        if let Some(points) = &geo_points {
+            let pointer = response.interact_pointer_pos();
+            if response.drag_started() {
+                if let Some(p) = pointer {
+                    self.geo_drag = road_editor::pick_geometry_point(
+                        &self.camera, rect, points, p, 12.0,
+                    );
+                }
+            }
+            if response.dragged() {
+                if let (Some(idx), Some(p)) = (self.geo_drag, pointer) {
+                    let world = self.camera.screen_to_world(p, rect);
+                    let _ = self.editor.move_geometry_point(idx, world[0], world[1]);
+                }
+            }
+            if response.drag_stopped() {
+                self.geo_drag = None;
+            }
+            let latest = self
+                .editor
+                .geometry_draft()
+                .map(|(_, pts)| pts)
+                .unwrap_or_default();
+            road_editor::draw_geometry_overlay(
+                &painter,
+                &self.camera,
+                rect,
+                &latest,
+                self.geo_drag,
+            );
+        } else {
+            self.geo_drag = None;
+        }
+
         if let Some(err) = &self.view.error {
             painter.text(
                 rect.center(),
@@ -566,7 +610,7 @@ impl GuiApp {
             );
         }
 
-        if response.dragged() {
+        if response.dragged() && self.geo_drag.is_none() {
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
         if response.double_clicked() {
@@ -650,6 +694,7 @@ impl eframe::App for GuiApp {
             .show(ui, |ui| self.inspector_panel_ui(ui));
         match editor_action {
             Some(RoadEditorAction::Reload(path)) => {
+                self.geo_drag = None;
                 self.pending_load = Some(path.clone());
                 let _ = self.handle.send(SimCommand::LoadNetwork(path));
             }

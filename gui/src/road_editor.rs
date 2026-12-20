@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use liikesim_rs::network_edit::{LaneUpdate, NetworkEditModel, NmvInputEdit, RouteUpdate};
+use liikesim_rs::network_edit::{LaneUpdate, NetworkEditModel, NmvInputEdit, RoutePoint, RouteUpdate};
+
+use crate::camera::Camera;
 
 /// 面板动作：保存成功后请求 `GuiApp` 让 worker 重载该路径；
 /// 应急复选框切换即时请求 worker 设置 `LaneOverlay.emergency`。
@@ -36,7 +38,12 @@ struct RouteRow {
     capacity: String,
     width: String,
     road_level: String,
+    /// 路段长度（只读预览；几何保存后由模型折线长回填）。
     length: f64,
+    /// 路段几何控制点草稿。
+    geom: Vec<RoutePoint>,
+    /// 本会话是否改过几何（未改则保存时不触碰 `geom`/`length` 原文）。
+    geom_dirty: bool,
 }
 
 struct LaneRow {
@@ -106,6 +113,10 @@ struct EditorSession {
     nmv: Vec<NmvRow>,
     new_nmv: NmvRow,
     draft_dirty: bool,
+    /// 当前选中的路段（几何编辑目标）。
+    selected_route: Option<i32>,
+    /// 是否启用画布控制点拖拽。
+    geometry_edit: bool,
 }
 
 impl EditorSession {
@@ -123,8 +134,12 @@ impl EditorSession {
                     width: r.width.to_string(),
                     road_level: r.road_level.clone(),
                     length: r.length,
+                    geom: r.geom.clone(),
+                    geom_dirty: false,
                 })
                 .collect(),
+            selected_route: model.routes().first().map(|r| r.road_no),
+            geometry_edit: false,
             lanes: model
                 .lanes()
                 .iter()
@@ -167,9 +182,19 @@ impl EditorSession {
                 capacity: Some(parse_i32(&row.capacity, "通行能力")?),
                 width: Some(parse_f64(&row.width, "路段宽度")?),
                 road_level: Some(row.road_level.clone()),
+                geom: row.geom_dirty.then(|| row.geom.clone()),
                 ..Default::default()
             };
             self.model.update_route(row.road_no, update)?;
+        }
+        // 几何更新后从模型回填折线长与新几何点（应急车道线属性用最新 length）。
+        for row in &mut self.routes {
+            if let Some(updated) = self.model.routes().iter().find(|r| r.road_no == row.road_no)
+            {
+                row.length = updated.length;
+                row.geom = updated.geom.clone();
+                row.geom_dirty = false;
+            }
         }
         for row in &self.lanes {
             let update = LaneUpdate {
@@ -260,6 +285,89 @@ impl EditorSession {
         Ok((road_no, lane_no, emergency))
     }
 
+    fn selected_route_index(&self) -> Option<usize> {
+        let road_no = self.selected_route?;
+        self.routes.iter().position(|r| r.road_no == road_no)
+    }
+
+    fn mark_geometry_dirty(&mut self, route_idx: usize) {
+        self.routes[route_idx].geom_dirty = true;
+        self.draft_dirty = true;
+    }
+
+    /// 移动选中路段的第 `index` 个控制点（仅改 x/y，保留 z）；越界/非有限返回 false。
+    fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
+        if !(x.is_finite() && y.is_finite()) {
+            return false;
+        }
+        let Some(route_idx) = self.selected_route_index() else {
+            return false;
+        };
+        let Some(point) = self.routes[route_idx].geom.get_mut(index) else {
+            return false;
+        };
+        point.x = x;
+        point.y = y;
+        self.mark_geometry_dirty(route_idx);
+        true
+    }
+
+    /// 在第 `index` 个控制点之后插入一点：与后一点取中点；若是末点则沿末段延长 10 m。
+    fn insert_geometry_after(&mut self, index: usize) {
+        let Some(route_idx) = self.selected_route_index() else {
+            return;
+        };
+        let geom = &mut self.routes[route_idx].geom;
+        if index >= geom.len() {
+            return;
+        }
+        let new_point = if index + 1 < geom.len() {
+            let a = geom[index];
+            let b = geom[index + 1];
+            RoutePoint {
+                x: (a.x + b.x) / 2.0,
+                y: (a.y + b.y) / 2.0,
+                z: (a.z + b.z) / 2.0,
+            }
+        } else if geom.len() >= 2 {
+            let a = geom[geom.len() - 2];
+            let b = geom[geom.len() - 1];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len.is_finite() && len > 0.0 {
+                RoutePoint {
+                    x: b.x + dx / len * 10.0,
+                    y: b.y + dy / len * 10.0,
+                    z: b.z,
+                }
+            } else {
+                RoutePoint { x: b.x + 10.0, y: b.y, z: b.z }
+            }
+        } else {
+            return;
+        };
+        geom.insert(index + 1, new_point);
+        self.mark_geometry_dirty(route_idx);
+    }
+
+    /// 删除选中路段的第 `index` 个控制点；至少保留 2 个点。
+    fn remove_geometry_at(&mut self, index: usize) -> Result<(), String> {
+        let Some(route_idx) = self.selected_route_index() else {
+            return Err("未选择路段".into());
+        };
+        let geom = &mut self.routes[route_idx].geom;
+        if index >= geom.len() {
+            return Err(format!("控制点索引越界: {index}"));
+        }
+        if geom.len() <= 2 {
+            return Err("路段几何至少需要保留 2 个控制点".into());
+        }
+        geom.remove(index);
+        self.mark_geometry_dirty(route_idx);
+        Ok(())
+    }
+
     fn save(&mut self) -> Result<PathBuf, String> {
         self.apply_drafts()?;
         let path = self.path.clone();
@@ -304,6 +412,77 @@ fn parse_i32(s: &str, label: &str) -> Result<i32, String> {
     s.trim()
         .parse::<i32>()
         .map_err(|_| format!("{label}不是整数：{s:?}"))
+}
+
+/// 折线二维总长（与保存时主库 `geom_length` 同口径；只用于面板预览）。
+fn geom_polyline_len(points: &[RoutePoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| {
+            ((pair[1].x - pair[0].x).powi(2) + (pair[1].y - pair[0].y).powi(2)).sqrt()
+        })
+        .sum()
+}
+
+/// 画布拾取：返回距 `pointer` 最近且在 `radius` 像素内的控制点下标。
+pub fn pick_geometry_point(
+    camera: &Camera,
+    rect: egui::Rect,
+    points: &[RoutePoint],
+    pointer: egui::Pos2,
+    radius: f32,
+) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, p) in points.iter().enumerate() {
+        if !(p.x.is_finite() && p.y.is_finite()) {
+            continue;
+        }
+        let screen = camera.world_to_screen([p.x, p.y], rect);
+        let dist = screen.distance(pointer);
+        if dist <= radius && best.is_none_or(|(_, d)| dist < d) {
+            best = Some((i, dist));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// 在画布上叠加选中路段的几何草稿：金色折线 + 圆形控制点（`active` 高亮）。
+pub fn draw_geometry_overlay(
+    painter: &egui::Painter,
+    camera: &Camera,
+    rect: egui::Rect,
+    points: &[RoutePoint],
+    active: Option<usize>,
+) {
+    let screen: Vec<Option<egui::Pos2>> = points
+        .iter()
+        .map(|p| {
+            (p.x.is_finite() && p.y.is_finite())
+                .then(|| camera.world_to_screen([p.x, p.y], rect))
+        })
+        .collect();
+    let line = egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 190, 70));
+    for pair in screen.windows(2) {
+        if let (Some(a), Some(b)) = (pair[0], pair[1]) {
+            painter.line_segment([a, b], line);
+        }
+    }
+    for (i, p) in screen.iter().enumerate() {
+        let Some(center) = p else { continue };
+        let is_active = active == Some(i);
+        let radius = if is_active { 7.0 } else { 5.0 };
+        let fill = if is_active {
+            egui::Color32::from_rgb(255, 190, 70)
+        } else {
+            egui::Color32::from_rgb(24, 26, 31)
+        };
+        painter.circle_filled(*center, radius, fill);
+        painter.circle_stroke(
+            *center,
+            radius,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 220, 140)),
+        );
+    }
 }
 
 fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
@@ -416,6 +595,52 @@ impl RoadEditor {
         self.open_path(&path)
     }
 
+    /// 选中路段的几何控制点是否正在编辑（画布据此绘制/拖拽覆盖层）。
+    pub fn geometry_edit_enabled(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.geometry_edit)
+    }
+
+    /// 选中路段的当前几何草稿 `(road_no, 点列)`；无会话/无路段时为 `None`。
+    pub fn geometry_draft(&self) -> Option<(i32, Vec<RoutePoint>)> {
+        let session = self.session.as_ref()?;
+        let idx = session.selected_route_index()?;
+        Some((session.routes[idx].road_no, session.routes[idx].geom.clone()))
+    }
+
+    /// 画布拖拽：移动当前选中路段的第 `index` 个控制点到世界坐标 `(x, y)`。
+    pub fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
+        self.session
+            .as_mut()
+            .is_some_and(|s| s.move_geometry_point(index, x, y))
+    }
+
+    /// 在末尾控制点后延长插入一个新控制点（面板「＋」内部也用中间点规则）。
+    pub fn extend_geometry_tail(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            let last = s.selected_route_index().and_then(|i| s.routes[i].geom.len().checked_sub(1));
+            if let Some(index) = last {
+                s.insert_geometry_after(index);
+            }
+        }
+    }
+
+    /// 删除当前选中路段的第 `index` 个控制点（至少保留 2 个点）。
+    pub fn remove_geometry_point(&mut self, index: usize) -> Result<(), String> {
+        let Some(session) = self.session.as_mut() else {
+            return Err("尚未打开路网".into());
+        };
+        match session.remove_geometry_at(index) {
+            Ok(()) => {
+                self.error = None;
+                Ok(())
+            }
+            Err(e) => {
+                self.error = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
     /// 绘制面板；返回需由外层执行的动作。
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<RoadEditorAction> {
         let mut action = None;
@@ -443,6 +668,7 @@ impl RoadEditor {
         let mut want_add_nmv = false;
         let mut nmv_action: Option<(usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
+        let mut geometry_error: Option<String> = None;
         ui.horizontal(|ui| {
             if ui.button("保存").clicked() {
                 want_save = true;
@@ -500,6 +726,92 @@ impl RoadEditor {
                             }
                         });
                 });
+
+            ui.separator();
+            ui.label("路段几何（控制点）");
+            let mut geom_changed = false;
+            let mut insert_after: Option<usize> = None;
+            let mut remove_at: Option<usize> = None;
+            ui.horizontal(|ui| {
+                ui.label("选中路段：");
+                let selected_text = session
+                    .selected_route
+                    .map(|n| format!("路段 {n}"))
+                    .unwrap_or_else(|| "（无）".into());
+                egui::ComboBox::from_id_salt("road_editor_route_select")
+                    .selected_text(selected_text)
+                    .show_ui(ui, |ui| {
+                        for row in &session.routes {
+                            ui.selectable_value(
+                                &mut session.selected_route,
+                                Some(row.road_no),
+                                format!("路段 {}", row.road_no),
+                            );
+                        }
+                    });
+                ui.checkbox(&mut session.geometry_edit, "地图拖拽控制点");
+            });
+            if session.geometry_edit {
+                ui.small("在地图拖动圆点，或在下方编辑/增删；保存后写回 geom 与 length");
+            }
+            if let Some(idx) = session.selected_route_index() {
+                let row = &mut session.routes[idx];
+                ui.label(format!(
+                    "控制点 {} 个，折线长 {:.2} m",
+                    row.geom.len(),
+                    geom_polyline_len(&row.geom)
+                ));
+                let point_count = row.geom.len();
+                egui::ScrollArea::vertical()
+                    .id_salt("road_editor_geom")
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        for (i, p) in row.geom.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("#{}", i + 1));
+                                for (value, prefix) in [
+                                    (&mut p.x, "x "),
+                                    (&mut p.y, "y "),
+                                    (&mut p.z, "z "),
+                                ] {
+                                    geom_changed |= ui
+                                        .add(
+                                            egui::DragValue::new(value)
+                                                .speed(0.5)
+                                                .prefix(prefix),
+                                        )
+                                        .changed();
+                                }
+                                if ui
+                                    .small_button("＋")
+                                    .on_hover_text("在后一点取中点插入；末点则延长 10m")
+                                    .clicked()
+                                {
+                                    insert_after = Some(i);
+                                }
+                                if ui
+                                    .add_enabled(point_count > 2, egui::Button::new("－"))
+                                    .clicked()
+                                {
+                                    remove_at = Some(i);
+                                }
+                            });
+                        }
+                    });
+            }
+            if geom_changed {
+                if let Some(idx) = session.selected_route_index() {
+                    session.mark_geometry_dirty(idx);
+                }
+            }
+            if let Some(i) = insert_after {
+                session.insert_geometry_after(i);
+            }
+            if let Some(i) = remove_at {
+                if let Err(e) = session.remove_geometry_at(i) {
+                    geometry_error = Some(e);
+                }
+            }
 
             ui.separator();
             ui.label("车道");
@@ -593,6 +905,9 @@ impl RoadEditor {
         }
 
         // 按钮动作在借用结束后统一执行。
+        if let Some(e) = geometry_error {
+            self.error = Some(e);
+        }
         if let Some(idx) = emergency_toggle {
             let session = self.session.as_mut().expect("checked above");
             match session.toggle_emergency(idx) {
@@ -702,6 +1017,91 @@ mod tests {
         assert!(saved.contains("inputRightLine=\"100.0,S,WHITE;\""));
         assert!(!saved.contains("emergency"), "emergency 不落盘");
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn geometry_move_extend_remove_save_writes_geom_and_length() {
+        let p = temp_file("geom");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(!ed.geometry_edit_enabled());
+        ed.session.as_mut().unwrap().geometry_edit = true;
+        assert!(ed.geometry_edit_enabled());
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        assert_eq!(
+            ed.geometry_draft().unwrap().1[1],
+            RoutePoint { x: 30.0, y: 40.0, z: 0.0 }
+        );
+        ed.extend_geometry_tail();
+        let pts = ed.geometry_draft().unwrap().1;
+        assert_eq!(pts.len(), 3);
+        assert!((pts[2].x - 36.0).abs() < 1e-9);
+        assert!((pts[2].y - 48.0).abs() < 1e-9);
+        assert!(ed.dirty());
+        let out = ed.save().unwrap();
+        assert_eq!(out, p);
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            raw.contains("geom=\"[0.0,0.0,0.0;30.0,40.0,0.0;36.0,48.0,0.0]\""),
+            "{raw}"
+        );
+        assert!(raw.contains("length=\"60.0\""), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert!((model.routes()[0].length - 60.0).abs() < 1e-9);
+        assert_eq!(model.routes()[0].geom.len(), 3);
+        assert!(!ed.dirty());
+        assert!(ed.remove_geometry_point(1).is_ok());
+        assert_eq!(ed.geometry_draft().unwrap().1.len(), 2);
+        let err = ed.remove_geometry_point(0).unwrap_err();
+        assert!(err.contains("至少需要保留 2 个"), "{err}");
+        assert_eq!(ed.geometry_draft().unwrap().1.len(), 2);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn scalar_only_save_preserves_original_geom_text() {
+        let p = temp_file("geomkeep");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().routes[0].name = "只改名字".into();
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("geom=\"[0,0,0;100,0,0]\""), "{raw}");
+        assert!(raw.contains("length=\"100.0\""), "{raw}");
+        assert!(raw.contains("name=\"只改名字\""));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn geometry_overlay_pick_uses_projection_and_pixel_threshold() {
+        let cam = Camera { center_x: 50.0, center_y: 0.0, scale: 1.0 };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let pts = [
+            RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+            RoutePoint { x: 100.0, y: 0.0, z: 0.0 },
+            RoutePoint { x: f64::NAN, y: 0.0, z: 0.0 },
+        ];
+        let s0 = cam.world_to_screen([0.0, 0.0], rect);
+        let s1 = cam.world_to_screen([100.0, 0.0], rect);
+        assert_eq!(
+            pick_geometry_point(&cam, rect, &pts, s0 + egui::vec2(8.0, 0.0), 12.0),
+            Some(0)
+        );
+        assert_eq!(
+            pick_geometry_point(&cam, rect, &pts, s0 + egui::vec2(30.0, 0.0), 12.0),
+            None
+        );
+        assert_eq!(pick_geometry_point(&cam, rect, &pts, s1, 12.0), Some(1));
+        assert!(ed_move_rejects_non_finite());
+    }
+
+    fn ed_move_rejects_non_finite() -> bool {
+        let p = temp_file("geomnan");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ok = !ed.move_geometry_point(0, f64::NAN, 10.0);
+        let _ = std::fs::remove_file(p);
+        ok
     }
 
     fn temp_file(tag: &str) -> PathBuf {
