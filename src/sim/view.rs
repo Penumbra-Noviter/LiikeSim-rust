@@ -40,6 +40,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Conn;
 use crate::geom::{connector_curve, lane_centerline, lane_edge_polyline, LaneSide};
 use crate::network::{ConnKind, Network};
 #[cfg(test)]
@@ -52,7 +53,10 @@ use crate::network::VehicleType;
 /// `deny_unknown_fields` 只在「新消费者读旧帧」方向有效，反向靠本字段）。
 ///
 /// 语义：同一个数字 = 同一份字段集合与语义；数字变大 = 消费者必须升级。
-pub const VIEW_SCHEMA_VERSION: u32 = 1;
+///
+/// 历史：`1` = 批次 139 初版；`2` = 批次 145 / ADR-13 —— `VehicleFrame` 删除派生布尔
+/// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）。
+pub const VIEW_SCHEMA_VERSION: u32 = 2;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -155,8 +159,8 @@ pub struct RoadView {
 ///
 /// `path` 的端点与内核**逐位一致**：`path[0] == lane_point_at(from, from.length)`、
 /// `path[last] == lane_point_at(to, 0.0)`（`connector_curve` 与 `connector_endpoint_len`
-/// 共用同一套端点算术）。消费者据此在连接器相位（车辆 `pos < 0`）插值时，
-/// 接缝处不会跳变。
+/// 共用同一套端点算术）。消费者据此在连接器相位（车辆 [`VehicleFrame::conn`] 为 `Some`，
+/// 其 `pos ∈ [-length, 0.0]`）插值时，接缝处不会跳变。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectorView {
@@ -594,6 +598,37 @@ impl super::Simulator {
 // 每步一帧
 // ---------------------------------------------------------------------------
 
+/// 车辆当前所处的**连接器身份**（内核 [`Conn`] 的投影）。
+///
+/// 四元组与 [`ConnectorView`] **同键**：用它 join `StaticView.connectors` 就能拿到
+/// `path` / `length` / `node_id` / `link_index` / `kind`。该四元组在 G1 路网 **9/9 唯一**；
+/// 注意 `(to_edge, to_lane)` 本身**多对一**（`3-2→4-2` 与 `3-3→4-2` 并存），不能单独当键。
+///
+/// **不带 `len`**：长度经 join 到 [`ConnectorView::length`] 可取，带上就是第二个长度事实。
+///
+/// 为什么是嵌套结构而不是四个扁平 `Option`：扁平四字段允许「半有半无」的非法状态
+/// （`from_edge = Some` 而 `from_lane = None`），嵌套让该状态不可表达（ADR-13）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnRef {
+    /// 上游路段编号。
+    pub from_edge: i32,
+    /// 上游车道号。
+    pub from_lane: i32,
+    /// 下游路段编号。
+    pub to_edge: i32,
+    /// 下游车道号。
+    pub to_lane: i32,
+}
+
+impl From<Conn> for ConnRef {
+    /// 内核连接器相位 → 投影身份。**`len` 有意不投影**：长度经 join
+    /// `ConnectorView::length` 取，带上就是第二个长度事实（ADR-13）。
+    fn from(c: Conn) -> Self {
+        Self { from_edge: c.from_edge, from_lane: c.from_lane, to_edge: c.to_edge, to_lane: c.to_lane }
+    }
+}
+
 /// 一辆车在一帧里的状态。
 ///
 /// `x` / `y` / `heading` 与内核观察者 seam（`sim::observer::VehicleSample`）**同一实现**：
@@ -619,15 +654,27 @@ pub struct VehicleFrame {
     pub width: f64,
     /// 车型 id。
     pub type_id: i32,
-    /// 当前所在路段编号。
+    /// 当前所在路段编号（连接器相位时是**下游**路段）。
     pub edge: i32,
-    /// 当前所在车道号。
+    /// 当前所在车道号（连接器相位时是**下游**车道）。
     pub lane: i32,
-    /// 车道里程（米）。**`pos < 0` 表示车在连接器上**（`pos = progress - conn.length`），
-    /// 此时 `edge` 是**下游**路段、坐标沿连接器插值 ⇒ 消费者画图时要走 `connector.path`。
+    /// 车道里程（米）。
+    ///
+    /// **连接器相位时**（[`Self::conn`] 为 `Some`）该值是**负的**（`pos = progress - conn.length`；
+    /// 上界是 `0.0`、不是严格负 —— 端点重合时恰为 `0.0`）。画图须经 [`ConnRef`] 的四个键
+    /// join `StaticView.connectors` 取 `path`，**不要**按 `(edge, lane)` 猜连接器。
+    ///
+    /// **`conn: None` 且 `pos < 0`** 不是连接器相位，而是**未校验投放**的退化落位
+    /// （`addVehicle` 的 `position` 不校验范围，原版同）：该车在路段车道上，几何由
+    /// `Vehicle::x_y` 向后外推；统计口径按 `Vehicle::on_road_phase()` 把它剔除。
     pub pos: f64,
-    /// 是否在连接器上（等价于 `pos < 0.0`，为消费者省一次比较；两者永远同值）。
-    pub on_connector: bool,
+    /// 车辆当前所处的**连接器身份**（`None` = 在路段车道上）。
+    ///
+    /// **这是「在不在连接器相位」的唯一答案**：消费者问 `conn.is_some()`，不要再看 [`Self::pos`]
+    /// 的符号 —— 内核把该编码的读出点收在 `Vehicle::on_road_phase()` 一处，投影不重推
+    /// （旧实现写 `pos < 0.0` 派生出 `on_connector` 布尔，在 `conn: None && pos < 0` 与
+    /// `conn: Some && pos == 0.0` 两种可达状态上都给了相反答案，见 ADR-13）。
+    pub conn: Option<ConnRef>,
 }
 
 /// 本步的进出场事件（**本步增量**，不是累计）。
@@ -830,7 +877,7 @@ impl super::Simulator {
                         edge: v.edge,
                         lane: v.lane,
                         pos: v.pos,
-                        on_connector: v.pos < 0.0,
+                        conn: v.conn.map(ConnRef::from),
                     }
                 })
                 .collect(),
@@ -1309,12 +1356,18 @@ mod tests {
         for (id, lane, pos) in [("v3", 1, 10.0), ("v1", 2, 20.0), ("v2", 3, 30.0)] {
             put_car(&mut sim, id, 1, lane, pos);
         }
+        // 再加一辆**连接器相位**车：否则下面的 `conn` 断言只覆盖 `None` 一侧，
+        // 把 `conn: v.conn.map(ConnRef::from)` 换成 `conn: None` 也不会红（变异实测发现）。
+        // `edge`/`lane` 用**下游**（2/1）：内核在连接器相位就是这么置的，夹具必须自洽。
+        put_car(&mut sim, "v4", 2, 1, -2.0);
+        sim.test_vehicles_mut().get_mut("v4").expect("车在表里").conn =
+            Some(Conn { from_edge: 1, from_lane: 1, to_edge: 2, to_lane: 1, len: 5.0 });
         let f = sim.view_frame(1);
         let samples = sim.vehicle_samples();
         assert_eq!(f.vehicles.len(), sim.vehicle_count());
         assert_eq!(f.vehicles.len(), samples.len());
         let ids: Vec<&str> = f.vehicles.iter().map(|v| v.id.as_str()).collect();
-        assert_eq!(ids, vec!["v1", "v2", "v3"], "vehicles 按 id 字典序升序");
+        assert_eq!(ids, vec!["v1", "v2", "v3", "v4"], "vehicles 按 id 字典序升序");
         for (fv, s) in f.vehicles.iter().zip(samples.iter()) {
             assert_eq!(fv.id, s.id, "两侧顺序必须逐项对应");
             let (x, y) = s.x_y();
@@ -1330,22 +1383,71 @@ mod tests {
             assert_eq!(fv.length, s.vehicle.params.length);
             assert_eq!(fv.width, s.vehicle.params.width);
             assert_eq!(
-                fv.on_connector,
-                s.vehicle.pos < 0.0,
-                "on_connector 必须等价于 pos < 0"
+                fv.conn,
+                s.vehicle.conn.map(ConnRef::from),
+                "投影必须整体带出内核的 conn（两侧同用 From<Conn>，本断言只能抓「漏投影」；\
+                 映射本身由下面两条硬编码字面量的测试守住）"
             );
         }
     }
 
+    /// 回归（ADR-13 假阳性支）：`conn: None && pos < 0` **不是**连接器相位。
+    ///
+    /// `addVehicle` 的 `position` 不校验范围（`vehicle.rs` 的 `Vehicle::on_road_phase` 文档里有实测），
+    /// 这类车在路段上。旧实现按 `pos < 0.0` 报 `on_connector = true` ⇒ 把路段车报成连接器车。
     #[test]
-    fn frame_vehicle_on_a_connector_keeps_a_negative_pos() {
+    fn frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector() {
         let net = highm_topology_net(true);
         let mut sim = Simulator::new(net, 0.1);
         put_car(&mut sim, "c1", 2, 1, -5.0);
         let f = sim.view_frame(1);
         let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
-        assert_eq!(v.pos, -5.0, "连接器上的 pos 原样为负，不得夹到 0");
-        assert!(v.on_connector, "pos < 0 ⇒ on_connector");
+        assert_eq!(v.pos, -5.0, "退化落位的负里程原样带出，不得夹到 0");
+        assert!(
+            v.conn.is_none(),
+            "`conn: None` ⇒ 在路段车道上；负里程是未校验投放的退化落位，不是连接器相位"
+        );
+        assert!(v.x.is_finite() && v.y.is_finite(), "负里程坐标仍然有限");
+    }
+
+    /// 回归（ADR-13 假阴性支）：`conn: Some && pos == 0.0`（端点重合）**是**连接器相位。
+    ///
+    /// 旧实现按 `pos < 0.0` 报 `false`，与 `on_road_phase()` 的 `false` 叠加 ⇒ 两个谓词同时说
+    /// 「不是连接器也不是路段」。端点重合由 `Landing::on_connector` 产生（TD-101 判定当前路网不可达，
+    /// 换路网必须复核）—— 这里用测试夹具直接构造该状态。
+    #[test]
+    fn frame_vehicle_on_connector_endpoint_is_still_on_the_connector() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        put_car(&mut sim, "c1", 2, 1, 0.0);
+        let conn = Conn { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1, len: 5.0 };
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn = Some(conn);
+        let f = sim.view_frame(1);
+        let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
+        assert_eq!(v.pos, 0.0, "端点重合：里程恰为 0");
+        assert_eq!(
+            v.conn,
+            Some(ConnRef { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1 }),
+            "身份必须原样带出四元组（`len` 不进 DTO，经 join 到 StaticView.connectors 取）"
+        );
+    }
+
+    /// 回归（ADR-13 正向支）：真实连接器相位（`pos < 0` 且 `conn: Some`）的字段逐项正确。
+    #[test]
+    fn frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        put_car(&mut sim, "c1", 2, 1, -3.5);
+        let conn = Conn { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1, len: 5.0 };
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn = Some(conn);
+        let f = sim.view_frame(1);
+        let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
+        assert_eq!(v.pos, -3.5, "连接器上的 pos 原样为负，不得夹到 0");
+        assert_eq!(
+            v.conn,
+            Some(ConnRef { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1 }),
+            "相位由身份回答，不由 pos 的符号重推"
+        );
         assert!(v.x.is_finite() && v.y.is_finite(), "连接器上坐标仍然有限");
     }
 
@@ -1681,10 +1783,55 @@ mod tests {
         for _ in 0..20 {
             sim.step();
         }
+        // 本夹具不投车 ⇒ 20 步后 `vehicles` 是空的，`conn` 的两种线格式都不会被往返
+        // （Falsify 实测发现：`skip_serializing_if` / 字段改名都能让全套测试保持绿）。
+        // 手动摆一辆连接器相位车 + 一辆路段车，并断言两种形态都在 JSON 里出现。
+        put_car(&mut sim, "c1", 2, 1, -2.0);
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn =
+            Some(Conn { from_edge: 1, from_lane: 1, to_edge: 2, to_lane: 1, len: 5.0 });
+        put_car(&mut sim, "r1", 1, 1, 10.0);
         let frame = sim.view_frame(3);
+        assert!(
+            frame.vehicles.iter().any(|v| v.conn.is_some()),
+            "往返夹具必须含一辆连接器相位车，否则 `conn: Some` 的线格式从未被测"
+        );
+        assert!(
+            frame.vehicles.iter().any(|v| v.conn.is_none()),
+            "往返夹具必须含一辆路段车，否则 `conn: None` 的线格式从未被测"
+        );
         let json = serde_json::to_string(&frame).expect("FrameView 可序列化");
+        assert!(
+            json.contains(r#""conn":{"from_edge":1,"from_lane":1,"to_edge":2,"to_lane":1}"#),
+            "连接器相位必须序列化成四元组对象，实得片段：{}",
+            &json[..json.len().min(400)]
+        );
+        assert!(json.contains(r#""conn":null"#), "路段相位必须序列化成 null");
         let back: FrameView = serde_json::from_str(&json).expect("FrameView 可反序列化");
         assert_eq!(back, frame, "FrameView 往返必须逐字段相等");
+    }
+
+    /// **过期 schema 版本必须被拒**（`expect_view_schema_version`）。
+    ///
+    /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
+    /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
+    /// 这里用**字面量 1**（ADR-13 之前的版本）构造旧帧，不随 `VIEW_SCHEMA_VERSION` 漂移。
+    #[test]
+    fn deserialization_rejects_an_older_schema_version() {
+        let good = format!(
+            r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
+            "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
+            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            VIEW_SCHEMA_VERSION
+        );
+        serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
+        let older = good.replace(
+            &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
+            r#""schema_version":1"#,
+        );
+        assert!(
+            serde_json::from_str::<FrameView>(&older).is_err(),
+            "旧版本帧必须被拒，否则消费者会静默按旧语义解释新字段"
+        );
     }
 
     /// **未知字段必须被拒**（`deny_unknown_fields`）。
@@ -1693,11 +1840,14 @@ mod tests {
     /// 也不要静默丢掉不认识的字段然后按旧语义画出一幅错的图。
     #[test]
     fn deserialization_rejects_unknown_fields() {
-        let good = r#"{"schema_version":1,"seq":0,"sim_time":0.0,"vehicles":[],
-            "events":{"departed":[],"arrived":[]},"signals":[],"lane_overlays":[],
-            "rsu":null,"obstacles":[],"people":[],"detectors":[]}"#;
+        let good = format!(
+            r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
+            "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
+            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            VIEW_SCHEMA_VERSION
+        );
         // 阳性对照：不带多余字段时必须能解析（否则下面的「被拒」可能只是 JSON 本身写错了）。
-        serde_json::from_str::<FrameView>(good).expect("干净 JSON 必须可解析");
+        serde_json::from_str::<FrameView>(&good).expect("干净 JSON 必须可解析");
 
         let with_unknown = good.replace(r#""seq":0"#, r#""seq":0,"bogus":1"#);
         assert!(
@@ -1714,7 +1864,8 @@ mod tests {
         // StaticView 同理。
         let net = highm_topology_net(true);
         let json = serde_json::to_string(&StaticView::from_network(&net, 0.1)).expect("可序列化");
-        let with_unknown = json.replace(r#""schema_version":1"#, r#""schema_version":1,"bogus":1"#);
+        let version_key = format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#);
+        let with_unknown = json.replace(&version_key, &format!("{version_key},\"bogus\":1"));
         assert!(
             serde_json::from_str::<StaticView>(&with_unknown).is_err(),
             "StaticView 的未知字段必须被拒"
@@ -1730,13 +1881,14 @@ mod tests {
         let net = highm_topology_net(true);
         let static_view = StaticView::from_network(&net, 0.1);
         let json = serde_json::to_string(&static_view).expect("可序列化");
+        let version_key = format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#);
         assert!(
-            json.contains(r#""schema_version":1"#),
-            "schema_version 必须序列化成整数 1，实得 JSON 片段：{}",
+            json.contains(&version_key),
+            "schema_version 必须序列化成整数 {VIEW_SCHEMA_VERSION}，实得 JSON 片段：{}",
             &json[..json.len().min(120)]
         );
         assert!(
-            !json.contains(r#""schema_version":1.0"#),
+            !json.contains(&format!(r#""schema_version":{VIEW_SCHEMA_VERSION}.0"#)),
             "schema_version 不得带小数点"
         );
         // 相位号 / 灯位号 / 车型 id 都是整数语义。

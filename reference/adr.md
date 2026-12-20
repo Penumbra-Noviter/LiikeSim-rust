@@ -252,3 +252,47 @@
 - **选择**：取消「不做 GUI」定位。文档中原本以「项目定位/不在范围」为由的条目，改为「当前未实现 / 当前形态不可达」，并写明补齐 GUI/编辑器时须按原版能力实现（#38 接入 GUI 输入表并绑定 runtime；#41 结果面板、六类图与两个 CSV；#64 `emergency` 内存属性及仿真核消费路径；信号灯色上色 `lampChange()` 等）。
 - **影响**：当前默认路径与 68 条 socket 协议行为不变（仅文档与注释/CLI 文案更新）；同步更新 `README.md`、`PROJECT_REFERENCE.md`、`reference/known-differences*.md`、`reference/adr.md`、`scripts/dist_usage.md`、`wiki/socket-api.md` 与相关源码注释。后续 GUI 工作另立工单并按需新增 ADR/验收口径。
 
+### ADR-13：连接器相位改由**身份**表达（`VehicleFrame.conn`），删除派生布尔 `on_connector`（2026-12-20，批次 145 / TD-219）
+
+- **触发**：`src/sim/view.rs` 架构审查候选 C1（`TECH_DEBT.md` 的 TD-219）。`view_frame` 写 `on_connector: v.pos < 0.0`，
+  而内核在 `Vehicle::on_road_phase` 的文档里明写「里程为负 ⇒ 车在连接器相位」这条编码的**唯一读出点**在那里，
+  并要求其它消费者**不要再写 `v.pos < 0.0`**。该布尔在**两个方向**上都错，且测试把错名锁成了「对的」。
+- **前提拆解**：
+  - **不可变事实**：① 内核的权威结构化答案是 `Vehicle.conn: Option<Conn>`（已是 `pub`，`Conn` = 四元组 + `len`）；
+    ② `on_road_phase()` 是**统计口径**谓词而非纯相位谓词 —— 它是合取 `conn.is_none() && pos >= 0.0`，
+    对 `conn: None && pos < 0`（`addVehicle` 不校验 `position` 范围，实测可达）返回 `false`，正是为了保住
+    三处统计的既有口径；③ `Landing::on_connector` 让 `conn: Some && pos == 0.0`（端点重合）成为**可表达**状态
+    （TD-101 判定当前路网不可达，换路网必须复核）；④ 连接器四元组在 G1 路网 **9/9 唯一**，而 `(to_edge, to_lane)` 有重复
+    （`3-2→4-2` 与 `3-3→4-2` 并存）；⑤ `view` 模块当前**无任何生产消费者**（默认路径不调用，G1 逐字节不变）。
+  - **习得惯例被重估**：「DTO 给个布尔，省消费者一次比较」——这个便利的代价是**让消费者与内核各自重推同一编码**。
+    布尔一旦与身份并列，两者就可能互相矛盾；本缺陷的两种错向正是这么来的。便利不成立：`conn.is_some()` 就是那一次比较。
+- **可选方案**：
+  1. 保留 `on_connector`，改由 `v.conn.is_some()` 派生，另加身份字段 —— 字段只增不减，但同一事实两个说法，
+     将来仍可能被写歪（这正是缺陷成因）。
+  2. 保留 `on_connector`，改由 `!v.on_road_phase()` 派生 —— 仍是错的：`on_road_phase()` 对
+     `conn: None && pos < 0` 返回 `false`，取反得 `true`，把路段上的车报成连接器（假阳性照旧）。
+  3. **删除 `on_connector`，只留 `conn: Option<ConnRef>`** —— 相位 = `conn.is_some()`，身份即答案。
+- **最终选择**：✅ **方案 3**（用户在三问中确认；另两问：身份用**嵌套** `ConnRef{from_edge, from_lane, to_edge, to_lane}`
+  **不带 `len`**；`VIEW_SCHEMA_VERSION` **1 → 2**）。
+- **理由**：
+  - **结构强于派生**：身份是唯一事实，布尔是它的一个投影；删掉布尔就不存在「两个说法打架」的状态空间。
+  - **两个错向同时修好**：`conn: None && pos < 0` 报「在路段上」（真值，几何仍由 `x_y` 向后外推）；
+    `conn: Some && pos == 0.0` 报「在连接器上」（真值）。旧布尔在这两种车上都给了相反答案。
+  - **接口变得可执行**：`view.rs` 旧文档指引「`pos < 0` ⇒ 画图走 `connector.path`」，但 `VehicleFrame` 没有
+    `from_edge`/`from_lane` 而 `(to_edge, to_lane)` 多对一 ⇒ 消费者**无法** join。四元组正是 `StaticView.connectors` 的 join key。
+  - **嵌套而非四个扁平 `Option`**：扁平四字段允许 `from_edge = Some` 而 `from_lane = None` 的非法半态；
+    嵌套使「半有半无」不可表达（与 `Conn` 同构，`From<Conn>` 单向映射，映射逻辑只有一处）。
+  - **不带 `len`**：长度经 join 到 `StaticView.connectors.length` 可取；带上就是第二个长度事实。
+  - **抬版本零成本**：模块注释已写「不兼容的字段增删必须抬版本号」；当前无消费者，晚抬要破消费者。
+- **影响**：
+  - 正面：投影 DTO 不再重推内核编码；`view.rs` 与 `vehicle.rs` 的「唯一读出点」声明重新自洽；测试从「锁错名」变成
+    锁真值（新增两条回归：`conn: None && pos < 0` 不算连接器相位、`conn: Some && pos == 0.0` 算）。
+  - 代价：`VehicleFrame` 字段集不兼容变更（`VIEW_SCHEMA_VERSION = 2`）；`pos` 的文档语义改为「连接器相位时 `pos ∈
+    [-len, 0]` 且 `conn.is_some()`」，并点明 `conn: None && pos < 0` 是**未校验投放**的退化落位而非连接器相位。
+  - 不做：不改 `on_road_phase()`（它是统计口径，三处统计依赖其合取语义）；不动 `Landing::on_connector` 的端点重合
+    （TD-101）；不新增 `LS_*`；不动默认路径。
+- **证伪面（本 ADR 可能被什么推翻）**：① 若将来证明「投影必须与统计口径同义」——即消费者要求「统计意义上的连接器相位」
+  而非「结构意义上的连接器身份」——则需另加一个**显式命名**的统计谓词（如 `counts_as_connector_phase`），
+  而不是把布尔塞回 DTO；② 若换路网后四元组不再唯一（`network.rs` 允许重复连接器），join key 失效，须改带 `index` 字段；
+  ③ 若 `conn: Some && pos == 0.0` 在默认路网变为可达且语义需要区分「端点」与「连接器内部」，须再抬版本。
+
