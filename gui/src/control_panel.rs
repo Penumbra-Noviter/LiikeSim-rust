@@ -63,6 +63,15 @@ pub struct ControlPanel {
     pub rsu_id: String,
     /// 目标限速（km/h）。
     pub rsu_kmh: f64,
+    // ---- 障碍物 ----
+    /// 障碍物类型（默认落石）。
+    pub obs_kind: String,
+    /// 尺寸。
+    pub obs_size: f64,
+    /// 中心 x。
+    pub obs_x: f64,
+    /// 中心 y。
+    pub obs_y: f64,
     // ---- 日志 ----
     /// 结果日志（最新在前）。
     pub log: VecDeque<ControlLogEntry>,
@@ -86,6 +95,10 @@ impl Default for ControlPanel {
             lane_banned: String::new(),
             rsu_id: "RSU_1".to_string(),
             rsu_kmh: 60.0,
+            obs_kind: "落石".to_string(),
+            obs_size: 5.0,
+            obs_x: 0.0,
+            obs_y: 0.0,
             log: VecDeque::new(),
             last_error: None,
             log_epoch: None,
@@ -174,6 +187,16 @@ impl ControlPanel {
         }
     }
 
+    /// 构造添加障碍物操作。
+    pub fn request_add_obstacle(&self) -> RuntimeOp {
+        RuntimeOp::AddObstacle {
+            kind: self.obs_kind.trim().to_string(),
+            size: self.obs_size,
+            x: self.obs_x,
+            y: self.obs_y,
+        }
+    }
+
     /// 记录一条 worker 回传的控制结果（最新在前，超限丢最旧）。
     ///
     /// 若结果来自新 epoch，先清空旧 epoch 日志。
@@ -218,6 +241,23 @@ pub fn parse_banned_types(text: &str) -> Result<Vec<i32>, String> {
         types.push(value);
     }
     Ok(types)
+}
+
+/// 当前帧障碍物列表的展示行（保持追加顺序与同 id 多块，不去重）。
+pub fn obstacle_rows(frame: Option<&FrameView>) -> Vec<String> {
+    frame
+        .map(|f| {
+            f.obstacles
+                .iter()
+                .map(|o| {
+                    format!(
+                        "{} {} @ ({:.1}, {:.1})",
+                        o.id, o.obstacle_type, o.center[0], o.center[1]
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// 画运行期控制浮窗；返回本帧用户触发的操作（`None` = 无动作 / 浮窗未打开）。
@@ -354,6 +394,33 @@ pub fn control_panel_ui(
             if ui.button("设置RSU限速").clicked() {
                 panel.last_error = None;
                 requested = Some(panel.request_set_rsu_speed_limit());
+            }
+            ui.separator();
+            ui.strong("障碍物");
+            egui::Grid::new("control_obstacle_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("类型");
+                    ui.add(egui::TextEdit::singleline(&mut panel.obs_kind).desired_width(100.0));
+                    ui.end_row();
+                    ui.label("尺寸");
+                    ui.add(egui::DragValue::new(&mut panel.obs_size).speed(0.5));
+                    ui.end_row();
+                    ui.label("中心 x");
+                    ui.add(egui::DragValue::new(&mut panel.obs_x).speed(1.0));
+                    ui.end_row();
+                    ui.label("中心 y");
+                    ui.add(egui::DragValue::new(&mut panel.obs_y).speed(1.0));
+                    ui.end_row();
+                });
+            if ui.button("添加障碍物").clicked() {
+                panel.last_error = None;
+                requested = Some(panel.request_add_obstacle());
+            }
+            let rows = obstacle_rows(info.frame);
+            ui.label(format!("当前障碍物（{}）", rows.len()));
+            for row in &rows {
+                ui.label(row);
             }
             if let Some(err) = &panel.last_error {
                 ui.colored_label(egui::Color32::from_rgb(255, 130, 120), err);
@@ -611,5 +678,46 @@ mod tests {
             assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
         });
         assert_eq!(panel.rsu_id, "RSU_1", "渲染时完成空值预填");
+    }
+
+    #[test]
+    fn obstacle_request_builder_and_rows_keep_append_order() {
+        let mut panel = ControlPanel::default();
+        assert_eq!(panel.obs_kind, "落石");
+        panel.obs_kind = " 落石 ".to_string();
+        panel.obs_size = 4.0;
+        panel.obs_x = 10.0;
+        panel.obs_y = 20.0;
+        assert_eq!(
+            panel.request_add_obstacle(),
+            RuntimeOp::AddObstacle {
+                kind: "落石".to_string(),
+                size: 4.0,
+                x: 10.0,
+                y: 20.0
+            }
+        );
+
+        let mut sim = liikesim_rs::sim::Simulator::new(liikesim_rs::network::Network::default(), 0.1);
+        let op = crate::control::RuntimeOp::AddObstacle {
+            kind: "落石".to_string(),
+            size: 5.0,
+            x: 100.0,
+            y: 200.0,
+        };
+        assert!(crate::control::execute(&mut sim, &op).ok);
+        let op2 = crate::control::RuntimeOp::AddObstacle {
+            kind: "落石".to_string(),
+            size: 3.0,
+            x: 10.0,
+            y: 20.0,
+        };
+        assert!(crate::control::execute(&mut sim, &op2).ok);
+        let frame = sim.view_frame(0);
+        let rows = obstacle_rows(Some(&frame));
+        assert_eq!(rows.len(), 2, "同 id 多块不去重");
+        assert!(rows[0].contains("Rock_0") && rows[0].contains("(100.0, 200.0)"));
+        assert!(rows[1].contains("(10.0, 20.0)"), "保持追加顺序");
+        assert!(obstacle_rows(None).is_empty());
     }
 }

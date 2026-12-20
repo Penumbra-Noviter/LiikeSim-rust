@@ -55,6 +55,10 @@ fn rsu_core(acceleration: bool) -> WorkerCore {
     )
 }
 
+fn obstacle_core() -> WorkerCore {
+    WorkerCore::new_with_config(Network::default(), 0.1, &SimConfig::default())
+}
+
 fn recv_until<F>(handle: &WorkerHandle, mut pred: F, timeout: Duration) -> WorkerEvent
 where
     F: FnMut(&WorkerEvent) -> bool,
@@ -758,4 +762,39 @@ fn control_rsu_success_and_failure_events_carry_expected_refresh() {
     assert_eq!(after, before);
     let frame = core.build_frame();
     assert_eq!(frame.view.rsu.as_ref().expect("RSU").target_kmh, 50.0);
+}
+
+#[test]
+fn control_add_obstacle_refreshes_frame_with_new_block() {
+    let mut core = obstacle_core();
+    let before = core.state();
+    let op = RuntimeOp::AddObstacle {
+        kind: "落石".to_string(),
+        size: 5.0,
+        x: 100.0,
+        y: 200.0,
+    };
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Control(op));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            seq,
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert_eq!(*seq, before.seq);
+            assert!(*ok, "{message}");
+            assert_eq!(message, "添加障碍物成功");
+            let frame = refresh.as_ref().expect("成功带刷新帧");
+            assert_eq!(frame.state, before);
+            assert_eq!(frame.view.obstacles.len(), 1);
+            assert_eq!(frame.view.obstacles[0].obstacle_type, "落石");
+            assert_eq!(frame.view.obstacles[0].center, [100.0, 200.0]);
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    assert_eq!(core.state(), before, "不改 seq/time/playing");
 }

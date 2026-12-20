@@ -73,6 +73,17 @@ pub enum RuntimeOp {
         /// 目标限速（km/h，必须有限且非负）。
         kmh: f64,
     },
+    /// `addObstacle`：添加障碍物（当前主库仅实现 `落石`）。
+    AddObstacle {
+        /// 障碍物类型（`type`，`落石` / `塌方`）。
+        kind: String,
+        /// 尺寸（`size`）。
+        size: f64,
+        /// 中心 x。
+        x: f64,
+        /// 中心 y。
+        y: f64,
+    },
 }
 
 /// 一次控制操作的结果（协议原文，不重写）。
@@ -93,6 +104,7 @@ impl RuntimeOp {
             | Self::SetLaneOpen { .. }
             | Self::SetLaneVehicleTypeRestriction { .. } => "车道",
             Self::SetRsuSpeedLimit { .. } => "RSU",
+            Self::AddObstacle { .. } => "障碍物",
         }
     }
 
@@ -123,6 +135,9 @@ impl RuntimeOp {
             }
             Self::SetRsuSpeedLimit { rsu_id, kmh } => {
                 format!("设置RSU目标限速：{rsu_id} → {kmh} km/h")
+            }
+            Self::AddObstacle { kind, size, x, y } => {
+                format!("添加障碍物：{kind} 尺寸{size} @({x}, {y})")
             }
         }
     }
@@ -198,6 +213,12 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
             liikesim_rs::lane_api::dispatch,
         ),
         RuntimeOp::SetRsuSpeedLimit { rsu_id, kmh } => execute_rsu_speed_limit(sim, rsu_id, *kmh),
+        RuntimeOp::AddObstacle { kind, size, x, y } => dispatch_or_missing(
+            "addObstacle",
+            &json!({"type": kind, "size": size, "x": x, "y": y}),
+            sim,
+            liikesim_rs::obstacle_api::dispatch,
+        ),
     }
 }
 
@@ -404,6 +425,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::{lane_net, rsu_net, signal_net};
     use super::*;
+    use liikesim_rs::network::Network;
 
     fn lane_sim() -> Simulator {
         Simulator::new(lane_net(), 0.1)
@@ -789,5 +811,96 @@ mod tests {
         };
         assert_eq!(op.family(), "RSU");
         assert!(op.label().contains("RSU_1") && op.label().contains("45"));
+    }
+
+    #[test]
+    fn add_obstacle_rock_appends_blocks_in_order_with_shared_id() {
+        let mut sim = Simulator::new(Network::default(), 0.1);
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::AddObstacle {
+                kind: "落石".to_string(),
+                size: 5.0,
+                x: 100.0,
+                y: 200.0,
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "添加障碍物成功");
+        let first = sim.view_frame(0).obstacles;
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "Rock_0");
+        assert_eq!(first[0].obstacle_type, "落石");
+        assert_eq!(first[0].center, [100.0, 200.0]);
+        assert!(!first[0].points.is_empty(), "落石轮廓顶点非空");
+
+        let second = execute(
+            &mut sim,
+            &RuntimeOp::AddObstacle {
+                kind: "落石".to_string(),
+                size: 3.0,
+                x: 10.0,
+                y: 20.0,
+            },
+        );
+        assert!(second.ok);
+        let view = sim.view_frame(0).obstacles;
+        assert_eq!(view.len(), 2, "追加而不覆盖");
+        assert_eq!(view[0].center, [100.0, 200.0], "保持追加顺序");
+        assert_eq!(view[1].center, [10.0, 20.0]);
+        assert_eq!(view[0].id, view[1].id, "同 id 多块并存，不以 id 去重");
+    }
+
+    #[test]
+    fn add_obstacle_failures_keep_table_and_report_protocol_text() {
+        let mut sim = Simulator::new(Network::default(), 0.1);
+        let collapse = execute(
+            &mut sim,
+            &RuntimeOp::AddObstacle {
+                kind: "塌方".to_string(),
+                size: 5.0,
+                x: 0.0,
+                y: 0.0,
+            },
+        );
+        assert!(!collapse.ok);
+        assert_eq!(collapse.message, "添加障碍物失败：塌方事件尚未实现");
+
+        let unknown = execute(
+            &mut sim,
+            &RuntimeOp::AddObstacle {
+                kind: "巨石".to_string(),
+                size: 5.0,
+                x: 0.0,
+                y: 0.0,
+            },
+        );
+        assert!(!unknown.ok);
+        assert_eq!(unknown.message, "添加障碍物失败：未知的障碍物类型: 巨石");
+
+        let nan = execute(
+            &mut sim,
+            &RuntimeOp::AddObstacle {
+                kind: "落石".to_string(),
+                size: f64::NAN,
+                x: 0.0,
+                y: 0.0,
+            },
+        );
+        assert!(!nan.ok, "NaN 经 JSON 序列化为 null → 主库拒为参数错误");
+        assert_eq!(nan.message, "请求失败：size不是数字类型");
+        assert!(sim.view_frame(0).obstacles.is_empty(), "失败不落表");
+    }
+
+    #[test]
+    fn obstacle_family_and_label_are_stable() {
+        let op = RuntimeOp::AddObstacle {
+            kind: "落石".to_string(),
+            size: 5.0,
+            x: 1.5,
+            y: 2.5,
+        };
+        assert_eq!(op.family(), "障碍物");
+        assert!(op.label().contains("落石") && op.label().contains("(1.5, 2.5)"));
     }
 }
