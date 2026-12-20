@@ -24,7 +24,7 @@ pub const MAX_SPEED: f64 = 16.0;
 pub const DEFAULT_SPEED: f64 = 1.0;
 
 /// GUI 下发给 worker 的命令。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SimCommand {
     /// 以当前速度倍率推进仿真。
     Play,
@@ -36,6 +36,10 @@ pub enum SimCommand {
     Reset,
     /// 设置速度倍率（自动 clamp 到 `[MIN_SPEED, MAX_SPEED]`）。
     SetSpeed(f64),
+    /// 原子切换路网：加载成功才替换仿真（沿用当前 dt 与构造时的 `SimConfig`），
+    /// `seq = 0`、`epoch += 1`、暂停、清 finished，重发 `Static` + `Frame`；
+    /// 加载失败保持当前仿真与 epoch/seq 不变，仅回 `Error`。
+    LoadNetwork(PathBuf),
     /// 请求 worker 线程退出。
     Shutdown,
 }
@@ -119,6 +123,8 @@ pub fn interval_for(speed: f64, dt: f64) -> Duration {
 /// 线程封装见 [`WorkerHandle::spawn`]；本结构可独立单测（不需要窗口或 socket）。
 pub struct WorkerCore {
     sim: Simulator,
+    /// 构造时的配置（`LoadNetwork` 重建 `Simulator` 时沿用，保证环境变量口径一致）。
+    cfg: SimConfig,
     seq: u64,
     epoch: u64,
     playing: bool,
@@ -136,6 +142,7 @@ impl WorkerCore {
     pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
         Self {
             sim: Simulator::new_with_config(net, dt, cfg),
+            cfg: cfg.clone(),
             seq: 0,
             epoch: 0,
             playing: false,
@@ -229,6 +236,24 @@ impl WorkerCore {
         Some(self.build_frame())
     }
 
+    /// 原子切换路网：成功 = 用新路网重建 `Simulator`（沿用当前 dt 与构造时的 `SimConfig`）、
+    /// `seq = 0`、`epoch += 1`、暂停、清 finished；失败 = 返回 `Err` 且**不改动任何状态**
+    /// （epoch / seq / 当前仿真 / 播放态全部保持原位）。
+    pub fn load_network(&mut self, path: &std::path::Path) -> Result<(StaticView, FrameEnvelope), String> {
+        // 先在局部变量里完成解析与构造：任何一步失败都不触碰 self。
+        let net = liikesim_rs::network::load_network(path)?;
+        let dt = self.sim.dt();
+        let new_sim = Simulator::new_with_config(net, dt, &self.cfg);
+        self.sim = new_sim;
+        self.seq = 0;
+        self.epoch += 1;
+        self.playing = false;
+        self.finished = false;
+        let static_view = self.sim.view_static();
+        let frame = self.build_frame();
+        Ok((static_view, frame))
+    }
+
     /// 复位：重建仿真、`seq = 0`、`epoch += 1`、暂停、清除 finished；
     /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
@@ -281,6 +306,22 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
             core.set_speed(speed);
             (vec![WorkerEvent::Status(core.state())], false)
         }
+        SimCommand::LoadNetwork(path) => match core.load_network(&path) {
+            Ok((static_view, frame)) => {
+                let epoch = frame.epoch;
+                (
+                    vec![
+                        WorkerEvent::Static {
+                            epoch,
+                            view: Arc::new(static_view),
+                        },
+                        WorkerEvent::Frame(frame),
+                    ],
+                    false,
+                )
+            }
+            Err(message) => (vec![WorkerEvent::Error(message)], false),
+        },
         SimCommand::Shutdown => (Vec::new(), true),
     }
 }

@@ -353,3 +353,163 @@ fn worker_play_emits_frames_and_pause_stops_playback_state() {
     drop(handle);
     let _ = std::fs::remove_file(&path);
 }
+const ALT_XML: &str = r#"<root>
+  <routes>
+    <route roadNo="7" laneNum="1" length="250.0" width="3.5" geom="[0,0,0;250,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="7" laneNo="1" speed="22.0" width="3.5"/>
+  </lanes>
+</root>"#;
+
+fn temp_network_with(tag: &str, xml: &str) -> PathBuf {
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!(
+        "liikesim_gui_test_{}_{}_{}.xml",
+        std::process::id(),
+        tag,
+        id
+    ));
+    std::fs::write(&path, xml).expect("写临时路网");
+    path
+}
+
+#[test]
+fn load_network_swaps_sim_and_bumps_epoch_atomically() {
+    let mut core = minimal_core("load_ok");
+    assert_eq!(core.static_view().roads[0].edge, 1);
+    let _ = core.step_once();
+    let _ = core.step_once();
+    core.set_playing(true);
+    core.set_speed(2.0);
+
+    let alt = temp_network_with("alt", ALT_XML);
+    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork(alt.clone()));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 2, "成功 = Static + Frame 事件序列");
+    match &events[0] {
+        WorkerEvent::Static { epoch, view } => {
+            assert_eq!(*epoch, 1, "新 epoch");
+            assert_eq!(view.roads.len(), 1);
+            assert_eq!(view.roads[0].edge, 7, "静态视图来自新路网");
+            assert!((view.roads[0].length - 250.0).abs() < 1e-9);
+        }
+        other => panic!("首事件应为 Static，实际 {other:?}"),
+    }
+    match &events[1] {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.epoch, 1);
+            assert_eq!(frame.state.epoch, 1);
+            assert_eq!(frame.state.seq, 0, "seq 归零");
+            assert_eq!(frame.view.seq, 0);
+            assert_eq!(frame.state.sim_time, 0.0);
+            assert!(!frame.state.playing, "切换后暂停");
+            assert!(!frame.state.finished);
+            assert!((frame.state.dt - 0.1).abs() < 1e-12, "沿用当前 dt");
+            assert_eq!(frame.view.vehicles.len(), 0);
+        }
+        other => panic!("次事件应为 Frame，实际 {other:?}"),
+    }
+    assert_eq!(core.epoch(), 1);
+    assert_eq!(core.seq(), 0);
+    assert!(!core.playing());
+    assert!((core.speed() - 2.0).abs() < 1e-12, "速度倍率保留");
+    assert_eq!(core.static_view().roads[0].edge, 7);
+    let _ = std::fs::remove_file(&alt);
+}
+
+#[test]
+fn load_network_failure_keeps_sim_epoch_seq_and_still_steppable() {
+    let mut core = minimal_core("load_fail");
+    let _ = core.step_once();
+    let _ = core.step_once();
+    core.set_playing(true);
+    let before = core.state();
+    assert_eq!(before.seq, 2);
+    assert!(before.playing);
+
+    let missing = std::env::temp_dir().join(format!(
+        "liikesim_gui_missing_load_{}_{}.xml",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_file(&missing);
+    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork(missing));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1, "失败只回一个 Error，无 Static/Frame");
+    match &events[0] {
+        WorkerEvent::Error(message) => assert!(!message.is_empty()),
+        other => panic!("失败应回 Error，实际 {other:?}"),
+    }
+    let after = core.state();
+    assert_eq!(before, after, "失败必须保持仿真/epoch/seq/播放态全部不变");
+    assert_eq!(core.static_view().roads[0].edge, 1, "仍为旧路网");
+    let step = core.step_once().expect("失败后仍可继续单步");
+    assert_eq!(step.epoch, 0);
+    assert_eq!(step.state.seq, 3);
+    assert!(step.state.playing, "播放态未被失败加载打断");
+}
+
+#[test]
+fn worker_thread_load_network_emits_new_epoch_or_error_and_stays_usable() {
+    let path = temp_network("worker_load");
+    let alt = temp_network_with("worker_alt", ALT_XML);
+    let handle = WorkerHandle::spawn(path.clone(), 0.1, Arc::new(|| {}));
+    let _ = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 0 && f.state.seq == 0),
+        Duration::from_secs(5),
+    );
+
+    assert!(handle.send(SimCommand::LoadNetwork(alt.clone())));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Static { epoch, .. } if *epoch == 1),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Static { epoch, view } => {
+            assert_eq!(epoch, 1);
+            assert_eq!(view.roads[0].edge, 7);
+        }
+        other => panic!("应为新 epoch 的 Static，实际 {other:?}"),
+    }
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 1 && f.state.seq == 0),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Frame(frame) => {
+            assert!(!frame.state.playing);
+            assert_eq!(frame.state.sim_time, 0.0);
+        }
+        other => panic!("应为新 epoch 的 Frame，实际 {other:?}"),
+    }
+
+    let missing = std::env::temp_dir().join(format!(
+        "liikesim_gui_missing_load_{}_{}.xml",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_file(&missing);
+    assert!(handle.send(SimCommand::LoadNetwork(missing)));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Error(_)),
+        Duration::from_secs(5),
+    );
+    assert!(matches!(ev, WorkerEvent::Error(_)));
+
+    // 失败后 worker 仍可用：Step 在新 epoch=1 上继续，seq=1。
+    assert!(handle.send(SimCommand::Step));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 1 && f.state.seq == 1),
+        Duration::from_secs(5),
+    );
+    assert!(matches!(ev, WorkerEvent::Frame(_)));
+    drop(handle);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&alt);
+}

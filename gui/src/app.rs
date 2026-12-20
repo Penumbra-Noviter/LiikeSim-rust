@@ -22,6 +22,7 @@ use crate::events::{self, EventLog};
 use crate::fonts;
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::interp::{self, FrameInterpolator};
+use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::signals;
@@ -209,6 +210,12 @@ pub struct GuiApp {
     interp: FrameInterpolator,
     /// 实时曲线系列历史（按接受帧采样；epoch 变化清空）。
     history: SeriesHistory,
+    /// 当前路网文件路径（初始来自 `--net`，成功切换后更新）。
+    net_path: PathBuf,
+    /// 路网文件选择器状态（界面内对话框）。
+    picker: NetworkPicker,
+    /// 已发出 `LoadNetwork`、等待新 epoch 的 `Static` 确认成功的路径。
+    pending_load: Option<PathBuf>,
 }
 
 impl GuiApp {
@@ -217,7 +224,7 @@ impl GuiApp {
         install_fonts(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
-        let handle = WorkerHandle::spawn(net_path, dt, notify);
+        let handle = WorkerHandle::spawn(net_path.clone(), dt, notify);
         Self {
             handle,
             view: ViewState::default(),
@@ -229,7 +236,15 @@ impl GuiApp {
             events: EventLog::default(),
             interp: FrameInterpolator::default(),
             history: SeriesHistory::default(),
+            net_path,
+            picker: NetworkPicker::default(),
+            pending_load: None,
         }
+    }
+
+    /// 当前路网路径（诊断用）。
+    pub fn net_path(&self) -> &std::path::Path {
+        &self.net_path
     }
 
     /// 当前选中的车辆 id（诊断用）。
@@ -250,6 +265,11 @@ impl GuiApp {
     fn drain_events(&mut self) {
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
+            if let WorkerEvent::Error(message) = &event {
+                // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
+                self.picker.report_error(message.clone());
+                self.pending_load = None;
+            }
             if let Some(frame) = self.view.apply_event(event) {
                 accepted.push(frame);
             }
@@ -265,6 +285,13 @@ impl GuiApp {
         self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
             self.fit_pending = true;
+            // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
+            if let Some(path) = self.pending_load.take() {
+                self.net_path = path.clone();
+                self.picker.record_loaded(&path);
+                self.picker.last_error = None;
+                self.picker.close();
+            }
         }
     }
 
@@ -294,7 +321,12 @@ impl GuiApp {
                 let _ = self.handle.send(SimCommand::Step);
             }
             if ui.button("复位").clicked() {
+                self.pending_load = None;
                 let _ = self.handle.send(SimCommand::Reset);
+            }
+            ui.separator();
+            if ui.button("打开路网…").clicked() {
+                self.picker.open_with_current(&self.net_path);
             }
             ui.separator();
             ui.label("速度");
@@ -496,6 +528,19 @@ impl eframe::App for GuiApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));
+        // 模态对话框画在所有面板之后（浮在上层）。
+        match net_picker::network_picker_ui(ui, &mut self.picker) {
+            Some(PickerAction::Load(path)) => {
+                self.picker.last_error = None;
+                self.pending_load = Some(path.clone());
+                let _ = self.handle.send(SimCommand::LoadNetwork(path));
+            }
+            Some(PickerAction::Cancel) => {
+                self.pending_load = None;
+                self.picker.close();
+            }
+            None => {}
+        }
     }
 }
 

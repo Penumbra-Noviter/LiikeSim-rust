@@ -12,6 +12,7 @@ pub mod events;
 pub mod fonts;
 pub mod inspect;
 pub mod interp;
+pub mod net_picker;
 pub mod plot;
 pub mod render;
 pub mod signals;
