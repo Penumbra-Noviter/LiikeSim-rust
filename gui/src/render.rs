@@ -216,8 +216,19 @@ pub fn draw_vehicles_selected(
     view: &FrameView,
     selected: Option<&str>,
 ) -> DrawStats {
+    draw_vehicle_list(painter, cam, rect, &view.vehicles, selected)
+}
+
+/// 绘制一份车辆列表（当前帧原值或帧间平滑后的列表），`selected` 命中的车辆高亮。
+pub fn draw_vehicle_list(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    vehicles: &[VehicleFrame],
+    selected: Option<&str>,
+) -> DrawStats {
     let mut stats = DrawStats::default();
-    for vehicle in &view.vehicles {
+    for vehicle in vehicles {
         let Some(corners) = vehicle_corners(vehicle) else {
             stats.vehicles_skipped += 1;
             continue;

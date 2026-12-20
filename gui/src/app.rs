@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
@@ -20,6 +20,7 @@ use crate::controller::{
 };
 use crate::events::{self, EventLog};
 use crate::inspect::{self, InspectorReport, Selection};
+use crate::interp::{self, FrameInterpolator};
 use crate::render::{self, DrawStats};
 use crate::signals;
 
@@ -179,6 +180,8 @@ pub struct GuiApp {
     selection: Selection,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
     events: EventLog,
+    /// 帧间平滑状态（最近两帧 + 到达时刻）。
+    interp: FrameInterpolator,
 }
 
 impl GuiApp {
@@ -197,6 +200,7 @@ impl GuiApp {
             draw_stats: DrawStats::default(),
             selection: Selection::default(),
             events: EventLog::default(),
+            interp: FrameInterpolator::default(),
         }
     }
 
@@ -224,6 +228,7 @@ impl GuiApp {
         }
         for frame in &accepted {
             self.events.push_frame(frame.epoch, &frame.view);
+            self.interp.on_frame(frame, Instant::now());
         }
         self.events.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
@@ -352,17 +357,30 @@ impl GuiApp {
             self.draw_stats.signals_drawn = stats.signals_drawn;
             self.draw_stats.signals_skipped = stats.signals_skipped;
         }
-        if let Some(frame) = &self.view.frame {
-            let stats = render::draw_vehicles_selected(
-                &painter,
-                &self.camera,
-                rect,
-                &frame.view,
-                self.selection.selected(),
-            );
-            self.draw_stats.vehicles_drawn = stats.vehicles_drawn;
-            self.draw_stats.vehicles_skipped = stats.vehicles_skipped;
-            self.draw_stats.vehicles_selected = stats.vehicles_selected;
+        if self.view.frame.is_some() {
+            // 播放态用最近两帧位移外推做帧间平滑；暂停/跳号/首帧时回退当前帧原值。
+            let playing = self.view.status.as_ref().is_some_and(|s| s.playing);
+            let interval = self
+                .view
+                .status
+                .as_ref()
+                .map(|s| interp::frame_interval(s.speed, s.dt))
+                .unwrap_or(Duration::from_millis(100));
+            if let Some(vehicles) =
+                self.interp.vehicles_at(Instant::now(), playing, interval)
+            {
+                let stats = render::draw_vehicle_list(
+                    &painter,
+                    &self.camera,
+                    rect,
+                    &vehicles,
+                    self.selection.selected(),
+                );
+                self.draw_stats.vehicles_drawn = stats.vehicles_drawn;
+                self.draw_stats.vehicles_skipped = stats.vehicles_skipped;
+                self.draw_stats.vehicles_selected =
+                    stats.vehicles_selected;
+            }
         }
 
         if let Some(err) = &self.view.error {
