@@ -54,6 +54,8 @@ pub enum SimCommand {
     /// 把当前结果记账导出到指定目录（与 socket `showSimulationResult` 共用 `result_api`），
     /// 回一条 `WorkerEvent::ExportResult`；不推进仿真、不改 seq。
     ExportResults(PathBuf),
+    /// 请求结果快照与六类图数据（只读；不推进仿真、不改 seq）。
+    RefreshResults,
 }
 
 /// worker 向外发布的只读运行状态（随帧/状态事件携带）。
@@ -135,6 +137,8 @@ pub enum WorkerEvent {
         /// 本次新增的结果文件路径（绝对路径，按名字升序）。
         files: Vec<String>,
     },
+    /// 结果快照（`WorkerEvent::ResultSnapshot` 承载 `crate::results::ResultSnapshot`）。
+    ResultSnapshot(crate::results::ResultSnapshot),
 }
 
 /// 把速度倍率钳到合法范围；非有限值回落 `DEFAULT_SPEED`。
@@ -359,6 +363,19 @@ impl WorkerCore {
         }
     }
 
+    /// 构建结果快照（只读查询；检测器命令不推进仿真）。
+    pub fn result_snapshot(&mut self) -> WorkerEvent {
+        let snapshot = crate::results::build_snapshot(
+            self.epoch,
+            self.seq,
+            &mut self.sim,
+            &self.recorder.queue_csv_text(),
+            self.recorder.queue_row_count(),
+            self.recorder.trajectory_row_count(),
+        );
+        WorkerEvent::ResultSnapshot(snapshot)
+    }
+
     /// 测试用：只读/可变访问内部 `Simulator`（生产代码不暴露，保持 worker 独占）。
     #[cfg(test)]
     pub(crate) fn sim_for_test(&mut self) -> &mut Simulator {
@@ -441,6 +458,7 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
         SimCommand::Shutdown => (Vec::new(), true),
         SimCommand::Control(op) => (vec![core.apply_control(op)], false),
         SimCommand::ExportResults(dir) => (vec![core.export_results(&dir)], false),
+        SimCommand::RefreshResults => (vec![core.result_snapshot()], false),
     }
 }
 

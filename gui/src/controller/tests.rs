@@ -943,3 +943,25 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     assert!(files2.iter().all(|f| !files.contains(f)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn refresh_results_returns_snapshot_without_advancing_simulation() {
+    let mut core = minimal_core("refresh");
+    core.sim_for_test().insert_external_vehicle(
+        "v1",
+        &VehicleParams::default(),
+        Landing::on_road(1, 1, 10.0),
+    );
+    core.step_once().expect("step");
+    let before = core.state();
+    let (events, shutdown) = apply_command(&mut core, SimCommand::RefreshResults);
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    let WorkerEvent::ResultSnapshot(snapshot) = &events[0] else {
+        panic!("应为 ResultSnapshot，实际 {:?}", events[0]);
+    };
+    assert_eq!((snapshot.epoch, snapshot.seq), (before.epoch, before.seq));
+    assert_eq!(snapshot.trajectory_rows, 1);
+    assert_eq!(snapshot.vehicle_count, 1);
+    assert_eq!(core.state(), before, "刷新结果不推进仿真");
+}

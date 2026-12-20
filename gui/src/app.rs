@@ -121,6 +121,7 @@ impl ViewState {
                 None
             }
             WorkerEvent::ExportResult { .. } => None,
+            WorkerEvent::ResultSnapshot(_) => None,
         }
     }
 
