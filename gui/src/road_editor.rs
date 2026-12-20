@@ -29,8 +29,11 @@ pub enum RoadEditorAction {
         /// 是否应急车道。
         emergency: bool,
     },
+    /// 撤销/重做后一次性同步所有车道的应急内存标志（幂等，不写 XML）。
+    SyncLaneEmergency(Vec<(i32, i32, bool)>),
 }
 
+#[derive(Clone)]
 struct RouteRow {
     road_no: i32,
     name: String,
@@ -46,6 +49,7 @@ struct RouteRow {
     geom_dirty: bool,
 }
 
+#[derive(Clone)]
 struct LaneRow {
     road_no: i32,
     lane_no: i32,
@@ -105,6 +109,36 @@ impl NmvRow {
     }
 }
 
+/// 编辑器状态快照（撤销/重做与保存前差异对比共用）。
+#[derive(Clone)]
+struct EditorSnapshot {
+    model: NetworkEditModel,
+    routes: Vec<RouteRow>,
+    lanes: Vec<LaneRow>,
+    nmv: Vec<NmvRow>,
+    draft_dirty: bool,
+}
+
+/// 撤销历史上限（步）。
+const MAX_UNDO_STEPS: usize = 100;
+
+/// 编辑器最近文件上限（条）。
+const MAX_RECENT_EDITOR_FILES: usize = 8;
+
+/// 保存前差异预览（`save_as_target=None` 表示覆盖当前路径）。
+#[derive(Clone)]
+struct SavePreview {
+    lines: Vec<String>,
+    save_as_target: Option<String>,
+}
+
+/// 未保存修改被丢弃前需要确认的动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DiscardAction {
+    Reload,
+    Open(PathBuf),
+}
+
 struct EditorSession {
     model: NetworkEditModel,
     path: PathBuf,
@@ -117,56 +151,130 @@ struct EditorSession {
     selected_route: Option<i32>,
     /// 是否启用画布控制点拖拽。
     geometry_edit: bool,
+    /// 最近一次保存/打开时的状态（差异对比基线）。
+    baseline: EditorSnapshot,
+    /// 撤销栈（栈顶最近）。
+    undo_stack: Vec<EditorSnapshot>,
+    /// 重做栈（栈顶最近）。
+    redo_stack: Vec<EditorSnapshot>,
 }
 
 impl EditorSession {
     fn open(path: &Path) -> Result<Self, String> {
         let model = NetworkEditModel::from_file(path)?;
-        Ok(Self {
-            routes: model
-                .routes()
-                .iter()
-                .map(|r| RouteRow {
-                    road_no: r.road_no,
-                    name: r.name.clone(),
-                    desp: r.desp.clone(),
-                    capacity: r.capacity.to_string(),
-                    width: r.width.to_string(),
-                    road_level: r.road_level.clone(),
-                    length: r.length,
-                    geom: r.geom.clone(),
-                    geom_dirty: false,
-                })
-                .collect(),
-            selected_route: model.routes().first().map(|r| r.road_no),
-            geometry_edit: false,
-            lanes: model
-                .lanes()
-                .iter()
-                .map(|l| LaneRow {
-                    road_no: l.road_no,
-                    lane_no: l.lane_no,
-                    speed: l.speed.to_string(),
-                    width: l.width.to_string(),
-                    acceleration: l.acceleration,
-                    allow: l.allow.clone(),
-                    disallow: l.disallow.clone(),
-                    change_left: l.change_left.clone(),
-                    change_right: l.change_right.clone(),
-                    node_id: l.node_id.to_string(),
-                    emergency: false,
-                })
-                .collect(),
-            nmv: model
-                .nmv_inputs()
-                .iter()
-                .map(NmvRow::from_edit)
-                .collect(),
-            new_nmv: NmvRow::empty(),
+        let routes: Vec<RouteRow> = model
+            .routes()
+            .iter()
+            .map(|r| RouteRow {
+                road_no: r.road_no,
+                name: r.name.clone(),
+                desp: r.desp.clone(),
+                capacity: r.capacity.to_string(),
+                width: r.width.to_string(),
+                road_level: r.road_level.clone(),
+                length: r.length,
+                geom: r.geom.clone(),
+                geom_dirty: false,
+            })
+            .collect();
+        let lanes: Vec<LaneRow> = model
+            .lanes()
+            .iter()
+            .map(|l| LaneRow {
+                road_no: l.road_no,
+                lane_no: l.lane_no,
+                speed: l.speed.to_string(),
+                width: l.width.to_string(),
+                acceleration: l.acceleration,
+                allow: l.allow.clone(),
+                disallow: l.disallow.clone(),
+                change_left: l.change_left.clone(),
+                change_right: l.change_right.clone(),
+                node_id: l.node_id.to_string(),
+                emergency: false,
+            })
+            .collect();
+        let nmv: Vec<NmvRow> = model
+            .nmv_inputs()
+            .iter()
+            .map(NmvRow::from_edit)
+            .collect();
+        let selected_route = model.routes().first().map(|r| r.road_no);
+        let baseline = EditorSnapshot {
+            model: model.clone(),
+            routes: routes.clone(),
+            lanes: lanes.clone(),
+            nmv: nmv.clone(),
             draft_dirty: false,
+        };
+        Ok(Self {
             model,
             path: path.to_path_buf(),
+            routes,
+            lanes,
+            nmv,
+            new_nmv: NmvRow::empty(),
+            draft_dirty: false,
+            selected_route,
+            geometry_edit: false,
+            baseline,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
         })
+    }
+
+    fn snapshot(&self) -> EditorSnapshot {
+        EditorSnapshot {
+            model: self.model.clone(),
+            routes: self.routes.clone(),
+            lanes: self.lanes.clone(),
+            nmv: self.nmv.clone(),
+            draft_dirty: self.draft_dirty,
+        }
+    }
+
+    fn restore(&mut self, snapshot: EditorSnapshot) {
+        self.model = snapshot.model;
+        self.routes = snapshot.routes;
+        self.lanes = snapshot.lanes;
+        self.nmv = snapshot.nmv;
+        self.draft_dirty = snapshot.draft_dirty;
+    }
+
+    /// 压入一步撤销快照并清空重做栈；超过上限丢弃最旧一步。
+    fn push_undo(&mut self, before: EditorSnapshot) {
+        self.undo_stack.push(before);
+        if self.undo_stack.len() > MAX_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    /// 保存/另存为成功后的新基线：清空撤销/重做历史。
+    fn reset_history(&mut self) {
+        self.baseline = self.snapshot();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.restore(previous);
+        self.redo_stack.push(current);
+        true
+    }
+
+    fn redo(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.restore(next);
+        self.undo_stack.push(current);
+        true
     }
 
     fn dirty(&self) -> bool {
@@ -368,11 +476,79 @@ impl EditorSession {
         Ok(())
     }
 
+    /// 当前草稿/模型相对最近一次保存基线的可读差异行；无差异返回空。
+    fn diff_lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for cur in &self.routes {
+            let Some(base) = self.baseline.routes.iter().find(|r| r.road_no == cur.road_no) else {
+                out.push(format!("路段 {}: 新增", cur.road_no));
+                continue;
+            };
+            for (label, old, new) in [
+                ("名称", &base.name, &cur.name), ("描述", &base.desp, &cur.desp),
+                ("通行能力", &base.capacity, &cur.capacity), ("宽度", &base.width, &cur.width),
+                ("等级", &base.road_level, &cur.road_level),
+            ] {
+                if old != new { out.push(format!("路段 {} {label}: {old:?} → {new:?}", cur.road_no)); }
+            }
+            if cur.geom != base.geom {
+                out.push(format!("路段 {} 几何: {} 点（{:.2} m）→ {} 点（{:.2} m）",
+                    cur.road_no, base.geom.len(), geom_polyline_len(&base.geom), cur.geom.len(), geom_polyline_len(&cur.geom)));
+            } else if cur.geom_dirty {
+                out.push(format!("路段 {} 几何: 控制点未变化（保存将规范化 geom/length 文本）", cur.road_no));
+            }
+        }
+        for cur in &self.lanes {
+            let Some(base) = self.baseline.lanes.iter().find(|l| l.road_no == cur.road_no && l.lane_no == cur.lane_no) else {
+                out.push(format!("车道 {}/{}: 新增", cur.road_no, cur.lane_no));
+                continue;
+            };
+            for (label, old, new) in [
+                ("限速", &base.speed, &cur.speed), ("宽度", &base.width, &cur.width),
+                ("允许", &base.allow, &cur.allow), ("限行", &base.disallow, &cur.disallow),
+                ("左换道", &base.change_left, &cur.change_left), ("右换道", &base.change_right, &cur.change_right),
+                ("节点", &base.node_id, &cur.node_id),
+            ] {
+                if old != new { out.push(format!("车道 {}/{} {label}: {old:?} → {new:?}", cur.road_no, cur.lane_no)); }
+            }
+            if cur.acceleration != base.acceleration {
+                out.push(format!("车道 {}/{} 加速: {} → {}", cur.road_no, cur.lane_no, yn(base.acceleration), yn(cur.acceleration)));
+            }
+            if cur.emergency != base.emergency {
+                out.push(format!("车道 {}/{} 应急: {} → {}", cur.road_no, cur.lane_no, yn(base.emergency), yn(cur.emergency)));
+            }
+        }
+        // 应急车道勾选会直接改模型线属性；按基线模型逐条对比（即使应急标志已来回切换）。
+        for cur in self.model.lanes() {
+            let Some(base) = self.baseline.model.lanes().iter().find(|l| l.road_no == cur.road_no && l.lane_no == cur.lane_no) else { continue; };
+            for (label, old, new) in [
+                ("inputLeftLine", &base.input_left_line, &cur.input_left_line),
+                ("inputRightLine", &base.input_right_line, &cur.input_right_line),
+            ] {
+                if old != new { out.push(format!("车道 {}/{} {label}: {old:?} → {new:?}", cur.road_no, cur.lane_no)); }
+            }
+        }
+        // NMV 输入表增删改已即时落到模型；按索引对比基线。
+        let base_nmv = self.baseline.model.nmv_inputs();
+        let cur_nmv = self.model.nmv_inputs();
+        for i in 0..base_nmv.len().max(cur_nmv.len()) {
+            match (base_nmv.get(i), cur_nmv.get(i)) {
+                (None, Some(n)) => out.push(format!("非机动车输入 新增 #{}: 路段{} 编号{} 名称{:?} 时间{}..{} 流量{}",
+                    i + 1, n.road_no, n.fino, n.fi_name, n.start_time, n.end_time, n.volume)),
+                (Some(o), None) => out.push(format!("非机动车输入 删除 #{}: 路段{} 编号{} 名称{:?}", i + 1, o.road_no, o.fino, o.fi_name)),
+                (Some(o), Some(n)) if o != n => out.push(format!("非机动车输入 修改 #{}: {:?} → {:?}", i + 1, o, n)),
+                _ => {}
+            }
+        }
+        out
+    }
+
     fn save(&mut self) -> Result<PathBuf, String> {
         self.apply_drafts()?;
         let path = self.path.clone();
         self.model.save_and_validate(&path)?;
         self.draft_dirty = false;
+        self.reset_history();
         Ok(path)
     }
 
@@ -386,6 +562,7 @@ impl EditorSession {
         self.model.save_and_validate(&path)?;
         self.path = path.clone();
         self.draft_dirty = false;
+        self.reset_history();
         Ok(path)
     }
 
@@ -485,6 +662,10 @@ pub fn draw_geometry_overlay(
     }
 }
 
+fn yn(value: bool) -> &'static str {
+    if value { "是" } else { "否" }
+}
+
 fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
     let v = s
         .trim()
@@ -508,6 +689,16 @@ pub struct RoadEditor {
     pub message: Option<String>,
     /// 最近一条错误提示。
     pub error: Option<String>,
+    /// 最近打开/另存为成功过的路网路径（最新在前、去重、上限 8）。
+    recent: Vec<String>,
+    /// 保存前差异预览窗状态。
+    save_preview: Option<SavePreview>,
+    /// 未保存修改丢弃前待确认的动作。
+    pending_discard: Option<DiscardAction>,
+    /// 画布几何拖拽开始前的快照（整次拖拽合并为一步撤销）。
+    drag_snapshot: Option<EditorSnapshot>,
+    /// 本次画布拖拽是否实际移动过控制点。
+    drag_changed: bool,
 }
 
 impl Default for RoadEditor {
@@ -518,6 +709,11 @@ impl Default for RoadEditor {
             save_as: String::new(),
             message: None,
             error: None,
+            recent: Vec::new(),
+            save_preview: None,
+            pending_discard: None,
+            drag_snapshot: None,
+            drag_changed: false,
         }
     }
 }
@@ -531,6 +727,11 @@ impl RoadEditor {
                 self.message = Some(format!("已载入 {}", session.path.display()));
                 self.error = None;
                 self.session = Some(session);
+                self.save_preview = None;
+                self.pending_discard = None;
+                self.drag_snapshot = None;
+                self.drag_changed = false;
+                self.record_recent(path);
                 Ok(())
             }
             Err(e) => {
@@ -538,6 +739,137 @@ impl RoadEditor {
                 Err(e)
             }
         }
+    }
+
+    /// 记录最近编辑路径：去重、最新在前、上限 [`MAX_RECENT_EDITOR_FILES`] 条。
+    fn record_recent(&mut self, path: &Path) {
+        let text = path.display().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.recent.retain(|item| item != &text);
+        self.recent.insert(0, text);
+        self.recent.truncate(MAX_RECENT_EDITOR_FILES);
+    }
+
+    /// 最近编辑过的路网路径（最新在前，最多 8 条）。
+    pub fn recent_files(&self) -> &[String] {
+        &self.recent
+    }
+
+    /// 打开一条最近文件（直接打开；UI 层在脏状态下会先弹确认）。
+    pub fn open_recent(&mut self, path: &Path) -> Result<(), String> {
+        self.open_path(path)
+    }
+
+    /// 是否有可撤销步骤。
+    pub fn can_undo(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| !s.undo_stack.is_empty())
+    }
+
+    /// 是否有可重做步骤。
+    pub fn can_redo(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| !s.redo_stack.is_empty())
+    }
+
+    /// 撤销一步；成功清错误并返回 `true`。
+    pub fn undo(&mut self) -> bool {
+        let undone = self.session.as_mut().is_some_and(EditorSession::undo);
+        if undone {
+            self.error = None;
+            self.message = Some("已撤销一步编辑".into());
+            self.save_preview = None;
+        }
+        undone
+    }
+
+    /// 重做一步；成功清错误并返回 `true`。
+    pub fn redo(&mut self) -> bool {
+        let redone = self.session.as_mut().is_some_and(EditorSession::redo);
+        if redone {
+            self.error = None;
+            self.message = Some("已重做一步编辑".into());
+            self.save_preview = None;
+        }
+        redone
+    }
+
+    /// 当前差异行（相对最近一次保存/打开基线）；无会话/无改动为空。
+    pub fn diff_lines(&self) -> Vec<String> {
+        self.session.as_ref().map(EditorSession::diff_lines).unwrap_or_default()
+    }
+
+    /// 所有车道的应急内存标志（撤销/重做后供 `GuiApp` 同步 worker）。
+    pub fn emergency_states(&self) -> Vec<(i32, i32, bool)> {
+        self.session
+            .as_ref()
+            .map(|s| {
+                s.lanes
+                    .iter()
+                    .map(|l| (l.road_no, l.lane_no, l.emergency))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 画布开始拖拽控制点时调用：记录拖拽前快照，整次拖拽合并为一步撤销。
+    pub fn begin_geometry_drag(&mut self) {
+        if let Some(session) = &self.session {
+            self.drag_snapshot = Some(session.snapshot());
+            self.drag_changed = false;
+        }
+    }
+
+    /// 画布结束拖拽控制点时调用：若实际移动过则压入一步撤销。
+    pub fn end_geometry_drag(&mut self) {
+        let Some(before) = self.drag_snapshot.take() else {
+            return;
+        };
+        if self.drag_changed {
+            if let Some(session) = self.session.as_mut() {
+                session.push_undo(before);
+            }
+        }
+        self.drag_changed = false;
+    }
+
+    /// 重新载入：脏状态下只记录待确认动作并返回 `false`；干净则直接重载返回 `true`。
+    fn request_reload(&mut self) -> bool {
+        if self.dirty() {
+            self.pending_discard = Some(DiscardAction::Reload);
+            return false;
+        }
+        self.message = None;
+        self.reload().is_ok()
+    }
+
+    /// 点击最近文件：脏状态下只记录待确认动作并返回 `None`；否则打开并返回新路径。
+    fn request_open_recent(&mut self, path: PathBuf) -> Option<PathBuf> {
+        if self.dirty() {
+            self.pending_discard = Some(DiscardAction::Open(path));
+            return None;
+        }
+        match self.open_path(&path) {
+            Ok(()) => Some(path),
+            Err(_) => None,
+        }
+    }
+
+    /// 确认丢弃未保存修改并执行待确认动作；成功返回 `true`。
+    fn confirm_discard(&mut self) -> bool {
+        let Some(action) = self.pending_discard.take() else {
+            return false;
+        };
+        self.pending_discard = None;
+        match action {
+            DiscardAction::Reload => self.reload().is_ok(),
+            DiscardAction::Open(path) => self.open_path(&path).is_ok(),
+        }
+    }
+
+    /// 取消丢弃确认（保留草稿）。
+    fn cancel_discard(&mut self) {
+        self.pending_discard = None;
     }
 
     /// 当前会话路径（未打开时为 `None`）。
@@ -559,6 +891,10 @@ impl RoadEditor {
             Ok(path) => {
                 self.message = Some(format!("已保存并校验 {}", path.display()));
                 self.error = None;
+                self.record_recent(&path);
+                self.save_preview = None;
+                self.drag_snapshot = None;
+                self.drag_changed = false;
                 Ok(path)
             }
             Err(e) => {
@@ -578,6 +914,10 @@ impl RoadEditor {
                 self.save_as = path.to_string_lossy().into_owned();
                 self.message = Some(format!("已另存为并校验 {}", path.display()));
                 self.error = None;
+                self.record_recent(&path);
+                self.save_preview = None;
+                self.drag_snapshot = None;
+                self.drag_changed = false;
                 Ok(path)
             }
             Err(e) => {
@@ -609,18 +949,35 @@ impl RoadEditor {
 
     /// 画布拖拽：移动当前选中路段的第 `index` 个控制点到世界坐标 `(x, y)`。
     pub fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
-        self.session
-            .as_mut()
-            .is_some_and(|s| s.move_geometry_point(index, x, y))
+        let dragging = self.drag_snapshot.is_some();
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let before = (!dragging).then(|| session.snapshot());
+        if session.move_geometry_point(index, x, y) {
+            if let Some(before) = before {
+                session.push_undo(before);
+            } else {
+                self.drag_changed = true;
+            }
+            true
+        } else {
+            false
+        }
     }
 
     /// 在末尾控制点后延长插入一个新控制点（面板「＋」内部也用中间点规则）。
     pub fn extend_geometry_tail(&mut self) {
-        if let Some(s) = self.session.as_mut() {
-            let last = s.selected_route_index().and_then(|i| s.routes[i].geom.len().checked_sub(1));
-            if let Some(index) = last {
-                s.insert_geometry_after(index);
-            }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let last = session
+            .selected_route_index()
+            .and_then(|i| session.routes[i].geom.len().checked_sub(1));
+        if let Some(index) = last {
+            let before = session.snapshot();
+            session.insert_geometry_after(index);
+            session.push_undo(before);
         }
     }
 
@@ -629,8 +986,10 @@ impl RoadEditor {
         let Some(session) = self.session.as_mut() else {
             return Err("尚未打开路网".into());
         };
+        let before = session.snapshot();
         match session.remove_geometry_at(index) {
             Ok(()) => {
+                session.push_undo(before);
                 self.error = None;
                 Ok(())
             }
@@ -643,7 +1002,51 @@ impl RoadEditor {
 
     /// 绘制面板；返回需由外层执行的动作。
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<RoadEditorAction> {
+        let modal_open = self.save_preview.is_some() || self.pending_discard.is_some();
+        let (shortcut_undo, shortcut_redo, shortcut_save) =
+            if modal_open || self.session.is_none() {
+                (false, false, false)
+            } else {
+                ui.input_mut(|i| {
+                    let undo = i.consume_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        egui::Key::Z,
+                    ));
+                    let redo = i.consume_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers {
+                            shift: true,
+                            ..egui::Modifiers::COMMAND
+                        },
+                        egui::Key::Z,
+                    )) || i.consume_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        egui::Key::Y,
+                    ));
+                    let save = i.consume_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        egui::Key::S,
+                    ));
+                    (undo, redo, save)
+                })
+            };
         let mut action = None;
+        if shortcut_undo {
+            if self.undo() {
+                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
+            }
+        } else if shortcut_redo {
+            if self.redo() {
+                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
+            }
+        } else if shortcut_save {
+            self.save_preview = Some(SavePreview {
+                lines: self.diff_lines(),
+                save_as_target: None,
+            });
+            self.message = None;
+            self.error = None;
+        }
+
         ui.horizontal(|ui| {
             ui.heading("路网编辑");
             if let Some(s) = &self.session {
@@ -665,23 +1068,67 @@ impl RoadEditor {
         let mut want_save = false;
         let mut want_save_as = false;
         let mut want_reload = false;
+        let mut want_undo = false;
+        let mut want_redo = false;
         let mut want_add_nmv = false;
+        let mut recent_click: Option<PathBuf> = None;
         let mut nmv_action: Option<(usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
         let mut geometry_error: Option<String> = None;
-        ui.horizontal(|ui| {
-            if ui.button("保存").clicked() {
+        let can_undo = self.can_undo();
+        let can_redo = self.can_redo();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(!modal_open && can_undo, egui::Button::new("撤销"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                want_undo = true;
+            }
+            if ui
+                .add_enabled(!modal_open && can_redo, egui::Button::new("重做"))
+                .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
+                .clicked()
+            {
+                want_redo = true;
+            }
+            if ui
+                .add_enabled(!modal_open, egui::Button::new("保存"))
+                .on_hover_text("Ctrl+S：先预览差异再写盘")
+                .clicked()
+            {
                 want_save = true;
             }
             ui.label("另存为：");
             ui.add(egui::TextEdit::singleline(&mut self.save_as).desired_width(260.0));
-            if ui.button("另存为").clicked() {
+            if ui
+                .add_enabled(!modal_open, egui::Button::new("另存为"))
+                .clicked()
+            {
                 want_save_as = true;
             }
-            if ui.button("重新载入").clicked() {
+            if ui
+                .add_enabled(!modal_open, egui::Button::new("重新载入"))
+                .clicked()
+            {
                 want_reload = true;
             }
         });
+        if !self.recent.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.small("最近编辑：");
+                for item in self.recent.clone() {
+                    if ui.small_button(&item).clicked() {
+                        recent_click = Some(PathBuf::from(item));
+                    }
+                }
+            });
+        }
+        if let Some(path) = recent_click {
+            if let Some(opened) = self.request_open_recent(path) {
+                action = Some(RoadEditorAction::Reload(opened));
+            }
+        }
 
         if self.session.is_none() {
             ui.label("尚未打开路网。请先使用顶栏「打开路网…」，再点「路网编辑」。");
@@ -691,6 +1138,9 @@ impl RoadEditor {
             return action;
         }
 
+        let before_ui = self.session.as_ref().map(EditorSession::snapshot);
+        let mut mutated = false;
+        let mut history_barrier = false;
         {
             let session = self.session.as_mut().expect("checked above");
             ui.separator();
@@ -720,6 +1170,7 @@ impl RoadEditor {
                                     );
                                     if r.changed() {
                                         session.draft_dirty = true;
+                                        mutated = true;
                                     }
                                 }
                                 ui.end_row();
@@ -802,14 +1253,17 @@ impl RoadEditor {
             if geom_changed {
                 if let Some(idx) = session.selected_route_index() {
                     session.mark_geometry_dirty(idx);
+                    mutated = true;
                 }
             }
             if let Some(i) = insert_after {
                 session.insert_geometry_after(i);
+                mutated = true;
             }
             if let Some(i) = remove_at {
-                if let Err(e) = session.remove_geometry_at(i) {
-                    geometry_error = Some(e);
+                match session.remove_geometry_at(i) {
+                    Ok(()) => mutated = true,
+                    Err(e) => geometry_error = Some(e),
                 }
             }
 
@@ -851,6 +1305,7 @@ impl RoadEditor {
                                 }
                                 if changed {
                                     session.draft_dirty = true;
+                                    mutated = true;
                                 }
                                 if ui.checkbox(&mut row.emergency, "").changed() {
                                     emergency_toggle = Some(idx);
@@ -908,6 +1363,18 @@ impl RoadEditor {
         if let Some(e) = geometry_error {
             self.error = Some(e);
         }
+        if want_undo {
+            history_barrier = true;
+            if self.undo() {
+                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
+            }
+        }
+        if want_redo {
+            history_barrier = true;
+            if self.redo() {
+                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
+            }
+        }
         if let Some(idx) = emergency_toggle {
             let session = self.session.as_mut().expect("checked above");
             match session.toggle_emergency(idx) {
@@ -918,25 +1385,35 @@ impl RoadEditor {
                         lane,
                         emergency,
                     });
+                    mutated = true;
                 }
                 Err(e) => self.error = Some(e),
             }
         }
         if want_save {
-            if let Ok(path) = self.save() {
-                action = Some(RoadEditorAction::Reload(path));
-            }
+            self.save_preview = Some(SavePreview {
+                lines: self.diff_lines(),
+                save_as_target: None,
+            });
+            self.message = None;
+            self.error = None;
         }
         if want_save_as {
             let target = self.save_as.clone();
-            if let Ok(path) = self.save_as_to(&target) {
-                action = Some(RoadEditorAction::Reload(path));
+            if target.trim().is_empty() {
+                let _ = self.save_as_to(&target);
+            } else {
+                self.save_preview = Some(SavePreview {
+                    lines: self.diff_lines(),
+                    save_as_target: Some(target),
+                });
+                self.message = None;
+                self.error = None;
             }
         }
         if want_reload {
-            self.message = None;
-            if let Err(e) = self.reload() {
-                self.error = Some(e);
+            if self.request_reload() {
+                history_barrier = true;
             }
         }
         if want_add_nmv {
@@ -945,6 +1422,7 @@ impl RoadEditor {
                 self.error = Some(e);
             } else {
                 self.error = None;
+                mutated = true;
             }
         }
         if let Some((idx, remove)) = nmv_action {
@@ -955,8 +1433,84 @@ impl RoadEditor {
                 session.update_nmv(idx)
             };
             match result {
-                Ok(()) => self.error = None,
+                Ok(()) => {
+                    self.error = None;
+                    mutated = true;
+                }
                 Err(e) => self.error = Some(e),
+            }
+        }
+
+        // 保存前差异预览窗（模态意图：确认才写盘）。
+        if let Some(preview) = self.save_preview.clone() {
+            let (mut confirm, mut cancel) = (false, false);
+            egui::Window::new("保存前差异对比").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
+                ui.label(if preview.save_as_target.is_some() { "另存为前确认以下差异：" } else { "保存前确认以下差异：" });
+                if preview.lines.is_empty() {
+                    ui.label("与已保存版本无差异。");
+                } else {
+                    egui::ScrollArea::vertical().id_salt("road_editor_diff_scroll").max_height(260.0).show(ui, |ui| {
+                        for line in &preview.lines { ui.label(line); }
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    confirm |= ui.button("确认保存").clicked();
+                    cancel |= ui.button("取消").clicked();
+                });
+            });
+            if confirm {
+                self.save_preview = None;
+                let result = match preview.save_as_target.as_deref() {
+                    Some(target) => self.save_as_to(target),
+                    None => self.save(),
+                };
+                match result {
+                    Ok(path) => {
+                        history_barrier = true;
+                        self.drag_snapshot = None;
+                        self.drag_changed = false;
+                        action = Some(RoadEditorAction::Reload(path));
+                    }
+                    Err(_) => mutated = true,
+                }
+            } else if cancel {
+                self.save_preview = None;
+            }
+        }
+
+        // 丢弃未保存修改的确认窗（重新载入/打开最近文件）。
+        if let Some(pending) = self.pending_discard.clone() {
+            let (mut confirm, mut cancel) = (false, false);
+            egui::Window::new("未保存的路网编辑").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
+                ui.label(match &pending {
+                    DiscardAction::Reload => "有未保存的修改，重新载入将丢弃它们。".to_string(),
+                    DiscardAction::Open(path) => format!("有未保存的修改，打开 {} 将丢弃它们。", path.display()),
+                });
+                ui.horizontal(|ui| {
+                    confirm |= ui.button("放弃修改并继续").clicked();
+                    cancel |= ui.button("取消").clicked();
+                });
+            });
+            if confirm {
+                let opened = match &pending {
+                    DiscardAction::Open(path) => Some(path.clone()),
+                    DiscardAction::Reload => None,
+                };
+                if self.confirm_discard() {
+                    history_barrier = true;
+                    self.drag_snapshot = None;
+                    self.drag_changed = false;
+                    if let Some(path) = opened { action = Some(RoadEditorAction::Reload(path)); }
+                }
+            } else if cancel {
+                self.cancel_discard();
+            }
+        }
+
+        if mutated && !history_barrier {
+            if let (Some(session), Some(before)) = (self.session.as_mut(), before_ui) {
+                session.push_undo(before);
             }
         }
         action
@@ -1174,6 +1728,172 @@ mod tests {
         assert_eq!(ed.save_as, out.to_string_lossy());
         let _ = std::fs::remove_file(p);
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn undo_redo_restores_geometry_drag_emergency_nmv_and_save_clears_history() {
+        let p = temp_file_with("undo", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(!ed.can_undo() && !ed.undo());
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1], RoutePoint { x: 30.0, y: 40.0, z: 0.0 });
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        // 画布连续拖拽合并为一步撤销。
+        ed.begin_geometry_drag();
+        assert!(ed.move_geometry_point(1, 50.0, 0.0) && ed.move_geometry_point(1, 60.0, 0.0));
+        ed.end_geometry_drag();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 2);
+        // 应急切换与 NMV 新增：模拟 UI 帧末压快照。
+        {
+            let s = ed.session.as_mut().unwrap();
+            let before = s.snapshot();
+            s.lanes[1].emergency = true;
+            assert_eq!(s.toggle_emergency(1).unwrap(), (1, 2, true));
+            s.push_undo(before);
+        }
+        assert_eq!(ed.session.as_ref().unwrap().model.lanes()[0].input_right_line, "100.0,S,WHITE;");
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_nmv.fino = "3".into();
+            let before = s.snapshot();
+            s.add_nmv().unwrap();
+            s.push_undo(before);
+        }
+        assert_eq!(ed.session.as_ref().unwrap().model.nmv_inputs().len(), 1);
+        // 逐步撤销：NMV -> 应急 -> 拖拽 -> 首次移动。
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().model.nmv_inputs().is_empty());
+        assert!(ed.undo());
+        let s = ed.session.as_ref().unwrap();
+        assert!(!s.lanes[1].emergency && s.model.lanes()[0].input_right_line.is_empty());
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1].x, 30.0);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1].x, 100.0);
+        assert!(!ed.can_undo());
+        assert!(ed.redo() && ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1].x, 60.0);
+        // 撤销后做新编辑：重做栈清空；保存成功：历史清空、基线刷新为无差异。
+        assert!(ed.undo() && ed.move_geometry_point(1, 70.0, 0.0) && !ed.can_redo());
+        assert_eq!(ed.save().unwrap(), p);
+        assert!(!ed.can_undo() && !ed.can_redo() && ed.diff_lines().is_empty());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn diff_lines_reports_route_lane_geometry_emergency_and_nmv_changes() {
+        let p = temp_file_with("diff", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.diff_lines().is_empty());
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "B".into();
+            s.lanes[0].speed = "30.0".into();
+            s.lanes[2].emergency = true;
+            s.toggle_emergency(2).unwrap();
+            s.new_nmv.fino = "9".into();
+            s.add_nmv().unwrap();
+        }
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        let lines = ed.diff_lines();
+        let joined = lines.join("\n");
+        assert!(lines.iter().any(|l| l.contains("路段 1 名称") && l.contains("\"A\" → \"B\"")), "{joined}");
+        assert!(lines.iter().any(|l| l.contains("车道 1/1 限速") && l.contains("\"20\" → \"30.0\"")), "{joined}");
+        assert!(lines.iter().any(|l| l.contains("车道 1/3 应急: 否 → 是")), "{joined}");
+        assert!(lines.iter().any(|l| l.contains("inputLeftLine")), "{joined}");
+        assert!(lines.iter().any(|l| l.contains("非机动车输入 新增 #1") && l.contains("编号9")), "{joined}");
+        assert!(lines.iter().any(|l| l.contains("路段 1 几何") && l.contains("100.00 m") && l.contains("50.00 m")), "{joined}");
+        // 保存确认成功后基线刷新，差异清空。
+        ed.save().unwrap();
+        assert!(ed.diff_lines().is_empty());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn recent_files_dedupes_newest_first_caps_and_tracks_save_as() {
+        let paths: Vec<PathBuf> = (0..10).map(|i| temp_file_with(&format!("recent{i}"), &mini_xml())).collect();
+        let mut ed = RoadEditor::default();
+        for p in &paths { ed.open_path(p).unwrap(); }
+        assert_eq!(ed.recent_files().len(), 8);
+        assert_eq!(ed.recent_files()[0], paths[9].display().to_string());
+        assert_eq!(ed.recent_files()[7], paths[2].display().to_string());
+        ed.open_path(&paths[5]).unwrap();
+        assert_eq!(ed.recent_files()[0], paths[5].display().to_string());
+        assert_eq!(ed.recent_files()[1], paths[9].display().to_string());
+        assert_eq!(ed.recent_files().len(), 8);
+        let target = temp_file("recent_save_as");
+        let out = ed.save_as_to(target.to_str().unwrap()).unwrap();
+        assert_eq!(ed.recent_files()[0], out.display().to_string());
+        for p in &paths { let _ = std::fs::remove_file(p); }
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[test]
+    fn dirty_reload_and_open_recent_require_confirmation() {
+        let p = temp_file("guard");
+        let other = temp_file_with("guard_other", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "dirty".into();
+            s.draft_dirty = true;
+        }
+        assert!(ed.dirty());
+        assert!(!ed.request_reload());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "dirty");
+        assert_eq!(ed.pending_discard, Some(DiscardAction::Reload));
+        ed.cancel_discard();
+        assert!(ed.pending_discard.is_none());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "dirty");
+        assert!(ed.request_open_recent(other.clone()).is_none());
+        assert_eq!(ed.pending_discard, Some(DiscardAction::Open(other.clone())));
+        assert_eq!(ed.session.as_ref().unwrap().path, p);
+        assert!(ed.confirm_discard());
+        assert_eq!(ed.session.as_ref().unwrap().path, other);
+        assert!(!ed.dirty());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "A");
+        // 干净状态重新载入直接成功。
+        assert!(ed.request_reload());
+        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(other);
+    }
+
+    #[test]
+    fn keyboard_shortcuts_drive_undo_redo_and_save_preview_headlessly() {
+        let p = temp_file_with("shortcut", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        let ctx = egui::Context::default();
+        let run_shortcut = |ctx: &egui::Context, ed: &mut RoadEditor, key: egui::Key, modifiers: egui::Modifiers| {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
+            raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            let mut action = None;
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if let Some(a) = ed.ui(ui) { action = Some(a); }
+                });
+            });
+            action
+        };
+        // Ctrl+Z 撤销几何移动并发出应急同步动作；Ctrl+Y 重做。
+        let action = run_shortcut(&ctx, &mut ed, egui::Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1].x, 100.0);
+        match action {
+            Some(RoadEditorAction::SyncLaneEmergency(states)) => assert_eq!(states.len(), 3, "states={states:?}"),
+            other => panic!("unexpected action: {other:?}"),
+        }
+        let _ = run_shortcut(&ctx, &mut ed, egui::Key::Y, egui::Modifiers::COMMAND);
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].geom[1].x, 30.0);
+        // Ctrl+S 只打开差异预览，不直接写盘。
+        let _ = run_shortcut(&ctx, &mut ed, egui::Key::S, egui::Modifiers::COMMAND);
+        assert!(ed.save_preview.as_ref().expect("preview should open").lines.iter().any(|l| l.contains("路段 1 几何")));
+        assert_eq!(NetworkEditModel::from_file(&p).unwrap().routes()[0].geom[1].x, 100.0, "Ctrl+S must not write before confirmation");
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]
