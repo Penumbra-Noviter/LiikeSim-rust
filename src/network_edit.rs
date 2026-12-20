@@ -936,6 +936,82 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 外侧调整车道数，并删除引用被裁车道的**普通**连接器（`<rdConnector>`/`<rampConnector>`
+    /// 引用时仍阻断）。返回被删除的连接器键；失败时文档与视图逐字节不变。
+    pub fn set_lane_num_dropping_connectors(
+        &mut self,
+        road_no: i32,
+        new_lane_num: i32,
+    ) -> Result<Vec<ConnectorKey>, String> {
+        let current = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .count() as i32;
+        if new_lane_num >= current || new_lane_num < 1 {
+            // 追加或非法数量：交给 set_lane_num 给出统一错误/成功语义。
+            self.set_lane_num(road_no, new_lane_num)?;
+            return Ok(Vec::new());
+        }
+        let removed_lanes: Vec<i32> = ((new_lane_num + 1)..=current).collect();
+        for (section, tag) in [
+            ("rdConnectors", "rdConnector"),
+            ("rampConnectors", "rampConnector"),
+        ] {
+            if let Some(referenced) =
+                connector_referencing_lanes(&self.doc, section, tag, road_no, &removed_lanes)
+            {
+                return Err(format!(
+                    "路段 {road_no} 无法裁减：{tag} 仍引用车道 {referenced}"
+                ));
+            }
+        }
+        let doomed: Vec<ConnectorKey> = self
+            .connectors
+            .iter()
+            .filter(|conn| {
+                (conn.from_edge == road_no && removed_lanes.contains(&conn.from_lane))
+                    || (conn.to_edge == road_no && removed_lanes.contains(&conn.to_lane))
+            })
+            .map(conn_key)
+            .collect();
+        let backup = (
+            self.doc.clone(),
+            self.routes.clone(),
+            self.lanes.clone(),
+            self.connectors.clone(),
+            self.dirty,
+        );
+        for key in &doomed {
+            if let Err(err) = self.remove_connector(*key) {
+                self.restore_backup(backup);
+                return Err(err);
+            }
+        }
+        if let Err(err) = self.set_lane_num(road_no, new_lane_num) {
+            self.restore_backup(backup);
+            return Err(err);
+        }
+        Ok(doomed)
+    }
+
+    fn restore_backup(
+        &mut self,
+        backup: (
+            NetworkDoc,
+            Vec<RouteEdit>,
+            Vec<LaneEdit>,
+            Vec<ConnectorEdit>,
+            bool,
+        ),
+    ) {
+        self.doc = backup.0;
+        self.routes = backup.1;
+        self.lanes = backup.2;
+        self.connectors = backup.3;
+        self.dirty = backup.4;
+    }
+
     /// 保存前校验：普通连接器的两端路段与车道号必须存在且不超过各自 `laneNum`。
     pub fn validate_connector_refs(&self) -> Result<(), String> {
         for conn in &self.connectors {
@@ -2396,6 +2472,52 @@ mod tests {
         let model = NetworkEditModel::from_text(&xml).expect("解析夹具");
         let err = model.validate_connector_refs().unwrap_err();
         assert!(err.contains("越界"), "{err}");
+    }
+
+    #[test]
+    fn lane_decrease_drops_referencing_connectors_but_blocks_on_rd_ramp() {
+        let mut model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析夹具");
+        // 3:1→4:1、3:2→4:2、3:3→4:2 引用路段 3 的 1/2/3 号车道；裁到 1 车道 ⇒ 删掉引用
+        // 2、3 号车道的那两条，保留 3:1→4:1。
+        let dropped = model
+            .set_lane_num_dropping_connectors(3, 1)
+            .expect("裁减并删连接器");
+        assert_eq!(dropped.len(), 2, "被删连接器: {dropped:?}");
+        assert!(dropped.iter().all(|k| k.from_edge == 3 && k.from_lane > 1));
+        assert_eq!(model.connectors().len(), 4, "剩 3:1→4:1 与 1:*/2、5:1→2:3");
+        assert!(model
+            .connectors()
+            .iter()
+            .all(|c| !(c.from_edge == 3 && c.from_lane > 1)));
+        let route3 = model.routes().iter().find(|r| r.road_no == 3).unwrap();
+        assert_eq!(route3.lane_num, 1);
+        model.validate_connector_refs().expect("删除后引用合法");
+        assert!(model.dirty());
+
+        // rdConnector 引用被裁车道 ⇒ 阻断且整票无副作用。
+        let xml = HIGHM_GEOM_FIXTURE.replace(
+            "  <connectors>",
+            r#"  <rdConnectors><rdConnector nodeId="2" fromEdge="3" fromLane="3" toEdge="4" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/></rdConnectors>
+  <connectors>"#,
+        );
+        let mut blocked = NetworkEditModel::from_text(&xml).expect("解析含 rdConnector 夹具");
+        let before = blocked.doc().clone();
+        let err = blocked.set_lane_num_dropping_connectors(3, 2).unwrap_err();
+        assert!(err.contains("rdConnector"), "{err}");
+        assert_eq!(blocked.doc(), &before);
+        assert!(!blocked.dirty());
+
+        // rampConnector 同理。
+        let xml = HIGHM_GEOM_FIXTURE.replace(
+            "  <connectors>",
+            r#"  <rampConnectors><rampConnector nodeId="2" fromEdge="3" fromLane="3" toEdge="4" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/></rampConnectors>
+  <connectors>"#,
+        );
+        let mut blocked = NetworkEditModel::from_text(&xml).expect("解析含 rampConnector 夹具");
+        assert!(blocked
+            .set_lane_num_dropping_connectors(3, 2)
+            .unwrap_err()
+            .contains("rampConnector"));
     }
 
     #[test]

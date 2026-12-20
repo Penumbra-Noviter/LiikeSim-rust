@@ -186,28 +186,29 @@
 | `save_to_roundtrips_and_leaves_no_tmp_file` | `src/network_doc.rs:574` |
 | `default_network_if_present_roundtrips_in_both_encodings` | `src/network_doc.rs:588` |
 | `escapes_special_characters_in_text_and_attrs` | `src/network_doc.rs:609` |
-| `reads_routes_lanes_and_nmv_views` | `src/network_edit.rs:1571` |
-| `updates_only_target_attrs_and_preserves_unknowns` | `src/network_edit.rs:1587` |
-| `invalid_updates_leave_doc_and_dirty_unchanged` | `src/network_edit.rs:1634` |
-| `nmv_add_update_remove_roundtrip_and_empty_section_removal` | `src/network_edit.rs:1689` |
-| `nmv_validation_rejects_bad_values_without_mutation` | `src/network_edit.rs:1739` |
-| `route_geometry_update_rewrites_geom_and_length_only` | `src/network_edit.rs:1767` |
-| `invalid_route_geometry_is_rejected_without_mutation` | `src/network_edit.rs:1822` |
-| `malformed_geom_attribute_is_reported_when_reading_doc` | `src/network_edit.rs:1857` |
-| `lane_num_outer_increase_appends_complete_default_lanes` | `src/network_edit.rs:1867` |
-| `lane_num_outer_decrease_trims_tail_and_restores` | `src/network_edit.rs:1951` |
-| `lane_num_decrease_is_blocked_by_any_connector_kind` | `src/network_edit.rs:2005` |
-| `lane_width_update_syncs_route_width_to_lane_sum` | `src/network_edit.rs:2049` |
-| `node_coords_update_touches_only_xyz_and_preserves_everything_else` | `src/network_edit.rs:2088` |
-| `node_coords_reject_unknown_node_and_non_finite_without_mutation` | `src/network_edit.rs:2149` |
-| `duplicate_node_num_is_rejected_when_reading` | `src/network_edit.rs:2174` |
-| `connector_shape_and_length_match_original_highm_fixture` | `src/network_edit.rs:2234` |
-| `connector_uturn_branch_uses_quadratic_curve` | `src/network_edit.rs:2270` |
-| `add_remove_and_rebuild_connectors` | `src/network_edit.rs:2299` |
-| `rebuild_connectors_updates_shape_after_geometry_change` | `src/network_edit.rs:2355` |
-| `connector_ref_validation_rejects_out_of_range_lane` | `src/network_edit.rs:2390` |
-| `default_network_if_present_loads_edits_and_saves` | `src/network_edit.rs:2401` |
-| `save_and_validate_writes_file_under_original_wrapping` | `src/network_edit.rs:2432` |
+| `reads_routes_lanes_and_nmv_views` | `src/network_edit.rs:1647` |
+| `updates_only_target_attrs_and_preserves_unknowns` | `src/network_edit.rs:1663` |
+| `invalid_updates_leave_doc_and_dirty_unchanged` | `src/network_edit.rs:1710` |
+| `nmv_add_update_remove_roundtrip_and_empty_section_removal` | `src/network_edit.rs:1765` |
+| `nmv_validation_rejects_bad_values_without_mutation` | `src/network_edit.rs:1815` |
+| `route_geometry_update_rewrites_geom_and_length_only` | `src/network_edit.rs:1843` |
+| `invalid_route_geometry_is_rejected_without_mutation` | `src/network_edit.rs:1898` |
+| `malformed_geom_attribute_is_reported_when_reading_doc` | `src/network_edit.rs:1933` |
+| `lane_num_outer_increase_appends_complete_default_lanes` | `src/network_edit.rs:1943` |
+| `lane_num_outer_decrease_trims_tail_and_restores` | `src/network_edit.rs:2027` |
+| `lane_num_decrease_is_blocked_by_any_connector_kind` | `src/network_edit.rs:2081` |
+| `lane_width_update_syncs_route_width_to_lane_sum` | `src/network_edit.rs:2125` |
+| `node_coords_update_touches_only_xyz_and_preserves_everything_else` | `src/network_edit.rs:2164` |
+| `node_coords_reject_unknown_node_and_non_finite_without_mutation` | `src/network_edit.rs:2225` |
+| `duplicate_node_num_is_rejected_when_reading` | `src/network_edit.rs:2250` |
+| `connector_shape_and_length_match_original_highm_fixture` | `src/network_edit.rs:2310` |
+| `connector_uturn_branch_uses_quadratic_curve` | `src/network_edit.rs:2346` |
+| `add_remove_and_rebuild_connectors` | `src/network_edit.rs:2375` |
+| `rebuild_connectors_updates_shape_after_geometry_change` | `src/network_edit.rs:2431` |
+| `connector_ref_validation_rejects_out_of_range_lane` | `src/network_edit.rs:2466` |
+| `lane_decrease_drops_referencing_connectors_but_blocks_on_rd_ramp` | `src/network_edit.rs:2477` |
+| `default_network_if_present_loads_edits_and_saves` | `src/network_edit.rs:2523` |
+| `save_and_validate_writes_file_under_original_wrapping` | `src/network_edit.rs:2554` |
 | `nmv_commands_are_all_claimed` | `src/nmv_api.rs:316` |
 | `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/nmv_api.rs:328` |
 | `nmv_commands_always_report_unbound` | `src/nmv_api.rs:347` |
@@ -900,5 +901,5 @@
 | `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
 | `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
 
-共 **889** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+共 **890** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
 <!-- doc_sync:end -->

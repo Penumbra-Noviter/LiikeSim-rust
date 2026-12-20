@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate,
+    ConnectorKey, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate,
 };
 
 use crate::camera::Camera;
@@ -183,6 +183,10 @@ struct EditorSession {
     undo_stack: Vec<EditorSnapshot>,
     /// 重做栈（栈顶最近）。
     redo_stack: Vec<EditorSnapshot>,
+    /// 连接器新增表单（fromEdge/fromLane/toEdge/toLane 草稿）。
+    new_connector: [String; 4],
+    /// 选中的连接器（下标，指向 `model.connectors()`）。
+    selected_connector: Option<usize>,
 }
 
 impl EditorSession {
@@ -250,6 +254,8 @@ impl EditorSession {
             baseline,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
+            selected_connector: None,
         })
     }
 
@@ -338,12 +344,62 @@ impl EditorSession {
     }
 
     /// 外侧调整路段车道数：草稿与车道数调整在模型副本上一次成事，失败不留任何改动。
-    fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<(), String> {
+    ///
+    /// 裁减时若被**普通**连接器引用，按 T-911C 语义删除这些连接器并重排 `linkIndex`；
+    /// 被 `<rdConnector>`/`<rampConnector>` 引用则仍阻断并提示。
+    fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<Vec<ConnectorKey>, String> {
         let mut model = self.model.clone();
         apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        model.set_lane_num(road_no, new_lane_num)?;
+        let dropped = model.set_lane_num_dropping_connectors(road_no, new_lane_num)?;
         self.model = model;
         self.refresh_lane_drafts();
+        Ok(dropped)
+    }
+
+    /// 新增一条普通连接器（表单值来自 `new_connector`）。
+    fn add_connector(&mut self) -> Result<(), String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
+        let fields = self.new_connector.clone();
+        model.add_connector(
+            parse_i32(&fields[0], "起点路段")?,
+            parse_i32(&fields[1], "起点车道")?,
+            parse_i32(&fields[2], "终点路段")?,
+            parse_i32(&fields[3], "终点车道")?,
+        )?;
+        self.model = model;
+        self.selected_connector = Some(self.model.connectors().len().saturating_sub(1));
+        Ok(())
+    }
+
+    /// 删除选中的普通连接器（`linkIndex` 由模型重排）。
+    fn remove_selected_connector(&mut self) -> Result<(), String> {
+        let index = self
+            .selected_connector
+            .ok_or_else(|| "未选中连接器".to_string())?;
+        let key = self
+            .model
+            .connectors()
+            .get(index)
+            .map(|conn| ConnectorKey {
+                node_id: conn.node_id,
+                from_edge: conn.from_edge,
+                from_lane: conn.from_lane,
+                to_edge: conn.to_edge,
+                to_lane: conn.to_lane,
+            })
+            .ok_or_else(|| format!("连接器下标越界: {index}"))?;
+        self.model.remove_connector(key)?;
+        self.selected_connector = None;
+        Ok(())
+    }
+
+    /// 重算全部普通连接器的 shape/length。
+    fn rebuild_connectors(&mut self) -> Result<(), String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
+        model.rebuild_connectors()?;
+        self.model = model;
         Ok(())
     }
 
@@ -591,6 +647,39 @@ impl EditorSession {
                 out.push(format!("车道 {}/{}: 删除", base.road_no, base.lane_no));
             }
         }
+        // 连接器：按拓扑键对比基线模型（新增 / 删除 / 修改）。
+        let base_conn = self.baseline.model.connectors();
+        let cur_conn = self.model.connectors();
+        for conn in cur_conn {
+            let key = (conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane);
+            match base_conn.iter().find(|c| {
+                (c.from_edge, c.from_lane, c.to_edge, c.to_lane) == key
+            }) {
+                None => out.push(format!(
+                    "连接器 新增 {}:{} → {}:{}（nodeId={} linkIndex={} length={:.2}）",
+                    conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane,
+                    conn.node_id, conn.link_index, conn.length
+                )),
+                Some(base) if base != conn => out.push(format!(
+                    "连接器 修改 {}:{} → {}:{}: linkIndex {} → {}，length {:.2} → {:.2}，shape {} → {}",
+                    conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane,
+                    base.link_index, conn.link_index, base.length, conn.length,
+                    shape_brief(&base.shape), shape_brief(&conn.shape)
+                )),
+                Some(_) => {}
+            }
+        }
+        for base in base_conn {
+            let key = (base.from_edge, base.from_lane, base.to_edge, base.to_lane);
+            if !cur_conn.iter().any(|c| {
+                (c.from_edge, c.from_lane, c.to_edge, c.to_lane) == key
+            }) {
+                out.push(format!(
+                    "连接器 删除 {}:{} → {}:{}（nodeId={}）",
+                    base.from_edge, base.from_lane, base.to_edge, base.to_lane, base.node_id
+                ));
+            }
+        }
         // 节点坐标：只报 x/y/z 元数据变化（不涉及路段几何）。
         for cur in &self.nodes {
             let Some(base) = self.baseline.nodes.iter().find(|n| n.num == cur.num) else {
@@ -797,6 +886,21 @@ pub fn draw_geometry_overlay(
 
 fn yn(value: bool) -> &'static str {
     if value { "是" } else { "否" }
+}
+
+/// 连接器 `shape` 的差异摘要（首点 → 末点）。
+fn shape_brief(shape: &str) -> String {
+    let mut points: Vec<&str> = shape.split(']').filter(|s| !s.trim().is_empty()).collect();
+    points.retain(|s| s.contains('['));
+    match (points.first(), points.last()) {
+        (Some(first), Some(last)) if points.len() > 1 => format!(
+            "{}…{}",
+            first.trim_start_matches('[').trim(),
+            last.trim_start_matches('[').trim()
+        ),
+        (Some(first), _) => first.trim().to_string(),
+        _ => "（空）".to_string(),
+    }
 }
 
 fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
@@ -1148,10 +1252,17 @@ impl RoadEditor {
         let target = current + delta;
         let before = session.snapshot();
         match session.set_lane_num(road_no, target) {
-            Ok(()) => {
+            Ok(dropped) => {
                 session.push_undo(before);
                 self.error = None;
-                self.message = Some(format!("路段 {road_no} 车道数：{current} → {target}"));
+                self.message = Some(if dropped.is_empty() {
+                    format!("路段 {road_no} 车道数：{current} → {target}")
+                } else {
+                    format!(
+                        "路段 {road_no} 车道数：{current} → {target}；同时删除 {} 条引用连接器",
+                        dropped.len()
+                    )
+                });
                 Ok(())
             }
             Err(e) => {
@@ -1236,6 +1347,10 @@ impl RoadEditor {
         let mut nmv_action: Option<(usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
         let mut lane_num_action: Option<(i32, i32)> = None;
+        let mut connector_select: Option<usize> = None;
+        let mut want_add_connector = false;
+        let mut want_remove_connector = false;
+        let mut want_rebuild_connectors = false;
         let mut geometry_error: Option<String> = None;
         let can_undo = self.can_undo();
         let can_redo = self.can_redo();
@@ -1522,6 +1637,93 @@ impl RoadEditor {
                 });
 
             ui.separator();
+            ui.label("连接器（普通 connector）");
+            ui.small("shape/length 由几何重建；rdConnector / rampConnector 只保留不重建");
+            let connector_rows: Vec<(String, i32, i32, f64, String)> = session
+                .model
+                .connectors()
+                .iter()
+                .map(|conn| {
+                    (
+                        format!(
+                            "{}:{} → {}:{}",
+                            conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane
+                        ),
+                        conn.node_id,
+                        conn.link_index,
+                        conn.length,
+                        shape_brief(&conn.shape),
+                    )
+                })
+                .collect();
+            let selected_connector = session.selected_connector;
+            egui::ScrollArea::vertical()
+                .id_salt("road_editor_connectors")
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("road_editor_connectors_grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in [
+                                "",
+                                "fromEdge:fromLane → toEdge:toLane",
+                                "nodeId",
+                                "linkIndex",
+                                "length",
+                                "shape",
+                            ] {
+                                ui.label(h);
+                            }
+                            ui.end_row();
+                            for (index, (route, node_id, link_index, length, shape)) in
+                                connector_rows.iter().enumerate()
+                            {
+                                if ui
+                                    .selectable_label(
+                                        selected_connector == Some(index),
+                                        format!("#{}", index + 1),
+                                    )
+                                    .clicked()
+                                {
+                                    connector_select = Some(index);
+                                }
+                                ui.label(route);
+                                ui.label(node_id.to_string());
+                                ui.label(link_index.to_string());
+                                ui.label(format!("{length:.2}"));
+                                ui.small(shape);
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.horizontal(|ui| {
+                ui.label("新增：");
+                for i in 0..4 {
+                    let field = &mut session.new_connector[i];
+                    if ui
+                        .add(egui::TextEdit::singleline(field).desired_width(40.0))
+                        .changed()
+                    {
+                        session.draft_dirty = true;
+                        mutated = true;
+                    }
+                }
+                ui.small("顺序：起点路段 / 起点车道 / 终点路段 / 终点车道");
+                if ui.button("新增连接器").clicked() {
+                    want_add_connector = true;
+                }
+                if ui
+                    .add_enabled(session.selected_connector.is_some(), egui::Button::new("删除选中"))
+                    .clicked()
+                {
+                    want_remove_connector = true;
+                }
+                if ui.button("重建 shape/length").clicked() {
+                    want_rebuild_connectors = true;
+                }
+            });
+
+            ui.separator();
             ui.label("非机动车输入（NMV）");
             for (idx, row) in session.nmv.iter_mut().enumerate() {
                 let mut remove = false;
@@ -1585,6 +1787,63 @@ impl RoadEditor {
             // 成功/失败都在模型内定案：成功已压入撤销快照，失败已记录错误。
             if self.change_lane_num(road_no, delta).is_ok() {
                 history_barrier = true;
+            }
+        }
+        if let Some(index) = connector_select {
+            let session = self.session.as_mut().expect("checked above");
+            session.selected_connector = Some(index);
+        }
+        if want_add_connector {
+            let before = self.session.as_ref().map(EditorSession::snapshot);
+            let result = self.session.as_mut().expect("checked above").add_connector();
+            match result {
+                Ok(()) => {
+                    self.error = None;
+                    self.message = Some("已新增连接器".into());
+                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                        session.push_undo(before);
+                    }
+                    history_barrier = true;
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if want_remove_connector {
+            let before = self.session.as_ref().map(EditorSession::snapshot);
+            let result = self
+                .session
+                .as_mut()
+                .expect("checked above")
+                .remove_selected_connector();
+            match result {
+                Ok(()) => {
+                    self.error = None;
+                    self.message = Some("已删除连接器（linkIndex 已重排）".into());
+                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                        session.push_undo(before);
+                    }
+                    history_barrier = true;
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if want_rebuild_connectors {
+            let before = self.session.as_ref().map(EditorSession::snapshot);
+            let result = self
+                .session
+                .as_mut()
+                .expect("checked above")
+                .rebuild_connectors();
+            match result {
+                Ok(()) => {
+                    self.error = None;
+                    self.message = Some("已重建全部连接器 shape/length".into());
+                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                        session.push_undo(before);
+                    }
+                    history_barrier = true;
+                }
+                Err(e) => self.error = Some(e),
             }
         }
         if let Some(idx) = emergency_toggle {
@@ -2161,7 +2420,7 @@ mod tests {
         assert!(ed.undo());
         let _ = std::fs::remove_file(p);
 
-        // 尾部车道仍被普通 connector 引用：拒绝且草稿不变。
+        // 尾部车道仍被普通 connector 引用：按 T-911D 语义删除该连接器并裁减。
         let xml = multi_lane_xml().replace(
             "<lanes>",
             "<connectors><connector nodeId=\"2\" fromEdge=\"1\" fromLane=\"3\" toEdge=\"2\" toLane=\"1\" length=\"1.0\" speed=\"30.0\" linkIndex=\"1\" shape=\"[0,0][0,0][0,0][0,0]\"/></connectors><lanes>",
@@ -2169,14 +2428,35 @@ mod tests {
         let p2 = temp_file_with("lanenum_block", &xml);
         let mut ed = RoadEditor::default();
         ed.open_path(&p2).unwrap();
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+        ed.change_lane_num(1, -1).expect("普通连接器引用时删除连接器并裁减");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[0].lane_num, "2");
+        assert_eq!(s.lanes.len(), 2);
+        assert!(s.model.connectors().is_empty(), "引用被裁车道的普通连接器已删除");
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("连接器 删除")), "{lines:?}");
+        assert!(ed.undo(), "整次裁减可撤销");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[0].lane_num, "3");
+        assert_eq!(s.model.connectors().len(), 1, "撤销恢复被删连接器");
+        let _ = std::fs::remove_file(p2);
+
+        // rdConnector 引用被裁车道：仍阻断且草稿不变。
+        let xml = multi_lane_xml().replace(
+            "<lanes>",
+            "<rdConnectors><rdConnector nodeId=\"2\" fromEdge=\"1\" fromLane=\"3\" toEdge=\"2\" toLane=\"1\" length=\"1.0\" speed=\"30.0\" linkIndex=\"1\" shape=\"[0,0][0,0][0,0][0,0]\"/></rdConnectors><lanes>",
+        );
+        let p3 = temp_file_with("lanenum_rd", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p3).unwrap();
         let err = ed.change_lane_num(1, -1).unwrap_err();
-        assert!(err.contains("connector"), "{err}");
+        assert!(err.contains("rdConnector"), "{err}");
         let s = ed.session.as_ref().unwrap();
         assert_eq!(s.routes[0].lane_num, "3");
         assert_eq!(s.lanes.len(), 3);
-        assert!(!ed.dirty());
         assert!(ed.diff_lines().is_empty());
-        let _ = std::fs::remove_file(p2);
+        let _ = std::fs::remove_file(p3);
     }
 
     #[test]
@@ -2241,6 +2521,68 @@ mod tests {
         assert_eq!(ed.session.as_ref().unwrap().nodes[0].x, "0");
         assert!(ed.redo());
         assert_eq!(ed.session.as_ref().unwrap().nodes[0].x, "5");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn connector_panel_add_remove_rebuild_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/><route roadNo="2" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="3" width="3.5" speed="30.0"/></lanes><connectors><connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/></connectors></root>"#;
+        let p = temp_file_with("conn_panel", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+
+        // 新增：1:2 → 2:2，linkIndex = 同节点最大(2)+1 = 3。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_connector = ["1".into(), "2".into(), "2".into(), "2".into()];
+            let before = s.snapshot();
+            s.add_connector().expect("新增连接器");
+            s.push_undo(before);
+        }
+        let added = ed.session.as_ref().unwrap().model.connectors()[1].clone();
+        assert_eq!((added.from_edge, added.from_lane), (1, 2));
+        assert_eq!(added.link_index, 3, "同节点最大 +1");
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("连接器 新增 1:2 → 2:2")), "{lines:?}");
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 2);
+
+        // 非法新增（跨节点 2:1 → 1:1）：报错、草稿不变。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_connector = ["2".into(), "1".into(), "1".into(), "1".into()];
+            assert!(s.add_connector().is_err());
+        }
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 2);
+
+        // 重建：形状/长度重算后与草稿一致（差异里只剩「新增」那一行）。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.rebuild_connectors().expect("重建");
+        }
+        let lines = ed.diff_lines();
+        assert_eq!(lines.len(), 1, "重建不应产生额外差异: {lines:?}");
+        assert!(lines[0].contains("连接器 新增 1:2 → 2:2"), "{lines:?}");
+
+        // 删除选中（先选中第 2 条），linkIndex 重排。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.selected_connector = Some(1);
+            let before = s.snapshot();
+            s.remove_selected_connector().expect("删除选中");
+            s.push_undo(before);
+        }
+        let left = ed.session.as_ref().unwrap().model.connectors().to_vec();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].link_index, 1, "同节点 linkIndex 重排为 1..n");
+
+        // 保存并回读。
+        ed.save().expect("保存连接器草稿");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.connectors().len(), 1);
         let _ = std::fs::remove_file(p);
     }
 
