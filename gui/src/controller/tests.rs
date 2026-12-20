@@ -1,0 +1,355 @@
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+const MINIMAL_XML: &str = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" length="100.0" width="3.5" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="30.0" width="3.5"/>
+  </lanes>
+</root>"#;
+
+fn temp_network(tag: &str) -> PathBuf {
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!(
+        "liikesim_gui_test_{}_{}_{}.xml",
+        std::process::id(),
+        tag,
+        id
+    ));
+    std::fs::write(&path, MINIMAL_XML).expect("写临时路网");
+    path
+}
+
+fn minimal_core(tag: &str) -> WorkerCore {
+    let path = temp_network(tag);
+    let net = load_network(&path).expect("解析临时路网");
+    let _ = std::fs::remove_file(&path);
+    WorkerCore::new_with_config(net, 0.1, &SimConfig::default())
+}
+
+fn recv_until<F>(handle: &WorkerHandle, mut pred: F, timeout: Duration) -> WorkerEvent
+where
+    F: FnMut(&WorkerEvent) -> bool,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let event = handle.recv_timeout(left).expect("等待 worker 事件超时");
+        if pred(&event) {
+            return event;
+        }
+    }
+}
+
+#[test]
+fn clamp_speed_clamps_and_recovers_from_non_finite() {
+    assert_eq!(clamp_speed(f64::NAN), DEFAULT_SPEED);
+    assert_eq!(clamp_speed(f64::INFINITY), DEFAULT_SPEED);
+    assert_eq!(clamp_speed(0.0), MIN_SPEED);
+    assert_eq!(clamp_speed(1000.0), MAX_SPEED);
+    assert_eq!(clamp_speed(2.5), 2.5);
+}
+
+#[test]
+fn reached_end_requires_positive_end_time() {
+    assert!(!reached_end(100.0, 0.0));
+    assert!(!reached_end(0.29, 0.3));
+    assert!(reached_end(0.3, 0.3));
+    assert!(reached_end(0.31, 0.3));
+}
+
+#[test]
+fn initial_frame_is_seq_zero_and_steps_increment_seq_and_time() {
+    let mut core = minimal_core("seq");
+    let initial = core.build_frame();
+    assert_eq!(initial.epoch, 0);
+    assert_eq!(initial.state.seq, 0);
+    assert_eq!(initial.view.schema_version, 3);
+    assert_eq!(initial.state.sim_time, 0.0);
+
+    let step1 = core.step_once().expect("第一步");
+    assert_eq!(step1.state.seq, 1);
+    assert_eq!(step1.view.seq, 1);
+    assert_eq!(step1.state.epoch, 0);
+    assert!((step1.state.sim_time - 0.1).abs() < 1e-9);
+    assert!(step1.state.sim_time > initial.state.sim_time);
+
+    let step2 = core.step_once().expect("第二步");
+    assert_eq!(step2.state.seq, 2);
+    assert_eq!(step2.view.seq, 2);
+}
+
+#[test]
+fn build_frame_is_read_only_and_does_not_advance_seq_or_time() {
+    let core = minimal_core("readonly");
+    let before = core.state();
+    let a = core.build_frame();
+    let b = core.build_frame();
+    let after = core.state();
+    assert_eq!(before, after);
+    assert_eq!(a.state, b.state);
+    assert_eq!(a.view.seq, 0);
+    assert_eq!(after.seq, 0);
+    assert_eq!(after.sim_time, 0.0);
+}
+
+#[test]
+fn reset_clears_seq_bumps_epoch_pauses_and_rebuilds_static() {
+    let mut core = minimal_core("reset");
+    assert_eq!(core.static_view().schema_version, 3);
+    let _ = core.step_once();
+    let _ = core.step_once();
+    core.set_playing(true);
+    assert!(core.playing());
+    assert_eq!(core.seq(), 2);
+
+    let (static_view, frame) = core.reset();
+    assert_eq!(static_view.schema_version, 3);
+    assert_eq!(frame.epoch, 1);
+    assert_eq!(frame.state.epoch, 1);
+    assert_eq!(frame.state.seq, 0);
+    assert_eq!(frame.view.seq, 0);
+    assert_eq!(frame.state.sim_time, 0.0);
+    assert!(!frame.state.playing);
+    assert!(!core.playing());
+    assert_eq!(core.epoch(), 1);
+    assert_eq!(core.seq(), 0);
+
+    let next = core.step_once().expect("reset 后第一步");
+    assert_eq!(next.epoch, 1);
+    assert_eq!(next.state.seq, 1);
+}
+
+#[test]
+fn reset_event_order_is_static_then_frame_with_new_epoch() {
+    let mut core = minimal_core("reset_events");
+    let _ = core.step_once();
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Reset);
+    assert!(!shutdown);
+    assert_eq!(events.len(), 2);
+    match &events[0] {
+        WorkerEvent::Static { epoch, view } => {
+            assert_eq!(*epoch, 1);
+            assert_eq!(view.schema_version, 3);
+        }
+        other => panic!("第一事件应为 Static，实际 {other:?}"),
+    }
+    match &events[1] {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.epoch, 1);
+            assert_eq!(frame.state.seq, 0);
+            assert!(!frame.state.playing);
+        }
+        other => panic!("第二事件应为 Frame，实际 {other:?}"),
+    }
+}
+
+#[test]
+fn step_command_preserves_playing_state_and_advances_exactly_one() {
+    let mut core = minimal_core("step_cmd");
+    let _ = core.step_once();
+    assert!(!core.playing());
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Step);
+    assert!(!shutdown);
+    assert!(!core.playing());
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.state.seq, 2);
+            assert!(!frame.state.playing);
+        }
+        other => panic!("Step 应发 Frame，实际 {other:?}"),
+    }
+    assert_eq!(core.state().seq, 2);
+
+    core.set_playing(true);
+    let (events, _) = apply_command(&mut core, SimCommand::Step);
+    assert!(core.playing());
+    match &events[0] {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.state.seq, 3);
+            assert!(frame.state.playing);
+        }
+        other => panic!("播放态 Step 应发 Frame，实际 {other:?}"),
+    }
+}
+
+#[test]
+fn play_pause_and_set_speed_emit_status_with_clamped_speed() {
+    let mut core = minimal_core("status");
+    let (events, _) = apply_command(&mut core, SimCommand::Play);
+    match &events[0] {
+        WorkerEvent::Status(state) => assert!(state.playing),
+        other => panic!("Play 应发 Status，实际 {other:?}"),
+    }
+    let (events, _) = apply_command(&mut core, SimCommand::SetSpeed(1000.0));
+    match &events[0] {
+        WorkerEvent::Status(state) => {
+            assert_eq!(state.speed, MAX_SPEED);
+            assert_eq!(state.speed, core.speed());
+        }
+        other => panic!("SetSpeed 应发 Status，实际 {other:?}"),
+    }
+    let (events, _) = apply_command(&mut core, SimCommand::Pause);
+    match &events[0] {
+        WorkerEvent::Status(state) => assert!(!state.playing),
+        other => panic!("Pause 应发 Status，实际 {other:?}"),
+    }
+}
+
+#[test]
+fn finished_blocks_further_steps_until_reset() {
+    let path = temp_network("finished");
+    let mut net = load_network(&path).expect("解析临时路网");
+    let _ = std::fs::remove_file(&path);
+    net.end_time = 0.2;
+    let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
+    assert!(!core.state().finished);
+    let first = core.step_once().expect("第一步");
+    assert!(!first.state.finished);
+    assert!(first.state.playing == false);
+    core.set_playing(true);
+    let second = core.step_once().expect("第二步");
+    assert!(second.state.finished);
+    assert!(!second.state.playing);
+    assert!(!core.playing());
+    assert_eq!(second.state.seq, 2);
+    assert!(core.step_once().is_none());
+
+    let (_, reset_frame) = core.reset();
+    assert!(!reset_frame.state.finished);
+    assert_eq!(reset_frame.state.seq, 0);
+    assert!(core.step_once().is_some());
+}
+
+#[test]
+fn play_after_finished_is_ignored() {
+    let path = temp_network("finished_play");
+    let mut net = load_network(&path).expect("解析临时路网");
+    let _ = std::fs::remove_file(&path);
+    net.end_time = 0.1;
+    let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
+    let _ = core.step_once().expect("到达 end_time");
+    assert!(core.state().finished);
+    core.set_playing(true);
+    assert!(!core.playing());
+}
+
+#[test]
+fn worker_thread_emits_initial_events_and_handles_step_and_reset() {
+    let path = temp_network("worker");
+    let handle = WorkerHandle::spawn(path.clone(), 0.1, Arc::new(|| {}));
+
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Static { .. }),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Static { epoch, view } => {
+            assert_eq!(epoch, 0);
+            assert_eq!(view.schema_version, 3);
+        }
+        _ => unreachable!(),
+    }
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(_)),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.epoch, 0);
+            assert_eq!(frame.state.seq, 0);
+        }
+        _ => unreachable!(),
+    }
+
+    assert!(handle.send(SimCommand::Step));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.state.seq == 1),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.epoch, 0);
+            assert_eq!(frame.state.seq, 1);
+        }
+        _ => unreachable!(),
+    }
+
+    assert!(handle.send(SimCommand::Reset));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Static { epoch, .. } if *epoch == 1),
+        Duration::from_secs(5),
+    );
+    assert!(matches!(ev, WorkerEvent::Static { .. }));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 1),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::Frame(frame) => {
+            assert_eq!(frame.state.seq, 0);
+            assert!(!frame.state.playing);
+        }
+        _ => unreachable!(),
+    }
+    drop(handle);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn worker_thread_reports_missing_network_as_error_event() {
+    let path = std::env::temp_dir().join(format!(
+        "liikesim_gui_missing_{}_{}.xml",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_file(&path);
+    let handle = WorkerHandle::spawn(path, 0.1, Arc::new(|| {}));
+    match handle.recv_timeout(Duration::from_secs(5)) {
+        Ok(WorkerEvent::Error(message)) => assert!(!message.is_empty()),
+        other => panic!("应收到 Error 事件，实际 {other:?}"),
+    }
+}
+
+#[test]
+fn worker_play_emits_frames_and_pause_stops_playback_state() {
+    let path = temp_network("worker_play");
+    let handle = WorkerHandle::spawn(path.clone(), 0.1, Arc::new(|| {}));
+    let _ = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(_)),
+        Duration::from_secs(5),
+    );
+    assert!(handle.send(SimCommand::Play));
+    let frame = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.state.seq >= 1),
+        Duration::from_secs(5),
+    );
+    match frame {
+        WorkerEvent::Frame(frame) => assert_eq!(frame.epoch, 0),
+        _ => unreachable!(),
+    }
+    assert!(handle.send(SimCommand::Pause));
+    let status = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Status(s) if !s.playing),
+        Duration::from_secs(5),
+    );
+    match status {
+        WorkerEvent::Status(state) => assert!(!state.playing),
+        _ => unreachable!(),
+    }
+    drop(handle);
+    let _ = std::fs::remove_file(&path);
+}

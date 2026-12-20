@@ -1,0 +1,466 @@
+//! 仿真 worker 与 GUI 之间的只读控制契约。
+//!
+//! 核心约束（见 `.scratch/gui-g0-g1/SPEC.md` §1）：
+//! - `Simulator` 由 worker 独占，GUI 不持有 `Simulator` 引用，也不加锁渲染；
+//! - `seq` 由 worker 单独拥有（`view_frame(seq)` 的调用方自增语义落在 [`WorkerCore`]）；
+//! - `Reset` 语义固定：`seq = 0`、`epoch += 1`、`playing = false`、静态视图重建并重发；
+//!   旧 epoch 的延迟帧由消费者按 `epoch` 丢弃。
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use liikesim_rs::network::{load_network, Network};
+use liikesim_rs::sim::view::{FrameView, StaticView};
+use liikesim_rs::sim::{SimConfig, Simulator};
+
+/// 速度倍率下限。
+pub const MIN_SPEED: f64 = 0.25;
+/// 速度倍率上限。
+pub const MAX_SPEED: f64 = 16.0;
+/// 默认速度倍率（1x）。
+pub const DEFAULT_SPEED: f64 = 1.0;
+
+/// GUI 下发给 worker 的命令。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SimCommand {
+    /// 以当前速度倍率推进仿真。
+    Play,
+    /// 暂停（保留当前帧）。
+    Pause,
+    /// 推进一个物理步且不改变播放状态（暂停态单步后仍暂停）。
+    Step,
+    /// 复位：重建 `Simulator`，seq 归零、epoch 加一、暂停。
+    Reset,
+    /// 设置速度倍率（自动 clamp 到 `[MIN_SPEED, MAX_SPEED]`）。
+    SetSpeed(f64),
+    /// 请求 worker 线程退出。
+    Shutdown,
+}
+
+/// worker 向外发布的只读运行状态（随帧/状态事件携带）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkerState {
+    /// 复位代数（每次 Reset 加一；旧 epoch 帧应被丢弃）。
+    pub epoch: u64,
+    /// 当前帧序号（worker 拥有；Reset 后归零）。
+    pub seq: u64,
+    /// 是否处于播放态（到达 end_time 或 Reset/Step 后为 false）。
+    pub playing: bool,
+    /// 当前速度倍率。
+    pub speed: f64,
+    /// 仿真时刻（秒，`Simulator::current_time()`）。
+    pub sim_time: f64,
+    /// 当前在网车辆数。
+    pub vehicle_count: usize,
+    /// 仿真步长（秒）。
+    pub dt: f64,
+    /// 路网结束时刻（秒；0 表示不自动暂停）。
+    pub end_time: f64,
+    /// 是否已到达 end_time（到达后不再推进，直到 Reset）。
+    pub finished: bool,
+}
+
+/// 一帧只读视图 + 构建耗时 + worker 状态。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameEnvelope {
+    /// 复位代数（与 `state.epoch` 相同，单列方便消费者过滤）。
+    pub epoch: u64,
+    /// 只读帧视图（`view_frame(seq)` 的产物）。
+    pub view: Arc<FrameView>,
+    /// 构建该帧的 `view_frame` 耗时（微秒）。
+    pub build_us: u64,
+    /// 该帧对应的 worker 状态。
+    pub state: WorkerState,
+}
+
+/// worker 发往 GUI 的事件。
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorkerEvent {
+    /// 静态视图（初始加载或 Reset 后重发）。
+    Static {
+        /// 所属复位代数。
+        epoch: u64,
+        /// 只读静态视图。
+        view: Arc<StaticView>,
+    },
+    /// 一帧运行期状态。
+    Frame(FrameEnvelope),
+    /// 状态变化（Play/Pause/Reset/SetSpeed/到达 end_time）。
+    Status(WorkerState),
+    /// 加载路网或运行期错误（GUI 显示，不退出）。
+    Error(String),
+}
+
+/// 把速度倍率钳到合法范围；非有限值回落 `DEFAULT_SPEED`。
+pub fn clamp_speed(speed: f64) -> f64 {
+    if !speed.is_finite() {
+        return DEFAULT_SPEED;
+    }
+    speed.clamp(MIN_SPEED, MAX_SPEED)
+}
+
+/// 是否到达路网结束时刻（`end_time <= 0` 表示不自动暂停）。
+pub fn reached_end(sim_time: f64, end_time: f64) -> bool {
+    end_time > 0.0 && sim_time >= end_time
+}
+
+/// 单步调度间隔：`dt / speed`（非法值由调用方保证已 clamp/validate）。
+pub fn interval_for(speed: f64, dt: f64) -> Duration {
+    let speed = clamp_speed(speed);
+    let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.1 };
+    Duration::from_secs_f64(dt / speed)
+}
+
+/// 纯逻辑 worker 核心：持有 `Simulator` 与 seq/epoch/播放态。
+///
+/// 线程封装见 [`WorkerHandle::spawn`]；本结构可独立单测（不需要窗口或 socket）。
+pub struct WorkerCore {
+    sim: Simulator,
+    seq: u64,
+    epoch: u64,
+    playing: bool,
+    speed: f64,
+    finished: bool,
+}
+
+impl WorkerCore {
+    /// 生产构造：按进程环境读取 `SimConfig`（与主库 `Simulator::new` 同口径）。
+    pub fn new(net: Network, dt: f64) -> Self {
+        Self::new_with_config(net, dt, &SimConfig::from_env())
+    }
+
+    /// 显式配置构造（测试用，避免进程环境变量干扰）。
+    pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
+        Self {
+            sim: Simulator::new_with_config(net, dt, cfg),
+            seq: 0,
+            epoch: 0,
+            playing: false,
+            speed: DEFAULT_SPEED,
+            finished: false,
+        }
+    }
+
+    /// 当前复位代数。
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// 当前帧序号（worker 拥有；Reset 后归零）。
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// 是否处于播放态。
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// 当前速度倍率。
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// 当前物理步长（秒）。
+    pub fn dt(&self) -> f64 {
+        self.sim.dt()
+    }
+
+    /// 当前状态快照。
+    pub fn state(&self) -> WorkerState {
+        WorkerState {
+            epoch: self.epoch,
+            seq: self.seq,
+            playing: self.playing,
+            speed: self.speed,
+            sim_time: self.sim.current_time(),
+            vehicle_count: self.sim.vehicles().len(),
+            dt: self.sim.dt(),
+            end_time: self.sim.net().end_time,
+            finished: self.finished,
+        }
+    }
+
+    /// 静态视图（`Simulator::view_static()` 的只读投影）。
+    pub fn static_view(&self) -> StaticView {
+        self.sim.view_static()
+    }
+
+    /// 构建当前 seq 对应的帧（不推进仿真、不改 seq；只读）。
+    pub fn build_frame(&self) -> FrameEnvelope {
+        let started = Instant::now();
+        let view = self.sim.view_frame(self.seq);
+        let elapsed = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+        FrameEnvelope {
+            epoch: self.epoch,
+            view: Arc::new(view),
+            build_us: elapsed,
+            state: self.state(),
+        }
+    }
+
+    /// 设置播放态；`finished` 后 Play 不生效。
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing && !self.finished;
+    }
+
+    /// 设置速度倍率并返回 clamp 后的值。
+    pub fn set_speed(&mut self, speed: f64) -> f64 {
+        self.speed = clamp_speed(speed);
+        self.speed
+    }
+
+    /// 推进一个物理步；已 `finished` 返回 `None`。
+    ///
+    /// seq 由本函数递增，调用方不参与（`view_frame(seq)` 的 seq 唯一来源）。
+    pub fn step_once(&mut self) -> Option<FrameEnvelope> {
+        if self.finished {
+            return None;
+        }
+        self.sim.step();
+        self.seq += 1;
+        self.finished = reached_end(self.sim.current_time(), self.sim.net().end_time);
+        if self.finished {
+            self.playing = false;
+        }
+        Some(self.build_frame())
+    }
+
+    /// 复位：重建仿真、`seq = 0`、`epoch += 1`、暂停、清除 finished；
+    /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
+    pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
+        self.sim.reset();
+        self.seq = 0;
+        self.epoch += 1;
+        self.playing = false;
+        self.finished = false;
+        let static_view = self.sim.view_static();
+        let frame = self.build_frame();
+        (static_view, frame)
+    }
+}
+
+/// 把一条命令应用到核心并返回要发出的事件 + 是否请求退出。
+///
+/// 抽成纯函数便于单测 `Reset`/`Step`/`SetSpeed` 的事件序列与状态语义。
+pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent>, bool) {
+    match cmd {
+        SimCommand::Play => {
+            core.set_playing(true);
+            (vec![WorkerEvent::Status(core.state())], false)
+        }
+        SimCommand::Pause => {
+            core.set_playing(false);
+            (vec![WorkerEvent::Status(core.state())], false)
+        }
+        SimCommand::Step => {
+            // 单步不改变 playing：暂停态单步后仍暂停，播放态也保持播放。
+            match core.step_once() {
+                Some(frame) => (vec![WorkerEvent::Frame(frame)], false),
+                None => (vec![WorkerEvent::Status(core.state())], false),
+            }
+        }
+        SimCommand::Reset => {
+            let (static_view, frame) = core.reset();
+            let epoch = frame.epoch;
+            (
+                vec![
+                    WorkerEvent::Static {
+                        epoch,
+                        view: Arc::new(static_view),
+                    },
+                    WorkerEvent::Frame(frame),
+                ],
+                false,
+            )
+        }
+        SimCommand::SetSpeed(speed) => {
+            core.set_speed(speed);
+            (vec![WorkerEvent::Status(core.state())], false)
+        }
+        SimCommand::Shutdown => (Vec::new(), true),
+    }
+}
+
+/// GUI 持有的 worker 句柄（命令发送 + 事件接收 + Drop 时停止并 join）。
+pub struct WorkerHandle {
+    cmd_tx: Sender<SimCommand>,
+    event_rx: Receiver<WorkerEvent>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WorkerHandle {
+    /// 启动 worker 线程：加载路网，发送初始 `Static` 与 `Frame`（seq=0）。
+    ///
+    /// `notify` 在每次事件入队后调用（GUI 传 `egui::Context::request_repaint` 闭包）。
+    pub fn spawn(net_path: PathBuf, dt: f64, notify: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let join = thread::Builder::new()
+            .name("liikesim-gui-worker".to_string())
+            .spawn(move || worker_main(net_path, dt, cmd_rx, event_tx, notify))
+            .ok();
+        Self {
+            cmd_tx,
+            event_rx,
+            join,
+        }
+    }
+
+    /// 发送命令；worker 已退出时返回 `false`。
+    pub fn send(&self, cmd: SimCommand) -> bool {
+        self.cmd_tx.send(cmd).is_ok()
+    }
+
+    /// 非阻塞取一个事件。
+    pub fn try_recv(&self) -> Result<WorkerEvent, TryRecvError> {
+        self.event_rx.try_recv()
+    }
+
+    /// 最多等待 `timeout` 取一个事件（测试与无窗口模式用）。
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<WorkerEvent, RecvTimeoutError> {
+        self.event_rx.recv_timeout(timeout)
+    }
+}
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        let _ = self.cmd_tx.send(SimCommand::Shutdown);
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn worker_main(
+    net_path: PathBuf,
+    dt: f64,
+    cmd_rx: Receiver<SimCommand>,
+    event_tx: Sender<WorkerEvent>,
+    notify: Arc<dyn Fn() + Send + Sync>,
+) {
+    let net = match load_network(&net_path) {
+        Ok(net) => net,
+        Err(message) => {
+            let _ = event_tx.send(WorkerEvent::Error(message));
+            notify();
+            return;
+        }
+    };
+    let mut core = WorkerCore::new(net, dt);
+    let emit = |event: WorkerEvent| -> bool {
+        let ok = event_tx.send(event).is_ok();
+        notify();
+        ok
+    };
+    let epoch = core.epoch();
+    if !emit(WorkerEvent::Static {
+        epoch,
+        view: Arc::new(core.static_view()),
+    }) {
+        return;
+    }
+    if !emit(WorkerEvent::Frame(core.build_frame())) {
+        return;
+    }
+
+    let mut next_deadline: Option<Instant> = None;
+    loop {
+        // 先排空全部待处理命令，保证 Pause/Reset 不会被上一帧拖住。
+        let mut stop = false;
+        loop {
+            match cmd_rx.try_recv() {
+                Ok(cmd) => {
+                    let (events, shutdown) = apply_command(&mut core, cmd);
+                    for event in events {
+                        if !emit(event) {
+                            return;
+                        }
+                    }
+                    if shutdown {
+                        stop = true;
+                        break;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        if stop {
+            return;
+        }
+
+        if !core.playing() {
+            next_deadline = None;
+        } else if next_deadline.is_none() {
+            next_deadline = Some(Instant::now());
+        }
+
+        match next_deadline {
+            Some(deadline) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    match core.step_once() {
+                        Some(frame) => {
+                            let still_playing = frame.state.playing;
+                            if !emit(WorkerEvent::Frame(frame)) {
+                                return;
+                            }
+                            next_deadline = if still_playing {
+                                Some(Instant::now() + interval_for(core.speed(), core.dt()))
+                            } else {
+                                None
+                            };
+                        }
+                        None => {
+                            if !emit(WorkerEvent::Status(core.state())) {
+                                return;
+                            }
+                            next_deadline = None;
+                        }
+                    }
+                    continue;
+                }
+                match cmd_rx.recv_timeout(deadline.saturating_duration_since(now)) {
+                    Ok(cmd) => {
+                        let (events, shutdown) = apply_command(&mut core, cmd);
+                        for event in events {
+                            if !emit(event) {
+                                return;
+                            }
+                        }
+                        if shutdown {
+                            return;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            None => match cmd_rx.recv() {
+                Ok(cmd) => {
+                    let (events, shutdown) = apply_command(&mut core, cmd);
+                    for event in events {
+                        if !emit(event) {
+                            return;
+                        }
+                    }
+                    if shutdown {
+                        return;
+                    }
+                }
+                Err(_) => return,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "controller/tests.rs"]
+mod tests;
