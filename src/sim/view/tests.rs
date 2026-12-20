@@ -1,0 +1,1301 @@
+// view 模块测试套件（从 `src/sim/view.rs` 整块搬出，批次 147 / T-147A / TD-224）。
+//
+// **这是文本片段，不是模块**：由 `src/sim/view.rs` 尾部的
+// `#[cfg(test)] mod tests { include!("view/tests.rs"); }` 原样插入。为什么用 `include!` 而不是
+// `#[path] mod tests;`：搬移行必须**逐字节相同**（缩进不变），否则 `git --color-moved=blocks`
+// 认不出搬移、churn 段会把这 1.3k 行算成人写行并判 FAIL（照 `src/sim/tests.rs` 的同一约定）。
+//
+// `include_str!("…")` 之类结构锁的路径以**本文件所在目录**（`src/sim/view/`）为基准，
+// 故 `view.rs` 写 `"../view.rs"`、`network.rs` 写 `"../../network.rs"`。
+
+    use super::*;
+    use crate::sim::test_support::*;
+    use crate::sim::Simulator;
+    use crate::network::VehicleType;
+
+    /// 车道半宽（与 `geom::lane_half_width` 同一索引口径，测试侧独立重算 ——
+    /// 直接用私有函数会让本断言变成「拿被测代码证明被测代码」）。
+    fn half_width(road: &crate::network::Road, lane: i32) -> f64 {
+        if road.lane_widths.is_empty() {
+            return 0.0;
+        }
+        let idx = road.lane_numbers.iter().position(|&l| l == lane).unwrap_or(0);
+        road.lane_widths[idx.min(road.lane_widths.len() - 1)] / 2.0
+    }
+
+    #[test]
+    fn static_view_carries_the_schema_version_and_is_deterministic() {
+        let net = highm_topology_net(true);
+        let a = StaticView::from_network(&net, 0.1);
+        let b = StaticView::from_network(&net, 0.1);
+        assert_eq!(a.schema_version, VIEW_SCHEMA_VERSION);
+        assert_eq!(a.dt, 0.1, "dt 由调用方传入，原样带出");
+        assert_eq!(a, b, "同一路网两次构建必须逐字段相等（HashMap 迭代序不得泄漏）");
+    }
+
+    #[test]
+    fn roads_lanes_connectors_nodes_are_sorted_by_their_contract_keys() {
+        let net = highm_topology_net(true);
+        let v = StaticView::from_network(&net, 0.1);
+        let edges: Vec<i32> = v.roads.iter().map(|r| r.edge).collect();
+        assert_eq!(edges, vec![1, 2, 3, 4, 5], "roads 按 edge 升序");
+        for road in &v.roads {
+            let nos: Vec<i32> = road.lanes.iter().map(|l| l.no).collect();
+            let mut sorted = nos.clone();
+            sorted.sort_unstable();
+            assert_eq!(nos, sorted, "lanes 按 no 升序（edge {}）", road.edge);
+        }
+        let keys: Vec<(i32, i32, i32, i32)> = v
+            .connectors
+            .iter()
+            .map(|c| (c.from_edge, c.from_lane, c.to_edge, c.to_lane))
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "connectors 按 (from_edge, from_lane, to_edge, to_lane) 升序");
+        let nums: Vec<i32> = v.nodes.iter().map(|n| n.num).collect();
+        assert_eq!(nums, vec![1, 2], "nodes 按 num 升序");
+        assert_eq!(v.connectors.len(), 9, "highM 构型是 9 条连接器");
+    }
+
+    /// 弯曲连接器路网：上游沿 +x、下游沿 +y，末段与首段夹角 90° ⇒ `control` 必为 `Some`。
+    ///
+    /// **下游起点必须故意偏移**（`y = 50`）：`connector_endpoints` 里 `seg_normal(a, b)?` 对
+    /// 零长弦返回 `None`，于是整条连接器退化为「无折线」——两条路首尾相接（`a == b`）时
+    /// 根本走不到 Bezier 分支。既有全部夹具都是共线路（夹角 0°），本函数是**唯一**让
+    /// `connector_curve` 的 `Some(ctrl)` 分支被执行到的入口。
+    fn bent_connector_net() -> Network {
+        let mut net = Network::default();
+        let mut up = straight_road_t102(1, 300.0, 1);
+        up.points = vec![(0.0, 0.0), (300.0, 0.0)];
+        let mut down = straight_road_t102(2, 300.0, 1);
+        down.points = vec![(300.0, 50.0), (300.0, 350.0)];
+        net.roads.insert(1, up);
+        net.roads.insert(2, down);
+        net.edge_order = vec![1, 2];
+        net.connectors.push(crate::network::Connector {
+            from_edge: 1,
+            from_lane: 1,
+            to_edge: 2,
+            to_lane: 1,
+            node_id: 1,
+            speed: 20.0,
+            length: 50.0,
+            link_index: 0,
+            kind: ConnKind::Connection,
+        });
+        net
+    }
+
+    /// 曲面连接器必须真的被采成 11 点 Bezier 折线 —— 覆盖 `connector_curve` 的 `Some(ctrl)` 分支。
+    ///
+    /// 这条测试存在的理由：`bezier_point_at` 曾被改坏（两坐标各 `+1.0`）而全部测试仍绿，
+    /// 因为夹具路网全共线、夹角恒 0° ⇒ `control` 恒 `None` ⇒ 取点公式从未被执行。
+    #[test]
+    fn curved_connector_is_sampled_as_an_eleven_point_bezier() {
+        let net = bent_connector_net();
+        let v = StaticView::from_network(&net, 0.1);
+        assert_eq!(v.connectors.len(), 1);
+        let c = &v.connectors[0];
+
+        let ctrl = c.control.expect("90° 夹角必须给控制点（不是直线连接器）");
+        assert!(ctrl[0].is_finite() && ctrl[1].is_finite(), "控制点有限");
+        assert_eq!(c.path.len(), 11, "Bezier 连接器采 11 个点（含两端点）");
+
+        let from = net.roads.get(&c.from_edge).expect("上游路段存在");
+        let to = net.roads.get(&c.to_edge).expect("下游路段存在");
+        let a = crate::geom::lane_point_at(from, c.from_lane, from.length).expect("上游末端点可算");
+        let b = crate::geom::lane_point_at(to, c.to_lane, 0.0).expect("下游起点可算");
+        let first = c.path.first().expect("折线非空");
+        let last = c.path.last().expect("折线非空");
+        assert!(
+            (first[0] - a.0).abs() < 1e-9 && (first[1] - a.1).abs() < 1e-9,
+            "Bezier 首点必须精确落在 t=0（与内核取的上游末端点逐位一致）：{first:?} vs {a:?}"
+        );
+        assert!(
+            (last[0] - b.0).abs() < 1e-9 && (last[1] - b.1).abs() < 1e-9,
+            "Bezier 末点必须精确落在 t=1（与内核取的下游起点逐位一致）：{last:?} vs {b:?}"
+        );
+        // 中段必须真的被曲线「拉偏」：直线连接器的中点会落在弦上，Bezier 不会。
+        let mid = &c.path[5];
+        let chord_mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let off = ((mid[0] - chord_mid.0).powi(2) + (mid[1] - chord_mid.1).powi(2)).sqrt();
+        assert!(
+            off > 1.0,
+            "第 5 点必须偏离弦中点（否则说明取点公式退化成线性插值）：偏移 {off} m"
+        );
+    }
+
+    #[test]
+    fn connector_path_endpoints_match_the_kernel_lane_points() {
+        let net = highm_topology_net(true);
+        let v = StaticView::from_network(&net, 0.1);
+        for c in &v.connectors {
+            let from = net.roads.get(&c.from_edge).expect("上游路段存在");
+            let to = net.roads.get(&c.to_edge).expect("下游路段存在");
+            let a = crate::geom::lane_point_at(from, c.from_lane, from.length)
+                .expect("上游末端点可算");
+            let b = crate::geom::lane_point_at(to, c.to_lane, 0.0).expect("下游起点可算");
+            let first = c.path.first().expect("折线非空");
+            let last = c.path.last().expect("折线非空");
+            assert!(
+                (first[0] - a.0).abs() < 1e-9 && (first[1] - a.1).abs() < 1e-9,
+                "首点必须与内核取的上游末端点逐位一致：{:?} vs {:?}",
+                first,
+                a
+            );
+            assert!(
+                (last[0] - b.0).abs() < 1e-9 && (last[1] - b.1).abs() < 1e-9,
+                "末点必须与内核取的下游起点逐位一致：{:?} vs {:?}",
+                last,
+                b
+            );
+            // 直线连接器 = 两点且无控制点；Bezier = 11 点且有控制点。
+            match c.control {
+                None => assert_eq!(c.path.len(), 2, "直线连接器只有两个端点"),
+                Some(_) => assert_eq!(c.path.len(), 11, "Bezier 连接器采 11 个点（含两端点）"),
+            }
+        }
+    }
+
+    #[test]
+    fn lane_edges_are_half_width_from_the_centerline() {
+        let net = highm_topology_net(true);
+        let v = StaticView::from_network(&net, 0.1);
+        for road_view in &v.roads {
+            let road = net.roads.get(&road_view.edge).expect("路段存在");
+            for lane in &road_view.lanes {
+                let half = half_width(road, lane.no);
+                assert!(!lane.centerline.is_empty(), "中心线非空");
+                assert_eq!(lane.centerline.len(), road.points.len(), "中心线顶点数与路段折线同长");
+                assert_eq!(lane.left_edge.len(), lane.centerline.len(), "左边界顶点数一致");
+                assert_eq!(lane.right_edge.len(), lane.centerline.len(), "右边界顶点数一致");
+                for ((c, l), r) in lane
+                    .centerline
+                    .iter()
+                    .zip(lane.left_edge.iter())
+                    .zip(lane.right_edge.iter())
+                {
+                    let dl = ((l[0] - c[0]).powi(2) + (l[1] - c[1]).powi(2)).sqrt();
+                    let dr = ((r[0] - c[0]).powi(2) + (r[1] - c[1]).powi(2)).sqrt();
+                    assert!(
+                        (dl - half).abs() < 1e-9,
+                        "左边界到中心线的距离必须等于半宽：{dl} vs {half}"
+                    );
+                    assert!(
+                        (dr - half).abs() < 1e-9,
+                        "右边界到中心线的距离必须等于半宽：{dr} vs {half}"
+                    );
+                    // 左右对称：中点必须落回中心线。
+                    //
+                    // **必须取 `.abs()`**：少了它，判据是「中点 ≤ 中心线」单侧不等式，
+                    // 两侧边界一起偏到负向仍然通过 —— 变异 `LaneSide::Right` 的 sign
+                    // `1.0 → -1.0`（左右边界叠到同一侧）实测过：不带 `.abs()` 时 28/28 全绿。
+                    assert!(
+                        ((l[0] + r[0]) / 2.0 - c[0]).abs() < 1e-9,
+                        "左右边界关于中心线对称（x）：中点 {} vs 中心线 {}",
+                        (l[0] + r[0]) / 2.0,
+                        c[0]
+                    );
+                    assert!(
+                        ((l[1] + r[1]) / 2.0 - c[1]).abs() < 1e-9,
+                        "左右边界关于中心线对称（y）：中点 {} vs 中心线 {}",
+                        (l[1] + r[1]) / 2.0,
+                        c[1]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bounds_cover_every_centerline_point() {
+        let net = highm_topology_net(true);
+        let v = StaticView::from_network(&net, 0.1);
+        let b = &v.bounds;
+        assert!(b.min_x <= b.max_x && b.min_y <= b.max_y, "极值不自相矛盾");
+        for road in &v.roads {
+            for lane in &road.lanes {
+                for p in &lane.centerline {
+                    assert!(
+                        p[0] >= b.min_x && p[0] <= b.max_x && p[1] >= b.min_y && p[1] <= b.max_y,
+                        "中心线点 {p:?} 越出外包框 {b:?}"
+                    );
+                }
+            }
+        }
+        assert!(b.max_x - b.min_x > 0.0, "非退化路网的外包框有正宽度");
+    }
+
+    #[test]
+    fn signals_match_the_kernel_intersection_table() {
+        let net = highm_topology_net(true);
+        let v = StaticView::from_network(&net, 0.1);
+        let table = crate::signal::IntersectionTable::build(&net);
+        assert_eq!(v.signals.len(), 2, "highM 有两个信控节点");
+        for s in &v.signals {
+            let inter = table.intersection(s.node_id).expect("节点在表里");
+            assert_eq!(s.cycle_time, inter.cycle_time(), "环总长与内核同值");
+            assert_eq!(s.offset, inter.offset(), "偏移与内核同值");
+            assert_eq!(s.phases.len(), inter.phases_in_order().count(), "相位条数与内核一致");
+            for p in &s.phases {
+                let kp = inter.phase(p.phase_no).expect("相位号在表里");
+                assert_eq!(p.phase_name, kp.name);
+                assert_eq!(p.phase_state, kp.state);
+                assert_eq!(p.next_phase, kp.next);
+                assert_eq!(p.duration, kp.duration);
+            }
+            // 相位号升序。
+            let nos: Vec<i32> = s.phases.iter().map(|p| p.phase_no).collect();
+            let mut sorted = nos.clone();
+            sorted.sort_unstable();
+            assert_eq!(nos, sorted, "phases 按 phase_no 升序");
+        }
+    }
+
+    #[test]
+    fn rsu_view_has_vsl_zone_matches_the_kernel_predicate() {
+        let net = highm_topology_net(true);
+        let sim = Simulator::new(net.clone(), 0.1);
+        let v = StaticView::from_network(&net, 0.1);
+        match (&v.rsu, net.rsu.as_ref()) {
+            (Some(view), Some(rsu)) => {
+                assert_eq!(view.name, rsu.name);
+                assert_eq!(view.radius, rsu.radius);
+                assert_eq!(view.enabled, rsu.enabled);
+                assert_eq!(
+                    view.has_vsl_zone,
+                    sim.has_vsl_zone(),
+                    "has_vsl_zone 必须与内核判据同值"
+                );
+            }
+            (None, None) => {}
+            _ => panic!("投影与路网的 RSU 存在性必须一致"),
+        }
+    }
+
+    #[test]
+    fn vehicle_types_are_deduplicated_and_sorted() {
+        // **夹具必须带 ≥2 个车型且含重复 id**：`net_with_points` 只注入 1 个
+        // `VehicleType::default()`，在长度 1 的 `Vec` 上 `dedup()` / `sort()` 都是空转，
+        // 断言恒真 —— 把去重分支改成 `if false && …` 实测过：仍然全绿。
+        let mut net = net_with_points(300.0, 2, &[]);
+        let first = VehicleType::default(); // id = 3
+        let mut bigger = VehicleType::default();
+        bigger.id = 7;
+        bigger.class_name = "大货车".to_string();
+        bigger.max_speed = 22.22;
+        bigger.length = 12.0;
+        // 与 id = 3 重复，但字段不同：去重必须「首个胜出」，不能取到这一份。
+        let mut duplicate = VehicleType::default();
+        duplicate.max_speed = 11.11;
+        duplicate.length = 99.0;
+        net.car_inputs[0].vehicle_types = vec![bigger, first, duplicate];
+
+        let v = StaticView::from_network(&net, 0.1);
+        let ids: Vec<i32> = v.vehicle_types.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![3, 7], "车型 id 去重后按升序");
+
+        let three = v.vehicle_types.iter().find(|t| t.id == 3).expect("3 号在表里");
+        assert_eq!(
+            three.max_speed, 33.33,
+            "重复 id 必须首个胜出（不是后出现的那份）"
+        );
+        assert_eq!(three.class_name, "家用小轿车");
+        let seven = v.vehicle_types.iter().find(|t| t.id == 7).expect("7 号在表里");
+        assert_eq!(seven.class_name, "大货车");
+        assert_eq!(seven.length, 12.0);
+    }
+
+    #[test]
+    fn capture_points_are_sorted_and_empty_on_a_net_without_them() {
+        let plain = net_with_points(300.0, 2, &[]);
+        assert!(
+            StaticView::from_network(&plain, 0.1).capture_points.is_empty(),
+            "无采集点的路网 ⇒ 空表"
+        );
+        let with_points = net_with_points(300.0, 2, &[(30, 1, 1, 100.0), (10, 1, 2, 50.0)]);
+        let v = StaticView::from_network(&with_points, 0.1);
+        let ids: Vec<i32> = v.capture_points.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![10, 30], "capture_points 按 id 升序（不是插入序）");
+        let p = v.capture_points.iter().find(|p| p.id == 30).expect("30 号在表里");
+        assert_eq!(p.road_no, 1);
+        assert_eq!(p.lane_no, 1);
+        assert_eq!(p.location, 100.0);
+    }
+
+    #[test]
+    fn view_static_is_a_pure_projection_of_the_simulator() {
+        let net = highm_topology_net(true);
+        let sim = Simulator::new(net.clone(), 0.1);
+        let from_sim = sim.view_static();
+        let from_net = StaticView::from_network(&net, 0.1);
+        assert_eq!(from_sim, from_net, "view_static 必须等价于 from_network(&net, dt)");
+        assert_eq!(from_sim.dt, sim.dt());
+        assert_eq!(from_sim.end_time, net.end_time);
+    }
+
+    // ---- FrameView ----
+
+    /// 给路网挂一个 RSU，并给路段 1 的 1 号车道打上 `acceleration` 标记 ——
+    /// 后者是 VSL 控制区的**唯一**判据（`vsl_zone_edges`），用来让
+    /// `has_vsl_zone` 断言真的走「为真」那一支（否则两边都是 `false`，断言形同虚设）。
+    fn net_with_rsu_and_acceleration_lane() -> Network {
+        let mut net = highm_topology_net(true);
+        net.rsu = Some(crate::network::Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 300.0,
+            road_no: 1,
+            enabled: true,
+        });
+        if let Some(road) = net.roads.get_mut(&1) {
+            if let Some(lane) = road.lanes.iter_mut().find(|l| l.no == 1) {
+                lane.acceleration = true;
+            }
+        }
+        net
+    }
+
+    #[test]
+    fn frame_header_fields_come_straight_from_the_kernel() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        for _ in 0..5 {
+            sim.step();
+        }
+        let f = sim.view_frame(7);
+        assert_eq!(f.schema_version, VIEW_SCHEMA_VERSION);
+        assert_eq!(f.seq, 7, "seq 由调用方传入并原样带出（内核不持有帧计数器）");
+        assert_eq!(f.sim_time, sim.current_time(), "sim_time = current_time()");
+    }
+
+    #[test]
+    fn frame_vehicles_mirror_the_observer_seam_and_are_sorted_by_id() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        for (id, lane, pos) in [("v3", 1, 10.0), ("v1", 2, 20.0), ("v2", 3, 30.0)] {
+            put_car(&mut sim, id, 1, lane, pos);
+        }
+        // 再加一辆**连接器相位**车：否则下面的 `conn` 断言只覆盖 `None` 一侧，
+        // 把 `conn: v.conn.map(ConnRef::from)` 换成 `conn: None` 也不会红（变异实测发现）。
+        // `edge`/`lane` 用**下游**（2/1）：内核在连接器相位就是这么置的，夹具必须自洽。
+        put_car(&mut sim, "v4", 2, 1, -2.0);
+        sim.test_vehicles_mut().get_mut("v4").expect("车在表里").conn =
+            Some(Conn { from_edge: 1, from_lane: 1, to_edge: 2, to_lane: 1, len: 5.0 });
+        let f = sim.view_frame(1);
+        let samples = sim.vehicle_samples();
+        assert_eq!(f.vehicles.len(), sim.vehicle_count());
+        assert_eq!(f.vehicles.len(), samples.len());
+        let ids: Vec<&str> = f.vehicles.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, vec!["v1", "v2", "v3", "v4"], "vehicles 按 id 字典序升序");
+        for (fv, s) in f.vehicles.iter().zip(samples.iter()) {
+            assert_eq!(fv.id, s.id, "两侧顺序必须逐项对应");
+            let (x, y) = s.x_y();
+            assert_eq!(fv.x, x, "x 必须与观察者 seam 逐位相等");
+            assert_eq!(fv.y, y, "y 必须与观察者 seam 逐位相等");
+            assert_eq!(fv.heading, s.heading_radian(), "heading 必须逐位相等");
+            assert_eq!(fv.edge, s.vehicle.edge);
+            assert_eq!(fv.lane, s.vehicle.lane);
+            assert_eq!(fv.pos, s.vehicle.pos);
+            assert_eq!(fv.speed, s.vehicle.speed);
+            assert_eq!(fv.accel, s.vehicle.accel);
+            assert_eq!(fv.type_id, s.vehicle.params.type_id);
+            assert_eq!(fv.length, s.vehicle.params.length);
+            assert_eq!(fv.width, s.vehicle.params.width);
+            assert_eq!(
+                fv.conn,
+                s.vehicle.conn.map(ConnRef::from),
+                "投影必须整体带出内核的 conn（两侧同用 From<Conn>，本断言只能抓「漏投影」；\
+                 映射本身由下面两条硬编码字面量的测试守住）"
+            );
+        }
+    }
+
+    /// 回归（ADR-13 假阳性支）：`conn: None && pos < 0` **不是**连接器相位。
+    ///
+    /// `addVehicle` 的 `position` 不校验范围（`vehicle.rs` 的 `Vehicle::on_road_phase` 文档里有实测），
+    /// 这类车在路段上。旧实现按 `pos < 0.0` 报 `on_connector = true` ⇒ 把路段车报成连接器车。
+    #[test]
+    fn frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        put_car(&mut sim, "c1", 2, 1, -5.0);
+        let f = sim.view_frame(1);
+        let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
+        assert_eq!(v.pos, -5.0, "退化落位的负里程原样带出，不得夹到 0");
+        assert!(
+            v.conn.is_none(),
+            "`conn: None` ⇒ 在路段车道上；负里程是未校验投放的退化落位，不是连接器相位"
+        );
+        assert!(v.x.is_finite() && v.y.is_finite(), "负里程坐标仍然有限");
+    }
+
+    /// 回归（ADR-13 假阴性支）：`conn: Some && pos == 0.0`（端点重合）**是**连接器相位。
+    ///
+    /// 旧实现按 `pos < 0.0` 报 `false`，与 `on_road_phase()` 的 `false` 叠加 ⇒ 两个谓词同时说
+    /// 「不是连接器也不是路段」。端点重合由 `Landing::on_connector` 产生（TD-101 判定当前路网不可达，
+    /// 换路网必须复核）—— 这里用测试夹具直接构造该状态。
+    #[test]
+    fn frame_vehicle_on_connector_endpoint_is_still_on_the_connector() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        put_car(&mut sim, "c1", 2, 1, 0.0);
+        let conn = Conn { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1, len: 5.0 };
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn = Some(conn);
+        let f = sim.view_frame(1);
+        let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
+        assert_eq!(v.pos, 0.0, "端点重合：里程恰为 0");
+        assert_eq!(
+            v.conn,
+            Some(ConnRef { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1 }),
+            "身份必须原样带出四元组（`len` 不进 DTO，经 join 到 StaticView.connectors 取）"
+        );
+    }
+
+    /// 回归（ADR-13 正向支）：真实连接器相位（`pos < 0` 且 `conn: Some`）的字段逐项正确。
+    #[test]
+    fn frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        put_car(&mut sim, "c1", 2, 1, -3.5);
+        let conn = Conn { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1, len: 5.0 };
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn = Some(conn);
+        let f = sim.view_frame(1);
+        let v = f.vehicles.iter().find(|v| v.id == "c1").expect("车在帧里");
+        assert_eq!(v.pos, -3.5, "连接器上的 pos 原样为负，不得夹到 0");
+        assert_eq!(
+            v.conn,
+            Some(ConnRef { from_edge: 1, from_lane: 2, to_edge: 2, to_lane: 1 }),
+            "相位由身份回答，不由 pos 的符号重推"
+        );
+        assert!(v.x.is_finite() && v.y.is_finite(), "连接器上坐标仍然有限");
+    }
+
+    #[test]
+    fn frame_events_are_the_kernel_tick_increments() {
+        let net = net_with_points(300.0, 2, &[]);
+        let mut sim = Simulator::new(net, 0.1);
+        // 刚建好、没步进：本步增量表为空。
+        let f0 = sim.view_frame(0);
+        assert!(f0.events.departed.is_empty(), "未步进 ⇒ 无驶入");
+        assert!(f0.events.arrived.is_empty(), "未步进 ⇒ 无驶出");
+        assert_eq!(f0.events.departed, sim.test_departed_tick());
+        assert_eq!(f0.events.arrived, sim.test_arrived_tick());
+        // 步进后仍必须与内核本步增量表逐元素相等（不是累计）。
+        sim.step();
+        let f1 = sim.view_frame(1);
+        assert_eq!(f1.events.departed, sim.test_departed_tick());
+        assert_eq!(f1.events.arrived, sim.test_arrived_tick());
+    }
+
+    #[test]
+    fn frame_signals_report_the_current_light_per_link() {
+        let net = highm_topology_net(true);
+        let sim = Simulator::new(net, 0.1);
+        let f = sim.view_frame(1);
+        assert_eq!(f.signals.len(), 2, "两个信控节点");
+        let ids: Vec<i32> = f.signals.iter().map(|s| s.node_id).collect();
+        assert_eq!(ids, vec![1, 2], "signals 按 node_id 升序");
+        for s in &f.signals {
+            let inter = sim
+                .test_signals()
+                .intersection(s.node_id)
+                .expect("节点在表里");
+            assert_eq!(s.phase, inter.now_phase(), "phase = now_phase()");
+            assert_eq!(s.lights.len(), inter.now_lights().count(), "灯位数一致");
+            for l in &s.lights {
+                let expect = match inter.light_at(l.link_index).expect("灯位存在") {
+                    crate::signal::Light::Red => "red",
+                    crate::signal::Light::Yellow => "yellow",
+                    crate::signal::Light::Green => "green",
+                };
+                assert_eq!(l.light, expect, "灯色映射与 light_at() 一致");
+                assert!(
+                    matches!(l.light.as_str(), "red" | "yellow" | "green"),
+                    "灯色取值域严格为 red/yellow/green，实得 {}",
+                    l.light
+                );
+            }
+            // 灯位升序。
+            let links: Vec<i32> = s.lights.iter().map(|l| l.link_index).collect();
+            let mut sorted = links.clone();
+            sorted.sort_unstable();
+            assert_eq!(links, sorted, "lights 按 link_index 升序");
+        }
+    }
+
+    #[test]
+    fn frame_lane_overlays_carry_only_written_fields_as_none_or_some() {
+        let net = highm_topology_net(true);
+        let mut sim = Simulator::new(net, 0.1);
+        assert!(
+            sim.view_frame(0).lane_overlays.is_empty(),
+            "没写过 ⇒ 空表（不是「全默认值」）"
+        );
+        sim.lanes.set_speed_limit(2, 3, 17.5);
+        sim.lanes.set_open(1, 1, false);
+        let f = sim.view_frame(1);
+        assert_eq!(f.lane_overlays.len(), 2, "只输出被写过的 (edge, lane)");
+        let keys: Vec<(i32, i32)> = f.lane_overlays.iter().map(|o| (o.edge, o.lane)).collect();
+        assert_eq!(keys, vec![(1, 1), (2, 3)], "lane_overlays 按 (edge, lane) 升序");
+        let a = &f.lane_overlays[0];
+        assert_eq!(a.open, Some(false), "写入的开闭覆盖值原样带出");
+        assert_eq!(a.speed_limit, None, "未写字段必须是 None（不得填默认值）");
+        assert_eq!(a.banned_types, None);
+        let b = &f.lane_overlays[1];
+        assert_eq!(b.speed_limit, Some(17.5));
+        assert_eq!(b.open, None);
+    }
+
+    #[test]
+    fn frame_rsu_state_matches_the_kernel_rsu_status() {
+        let net = net_with_rsu_and_acceleration_lane();
+        let sim = Simulator::new(net, 0.1);
+        let f = sim.view_frame(0);
+        let v = f.rsu.as_ref().expect("路网有 RSU ⇒ 帧里必须是 Some");
+        let s = sim.rsu_status();
+        assert_eq!(v.has_target, s.has_target);
+        assert_eq!(v.target_kmh, s.target_kmh);
+        assert_eq!(v.has_broadcast, s.has_broadcast);
+        assert_eq!(v.last_broadcast_kmh, s.last_broadcast_kmh);
+        assert_eq!(v.last_broadcast_time, s.last_broadcast_time);
+    }
+
+    #[test]
+    fn frame_rsu_state_is_none_without_an_rsu() {
+        let net = highm_topology_net(true);
+        let sim = Simulator::new(net, 0.1);
+        assert!(sim.view_frame(0).rsu.is_none(), "无 RSU ⇒ 帧里为 None");
+    }
+
+    #[test]
+    fn frame_dynamic_tables_are_empty_and_sorted_on_a_plain_net() {
+        let net = net_with_points(300.0, 2, &[]);
+        let mut sim = Simulator::new(net, 0.1);
+        sim.step();
+        let f = sim.view_frame(1);
+        assert!(f.obstacles.is_empty(), "默认路网无落石");
+        assert!(f.people.is_empty(), "默认路网无外部行人");
+        assert!(f.detectors.is_empty(), "默认路网无采集点");
+        assert!(f.lane_overlays.is_empty(), "默认路网无车道覆盖");
+    }
+
+    #[test]
+    fn frame_obstacles_people_detectors_follow_their_tables() {
+        let net = net_with_points(300.0, 2, &[(30, 1, 1, 100.0), (10, 1, 2, 50.0)]);
+        let mut sim = Simulator::new(net, 0.1);
+        sim.people.push_add(5, 1.0, 2.0);
+        sim.people.process_pending();
+        sim.place_rock([10.0, 20.0], 3.0);
+        let f = sim.view_frame(0);
+
+        assert_eq!(f.detectors.len(), 2, "采集点按定义带出");
+        let d_ids: Vec<i32> = f.detectors.iter().map(|d| d.id).collect();
+        assert_eq!(d_ids, vec![10, 30], "detectors 按 id 升序");
+
+        assert_eq!(f.people.len(), 1, "一个外部行人");
+        let p = &f.people[0];
+        assert_eq!(p.id, 5);
+        assert_eq!((p.x, p.y), (1.0, 2.0), "行人坐标原样带出");
+
+        assert_eq!(f.obstacles.len(), 1, "一块落石");
+        let o = &f.obstacles[0];
+        assert_eq!(o.center, [10.0, 20.0], "落石中心原样带出");
+        assert!(!o.id.is_empty(), "落石 id 非空（表按 id 取值）");
+        assert_eq!(o.obstacle_type, "落石", "落石类型原样带出（源码字面量）");
+        assert!(
+            o.points.len() >= 3,
+            "落石轮廓是多边形（≥3 顶点），实得 {}",
+            o.points.len()
+        );
+        assert!(
+            o.points.iter().all(|p| p[0].is_finite() && p[1].is_finite()),
+            "落石轮廓顶点必须全部有限"
+        );
+    }
+
+    #[test]
+    fn frame_people_are_deduplicated_and_sorted_by_id() {
+        let net = net_with_points(300.0, 2, &[]);
+        let mut sim = Simulator::new(net, 0.1);
+        for id in [9, 3, 3, 7] {
+            sim.people.push_add(id, 0.0, 0.0);
+        }
+        sim.people.process_pending();
+        let f = sim.view_frame(0);
+        let ids: Vec<i32> = f.people.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![3, 7, 9], "people 按 id 升序且去重（重复 id 取首个）");
+    }
+
+    /// **落石导出的是「追加列表」，不是「按 id 的视图」**（TD-220 / 批次 146，理由见 ADR-14）。
+    ///
+    /// 可失败性：把导出改成 `dedup()` / 按 id 折叠 / 反转顺序 / 按 center 排序 ⇒ 本测试必红。
+    #[test]
+    fn frame_obstacles_are_the_append_list_not_a_by_id_view() {
+        let net = net_with_points(300.0, 2, &[]);
+        let mut sim = Simulator::new(net, 0.1);
+        // 三块石头，坐标互不相同且**非单调**（x/y 都不随追加序递增）⇒ 追加序、逆序、去重、
+        // 折叠成 1 条、以及「为确定性加个 sort_by(center)」四种实现都能被区分开。
+        for (x, y) in [(70.0, 80.0), (10.0, 20.0), (130.0, 140.0)] {
+            sim.place_rock([x, y], 3.0);
+        }
+        let f = sim.view_frame(0);
+        assert_eq!(f.obstacles.len(), 3, "追加列表：三块石头必须都在投影里（折叠成 1 条即红）");
+        let centers: Vec<[f64; 2]> = f.obstacles.iter().map(|o| o.center).collect();
+        assert_eq!(
+            centers,
+            vec![[70.0, 80.0], [10.0, 20.0], [130.0, 140.0]],
+            "顺序必须是追加顺序（重排 / 按坐标排序即红）"
+        );
+        let ids: Vec<&str> = f.obstacles.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![crate::obstacle::ROCK_ID; 3],
+            "每块落石的 id 恒为 Rock_0 ⇒ id 不是键，不能用它去重"
+        );
+    }
+
+    // ---- 只读等价性（G1 的行为证据） ----
+
+    /// 有真实交通的合成路网：一条 300 m 双车道路 + 需求源。
+    ///
+    /// `volume = 33` ⇒ λ = 33/11 = 3 辆/秒（`straight_net` 的 λ 口径），10 s 内落地约 30 辆
+    /// —— 足够让「步进 → 换道 → 到达」整条链路跑起来，同时不至于把路挤死。
+    fn traffic_net() -> Network {
+        straight_net(1, 300.0, 2, 33.0)
+    }
+
+    /// **把两个 `Simulator` 的全部可观测状态压成一个可比较的字符串。**
+    ///
+    /// `SimStats` / `SpawnStats` 只派生 `Debug, Default, Clone`（没有 `PartialEq`），
+    /// 所以这里走 `{:?}` 而不是 `==`：`Debug` 输出对同一份状态是逐字节确定的，
+    /// 用作等价性判据足够强（任何计数器差 1 都会体现出来）。
+    fn fingerprint(sim: &Simulator) -> String {
+        let mut s = String::new();
+        s.push_str(&format!("time={:?}\n", sim.current_time()));
+        s.push_str(&format!("n={}\n", sim.vehicle_count()));
+        s.push_str(&format!("stats={:?}\n", sim.stats()));
+        s.push_str(&format!("spawn={:?}\n", sim.spawn_stats()));
+        for sample in sim.vehicle_samples() {
+            let (x, y) = sample.x_y();
+            let v = sample.vehicle;
+            s.push_str(&format!(
+                "v {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                sample.id,
+                v.edge,
+                v.lane,
+                v.pos,
+                x,
+                y,
+                v.speed,
+                v.accel,
+                v.distance,
+                v.route_edge,
+                v.change.is_some(),
+            ));
+        }
+        s
+    }
+
+    /// **本模块的核心只读证据**：抓帧不改变仿真。
+    ///
+    /// 同参数起两个 `Simulator`（`new` 完全确定性：种子、投放、动力学全部由 `net` + `dt`
+    /// 决定），A 每步抓一帧、B 一步不抓，100 步后逐字段比较终态。
+    ///
+    /// 为什么这条比「G1 不变」更强：G1 只覆盖 `traj_diag` 这一条默认路径（它根本不调
+    /// `view_frame`），而本测试直接证明「调用 `view_frame` 本身没有副作用」。
+    ///
+    /// 反自欺守卫（**这条测试自己必须能红**）：
+    /// - 断言 A 抓到的帧**真的非空**（有车、有驶入事件）—— 否则「两边都空」也能通过；
+    /// - 断言 A 的车辆位置在 100 步里**真的变了** —— 否则「静止不动」也能通过。
+    #[test]
+    fn view_frame_is_read_only_against_a_parallel_simulator() {
+        let net = traffic_net();
+        let mut watched = Simulator::new(net.clone(), 0.1);
+        let mut control = Simulator::new(net, 0.1);
+
+        let mut frames: Vec<FrameView> = Vec::with_capacity(100);
+        for seq in 0..100u64 {
+            watched.step();
+            frames.push(watched.view_frame(seq));
+            control.step();
+        }
+
+        // --- 反自欺守卫：这批帧必须是有内容的 ---
+        assert!(
+            frames.iter().any(|f| !f.vehicles.is_empty()),
+            "100 帧里必须至少有一帧有车（否则本测试形同虚设）"
+        );
+        assert!(
+            frames.iter().any(|f| !f.events.departed.is_empty()),
+            "100 步里必须有驶入事件（否则投放链路没被覆盖）"
+        );
+        let first_nonempty = frames
+            .iter()
+            .find(|f| !f.vehicles.is_empty())
+            .expect("已断言存在");
+        let last = frames.last().expect("100 帧非空");
+        let moved = first_nonempty
+            .vehicles
+            .iter()
+            .any(|a| last.vehicles.iter().any(|b| b.id == a.id && b.x != a.x));
+        assert!(moved, "车辆位置必须在 100 步里真的变化（否则『静止』也能通过）");
+
+        // --- 等价性判据 ---
+        assert_eq!(
+            fingerprint(&watched),
+            fingerprint(&control),
+            "每步抓帧不得改变仿真的任何可观测状态"
+        );
+        assert_eq!(
+            watched.vehicle_samples().len(),
+            control.vehicle_samples().len(),
+            "在网车辆数必须相同"
+        );
+    }
+
+    /// `reset()` 之后「抓帧与否」仍然不影响仿真 —— 证明投影没有往内核里塞
+    /// 「必须记得清理」的观察者状态。
+    #[test]
+    fn view_frame_is_read_only_across_a_reset() {
+        let net = traffic_net();
+        let mut watched = Simulator::new(net.clone(), 0.1);
+        let mut control = Simulator::new(net.clone(), 0.1);
+
+        // 先各自跑一段（watched 抓帧），把两边都推进到非初始态。
+        for seq in 0..40u64 {
+            watched.step();
+            let _ = watched.view_frame(seq);
+            control.step();
+        }
+        assert_eq!(fingerprint(&watched), fingerprint(&control), "reset 之前先确认等价");
+
+        watched.reset();
+        control.reset();
+        assert_eq!(
+            fingerprint(&watched),
+            fingerprint(&control),
+            "reset 之后两边必须回到同一个初始态"
+        );
+        assert_eq!(watched.current_time(), 0.0, "reset 把时钟归零");
+        assert_eq!(watched.vehicle_count(), 0, "reset 清空在网车辆");
+
+        // 再跑一段，继续验证抓帧无副作用。
+        for seq in 0..40u64 {
+            watched.step();
+            let _ = watched.view_frame(seq);
+            control.step();
+        }
+        assert_eq!(
+            fingerprint(&watched),
+            fingerprint(&control),
+            "reset 后再抓帧仍不得改变仿真"
+        );
+    }
+
+    /// 抓帧不改变仿真**轨迹**：A 抓帧、B 不抓，两边逐帧的车辆 id 序列完全相同。
+    #[test]
+    fn view_frame_does_not_perturb_the_vehicle_id_sequence() {
+        let net = traffic_net();
+        let mut watched = Simulator::new(net.clone(), 0.1);
+        let mut control = Simulator::new(net, 0.1);
+        for seq in 0..60u64 {
+            watched.step();
+            let f = watched.view_frame(seq);
+            control.step();
+            let ids_watched: Vec<&str> = f.vehicles.iter().map(|v| v.id.as_str()).collect();
+            let mut ids_control: Vec<String> =
+                control.vehicle_samples().iter().map(|s| s.id.to_string()).collect();
+            ids_control.sort();
+            assert_eq!(
+                ids_watched, ids_control,
+                "第 {seq} 步的在网车辆集合必须与对照仿真器完全一致"
+            );
+        }
+    }
+
+    // ---- 序列化契约 ----
+
+    /// 两个视图都必须能 `to_string` → `from_str` 还原成**逐字段相等**的值。
+    ///
+    /// 这是「跨进程消费」的地基：GUI 拿到的 JSON 必须能还原成与内核侧同一份结构。
+    #[test]
+    fn static_view_and_frame_view_survive_a_json_round_trip() {
+        let net = net_with_rsu_and_acceleration_lane();
+        let static_view = StaticView::from_network(&net, 0.1);
+        let json = serde_json::to_string(&static_view).expect("StaticView 可序列化");
+        let back: StaticView = serde_json::from_str(&json).expect("StaticView 可反序列化");
+        assert_eq!(back, static_view, "StaticView 往返必须逐字段相等");
+
+        let mut sim = Simulator::new(net, 0.1);
+        for _ in 0..20 {
+            sim.step();
+        }
+        // 本夹具不投车 ⇒ 20 步后 `vehicles` 是空的，`conn` 的两种线格式都不会被往返
+        // （Falsify 实测发现：`skip_serializing_if` / 字段改名都能让全套测试保持绿）。
+        // 手动摆一辆连接器相位车 + 一辆路段车，并断言两种形态都在 JSON 里出现。
+        put_car(&mut sim, "c1", 2, 1, -2.0);
+        sim.test_vehicles_mut().get_mut("c1").expect("车在表里").conn =
+            Some(Conn { from_edge: 1, from_lane: 1, to_edge: 2, to_lane: 1, len: 5.0 });
+        put_car(&mut sim, "r1", 1, 1, 10.0);
+        let frame = sim.view_frame(3);
+        assert!(
+            frame.vehicles.iter().any(|v| v.conn.is_some()),
+            "往返夹具必须含一辆连接器相位车，否则 `conn: Some` 的线格式从未被测"
+        );
+        assert!(
+            frame.vehicles.iter().any(|v| v.conn.is_none()),
+            "往返夹具必须含一辆路段车，否则 `conn: None` 的线格式从未被测"
+        );
+        let json = serde_json::to_string(&frame).expect("FrameView 可序列化");
+        assert!(
+            json.contains(r#""conn":{"from_edge":1,"from_lane":1,"to_edge":2,"to_lane":1}"#),
+            "连接器相位必须序列化成四元组对象，实得片段：{}",
+            &json[..json.len().min(400)]
+        );
+        assert!(json.contains(r#""conn":null"#), "路段相位必须序列化成 null");
+        let back: FrameView = serde_json::from_str(&json).expect("FrameView 可反序列化");
+        assert_eq!(back, frame, "FrameView 往返必须逐字段相等");
+    }
+
+    /// **过期 schema 版本必须被拒**（`expect_view_schema_version`）。
+    ///
+    /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
+    /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
+    /// 这里用**字面量 1**（ADR-13 之前的版本）构造旧帧，不随 `VIEW_SCHEMA_VERSION` 漂移。
+    #[test]
+    fn deserialization_rejects_an_older_schema_version() {
+        let good = format!(
+            r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
+            "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
+            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            VIEW_SCHEMA_VERSION
+        );
+        serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
+        let older = good.replace(
+            &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
+            r#""schema_version":1"#,
+        );
+        assert!(
+            serde_json::from_str::<FrameView>(&older).is_err(),
+            "旧版本帧必须被拒，否则消费者会静默按旧语义解释新字段"
+        );
+    }
+
+    /// **未知字段必须被拒**（`deny_unknown_fields`）。
+    ///
+    /// 语义：消费者拿着旧 schema 的代码去解新内核发的帧时，宁可直接报错，
+    /// 也不要静默丢掉不认识的字段然后按旧语义画出一幅错的图。
+    #[test]
+    fn deserialization_rejects_unknown_fields() {
+        let good = format!(
+            r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
+            "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
+            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            VIEW_SCHEMA_VERSION
+        );
+        // 阳性对照：不带多余字段时必须能解析（否则下面的「被拒」可能只是 JSON 本身写错了）。
+        serde_json::from_str::<FrameView>(&good).expect("干净 JSON 必须可解析");
+
+        let with_unknown = good.replace(r#""seq":0"#, r#""seq":0,"bogus":1"#);
+        assert!(
+            serde_json::from_str::<FrameView>(&with_unknown).is_err(),
+            "顶层未知字段必须被拒"
+        );
+
+        let nested_unknown = good.replace(r#""departed":[]"#, r#""departed":[],"extra":[]"#);
+        assert!(
+            serde_json::from_str::<FrameView>(&nested_unknown).is_err(),
+            "嵌套结构体里的未知字段同样必须被拒（deny_unknown_fields 逐层生效）"
+        );
+
+        // StaticView 同理。
+        let net = highm_topology_net(true);
+        let json = serde_json::to_string(&StaticView::from_network(&net, 0.1)).expect("可序列化");
+        let version_key = format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#);
+        let with_unknown = json.replace(&version_key, &format!("{version_key},\"bogus\":1"));
+        assert!(
+            serde_json::from_str::<StaticView>(&with_unknown).is_err(),
+            "StaticView 的未知字段必须被拒"
+        );
+    }
+
+    /// **数值可读性**：整数语义的字段在 JSON 里必须是整数，不能变成 `1.0`。
+    ///
+    /// 消费者可能用静态类型语言解析（`u32` / `u64` / `i32` 字段拿到 `1.0` 会直接失败）。
+    /// 这条断言锁的是「字段类型选对了」，而不是某个具体实现细节。
+    #[test]
+    fn integer_typed_fields_serialize_without_a_decimal_point() {
+        let net = highm_topology_net(true);
+        let static_view = StaticView::from_network(&net, 0.1);
+        let json = serde_json::to_string(&static_view).expect("可序列化");
+        let version_key = format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#);
+        assert!(
+            json.contains(&version_key),
+            "schema_version 必须序列化成整数 {VIEW_SCHEMA_VERSION}，实得 JSON 片段：{}",
+            &json[..json.len().min(120)]
+        );
+        assert!(
+            !json.contains(&format!(r#""schema_version":{VIEW_SCHEMA_VERSION}.0"#)),
+            "schema_version 不得带小数点"
+        );
+        // 相位号 / 灯位号 / 车型 id 都是整数语义。
+        assert!(json.contains(r#""phase_no":1"#), "phase_no 必须是整数");
+        assert!(json.contains(r#""link_index":1"#), "link_index 必须是整数");
+
+        let sim = Simulator::new(net, 0.1);
+        let json = serde_json::to_string(&sim.view_frame(0)).expect("可序列化");
+        assert!(json.contains(r#""seq":0"#), "seq 必须是整数 0");
+        assert!(!json.contains(r#""seq":0.0"#), "seq 不得带小数点");
+    }
+
+    /// `deny_unknown_fields` 必须**真的挂在每个 DTO 上**，不是只挂在顶层。
+    ///
+    /// 直接扫源码：本模块里每个 `pub struct` 的 derive 上方都必须有该属性。
+    /// 为什么要结构锁：漏挂一个嵌套 DTO 时，顶层测试仍然全绿（未知字段只在那一层被吞），
+    /// 而这正是最危险的静默降级 —— 所以用源码扫描把「逐个挂上」变成机械判据。
+    #[test]
+    fn every_dto_declares_deny_unknown_fields() {
+        let src = include_str!("../view.rs");
+        // 先收成 `Vec` 再反向索引：`src.lines().take(i).rev()` 不行 —— `Take<Lines>` 既不是
+        // `DoubleEndedIterator` 也不是 `ExactSizeIterator`（E0277/E0599）。
+        let lines: Vec<&str> = src.lines().collect();
+        let mut structs = 0usize;
+        for (i, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("pub struct ") {
+                continue;
+            }
+            structs += 1;
+            // 向前找最近的非空、非文档注释行：必须看到 deny_unknown_fields 在 derive 组里。
+            //
+            // **跳过判据必须排在 `contains` 之前**：反过来的话，窗口里任何一行文档注释只要
+            // 提到 `deny_unknown_fields` 这四个字就会被当成「已挂属性」—— 本文件里就有这种
+            // 写法（`VIEW_SCHEMA_VERSION` 附近的结构说明），漏挂也能通过。
+            let mut found = false;
+            for back in lines[..i].iter().rev().take(4) {
+                let t = back.trim();
+                if t.is_empty() || t.starts_with("///") || t.starts_with("//") {
+                    continue;
+                }
+                if t.contains("deny_unknown_fields") {
+                    found = true;
+                    break;
+                }
+            }
+            assert!(
+                found,
+                "第 {} 行的 `{}` 缺少 `#[serde(deny_unknown_fields)]`（必须紧邻 derive 组）",
+                i + 1,
+                trimmed
+            );
+        }
+        assert!(structs >= 12, "至少应扫到 12 个 DTO，实得 {structs}");
+    }
+
+    // ============ TD-216 / 批次 142：静态投影 DTO ↔ 源类型字段集绑定 ============
+
+    /// 一条 DTO ↔ 源类型的字段集绑定声明（TD-216 / 批次 142）。
+    ///
+    /// - `projected`：`(源字段, DTO 字段)` —— **同名也要显式写出**；
+    /// - `ignored`：源类型有、DTO **有意不投影** 的字段（不在这声明就红）；
+    /// - `derived`：DTO 有、由投影**计算派生**（不取自源字段）的字段。
+    ///
+    /// 两侧并集必须**双向精确相等**（[`view_dto_field_sets_are_bound_to_network_sources`]）：
+    /// 源类型加字段 ⇒ 红（必须在此声明 `projected` 还是 `ignored`）；DTO 加字段 ⇒ 红（必须声明
+    /// `projected` 还是 `derived`）。本表是这些字段关系的**唯一 owner**（不要另抄字段清单）。
+    struct FieldBinding {
+        source: &'static str,
+        view: &'static str,
+        projected: &'static [(&'static str, &'static str)],
+        ignored: &'static [&'static str],
+        derived: &'static [&'static str],
+    }
+
+    /// 8 条静态投影绑定。
+    ///
+    /// `SignalPhaseView` 的字段经 `signal::Phase` 中转（`signal.rs` 的 `build_one` 里 `Phase { … }` 构造：
+    /// `Phase.no/name/state/next/duration`
+    /// 由 `network::SignalPhase` 的 `phase_no/phase_name/phase_state/next_phase/duration` 构造）；
+    /// 本表按 `network::SignalPhase` 的字段名声明。
+    const SOURCE_FIELD_BINDINGS: &[FieldBinding] = &[
+        FieldBinding {
+            source: "Road",
+            view: "RoadView",
+            projected: &[
+                ("edge", "edge"),
+                ("name", "name"),
+                ("length", "length"),
+                ("width", "width"),
+                ("speed_limit", "speed_limit"),
+                ("lanes", "lanes"),
+            ],
+            // 源有、视图有意不投影：车道号的冗余副本 / 路段折线点 / 逐车道宽度表 / 车道号表。
+            ignored: &["lane_num", "points", "lane_widths", "lane_numbers"],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "LaneInfo",
+            view: "LaneView",
+            projected: &[
+                ("no", "no"),
+                ("width", "width"),
+                ("speed", "speed"),
+                ("acceleration", "acceleration"),
+                ("node_id", "node_id"),
+                ("solid_left", "solid_left"),
+                ("solid_right", "solid_right"),
+            ],
+            ignored: &[],
+            // 几何投影（`view.rs` 生产段的 `lane_centerline` / `lane_edge_polyline`）。
+            derived: &["centerline", "left_edge", "right_edge"],
+        },
+        FieldBinding {
+            source: "Connector",
+            view: "ConnectorView",
+            projected: &[
+                ("from_edge", "from_edge"),
+                ("from_lane", "from_lane"),
+                ("to_edge", "to_edge"),
+                ("to_lane", "to_lane"),
+                ("node_id", "node_id"),
+                ("speed", "speed"),
+                ("length", "length"),
+                ("link_index", "link_index"),
+                ("kind", "kind"),
+            ],
+            ignored: &[],
+            // 曲线（`connector_curve`）。
+            derived: &["path", "control"],
+        },
+        FieldBinding {
+            source: "Node",
+            view: "NodeView",
+            projected: &[("num", "num"), ("tl", "tl"), ("node_type", "node_type")],
+            ignored: &[],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "Rsu",
+            view: "RsuView",
+            projected: &[
+                ("name", "name"),
+                ("radius", "radius"),
+                ("road_no", "road_no"),
+                ("enabled", "enabled"),
+            ],
+            // 源有、视图有意不投影：RSU 内部编号与几何位置（视图只用名字/覆盖半径/路段/开关）。
+            ignored: &["rsu_no", "x", "y"],
+            // 由 `vsl_zone_edges` 判据派生（`rsu_view` 生产段）。
+            derived: &["has_vsl_zone"],
+        },
+        FieldBinding {
+            source: "VehicleType",
+            view: "VehicleTypeView",
+            projected: &[
+                ("id", "id"),
+                ("class_name", "class_name"),
+                ("max_speed", "max_speed"),
+                ("length", "length"),
+                ("width", "width"),
+            ],
+            // 源有、视图有意不投影：除 id/class_name/max_speed/length/width 之外的 12 个字段
+            // （加速度/速度/间距等动力学参数 + load_obu）。
+            ignored: &[
+                "max_accel",
+                "norm_accel",
+                "max_decel",
+                "norm_decel",
+                "apparent_decel",
+                "emergency_decel",
+                "norm_speed",
+                "desired_speed",
+                "min_gap",
+                "tau",
+                "ratio",
+                "load_obu",
+            ],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "CapturePointSpec",
+            view: "CapturePointView",
+            projected: &[
+                ("dc_no", "id"),
+                ("dc_name", "name"),
+                ("road_no", "road_no"),
+                ("lane_no", "lane_no"),
+                ("location", "location"),
+            ],
+            ignored: &["node_id"],
+            derived: &[],
+        },
+        FieldBinding {
+            source: "SignalPhase",
+            view: "SignalPhaseView",
+            projected: &[
+                ("phase_no", "phase_no"),
+                ("phase_name", "phase_name"),
+                ("phase_state", "phase_state"),
+                ("next_phase", "next_phase"),
+                ("duration", "duration"),
+            ],
+            ignored: &["node_id", "offset"],
+            derived: &[],
+        },
+    ];
+
+    /// 从源码行里提取全部顶格 `pub struct <Name> { … }` 的 `pub` 字段名。
+    ///
+    /// 只认两种行形态：列 0 的 `pub struct <Name> {` 起、列 0 的 `}` 止；结构体内只收 4 空格缩进的
+    /// `    pub <field>:`（字段名须为 `[A-Za-z0-9_]+`）。`network.rs` / `view.rs` 生产段均满足该格式。
+    fn pub_struct_fields<'a>(lines: &[&'a str]) -> Vec<(&'a str, Vec<&'a str>)> {
+        let mut out: Vec<(&'a str, Vec<&'a str>)> = Vec::new();
+        let mut cur: Option<(&'a str, Vec<&'a str>)> = None;
+        for line in lines {
+            if let Some((name, fields)) = cur.as_mut() {
+                if *line == "}" {
+                    out.push((*name, std::mem::take(fields)));
+                    cur = None;
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("    pub ") {
+                    // `split(..).next()` 恒 `Some`；保留空串/字符集守卫（畸形或多余空格的行不算合法字段）。
+                    let field = rest.split(':').next().unwrap_or("");
+                    if !field.is_empty()
+                        && field
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        fields.push(field);
+                    }
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("pub struct ") {
+                if rest.contains('{') {
+                    let name = rest
+                        .split(|c: char| c == ' ' || c == '{')
+                        .next()
+                        .unwrap_or("");
+                    if !name.is_empty() {
+                        cur = Some((name, Vec::new()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// **静态投影 DTO ↔ 源类型字段集绑定**（TD-216 / 批次 142，架构审查 C3）。
+    ///
+    /// 可失败性（各条独立可红，均已实测）：
+    /// - 源类型加字段未声明处置 ⇒「源字段集不匹配 · missing」红（批次 142 证伪 (a)）；
+    /// - DTO 加字段未声明来源 ⇒「DTO 字段集不匹配 · missing」红（证伪 (b)）；
+    /// - 声明表漏/错一项 ⇒「extra」红（证伪 (c)）；
+    /// - 同一字段在两处置之间重复 ⇒ 重复守卫红。
+    #[test]
+    fn view_dto_field_sets_are_bound_to_network_sources() {
+        let view_structs = pub_struct_fields(&include_str!("../view.rs").lines().collect::<Vec<_>>());
+        let net_lines: Vec<&str> = include_str!("../../network.rs").lines().collect();
+        let net_structs = pub_struct_fields(&net_lines);
+
+        let find = |structs: &[(&str, Vec<&str>)], name: &str| -> Vec<String> {
+            structs
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, fs)| fs.iter().map(|s| s.to_string()).collect())
+                .unwrap_or_else(|| panic!("找不到 `pub struct {name} {{ … }}`（源或 DTO 是否被改名/删除？）"))
+        };
+
+        for b in SOURCE_FIELD_BINDINGS {
+            let src_fields = find(&net_structs, b.source);
+            let dto_fields = find(&view_structs, b.view);
+
+            // ---- 源侧：projected.src ∪ ignored == 源字段集（重复 / 缺 / 多都红）----
+            let mut src_seen: Vec<&str> = Vec::new();
+            for (s, _) in b.projected {
+                assert!(
+                    !src_seen.contains(s),
+                    "{} 绑定的源字段 {s} 在 projected / ignored 里重复出现",
+                    b.source
+                );
+                src_seen.push(s);
+            }
+            for s in b.ignored {
+                assert!(
+                    !src_seen.contains(s),
+                    "{} 绑定的源字段 {s} 在 projected / ignored 里重复出现",
+                    b.source
+                );
+                src_seen.push(s);
+            }
+            let src_missing: Vec<&str> = src_fields
+                .iter()
+                .map(String::as_str)
+                .filter(|f| !src_seen.contains(f))
+                .collect();
+            let src_extra: Vec<&str> = src_seen
+                .iter()
+                .copied()
+                .filter(|s| !src_fields.iter().any(|f| f == s))
+                .collect();
+            assert!(
+                src_missing.is_empty() && src_extra.is_empty(),
+                "{} → {} 的源字段集不匹配：源新增字段必须在 projected / ignored 声明处置；\
+                 missing(源有、表无)={src_missing:?}；extra(表有、源无)={src_extra:?}",
+                b.source,
+                b.view
+            );
+
+            // ---- DTO 侧：projected.dto ∪ derived == DTO 字段集 ----
+            let mut dto_seen: Vec<&str> = Vec::new();
+            for (_, d) in b.projected {
+                assert!(
+                    !dto_seen.contains(d),
+                    "{} 绑定的 DTO 字段 {d} 在 projected / derived 里重复出现",
+                    b.view
+                );
+                dto_seen.push(d);
+            }
+            for d in b.derived {
+                assert!(
+                    !dto_seen.contains(d),
+                    "{} 绑定的 DTO 字段 {d} 在 projected / derived 里重复出现",
+                    b.view
+                );
+                dto_seen.push(d);
+            }
+            let dto_missing: Vec<&str> = dto_fields
+                .iter()
+                .map(String::as_str)
+                .filter(|f| !dto_seen.contains(f))
+                .collect();
+            let dto_extra: Vec<&str> = dto_seen
+                .iter()
+                .copied()
+                .filter(|d| !dto_fields.iter().any(|f| f == d))
+                .collect();
+            assert!(
+                dto_missing.is_empty() && dto_extra.is_empty(),
+                "{} → {} 的 DTO 字段集不匹配：DTO 新增字段必须在 projected / derived 声明来源；\
+                 missing(DTO 有、表无)={dto_missing:?}；extra(表有、DTO 无)={dto_extra:?}",
+                b.source,
+                b.view
+            );
+        }
+
+        // 表自检：条数与 DTO 唯一性（8 条已知静态投影；同一条 DTO 不得被两条绑定重复声明）。
+        assert_eq!(
+            SOURCE_FIELD_BINDINGS.len(),
+            8,
+            "静态投影绑定应为 8 条（Road / LaneInfo / Connector / Node / Rsu / VehicleType / CapturePointSpec / SignalPhase）"
+        );
+        let mut views: Vec<&str> = SOURCE_FIELD_BINDINGS.iter().map(|b| b.view).collect();
+        views.sort_unstable();
+        views.dedup();
+        assert_eq!(views.len(), SOURCE_FIELD_BINDINGS.len(), "同一 DTO 被多条绑定重复声明");
+    }
