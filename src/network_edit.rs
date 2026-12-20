@@ -3,8 +3,8 @@
 //!
 //! 设计边界：
 //! - 不重建整份 XML，未知元素/属性/顺序/注释/文本/CDATA 全部保留（见 `network_doc`）；
-//! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum`/节点/连接器拓扑
-//!   重建不在本层，留给后续工单；
+//! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum` 外侧增减与
+//!   路宽同步在本层；节点元数据与连接器拓扑重建留给后续工单；
 //! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时。
 
 use std::path::Path;
@@ -142,6 +142,15 @@ pub struct NetworkEditModel {
     lanes: Vec<LaneEdit>,
     nmv_inputs: Vec<NmvInputEdit>,
     dirty: bool,
+}
+
+/// 车道数调整模式；外侧模式只增删尾部编号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneChangeMode {
+    /// 尾部追加；新车道号从旧最大号连续递增。
+    OuterIncrease,
+    /// 尾部裁减；只删除编号最大的车道，被拓扑引用时拒绝。
+    OuterDecrease,
 }
 
 impl NetworkEditModel {
@@ -310,6 +319,28 @@ impl NetworkEditModel {
             .iter()
             .position(|lane| lane.road_no == road_no && lane.lane_no == lane_no)
             .ok_or_else(|| format!("车道不存在: {road_no}/{lane_no}"))?;
+        let synced_route_width = match update.width {
+            Some(width) => {
+                let sum: f64 = self
+                    .lanes
+                    .iter()
+                    .filter(|lane| lane.road_no == road_no)
+                    .map(|lane| {
+                        if lane.lane_no == lane_no {
+                            width
+                        } else {
+                            lane.width
+                        }
+                    })
+                    .sum();
+                validate_positive_finite(sum, &format!("路段 {road_no} 宽度和"))?;
+                if !self.routes.iter().any(|route| route.road_no == road_no) {
+                    return Err(format!("路段不存在: {road_no}"));
+                }
+                Some(sum)
+            }
+            None => None,
+        };
         let element = find_lane_element_mut(&mut self.doc, road_no, lane_no).ok_or_else(|| {
             format!("文档中找不到 <lane roadsegId=\"{road_no}\" laneNo=\"{lane_no}\">")
         })?;
@@ -374,11 +405,180 @@ impl NetworkEditModel {
         if let Some(input_right_line) = update.input_right_line {
             lane.input_right_line = input_right_line;
         }
+        if let Some(width) = synced_route_width {
+            if let Some(element) = find_route_element_mut(&mut self.doc, road_no) {
+                element.set_attr("width", width.to_string());
+            }
+            if let Some(route) = self.routes.iter_mut().find(|route| route.road_no == road_no) {
+                route.width = width;
+            }
+        }
         self.dirty = true;
         Ok(())
     }
 
     /// 新增一条非机动车输入；校验失败不修改文档/视图。
+    /// 设置路段车道数（外侧增减）：先在文档副本上构造，拓扑引用校验与回读全部通过后才替换。
+    /// 只允许删除尾部车道；仍被任意 connector/rdConnector/rampConnector 引用时拒绝且无副作用。
+    pub fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<(), String> {
+        let current = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .count() as i32;
+        if current == new_lane_num {
+            return Ok(());
+        }
+        let mode = if new_lane_num > current {
+            LaneChangeMode::OuterIncrease
+        } else {
+            LaneChangeMode::OuterDecrease
+        };
+        self.apply_lane_change(road_no, new_lane_num, mode)
+    }
+
+    fn apply_lane_change(
+        &mut self,
+        road_no: i32,
+        new_lane_num: i32,
+        mode: LaneChangeMode,
+    ) -> Result<(), String> {
+        if new_lane_num < 1 {
+            return Err(format!("路段 {road_no} laneNum 必须 >= 1: {new_lane_num}"));
+        }
+        self.routes
+            .iter()
+            .position(|route| route.road_no == road_no)
+            .ok_or_else(|| format!("路段不存在: {road_no}"))?;
+        let mut lane_numbers: Vec<i32> = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .map(|lane| lane.lane_no)
+            .collect();
+        lane_numbers.sort_unstable();
+        let expected: Vec<i32> = (1..=lane_numbers.len() as i32).collect();
+        if lane_numbers != expected {
+            return Err(format!(
+                "路段 {road_no} 现有 laneNo 必须从 1 连续，实际为 {lane_numbers:?}"
+            ));
+        }
+        let current = lane_numbers.len() as i32;
+        let removed: Vec<i32> = match mode {
+            LaneChangeMode::OuterIncrease if new_lane_num > current => Vec::new(),
+            LaneChangeMode::OuterDecrease if new_lane_num < current => {
+                ((new_lane_num + 1)..=current).rev().collect()
+            }
+            _ => {
+                return Err(format!(
+                    "路段 {road_no} 外侧调整方向与目标车道数不匹配: {current} -> {new_lane_num}"
+                ))
+            }
+        };
+        if !removed.is_empty() {
+            for (section, tag) in [
+                ("connectors", "connector"),
+                ("rdConnectors", "rdConnector"),
+                ("rampConnectors", "rampConnector"),
+            ] {
+                if let Some(referenced) =
+                    connector_referencing_lanes(&self.doc, section, tag, road_no, &removed)
+                {
+                    return Err(format!(
+                        "路段 {road_no} 无法裁减：{tag} 仍引用车道 {referenced}"
+                    ));
+                }
+            }
+        }
+        let mut doc = self.doc.clone();
+        let (up_node, down_node, first_direction) = {
+            let route_el = doc
+                .section("routes")
+                .and_then(|section| {
+                    section.children.iter().find_map(|node| match node {
+                        XmlNode::Element(element)
+                            if element.name == "route"
+                                && element.attr("roadNo") == Some(road_no.to_string().as_str()) =>
+                        {
+                            Some(element)
+                        }
+                        _ => None,
+                    })
+                })
+                .ok_or_else(|| format!("文档中找不到 <route roadNo=\"{road_no}\">"))?;
+            let up = route_el.attr("upNodeId").unwrap_or("0").to_string();
+            let down = route_el.attr("downNodeId").unwrap_or("0").to_string();
+            let direction = doc
+                .section("lanes")
+                .and_then(|section| {
+                    section.children.iter().find_map(|node| match node {
+                        XmlNode::Element(element)
+                            if element.name == "lane"
+                                && element.attr("roadsegId") == Some(road_no.to_string().as_str()) =>
+                        {
+                            Some(element.attr("direction").unwrap_or("").to_string())
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_default();
+            (up, down, direction)
+        };
+        let mut new_width: f64 = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no && !removed.contains(&lane.lane_no))
+            .map(|lane| lane.width)
+            .sum();
+        if mode == LaneChangeMode::OuterIncrease {
+            new_width += 3.5 * (new_lane_num - current) as f64;
+        }
+        validate_positive_finite(new_width, &format!("路段 {road_no} 宽度和"))?;
+        {
+            let section = doc
+                .section_mut("lanes")
+                .ok_or_else(|| "文档中缺少 <lanes> 段".to_string())?;
+            if !removed.is_empty() {
+                section.children.retain(|node| match node {
+                    XmlNode::Element(element)
+                        if element.name == "lane"
+                            && element.attr("roadsegId") == Some(road_no.to_string().as_str()) =>
+                    {
+                        !element
+                            .attr("laneNo")
+                            .and_then(|value| value.parse::<i32>().ok())
+                            .is_some_and(|lane_no| removed.contains(&lane_no))
+                    }
+                    _ => true,
+                });
+            }
+            if mode == LaneChangeMode::OuterIncrease {
+                let last = section.children.iter().rposition(|node| {
+                    matches!(node, XmlNode::Element(element) if element.name == "lane" && element.attr("roadsegId") == Some(road_no.to_string().as_str()))
+                });
+                let insertion = last.map(|index| index + 1).unwrap_or(section.children.len());
+                for lane_no in (current + 1)..=new_lane_num {
+                    let lane = new_lane_element(road_no, lane_no, &up_node, &down_node, &first_direction);
+                    section.children.insert(
+                        insertion + (lane_no - current - 1) as usize,
+                        XmlNode::Element(lane),
+                    );
+                }
+            }
+        }
+        let route_element = find_route_element_mut(&mut doc, road_no)
+            .ok_or_else(|| format!("文档中找不到 <route roadNo=\"{road_no}\">"))?;
+        route_element.set_attr("laneNum", new_lane_num.to_string());
+        route_element.set_attr("width", new_width.to_string());
+        let routes = read_routes(&doc)?;
+        let lanes = read_lanes(&doc)?;
+        self.doc = doc;
+        self.routes = routes;
+        self.lanes = lanes;
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn add_nmv_input(&mut self, input: NmvInputEdit) -> Result<(), String> {
         self.validate_nmv_input(&input)?;
         if !self
@@ -753,6 +953,87 @@ fn find_lane_element_mut(
     })
 }
 
+/// 返回第一条引用了 `road_no` 上 `lane_nos` 的拓扑元素摘要（`<section>/<tag>`）。
+fn connector_referencing_lanes(
+    doc: &NetworkDoc,
+    section_name: &str,
+    tag: &str,
+    road_no: i32,
+    lane_nos: &[i32],
+) -> Option<String> {
+    let section = doc.section(section_name)?;
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != tag {
+            continue;
+        }
+        for (edge_attr, lane_attr) in [("fromEdge", "fromLane"), ("toEdge", "toLane")] {
+            let edge = element.attr(edge_attr).and_then(|v| v.parse::<i32>().ok());
+            let lane = element.attr(lane_attr).and_then(|v| v.parse::<i32>().ok());
+            if edge == Some(road_no) {
+                if let Some(lane) = lane {
+                    if lane_nos.contains(&lane) {
+                        return Some(format!(
+                            "<{tag}> {edge_attr}={road_no} {lane_attr}={lane}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 构造一条新车道元素（属性集与顺序对齐原版 `XMLUtils.createXML`；字符串字段写空串）。
+fn new_lane_element(
+    road_no: i32,
+    lane_no: i32,
+    adjacent_node_id: &str,
+    node_id: &str,
+    direction: &str,
+) -> XmlElement {
+    let mut element = XmlElement::new("lane");
+    for (name, value) in [
+        ("roadsegId", road_no.to_string()),
+        ("laneNo", lane_no.to_string()),
+        ("adjacentNodeId", adjacent_node_id.to_string()),
+        ("nodeId", node_id.to_string()),
+        ("direction", direction.to_string()),
+        ("width", "3.5".to_string()),
+        ("speed", "30.0".to_string()),
+        ("acceleration", "false".to_string()),
+        ("endOffset", "0.0".to_string()),
+        ("detectorId", "0".to_string()),
+        ("leftRealLineLen", "0.0".to_string()),
+        ("typeNo", "0".to_string()),
+        ("duration", "0".to_string()),
+        ("isLocateLamp", "false".to_string()),
+        ("isMixedLane", "false".to_string()),
+        ("isRightSpecial", "false".to_string()),
+    ] {
+        element.set_attr(name, value);
+    }
+    for name in [
+        "allow",
+        "disallow",
+        "changeLeft",
+        "changeRight",
+        "inputLeftLine",
+        "inputRightLine",
+        "adjacentNodeName",
+        "roadsegName",
+        "geom",
+        "laFunction",
+        "shape",
+        "type",
+    ] {
+        element.set_attr(name, "");
+    }
+    element
+}
+
 fn nmv_element(input: &NmvInputEdit) -> XmlElement {
     let mut element = XmlElement::new("nonMotorizedVehInput");
     apply_nmv_attrs(&mut element, input);
@@ -1108,6 +1389,227 @@ mod tests {
         let short = SAMPLE.replace("geom=\"[0,0,0;100,0,0]\"", "geom=\"[0,0,0;5]\"");
         let err = NetworkEditModel::from_text(&short).unwrap_err();
         assert!(err.contains("格式错误"), "{err}");
+    }
+
+    #[test]
+    fn lane_num_outer_increase_appends_complete_default_lanes() {
+        let with_nodes = SAMPLE
+            .replace(
+                r#"roadLevel="高速" geom="[0,0,0;100,0,0]" unknownKeep="yes"/>"#,
+                r#"roadLevel="高速" upNodeId="7" downNodeId="8" geom="[0,0,0;100,0,0]" unknownKeep="yes"/>"#,
+            )
+            .replace(
+                r#"<lane roadsegId="1" laneNo="1" speed="30.0""#,
+                r#"<lane roadsegId="1" laneNo="1" direction="left" speed="30.0""#,
+            );
+        let mut model = NetworkEditModel::from_text(&with_nodes).expect("解析样本");
+        model.set_lane_num(1, 4).expect("追加到 4 车道");
+        assert!(model.dirty());
+        let route = model
+            .doc()
+            .section("routes")
+            .unwrap()
+            .child("route")
+            .unwrap();
+        assert_eq!(route.attr("laneNum"), Some("4"));
+        assert_eq!(route.attr("width"), Some("14"));
+        assert_eq!(route.attr("unknownKeep"), Some("yes"));
+        let lanes: Vec<&XmlElement> = model
+            .doc()
+            .section("lanes")
+            .unwrap()
+            .children
+            .iter()
+            .filter_map(|node| match node {
+                XmlNode::Element(element) if element.name == "lane" => Some(element),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lanes.len(), 4);
+        // 前两条原样保留（含未知属性），新车道追加在末尾。
+        assert_eq!(lanes[0].attr("extra"), Some("keep"));
+        assert_eq!(lanes[2].attr("laneNo"), Some("3"));
+        assert_eq!(lanes[3].attr("laneNo"), Some("4"));
+        for (name, value) in [
+            ("roadsegId", "1"),
+            ("width", "3.5"),
+            ("speed", "30.0"),
+            ("acceleration", "false"),
+            ("endOffset", "0.0"),
+            ("detectorId", "0"),
+            ("leftRealLineLen", "0.0"),
+            ("typeNo", "0"),
+            ("duration", "0"),
+            ("isLocateLamp", "false"),
+            ("isMixedLane", "false"),
+            ("isRightSpecial", "false"),
+            ("allow", ""),
+            ("disallow", ""),
+            ("changeLeft", ""),
+            ("changeRight", ""),
+            ("adjacentNodeName", ""),
+            ("roadsegName", ""),
+            ("geom", ""),
+            ("laFunction", ""),
+            ("shape", ""),
+            ("type", ""),
+        ] {
+            assert_eq!(lanes[3].attr(name), Some(value), "新车道属性 {name}");
+        }
+        assert_eq!(lanes[3].attr("adjacentNodeId"), Some("7"), "继承 route.upNodeId");
+        assert_eq!(lanes[3].attr("nodeId"), Some("8"), "继承 route.downNodeId");
+        // 新车道与首车道同方向。
+        assert_eq!(lanes[3].attr("direction"), Some("left"));
+
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_lanes_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存并验证");
+        let net = load_network(&out).expect("主库读回");
+        let road = net.roads.get(&1).expect("路段 1");
+        assert_eq!(road.lane_num, 4);
+        assert_eq!(road.lane_widths.len(), 4);
+        assert!((road.lane_widths[2] - 3.5).abs() < 1e-9);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn lane_num_outer_decrease_trims_tail_and_restores() {
+        let mut model = NetworkEditModel::from_text(
+            &SAMPLE.replace(
+                r#"laneNum="2""#,
+                r#"laneNum="3""#,
+            )
+            .replace(
+                r#"<lane roadsegId="1" laneNo="2" speed="30.0" width="3.5" acceleration="true" allow="" disallow="" changeLeft="1" changeRight="1" nodeId="10"/>"#,
+                r#"<lane roadsegId="1" laneNo="2" speed="30.0" width="3.5" acceleration="true" allow="" disallow="" changeLeft="1" changeRight="1" nodeId="10"/><lane roadsegId="1" laneNo="3" speed="25.0" width="4.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight="" nodeId="10" extra3="keep"/>"#,
+            ),
+        )
+        .expect("三车道样本");
+        assert_eq!(model.routes()[0].lane_num, 3);
+        model.set_lane_num(1, 2).expect("裁减到 2");
+        let route = model
+            .doc()
+            .section("routes")
+            .unwrap()
+            .child("route")
+            .unwrap();
+        assert_eq!(route.attr("laneNum"), Some("2"));
+        assert_eq!(route.attr("width"), Some("7"));
+        assert_eq!(model.lanes().len(), 2, "尾部车道被删、其余保留");
+        assert_eq!(
+            model
+                .lanes()
+                .iter()
+                .filter(|lane| lane.road_no == 1)
+                .count(),
+            2
+        );
+        assert!(model.lanes().iter().all(|lane| lane.lane_no != 3 || lane.road_no != 1));
+        // 追加回 3：新车道是默认值，不再是原来的 4.0 宽车道。
+        model.set_lane_num(1, 3).expect("追加回 3");
+        let lane3 = model
+            .lanes()
+            .iter()
+            .find(|lane| lane.road_no == 1 && lane.lane_no == 3)
+            .expect("新车道 3");
+        assert!((lane3.width - 3.5).abs() < 1e-9);
+        assert!((lane3.speed - 30.0).abs() < 1e-9);
+        assert_eq!(
+            model
+                .doc()
+                .section("routes")
+                .unwrap()
+                .child("route")
+                .unwrap()
+                .attr("width"),
+            Some("10.5")
+        );
+    }
+
+    #[test]
+    fn lane_num_decrease_is_blocked_by_any_connector_kind() {
+        let base = SAMPLE.replace(
+            r#"  <nonMotorizedVehicles>"#,
+            r#"  <connectors>
+    <connector nodeId="10" fromEdge="1" fromLane="2" toEdge="2" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/>
+  </connectors>
+  <nonMotorizedVehicles>"#,
+        );
+        let mut model = NetworkEditModel::from_text(&base).expect("解析样本");
+        let before = model.doc().clone();
+        let err = model.set_lane_num(1, 1).unwrap_err();
+        assert!(err.contains("connector") && err.contains("2"), "{err}");
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+
+        // rdConnector / rampConnector 同样阻断。
+        for (section, tag) in [
+            ("rdConnectors", "rdConnector"),
+            ("rampConnectors", "rampConnector"),
+        ] {
+            let xml = SAMPLE.replace(
+                r#"  <nonMotorizedVehicles>"#,
+                &format!(
+                    "  <{section}>\n    <{tag} nodeId=\"10\" fromEdge=\"1\" fromLane=\"2\" toEdge=\"2\" toLane=\"1\" length=\"1.0\" speed=\"30.0\" linkIndex=\"1\" shape=\"[0,0][0,0][0,0][0,0]\"/>\n  </{section}>\n  <nonMotorizedVehicles>"
+                ),
+            );
+            let mut model = NetworkEditModel::from_text(&xml).expect("解析样本");
+            let before = model.doc().clone();
+            let err = model.set_lane_num(1, 1).unwrap_err();
+            assert!(err.contains(tag), "{tag}: {err}");
+            assert_eq!(model.doc(), &before);
+            assert!(!model.dirty());
+        }
+
+        // 目标车道数非法、路段不存在：都拒绝且无副作用。
+        let mut model = NetworkEditModel::from_text(&base).expect("解析样本");
+        let before = model.doc().clone();
+        assert!(model.set_lane_num(1, 0).is_err());
+        assert!(model.set_lane_num(99, 3).is_err());
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+    }
+
+    #[test]
+    fn lane_width_update_syncs_route_width_to_lane_sum() {
+        let mut model = model();
+        model
+            .update_lane(
+                1,
+                2,
+                LaneUpdate {
+                    width: Some(4.5),
+                    ..Default::default()
+                },
+            )
+            .expect("改车道宽度");
+        assert_eq!(
+            model
+                .doc()
+                .section("routes")
+                .unwrap()
+                .child("route")
+                .unwrap()
+                .attr("width"),
+            Some("8"),
+            "3.5 + 4.5"
+        );
+        assert!((model.routes()[0].width - 8.0).abs() < 1e-9);
+        // 不存在的车道：拒绝且不影响任何路段宽度。
+        assert!(model
+            .update_lane(
+                2,
+                1,
+                LaneUpdate {
+                    width: Some(9.0),
+                    ..Default::default()
+                },
+            )
+            .is_err());
+        assert!((model.routes()[0].width - 8.0).abs() < 1e-9);
     }
 
     #[test]

@@ -41,6 +41,8 @@ struct RouteRow {
     capacity: String,
     width: String,
     road_level: String,
+    /// 路段车道数（只读展示；由「＋/－」按钮经模型 `set_lane_num` 改变）。
+    lane_num: String,
     /// 路段长度（只读预览；几何保存后由模型折线长回填）。
     length: f64,
     /// 路段几何控制点草稿。
@@ -172,6 +174,7 @@ impl EditorSession {
                 capacity: r.capacity.to_string(),
                 width: r.width.to_string(),
                 road_level: r.road_level.clone(),
+                lane_num: r.lane_num.to_string(),
                 length: r.length,
                 geom: r.geom.clone(),
                 geom_dirty: false,
@@ -281,44 +284,75 @@ impl EditorSession {
         self.draft_dirty || self.model.dirty()
     }
 
-    /// 把路由/车道草稿全部应用到模型；任一字段解析失败则不写入任何模型改动。
+    /// 把路由/车道草稿全部应用到模型；任一字段解析失败则不写入任何模型改动
+    /// （先在模型副本上应用，全部成功才替换，保证失败路径无副作用）。
     fn apply_drafts(&mut self) -> Result<(), String> {
-        for row in &self.routes {
-            let update = RouteUpdate {
-                name: Some(row.name.clone()),
-                desp: Some(row.desp.clone()),
-                capacity: Some(parse_i32(&row.capacity, "通行能力")?),
-                width: Some(parse_f64(&row.width, "路段宽度")?),
-                road_level: Some(row.road_level.clone()),
-                geom: row.geom_dirty.then(|| row.geom.clone()),
-                ..Default::default()
-            };
-            self.model.update_route(row.road_no, update)?;
-        }
-        // 几何更新后从模型回填折线长与新几何点（应急车道线属性用最新 length）。
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes)?;
+        self.model = model;
+        self.backfill_route_drafts();
+        Ok(())
+    }
+
+    /// 从模型回填草稿的路段摘要（折线长/几何/车道数/宽度），供面板显示与应急线属性。
+    fn backfill_route_drafts(&mut self) {
         for row in &mut self.routes {
             if let Some(updated) = self.model.routes().iter().find(|r| r.road_no == row.road_no)
             {
                 row.length = updated.length;
                 row.geom = updated.geom.clone();
                 row.geom_dirty = false;
+                row.lane_num = updated.lane_num.to_string();
+                row.width = updated.width.to_string();
             }
         }
-        for row in &self.lanes {
-            let update = LaneUpdate {
-                speed: Some(parse_f64(&row.speed, "车道限速")?),
-                width: Some(parse_f64(&row.width, "车道宽度")?),
-                acceleration: Some(row.acceleration),
-                allow: Some(row.allow.clone()),
-                disallow: Some(row.disallow.clone()),
-                change_left: Some(row.change_left.clone()),
-                change_right: Some(row.change_right.clone()),
-                node_id: Some(parse_i32(&row.node_id, "节点号")?),
-                ..Default::default()
-            };
-            self.model.update_lane(row.road_no, row.lane_no, update)?;
-        }
+    }
+
+    /// 外侧调整路段车道数：草稿与车道数调整在模型副本上一次成事，失败不留任何改动。
+    fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<(), String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes)?;
+        model.set_lane_num(road_no, new_lane_num)?;
+        self.model = model;
+        self.refresh_lane_drafts();
         Ok(())
+    }
+
+    /// 从模型重建车道草稿与路段车道数/宽度（保留应急内存标志）。
+    fn refresh_lane_drafts(&mut self) {
+        let previous: Vec<(i32, i32, bool)> = self
+            .lanes
+            .iter()
+            .map(|lane| (lane.road_no, lane.lane_no, lane.emergency))
+            .collect();
+        self.lanes = self
+            .model
+            .lanes()
+            .iter()
+            .map(|l| LaneRow {
+                road_no: l.road_no,
+                lane_no: l.lane_no,
+                speed: l.speed.to_string(),
+                width: l.width.to_string(),
+                acceleration: l.acceleration,
+                allow: l.allow.clone(),
+                disallow: l.disallow.clone(),
+                change_left: l.change_left.clone(),
+                change_right: l.change_right.clone(),
+                node_id: l.node_id.to_string(),
+                emergency: previous
+                    .iter()
+                    .find(|(edge, lane, _)| *edge == l.road_no && *lane == l.lane_no)
+                    .is_some_and(|(_, _, emergency)| *emergency),
+            })
+            .collect();
+        for row in &mut self.routes {
+            if let Some(updated) = self.model.routes().iter().find(|r| r.road_no == row.road_no)
+            {
+                row.lane_num = updated.lane_num.to_string();
+                row.width = updated.width.to_string();
+            }
+        }
     }
 
     /// 切换某条车道的应急标志，并按原版 `TollStationUtils` 写线属性：
@@ -488,6 +522,7 @@ impl EditorSession {
                 ("名称", &base.name, &cur.name), ("描述", &base.desp, &cur.desp),
                 ("通行能力", &base.capacity, &cur.capacity), ("宽度", &base.width, &cur.width),
                 ("等级", &base.road_level, &cur.road_level),
+                ("车道数", &base.lane_num, &cur.lane_num),
             ] {
                 if old != new { out.push(format!("路段 {} {label}: {old:?} → {new:?}", cur.road_no)); }
             }
@@ -516,6 +551,15 @@ impl EditorSession {
             }
             if cur.emergency != base.emergency {
                 out.push(format!("车道 {}/{} 应急: {} → {}", cur.road_no, cur.lane_no, yn(base.emergency), yn(cur.emergency)));
+            }
+        }
+        for base in &self.baseline.lanes {
+            if !self
+                .lanes
+                .iter()
+                .any(|lane| lane.road_no == base.road_no && lane.lane_no == base.lane_no)
+            {
+                out.push(format!("车道 {}/{}: 删除", base.road_no, base.lane_no));
             }
         }
         // 应急车道勾选会直接改模型线属性；按基线模型逐条对比（即使应急标志已来回切换）。
@@ -583,6 +627,41 @@ impl EditorSession {
         self.nmv.remove(index);
         Ok(())
     }
+}
+
+/// 把路由/车道草稿应用到给定模型；任一字段解析失败即返回错误（调用方负责用副本承接）。
+fn apply_drafts_to(
+    model: &mut NetworkEditModel,
+    routes: &[RouteRow],
+    lanes: &[LaneRow],
+) -> Result<(), String> {
+    for row in routes {
+        let update = RouteUpdate {
+            name: Some(row.name.clone()),
+            desp: Some(row.desp.clone()),
+            capacity: Some(parse_i32(&row.capacity, "通行能力")?),
+            width: Some(parse_f64(&row.width, "路段宽度")?),
+            road_level: Some(row.road_level.clone()),
+            geom: row.geom_dirty.then(|| row.geom.clone()),
+            ..Default::default()
+        };
+        model.update_route(row.road_no, update)?;
+    }
+    for row in lanes {
+        let update = LaneUpdate {
+            speed: Some(parse_f64(&row.speed, "车道限速")?),
+            width: Some(parse_f64(&row.width, "车道宽度")?),
+            acceleration: Some(row.acceleration),
+            allow: Some(row.allow.clone()),
+            disallow: Some(row.disallow.clone()),
+            change_left: Some(row.change_left.clone()),
+            change_right: Some(row.change_right.clone()),
+            node_id: Some(parse_i32(&row.node_id, "节点号")?),
+            ..Default::default()
+        };
+        model.update_lane(row.road_no, row.lane_no, update)?;
+    }
+    Ok(())
 }
 
 fn parse_i32(s: &str, label: &str) -> Result<i32, String> {
@@ -1000,6 +1079,34 @@ impl RoadEditor {
         }
     }
 
+    /// 外侧调整路段车道数（`delta` 为 +1 / −1，或面板直接给的绝对目标值）。
+    /// 成功压入一步撤销；失败保留旧草稿并在 `error` 记录原因。
+    pub fn change_lane_num(&mut self, road_no: i32, delta: i32) -> Result<(), String> {
+        let Some(session) = self.session.as_mut() else {
+            return Err("尚未打开路网".into());
+        };
+        let current = session
+            .model
+            .lanes()
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .count() as i32;
+        let target = current + delta;
+        let before = session.snapshot();
+        match session.set_lane_num(road_no, target) {
+            Ok(()) => {
+                session.push_undo(before);
+                self.error = None;
+                self.message = Some(format!("路段 {road_no} 车道数：{current} → {target}"));
+                Ok(())
+            }
+            Err(e) => {
+                self.error = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
     /// 绘制面板；返回需由外层执行的动作。
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<RoadEditorAction> {
         let modal_open = self.save_preview.is_some() || self.pending_discard.is_some();
@@ -1074,6 +1181,7 @@ impl RoadEditor {
         let mut recent_click: Option<PathBuf> = None;
         let mut nmv_action: Option<(usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
+        let mut lane_num_action: Option<(i32, i32)> = None;
         let mut geometry_error: Option<String> = None;
         let can_undo = self.can_undo();
         let can_redo = self.can_redo();
@@ -1145,6 +1253,7 @@ impl RoadEditor {
             let session = self.session.as_mut().expect("checked above");
             ui.separator();
             ui.label("路段（路由）");
+            ui.small("路段宽度 = 该路段各车道宽度之和（保存时按车道同步）；车道数用「＋/－」外侧增减");
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_routes")
                 .max_height(150.0)
@@ -1152,7 +1261,7 @@ impl RoadEditor {
                     egui::Grid::new("road_editor_routes_grid")
                         .striped(true)
                         .show(ui, |ui| {
-                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级"] {
+                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级", "车道数"] {
                                 ui.label(h);
                             }
                             ui.end_row();
@@ -1173,6 +1282,17 @@ impl RoadEditor {
                                         mutated = true;
                                     }
                                 }
+                                let road_no = row.road_no;
+                                let lanes = row.lane_num.clone();
+                                ui.horizontal(|ui| {
+                                    ui.label(lanes);
+                                    if ui.small_button("＋").on_hover_text("尾部追加一条默认车道").clicked() {
+                                        lane_num_action = Some((road_no, 1));
+                                    }
+                                    if ui.small_button("－").on_hover_text("裁减尾部车道；仍被连接器引用时拒绝").clicked() {
+                                        lane_num_action = Some((road_no, -1));
+                                    }
+                                });
                                 ui.end_row();
                             }
                         });
@@ -1373,6 +1493,12 @@ impl RoadEditor {
             history_barrier = true;
             if self.redo() {
                 action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
+            }
+        }
+        if let Some((road_no, delta)) = lane_num_action {
+            // 成功/失败都在模型内定案：成功已压入撤销快照，失败已记录错误。
+            if self.change_lane_num(road_no, delta).is_ok() {
+                history_barrier = true;
             }
         }
         if let Some(idx) = emergency_toggle {
@@ -1894,6 +2020,77 @@ mod tests {
         assert!(ed.save_preview.as_ref().expect("preview should open").lines.iter().any(|l| l.contains("路段 1 几何")));
         assert_eq!(NetworkEditModel::from_file(&p).unwrap().routes()[0].geom[1].x, 100.0, "Ctrl+S must not write before confirmation");
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn lane_num_buttons_update_draft_undo_redo_and_diff() {
+        let p = temp_file_with("lanenum", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, "3");
+        ed.change_lane_num(1, 1).unwrap();
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[0].lane_num, "4");
+        assert_eq!(s.lanes.iter().filter(|l| l.road_no == 1).count(), 4);
+        assert_eq!(s.routes[0].width, "14");
+        assert!(ed.dirty());
+        let lines = ed.diff_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("路段 1 车道数") && l.contains("\"3\" → \"4\"")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|l| l.contains("车道 1/4: 新增")), "{lines:?}");
+        // 脏状态：重新载入被拦截。
+        assert!(!ed.request_reload());
+        ed.cancel_discard();
+        // 撤销/重做恢复车道与车道数。
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, "3");
+        assert_eq!(ed.session.as_ref().unwrap().lanes.len(), 3);
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, "4");
+        // 保存并回读：车道数、宽度和、默认车道属性落盘。
+        ed.save().unwrap();
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.routes()[0].lane_num, 4);
+        assert!((model.routes()[0].width - 14.0).abs() < 1e-9);
+        assert_eq!(model.lanes().len(), 4);
+        assert!((model.lanes()[3].width - 3.5).abs() < 1e-9);
+        assert!(ed.diff_lines().is_empty());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn lane_num_decrease_reports_deletion_and_blocks_on_connector_reference() {
+        let p = temp_file_with("lanenum_del", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.change_lane_num(1, -1).unwrap();
+        let lines = ed.diff_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("路段 1 车道数") && l.contains("\"3\" → \"2\"")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|l| l.contains("车道 1/3: 删除")), "{lines:?}");
+        assert!(ed.undo());
+        let _ = std::fs::remove_file(p);
+
+        // 尾部车道仍被普通 connector 引用：拒绝且草稿不变。
+        let xml = multi_lane_xml().replace(
+            "<lanes>",
+            "<connectors><connector nodeId=\"2\" fromEdge=\"1\" fromLane=\"3\" toEdge=\"2\" toLane=\"1\" length=\"1.0\" speed=\"30.0\" linkIndex=\"1\" shape=\"[0,0][0,0][0,0][0,0]\"/></connectors><lanes>",
+        );
+        let p2 = temp_file_with("lanenum_block", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p2).unwrap();
+        let err = ed.change_lane_num(1, -1).unwrap_err();
+        assert!(err.contains("connector"), "{err}");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[0].lane_num, "3");
+        assert_eq!(s.lanes.len(), 3);
+        assert!(!ed.dirty());
+        assert!(ed.diff_lines().is_empty());
+        let _ = std::fs::remove_file(p2);
     }
 
     #[test]
