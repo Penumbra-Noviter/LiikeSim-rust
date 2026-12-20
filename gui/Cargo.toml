@@ -1,0 +1,22 @@
+[package]
+name = "liikesim-gui"
+version = "0.1.0"
+edition = "2024"
+description = "LiikeSim-rs 的 Rust 原生只读 GUI 查看器"
+publish = false
+
+[lib]
+name = "liikesim_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "liikesim-gui"
+path = "src/main.rs"
+
+[dependencies]
+# 原生桌面壳与 2D 自绘（钉死版本，独立 Cargo.lock；主库依赖零改动）
+eframe = { version = "=0.38.1", default-features = false, features = ["default_fonts", "glow"] }
+# 只读投影库（独立 crate，以 path 依赖主库，不反向引入 GUI 依赖）
+liikesim-rs = { path = ".." }
+# 基准模式量测帧 JSON 字节数（与主库 Cargo.lock 同版本）
+serde_json = "=1.0.154"

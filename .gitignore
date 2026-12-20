@@ -1,4 +1,6 @@
 /target
+# 独立 GUI crate 的构建产物（gui/ 有自己的 Cargo.toml/Cargo.lock，不并入主库）
+/gui/target
 /runs
 # 交付打包输出（scripts/package_dist.ps1 生成，不入库）
 /dist
