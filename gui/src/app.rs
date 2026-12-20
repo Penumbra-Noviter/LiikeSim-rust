@@ -19,6 +19,7 @@ use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
 };
 use crate::events::{self, EventLog};
+use crate::fonts;
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::interp::{self, FrameInterpolator};
 use crate::plot::{self, SeriesHistory};
@@ -136,9 +137,32 @@ impl FpsCounter {
     }
 }
 
+/// 中文字体的实际来源（诊断 / 测试用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontSource {
+    /// 随二进制嵌入的 OFL 子集字体（默认）。
+    Embedded,
+    /// 系统字体目录回退（嵌入字体不可用时）。
+    System,
+    /// 都不可用（仅 egui 默认字体，中文会显示为缺字框）。
+    None,
+}
+
+/// 安装中文字体：优先嵌入字体，失败回退系统字体目录。
+pub fn install_fonts(ctx: &Context) -> FontSource {
+    if fonts::install_embedded_cjk_font(ctx) {
+        FontSource::Embedded
+    } else if install_system_cjk_font(ctx) {
+        FontSource::System
+    } else {
+        FontSource::None
+    }
+}
+
 /// 尝试从系统字体目录加载一款含中文的字体作为回退（失败则仍用 egui 默认字体）。
 ///
-/// 这是首交付的技术债：未打包字体，跨机器中文渲染依赖系统字体；返回是否安装成功。
+/// 自 T-905F 起这是**回退路径**：默认使用随二进制嵌入的 OFL 子集字体（`crate::fonts`）。
+/// 返回是否安装成功。
 pub fn install_system_cjk_font(ctx: &Context) -> bool {
     let candidates = [
         "C:/Windows/Fonts/simhei.ttf",
@@ -190,7 +214,7 @@ pub struct GuiApp {
 impl GuiApp {
     /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
     pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
-        install_system_cjk_font(&cc.egui_ctx);
+        install_fonts(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let handle = WorkerHandle::spawn(net_path, dt, notify);
@@ -578,6 +602,12 @@ mod tests {
         feed(&mut core, &mut state, SimCommand::Step);
         assert_eq!(state.epoch, 1);
         assert_eq!(state.status.unwrap().seq, 1);
+    }
+
+    #[test]
+    fn install_fonts_prefers_embedded_font() {
+        let ctx = Context::default();
+        assert_eq!(install_fonts(&ctx), FontSource::Embedded);
     }
 
     #[test]

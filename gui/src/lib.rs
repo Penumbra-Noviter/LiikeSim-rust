@@ -9,6 +9,7 @@ pub mod bench;
 pub mod camera;
 pub mod controller;
 pub mod events;
+pub mod fonts;
 pub mod inspect;
 pub mod interp;
 pub mod plot;
