@@ -167,6 +167,7 @@ impl EditorSession {
                 capacity: Some(parse_i32(&row.capacity, "通行能力")?),
                 width: Some(parse_f64(&row.width, "路段宽度")?),
                 road_level: Some(row.road_level.clone()),
+                ..Default::default()
             };
             self.model.update_route(row.road_no, update)?;
         }

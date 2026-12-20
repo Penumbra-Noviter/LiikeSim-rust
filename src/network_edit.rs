@@ -3,7 +3,8 @@
 //!
 //! 设计边界：
 //! - 不重建整份 XML，未知元素/属性/顺序/注释/文本/CDATA 全部保留（见 `network_doc`）；
-//! - 不修改几何/拓扑字段（`geom`/`laneNum`/连接器），结构性拖拽留给后续批次；
+//! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum`/节点/连接器拓扑
+//!   重建不在本层，留给后续工单；
 //! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时。
 
 use std::path::Path;
@@ -11,7 +12,18 @@ use std::path::Path;
 use crate::network::load_network;
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
-/// 路段可编辑标量（`roadNo` 为稳定键，不在更新里改）。
+/// 路段几何折线控制点（`route.geom` 的一个 `x,y,z` 顶点）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RoutePoint {
+    /// 世界坐标 x。
+    pub x: f64,
+    /// 世界坐标 y。
+    pub y: f64,
+    /// 世界坐标 z（GUI 只改 x/y 时原样保留）。
+    pub z: f64,
+}
+
+/// 路段可编辑字段（`roadNo` 为稳定键，不在更新里改）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RouteUpdate {
     /// `name` 属性。
@@ -24,6 +36,8 @@ pub struct RouteUpdate {
     pub width: Option<f64>,
     /// `roadLevel` 属性。
     pub road_level: Option<String>,
+    /// `geom` 折线控制点（至少 2 点、有限且总长 > 0；写回时同步 `length` 属性）。
+    pub geom: Option<Vec<RoutePoint>>,
 }
 
 /// 车道可编辑标量（`(roadsegId, laneNo)` 为稳定键）。
@@ -68,8 +82,10 @@ pub struct RouteEdit {
     pub width: f64,
     /// `roadLevel`。
     pub road_level: String,
-    /// `length`（应急车道线属性 `{length},S,WHITE;` 的来源）。
+    /// `length`（应急车道线属性 `{length},S,WHITE;` 的来源；编辑几何后由折线重算）。
     pub length: f64,
+    /// `geom` 折线控制点（解析失败在 `from_doc` 报错；缺失/空为 `[]`）。
+    pub geom: Vec<RoutePoint>,
 }
 
 /// 车道编辑视图。
@@ -199,6 +215,9 @@ impl NetworkEditModel {
         if let Some(width) = update.width {
             validate_positive_finite(width, &format!("路段 {road_no} width"))?;
         }
+        if let Some(points) = &update.geom {
+            validate_geom_points(points, road_no)?;
+        }
         let index = self
             .routes
             .iter()
@@ -221,6 +240,11 @@ impl NetworkEditModel {
         if let Some(road_level) = &update.road_level {
             element.set_attr("roadLevel", road_level.clone());
         }
+        if let Some(points) = &update.geom {
+            let length = geom_length(points);
+            element.set_attr("geom", format_geom(points));
+            element.set_attr("length", format!("{length:?}"));
+        }
         let route = &mut self.routes[index];
         if let Some(name) = update.name {
             route.name = name;
@@ -236,6 +260,10 @@ impl NetworkEditModel {
         }
         if let Some(road_level) = update.road_level {
             route.road_level = road_level;
+        }
+        if let Some(points) = update.geom {
+            route.length = geom_length(&points);
+            route.geom = points;
         }
         self.dirty = true;
         Ok(())
@@ -519,6 +547,7 @@ fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
             width: optional_f64(element, "width")?.unwrap_or(0.0),
             road_level: element.attr("roadLevel").unwrap_or_default().to_string(),
             length: optional_f64(element, "length")?.unwrap_or(0.0),
+            geom: parse_geom_points(element)?,
         });
     }
     Ok(routes)
@@ -613,6 +642,80 @@ fn optional_f64(element: &XmlElement, name: &str) -> Result<Option<f64>, String>
             Ok(Some(parsed))
         }
     }
+}
+
+/// 解析 `<route geom="[x,y,z;x,y,z]">`（z 缺省按 0；非法坐标报错不静默改文档）。
+fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
+    let Some(raw) = element.attr("geom") else {
+        return Ok(Vec::new());
+    };
+    let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
+    let mut points = Vec::new();
+    for (i, part) in inner.split(';').enumerate() {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let vals: Vec<&str> = part.split(',').map(str::trim).collect();
+        if vals.len() < 2 {
+            return Err(format!(
+                "<{}> geom 第 {} 个点格式错误: {part:?}",
+                element.name,
+                i + 1
+            ));
+        }
+        let parse = |label: &str, text: &str| -> Result<f64, String> {
+            let value = text.parse::<f64>().map_err(|_| {
+                format!("<{}> geom 第 {} 个点 {label} 不是数值: {text:?}", element.name, i + 1)
+            })?;
+            if !value.is_finite() {
+                return Err(format!(
+                    "<{}> geom 第 {} 个点 {label} 不是有限数值: {text:?}",
+                    element.name,
+                    i + 1
+                ));
+            }
+            Ok(value)
+        };
+        let x = parse("x", vals[0])?;
+        let y = parse("y", vals[1])?;
+        let z = if vals.len() >= 3 { parse("z", vals[2])? } else { 0.0 };
+        points.push(RoutePoint { x, y, z });
+    }
+    Ok(points)
+}
+
+/// 折线二维总长（与 `Road.length` = `<route geom>` 几何长口径一致）。
+fn geom_length(points: &[RoutePoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| ((pair[1].x - pair[0].x).powi(2) + (pair[1].y - pair[0].y).powi(2)).sqrt())
+        .sum()
+}
+
+/// 写回 `geom` 的规范文本（固定保留 z；Rust f64 最短往返形态与 Java 接近）。
+fn format_geom(points: &[RoutePoint]) -> String {
+    let text: Vec<String> = points
+        .iter()
+        .map(|p| format!("{:?},{:?},{:?}", p.x, p.y, p.z))
+        .collect();
+    format!("[{}]", text.join(";"))
+}
+
+fn validate_geom_points(points: &[RoutePoint], road_no: i32) -> Result<(), String> {
+    if points.len() < 2 {
+        return Err(format!("路段 {road_no} geom 至少需要 2 个控制点"));
+    }
+    for (i, p) in points.iter().enumerate() {
+        if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
+            return Err(format!("路段 {road_no} geom 第 {} 个点含非有限坐标", i + 1));
+        }
+    }
+    let length = geom_length(points);
+    if !(length.is_finite() && length > 0.0) {
+        return Err(format!("路段 {road_no} geom 总长度必须大于 0: {length}"));
+    }
+    Ok(())
 }
 
 fn find_route_element_mut(doc: &mut NetworkDoc, road_no: i32) -> Option<&mut XmlElement> {
@@ -905,6 +1008,106 @@ mod tests {
         assert!(model.add_nmv_input(bad).is_err());
         assert_eq!(model.doc(), &before);
         assert!(!model.dirty());
+    }
+
+    #[test]
+    fn route_geometry_update_rewrites_geom_and_length_only() {
+        let mut model = model();
+        let before_attr = model.doc().section("routes").unwrap().child("route").unwrap().attr("geom").unwrap().to_string();
+        // 标量更新不得顺手改写 geom 的原始文本形态
+        model
+            .update_route(
+                1,
+                RouteUpdate {
+                    name: Some("只改名字".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let el = model.doc().section("routes").unwrap().child("route").unwrap();
+        assert_eq!(el.attr("geom"), Some(before_attr.as_str()));
+        assert_eq!(el.attr("length"), Some("100.0"));
+
+        // 几何更新：保留 z、写回 geom 与折线长（三点点：50+30=80）
+        let points = vec![
+            RoutePoint { x: 0.0, y: 0.0, z: 1.5 },
+            RoutePoint { x: 30.0, y: 40.0, z: 2.5 },
+            RoutePoint { x: 60.0, y: 40.0, z: 3.5 },
+        ];
+        model
+            .update_route(
+                1,
+                RouteUpdate {
+                    geom: Some(points.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let el = model.doc().section("routes").unwrap().child("route").unwrap();
+        assert_eq!(el.attr("geom"), Some("[0.0,0.0,1.5;30.0,40.0,2.5;60.0,40.0,3.5]"));
+        assert_eq!(el.attr("length"), Some("80.0"));
+        assert_eq!(el.attr("unknownKeep"), Some("yes"));
+        assert_eq!(model.routes()[0].geom, points);
+        assert_eq!(model.routes()[0].length, 80.0);
+        assert_eq!(model.lanes()[0].speed, 30.0, "其它字段不受影响");
+
+        // 保存后主库解析：Road.length = 折线长 80，点列一致
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_geom_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("几何保存并验证");
+        let net = load_network(&out).expect("主库读回");
+        let road = net.roads.get(&1).expect("路段 1 入网");
+        assert_eq!(road.points, vec![(0.0, 0.0), (30.0, 40.0), (60.0, 40.0)]);
+        assert!((road.length - 80.0).abs() < 1e-9);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn invalid_route_geometry_is_rejected_without_mutation() {
+        let mut model = model();
+        let before = model.doc().clone();
+        let bad_cases = vec![
+            vec![RoutePoint { x: 0.0, y: 0.0, z: 0.0 }],
+            vec![
+                RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                RoutePoint { x: f64::NAN, y: 1.0, z: 0.0 },
+            ],
+            vec![
+                RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                RoutePoint { x: f64::INFINITY, y: 1.0, z: 0.0 },
+            ],
+            vec![
+                RoutePoint { x: 5.0, y: 5.0, z: 0.0 },
+                RoutePoint { x: 5.0, y: 5.0, z: 0.0 },
+            ],
+        ];
+        for points in bad_cases {
+            let err = model
+                .update_route(
+                    1,
+                    RouteUpdate {
+                        geom: Some(points),
+                        ..Default::default()
+                    },
+                )
+                .unwrap_err();
+            assert!(err.contains("geom"), "错误应点名 geom: {err}");
+        }
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+    }
+
+    #[test]
+    fn malformed_geom_attribute_is_reported_when_reading_doc() {
+        let bad = SAMPLE.replace("geom=\"[0,0,0;100,0,0]\"", "geom=\"[0,0,0;oops,1,0]\"");
+        let err = NetworkEditModel::from_text(&bad).unwrap_err();
+        assert!(err.contains("geom") && err.contains("不是数值"), "{err}");
+        let short = SAMPLE.replace("geom=\"[0,0,0;100,0,0]\"", "geom=\"[0,0,0;5]\"");
+        let err = NetworkEditModel::from_text(&short).unwrap_err();
+        assert!(err.contains("格式错误"), "{err}");
     }
 
     #[test]
