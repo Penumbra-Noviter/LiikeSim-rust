@@ -31,6 +31,9 @@ src/
   network_doc.rs 原始路网 XML 文档模型（G4 编辑器地基）：整棵树保序保留（未知元素/属性/注释/文本/CDATA）、
                  base64 明文自动识别与原包装写回、属性/元素可变查找、临时文件+重命名原子写回 `save_to`；
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
+  network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`）：`NetworkEditModel`（`RouteEdit`/`LaneEdit`/`NmvInputEdit`）、
+                 路段/车道标量更新、NMV 增删改（空段移除）、字段校验失败不污染文档、`save_and_validate` 先临时文件经
+                 `load_network` 校验再原子替换；不改几何/拓扑与仿真解析路径（G1 零影响）
   attr_query.rs  attributes 查询契约的唯一实现（形态/全量字符串预检、eager/lazy 白名单策略、
                  未知属性消息；crate 私有，T-127A）
   command_table.rs 协议命令表的读写效果类型与统一分派（CommandHandler::Read(&Simulator) /
@@ -173,10 +176,11 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 315 |
 | `src/legacy_api.rs` | 489 |
-| `src/lib.rs` | 33 |
+| `src/lib.rs` | 34 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2196 |
 | `src/network_doc.rs` | 626 |
+| `src/network_edit.rs` | 949 |
 | `src/nmv_api.rs` | 768 |
 | `src/obstacle.rs` | 463 |
 | `src/obstacle_api.rs` | 1203 |
@@ -227,7 +231,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1135 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **51261** |
+| **合计** | **52211** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
