@@ -923,7 +923,18 @@ impl Simulator {
     ///   而调用方 `LC2013ModelImpl.isAllowLeftLaneChange:1232-1238` 传的是**当前车道** ——
     ///   即「能不能从那开出去」，不是「能不能开进去」。
     pub fn lane_open(&self, edge: i32, lane: i32) -> bool {
-        self.lane_exists(edge, lane) && self.lanes.is_open(edge, lane)
+        self.lane_exists(edge, lane)
+            && self.lanes.is_open(edge, lane)
+            && !self.lanes.is_emergency(edge, lane)
+    }
+
+    /// 设置/清除应急车道（GUI 路网编辑复选框消费；非 socket 命令，重启清空）。
+    ///
+    /// 对应原版 `LaneDto.isAvailableDepartureForVehicle` / `isLeftLaneChangeAllowed`
+    /// 首判 `isEmergencyLane()` ⇒ 拒绝出发与从该车道换出（经 [`Self::lane_open`]）。
+    /// 目标车道选择按原版 `LC2013ModelImpl.isVehicleTypeAllowed` 只看限行，不看应急。
+    pub fn set_lane_emergency(&mut self, edge: i32, lane: i32, emergency: bool) {
+        self.lanes.set_emergency(edge, lane, emergency);
     }
 
     /// 「能不能选这条车道作**换道目标**」—— **只看限行**，不看开闭。

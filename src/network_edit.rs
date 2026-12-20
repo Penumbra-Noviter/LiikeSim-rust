@@ -45,6 +45,10 @@ pub struct LaneUpdate {
     pub change_right: Option<String>,
     /// `nodeId` 属性（非负整数）。
     pub node_id: Option<i32>,
+    /// `inputLeftLine` 原样字符串（应急车道线属性由 GUI 组装）。
+    pub input_left_line: Option<String>,
+    /// `inputRightLine` 原样字符串。
+    pub input_right_line: Option<String>,
 }
 
 /// 路段编辑视图。
@@ -64,6 +68,8 @@ pub struct RouteEdit {
     pub width: f64,
     /// `roadLevel`。
     pub road_level: String,
+    /// `length`（应急车道线属性 `{length},S,WHITE;` 的来源）。
+    pub length: f64,
 }
 
 /// 车道编辑视图。
@@ -89,6 +95,10 @@ pub struct LaneEdit {
     pub change_right: String,
     /// `nodeId`。
     pub node_id: i32,
+    /// `inputLeftLine` 原样文本。
+    pub input_left_line: String,
+    /// `inputRightLine` 原样文本。
+    pub input_right_line: String,
 }
 
 /// 非机动车输入视图（XML 六属性）。
@@ -260,6 +270,8 @@ impl NetworkEditModel {
             ("disallow", &update.disallow),
             ("changeLeft", &update.change_left),
             ("changeRight", &update.change_right),
+            ("inputLeftLine", &update.input_left_line),
+            ("inputRightLine", &update.input_right_line),
         ] {
             if let Some(value) = value {
                 validate_xml_text(value, &format!("车道 {road_no}/{lane_no} {label}"))?;
@@ -297,6 +309,12 @@ impl NetworkEditModel {
         if let Some(node_id) = update.node_id {
             element.set_attr("nodeId", node_id.to_string());
         }
+        if let Some(input_left_line) = &update.input_left_line {
+            element.set_attr("inputLeftLine", input_left_line.clone());
+        }
+        if let Some(input_right_line) = &update.input_right_line {
+            element.set_attr("inputRightLine", input_right_line.clone());
+        }
         let lane = &mut self.lanes[index];
         if let Some(speed) = update.speed {
             lane.speed = speed;
@@ -321,6 +339,12 @@ impl NetworkEditModel {
         }
         if let Some(node_id) = update.node_id {
             lane.node_id = node_id;
+        }
+        if let Some(input_left_line) = update.input_left_line {
+            lane.input_left_line = input_left_line;
+        }
+        if let Some(input_right_line) = update.input_right_line {
+            lane.input_right_line = input_right_line;
         }
         self.dirty = true;
         Ok(())
@@ -494,6 +518,7 @@ fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
             lane_num: optional_i32(element, "laneNum")?.unwrap_or(0),
             width: optional_f64(element, "width")?.unwrap_or(0.0),
             road_level: element.attr("roadLevel").unwrap_or_default().to_string(),
+            length: optional_f64(element, "length")?.unwrap_or(0.0),
         });
     }
     Ok(routes)
@@ -525,6 +550,8 @@ fn read_lanes(doc: &NetworkDoc) -> Result<Vec<LaneEdit>, String> {
             change_left: element.attr("changeLeft").unwrap_or_default().to_string(),
             change_right: element.attr("changeRight").unwrap_or_default().to_string(),
             node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            input_left_line: element.attr("inputLeftLine").unwrap_or_default().to_string(),
+            input_right_line: element.attr("inputRightLine").unwrap_or_default().to_string(),
         });
     }
     Ok(lanes)

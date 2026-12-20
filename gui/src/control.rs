@@ -65,6 +65,15 @@ pub enum RuntimeOp {
         /// 限行车型 id 列表。
         types: Vec<i32>,
     },
+    /// 设置/清除应急车道（GUI 路网编辑面板；非 socket 命令，重启清空）。
+    SetLaneEmergency {
+        /// 路段号。
+        edge: i32,
+        /// 车道号。
+        lane: i32,
+        /// 是否应急车道。
+        emergency: bool,
+    },
     /// `setRsuSpeedLimit`：提交 RSU 目标限速（km/h）。主库 `legacy_api` 需要 `ServerState`，
     /// GUI 侧按 `legacy_api.rs` 同等校验顺序与逐字串实现，成功后调用 `Simulator::set_rsu_speed_limit`。
     SetRsuSpeedLimit {
@@ -128,6 +137,7 @@ impl RuntimeOp {
             Self::SetPhase { .. } | Self::SetPhaseState { .. } | Self::SetPhaseDuration { .. } => "信号",
             Self::SetLaneSpeedLimit { .. }
             | Self::SetLaneOpen { .. }
+            | Self::SetLaneEmergency { .. }
             | Self::SetLaneVehicleTypeRestriction { .. } => "车道",
             Self::SetRsuSpeedLimit { .. } => "RSU",
             Self::AddObstacle { .. } => "障碍物",
@@ -157,6 +167,14 @@ impl RuntimeOp {
             Self::SetLaneOpen { edge, lane, open } => {
                 format!("{}车道：路段{edge} 车道{lane}", if *open { "开放" } else { "关闭" })
             }
+            Self::SetLaneEmergency {
+                edge,
+                lane,
+                emergency,
+            } => format!(
+                "{}应急车道：路段{edge} 车道{lane}",
+                if *emergency { "设置" } else { "取消" }
+            ),
             Self::SetLaneVehicleTypeRestriction { edge, lane, types } => {
                 format!("设置车道限行：路段{edge} 车道{lane} → {types:?}")
             }
@@ -238,6 +256,21 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
             sim,
             liikesim_rs::lane_api::dispatch,
         ),
+        RuntimeOp::SetLaneEmergency {
+            edge,
+            lane,
+            emergency,
+        } => {
+            sim.set_lane_emergency(*edge, *lane, *emergency);
+            ControlOutcome {
+                ok: true,
+                message: if *emergency {
+                    "设置应急车道成功".into()
+                } else {
+                    "取消应急车道成功".into()
+                },
+            }
+        }
         RuntimeOp::SetLaneVehicleTypeRestriction { edge, lane, types } => dispatch_or_missing(
             "setLaneVehicleTypeRestriction",
             &json!({"edgeId": edge, "laneId": lane, "vehicleTypeRestriction": types}),

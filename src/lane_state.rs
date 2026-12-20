@@ -50,6 +50,11 @@ pub struct LaneState {
     /// 存 `Vec<i32>` 而非 `Vec<f64>`：消费侧比较键是车型 id
     /// （`LaneDto.java:110` 的 `isAvailableForVehicleWithType`）。
     pub banned_types: Option<Vec<i32>>,
+    /// 应急车道覆盖值；`None` = 非应急车道（`false`）。
+    ///
+    /// 原版 `Lane.isEmergencyLane` 只存在于 GUI/entity 内存，不落 XML；
+    /// 本覆盖层供 GUI 路网编辑面板勾选并即时驱动仿真（重启 `reset()` 清空）。
+    pub emergency: Option<bool>,
 }
 
 /// 车道动态覆盖层：`(edge, lane)` → [`LaneState`]。
@@ -151,6 +156,24 @@ impl LaneOverlay {
     /// **本层只存值**。
     pub fn set_open(&mut self, edge: i32, lane: i32, open: bool) {
         self.state_mut(edge, lane).open = Some(open);
+    }
+
+    /// 读车道是否应急车道：无记录或记录为 `None` ⇒ `false`。
+    ///
+    /// **快路径**：表为空时直接返回 `false`，不做 map 查找。
+    pub fn is_emergency(&self, edge: i32, lane: i32) -> bool {
+        if self.map.is_empty() {
+            return false;
+        }
+        match self.map.get(&(edge, lane)) {
+            Some(st) => st.emergency.unwrap_or(false),
+            None => false,
+        }
+    }
+
+    /// 写应急车道覆盖值（GUI 路网编辑复选框的落点；非 socket 命令）。
+    pub fn set_emergency(&mut self, edge: i32, lane: i32, emergency: bool) {
+        self.state_mut(edge, lane).emergency = Some(emergency);
     }
 
     /// 写车道限行车型列表覆盖值（`setLaneVehicleTypeRestriction` 的落点）。
@@ -271,6 +294,20 @@ mod tests {
         assert_eq!(ov.speed_limit(1, 4, 30.0), 0.0, "0 是合法覆盖值，不得被当成「未设置」");
         ov.set_speed_limit(1, 5, f64::INFINITY);
         assert_eq!(ov.speed_limit(1, 5, 30.0), f64::INFINITY, "∞ 原样存取");
+    }
+
+    /// 应急车道覆盖：默认非应急，写入后读回 true，且与其它字段/车道互不干扰。
+    #[test]
+    fn emergency_defaults_false_and_round_trips() {
+        let mut ov = LaneOverlay::default();
+        assert!(!ov.is_emergency(1, 1));
+        ov.set_emergency(1, 1, true);
+        assert!(ov.is_emergency(1, 1));
+        assert!(!ov.is_emergency(1, 2));
+        assert!(ov.is_open(1, 1), "只写 emergency 不影响 open 默认");
+        ov.set_emergency(1, 1, false);
+        assert!(!ov.is_emergency(1, 1));
+        assert!(!ov.is_empty(), "写入 false 仍是覆盖记录");
     }
 
     /// 部分写入：只写一个字段时，另两个字段仍走调用方默认值。

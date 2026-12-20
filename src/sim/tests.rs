@@ -3486,6 +3486,26 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert!(sim.lane_open(1, 2), "出发不受任何限行影响");
     }
 
+    /// 应急车道：`isEmergencyLane` 拒绝出发与从该车道换出（`lane_open` / `hop_admissible`），
+    /// 但目标车道选择按原版 `isVehicleTypeAllowed` 只看限行，不拦应急。
+    #[test]
+    fn emergency_lane_blocks_departure_and_hop_but_not_target() {
+        let type_id = VehicleParams::default().type_id;
+        let mut sim = Simulator::new(predicate_net(), 0.1);
+        sim.set_lane_emergency(1, 2, true);
+        assert!(!sim.lane_open(1, 2), "应急 ⇒ 不能出发/换出");
+        assert!(!sim.hop_admissible(1, 2, type_id), "应急 ⇒ 下一跳不可用");
+        assert!(
+            sim.change_target_admissible(1, 2, type_id),
+            "原版 getTargetLane 只看限行，不拦应急目标"
+        );
+        sim.set_lane_emergency(1, 2, false);
+        assert!(sim.lane_open(1, 2), "取消应急恢复可用");
+        sim.set_lane_emergency(1, 2, true);
+        sim.reset();
+        assert!(sim.lane_open(1, 2), "reset 清空应急覆盖层");
+    }
+
     /// 验收 3 第 1 条（AC3-1）消费点 ①：关闭车道后 `try_spawn` 不再选它。
     ///
     /// 两条断言互为对照（单条都无法区分「接线了」与「恒不选」）：

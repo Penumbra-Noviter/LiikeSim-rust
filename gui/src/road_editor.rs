@@ -12,11 +12,21 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use liikesim_rs::network_edit::{LaneUpdate, NetworkEditModel, NmvInputEdit, RouteUpdate};
 
-/// 面板动作：保存成功后请求 `GuiApp` 让 worker 重载该路径。
+/// 面板动作：保存成功后请求 `GuiApp` 让 worker 重载该路径；
+/// 应急复选框切换即时请求 worker 设置 `LaneOverlay.emergency`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoadEditorAction {
     /// 用给定路径重新加载路网。
     Reload(PathBuf),
+    /// 设置/清除应急车道（内存语义；XML 只写 `inputLeftLine/inputRightLine`）。
+    SetLaneEmergency {
+        /// 路段号。
+        edge: i32,
+        /// 车道号。
+        lane: i32,
+        /// 是否应急车道。
+        emergency: bool,
+    },
 }
 
 struct RouteRow {
@@ -26,6 +36,7 @@ struct RouteRow {
     capacity: String,
     width: String,
     road_level: String,
+    length: f64,
 }
 
 struct LaneRow {
@@ -39,6 +50,7 @@ struct LaneRow {
     change_left: String,
     change_right: String,
     node_id: String,
+    emergency: bool,
 }
 
 #[derive(Clone)]
@@ -110,6 +122,7 @@ impl EditorSession {
                     capacity: r.capacity.to_string(),
                     width: r.width.to_string(),
                     road_level: r.road_level.clone(),
+                    length: r.length,
                 })
                 .collect(),
             lanes: model
@@ -126,6 +139,7 @@ impl EditorSession {
                     change_left: l.change_left.clone(),
                     change_right: l.change_right.clone(),
                     node_id: l.node_id.to_string(),
+                    emergency: false,
                 })
                 .collect(),
             nmv: model
@@ -166,10 +180,83 @@ impl EditorSession {
                 change_left: Some(row.change_left.clone()),
                 change_right: Some(row.change_right.clone()),
                 node_id: Some(parse_i32(&row.node_id, "节点号")?),
+                ..Default::default()
             };
             self.model.update_lane(row.road_no, row.lane_no, update)?;
         }
         Ok(())
+    }
+
+    /// 切换某条车道的应急标志，并按原版 `TollStationUtils` 写线属性：
+    /// - 勾选：本车道左右线均写 `{length},S,WHITE;`，同路段相邻前后车道分别补右/左线；
+    /// - 取消：只清本车道左右线（相邻车道不清，原版如此）；
+    /// - `emergency` 不写 XML，只作为内存标志返回给 `GuiApp` 驱动仿真。
+    fn toggle_emergency(&mut self, lane_idx: usize) -> Result<(i32, i32, bool), String> {
+        let road_no = self.lanes[lane_idx].road_no;
+        let lane_no = self.lanes[lane_idx].lane_no;
+        let emergency = self.lanes[lane_idx].emergency;
+        let length = self
+            .routes
+            .iter()
+            .find(|r| r.road_no == road_no)
+            .map(|r| r.length)
+            .unwrap_or(0.0);
+        let line = format!("{length:?},S,WHITE;");
+        let mut siblings: Vec<i32> = self
+            .lanes
+            .iter()
+            .filter(|l| l.road_no == road_no)
+            .map(|l| l.lane_no)
+            .collect();
+        siblings.sort_unstable();
+        let pos = siblings
+            .iter()
+            .position(|no| *no == lane_no)
+            .unwrap_or(0);
+        let prev = pos.checked_sub(1).map(|i| siblings[i]);
+        let next = siblings.get(pos + 1).copied();
+        if emergency {
+            self.model.update_lane(
+                road_no,
+                lane_no,
+                LaneUpdate {
+                    input_left_line: Some(line.clone()),
+                    input_right_line: Some(line.clone()),
+                    ..Default::default()
+                },
+            )?;
+            if let Some(prev_no) = prev {
+                self.model.update_lane(
+                    road_no,
+                    prev_no,
+                    LaneUpdate {
+                        input_right_line: Some(line.clone()),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            if let Some(next_no) = next {
+                self.model.update_lane(
+                    road_no,
+                    next_no,
+                    LaneUpdate {
+                        input_left_line: Some(line),
+                        ..Default::default()
+                    },
+                )?;
+            }
+        } else {
+            self.model.update_lane(
+                road_no,
+                lane_no,
+                LaneUpdate {
+                    input_left_line: Some(String::new()),
+                    input_right_line: Some(String::new()),
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok((road_no, lane_no, emergency))
     }
 
     fn save(&mut self) -> Result<PathBuf, String> {
@@ -354,6 +441,7 @@ impl RoadEditor {
         let mut want_reload = false;
         let mut want_add_nmv = false;
         let mut nmv_action: Option<(usize, bool)> = None;
+        let mut emergency_toggle: Option<usize> = None;
         ui.horizontal(|ui| {
             if ui.button("保存").clicked() {
                 want_save = true;
@@ -423,12 +511,12 @@ impl RoadEditor {
                         .show(ui, |ui| {
                             for h in [
                                 "路段", "车道", "限速", "宽度", "加速", "允许", "限行",
-                                "左换道", "右换道", "节点",
+                                "左换道", "右换道", "节点", "应急",
                             ] {
                                 ui.label(h);
                             }
                             ui.end_row();
-                            for row in &mut session.lanes {
+                            for (idx, row) in session.lanes.iter_mut().enumerate() {
                                 ui.label(format!("{}:{}", row.road_no, row.lane_no));
                                 let mut changed = false;
                                 for field in [&mut row.speed, &mut row.width] {
@@ -450,6 +538,9 @@ impl RoadEditor {
                                 }
                                 if changed {
                                     session.draft_dirty = true;
+                                }
+                                if ui.checkbox(&mut row.emergency, "").changed() {
+                                    emergency_toggle = Some(idx);
                                 }
                                 ui.end_row();
                             }
@@ -501,6 +592,20 @@ impl RoadEditor {
         }
 
         // 按钮动作在借用结束后统一执行。
+        if let Some(idx) = emergency_toggle {
+            let session = self.session.as_mut().expect("checked above");
+            match session.toggle_emergency(idx) {
+                Ok((edge, lane, emergency)) => {
+                    self.error = None;
+                    action = Some(RoadEditorAction::SetLaneEmergency {
+                        edge,
+                        lane,
+                        emergency,
+                    });
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
         if want_save {
             if let Ok(path) = self.save() {
                 action = Some(RoadEditorAction::Reload(path));
@@ -548,6 +653,54 @@ mod tests {
 
     fn mini_xml() -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#.to_string()
+    }
+
+    fn multi_lane_xml() -> String {
+        r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="3" length="100.0" width="10.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight="" inputLeftLine="" inputRightLine=""/><lane roadsegId="1" laneNo="2" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight="" inputLeftLine="" inputRightLine=""/><lane roadsegId="1" laneNo="3" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight="" inputLeftLine="" inputRightLine=""/></lanes></root>"#.to_string()
+    }
+
+    fn temp_file_with(tag: &str, xml: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!(
+            "liikesim_road_editor_{tag}_{}_{}.xml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&p, xml).unwrap();
+        p
+    }
+
+    #[test]
+    fn emergency_checkbox_writes_line_attrs_like_original_and_not_xml_flag() {
+        let p = temp_file_with("emergency", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let s = ed.session.as_mut().unwrap();
+        s.lanes[1].emergency = true;
+        assert_eq!(s.toggle_emergency(1).unwrap(), (1, 2, true));
+        fn line(s: &EditorSession, n: usize) -> (String, String) {
+            let l = &s.model.lanes()[n - 1];
+            (l.input_left_line.clone(), l.input_right_line.clone())
+        }
+        assert_eq!(line(s, 1), (String::new(), "100.0,S,WHITE;".into()));
+        assert_eq!(line(s, 2), ("100.0,S,WHITE;".into(), "100.0,S,WHITE;".into()));
+        assert_eq!(line(s, 3), ("100.0,S,WHITE;".into(), String::new()));
+        s.lanes[1].emergency = false;
+        assert_eq!(s.toggle_emergency(1).unwrap(), (1, 2, false));
+        assert_eq!(line(s, 2), (String::new(), String::new()));
+        assert_eq!(
+            line(s, 1).1,
+            "100.0,S,WHITE;",
+            "取消不清相邻车道"
+        );
+        ed.save().unwrap();
+        let saved = std::fs::read_to_string(&p).unwrap();
+        assert!(saved.contains("inputRightLine=\"100.0,S,WHITE;\""));
+        assert!(!saved.contains("emergency"), "emergency 不落盘");
+        let _ = std::fs::remove_file(p);
     }
 
     fn temp_file(tag: &str) -> PathBuf {

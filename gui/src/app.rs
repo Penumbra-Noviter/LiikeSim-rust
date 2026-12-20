@@ -15,6 +15,7 @@ use eframe::egui::{
 use liikesim_rs::sim::view::StaticView;
 
 use crate::camera::Camera;
+use crate::control::RuntimeOp;
 use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
 };
@@ -651,6 +652,19 @@ impl eframe::App for GuiApp {
             Some(RoadEditorAction::Reload(path)) => {
                 self.pending_load = Some(path.clone());
                 let _ = self.handle.send(SimCommand::LoadNetwork(path));
+            }
+            Some(RoadEditorAction::SetLaneEmergency {
+                edge,
+                lane,
+                emergency,
+            }) => {
+                let _ = self
+                    .handle
+                    .send(SimCommand::Control(RuntimeOp::SetLaneEmergency {
+                        edge,
+                        lane,
+                        emergency,
+                    }));
             }
             None => {}
         }
