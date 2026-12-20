@@ -257,10 +257,8 @@
     影响面：只有「用 Excel 直接打开」这一种使用方式的形态差异；行数/列序/数值文本口径按原版
     （见 `CODE_WIKI.md` §2.12）。出处：`CONSENSUS.md` D2 + F1、`spec.md` §6 第 1 条。
 
-41. **GUI 结果面板与六类图当前未实现**（`showAll` 的展示面）。**这是当前交付形态（仅 socket 服务）的限制，不是永久排除项**——
-    2026-12-19 起 GUI 不再作为项目排除项（ADR-12），后续补齐 GUI 时按原版实现。`-simdelay.csv` / `-simStopTimes.csv`
-    当前同样不产出：原版只在 GUI 选中 `roadNo`/`laneNo` 后才写，纯 socket 会话**不可达**（实测确认不生成）；GUI 落地后需一并实现。
-    影响面：无协议面影响；协议面仍 68/68。出处：`CONSENSUS.md` P3 + D1、`spec.md` §6 第 2 条 / §7。
+41. **GUI 结果面板 v1 只覆六类图与队列/轨迹 CSV；相位/周期类图与 `-simdelay.csv` / `-simStopTimes.csv` 未实现**。2026-12-21 批次 151（G3 / T-907）已落地右侧停靠结果面板：六类图 = 排队长度（解析 queue CSV）、路段平均速度/投放车辆数/平均行程时间（`edge_time_stats`）、断面流量/平均速度（`detector_api::dispatch("getSingleDataCaptureInfo", …)`，1 s 窗口）；CSV 导出经 `result_api::dispatch("showSimulationResult", …)` 与 socket 字节同源。**仍缺**：原版 `showAll` 的相位/周期类图与 `-simdelay.csv`/`-simStopTimes.csv` 需要 `intersectionPhaseCapacity`/`intersectionPhaseDelayTime(List)`/`transectFlow`/`transectSpeed`/`edgeLaneDelayTimeList`/`exitTime`/`delayIndex`/`stopTimeList` 等主库当前未提供的统计，本批不伪造、主库零改动；已记 `TECH_DEBT.md` TD-230 与 `research/gui-g3-results-matrix.md`。原版 `-simQueue.csv` 实际写 HSSF 字节的差异仍见 #40（本实现按文本 CSV）。
+    影响面：无协议面影响；协议面仍 68/68。出处：`research/gui-g3-results-matrix.md`、批次 151 DEV_LOG。
 
 42. **不复刻 endTime 自动落盘**：原版在 `isSimulationEnd()` 时自动调 `analysis` 落盘，本实现**只在显式调用
     `showSimulationResult` 时**写文件。**理由**：客户端从不读这些文件 + 长跑每局会多写 84 MB 量级；
