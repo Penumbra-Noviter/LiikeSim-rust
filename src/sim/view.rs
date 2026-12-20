@@ -836,8 +836,9 @@ pub struct DetectorView {
 /// # 排序契约
 ///
 /// `vehicles` 按 `id` 字典序、`signals` 按 `node_id`、各节点 `lights` 按 `link_index`、
-/// `lane_overlays` 按 `(edge, lane)`、`obstacles` / `people` / `detectors` 按 `id`
-/// —— 全部升序。消费者可以逐帧逐元素 diff。
+/// `lane_overlays` 按 `(edge, lane)`、`people` / `detectors` 按 `id` —— 以上全部升序。
+/// **例外**：`obstacles` 按**追加顺序**（每块落石的 `id` 恒为 `ROCK_ID`，同 `id` 多块并存
+/// ⇒ 不能按 `id` 去重或当唯一键；见字段文档与 ADR-14）。除 `obstacles` 外可逐帧逐元素 diff。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrameView {
