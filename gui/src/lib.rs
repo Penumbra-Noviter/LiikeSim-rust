@@ -19,6 +19,7 @@ pub mod net_picker;
 pub mod plot;
 pub mod render;
 pub mod results;
+pub mod results_panel;
 pub mod signals;
 
 /// 返回 GUI crate 的版本号（用于状态栏与 `--help`）。

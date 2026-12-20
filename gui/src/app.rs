@@ -26,6 +26,7 @@ use crate::interp::{self, FrameInterpolator};
 use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
+use crate::results_panel::{self, ResultsAction, ResultsPanel};
 use crate::signals;
 
 /// 可选的速度倍率按钮。
@@ -240,6 +241,8 @@ pub struct GuiApp {
     pending_load: Option<PathBuf>,
     /// 运行期控制面板（浮窗开关 + 输入 + 结果日志）。
     controls: ControlPanel,
+    /// 结果分析面板（右侧停靠；快照、六类图与导出）。
+    results: ResultsPanel,
 }
 
 impl GuiApp {
@@ -264,6 +267,7 @@ impl GuiApp {
             picker: NetworkPicker::default(),
             pending_load: None,
             controls: ControlPanel::default(),
+            results: ResultsPanel::default(),
         }
     }
 
@@ -305,6 +309,17 @@ impl GuiApp {
                 } => {
                     self.controls.push_result(*epoch, op, *ok, message.clone());
                 }
+                WorkerEvent::ResultSnapshot(snapshot) => {
+                    self.results.push_snapshot(snapshot);
+                }
+                WorkerEvent::ExportResult {
+                    epoch,
+                    message,
+                    files,
+                    ..
+                } => {
+                    self.results.set_export_result(*epoch, message, files);
+                }
                 _ => {}
             }
             if let Some(frame) = self.view.apply_event(event) {
@@ -319,6 +334,7 @@ impl GuiApp {
         self.events.sync_epoch(self.view.epoch);
         self.history.sync_epoch(self.view.epoch);
         self.controls.sync_epoch(self.view.epoch);
+        self.results.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
@@ -368,6 +384,9 @@ impl GuiApp {
             }
             if ui.button("运行期控制").clicked() {
                 self.controls.visible = !self.controls.visible;
+            }
+            if ui.button("结果分析").clicked() {
+                self.results.visible = !self.results.visible;
             }
             ui.separator();
             ui.label("速度");
@@ -562,10 +581,28 @@ impl eframe::App for GuiApp {
             .resizable(true)
             .default_size(110.0)
             .show(ui, |ui| self.events_panel_ui(ui));
+        let results_action = if self.results.visible {
+            egui::Panel::right("results")
+                .resizable(true)
+                .default_size(360.0)
+                .show(ui, |ui| results_panel::results_panel_ui(ui, &mut self.results))
+                .inner
+        } else {
+            None
+        };
         egui::Panel::right("inspector")
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| self.inspector_panel_ui(ui));
+        match results_action {
+            Some(ResultsAction::Refresh) => {
+                let _ = self.handle.send(SimCommand::RefreshResults);
+            }
+            Some(ResultsAction::ExportResults(dir)) => {
+                let _ = self.handle.send(SimCommand::ExportResults(dir));
+            }
+            None => {}
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));

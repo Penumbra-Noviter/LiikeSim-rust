@@ -1,0 +1,362 @@
+//! G3 结果分析面板：快照摘要、六类图（`egui_plot`）、CSV/图表导出。
+//!
+//! 面板只持有 GUI 侧状态；刷新/导出按钮返回 [`ResultsAction`] 由 `GuiApp` 转成
+//! `SimCommand::{RefreshResults,ExportResults}`。图表 PNG/SVG 由面板直接调用
+//! [`crate::chart_export::write_chart`] 写入导出目录（不经过 worker）。
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Color32};
+use egui_plot::{Line, Plot};
+
+use crate::chart_export::{write_chart, ChartFormat};
+use crate::results::{chart_data, ChartData, DetectorHistory, ResultSnapshot};
+
+/// 面板按钮触发的 worker 动作。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResultsAction {
+    /// 请求最新结果快照。
+    Refresh,
+    /// 导出 result_api 结果 CSV 到目录。
+    ExportResults(PathBuf),
+}
+
+/// 结果分析面板状态。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResultsPanel {
+    /// 右侧停靠面板是否可见。
+    pub visible: bool,
+    /// 导出目录文本（默认 `C:\simfiles\`，可编辑）。
+    pub export_dir: String,
+    /// 最近一次快照。
+    pub snapshot: Option<ResultSnapshot>,
+    /// 检测器历史（按 epoch 隔离）。
+    pub history: DetectorHistory,
+    /// 最近一次 CSV 导出回执（epoch, 文本）。
+    pub last_export: Option<(u64, String)>,
+    /// 最近一次单图导出的回执文本。
+    pub last_chart_export: Option<String>,
+}
+
+impl Default for ResultsPanel {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            export_dir: r"C:\simfiles\".to_string(),
+            snapshot: None,
+            history: DetectorHistory::default(),
+            last_export: None,
+            last_chart_export: None,
+        }
+    }
+}
+
+impl ResultsPanel {
+    /// 消费一份新快照（同时追加检测器历史）。
+    pub fn push_snapshot(&mut self, snapshot: &ResultSnapshot) {
+        self.history.push_snapshot(snapshot);
+        self.snapshot = Some(snapshot.clone());
+    }
+
+    /// 记录 CSV 导出回执（`files` 为本次新增文件绝对路径）。
+    pub fn set_export_result(&mut self, epoch: u64, message: &str, files: &[String]) {
+        let detail = if files.is_empty() {
+            "未新增文件".to_string()
+        } else {
+            format!("新增 {} 个文件：{}", files.len(), files.join("，"))
+        };
+        self.last_export = Some((epoch, format!("{message} · {detail}")));
+    }
+
+    /// 与当前视图 epoch 对齐：旧 epoch 的快照/回执清空，检测器历史同步。
+    pub fn sync_epoch(&mut self, epoch: u64) {
+        self.history.sync_epoch(epoch);
+        if self.snapshot.as_ref().is_some_and(|s| s.epoch != epoch) {
+            self.snapshot = None;
+        }
+        if self.last_export.as_ref().is_some_and(|(e, _)| *e != epoch) {
+            self.last_export = None;
+        }
+    }
+
+    /// 当前导出目录（去首尾空白；空串回落到默认目录）。
+    pub fn export_dir_path(&self) -> PathBuf {
+        let trimmed = self.export_dir.trim();
+        if trimmed.is_empty() {
+            PathBuf::from(r"C:\simfiles\")
+        } else {
+            PathBuf::from(trimmed)
+        }
+    }
+}
+
+const PALETTE: [Color32; 6] = [
+    Color32::from_rgb(110, 190, 255),
+    Color32::from_rgb(255, 170, 90),
+    Color32::from_rgb(120, 220, 150),
+    Color32::from_rgb(240, 110, 110),
+    Color32::from_rgb(190, 150, 250),
+    Color32::from_rgb(230, 190, 90),
+];
+
+/// 渲染停靠结果面板；返回需要主程序执行的 worker 动作（未点按钮为 `None`）。
+pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<ResultsAction> {
+    let mut action = None;
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.heading("结果分析");
+        ui.horizontal(|ui| {
+            if ui.button("刷新").clicked() {
+                action = Some(ResultsAction::Refresh);
+            }
+            ui.label("导出目录");
+            ui.add(
+                egui::TextEdit::singleline(&mut panel.export_dir)
+                    .desired_width(180.0)
+                    .hint_text(r"C:\simfiles\"),
+            );
+            if ui.button("导出 CSV").clicked() {
+                action = Some(ResultsAction::ExportResults(panel.export_dir_path()));
+            }
+        });
+        if let Some((_, text)) = &panel.last_export {
+            ui.label(format!("CSV 导出：{text}"));
+        }
+        if let Some(text) = &panel.last_chart_export {
+            ui.label(format!("图表导出：{text}"));
+        }
+        let Some(snapshot) = &panel.snapshot else {
+            ui.label("尚无结果快照：点击「刷新」读取当前仿真结果。");
+            return;
+        };
+        ui.separator();
+        ui.label(format!(
+            "时刻 {:.2} s · 车辆 {} · 排队 {} 行 · 轨迹 {} 行",
+            snapshot.sim_time,
+            snapshot.vehicle_count,
+            snapshot.queue_rows,
+            snapshot.trajectory_rows
+        ));
+        if let Some(detector) = snapshot.detectors.iter().find(|d| d.error.is_some()) {
+            ui.colored_label(
+                Color32::from_rgb(255, 120, 120),
+                format!("断面 {} 查询异常：{}", detector.id, detector.error.as_deref().unwrap_or("")),
+            );
+        }
+        ui.separator();
+
+        let charts = chart_data(snapshot, &panel.history);
+        let export_dir = panel.export_dir_path();
+        for (index, chart) in charts.iter().enumerate() {
+            chart_ui(ui, index, chart);
+            ui.horizontal(|ui| {
+                if ui.button("导出 PNG").clicked() {
+                    let result = export_chart(&export_dir, index, chart, ChartFormat::Png);
+                    panel.last_chart_export = Some(format_chart_result(result));
+                }
+                if ui.button("导出 SVG").clicked() {
+                    let result = export_chart(&export_dir, index, chart, ChartFormat::Svg);
+                    panel.last_chart_export = Some(format_chart_result(result));
+                }
+            });
+            ui.separator();
+        }
+    });
+    action
+}
+
+fn format_chart_result(result: Result<PathBuf, String>) -> String {
+    match result {
+        Ok(path) => format!("已写入 {}", path.display()),
+        Err(err) => format!("失败：{err}"),
+    }
+}
+
+/// 单图导出到目录：文件名 `chart_{序号+1}_{标题}.{ext}`（标题里路径分隔符等替换为 `_`）。
+pub fn export_chart(
+    dir: &Path,
+    index: usize,
+    chart: &ChartData,
+    format: ChartFormat,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建导出目录失败 {}：{e}", dir.display()))?;
+    let stem = format!("chart_{:02}_{}", index + 1, sanitize_file_stem(&chart.title));
+    let path = dir.join(format!("{stem}.{}", format.extension()));
+    write_chart(&path, chart, format)
+}
+
+fn sanitize_file_stem(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    for ch in title.chars() {
+        if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            out.push('_');
+        } else if ch.is_whitespace() {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "chart".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn chart_ui(ui: &mut egui::Ui, index: usize, chart: &ChartData) {
+    ui.label(format!(
+        "{}. {}（{}）",
+        index + 1,
+        chart.title,
+        chart.y_label
+    ));
+    if chart.series.iter().all(|s| s.points.is_empty()) {
+        ui.label("暂无数据");
+        return;
+    }
+    let mut lines: Vec<(String, Vec<[f64; 2]>, Color32)> = Vec::new();
+    for (series_index, series) in chart.series.iter().enumerate() {
+        let points: Vec<[f64; 2]> = series
+            .points
+            .iter()
+            .copied()
+            .filter(|p| p[0].is_finite() && p[1].is_finite())
+            .collect();
+        if points.is_empty() {
+            continue;
+        }
+        lines.push((
+            series.name.clone(),
+            points,
+            PALETTE[series_index % PALETTE.len()],
+        ));
+    }
+    Plot::new(format!("result_chart_{index}"))
+        .height(150.0)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .allow_scroll(false)
+        .legend(egui_plot::Legend::default())
+        .show(ui, |plot_ui| {
+            for (name, points, color) in lines {
+                plot_ui.line(Line::new(name, points).color(color));
+            }
+        });
+    ui.label(format!("x: {}", chart.x_label));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::{
+        ChartSeries, DetectorSample, DetectorSnapshot, EdgeSeries, QueueSeries,
+    };
+
+    fn snapshot(epoch: u64) -> ResultSnapshot {
+        ResultSnapshot {
+            epoch,
+            seq: 3,
+            sim_time: 1.5,
+            vehicle_count: 2,
+            trajectory_rows: 15,
+            queue_rows: 2,
+            queue_series: vec![QueueSeries {
+                edge: 1,
+                lane: 1,
+                points: vec![[1.0, 3.0]],
+            }],
+            edge_series: vec![EdgeSeries {
+                edge: 1,
+                speed: vec![[0.1, 8.0]],
+                entrance: vec![[0.1, 1.0]],
+                travel_time: vec![[0.1, 4.0]],
+            }],
+            detectors: vec![DetectorSnapshot {
+                id: 5,
+                road_no: 1,
+                lane_no: 1,
+                sample: Some(DetectorSample {
+                    sim_time: 1.5,
+                    count: 2,
+                    avg_speed: Some(9.0),
+                    interval: 1,
+                }),
+                error: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn push_snapshot_updates_history_and_sync_epoch_clears_old() {
+        let mut panel = ResultsPanel::default();
+        panel.push_snapshot(&snapshot(1));
+        assert!(panel.snapshot.is_some());
+        assert_eq!(panel.history.len_for(5), 1);
+        panel.set_export_result(1, "显示仿真结果成功", &["a.csv".to_string()]);
+        assert!(panel.last_export.as_ref().unwrap().1.contains("新增 1 个文件"));
+        panel.sync_epoch(2);
+        assert!(panel.snapshot.is_none());
+        assert!(panel.last_export.is_none());
+        assert_eq!(panel.history.len_for(5), 0);
+    }
+
+    #[test]
+    fn export_dir_path_trims_and_falls_back_to_default() {
+        let mut panel = ResultsPanel::default();
+        assert_eq!(panel.export_dir_path(), PathBuf::from(r"C:\simfiles\"));
+        panel.export_dir = "  temp/out  ".to_string();
+        assert_eq!(panel.export_dir_path(), PathBuf::from("temp/out"));
+    }
+
+    #[test]
+    fn export_chart_writes_sanitized_filename_for_both_formats() {
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim-gui-results-panel-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let chart = ChartData {
+            title: "断面 流量/测试".to_string(),
+            x_label: "t".to_string(),
+            y_label: "y".to_string(),
+            series: vec![ChartSeries {
+                name: "5号断面".to_string(),
+                points: vec![[0.0, 1.0], [1.0, 2.0]],
+            }],
+        };
+        let svg = export_chart(&dir, 0, &chart, ChartFormat::Svg).unwrap();
+        let png = export_chart(&dir, 0, &chart, ChartFormat::Png).unwrap();
+        assert_eq!(svg.file_name().unwrap(), "chart_01_断面_流量_测试.svg");
+        assert_eq!(png.file_name().unwrap(), "chart_01_断面_流量_测试.png");
+        assert!(svg.is_file() && png.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panel_renders_headlessly_with_and_without_snapshot() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut panel = ResultsPanel::default();
+        panel.visible = true;
+        let _ = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let action = results_panel_ui(ui, &mut panel);
+                assert!(action.is_none(), "无点击时不应有动作");
+            });
+        });
+        let mut panel = ResultsPanel::default();
+        panel.push_snapshot(&snapshot(1));
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let _ = results_panel_ui(ui, &mut panel);
+            });
+        });
+        assert_eq!(panel.history.len_for(5), 1);
+    }
+}
