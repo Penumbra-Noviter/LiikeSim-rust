@@ -21,6 +21,7 @@ use crate::controller::{
 use crate::events::{self, EventLog};
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::interp::{self, FrameInterpolator};
+use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::signals;
 
@@ -182,6 +183,8 @@ pub struct GuiApp {
     events: EventLog,
     /// 帧间平滑状态（最近两帧 + 到达时刻）。
     interp: FrameInterpolator,
+    /// 实时曲线系列历史（按接受帧采样；epoch 变化清空）。
+    history: SeriesHistory,
 }
 
 impl GuiApp {
@@ -201,6 +204,7 @@ impl GuiApp {
             selection: Selection::default(),
             events: EventLog::default(),
             interp: FrameInterpolator::default(),
+            history: SeriesHistory::default(),
         }
     }
 
@@ -228,9 +232,11 @@ impl GuiApp {
         }
         for frame in &accepted {
             self.events.push_frame(frame.epoch, &frame.view);
+            self.history.push_frame(frame.epoch, &frame.view);
             self.interp.on_frame(frame, Instant::now());
         }
         self.events.sync_epoch(self.view.epoch);
+        self.history.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
@@ -436,6 +442,8 @@ impl GuiApp {
             inspect::inspector_ui(ui, report.as_ref());
             ui.separator();
             signals::signals_ui(ui, &signal_rows);
+            ui.separator();
+            plot::plot_ui(ui, &self.history);
         });
     }
 

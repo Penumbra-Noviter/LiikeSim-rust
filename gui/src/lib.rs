@@ -11,6 +11,7 @@ pub mod controller;
 pub mod events;
 pub mod inspect;
 pub mod interp;
+pub mod plot;
 pub mod render;
 pub mod signals;
 
