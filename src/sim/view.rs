@@ -837,7 +837,11 @@ pub struct FrameView {
     pub lane_overlays: Vec<LaneOverlayView>,
     /// RSU / VSL 运行期状态；路网无 RSU 时为 `None`。
     pub rsu: Option<RsuStateView>,
-    /// 障碍物，按 `id` 升序。
+    /// 障碍物（落石），按**追加顺序**（**不是**按 `id` 升序：每块落石的 `id` 恒为
+    /// `crate::obstacle::ROCK_ID`，同 `id` 多块并存 ⇒ `id` 不是键，**不能**用它去重或当 join key）。
+    ///
+    /// 这是内核 `ObstacleTable` 的**列表面**（`iter`），不是它的「按 `id` 取值的视图」面（`view`）。
+    /// 为什么选列表面、与 `people` / `detectors`（按 `id` 升序）的差异为何合理，见 ADR-14。
     pub obstacles: Vec<ObstacleView>,
     /// 行人，按 `id` 升序。
     pub people: Vec<PersonView>,
@@ -898,6 +902,7 @@ impl super::Simulator {
                 })
                 .collect(),
             rsu: self.rsu_state_view(),
+            // 列表面（追加序、同 id 多块并存），不是「按 id 视图」——见字段文档与 ADR-14。
             obstacles: self
                 .obstacles
                 .iter()
@@ -1605,6 +1610,34 @@ mod tests {
         let f = sim.view_frame(0);
         let ids: Vec<i32> = f.people.iter().map(|p| p.id).collect();
         assert_eq!(ids, vec![3, 7, 9], "people 按 id 升序且去重（重复 id 取首个）");
+    }
+
+    /// **落石导出的是「追加列表」，不是「按 id 的视图」**（TD-220 / 批次 146，理由见 ADR-14）。
+    ///
+    /// 可失败性：把导出改成 `dedup()` / 按 id 折叠 / 反转顺序 / 按 center 排序 ⇒ 本测试必红。
+    #[test]
+    fn frame_obstacles_are_the_append_list_not_a_by_id_view() {
+        let net = net_with_points(300.0, 2, &[]);
+        let mut sim = Simulator::new(net, 0.1);
+        // 三块石头，坐标互不相同且**非单调**（x/y 都不随追加序递增）⇒ 追加序、逆序、去重、
+        // 折叠成 1 条、以及「为确定性加个 sort_by(center)」四种实现都能被区分开。
+        for (x, y) in [(70.0, 80.0), (10.0, 20.0), (130.0, 140.0)] {
+            sim.place_rock([x, y], 3.0);
+        }
+        let f = sim.view_frame(0);
+        assert_eq!(f.obstacles.len(), 3, "追加列表：三块石头必须都在投影里（折叠成 1 条即红）");
+        let centers: Vec<[f64; 2]> = f.obstacles.iter().map(|o| o.center).collect();
+        assert_eq!(
+            centers,
+            vec![[70.0, 80.0], [10.0, 20.0], [130.0, 140.0]],
+            "顺序必须是追加顺序（重排 / 按坐标排序即红）"
+        );
+        let ids: Vec<&str> = f.obstacles.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![crate::obstacle::ROCK_ID; 3],
+            "每块落石的 id 恒为 Rock_0 ⇒ id 不是键，不能用它去重"
+        );
     }
 
     // ---- 只读等价性（G1 的行为证据） ----

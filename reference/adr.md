@@ -296,3 +296,60 @@
   而不是把布尔塞回 DTO；② 若换路网后四元组不再唯一（`network.rs` 允许重复连接器），join key 失效，须改带 `index` 字段；
   ③ 若 `conn: Some && pos == 0.0` 在默认路网变为可达且语义需要区分「端点」与「连接器内部」，须再抬版本。
 
+### ADR-14：`FrameView.obstacles` 走「追加列表」面，不走「按 id 的视图」面（2026-12-20，批次 146 / TD-220）
+
+- **触发**：`FrameView.obstacles` 的字段文档写「按 `id` 升序」，而导出实际走 `ObstacleTable::iter()`
+  （追加序、不去重、不排序）。每块落石的 `id` **恒为** `ROCK_ID = "Rock_0"`（`src/obstacle.rs` 的常量；
+  源头是 `RockfallEvent.java:40` 的 `"Rock_" + count.get()`，而 `count` 是 `RockfallEvent.java:19` 的
+  `static AtomicInteger`、本类**从不自增** ⇒ 恒 `Rock_0`）⇒「按 `id` 升序」对这批数据**既非键序、
+  也无唯一键**，契约字面为假。
+
+- **前提拆解**：
+  - 内核 `ObstacleTable` 刻意保留**两个面**：追加列表（`iter` / `len`，对应原版 `activeObstacles` 的
+    `ArrayList`，`EmergencyEventManager.java:15`）与按 id 取值的视图（`view`，同 id 后写覆盖，
+    对应 `ObstacleValueRetrieval.java:67` 读时 `result.put(id, …)` 建出的 `HashMap`）。投影必须选一个面，
+    并把契约写成**可证伪**的。
+  - 不可变事实：每块落石 `id` 恒 `Rock_0`（`push_rock` 逐块写入同一字面量）；两个面语义不同、长度不联动
+    （票面契约 A；在线实证 P10/P11：2 块落石 ⇒ 列表 2 项、视图 1 个键）；`view` 模块当前**无任何生产消费者**
+    （bin 侧零消费，协议面另走 `getAllObstaclesInfo`）。
+  - 习得惯例（「同结构体里的列表字段都按**某个键**升序」——`people` 显式 `sort+dedup`、`detectors` 走
+    `BTreeMap` 键序、`vehicles` 按 `id`、`signals` 按 `node_id`、`lane_overlays` 按 `(edge, lane)`）：
+    该惯例**对落石不适用**，因为 `id` 不是键。惯例的理由（「列表元素有唯一 id」）在这里不成立 ⇒ 不得套用。
+
+- **可选方案**：
+  1. **A. 走视图面**：`obstacles` 只导 1 条（最后写入的那块）。优势：与协议面 `getAllObstaclesInfo` 的
+     `HashMap` 口径一致，字段文档「按 `id` 升序」变真。代价：另外 N−1 块石头的几何在投影里消失。
+  2. **B. 走列表面 + 改契约**：导出 N 条、追加序，文档改成「按追加顺序；同 `id` 多块并存」。优势：信息完整，
+     与内核的列表面一致。代价：与 `people`/`detectors` 不同形，必须在文档里点名差异。
+  3. **C. 两个面都导出**：消费者自选。代价：同一事实两种表示并存，协议表面变大。
+
+- **最终选择**：✅ **方案 B**（2026-12-20 用户拍板；TD-220 / 批次 146）
+
+- **理由**：
+  - **落石是真实几何**：GUI 必须画出用户投放的每一块石头；折叠成 1 条会静默丢掉 N−1 块 —— 这是**信息损失**，
+    不是口径统一。
+  - **与内核刻意保留的列表面一致**：`ObstacleTable` 的双面设计正是「列表承载事件流、视图承载协议读」；
+    投影服务 GUI 消费，取列表面。
+  - **与协议面的差异有理由**：协议面按 id 覆盖是原版 `HashMap.put` 的产物，不必强求两个面同形。
+
+- **影响**：
+  - 正面：字段契约字面为真且**可证伪**（`frame_obstacles_are_the_append_list_not_a_by_id_view` 用 3 块
+    **非单调**坐标的石头断言「追加序 + `id` 全同」；`.skip(1)` / `view(ROCK_ID)` / 按 center 排序三种变异全杀）；
+    文档不再与代码矛盾。
+  - 代价：在 `FrameView` 的**顶层实体列表**字段里，`obstacles` 是**唯一**「按追加序」的一个（`vehicles` / `people` /
+    `detectors` / `signals` / `lane_overlays` 都按某个键升序）⇒ 字段文档必须显式写出差异（已点名「`id` 不是键」）。
+    （`events.departed` / `events.arrived` 也按投放/到达顺序，但它们是**事件日志**、不是实体列表，与本次讨论不同类。）
+  - 残余风险：两种顺序语义在**类型层不可区分**（都是裸 `Vec<DTO>`，`SOURCE_FIELD_BINDINGS` 只绑静态侧字段集、
+    不绑顺序语义）⇒ 一旦接入 GUI，不对称只靠字段文档一句散文在挡。今天零消费者 ⇒ 无实际伤害；是否加类型层
+    机制（顺序语义 newtype / 「除 `obstacles` 外实体列表均按键升序」的机械断言）留待接入前判断。
+  - **不做**：不改 `ObstacleTable`（两个面都是内核契约）；不改协议面 `getAllObstaclesInfo`；不新增 `LS_*`；
+    不动默认路径（G1 逐字节）。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① **消费者按 `id` 索引 `obstacles`**（`iter().find(|o| o.id == x)` 或收进 `HashMap<&str, _>`）——这在类型上完全合法、
+  编译无警告，运行时静默只留最后一块、丢掉 N−1 块几何。这是最可能发生的失效模式（比「消费者要求与协议面同形」
+  更现实），届时须引入类型层区分或另加 `obstacles_by_id`；
+  ② 若 GUI 消费者要求「与协议面同形」（直接按帧与 `getAllObstaclesInfo` 对账），则须改为视图面或另加 `obstacles_by_id`；
+  ③ 若将来落石 `id` 不再恒定（新增带唯一 id 的障碍物类型），则「追加序」可换成「按 `id` 升序」且两义合一，本 ADR 重估；
+  ④ 若接入原版的删除路径（`EmergencyEventManager.java:33` 的 `activeObstacles.remove(...)`，我们未实现），
+  追加序的稳定性保证消失，须重新定义顺序契约。
