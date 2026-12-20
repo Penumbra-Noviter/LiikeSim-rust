@@ -353,3 +353,40 @@
   ③ 若将来落石 `id` 不再恒定（新增带唯一 id 的障碍物类型），则「追加序」可换成「按 `id` 升序」且两义合一，本 ADR 重估；
   ④ 若接入原版的删除路径（`EmergencyEventManager.java:33` 的 `activeObstacles.remove(...)`，我们未实现），
   追加序的稳定性保证消失，须重新定义顺序契约。
+
+### ADR-15：`SignalStateView` 补运行期相位时钟字段（`VIEW_SCHEMA_VERSION` 2→3）（2026-12-20，批次 147 / TD-223）
+
+- **触发**：`SignalStateView` 只带 `node_id` / `phase` / `lights`，而 `SignalNodeView::cycle_time` 的
+  文档自承是 `&Network` 纯函数产物、看不到 `setPhaseDuration`（协议层 `protocol_signal_apply_duration`
+  → `Intersection::apply_duration`，`src/signal.rs:325`）对 `cycle_time` / 相位 `duration` 的改写
+  ⇒ 「此刻的相位时长 / 下一相位 / 环总时长」**两层都读不到**：静态侧过期，帧侧缺字段。
+
+- **可选方案**：
+  1. **A. 不动**，只在文档里说明「运行期改时长后静态侧过期」。代价：消费者（GUI 倒计时）拿不到
+     运行期相位时钟，只能自己重放 `setPhaseDuration` 命令史。
+  2. **B. 让 `StaticView` 读运行期值**。不可行：`StaticView::from_network(&Network, dt)` 是无状态纯函数，
+     根本拿不到 `Simulator`；把它改成运行期快照等于推翻「静态构型 = XML 纯函数」的既有契约。
+  3. **C. 帧侧 `SignalStateView` 追加三个运行期字段 + 抬 `VIEW_SCHEMA_VERSION` 2→3**（选）。
+
+- **最终选择**：✅ **方案 C**（全自动档按推荐落盘，随最终汇报呈报）。
+
+- **实现要点**：
+  - `SignalStateView` 在 `phase` 与 `lights` 之间新增 `phase_duration: i32`（`Intersection::phase(phase).duration`）、
+    `next_phase: i32`（`phase(phase).next`）、`cycle_time: i32`（`Intersection::cycle_time()`）；
+    `phase == 0`（无相位环 / 无此相位）时三者均为 `0`。`signal_state_views()` 同一次 `now_phase()` 读数填齐。
+  - `VIEW_SCHEMA_VERSION` 2→3（字段集不兼容变更）；`SignalNodeView::cycle_time` 文档指向帧侧新字段。
+
+- **影响**：
+  - 正面：运行期相位时钟在帧侧**可读且可证伪** —— 新测试 `signal_state_carries_the_runtime_phase_clock`
+    钉死初始 `20 / 2 / 40` → `protocol_signal_apply_duration(1, 1, 30)` 后帧侧 `30 / 2 / 50`、静态侧仍 `20 / 40`、
+    node 2 不受影响；`frame_signals_report_the_current_light_per_link` 逐节点对照内核
+    `phase(now)` / `cycle_time()`；旧版本拒绝测试覆盖字面量 `1` 与 `2`。
+  - 代价：`FrameView` 字段集不兼容变更（`VIEW_SCHEMA_VERSION = 3`），旧消费者会被 `expect_view_schema_version`
+    显式拒绝；静态侧 `SignalNodeView::cycle_time` 依旧看不到改写（语义未变，文档已点名帧侧出口）。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若将来 `StaticView` 改为运行期快照（推翻「静态 = `&Network` 纯函数」契约），则 `SignalNodeView::cycle_time`
+  与帧侧三字段的「静态 / 运行期」分层须重估；
+  ② 若将来允许相位号 `0` 作为真实相位（当前 `0` 保留为「无相位」哨兵），`phase == 0 ⇒ 0` 的语义须连同版本号重定；
+  ③ 若消费者要求帧侧另带「当前相位剩余秒数」，那是 `now_cycle_time` 口径（`Intersection::now_cycle_time()`），
+  属另一次字段增量，不在本 ADR 范围。

@@ -53,8 +53,10 @@ use crate::network::{ConnKind, Network};
 /// 语义：同一个数字 = 同一份字段集合与语义；数字变大 = 消费者必须升级。
 ///
 /// 历史：`1` = 批次 139 初版；`2` = 批次 145 / ADR-13 —— `VehicleFrame` 删除派生布尔
-/// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）。
-pub const VIEW_SCHEMA_VERSION: u32 = 2;
+/// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）；
+/// `3` = 批次 147 / ADR-15 —— `SignalStateView` 补运行期相位时钟字段
+/// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）。
+pub const VIEW_SCHEMA_VERSION: u32 = 3;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -232,7 +234,8 @@ pub struct SignalNodeView {
     ///
     /// 它与内核**不是恒等式**：`setSignalDuration`（协议层 `protocol_signal_apply_duration`）
     /// 会改写内核的 `cycle_time` / 相位 `duration`，而本结构是 `&Network` 上的纯函数产物，
-    /// 看不到那次改写。需要「此刻」的相位时钟请看 [`FrameView::signals`] 的 `phase`。
+    /// 看不到那次改写。需要「此刻」的相位时钟请看 [`FrameView::signals`] 的 `phase` /
+    /// `phase_duration` / `next_phase` / `cycle_time`（运行期值，ADR-15）。
     pub cycle_time: i32,
     /// 相位偏移（秒，XML `offset`；本实现只存不用于对齐）。
     pub offset: i32,
@@ -700,7 +703,11 @@ pub struct LinkLightView {
     pub light: String,
 }
 
-/// 一个信控节点的**当前**灯色（静态构型在 `StaticView.signals`）。
+/// 一个信控节点的**当前**灯色与**运行期**相位时钟（静态构型在 `StaticView.signals`）。
+///
+/// `phase_duration` / `next_phase` / `cycle_time` 是内核此刻的值（`setPhaseDuration` 改写后
+/// 立刻反映），与 `StaticView.signals[].cycle_time`（`&Network` 纯函数产物）**可以不同**
+/// —— 这正是加这三个字段的原因（TD-223 / ADR-15）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalStateView {
@@ -708,6 +715,14 @@ pub struct SignalStateView {
     pub node_id: i32,
     /// 当前相位号（`0` = 无相位）。
     pub phase: i32,
+    /// 当前相位时长（秒），取自内核 `Intersection::phase(phase).duration` 的**运行期值**；
+    /// `phase == 0`（无相位环 / 无此相位）时填 `0`。
+    pub phase_duration: i32,
+    /// 当前相位的下一相位号（`phase(phase).next`）；无相位时填 `0`。
+    pub next_phase: i32,
+    /// 相位环总时长（秒），取自内核 `Intersection::cycle_time()` 的**运行期值**——
+    /// 可与 `StaticView.signals[].cycle_time` 不同（后者看不到 `setPhaseDuration` 的改写）。
+    pub cycle_time: i32,
     /// 各灯位当前灯色，按 `link_index` 升序。
     pub lights: Vec<LinkLightView>,
 }
@@ -825,7 +840,8 @@ pub struct FrameView {
     /// **与 [`StaticView::signals`] 的节点集不同**：这里列**全部**信控节点
     /// （`IntersectionTable::build` 对每个 `num > 0` 的节点都插一条，哪怕它没有任何
     /// `<signalPhases>`），而静态侧只列有相位的节点。两者按 `node_id` 关联时，帧侧可能
-    /// 多出静态侧没有的节点 —— 这些节点的 `phase` 为 `0`、`lights` 为空，语义就是
+    /// 多出静态侧没有的节点 —— 这些节点的 `phase` / `phase_duration` / `next_phase` /
+    /// `cycle_time` 均为 `0`、`lights` 为空，语义就是
     /// 「这个节点没有相位环」（见 [`SignalStateView::phase`]）。
     ///
     /// 不在这里过滤空相位，是因为「无相位」本身是运行期可观测状态，而过滤会让两层的
@@ -927,26 +943,33 @@ impl super::Simulator {
         }
     }
 
-    /// 各信控节点的当前灯色（节点按 `node_id` 升序、灯位按 `link_index` 升序）。
+    /// 各信控节点的当前灯色与运行期相位时钟（节点按 `node_id` 升序、灯位按 `link_index` 升序）。
     fn signal_state_views(&self) -> Vec<SignalStateView> {
         self.signals
             .intersections()
             .iter()
-            .map(|(node_id, inter)| SignalStateView {
-                node_id: *node_id,
-                phase: inter.now_phase(),
-                lights: inter
-                    .now_lights()
-                    .map(|(link_index, light)| LinkLightView {
-                        link_index,
-                        light: match light {
-                            crate::signal::Light::Red => "red",
-                            crate::signal::Light::Yellow => "yellow",
-                            crate::signal::Light::Green => "green",
-                        }
-                        .to_string(),
-                    })
-                    .collect(),
+            .map(|(node_id, inter)| {
+                let now = inter.now_phase();
+                let cur = inter.phase(now);
+                SignalStateView {
+                    node_id: *node_id,
+                    phase: now,
+                    phase_duration: cur.map(|p| p.duration).unwrap_or(0),
+                    next_phase: cur.map(|p| p.next).unwrap_or(0),
+                    cycle_time: inter.cycle_time(),
+                    lights: inter
+                        .now_lights()
+                        .map(|(link_index, light)| LinkLightView {
+                            link_index,
+                            light: match light {
+                                crate::signal::Light::Red => "red",
+                                crate::signal::Light::Yellow => "yellow",
+                                crate::signal::Light::Green => "green",
+                            }
+                            .to_string(),
+                        })
+                        .collect(),
+                }
             })
             .collect()
     }

@@ -563,6 +563,12 @@
                 .intersection(s.node_id)
                 .expect("节点在表里");
             assert_eq!(s.phase, inter.now_phase(), "phase = now_phase()");
+            let cur = inter
+                .phase(s.phase)
+                .expect("夹具前提：highm 两节点都有相位环且当前相位在表内");
+            assert_eq!(s.phase_duration, cur.duration, "phase_duration = phase(phase).duration");
+            assert_eq!(s.next_phase, cur.next, "next_phase = phase(phase).next");
+            assert_eq!(s.cycle_time, inter.cycle_time(), "cycle_time = 内核运行期 cycle_time()");
             assert_eq!(s.lights.len(), inter.now_lights().count(), "灯位数一致");
             for l in &s.lights {
                 let expect = match inter.light_at(l.link_index).expect("灯位存在") {
@@ -583,6 +589,66 @@
             sorted.sort_unstable();
             assert_eq!(links, sorted, "lights 按 link_index 升序");
         }
+    }
+
+    /// `SignalStateView` 的**运行期**相位时钟（TD-223 / ADR-15）：帧侧看得到 `setPhaseDuration` 的
+    /// 改写，静态侧（`StaticView.signals`，`&Network` 纯函数产物）看不到 —— 两层不再相同。
+    #[test]
+    fn signal_state_carries_the_runtime_phase_clock() {
+        let net = highm_topology_net(true); // 两节点、各两相位（1↔2），duration 各 20 s
+        let mut sim = Simulator::new(net.clone(), 0.1);
+        let sv = StaticView::from_network(&net, 0.1);
+
+        // 初始帧：node 1 与 node 2 都是 20 / 2 / 40，并与静态 SignalNodeView 一致。
+        let f0 = sim.view_frame(0);
+        assert_eq!(f0.signals.len(), 2);
+        for s in &f0.signals {
+            assert_eq!(s.phase, 1, "初始相位号");
+            assert_eq!(s.phase_duration, 20, "初始相位时长（XML duration=20）");
+            assert_eq!(s.next_phase, 2, "当前相位的下一相位号");
+            assert_eq!(s.cycle_time, 40, "初始环总时长 = 20 + 20");
+            let stat = sv
+                .signals
+                .iter()
+                .find(|x| x.node_id == s.node_id)
+                .expect("夹具前提：静态侧有同 id 节点");
+            assert_eq!(stat.cycle_time, s.cycle_time, "初始时两层一致");
+            let p = stat
+                .phases
+                .iter()
+                .find(|p| p.phase_no == s.phase)
+                .expect("夹具前提：静态相位表含当前相位");
+            assert_eq!(p.duration, s.phase_duration, "初始时相位时长一致");
+            assert_eq!(p.next_phase, s.next_phase, "初始时下一相位一致");
+        }
+        let lights0: Vec<Vec<LinkLightView>> =
+            f0.signals.iter().map(|s| s.lights.clone()).collect();
+
+        // 运行期改 node 1 的相位 1 时长为 30 ⇒ 环总时长 30 + 20 = 50。
+        sim.protocol_signal_apply_duration(1, 1, 30)
+            .expect("合法改时长（相位存在且 duration > 0）");
+        let f1 = sim.view_frame(1);
+        let n1 = f1.signals.iter().find(|s| s.node_id == 1).expect("node 1");
+        assert_eq!(n1.phase, 1, "改时长不换相位");
+        assert_eq!(n1.phase_duration, 30, "帧侧看到运行期新时长 30");
+        assert_eq!(n1.next_phase, 2, "下一相位号不变");
+        assert_eq!(n1.cycle_time, 50, "帧侧看到运行期新环长 50");
+        let n2 = f1.signals.iter().find(|s| s.node_id == 2).expect("node 2");
+        assert_eq!(
+            (n2.phase_duration, n2.next_phase, n2.cycle_time),
+            (20, 2, 40),
+            "node 2 不受影响"
+        );
+        for (i, s) in f1.signals.iter().enumerate() {
+            assert_eq!(s.lights, lights0[i], "phase/lights 不受改时长影响");
+        }
+
+        // 静态侧看不到改写：仍是 20 / 40 ⇒ 两层不再相同，运行期值只在帧侧可读。
+        let stat1 = sv.signals.iter().find(|x| x.node_id == 1).expect("静态 node 1");
+        let p1 = stat1.phases.iter().find(|p| p.phase_no == 1).expect("静态相位 1");
+        assert_eq!(p1.duration, 20, "静态侧 duration 仍是 XML 原值");
+        assert_eq!(stat1.cycle_time, 40, "静态侧 cycle_time 仍是 XML 纯函数值");
+        assert_ne!(n1.cycle_time, stat1.cycle_time, "两层不再相同（这正是加字段的原因）");
     }
 
     #[test]
@@ -923,7 +989,7 @@
     ///
     /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
     /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
-    /// 这里用**字面量 1**（ADR-13 之前的版本）构造旧帧，不随 `VIEW_SCHEMA_VERSION` 漂移。
+    /// 这里用**字面量 1 与 2**（ADR-13 之前 / ADR-15 之前）构造旧帧，不随 `VIEW_SCHEMA_VERSION` 漂移。
     #[test]
     fn deserialization_rejects_an_older_schema_version() {
         let good = format!(
@@ -933,14 +999,16 @@
             VIEW_SCHEMA_VERSION
         );
         serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
-        let older = good.replace(
-            &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
-            r#""schema_version":1"#,
-        );
-        assert!(
-            serde_json::from_str::<FrameView>(&older).is_err(),
-            "旧版本帧必须被拒，否则消费者会静默按旧语义解释新字段"
-        );
+        for old in [1, 2] {
+            let older = good.replace(
+                &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
+                &format!(r#""schema_version":{old}"#),
+            );
+            assert!(
+                serde_json::from_str::<FrameView>(&older).is_err(),
+                "旧版本 {old} 帧必须被拒，否则消费者会静默按旧语义解释新字段"
+            );
+        }
     }
 
     /// **未知字段必须被拒**（`deny_unknown_fields`）。
