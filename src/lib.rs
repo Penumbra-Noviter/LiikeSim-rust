@@ -11,6 +11,7 @@ pub mod lane_api;
 pub mod lane_state;
 pub mod legacy_api;
 pub mod network;
+pub mod network_doc;
 pub mod nmv_api;
 pub mod obstacle;
 pub mod obstacle_api;

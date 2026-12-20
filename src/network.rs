@@ -377,8 +377,8 @@ pub(crate) fn parse_network_text(text: &str) -> Result<Network, String> {
     parse_xml(&xml)
 }
 
-/// 简易 base64 解码（不引入依赖，仅用于路网文件的 base64 包装）。
-mod base64_util {
+/// 简易 base64 编解码（不引入依赖，用于路网文件的 base64 包装）。
+pub(crate) mod base64_util {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
     pub fn decode(input: &str) -> Result<Vec<u8>, String> {
@@ -398,6 +398,30 @@ mod base64_util {
             }
         }
         Ok(out)
+    }
+
+    /// 标准 base64 编码（带 `=` 填充，不插入换行）。
+    pub fn encode(input: &[u8]) -> String {
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[(triple & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
     }
 }
 
