@@ -31,6 +31,14 @@ fn minimal_core(tag: &str) -> WorkerCore {
     WorkerCore::new_with_config(net, 0.1, &SimConfig::default())
 }
 
+fn signal_core() -> WorkerCore {
+    WorkerCore::new_with_config(
+        crate::control::test_support::signal_net(),
+        0.1,
+        &SimConfig::default(),
+    )
+}
+
 fn recv_until<F>(handle: &WorkerHandle, mut pred: F, timeout: Duration) -> WorkerEvent
 where
     F: FnMut(&WorkerEvent) -> bool,
@@ -512,4 +520,128 @@ fn worker_thread_load_network_emits_new_epoch_or_error_and_stays_usable() {
     drop(handle);
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&alt);
+}
+
+#[test]
+fn control_signal_success_emits_result_with_same_seq_refresh() {
+    let mut core = signal_core();
+    let _ = core.step_once();
+    let before = core.state();
+    assert_eq!(before.seq, 1);
+    let op = RuntimeOp::SetPhase {
+        node_id: 1,
+        phase_no: 2,
+    };
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Control(op.clone()));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1, "控制命令只回一条 ControlResult");
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            epoch,
+            seq,
+            op: ev_op,
+            ok,
+            message,
+            refresh,
+        } => {
+            assert_eq!(*epoch, before.epoch);
+            assert_eq!(*seq, before.seq, "控制不递增 seq");
+            assert_eq!(ev_op, &op);
+            assert!(*ok);
+            assert_eq!(message, "设置信号灯相位成功");
+            let frame = refresh.as_ref().expect("成功必须带同 seq 刷新帧");
+            assert_eq!(frame.epoch, before.epoch);
+            assert_eq!(frame.state, before, "不推进时间/不播/不改 finished");
+            assert_eq!(frame.view.seq, before.seq);
+            let node = frame
+                .view
+                .signals
+                .iter()
+                .find(|n| n.node_id == 1)
+                .expect("节点 1");
+            assert_eq!(node.phase, 2, "刷新帧已反映新相位");
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    let after = core.state();
+    assert_eq!(before, after, "控制成功不改变 worker 状态");
+    let next = core.step_once().expect("控制后仍可单步");
+    assert_eq!(next.state.seq, 2, "下一步 seq 正常递增");
+}
+
+#[test]
+fn control_signal_failure_has_no_refresh_and_keeps_state() {
+    let mut core = signal_core();
+    let before = core.state();
+    let op = RuntimeOp::SetPhase {
+        node_id: 99,
+        phase_no: 1,
+    };
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Control(op));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            seq,
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert_eq!(*seq, 0);
+            assert!(!ok);
+            assert_eq!(message, "设置信号灯相位失败：交叉口99不存在");
+            assert!(refresh.is_none(), "失败不产生刷新帧");
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    assert_eq!(core.state(), before, "失败不改任何状态");
+}
+
+#[test]
+fn worker_thread_control_roundtrip_keeps_stepping() {
+    let path = temp_network("worker_ctl");
+    let handle = WorkerHandle::spawn(path.clone(), 0.1, Arc::new(|| {}));
+    let _ = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 0 && f.state.seq == 0),
+        Duration::from_secs(5),
+    );
+    let op = RuntimeOp::SetPhaseDuration {
+        node_id: 1,
+        phase_no: 1,
+        duration: 30,
+    };
+    assert!(handle.send(SimCommand::Control(op.clone())));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::ControlResult { .. }),
+        Duration::from_secs(5),
+    );
+    match ev {
+        WorkerEvent::ControlResult {
+            epoch,
+            seq,
+            op: got,
+            ok,
+            refresh,
+            ..
+        } => {
+            assert_eq!(epoch, 0);
+            assert_eq!(seq, 0, "无信号路网：节点 1 不存在相位，协议失败");
+            assert_eq!(got, op);
+            assert!(!ok);
+            assert!(refresh.is_none());
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    assert!(handle.send(SimCommand::Step));
+    let ev = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.epoch == 0 && f.state.seq == 1),
+        Duration::from_secs(5),
+    );
+    assert!(matches!(ev, WorkerEvent::Frame(_)));
+    drop(handle);
+    let _ = std::fs::remove_file(&path);
 }

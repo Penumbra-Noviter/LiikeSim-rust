@@ -1,0 +1,372 @@
+//! GUI 专用运行期控制操作（`RuntimeOp`）与执行结果。
+//!
+//! # 边界
+//!
+//! - GUI 不持有 `Simulator`：操作由 worker 线程在 [`crate::controller::WorkerCore`] 内执行，
+//!   本模块只定义「操作是什么」与「怎么执行」，不涉及线程或窗口。
+//! - **协议文本不在此复刻**：除 RSU（主库 `legacy_api` 需要 `ServerState`，见 [`RuntimeOp::SetRsuSpeedLimit`]）
+//!   外，一律委托主库各族 `dispatch`，参数键/成功串/失败串都以主库为唯一权威。
+//! - 成功判据：`message.ends_with("成功")`（主库全部协议成功串均以「成功」结尾）。
+
+use liikesim_rs::sim::Simulator;
+
+/// 一次运行期控制操作（GUI → worker）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuntimeOp {
+    /// `setCurrentPhaseId`：切换交叉口当前相位。
+    SetPhase {
+        /// 交叉口节点号（`trafficLightId`）。
+        node_id: i32,
+        /// 相位号（`phaseId`）。
+        phase_no: i32,
+    },
+    /// `setPhaseState`：改相位灯色串（G/R/Y，长度须与灯位数一致）。
+    SetPhaseState {
+        /// 交叉口节点号。
+        node_id: i32,
+        /// 相位号。
+        phase_no: i32,
+        /// 灯色串（如 `GGG`）。
+        state: String,
+    },
+    /// `setPhaseDuration`：改相位持续时间（秒，必须为正）。
+    SetPhaseDuration {
+        /// 交叉口节点号。
+        node_id: i32,
+        /// 相位号。
+        phase_no: i32,
+        /// 相位时长（秒）。
+        duration: i32,
+    },
+}
+
+/// 一次控制操作的结果（协议原文，不重写）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlOutcome {
+    /// 是否成功（成功串以「成功」结尾）。
+    pub ok: bool,
+    /// 协议原文（成功串或失败串）。
+    pub message: String,
+}
+
+impl RuntimeOp {
+    /// 操作所属类别（日志/测试用中文短名）。
+    pub fn family(&self) -> &'static str {
+        match self {
+            Self::SetPhase { .. } | Self::SetPhaseState { .. } | Self::SetPhaseDuration { .. } => "信号",
+        }
+    }
+
+    /// 面向日志的可读描述。
+    pub fn label(&self) -> String {
+        match self {
+            Self::SetPhase { node_id, phase_no } => {
+                format!("切换相位：节点{node_id} → 相位{phase_no}")
+            }
+            Self::SetPhaseState {
+                node_id,
+                phase_no,
+                state,
+            } => format!("设置相位状态：节点{node_id} 相位{phase_no} → {state}"),
+            Self::SetPhaseDuration {
+                node_id,
+                phase_no,
+                duration,
+            } => format!("设置相位时长：节点{node_id} 相位{phase_no} → {duration}s"),
+        }
+    }
+}
+
+/// 协议原文 → 结果（成功串统一以「成功」结尾）。
+pub fn outcome_from_protocol(message: String) -> ControlOutcome {
+    let ok = message.ends_with("成功");
+    ControlOutcome { ok, message }
+}
+
+fn dispatch_or_missing(
+    func: &str,
+    params: &serde_json::Value,
+    sim: &mut Simulator,
+    call: impl FnOnce(&str, &serde_json::Value, &mut Simulator) -> Option<String>,
+) -> ControlOutcome {
+    match call(func, params, sim) {
+        Some(message) => outcome_from_protocol(message),
+        None => ControlOutcome {
+            ok: false,
+            message: format!("请求失败：GUI 未接入命令 {func}"),
+        },
+    }
+}
+
+/// 在当前仿真上执行一条控制操作（协议参数在此装配，校验/文案交给主库）。
+pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
+    use serde_json::json;
+    match op {
+        RuntimeOp::SetPhase { node_id, phase_no } => dispatch_or_missing(
+            "setCurrentPhaseId",
+            &json!({"trafficLightId": node_id, "phaseId": phase_no}),
+            sim,
+            liikesim_rs::signal_api::dispatch,
+        ),
+        RuntimeOp::SetPhaseState {
+            node_id,
+            phase_no,
+            state,
+        } => dispatch_or_missing(
+            "setPhaseState",
+            &json!({"trafficLightId": node_id, "phaseId": phase_no, "state": state}),
+            sim,
+            liikesim_rs::signal_api::dispatch,
+        ),
+        RuntimeOp::SetPhaseDuration {
+            node_id,
+            phase_no,
+            duration,
+        } => dispatch_or_missing(
+            "setPhaseDuration",
+            &json!({"trafficLightId": node_id, "phaseId": phase_no, "duration": duration}),
+            sim,
+            liikesim_rs::signal_api::dispatch,
+        ),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    //! 跨模块测试共用的手搓路网 fixture（仅 `cfg(test)` 编译）。
+
+    use liikesim_rs::network::{ConnKind, Connector, Network, Node, Road, SignalPhase};
+
+    /// 与主库 `signal_api::tests::signal_net` 同构的最小信号路网（2 个节点 × 2 相位）。
+    pub(crate) fn signal_net() -> Network {
+        let mut net = Network::default();
+        for num in [1, 2] {
+            net.nodes.insert(
+                num,
+                Node {
+                    num,
+                    tl: 0,
+                    node_type: "priority".into(),
+                },
+            );
+        }
+        for edge in [1, 2, 3, 4] {
+            net.roads.insert(
+                edge,
+                Road {
+                    edge,
+                    length: 300.0,
+                    lane_num: 1,
+                    width: 3.5,
+                    points: vec![(0.0, 0.0), (300.0, 0.0)],
+                    lane_widths: vec![3.5],
+                    lane_numbers: vec![1],
+                    lanes: Vec::new(),
+                    speed_limit: 30.0,
+                    name: String::new(),
+                },
+            );
+        }
+        for (node_id, from_edge, to_edge) in [(1, 1, 2), (2, 3, 4)] {
+            for link in 1..=3 {
+                net.connectors.push(Connector {
+                    from_edge,
+                    from_lane: 1,
+                    to_edge,
+                    to_lane: 1,
+                    node_id,
+                    speed: 30.0,
+                    length: 20.0,
+                    link_index: link,
+                    kind: ConnKind::Connection,
+                });
+            }
+        }
+        net.signal_phases = vec![
+            SignalPhase {
+                node_id: 1,
+                phase_no: 1,
+                phase_name: "东西".into(),
+                phase_state: "GGG".into(),
+                next_phase: 2,
+                duration: 20,
+                offset: 0,
+            },
+            SignalPhase {
+                node_id: 1,
+                phase_no: 2,
+                phase_name: "东西".into(),
+                phase_state: "GGG".into(),
+                next_phase: 1,
+                duration: 20,
+                offset: 0,
+            },
+            SignalPhase {
+                node_id: 2,
+                phase_no: 1,
+                phase_name: "东西".into(),
+                phase_state: "GGG".into(),
+                next_phase: 2,
+                duration: 20,
+                offset: 0,
+            },
+            SignalPhase {
+                node_id: 2,
+                phase_no: 2,
+                phase_name: "东西".into(),
+                phase_state: "GGG".into(),
+                next_phase: 1,
+                duration: 20,
+                offset: 0,
+            },
+        ];
+        net.edge_order = vec![1, 2, 3, 4];
+        net
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::signal_net;
+    use super::*;
+
+    fn sim() -> Simulator {
+        Simulator::new(signal_net(), 0.1)
+    }
+
+    fn signal_phase(view: &liikesim_rs::sim::view::FrameView, node_id: i32) -> i32 {
+        view.signals
+            .iter()
+            .find(|n| n.node_id == node_id)
+            .expect("节点在帧里")
+            .phase
+    }
+    #[test]
+    fn set_phase_success_changes_phase_and_reports_protocol_text() {
+        let mut sim = sim();
+        assert_eq!(signal_phase(&sim.view_frame(0), 1), 1, "前置：初始相位 1");
+        let outcome = execute(
+            &mut sim,
+            &RuntimeOp::SetPhase {
+                node_id: 1,
+                phase_no: 2,
+            },
+        );
+        assert!(outcome.ok, "{outcome:?}");
+        assert_eq!(outcome.message, "设置信号灯相位成功");
+        assert_eq!(signal_phase(&sim.view_frame(0), 1), 2, "同 seq 投影即见新相位");
+    }
+
+    #[test]
+    fn set_phase_unknown_intersection_reports_verbatim_no_colon() {
+        let mut sim = sim();
+        let outcome = execute(
+            &mut sim,
+            &RuntimeOp::SetPhase {
+                node_id: 99,
+                phase_no: 1,
+            },
+        );
+        assert!(!outcome.ok);
+        assert_eq!(outcome.message, "设置信号灯相位失败：交叉口99不存在");
+    }
+
+    #[test]
+    fn set_phase_state_success_and_invalid_state_fail() {
+        let mut sim = sim();
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::SetPhaseState {
+                node_id: 1,
+                phase_no: 1,
+                state: "RRR".to_string(),
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "设置信号灯相位状态成功");
+
+        let bad = execute(
+            &mut sim,
+            &RuntimeOp::SetPhaseState {
+                node_id: 1,
+                phase_no: 1,
+                state: "RR".to_string(),
+            },
+        );
+        assert!(!bad.ok);
+        assert_eq!(bad.message, "设置信号灯相位状态失败：相位状态长度不匹配");
+
+        let missing = execute(
+            &mut sim,
+            &RuntimeOp::SetPhaseState {
+                node_id: 99,
+                phase_no: 1,
+                state: "GGG".to_string(),
+            },
+        );
+        assert!(!missing.ok);
+        assert_eq!(missing.message, "设置信号灯相位状态失败：交叉口:99不存在");
+    }
+
+    #[test]
+    fn set_phase_duration_success_and_non_positive_fail() {
+        let mut sim = sim();
+        let ok = execute(
+            &mut sim,
+            &RuntimeOp::SetPhaseDuration {
+                node_id: 1,
+                phase_no: 1,
+                duration: 30,
+            },
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert_eq!(ok.message, "设置信号灯相位持续时间成功");
+        let phases = &sim.view_frame(0).signals;
+        let node = phases.iter().find(|n| n.node_id == 1).expect("节点 1");
+        assert_eq!(node.phase_duration, 30, "当前相位时长已改为 30");
+        assert_eq!(node.cycle_time, 50, "周期 = 30 + 20");
+
+        let bad = execute(
+            &mut sim,
+            &RuntimeOp::SetPhaseDuration {
+                node_id: 1,
+                phase_no: 1,
+                duration: 0,
+            },
+        );
+        assert!(!bad.ok);
+        assert_eq!(
+            bad.message,
+            "设置信号灯相位持续时间失败：相位时间duration应该为正值"
+        );
+    }
+
+    #[test]
+    fn family_and_label_are_stable() {
+        let op = RuntimeOp::SetPhase {
+            node_id: 1,
+            phase_no: 2,
+        };
+        assert_eq!(op.family(), "信号");
+        assert!(op.label().contains("节点1") && op.label().contains("相位2"));
+        let state = RuntimeOp::SetPhaseState {
+            node_id: 1,
+            phase_no: 2,
+            state: "GGG".to_string(),
+        };
+        assert!(state.label().contains("GGG"));
+        let dur = RuntimeOp::SetPhaseDuration {
+            node_id: 1,
+            phase_no: 2,
+            duration: 15,
+        };
+        assert!(dur.label().contains("15s"));
+    }
+
+    #[test]
+    fn outcome_derives_ok_from_success_suffix() {
+        assert!(outcome_from_protocol("设置信号灯相位成功".to_string()).ok);
+        assert!(!outcome_from_protocol("设置信号灯相位失败：x".to_string()).ok);
+        assert!(!outcome_from_protocol("请求失败：未实现".to_string()).ok);
+    }
+}

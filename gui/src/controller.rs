@@ -16,6 +16,8 @@ use liikesim_rs::network::{load_network, Network};
 use liikesim_rs::sim::view::{FrameView, StaticView};
 use liikesim_rs::sim::{SimConfig, Simulator};
 
+use crate::control::{self, RuntimeOp};
+
 /// 速度倍率下限。
 pub const MIN_SPEED: f64 = 0.25;
 /// 速度倍率上限。
@@ -42,6 +44,9 @@ pub enum SimCommand {
     LoadNetwork(PathBuf),
     /// 请求 worker 线程退出。
     Shutdown,
+    /// 运行期控制操作（信号/车道/RSU/障碍物/行人）：由 worker 在独占的 `Simulator` 上执行，
+    /// 回一条 `WorkerEvent::ControlResult`（成功附同 seq 刷新帧）。
+    Control(RuntimeOp),
 }
 
 /// worker 向外发布的只读运行状态（随帧/状态事件携带）。
@@ -96,6 +101,22 @@ pub enum WorkerEvent {
     Status(WorkerState),
     /// 加载路网或运行期错误（GUI 显示，不退出）。
     Error(String),
+    /// 运行期控制结果：`ok` 为协议成功判据；成功时 `refresh` 为**同 epoch / 同 seq** 的
+    /// 重投影帧（不推进仿真、不递增 seq），供暂停态立即显示控制效果；失败时为 `None`。
+    ControlResult {
+        /// 所属复位代数。
+        epoch: u64,
+        /// 当前帧序号（不因控制改变）。
+        seq: u64,
+        /// 执行的操作。
+        op: RuntimeOp,
+        /// 是否成功。
+        ok: bool,
+        /// 协议原文（成功串或失败串）。
+        message: String,
+        /// 成功时的同 seq 刷新帧。
+        refresh: Option<FrameEnvelope>,
+    },
 }
 
 /// 把速度倍率钳到合法范围；非有限值回落 `DEFAULT_SPEED`。
@@ -254,6 +275,27 @@ impl WorkerCore {
         Ok((static_view, frame))
     }
 
+    /// 在独占的 `Simulator` 上执行一条运行期控制操作，返回 `ControlResult` 事件。
+    ///
+    /// 语义：成功 = `ok=true` + 同 epoch/同 seq 的刷新帧（不推进时间、不递增 seq、不改
+    /// `playing`/`finished`）；失败 = `ok=false` + `refresh=None`，协议原文照抄。
+    pub fn apply_control(&mut self, op: RuntimeOp) -> WorkerEvent {
+        let outcome = control::execute(&mut self.sim, &op);
+        let refresh = if outcome.ok {
+            Some(self.build_frame())
+        } else {
+            None
+        };
+        WorkerEvent::ControlResult {
+            epoch: self.epoch,
+            seq: self.seq,
+            op,
+            ok: outcome.ok,
+            message: outcome.message,
+            refresh,
+        }
+    }
+
     /// 复位：重建仿真、`seq = 0`、`epoch += 1`、暂停、清除 finished；
     /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
@@ -323,6 +365,7 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
             Err(message) => (vec![WorkerEvent::Error(message)], false),
         },
         SimCommand::Shutdown => (Vec::new(), true),
+        SimCommand::Control(op) => (vec![core.apply_control(op)], false),
     }
 }
 

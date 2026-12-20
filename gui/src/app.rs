@@ -18,6 +18,7 @@ use crate::camera::Camera;
 use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
 };
+use crate::control_panel::{self, ControlContext, ControlPanel};
 use crate::events::{self, EventLog};
 use crate::fonts;
 use crate::inspect::{self, InspectorReport, Selection};
@@ -98,6 +99,25 @@ impl ViewState {
             }
             WorkerEvent::Error(message) => {
                 self.error = Some(message);
+                None
+            }
+            WorkerEvent::ControlResult {
+                epoch,
+                seq,
+                refresh,
+                ..
+            } => {
+                // 控制结果不是「推进帧」：不计入事件日志/曲线/插值，只允许同 epoch、同 seq 的
+                // 重投影刷新当前显示（暂停态控制后立即可见）；其他情况忽略。
+                if let Some(frame) = refresh {
+                    let same_epoch = epoch == self.epoch && frame.epoch == self.epoch;
+                    let same_seq = self.last_seq.is_none_or(|last| last == seq)
+                        && frame.state.seq == seq;
+                    if same_epoch && same_seq {
+                        self.status = Some(frame.state);
+                        self.frame = Some(frame);
+                    }
+                }
                 None
             }
         }
@@ -216,6 +236,8 @@ pub struct GuiApp {
     picker: NetworkPicker,
     /// 已发出 `LoadNetwork`、等待新 epoch 的 `Static` 确认成功的路径。
     pending_load: Option<PathBuf>,
+    /// 运行期控制面板（浮窗开关 + 输入 + 结果日志）。
+    controls: ControlPanel,
 }
 
 impl GuiApp {
@@ -239,6 +261,7 @@ impl GuiApp {
             net_path,
             picker: NetworkPicker::default(),
             pending_load: None,
+            controls: ControlPanel::default(),
         }
     }
 
@@ -265,10 +288,22 @@ impl GuiApp {
     fn drain_events(&mut self) {
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
-            if let WorkerEvent::Error(message) = &event {
-                // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
-                self.picker.report_error(message.clone());
-                self.pending_load = None;
+            match &event {
+                WorkerEvent::Error(message) => {
+                    // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
+                    self.picker.report_error(message.clone());
+                    self.pending_load = None;
+                }
+                WorkerEvent::ControlResult {
+                    epoch,
+                    op,
+                    ok,
+                    message,
+                    ..
+                } => {
+                    self.controls.push_result(*epoch, op, *ok, message.clone());
+                }
+                _ => {}
             }
             if let Some(frame) = self.view.apply_event(event) {
                 accepted.push(frame);
@@ -281,6 +316,7 @@ impl GuiApp {
         }
         self.events.sync_epoch(self.view.epoch);
         self.history.sync_epoch(self.view.epoch);
+        self.controls.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
@@ -327,6 +363,9 @@ impl GuiApp {
             ui.separator();
             if ui.button("打开路网…").clicked() {
                 self.picker.open_with_current(&self.net_path);
+            }
+            if ui.button("运行期控制").clicked() {
+                self.controls.visible = !self.controls.visible;
             }
             ui.separator();
             ui.label("速度");
@@ -541,6 +580,15 @@ impl eframe::App for GuiApp {
             }
             None => {}
         }
+        // 运行期控制浮窗（同样浮在面板之上）。
+        let info = ControlContext {
+            static_view: self.view.static_view.as_deref(),
+            frame: self.view.frame.as_ref().map(|f| f.view.as_ref()),
+        };
+        if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {
+            self.controls.last_error = None;
+            let _ = self.handle.send(SimCommand::Control(op));
+        }
     }
 }
 
@@ -748,5 +796,89 @@ mod tests {
         state.apply_event(WorkerEvent::Frame(frame));
         assert_eq!(state.epoch, 3);
         assert_eq!(state.status.unwrap().seq, 0);
+    }
+
+    #[test]
+    fn control_result_refreshes_same_seq_in_place_and_ignores_stale_epoch() {
+        let core = minimal_core();
+        let mut state = ViewState::default();
+        state.apply_event(WorkerEvent::Static {
+            epoch: 0,
+            view: Arc::new(core.static_view()),
+        });
+        state.apply_event(WorkerEvent::Frame(core.build_frame()));
+        assert!(state.take_static_changed());
+        assert_eq!(state.last_seq, Some(0));
+
+        let mut refresh = core.build_frame();
+        let mut view = (*refresh.view).clone();
+        view.sim_time = 42.0;
+        refresh.view = Arc::new(view);
+        let event = WorkerEvent::ControlResult {
+            epoch: 0,
+            seq: 0,
+            op: crate::control::RuntimeOp::SetPhase {
+                node_id: 1,
+                phase_no: 2,
+            },
+            ok: true,
+            message: "设置信号灯相位成功".to_string(),
+            refresh: Some(refresh),
+        };
+        // ControlResult 不是接受帧：不返回 Some，不改 last_seq。
+        assert!(state.apply_event(event).is_none());
+        assert_eq!(state.last_seq, Some(0), "seq 跟踪不变");
+        let shown = state.frame.as_ref().expect("刷新后仍有帧");
+        assert_eq!(shown.view.sim_time, 42.0, "同 seq 重投影替换显示帧");
+        assert_eq!(state.status.unwrap().seq, 0);
+
+        // 旧 epoch 的 refresh 不得覆盖当前帧。
+        state.epoch = 1;
+        state.last_seq = Some(0);
+        let mut stale = core.build_frame();
+        let mut view = (*stale.view).clone();
+        view.sim_time = 99.0;
+        stale.view = Arc::new(view);
+        let stale_event = WorkerEvent::ControlResult {
+            epoch: 0,
+            seq: 0,
+            op: crate::control::RuntimeOp::SetPhase {
+                node_id: 1,
+                phase_no: 1,
+            },
+            ok: true,
+            message: "设置信号灯相位成功".to_string(),
+            refresh: Some(stale),
+        };
+        assert!(state.apply_event(stale_event).is_none());
+        assert_eq!(
+            state.frame.as_ref().unwrap().view.sim_time,
+            42.0,
+            "旧 epoch refresh 被忽略"
+        );
+
+        // seq 与 last_seq 不匹配的 refresh 也被忽略。
+        let mut wrong_seq = core.build_frame();
+        wrong_seq.state.seq = 5;
+        let mut view = (*wrong_seq.view).clone();
+        view.sim_time = 7.0;
+        wrong_seq.view = Arc::new(view);
+        let wrong_event = WorkerEvent::ControlResult {
+            epoch: 1,
+            seq: 0,
+            op: crate::control::RuntimeOp::SetPhase {
+                node_id: 1,
+                phase_no: 1,
+            },
+            ok: true,
+            message: "设置信号灯相位成功".to_string(),
+            refresh: Some(wrong_seq),
+        };
+        assert!(state.apply_event(wrong_event).is_none());
+        assert_eq!(
+            state.frame.as_ref().unwrap().view.sim_time,
+            42.0,
+            "seq 不匹配 refresh 被忽略"
+        );
     }
 }
