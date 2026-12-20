@@ -5,6 +5,7 @@
 //! 驱动方式、seq 与 reset 语义见 `controller`；地图坐标变换见 `camera`。
 
 pub mod app;
+pub mod bench;
 pub mod camera;
 pub mod controller;
 pub mod render;

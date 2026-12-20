@@ -9,12 +9,12 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0，技术债候选 0（批次 147 消费 TD-221..TD-225，候选区清零）。
+- 活跃工单 5（T-905..T-909 待开展），技术债候选 4（TD-226..TD-229）；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
 - **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
-- **尚未实现**：原版 JavaFX GUI（含收费站编辑器「应急车道」勾选）；GUI 不再作为项目排除项，后续按需演进。
+- **尚未实现**：原版 JavaFX GUI 与路网编辑器（含收费站编辑器「应急车道」勾选）；当前提供独立 `gui/` crate 的 Rust 原生只读查看器（G0/G1 首个交付：打开默认路网、播放/暂停/单步/复位、地图与车辆只读刷新、性能基准），后续阶段见 `TO-TICKETS.md` 活跃工单。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
 ## 快速开始
@@ -35,6 +35,26 @@ D:\Desktop\ai-course\venv38\Scripts\python.exe main.py --mode baseline --net $NE
   --baseline_speed_limit 108 --max_sim_time 3600 --preheat 180 --ctr_period 30 `
   --simulator_dir D:\Desktop\ai-course --output <输出目录>
 ```
+
+## GUI 只读查看器（G0/G1 首个交付）
+
+独立 crate `gui/`（`liikesim-gui`，eframe/egui 0.38.1）不依赖主库 CLI，直接消费 `StaticView` / `FrameView`。当前首交付：能打开默认路网；支持播放/暂停/单步/复位与 0.5/1/2/4x 速度；地图（车道/连接器）与车辆旋转矩形只读刷新；状态栏显示时间、seq、车辆数、`view_frame` 耗时、帧率、schema 版本与 epoch。
+
+```powershell
+# 在仓库根目录构建（独立 Cargo.lock，--locked 可复现）
+cd gui
+cargo build --release --locked
+cargo test --release --locked
+
+# 启动窗口（默认 runs/highM_decoded.xml；--net / --dt 可覆盖）
+.\target\release\liikesim-gui.exe
+.\target\release\liikesim-gui.exe --net ..\runs\highM_decoded.xml --dt 0.1
+
+# 无窗性能基准（默认路网 N=1000）：view_frame 耗时分位、帧 JSON 体积、车辆数、总耗时
+.\target\release\liikesim-gui.exe --bench 1000
+```
+
+窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-20，默认路网 N=1000）：`view_frame` p50 ≈ 6 µs / p99 ≈ 10 µs、帧 JSON 6,365 B（最大）、窗口 4x 播放 FPS ≈ 600、工作集约 105–117 MB；数据与截图见 `.scratch/gui-g0-g1/evidence/`（本机临时证据，不入库）。
 
 ## 验证
 
@@ -62,6 +82,7 @@ pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，用现有 targ
 |---|---|
 | 语言 | Rust 2024 |
 | 依赖 | `quick-xml`、`serde` + `serde_json`、`std::net`（无 tokio） |
+| GUI | 独立 `gui/` crate：`eframe` / `egui` 0.38.1（glow 后端）、`liikesim-rs` 路径依赖、`serde_json` |
 | 协议 | TCP 单行 JSON：`{"clientRequestFunction": …, "clientRequestParameter": {…}}\n` |
 | 工具 | Python 3（`tools/`，无第三方依赖） |
 
@@ -83,6 +104,7 @@ pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，用现有 targ
 ```text
 src/         路网/几何/仿真内核/停驶谓词/各命令族/信号/socket/CLI
 src/bin/     parse_diag / sim_diag / traj_diag
+gui/         独立 GUI crate（liikesim-gui：camera/render/controller/bench，只读查看器）
 tools/       诊断、对照与验收工具（全表见 CODE_WIKI.md §7）
 scripts/     doc_sync.py、start_sim.vbs / stop_sim.vbs
 benchmarks/  一次性实验报告（2026-12-17 受控配对基准）
