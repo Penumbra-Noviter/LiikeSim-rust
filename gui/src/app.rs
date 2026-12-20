@@ -18,6 +18,7 @@ use crate::camera::Camera;
 use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
 };
+use crate::events::{self, EventLog};
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::render::{self, DrawStats};
 use crate::signals;
@@ -50,12 +51,13 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    /// 应用一个 worker 事件。
-    pub fn apply_event(&mut self, event: WorkerEvent) {
+    /// 应用一个 worker 事件；**被接受的帧**返回 `Some(FrameEnvelope)`（供事件日志 / 曲线 /
+    /// 帧间平滑按接受序消费——高倍速下一轮 drain 可收到多帧，不能只看最后一个）。
+    pub fn apply_event(&mut self, event: WorkerEvent) -> Option<FrameEnvelope> {
         match event {
             WorkerEvent::Static { epoch, view } => {
                 if epoch < self.epoch {
-                    return;
+                    return None;
                 }
                 if epoch > self.epoch {
                     self.epoch = epoch;
@@ -63,10 +65,11 @@ impl ViewState {
                 }
                 self.static_view = Some(view);
                 self.static_changed = true;
+                None
             }
             WorkerEvent::Frame(frame) => {
                 if frame.epoch < self.epoch {
-                    return;
+                    return None;
                 }
                 if frame.epoch > self.epoch {
                     self.epoch = frame.epoch;
@@ -74,20 +77,24 @@ impl ViewState {
                 }
                 if let Some(last) = self.last_seq {
                     if frame.state.seq <= last {
-                        return;
+                        return None;
                     }
                 }
                 self.last_seq = Some(frame.state.seq);
                 self.status = Some(frame.state);
+                let accepted = frame.clone();
                 self.frame = Some(frame);
+                Some(accepted)
             }
             WorkerEvent::Status(state) => {
                 if state.epoch == self.epoch {
                     self.status = Some(state);
                 }
+                None
             }
             WorkerEvent::Error(message) => {
                 self.error = Some(message);
+                None
             }
         }
     }
@@ -170,6 +177,8 @@ pub struct GuiApp {
     draw_stats: DrawStats,
     /// 当前选中的车辆（点击画布拾取；epoch 变化时清除）。
     selection: Selection,
+    /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
+    events: EventLog,
 }
 
 impl GuiApp {
@@ -187,6 +196,7 @@ impl GuiApp {
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
             selection: Selection::default(),
+            events: EventLog::default(),
         }
     }
 
@@ -206,9 +216,16 @@ impl GuiApp {
     }
 
     fn drain_events(&mut self) {
+        let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
-            self.view.apply_event(event);
+            if let Some(frame) = self.view.apply_event(event) {
+                accepted.push(frame);
+            }
         }
+        for frame in &accepted {
+            self.events.push_frame(frame.epoch, &frame.view);
+        }
+        self.events.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
@@ -403,6 +420,10 @@ impl GuiApp {
             signals::signals_ui(ui, &signal_rows);
         });
     }
+
+    fn events_panel_ui(&mut self, ui: &mut egui::Ui) {
+        events::events_ui(ui, &self.events);
+    }
 }
 
 impl eframe::App for GuiApp {
@@ -414,6 +435,10 @@ impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("controls").show(ui, |ui| self.controls_ui(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_ui(ui));
+        egui::Panel::bottom("events")
+            .resizable(true)
+            .default_size(110.0)
+            .show(ui, |ui| self.events_panel_ui(ui));
         egui::Panel::right("inspector")
             .resizable(true)
             .default_size(320.0)
@@ -527,6 +552,61 @@ mod tests {
         feed(&mut core, &mut state, SimCommand::Step);
         assert_eq!(state.epoch, 1);
         assert_eq!(state.status.unwrap().seq, 1);
+    }
+
+    #[test]
+    fn apply_event_returns_only_accepted_frames() {
+        let mut core = minimal_core();
+        let mut state = ViewState::default();
+        // Static 不是帧。
+        assert!(state
+            .apply_event(WorkerEvent::Static {
+                epoch: core.epoch(),
+                view: Arc::new(core.static_view()),
+            })
+            .is_none());
+        // 首帧 seq=0 被接受并返回。
+        let accepted = state
+            .apply_event(WorkerEvent::Frame(core.build_frame()))
+            .expect("首帧被接受");
+        assert_eq!(accepted.state.seq, 0);
+        // 重复 seq 被丢弃。
+        assert!(state
+            .apply_event(WorkerEvent::Frame(core.build_frame()))
+            .is_none());
+        // Step 产生的帧（seq=1）被接受并返回。
+        let (step_events, _) = apply_command(&mut core, SimCommand::Step);
+        let accepted: Vec<_> = step_events
+            .into_iter()
+            .filter_map(|event| state.apply_event(event))
+            .collect();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].state.seq, 1);
+        // 倒退 seq 被丢弃。
+        let mut stale = core.build_frame();
+        stale.state.seq = 0;
+        assert!(state.apply_event(WorkerEvent::Frame(stale)).is_none());
+        // Reset 事件序列：Static（抬 epoch，不是帧）→ Frame(seq=0, epoch=1)。
+        let (reset_events, _) = apply_command(&mut core, SimCommand::Reset);
+        let mut reset_iter = reset_events.into_iter();
+        let static_event = reset_iter.next().expect("Reset 先发 Static");
+        assert!(state.apply_event(static_event).is_none());
+        // Static 已把 epoch 抬到 1：旧 epoch 帧被丢弃。
+        let mut old = core.build_frame();
+        old.epoch = 0;
+        old.state.epoch = 0;
+        old.state.seq = 99;
+        assert!(state.apply_event(WorkerEvent::Frame(old)).is_none());
+        let frame_event = reset_iter.next().expect("Reset 再发 Frame");
+        let accepted = state
+            .apply_event(frame_event)
+            .expect("新 epoch 帧被接受");
+        assert_eq!(accepted.epoch, 1);
+        assert_eq!(accepted.state.seq, 0);
+        // Status / Error 不是帧。
+        assert!(state
+            .apply_event(WorkerEvent::Error("x".to_string()))
+            .is_none());
     }
 
     #[test]

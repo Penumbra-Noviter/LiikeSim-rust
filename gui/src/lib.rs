@@ -8,6 +8,7 @@ pub mod app;
 pub mod bench;
 pub mod camera;
 pub mod controller;
+pub mod events;
 pub mod inspect;
 pub mod render;
 pub mod signals;
