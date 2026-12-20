@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    ConnectorKey, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate,
+    ConnectorKey, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint,
+    RouteUpdate,
 };
 
 use crate::camera::Camera;
@@ -187,6 +188,8 @@ struct EditorSession {
     new_connector: [String; 4],
     /// 选中的连接器（下标，指向 `model.connectors()`）。
     selected_connector: Option<usize>,
+    /// 车道数「＋/－」走内侧（`laneNo = 1` 侧）还是外侧（尾部）；默认外侧。
+    lane_mode_inner: bool,
 }
 
 impl EditorSession {
@@ -256,6 +259,7 @@ impl EditorSession {
             redo_stack: Vec::new(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             selected_connector: None,
+            lane_mode_inner: false,
         })
     }
 
@@ -343,17 +347,31 @@ impl EditorSession {
         }
     }
 
-    /// 外侧调整路段车道数：草稿与车道数调整在模型副本上一次成事，失败不留任何改动。
+    /// 按模式调整车道数：草稿与车道数调整在模型副本上一次成事，失败不留任何改动。
     ///
-    /// 裁减时若被**普通**连接器引用，按 T-911C 语义删除这些连接器并重排 `linkIndex`；
-    /// 被 `<rdConnector>`/`<rampConnector>` 引用则仍阻断并提示。
+    /// 外侧裁减被普通连接器引用时按 T-911C 语义删除这些连接器并重排 `linkIndex`；
+    /// 内侧模式按 T-911E 语义平移/删除普通连接器车道号（该路段存在 rd/ramp 引用时拒绝）。
     fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<Vec<ConnectorKey>, String> {
         let mut model = self.model.clone();
         apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        let dropped = model.set_lane_num_dropping_connectors(road_no, new_lane_num)?;
+        let mode = match (self.lane_mode_inner, new_lane_num >= self.lane_count(road_no)) {
+            (false, true) => LaneChangeMode::OuterIncrease,
+            (false, false) => LaneChangeMode::OuterDecrease,
+            (true, true) => LaneChangeMode::InnerIncrease,
+            (true, false) => LaneChangeMode::InnerDecrease,
+        };
+        let dropped = model.set_lane_num_mode(road_no, new_lane_num, mode)?;
         self.model = model;
         self.refresh_lane_drafts();
         Ok(dropped)
+    }
+
+    fn lane_count(&self, road_no: i32) -> i32 {
+        self.model
+            .lanes()
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .count() as i32
     }
 
     /// 新增一条普通连接器（表单值来自 `new_connector`）。
@@ -1423,6 +1441,14 @@ impl RoadEditor {
             ui.separator();
             ui.label("路段（路由）");
             ui.small("路段宽度 = 该路段各车道宽度之和（保存时按车道同步）；车道数用「＋/－」外侧增减");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut session.lane_mode_inner, "内侧调整（laneNo 1 侧）");
+                ui.small(if session.lane_mode_inner {
+                    "＋/－ 在 laneNo 1 侧插入/删除，既有车道号与连接器车道号整体平移；该路段有 rd/ramp 引用时拒绝"
+                } else {
+                    "＋/－ 在尾部追加/裁减；裁减时删除引用被裁车道的普通连接器"
+                });
+            });
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_routes")
                 .max_height(150.0)
@@ -2583,6 +2609,65 @@ mod tests {
         ed.save().expect("保存连接器草稿");
         let model = NetworkEditModel::from_file(&p).unwrap();
         assert_eq!(model.connectors().len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn inner_lane_mode_buttons_shift_connector_lanes_and_undo() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/><route roadNo="2" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="3" width="3.5" speed="30.0" inputLeftLine="100.0,S,WHITE;"/></lanes><connectors><connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/><connector nodeId="1" fromEdge="1" fromLane="2" toEdge="2" toLane="2" length="20.32" speed="30.0" linkIndex="3" shape="[2821.36,1980.78][2821.377,1984.28][2841.679,1980.82][2841.681,1984.32]"/></connectors></root>"#;
+        let p = temp_file_with("lane_inner", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().lane_mode_inner = true;
+
+        // 内侧增：2 号路段 3 → 4，连接器 toLane 全部 +1。
+        ed.change_lane_num(2, 1).expect("内侧增");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[1].lane_num, "4");
+        assert_eq!(s.routes[1].width, "14");
+        let to_lanes: Vec<(i32, i32)> = s
+            .model
+            .connectors()
+            .iter()
+            .map(|c| (c.from_lane, c.to_lane))
+            .collect();
+        assert_eq!(to_lanes, vec![(1, 2), (2, 3)], "toLane 全部 +1");
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("路段 2 车道数")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("车道 2/4: 新增")), "{lines:?}");
+
+        // 内侧减：4 → 3，删除 laneNo 1（含原 1 号车道内容），其余平移 -1。
+        ed.change_lane_num(2, -1).expect("内侧减");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[1].lane_num, "3");
+        assert_eq!(
+            s.model
+                .lanes()
+                .iter()
+                .find(|l| l.road_no == 2 && l.lane_no == 3)
+                .unwrap()
+                .input_left_line,
+            "100.0,S,WHITE;",
+            "原 3 号车道（带实线）经 +1/-1 平移后回到 3"
+        );
+        let to_lanes: Vec<i32> = s.model.connectors().iter().map(|c| c.to_lane).collect();
+        assert_eq!(to_lanes, vec![1, 2], "toLane 全部 -1");
+
+        // 撤销回到内侧增后的状态，再撤销回到初始。
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().routes[1].lane_num, "4");
+        assert!(ed.undo());
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[1].lane_num, "3");
+        let to_lanes: Vec<i32> = s.model.connectors().iter().map(|c| c.to_lane).collect();
+        assert_eq!(to_lanes, vec![1, 2], "撤销恢复连接器车道号");
+
+        // 保存并回读。
+        ed.save().expect("保存内侧调整");
+        assert_eq!(
+            NetworkEditModel::from_file(&p).unwrap().routes()[1].lane_num,
+            3
+        );
         let _ = std::fs::remove_file(p);
     }
 

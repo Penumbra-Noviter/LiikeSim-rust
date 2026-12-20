@@ -208,13 +208,17 @@ pub struct NetworkEditModel {
     dirty: bool,
 }
 
-/// 车道数调整模式；外侧模式只增删尾部编号。
+/// 车道数调整模式（原版 `RouteEditController` 四个复选框）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneChangeMode {
     /// 尾部追加；新车道号从旧最大号连续递增。
     OuterIncrease,
-    /// 尾部裁减；只删除编号最大的车道，被拓扑引用时拒绝。
+    /// 尾部裁减；只删除编号最大的车道。
     OuterDecrease,
+    /// 内侧（laneNo 1 侧）插入；既有车道号与连接器车道号整体 +deata。
+    InnerIncrease,
+    /// 内侧（laneNo 1 侧）裁减；被删车道上的普通连接器一并删除，其余车道号整体 -deata。
+    InnerDecrease,
 }
 
 impl NetworkEditModel {
@@ -495,7 +499,6 @@ impl NetworkEditModel {
         Ok(())
     }
 
-    /// 新增一条非机动车输入；校验失败不修改文档/视图。
     /// 设置路段车道数（外侧增减）：先在文档副本上构造，拓扑引用校验与回读全部通过后才替换。
     /// 只允许删除尾部车道；仍被任意 connector/rdConnector/rampConnector 引用时拒绝且无副作用。
     pub fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<(), String> {
@@ -1012,6 +1015,286 @@ impl NetworkEditModel {
         self.dirty = backup.4;
     }
 
+    /// 按模式调整路段车道数（原版四个复选框的等价入口）。
+    ///
+    /// 外侧两模式复用 [`Self::set_lane_num_dropping_connectors`]；内侧两模式走
+    /// [`Self::apply_inner_change`]。返回值是被删除的连接器键（内侧增/外侧增为空）。
+    pub fn set_lane_num_mode(
+        &mut self,
+        road_no: i32,
+        new_lane_num: i32,
+        mode: LaneChangeMode,
+    ) -> Result<Vec<ConnectorKey>, String> {
+        match mode {
+            LaneChangeMode::OuterIncrease | LaneChangeMode::OuterDecrease => {
+                self.set_lane_num_dropping_connectors(road_no, new_lane_num)
+            }
+            LaneChangeMode::InnerIncrease | LaneChangeMode::InnerDecrease => {
+                self.apply_inner_change(road_no, new_lane_num, mode)
+            }
+        }
+    }
+
+    /// 内侧调整：新车道插在 `laneNo = 1` 一侧 / 从 `laneNo = 1` 侧删，既有车道号整体平移。
+    ///
+    /// 原版语义（`RouteEditController` 的 `innerIncrease` / `innerDecrease` 分支）：
+    /// - 增：`deata = new - old`，既有车道号 `+deata`，同路普通连接器的 `fromLane`/`toLane` 同步 `+deata`；
+    /// - 减：`deata = old - new`，删除 `laneNo 1..=deata`，引用这些车道的普通连接器删除，
+    ///   其余车道号 `-deata`，其余连接器车道号同步 `-deata`。
+    ///
+    /// 本实现的两处明确偏离（都写在这里，避免被当成源码事实）：
+    /// 1. 原版只处理普通连接器，不动 `rdConnector`/`rampConnector`；本实现在该路段**存在**
+    ///    rd/ramp 引用时直接拒绝（不静默留下错位拓扑）；
+    /// 2. 原版 `innerDecrease` 第 299 行取的是 `removes.get(i)`（应为 `removes2`）的 `toLane`，
+    ///    是越界/错值风险；本实现按「用该连接器自己的 `toLane`」的意图实现。
+    fn apply_inner_change(
+        &mut self,
+        road_no: i32,
+        new_lane_num: i32,
+        mode: LaneChangeMode,
+    ) -> Result<Vec<ConnectorKey>, String> {
+        if new_lane_num < 1 {
+            return Err(format!("路段 {road_no} laneNum 必须 >= 1: {new_lane_num}"));
+        }
+        let route = self
+            .routes
+            .iter()
+            .find(|route| route.road_no == road_no)
+            .ok_or_else(|| format!("路段不存在: {road_no}"))?;
+        let mut lane_numbers: Vec<i32> = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .map(|lane| lane.lane_no)
+            .collect();
+        lane_numbers.sort_unstable();
+        let expected: Vec<i32> = (1..=lane_numbers.len() as i32).collect();
+        if lane_numbers != expected {
+            return Err(format!(
+                "路段 {road_no} 现有 laneNo 必须从 1 连续，实际为 {lane_numbers:?}"
+            ));
+        }
+        let current = lane_numbers.len() as i32;
+        let deata = new_lane_num - current;
+        if deata == 0 {
+            return Ok(Vec::new());
+        }
+        if (mode == LaneChangeMode::InnerIncrease && deata < 0)
+            || (mode == LaneChangeMode::InnerDecrease && deata > 0)
+        {
+            return Err(format!(
+                "路段 {road_no} 内侧调整方向与目标车道数不匹配: {current} -> {new_lane_num}"
+            ));
+        }
+        let (up_node, down_node, first_direction) = (
+            route.up_node_id.to_string(),
+            route.down_node_id.to_string(),
+            self.doc
+                .section("lanes")
+                .and_then(|section| {
+                    section.children.iter().find_map(|node| match node {
+                        XmlNode::Element(element)
+                            if element.name == "lane"
+                                && element.attr("roadsegId") == Some(road_no.to_string().as_str()) =>
+                        {
+                            Some(element.attr("direction").unwrap_or("").to_string())
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_default(),
+        );
+        // rd/ramp 引用该路段即拒绝（见方法文档的两处偏离之一）。
+        for (section, tag) in [
+            ("rdConnectors", "rdConnector"),
+            ("rampConnectors", "rampConnector"),
+        ] {
+            let touches = self
+                .doc
+                .section(section)
+                .map(|sec| {
+                    sec.children.iter().any(|node| match node {
+                        XmlNode::Element(element) if element.name == tag => {
+                            element.attr("fromEdge").and_then(|v| v.parse::<i32>().ok())
+                                == Some(road_no)
+                                || element.attr("toEdge").and_then(|v| v.parse::<i32>().ok())
+                                    == Some(road_no)
+                        }
+                        _ => false,
+                    })
+                })
+                .unwrap_or(false);
+            if touches {
+                return Err(format!(
+                    "路段 {road_no} 存在 {tag} 引用，内侧调整会留下错位拓扑，已拒绝"
+                ));
+            }
+        }
+        let removed_lanes: Vec<i32> = if deata < 0 {
+            (1..=(-deata)).collect()
+        } else {
+            Vec::new()
+        };
+        let doomed: Vec<ConnectorKey> = self
+            .connectors
+            .iter()
+            .filter(|conn| {
+                (conn.from_edge == road_no && removed_lanes.contains(&conn.from_lane))
+                    || (conn.to_edge == road_no && removed_lanes.contains(&conn.to_lane))
+            })
+            .map(conn_key)
+            .collect();
+        let backup = (
+            self.doc.clone(),
+            self.routes.clone(),
+            self.lanes.clone(),
+            self.connectors.clone(),
+            self.dirty,
+        );
+        if let Err(err) = self.apply_inner_change_inner(
+            road_no,
+            new_lane_num,
+            deata,
+            &removed_lanes,
+            &up_node,
+            &down_node,
+            &first_direction,
+        ) {
+            self.restore_backup(backup);
+            return Err(err);
+        }
+        // 车道号平移后连接器 shape/length 随之变化：整表重建（与 GUI「重建」同语义）。
+        if let Err(err) = self.rebuild_connectors() {
+            self.restore_backup(backup);
+            return Err(err);
+        }
+        Ok(doomed)
+    }
+
+    fn apply_inner_change_inner(
+        &mut self,
+        road_no: i32,
+        new_lane_num: i32,
+        deata: i32,
+        removed_lanes: &[i32],
+        up_node: &str,
+        down_node: &str,
+        first_direction: &str,
+    ) -> Result<(), String> {
+        let mut doc = self.doc.clone();
+        {
+            let section = doc
+                .section_mut("lanes")
+                .ok_or_else(|| "文档中缺少 <lanes> 段".to_string())?;
+            let road = road_no.to_string();
+            // 1) 删掉内侧多余车道。
+            if !removed_lanes.is_empty() {
+                section.children.retain(|node| match node {
+                    XmlNode::Element(element)
+                        if element.name == "lane" && element.attr("roadsegId") == Some(road.as_str()) =>
+                    {
+                        !element
+                            .attr("laneNo")
+                            .and_then(|v| v.parse::<i32>().ok())
+                            .is_some_and(|lane_no| removed_lanes.contains(&lane_no))
+                    }
+                    _ => true,
+                });
+            }
+            // 2) 既有车道号整体平移。
+            for node in section.children.iter_mut() {
+                let XmlNode::Element(element) = node else {
+                    continue;
+                };
+                if element.name != "lane" || element.attr("roadsegId") != Some(road.as_str()) {
+                    continue;
+                }
+                if let Some(lane_no) = element.attr("laneNo").and_then(|v| v.parse::<i32>().ok()) {
+                    element.set_attr("laneNo", (lane_no + deata).to_string());
+                }
+            }
+            // 3) 内侧插入新车道（laneNo 1..=deata），插在该路段车道块最前面。
+            if deata > 0 {
+                let insertion = section
+                    .children
+                    .iter()
+                    .position(|node| {
+                        matches!(node, XmlNode::Element(element) if element.name == "lane" && element.attr("roadsegId") == Some(road.as_str()))
+                    })
+                    .unwrap_or(section.children.len());
+                for lane_no in 1..=deata {
+                    let lane = new_lane_element(road_no, lane_no, up_node, down_node, first_direction);
+                    section
+                        .children
+                        .insert(insertion + (lane_no - 1) as usize, XmlNode::Element(lane));
+                }
+            }
+        }
+        // 4) 普通连接器车道号平移（含删除被裁车道上的）。
+        if let Some(section) = doc.section_mut("connectors") {
+            let mut removed_any = false;
+            section.children.retain(|node| match node {
+                XmlNode::Element(element) if element.name == "connector" => {
+                    let from_edge = element.attr("fromEdge").and_then(|v| v.parse::<i32>().ok());
+                    let to_edge = element.attr("toEdge").and_then(|v| v.parse::<i32>().ok());
+                    let from_lane = element.attr("fromLane").and_then(|v| v.parse::<i32>().ok());
+                    let to_lane = element.attr("toLane").and_then(|v| v.parse::<i32>().ok());
+                    let hit = (from_edge == Some(road_no)
+                        && from_lane.is_some_and(|l| removed_lanes.contains(&l)))
+                        || (to_edge == Some(road_no)
+                            && to_lane.is_some_and(|l| removed_lanes.contains(&l)));
+                    if hit {
+                        removed_any = true;
+                    }
+                    !hit
+                }
+                _ => true,
+            });
+            let _ = removed_any;
+            for node in section.children.iter_mut() {
+                let XmlNode::Element(element) = node else {
+                    continue;
+                };
+                if element.name != "connector" {
+                    continue;
+                }
+                if element.attr("fromEdge").and_then(|v| v.parse::<i32>().ok()) == Some(road_no) {
+                    if let Some(lane) = element.attr("fromLane").and_then(|v| v.parse::<i32>().ok()) {
+                        element.set_attr("fromLane", (lane + deata).to_string());
+                    }
+                }
+                if element.attr("toEdge").and_then(|v| v.parse::<i32>().ok()) == Some(road_no) {
+                    if let Some(lane) = element.attr("toLane").and_then(|v| v.parse::<i32>().ok()) {
+                        element.set_attr("toLane", (lane + deata).to_string());
+                    }
+                }
+            }
+        }
+        let route_element = find_route_element_mut(&mut doc, road_no)
+            .ok_or_else(|| format!("文档中找不到 <route roadNo=\"{road_no}\">"))?;
+        route_element.set_attr("laneNum", new_lane_num.to_string());
+        let routes = read_routes(&doc)?;
+        let lanes = read_lanes(&doc)?;
+        let connectors = read_connectors(&doc)?;
+        let width: f64 = lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .map(|lane| lane.width)
+            .sum();
+        if width.is_finite() && width > 0.0 {
+            if let Some(element) = find_route_element_mut(&mut doc, road_no) {
+                element.set_attr("width", width.to_string());
+            }
+        }
+        self.doc = doc;
+        self.routes = read_routes(&self.doc)?;
+        self.lanes = lanes;
+        self.connectors = connectors;
+        self.dirty = true;
+        let _ = routes;
+        Ok(())
+    }
+
     /// 保存前校验：普通连接器的两端路段与车道号必须存在且不超过各自 `laneNum`。
     pub fn validate_connector_refs(&self) -> Result<(), String> {
         for conn in &self.connectors {
@@ -1047,6 +1330,7 @@ impl NetworkEditModel {
             .ok_or_else(|| "无法创建 <connectors> 段".to_string())
     }
 
+    /// 新增一条非机动车输入；校验失败不修改文档/视图。
     pub fn add_nmv_input(&mut self, input: NmvInputEdit) -> Result<(), String> {
         self.validate_nmv_input(&input)?;
         if !self
@@ -2277,7 +2561,7 @@ mod tests {
     <lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/>
     <lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/>
     <lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/>
-    <lane roadsegId="2" laneNo="3" width="3.5" speed="30.0"/>
+    <lane roadsegId="2" laneNo="3" width="3.5" speed="30.0" inputLeftLine="100.0,S,WHITE;"/>
     <lane roadsegId="3" laneNo="1" width="3.5" speed="30.0"/>
     <lane roadsegId="3" laneNo="2" width="3.5" speed="30.0"/>
     <lane roadsegId="3" laneNo="3" width="3.5" speed="30.0"/>
@@ -2518,6 +2802,114 @@ mod tests {
             .set_lane_num_dropping_connectors(3, 2)
             .unwrap_err()
             .contains("rampConnector"));
+    }
+
+    #[test]
+    fn inner_lane_modes_remap_connector_lane_numbers() {
+        let mut model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析夹具");
+        // 内侧增：2 号路段 3 → 4，既有车道号整体 +1，连接器车道号同步。
+        model
+            .set_lane_num_mode(2, 4, LaneChangeMode::InnerIncrease)
+            .expect("内侧增");
+        assert_eq!(model.routes().iter().find(|r| r.road_no == 2).unwrap().lane_num, 4);
+        let lanes2: Vec<(i32, String)> = model
+            .lanes()
+            .iter()
+            .filter(|l| l.road_no == 2)
+            .map(|l| (l.lane_no, l.input_left_line.clone()))
+            .collect();
+        assert_eq!(
+            lanes2,
+            vec![
+                (1, String::new()),
+                (2, String::new()),
+                (3, String::new()),
+                (4, "100.0,S,WHITE;".to_string()),
+            ],
+            "原 3 号车道（带实线属性）平移到 4，新车道无实线"
+        );
+        let lane_of = |from_lane: i32| -> i32 {
+            model
+                .connectors()
+                .iter()
+                .find(|c| c.from_edge == 1 && c.from_lane == from_lane)
+                .map(|c| c.to_lane)
+                .unwrap()
+        };
+        assert_eq!(lane_of(1), 2, "1:1→2:1 平移到 2:2");
+        assert_eq!(lane_of(2), 3, "1:2→2:2 平移到 2:3");
+        let five = model
+            .connectors()
+            .iter()
+            .find(|c| c.from_edge == 5)
+            .expect("5:1→2:3 仍在");
+        assert_eq!(five.to_lane, 4, "5:1→2:3 平移到 2:4");
+        model.validate_connector_refs().expect("内侧增后引用合法");
+
+        // 内侧减：4 → 2（删 laneNo 1..=2），引用被删车道的连接器删除，其余车道号 -2。
+        let dropped = model
+            .set_lane_num_mode(2, 2, LaneChangeMode::InnerDecrease)
+            .expect("内侧减");
+        assert_eq!(dropped.len(), 1, "只删引用 1/2 号车道的那条: {dropped:?}");
+        assert_eq!(dropped[0].to_lane, 2, "1:1→2:2 被删");
+        let lanes2: Vec<i32> = model
+            .lanes()
+            .iter()
+            .filter(|l| l.road_no == 2)
+            .map(|l| l.lane_no)
+            .collect();
+        assert_eq!(lanes2, vec![1, 2], "剩余车道重新编号为 1..2");
+        let five = model
+            .connectors()
+            .iter()
+            .find(|c| c.from_edge == 5)
+            .expect("5:1 连接器仍在");
+        assert_eq!(five.to_lane, 2, "2:4 平移到 2:2");
+        assert_eq!(
+            model
+                .lanes()
+                .iter()
+                .find(|l| l.road_no == 2 && l.lane_no == 2)
+                .unwrap()
+                .input_left_line,
+            "100.0,S,WHITE;",
+            "实线属性随车道平移保留"
+        );
+        model.validate_connector_refs().expect("内侧减后引用合法");
+
+        // 保存并回读：主库可解析。
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_inner_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存内侧调整结果");
+        assert!(load_network(&out).is_ok());
+        let _ = std::fs::remove_file(&out);
+
+        // 方向不匹配 / 路段不存在 / 存在 rdConnector 引用 ⇒ 拒绝且无副作用。
+        let mut model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析夹具");
+        let before = model.doc().clone();
+        assert!(model
+            .set_lane_num_mode(2, 4, LaneChangeMode::InnerDecrease)
+            .is_err());
+        assert!(model
+            .set_lane_num_mode(99, 4, LaneChangeMode::InnerIncrease)
+            .is_err());
+        let xml = HIGHM_GEOM_FIXTURE.replace(
+            "  <connectors>",
+            r#"  <rdConnectors><rdConnector nodeId="2" fromEdge="2" fromLane="1" toEdge="3" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/></rdConnectors>
+  <connectors>"#,
+        );
+        let mut blocked = NetworkEditModel::from_text(&xml).expect("解析含 rdConnector 夹具");
+        let blocked_before = blocked.doc().clone();
+        let err = blocked
+            .set_lane_num_mode(2, 4, LaneChangeMode::InnerIncrease)
+            .unwrap_err();
+        assert!(err.contains("rdConnector"), "{err}");
+        assert_eq!(blocked.doc(), &blocked_before);
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
     }
 
     #[test]

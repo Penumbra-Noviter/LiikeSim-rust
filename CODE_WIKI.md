@@ -33,7 +33,8 @@ src/
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
                  （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`）、路段/车道/节点标量更新、
-                 车道数外侧增减（`set_lane_num`，含连接器引用阻断）、普通连接器增删与 `rebuild_connectors`、
+                 车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减；外侧裁减删普通连接器、
+                 内侧模式平移或删除普通连接器车道号，`rdConnector`/`rampConnector` 引用时拒绝）、普通连接器增删与 `rebuild_connectors`、
                  NMV 增删改（空段移除）、字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）
@@ -188,7 +189,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 2589 |
+| `src/network_edit.rs` | 2981 |
 | `src/nmv_api.rs` | 768 |
 | `src/nmv_runtime.rs` | 455 |
 | `src/obstacle.rs` | 463 |
@@ -240,7 +241,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1146 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **54664** |
+| **合计** | **55056** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
