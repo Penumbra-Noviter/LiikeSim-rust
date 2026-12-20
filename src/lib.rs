@@ -14,6 +14,7 @@ pub mod network;
 pub mod network_doc;
 pub mod network_edit;
 pub mod nmv_api;
+pub mod nmv_runtime;
 pub mod obstacle;
 pub mod obstacle_api;
 pub mod people;

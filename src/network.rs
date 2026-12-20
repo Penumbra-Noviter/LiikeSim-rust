@@ -9,6 +9,8 @@ use std::path::Path;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
+use crate::nmv_runtime::NmvInput;
+
 /// 单条车道的属性（对应 XML `<lane>`）。
 ///
 /// 车道编号 **1 = 最左**，数字越大越靠右（`LaneDto`：`leftLaneId = laneNo - 1`、
@@ -322,6 +324,9 @@ pub struct Network {
     pub connectors: Vec<Connector>,
     pub car_inputs: Vec<CarInput>,
     pub static_routes: Vec<StaticRoute>,
+    /// `<nonMotorizedVehicles><nonMotorizedVehInput>` 输入表（GUI NMV 运行时绑定用；
+    /// 默认路网无该段 ⇒ 空 vec，主库仿真/G1 默认路径不受影响）。
+    pub nmv_inputs: Vec<NmvInput>,
     pub nodes: HashMap<i32, Node>,
     pub signal_phases: Vec<SignalPhase>,
     pub rsu: Option<Rsu>,
@@ -541,6 +546,7 @@ impl<'a> NetworkBuilder<'a> {
             "lane" if self.in_lanes => self.handle_lane(&attrs),
             "connector" | "rdConnector" => self.handle_connector(&name, &attrs),
             "carInput" => self.handle_car_input(&attrs),
+            "nonMotorizedVehInput" => self.handle_nmv_input(&attrs),
             "vehicleProperty" => self.handle_vehicle_property(&attrs),
             "staticCarRoutes" => self.handle_static_car_route(&attrs),
             "carRoute" => self.handle_car_route(&attrs),
@@ -559,6 +565,19 @@ impl<'a> NetworkBuilder<'a> {
             "lanes" => self.in_lanes = false,
             _ => {}
         }
+    }
+
+    /// `<nonMotorizedVehInput startTime endTime roadNo fino fiName volume>`；
+    /// 缺省/坏值回落 0/空串（不阻断路网加载）。
+    fn handle_nmv_input(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
+        self.net.nmv_inputs.push(NmvInput {
+            start_time: attr_i32(attrs, "startTime").unwrap_or(0),
+            end_time: attr_i32(attrs, "endTime").unwrap_or(0),
+            road_no: attr_i32(attrs, "roadNo").unwrap_or(0),
+            fino: attr_i32(attrs, "fino").unwrap_or(0),
+            fi_name: attr_val(attrs, "fiName").unwrap_or_default(),
+            volume: attr_i32(attrs, "volume").unwrap_or(0),
+        });
     }
 
     fn handle_route(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {

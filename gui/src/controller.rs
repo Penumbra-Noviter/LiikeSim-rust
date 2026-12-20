@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use liikesim_rs::network::{load_network, Network};
 use liikesim_rs::result::ResultRecorder;
 use liikesim_rs::result_api;
+use liikesim_rs::nmv_runtime::NmvRuntime;
 use liikesim_rs::sim::view::{FrameView, StaticView};
 use liikesim_rs::sim::{SimConfig, Simulator};
 use serde_json::json;
@@ -175,6 +176,8 @@ pub struct WorkerCore {
     finished: bool,
     /// 与 socket 路径同一 `ResultRecorder`：每步 `record_step`，导出经 `result_api`。
     recorder: ResultRecorder,
+    /// NMV 运行时（仅当前路网 `<nonMotorizedVehicles>` 非空时绑定，空表为 `None`）。
+    nmv: Option<NmvRuntime>,
 }
 
 impl WorkerCore {
@@ -185,6 +188,7 @@ impl WorkerCore {
 
     /// 显式配置构造（测试用，避免进程环境变量干扰）。
     pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
+        let nmv = NmvRuntime::bind(&net.nmv_inputs, &net);
         Self {
             sim: Simulator::new_with_config(net, dt, cfg),
             cfg: cfg.clone(),
@@ -194,7 +198,13 @@ impl WorkerCore {
             speed: DEFAULT_SPEED,
             finished: false,
             recorder: ResultRecorder::default(),
+            nmv,
         }
+    }
+
+    /// 当前 NMV 运行时（未绑定时 `None`；诊断/测试用）。
+    pub fn nmv(&self) -> Option<&NmvRuntime> {
+        self.nmv.as_ref()
     }
 
     /// 当前复位代数。
@@ -274,6 +284,9 @@ impl WorkerCore {
             return None;
         }
         self.sim.step();
+        if let Some(nmv) = &mut self.nmv {
+            nmv.update(self.sim.dt());
+        }
         self.recorder.record_step(&self.sim);
         self.seq += 1;
         self.finished = reached_end(self.sim.current_time(), self.sim.net().end_time);
@@ -289,9 +302,11 @@ impl WorkerCore {
     pub fn load_network(&mut self, path: &std::path::Path) -> Result<(StaticView, FrameEnvelope), String> {
         // 先在局部变量里完成解析与构造：任何一步失败都不触碰 self。
         let net = liikesim_rs::network::load_network(path)?;
+        let nmv = NmvRuntime::bind(&net.nmv_inputs, &net);
         let dt = self.sim.dt();
         let new_sim = Simulator::new_with_config(net, dt, &self.cfg);
         self.sim = new_sim;
+        self.nmv = nmv;
         self.recorder = ResultRecorder::default();
         self.seq = 0;
         self.epoch += 1;
@@ -327,6 +342,7 @@ impl WorkerCore {
     /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
         self.sim.reset();
+        self.nmv = NmvRuntime::bind(&self.sim.net().nmv_inputs, self.sim.net());
         self.recorder.clear();
         self.seq = 0;
         self.epoch += 1;

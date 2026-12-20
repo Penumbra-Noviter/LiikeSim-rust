@@ -965,3 +965,29 @@ fn refresh_results_returns_snapshot_without_advancing_simulation() {
     assert_eq!(snapshot.vehicle_count, 1);
     assert_eq!(core.state(), before, "刷新结果不推进仿真");
 }
+
+#[test]
+fn nmv_runtime_binds_only_when_inputs_nonempty_and_advances_with_steps() {
+    let empty = minimal_core("nmv-empty");
+    assert!(empty.nmv().is_none(), "空输入表不绑定");
+    let xml = MINIMAL_XML.replace(
+        "</root>",
+        r#"<nonMotorizedVehicles><nonMotorizedVehInput startTime="0" endTime="2" roadNo="1" fino="1" fiName="n" volume="2"/></nonMotorizedVehicles></root>"#,
+    );
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("liikesim_gui_nmv_{}_{}.xml", std::process::id(), id));
+    std::fs::write(&path, xml).expect("写临时路网");
+    let net = load_network(&path).expect("解析");
+    let _ = std::fs::remove_file(&path);
+    let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
+    assert!(core.nmv().is_some(), "非空输入表绑定");
+    assert_eq!(core.nmv().unwrap().agent_count(), 0);
+    core.step_once().expect("step");
+    assert_eq!(core.nmv().unwrap().agent_count(), 1, "首步生成 0s 个体");
+    for _ in 0..10 {
+        core.step_once().expect("step");
+    }
+    assert_eq!(core.nmv().unwrap().agent_count(), 2, "t=1.1 生成第二个");
+    let _ = core.reset();
+    assert_eq!(core.nmv().unwrap().agent_count(), 0, "复位清空个体并重新绑定");
+}

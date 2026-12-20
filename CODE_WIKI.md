@@ -176,12 +176,13 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
 | `src/legacy_api.rs` | 489 |
-| `src/lib.rs` | 34 |
+| `src/lib.rs` | 35 |
 | `src/main.rs` | 432 |
-| `src/network.rs` | 2196 |
+| `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
 | `src/network_edit.rs` | 976 |
 | `src/nmv_api.rs` | 768 |
+| `src/nmv_runtime.rs` | 455 |
 | `src/obstacle.rs` | 463 |
 | `src/obstacle_api.rs` | 1203 |
 | `src/people.rs` | 405 |
@@ -231,7 +232,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1146 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **52306** |
+| **合计** | **52781** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
