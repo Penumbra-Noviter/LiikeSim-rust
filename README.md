@@ -14,7 +14,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 ## 范围与边界
 
 - **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
-- **尚未实现**：原版 JavaFX GUI 与路网编辑器（含收费站编辑器「应急车道」勾选）；当前提供独立 `gui/` crate 的 Rust 原生只读查看器（G0/G1 首个交付：打开默认路网、播放/暂停/单步/复位、地图与车辆只读刷新、性能基准），后续阶段见 `TO-TICKETS.md` 活跃工单。
+- **尚未实现**：原版 JavaFX GUI 与路网编辑器（含收费站编辑器「应急车道」勾选）；当前提供独立 `gui/` crate 的 Rust 原生只读查看器（G0/G1：打开路网、播放控制、选车检查器、信号/事件/曲线面板、中文字体嵌入、界面内切换路网、性能基准），后续 G2–G4 见 `TO-TICKETS.md` 活跃工单。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
 ## 快速开始
@@ -38,7 +38,7 @@ D:\Desktop\ai-course\venv38\Scripts\python.exe main.py --mode baseline --net $NE
 
 ## GUI 只读查看器（G0/G1 首个交付）
 
-独立 crate `gui/`（`liikesim-gui`，eframe/egui 0.38.1）不依赖主库 CLI，直接消费 `StaticView` / `FrameView`。当前首交付：能打开默认路网；支持播放/暂停/单步/复位与 0.5/1/2/4x 速度；地图（车道/连接器）与车辆旋转矩形只读刷新；状态栏显示时间、seq、车辆数、`view_frame` 耗时、帧率、schema 版本与 epoch。
+独立 crate `gui/`（`liikesim-gui`，eframe/egui 0.38.1，曲线用 `egui_plot` 0.39.0）不依赖主库 CLI，直接消费 `StaticView` / `FrameView`。当前能力：打开默认路网（或顶栏「打开路网…」界面内对话框切换路网）；支持播放/暂停/单步/复位与 0.5/1/2/4x 速度；地图（车道/连接器）与车辆旋转矩形只读刷新，播放时按两帧位移外推平滑移动；点击车辆选中高亮并显示检查器面板；信号灯/相位时钟面板（静态与帧侧信号节点并集，地图上连接器末端显示灯位圆点）；底部事件面板（发车/到达，环形 200 条，epoch 变化清空）；右侧实时曲线（速度/加速度/均值，最近 600 帧）；界面中文字体由嵌入的 Noto Sans SC OFL 子集提供（`gui/assets/`，不依赖系统字体）；状态栏显示时间、seq、车辆数、`view_frame` 耗时、帧率、schema 版本与 epoch。后续阶段见 `TO-TICKETS.md` 活跃工单（T-906..T-909）。
 
 ```powershell
 # 在仓库根目录构建（独立 Cargo.lock，--locked 可复现）
@@ -82,7 +82,7 @@ pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，用现有 targ
 |---|---|
 | 语言 | Rust 2024 |
 | 依赖 | `quick-xml`、`serde` + `serde_json`、`std::net`（无 tokio） |
-| GUI | 独立 `gui/` crate：`eframe` / `egui` 0.38.1（glow 后端）、`liikesim-rs` 路径依赖、`serde_json` |
+| GUI | 独立 `gui/` crate：`eframe` / `egui` 0.38.1（glow 后端）、`egui_plot` 0.39.0、`liikesim-rs` 路径依赖、`serde_json` |
 | 协议 | TCP 单行 JSON：`{"clientRequestFunction": …, "clientRequestParameter": {…}}\n` |
 | 工具 | Python 3（`tools/`，无第三方依赖） |
 
@@ -104,7 +104,7 @@ pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，用现有 targ
 ```text
 src/         路网/几何/仿真内核/停驶谓词/各命令族/信号/socket/CLI
 src/bin/     parse_diag / sim_diag / traj_diag
-gui/         独立 GUI crate（liikesim-gui：camera/render/controller/bench，只读查看器）
+gui/         独立 GUI crate（liikesim-gui：camera/render/controller/bench/inspect/interp/signals/events/plot/fonts/net_picker，只读查看器 + G1 交互）
 tools/       诊断、对照与验收工具（全表见 CODE_WIKI.md §7）
 scripts/     doc_sync.py、start_sim.vbs / stop_sim.vbs
 benchmarks/  一次性实验报告（2026-12-17 受控配对基准）
