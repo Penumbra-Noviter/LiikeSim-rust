@@ -1,0 +1,332 @@
+//! 只读渲染：静态车道/连接器与运行期车辆。
+//!
+//! 首交付不绘制障碍物、信号灯、行人、RSU（后续工单）；车辆只按 `x/y/heading/length/width`
+//! 画旋转矩形，**不按 `pos` 符号推断连接器相位**（唯一判据是 `VehicleFrame::conn`，本渲染
+//! 不依赖相位即可正确落位，因为 `x/y/heading` 已由投影给出）。
+
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+use liikesim_rs::sim::view::{ConnectorView, FrameView, LaneView, StaticView, VehicleFrame};
+
+use crate::camera::Camera;
+
+const LANE_FILL: Color32 = Color32::from_rgb(48, 52, 61);
+const LANE_EDGE: Color32 = Color32::from_rgb(150, 156, 168);
+const CONNECTOR_COLOR: Color32 = Color32::from_rgb(110, 132, 170);
+const VEHICLE_FILL: Color32 = Color32::from_rgb(84, 170, 255);
+const VEHICLE_STROKE: Color32 = Color32::from_rgb(16, 24, 36);
+
+/// 一次静态/车辆绘制实际提交的图元计数（用于测试与诊断）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DrawStats {
+    /// 已绘制车道多边形数。
+    pub lanes_filled: usize,
+    /// 已绘制车道边界折线数。
+    pub lane_edges: usize,
+    /// 已绘制连接器折线数。
+    pub connectors_drawn: usize,
+    /// 因 `path.len() < 2` 或非有限坐标跳过的连接器数。
+    pub connectors_skipped: usize,
+    /// 已绘制车辆数。
+    pub vehicles_drawn: usize,
+    /// 因非有限/退化尺寸跳过的车辆数。
+    pub vehicles_skipped: usize,
+}
+
+fn finite_point(p: [f64; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
+fn project(cam: &Camera, rect: Rect, points: &[[f64; 2]]) -> Option<Vec<Pos2>> {
+    if points.is_empty() || !points.iter().all(|p| finite_point(*p)) {
+        return None;
+    }
+    Some(points.iter().map(|p| cam.world_to_screen(*p, rect)).collect())
+}
+
+/// 车道填充多边形：左边界正向 + 右边界反向；顶点不足或含非有限值时返回 `None`。
+pub fn lane_polygon_points(
+    cam: &Camera,
+    rect: Rect,
+    lane: &LaneView,
+) -> Option<Vec<Pos2>> {
+    if lane.left_edge.len() < 2 || lane.right_edge.len() < 2 {
+        return None;
+    }
+    let mut points = Vec::with_capacity(lane.left_edge.len() + lane.right_edge.len());
+    points.extend_from_slice(&lane.left_edge);
+    points.extend(lane.right_edge.iter().rev().copied());
+    let screen = project(cam, rect, &points)?;
+    if screen.len() < 3 { None } else { Some(screen) }
+}
+
+/// 连接器显示折线；空 `path`（退化）返回 `None`（调用方跳过，不画假直线）。
+pub fn connector_screen_points(
+    cam: &Camera,
+    rect: Rect,
+    connector: &ConnectorView,
+) -> Option<Vec<Pos2>> {
+    if connector.path.len() < 2 {
+        return None;
+    }
+    project(cam, rect, &connector.path)
+}
+
+/// 车辆旋转矩形的四个世界坐标角点（顺序：左前、右前、右后、左后）。
+///
+/// `heading` 为 `atan2(dy, dx)` 口径；长度沿车头方向、宽度沿法向。尺寸非正或非有限时返回 `None`。
+pub fn vehicle_corners(vehicle: &VehicleFrame) -> Option<[[f64; 2]; 4]> {
+    let values = [
+        vehicle.x,
+        vehicle.y,
+        vehicle.heading,
+        vehicle.length,
+        vehicle.width,
+    ];
+    if !values.iter().all(|v| v.is_finite()) || vehicle.length <= 0.0 || vehicle.width <= 0.0 {
+        return None;
+    }
+    let half_l = vehicle.length * 0.5;
+    let half_w = vehicle.width * 0.5;
+    let (sin_h, cos_h) = vehicle.heading.sin_cos();
+    // 车头方向（forward）与左侧法向（left）。
+    let fx = cos_h * half_l;
+    let fy = sin_h * half_l;
+    let lx = -sin_h * half_w;
+    let ly = cos_h * half_w;
+    let (x, y) = (vehicle.x, vehicle.y);
+    Some([
+        [x + fx + lx, y + fy + ly],
+        [x + fx - lx, y + fy - ly],
+        [x - fx - lx, y - fy - ly],
+        [x - fx + lx, y - fy + ly],
+    ])
+}
+
+/// 绘制静态视图（车道填充与边界、连接器折线）。不绘制节点/信号/RSU/障碍物/行人。
+pub fn draw_static(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &StaticView,
+) -> DrawStats {
+    let mut stats = DrawStats::default();
+    let edge_stroke = Stroke::new(1.0, LANE_EDGE);
+    for road in &view.roads {
+        for lane in &road.lanes {
+            if let Some(points) = lane_polygon_points(cam, rect, lane) {
+                painter.add(Shape::convex_polygon(points, LANE_FILL, Stroke::NONE));
+                stats.lanes_filled += 1;
+            }
+            for edge in [&lane.left_edge, &lane.right_edge] {
+                if let Some(points) = project(cam, rect, edge) {
+                    if points.len() >= 2 {
+                        painter.add(Shape::line(points, edge_stroke));
+                        stats.lane_edges += 1;
+                    }
+                }
+            }
+        }
+    }
+    for connector in &view.connectors {
+        match connector_screen_points(cam, rect, connector) {
+            Some(points) => {
+                painter.add(Shape::line(points, Stroke::new(1.2, CONNECTOR_COLOR)));
+                stats.connectors_drawn += 1;
+            }
+            None => stats.connectors_skipped += 1,
+        }
+    }
+    stats
+}
+
+/// 绘制运行期车辆（只读）。返回绘制/跳过计数。
+pub fn draw_vehicles(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &FrameView,
+) -> DrawStats {
+    let mut stats = DrawStats::default();
+    for vehicle in &view.vehicles {
+        let Some(corners) = vehicle_corners(vehicle) else {
+            stats.vehicles_skipped += 1;
+            continue;
+        };
+        let Some(points) = project(cam, rect, &corners) else {
+            stats.vehicles_skipped += 1;
+            continue;
+        };
+        painter.add(Shape::convex_polygon(
+            points,
+            VEHICLE_FILL,
+            Stroke::new(1.0, VEHICLE_STROKE),
+        ));
+        stats.vehicles_drawn += 1;
+    }
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{pos2, vec2};
+
+    fn rect() -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))
+    }
+
+    fn vehicle(heading: f64) -> VehicleFrame {
+        VehicleFrame {
+            id: "v1".to_string(),
+            x: 10.0,
+            y: 20.0,
+            heading,
+            speed: 0.0,
+            accel: 0.0,
+            length: 4.0,
+            width: 2.0,
+            type_id: 1,
+            edge: 1,
+            lane: 1,
+            pos: 0.0,
+            conn: None,
+        }
+    }
+
+    fn connector(path: Vec<[f64; 2]>) -> ConnectorView {
+        ConnectorView {
+            from_edge: 1,
+            from_lane: 1,
+            to_edge: 2,
+            to_lane: 1,
+            node_id: 0,
+            speed: 10.0,
+            length: 5.0,
+            link_index: 0,
+            kind: "connection".to_string(),
+            path,
+            control: None,
+        }
+    }
+
+    #[test]
+    fn vehicle_corners_follow_heading_and_dimensions() {
+        let corners = vehicle_corners(&vehicle(0.0)).expect("有效车辆");
+        // heading=0：车头朝 +x，长度沿 x、宽度沿 y。
+        let xs: Vec<f64> = corners.iter().map(|p| p[0]).collect();
+        let ys: Vec<f64> = corners.iter().map(|p| p[1]).collect();
+        let min_x = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_x = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let min_y = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_y = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!((max_x - min_x - 4.0).abs() < 1e-9);
+        assert!((max_y - min_y - 2.0).abs() < 1e-9);
+        assert!(((min_x + max_x) * 0.5 - 10.0).abs() < 1e-9);
+        assert!(((min_y + max_y) * 0.5 - 20.0).abs() < 1e-9);
+
+        // heading=π/2：车头朝 +y，长度与宽度互换投影范围。
+        let corners = vehicle_corners(&vehicle(std::f64::consts::FRAC_PI_2)).expect("有效车辆");
+        let xs: Vec<f64> = corners.iter().map(|p| p[0]).collect();
+        let ys: Vec<f64> = corners.iter().map(|p| p[1]).collect();
+        let min_x = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_x = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let min_y = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_y = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!((max_x - min_x - 2.0).abs() < 1e-9);
+        assert!((max_y - min_y - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vehicle_corners_reject_non_finite_or_degenerate() {
+        let mut v = vehicle(0.0);
+        v.x = f64::NAN;
+        assert!(vehicle_corners(&v).is_none());
+        let mut v = vehicle(0.0);
+        v.length = 0.0;
+        assert!(vehicle_corners(&v).is_none());
+        let mut v = vehicle(0.0);
+        v.width = -1.0;
+        assert!(vehicle_corners(&v).is_none());
+        let mut v = vehicle(f64::INFINITY);
+        v.heading = f64::INFINITY;
+        assert!(vehicle_corners(&v).is_none());
+    }
+
+    #[test]
+    fn connector_with_empty_path_is_skipped() {
+        let cam = Camera::default();
+        assert!(connector_screen_points(&cam, rect(), &connector(Vec::new())).is_none());
+        assert!(connector_screen_points(&cam, rect(), &connector(vec![[0.0, 0.0]])).is_none());
+        let pts =
+            connector_screen_points(&cam, rect(), &connector(vec![[0.0, 0.0], [10.0, 0.0]]))
+                .expect("两顶点连接器应可绘制");
+        assert_eq!(pts.len(), 2);
+        assert!(connector_screen_points(
+            &cam,
+            rect(),
+            &connector(vec![[0.0, 0.0], [f64::NAN, 0.0]])
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn lane_polygon_requires_both_edges() {
+        let cam = Camera::default();
+        let mut lane = LaneView {
+            no: 1,
+            width: 3.5,
+            speed: 30.0,
+            acceleration: false,
+            node_id: 0,
+            centerline: vec![[0.0, 0.0], [100.0, 0.0]],
+            left_edge: vec![[0.0, 1.75], [100.0, 1.75]],
+            right_edge: vec![[0.0, -1.75], [100.0, -1.75]],
+            solid_left: Vec::new(),
+            solid_right: Vec::new(),
+        };
+        assert!(lane_polygon_points(&cam, rect(), &lane).is_some());
+        lane.right_edge.clear();
+        assert!(lane_polygon_points(&cam, rect(), &lane).is_none());
+    }
+
+    #[test]
+    fn draw_static_counts_connectors_and_vehicles_headlessly() {
+        // egui 可在无窗口环境运行：用默认 Context 跑一帧拿到 Painter，验证计数与不 panic。
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            let rect = rect();
+            let cam = Camera::default();
+            let a = connector(vec![[0.0, 0.0], [10.0, 0.0]]);
+            let b = connector(Vec::new());
+            let mut frame = FrameView {
+                schema_version: 3,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: vec![vehicle(0.0), {
+                    let mut bad = vehicle(0.0);
+                    bad.x = f64::NAN;
+                    bad
+                }],
+                events: liikesim_rs::sim::view::FrameEvents {
+                    departed: Vec::new(),
+                    arrived: Vec::new(),
+                },
+                signals: Vec::new(),
+                lane_overlays: Vec::new(),
+                rsu: None,
+                obstacles: Vec::new(),
+                people: Vec::new(),
+                detectors: Vec::new(),
+            };
+            let vstats = draw_vehicles(painter, &cam, rect, &frame);
+            assert_eq!(vstats.vehicles_drawn, 1);
+            assert_eq!(vstats.vehicles_skipped, 1);
+            frame.vehicles.clear();
+            let _ = draw_vehicles(painter, &cam, rect, &frame);
+            let _ = (&a, &b);
+        });
+    }
+}

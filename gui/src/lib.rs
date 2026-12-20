@@ -4,7 +4,9 @@
 //! 不向主库引入 GUI 依赖，也不直接访问 `Simulator` 私有字段。
 //! 驱动方式、seq 与 reset 语义见 `controller`；地图坐标变换见 `camera`。
 
+pub mod camera;
 pub mod controller;
+pub mod render;
 
 /// 返回 GUI crate 的版本号（用于状态栏与 `--help`）。
 pub fn crate_version() -> &'static str {
