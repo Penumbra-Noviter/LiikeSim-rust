@@ -84,6 +84,32 @@ pub enum RuntimeOp {
         /// 中心 y。
         y: f64,
     },
+    /// `addPeopleXY`：添加行人（`peopleTypeId` 固定 1，`z`/`angle` 固定 0）。
+    /// **入队 pending，下一仿真步才落地**。
+    AddPerson {
+        /// 行人 id（发送为字符串）。
+        id: i32,
+        /// x 坐标。
+        x: f64,
+        /// y 坐标。
+        y: f64,
+    },
+    /// `moveSinglePeople`：移动已落地行人（下一仿真步生效）。
+    MovePerson {
+        /// 行人 id。
+        id: i32,
+        /// x 坐标。
+        x: f64,
+        /// y 坐标。
+        y: f64,
+        /// 朝向角（弧度）。
+        angle: f64,
+    },
+    /// `removePeople`：移除已落地行人（下一仿真步生效）。
+    RemovePerson {
+        /// 行人 id。
+        id: i32,
+    },
 }
 
 /// 一次控制操作的结果（协议原文，不重写）。
@@ -105,6 +131,7 @@ impl RuntimeOp {
             | Self::SetLaneVehicleTypeRestriction { .. } => "车道",
             Self::SetRsuSpeedLimit { .. } => "RSU",
             Self::AddObstacle { .. } => "障碍物",
+            Self::AddPerson { .. } | Self::MovePerson { .. } | Self::RemovePerson { .. } => "行人",
         }
     }
 
@@ -139,6 +166,11 @@ impl RuntimeOp {
             Self::AddObstacle { kind, size, x, y } => {
                 format!("添加障碍物：{kind} 尺寸{size} @({x}, {y})")
             }
+            Self::AddPerson { id, x, y } => format!("添加行人：id{id} @({x}, {y})"),
+            Self::MovePerson { id, x, y, angle } => {
+                format!("移动行人：id{id} → ({x}, {y}) 角度{angle}")
+            }
+            Self::RemovePerson { id } => format!("移除行人：id{id}"),
         }
     }
 }
@@ -218,6 +250,37 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
             &json!({"type": kind, "size": size, "x": x, "y": y}),
             sim,
             liikesim_rs::obstacle_api::dispatch,
+        ),
+        RuntimeOp::AddPerson { id, x, y } => dispatch_or_missing(
+            "addPeopleXY",
+            &json!({
+                "peopleId": id.to_string(),
+                "peopleTypeId": 1,
+                "x": x,
+                "y": y,
+                "z": 0.0,
+                "angle": 0.0
+            }),
+            sim,
+            liikesim_rs::people_api::dispatch,
+        ),
+        RuntimeOp::MovePerson { id, x, y, angle } => dispatch_or_missing(
+            "moveSinglePeople",
+            &json!({
+                "peopleId": id.to_string(),
+                "x": x,
+                "y": y,
+                "z": 0.0,
+                "angle": angle
+            }),
+            sim,
+            liikesim_rs::people_api::dispatch,
+        ),
+        RuntimeOp::RemovePerson { id } => dispatch_or_missing(
+            "removePeople",
+            &json!({"peopleId": id.to_string()}),
+            sim,
+            liikesim_rs::people_api::dispatch,
         ),
     }
 }
@@ -902,5 +965,127 @@ mod tests {
         };
         assert_eq!(op.family(), "障碍物");
         assert!(op.label().contains("落石") && op.label().contains("(1.5, 2.5)"));
+    }
+
+    fn people_sim() -> Simulator {
+        Simulator::new(Network::default(), 0.1)
+    }
+
+    #[test]
+    fn people_add_move_remove_are_pending_until_next_step() {
+        let mut sim = people_sim();
+        let add = execute(
+            &mut sim,
+            &RuntimeOp::AddPerson {
+                id: 7,
+                x: 10.0,
+                y: 20.0,
+            },
+        );
+        assert!(add.ok, "{add:?}");
+        assert_eq!(add.message, "添加行人成功");
+        assert!(sim.view_frame(0).people.is_empty(), "入队待落地：同帧不可见");
+        // 未落地时移动/移除失败（查已落地表）。
+        let early_move = execute(
+            &mut sim,
+            &RuntimeOp::MovePerson {
+                id: 7,
+                x: 30.0,
+                y: 40.0,
+                angle: 0.0,
+            },
+        );
+        assert!(!early_move.ok);
+        assert_eq!(early_move.message, "移动行人失败：行人 7 不在路网中");
+
+        sim.step();
+        let view = sim.view_frame(1);
+        let person = view.people.iter().find(|p| p.id == 7).expect("行人已落地");
+        assert_eq!((person.x, person.y), (10.0, 20.0));
+
+        let mv = execute(
+            &mut sim,
+            &RuntimeOp::MovePerson {
+                id: 7,
+                x: 30.0,
+                y: 40.0,
+                angle: 90.0,
+            },
+        );
+        assert!(mv.ok, "{mv:?}");
+        assert_eq!(mv.message, "移动行人成功");
+        let before_step = sim.view_frame(1).people[0].clone();
+        assert_eq!((before_step.x, before_step.y), (10.0, 20.0), "移动也待下一步落地");
+        sim.step();
+        let moved = sim
+            .view_frame(2)
+            .people
+            .into_iter()
+            .find(|p| p.id == 7)
+            .expect("移动后仍在");
+        assert_eq!((moved.x, moved.y), (30.0, 40.0));
+        assert!(moved.vx.abs() < 1e-6 && moved.vy > 0.0, "angle=90 度 ⇒ 速度朝 +y：{moved:?}");
+
+        let rm = execute(&mut sim, &RuntimeOp::RemovePerson { id: 7 });
+        assert!(rm.ok, "{rm:?}");
+        assert_eq!(rm.message, "移除行人成功");
+        assert_eq!(sim.view_frame(2).people.len(), 1, "移除待下一步落地");
+        sim.step();
+        assert!(sim.view_frame(3).people.is_empty(), "下一步后移除");
+    }
+
+    #[test]
+    fn people_failure_strings_match_main_library() {
+        let mut sim = people_sim();
+        let mv = execute(
+            &mut sim,
+            &RuntimeOp::MovePerson {
+                id: 99,
+                x: 0.0,
+                y: 0.0,
+                angle: 0.0,
+            },
+        );
+        assert!(!mv.ok);
+        assert_eq!(mv.message, "移动行人失败：行人 99 不在路网中");
+
+        let rm = execute(&mut sim, &RuntimeOp::RemovePerson { id: 99 });
+        assert!(!rm.ok);
+        assert_eq!(rm.message, "移除行人失败：行人 99 不在路网中，无法移除");
+
+        // 落地后重复添加 → 族内「已存在」。
+        let add = RuntimeOp::AddPerson {
+            id: 5,
+            x: 1.0,
+            y: 2.0,
+        };
+        assert!(execute(&mut sim, &add).ok);
+        sim.step();
+        let dup = execute(&mut sim, &add);
+        assert!(!dup.ok);
+        assert_eq!(
+            dup.message,
+            "添加行人失败：行人 5 已存在，无法重复生成"
+        );
+    }
+
+    #[test]
+    fn people_family_and_label_are_stable() {
+        let add = RuntimeOp::AddPerson {
+            id: 1,
+            x: 0.0,
+            y: 0.0,
+        };
+        assert_eq!(add.family(), "行人");
+        assert!(add.label().contains("id1"));
+        let mv = RuntimeOp::MovePerson {
+            id: 2,
+            x: 1.0,
+            y: 2.0,
+            angle: 0.5,
+        };
+        assert!(mv.label().contains("id2") && mv.label().contains("角度0.5"));
+        let rm = RuntimeOp::RemovePerson { id: 3 };
+        assert!(rm.label().contains("id3"));
     }
 }

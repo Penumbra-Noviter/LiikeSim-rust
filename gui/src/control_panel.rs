@@ -72,6 +72,15 @@ pub struct ControlPanel {
     pub obs_x: f64,
     /// 中心 y。
     pub obs_y: f64,
+    // ---- 行人 ----
+    /// 行人 id。
+    pub person_id: i32,
+    /// x 坐标。
+    pub person_x: f64,
+    /// y 坐标。
+    pub person_y: f64,
+    /// 朝向角（度；主库 `push_move` 按 `angle / 180 * PI` 换算）。
+    pub person_angle: f64,
     // ---- 日志 ----
     /// 结果日志（最新在前）。
     pub log: VecDeque<ControlLogEntry>,
@@ -99,6 +108,10 @@ impl Default for ControlPanel {
             obs_size: 5.0,
             obs_x: 0.0,
             obs_y: 0.0,
+            person_id: 1,
+            person_x: 0.0,
+            person_y: 0.0,
+            person_angle: 0.0,
             log: VecDeque::new(),
             last_error: None,
             log_epoch: None,
@@ -197,6 +210,30 @@ impl ControlPanel {
         }
     }
 
+    /// 构造添加行人操作。
+    pub fn request_add_person(&self) -> RuntimeOp {
+        RuntimeOp::AddPerson {
+            id: self.person_id,
+            x: self.person_x,
+            y: self.person_y,
+        }
+    }
+
+    /// 构造移动行人操作。
+    pub fn request_move_person(&self) -> RuntimeOp {
+        RuntimeOp::MovePerson {
+            id: self.person_id,
+            x: self.person_x,
+            y: self.person_y,
+            angle: self.person_angle,
+        }
+    }
+
+    /// 构造移除行人操作。
+    pub fn request_remove_person(&self) -> RuntimeOp {
+        RuntimeOp::RemovePerson { id: self.person_id }
+    }
+
     /// 记录一条 worker 回传的控制结果（最新在前，超限丢最旧）。
     ///
     /// 若结果来自新 epoch，先清空旧 epoch 日志。
@@ -255,6 +292,18 @@ pub fn obstacle_rows(frame: Option<&FrameView>) -> Vec<String> {
                         o.id, o.obstacle_type, o.center[0], o.center[1]
                     )
                 })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 当前帧行人列表的展示行（按帧内顺序）。
+pub fn person_rows(frame: Option<&FrameView>) -> Vec<String> {
+    frame
+        .map(|f| {
+            f.people
+                .iter()
+                .map(|p| format!("id {} @ ({:.1}, {:.1}) v={:.2}", p.id, p.x, p.y, p.speed))
                 .collect()
         })
         .unwrap_or_default()
@@ -420,6 +469,44 @@ pub fn control_panel_ui(
             let rows = obstacle_rows(info.frame);
             ui.label(format!("当前障碍物（{}）", rows.len()));
             for row in &rows {
+                ui.label(row);
+            }
+            ui.separator();
+            ui.strong("行人");
+            ui.label("提示：添加 / 移动 / 移除为待落地命令，推进一个仿真步（单步或播放）后生效");
+            egui::Grid::new("control_person_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("行人 id");
+                    ui.add(egui::DragValue::new(&mut panel.person_id));
+                    ui.end_row();
+                    ui.label("x");
+                    ui.add(egui::DragValue::new(&mut panel.person_x).speed(1.0));
+                    ui.end_row();
+                    ui.label("y");
+                    ui.add(egui::DragValue::new(&mut panel.person_y).speed(1.0));
+                    ui.end_row();
+                    ui.label("角度（度）");
+                    ui.add(egui::DragValue::new(&mut panel.person_angle).speed(1.0));
+                    ui.end_row();
+                });
+            ui.horizontal(|ui| {
+                if ui.button("添加行人").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_add_person());
+                }
+                if ui.button("移动行人").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_move_person());
+                }
+                if ui.button("移除行人").clicked() {
+                    panel.last_error = None;
+                    requested = Some(panel.request_remove_person());
+                }
+            });
+            let people_rows = person_rows(info.frame);
+            ui.label(format!("当前行人（{}）", people_rows.len()));
+            for row in &people_rows {
                 ui.label(row);
             }
             if let Some(err) = &panel.last_error {
@@ -719,5 +806,74 @@ mod tests {
         assert!(rows[0].contains("Rock_0") && rows[0].contains("(100.0, 200.0)"));
         assert!(rows[1].contains("(10.0, 20.0)"), "保持追加顺序");
         assert!(obstacle_rows(None).is_empty());
+    }
+
+    #[test]
+    fn person_request_builders_and_rows_follow_pending_semantics() {
+        let mut panel = ControlPanel::default();
+        panel.person_id = 7;
+        panel.person_x = 10.0;
+        panel.person_y = 20.0;
+        panel.person_angle = 0.25;
+        assert_eq!(
+            panel.request_add_person(),
+            RuntimeOp::AddPerson {
+                id: 7,
+                x: 10.0,
+                y: 20.0
+            }
+        );
+        assert_eq!(
+            panel.request_move_person(),
+            RuntimeOp::MovePerson {
+                id: 7,
+                x: 10.0,
+                y: 20.0,
+                angle: 0.25
+            }
+        );
+        assert_eq!(
+            panel.request_remove_person(),
+            RuntimeOp::RemovePerson { id: 7 }
+        );
+
+        let mut sim = liikesim_rs::sim::Simulator::new(liikesim_rs::network::Network::default(), 0.1);
+        let op = panel.request_add_person();
+        assert!(crate::control::execute(&mut sim, &op).ok);
+        let before = sim.view_frame(0);
+        assert!(person_rows(Some(&before)).is_empty(), "未 step 不可见");
+        sim.step();
+        let after = sim.view_frame(1);
+        let rows = person_rows(Some(&after));
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].contains("id 7") && rows[0].contains("(10.0, 20.0)"));
+        assert!(person_rows(None).is_empty());
+    }
+
+    #[test]
+    fn people_section_renders_headlessly() {
+        let ctx = eframe::egui::Context::default();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let mut sim = liikesim_rs::sim::Simulator::new(liikesim_rs::network::Network::default(), 0.1);
+        let op = RuntimeOp::AddPerson {
+            id: 3,
+            x: 5.0,
+            y: 6.0,
+        };
+        assert!(crate::control::execute(&mut sim, &op).ok);
+        sim.step();
+        let frame = sim.view_frame(1);
+        let info = ControlContext {
+            static_view: None,
+            frame: Some(&frame),
+        };
+        let mut panel = ControlPanel::default();
+        panel.visible = true;
+        let _ = ctx.run_ui(raw, |ui| {
+            assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
+        });
     }
 }

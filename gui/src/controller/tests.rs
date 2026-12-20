@@ -798,3 +798,45 @@ fn control_add_obstacle_refreshes_frame_with_new_block() {
     }
     assert_eq!(core.state(), before, "不改 seq/time/playing");
 }
+
+#[test]
+fn control_people_add_is_pending_and_visible_after_step() {
+    let mut core = obstacle_core();
+    let before = core.state();
+    let op = RuntimeOp::AddPerson {
+        id: 7,
+        x: 10.0,
+        y: 20.0,
+    };
+    let (events, shutdown) = apply_command(&mut core, SimCommand::Control(op));
+    assert!(!shutdown);
+    assert_eq!(events.len(), 1);
+    match &events[0] {
+        WorkerEvent::ControlResult {
+            seq,
+            ok,
+            message,
+            refresh,
+            ..
+        } => {
+            assert_eq!(*seq, before.seq);
+            assert!(*ok, "{message}");
+            assert_eq!(message, "添加行人成功");
+            let frame = refresh.as_ref().expect("成功带刷新帧");
+            assert_eq!(frame.state, before);
+            assert!(frame.view.people.is_empty(), "pending：同帧不可见");
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    assert_eq!(core.state(), before, "控制不推进仿真");
+
+    let step = core.step_once().expect("单步落地 pending");
+    assert_eq!(step.state.seq, before.seq + 1);
+    let person = step
+        .view
+        .people
+        .iter()
+        .find(|p| p.id == 7)
+        .expect("下一步后落地");
+    assert_eq!((person.x, person.y), (10.0, 20.0));
+}
