@@ -15,6 +15,8 @@ const LANE_EDGE: Color32 = Color32::from_rgb(150, 156, 168);
 const CONNECTOR_COLOR: Color32 = Color32::from_rgb(110, 132, 170);
 const VEHICLE_FILL: Color32 = Color32::from_rgb(84, 170, 255);
 const VEHICLE_STROKE: Color32 = Color32::from_rgb(16, 24, 36);
+const VEHICLE_SELECTED_FILL: Color32 = Color32::from_rgb(255, 190, 70);
+const VEHICLE_SELECTED_STROKE: Color32 = Color32::from_rgb(255, 255, 255);
 
 /// 一次静态/车辆绘制实际提交的图元计数（用于测试与诊断）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub struct DrawStats {
     pub vehicles_drawn: usize,
     /// 因非有限/退化尺寸跳过的车辆数。
     pub vehicles_skipped: usize,
+    /// 高亮绘制的选中车辆数（0 或 1；选中 id 不在当前帧时为 0）。
+    pub vehicles_selected: usize,
 }
 
 fn finite_point(p: [f64; 2]) -> bool {
@@ -140,12 +144,23 @@ pub fn draw_static(
     stats
 }
 
-/// 绘制运行期车辆（只读）。返回绘制/跳过计数。
+/// 绘制运行期车辆（只读），不区分选中态。返回绘制/跳过计数。
 pub fn draw_vehicles(
     painter: &Painter,
     cam: &Camera,
     rect: Rect,
     view: &FrameView,
+) -> DrawStats {
+    draw_vehicles_selected(painter, cam, rect, view, None)
+}
+
+/// 绘制运行期车辆（只读），`selected` 命中的车辆用高亮填充/描边。
+pub fn draw_vehicles_selected(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &FrameView,
+    selected: Option<&str>,
 ) -> DrawStats {
     let mut stats = DrawStats::default();
     for vehicle in &view.vehicles {
@@ -157,11 +172,16 @@ pub fn draw_vehicles(
             stats.vehicles_skipped += 1;
             continue;
         };
-        painter.add(Shape::convex_polygon(
-            points,
-            VEHICLE_FILL,
-            Stroke::new(1.0, VEHICLE_STROKE),
-        ));
+        let is_selected = selected.is_some_and(|id| id == vehicle.id);
+        if is_selected {
+            stats.vehicles_selected += 1;
+        }
+        let (fill, stroke) = if is_selected {
+            (VEHICLE_SELECTED_FILL, Stroke::new(2.2, VEHICLE_SELECTED_STROKE))
+        } else {
+            (VEHICLE_FILL, Stroke::new(1.0, VEHICLE_STROKE))
+        };
+        painter.add(Shape::convex_polygon(points, fill, stroke));
         stats.vehicles_drawn += 1;
     }
     stats
@@ -324,9 +344,49 @@ mod tests {
             let vstats = draw_vehicles(painter, &cam, rect, &frame);
             assert_eq!(vstats.vehicles_drawn, 1);
             assert_eq!(vstats.vehicles_skipped, 1);
+            assert_eq!(vstats.vehicles_selected, 0);
             frame.vehicles.clear();
             let _ = draw_vehicles(painter, &cam, rect, &frame);
             let _ = (&a, &b);
+        });
+    }
+
+    #[test]
+    fn draw_vehicles_highlights_only_the_selected_id() {
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            let cam = Camera::default();
+            let frame = FrameView {
+                schema_version: 3,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: vec![vehicle(0.0), {
+                    let mut v = vehicle(0.0);
+                    v.id = "v2".to_string();
+                    v.x = 30.0;
+                    v
+                }],
+                events: liikesim_rs::sim::view::FrameEvents {
+                    departed: Vec::new(),
+                    arrived: Vec::new(),
+                },
+                signals: Vec::new(),
+                lane_overlays: Vec::new(),
+                rsu: None,
+                obstacles: Vec::new(),
+                people: Vec::new(),
+                detectors: Vec::new(),
+            };
+            let stats = draw_vehicles_selected(painter, &cam, rect(), &frame, Some("v1"));
+            assert_eq!(stats.vehicles_drawn, 2);
+            assert_eq!(stats.vehicles_selected, 1);
+            let stats = draw_vehicles_selected(painter, &cam, rect(), &frame, Some("ghost"));
+            assert_eq!(stats.vehicles_drawn, 2);
+            assert_eq!(stats.vehicles_selected, 0);
+            let stats = draw_vehicles_selected(painter, &cam, rect(), &frame, None);
+            assert_eq!(stats.vehicles_selected, 0);
         });
     }
 }

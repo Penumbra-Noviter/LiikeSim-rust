@@ -18,6 +18,7 @@ use crate::camera::Camera;
 use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
 };
+use crate::inspect::{self, InspectorReport, Selection};
 use crate::render::{self, DrawStats};
 
 /// 可选的速度倍率按钮。
@@ -166,6 +167,8 @@ pub struct GuiApp {
     fit_pending: bool,
     fps: FpsCounter,
     draw_stats: DrawStats,
+    /// 当前选中的车辆（点击画布拾取；epoch 变化时清除）。
+    selection: Selection,
 }
 
 impl GuiApp {
@@ -182,7 +185,13 @@ impl GuiApp {
             fit_pending: true,
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
+            selection: Selection::default(),
         }
+    }
+
+    /// 当前选中的车辆 id（诊断用）。
+    pub fn selected(&self) -> Option<&str> {
+        self.selection.selected()
     }
 
     /// 当前只读视图（诊断用）。
@@ -199,9 +208,21 @@ impl GuiApp {
         while let Ok(event) = self.handle.try_recv() {
             self.view.apply_event(event);
         }
+        // Reset / 新 epoch：旧选中态属于旧仿真，清除。
+        self.selection.sync_epoch(self.view.epoch);
         if self.view.take_static_changed() {
             self.fit_pending = true;
         }
+    }
+
+    /// 当前选中车辆的检查器报告（无选中时为 `None`）。
+    fn inspector_report(&self) -> Option<InspectorReport> {
+        let id = self.selection.selected()?;
+        Some(inspect::inspector_report(
+            id,
+            self.view.static_view.as_deref(),
+            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+        ))
     }
 
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
@@ -309,9 +330,16 @@ impl GuiApp {
             self.draw_stats.connectors_skipped = stats.connectors_skipped;
         }
         if let Some(frame) = &self.view.frame {
-            let stats = render::draw_vehicles(&painter, &self.camera, rect, &frame.view);
+            let stats = render::draw_vehicles_selected(
+                &painter,
+                &self.camera,
+                rect,
+                &frame.view,
+                self.selection.selected(),
+            );
             self.draw_stats.vehicles_drawn = stats.vehicles_drawn;
             self.draw_stats.vehicles_skipped = stats.vehicles_skipped;
+            self.draw_stats.vehicles_selected = stats.vehicles_selected;
         }
 
         if let Some(err) = &self.view.error {
@@ -336,8 +364,16 @@ impl GuiApp {
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
         if response.double_clicked() {
+            // 双击适配优先于单击选中（避免双击时顺带改选中态）。
             if let Some(static_view) = &self.view.static_view {
                 self.camera.fit(&static_view.bounds, rect, 24.0);
+            }
+        } else if response.clicked() {
+            if let (Some(pointer), Some(frame)) =
+                (response.interact_pointer_pos(), &self.view.frame)
+            {
+                let picked = inspect::pick_vehicle(&self.camera, rect, &frame.view, pointer);
+                self.selection.select(picked);
             }
         }
         if let Some(hover) = response.hover_pos() {
@@ -347,6 +383,13 @@ impl GuiApp {
                 self.camera.zoom_at(hover, rect, factor);
             }
         }
+    }
+
+    fn inspector_panel_ui(&mut self, ui: &mut egui::Ui) {
+        let report = self.inspector_report();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            inspect::inspector_ui(ui, report.as_ref());
+        });
     }
 }
 
@@ -359,6 +402,10 @@ impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("controls").show(ui, |ui| self.controls_ui(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_ui(ui));
+        egui::Panel::right("inspector")
+            .resizable(true)
+            .default_size(320.0)
+            .show(ui, |ui| self.inspector_panel_ui(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));

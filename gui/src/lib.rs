@@ -8,6 +8,7 @@ pub mod app;
 pub mod bench;
 pub mod camera;
 pub mod controller;
+pub mod inspect;
 pub mod render;
 
 /// 返回 GUI crate 的版本号（用于状态栏与 `--help`）。
