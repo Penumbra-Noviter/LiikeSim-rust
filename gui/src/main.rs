@@ -1,7 +1,6 @@
-//! `liikesim-gui` 可执行入口（T-901 骨架：先提供 `--help` 与路网参数校验）。
+//! `liikesim-gui` 可执行入口：解析命令行后启动 eframe 窗口。
 //!
-//! 后续 T-903 会在此启动 eframe 窗口；本票只验证独立 crate 可构建、
-//! 能读取默认路网，并在缺文件/参数错误时非零退出而不 panic。
+//! 先校验路网可读再打开窗口；缺文件/参数错误非零退出而不 panic。
 
 use std::process::ExitCode;
 
@@ -52,15 +51,21 @@ fn main() -> ExitCode {
     match liikesim_rs::network::load_network(&net_path) {
         Ok(net) => {
             println!(
-                "liikesim-gui {}：已读取路网 {}（{} 条路段，dt={dt}）",
+                "liikesim-gui {}：打开路网 {}（{} 条路段，dt={dt}）",
                 liikesim_gui::crate_version(),
                 net_path.display(),
                 net.roads.len()
             );
-            ExitCode::SUCCESS
         }
         Err(err) => {
             eprintln!("读取路网失败: {err}");
+            return ExitCode::FAILURE;
+        }
+    }
+    match liikesim_gui::app::run_native(net_path, dt) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("GUI 启动失败: {err}");
             ExitCode::FAILURE
         }
     }

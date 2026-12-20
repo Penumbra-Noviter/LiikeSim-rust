@@ -1,0 +1,512 @@
+//! eframe 应用壳：播放控制 + 只读地图/车辆画布 + 状态栏。
+//!
+//! 应用层只持有 [`WorkerHandle`] 与只读视图（`Arc<StaticView>` / `FrameEnvelope`），
+//! **没有任何 `Simulator` 引用或锁**；worker 线程独占仿真，通过 `std::sync::mpsc` 通信。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use eframe::egui::{
+    self, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    Sense,
+};
+
+use liikesim_rs::sim::view::StaticView;
+
+use crate::camera::Camera;
+use crate::controller::{
+    DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
+};
+use crate::render::{self, DrawStats};
+
+/// 可选的速度倍率按钮。
+pub const SPEED_CHOICES: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
+
+/// 只读视图缓冲与事件过滤（纯逻辑，可无窗口单测）。
+///
+/// 语义：
+/// - `Static { epoch }`：仅接受 `epoch >= 当前 epoch`；新 epoch 清空 `last_seq` 并要求重适配相机。
+/// - `Frame`：`epoch < 当前 epoch` 的延迟帧直接丢弃；同 epoch 只接受 `seq` 严格递增的帧；
+///   `epoch > 当前 epoch`（先于 Static 到达）也接受并推进 epoch。
+/// - `Status`：仅接受当前 epoch。
+#[derive(Default)]
+pub struct ViewState {
+    /// 当前静态视图。
+    pub static_view: Option<Arc<StaticView>>,
+    /// 当前帧。
+    pub frame: Option<FrameEnvelope>,
+    /// 当前状态（来自帧或 Status 事件）。
+    pub status: Option<WorkerState>,
+    /// 错误信息（加载失败等）。
+    pub error: Option<String>,
+    /// 当前接受的复位代数。
+    pub epoch: u64,
+    /// 当前 epoch 最后接受的 seq。
+    pub last_seq: Option<u64>,
+    static_changed: bool,
+}
+
+impl ViewState {
+    /// 应用一个 worker 事件。
+    pub fn apply_event(&mut self, event: WorkerEvent) {
+        match event {
+            WorkerEvent::Static { epoch, view } => {
+                if epoch < self.epoch {
+                    return;
+                }
+                if epoch > self.epoch {
+                    self.epoch = epoch;
+                    self.last_seq = None;
+                }
+                self.static_view = Some(view);
+                self.static_changed = true;
+            }
+            WorkerEvent::Frame(frame) => {
+                if frame.epoch < self.epoch {
+                    return;
+                }
+                if frame.epoch > self.epoch {
+                    self.epoch = frame.epoch;
+                    self.last_seq = None;
+                }
+                if let Some(last) = self.last_seq {
+                    if frame.state.seq <= last {
+                        return;
+                    }
+                }
+                self.last_seq = Some(frame.state.seq);
+                self.status = Some(frame.state);
+                self.frame = Some(frame);
+            }
+            WorkerEvent::Status(state) => {
+                if state.epoch == self.epoch {
+                    self.status = Some(state);
+                }
+            }
+            WorkerEvent::Error(message) => {
+                self.error = Some(message);
+            }
+        }
+    }
+
+    /// 取走「静态视图已更新、需要重新适配相机」标记。
+    pub fn take_static_changed(&mut self) -> bool {
+        let changed = self.static_changed;
+        self.static_changed = false;
+        changed
+    }
+}
+
+/// 平滑帧率计数（基于 `update` 调用间隔）。
+#[derive(Default)]
+pub struct FpsCounter {
+    last: Option<Instant>,
+    /// 当前平滑帧率（0 表示尚未测到）。
+    pub fps: f32,
+}
+
+impl FpsCounter {
+    /// 记录一次 UI 帧并更新平滑帧率。
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        if let Some(last) = self.last {
+            let dt = now.duration_since(last).as_secs_f32();
+            if dt > 1e-4 && dt.is_finite() {
+                let instant = 1.0 / dt;
+                self.fps = if self.fps <= 0.0 {
+                    instant
+                } else {
+                    self.fps * 0.9 + instant * 0.1
+                };
+            }
+        }
+        self.last = Some(now);
+    }
+}
+
+/// 尝试从系统字体目录加载一款含中文的字体作为回退（失败则仍用 egui 默认字体）。
+///
+/// 这是首交付的技术债：未打包字体，跨机器中文渲染依赖系统字体；返回是否安装成功。
+pub fn install_system_cjk_font(ctx: &Context) -> bool {
+    let candidates = [
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/Deng.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+    ];
+    let Some(bytes) = candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+    let mut fonts = FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("system_cjk".to_owned(), Arc::new(FontData::from_owned(bytes)));
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("system_cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
+    true
+}
+
+/// GUI 应用。
+pub struct GuiApp {
+    handle: WorkerHandle,
+    view: ViewState,
+    camera: Camera,
+    fit_pending: bool,
+    fps: FpsCounter,
+    draw_stats: DrawStats,
+}
+
+impl GuiApp {
+    /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
+    pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
+        install_system_cjk_font(&cc.egui_ctx);
+        let ctx = cc.egui_ctx.clone();
+        let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        let handle = WorkerHandle::spawn(net_path, dt, notify);
+        Self {
+            handle,
+            view: ViewState::default(),
+            camera: Camera::default(),
+            fit_pending: true,
+            fps: FpsCounter::default(),
+            draw_stats: DrawStats::default(),
+        }
+    }
+
+    /// 当前只读视图（诊断用）。
+    pub fn view_state(&self) -> &ViewState {
+        &self.view
+    }
+
+    /// 最近一帧的绘制计数（诊断用）。
+    pub fn draw_stats(&self) -> DrawStats {
+        self.draw_stats
+    }
+
+    fn drain_events(&mut self) {
+        while let Ok(event) = self.handle.try_recv() {
+            self.view.apply_event(event);
+        }
+        if self.view.take_static_changed() {
+            self.fit_pending = true;
+        }
+    }
+
+    fn controls_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let playing = self.view.status.map(|s| s.playing).unwrap_or(false);
+            let label = if playing { "暂停" } else { "播放" };
+            if ui.button(label).clicked() {
+                let cmd = if playing {
+                    SimCommand::Pause
+                } else {
+                    SimCommand::Play
+                };
+                let _ = self.handle.send(cmd);
+            }
+            if ui.button("单步").clicked() {
+                let _ = self.handle.send(SimCommand::Step);
+            }
+            if ui.button("复位").clicked() {
+                let _ = self.handle.send(SimCommand::Reset);
+            }
+            ui.separator();
+            ui.label("速度");
+            let speed = self.view.status.map(|s| s.speed).unwrap_or(DEFAULT_SPEED);
+            for choice in SPEED_CHOICES {
+                let selected = (speed - choice).abs() < 1e-6;
+                if ui.selectable_label(selected, format!("{choice}x")).clicked() {
+                    let _ = self.handle.send(SimCommand::SetSpeed(choice));
+                }
+            }
+            if let Some(state) = self.view.status {
+                if state.finished {
+                    ui.separator();
+                    ui.label("已到达 end_time（复位后可继续）");
+                }
+            }
+            if let Some(err) = &self.view.error {
+                ui.separator();
+                ui.colored_label(Color32::from_rgb(255, 110, 110), err);
+            }
+        });
+    }
+
+    fn status_ui(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let state = self.view.status;
+            let sim_time = state.map(|s| s.sim_time).unwrap_or(0.0);
+            let end_time = state.map(|s| s.end_time).unwrap_or(0.0);
+            if end_time > 0.0 {
+                ui.label(format!("时间 {sim_time:.2} / {end_time:.2} s"));
+            } else {
+                ui.label(format!("时间 {sim_time:.2} s"));
+            }
+            ui.separator();
+            ui.label(format!("seq {}", state.map(|s| s.seq).unwrap_or(0)));
+            ui.separator();
+            ui.label(format!(
+                "车辆 {}",
+                state.map(|s| s.vehicle_count).unwrap_or(0)
+            ));
+            ui.separator();
+            match &self.view.frame {
+                Some(frame) => ui.label(format!(
+                    "view_frame {:.3} ms ({} µs)",
+                    frame.build_us as f64 / 1000.0,
+                    frame.build_us
+                )),
+                None => ui.label("view_frame —"),
+            };
+            ui.separator();
+            ui.label(format!("FPS {:.1}", self.fps.fps));
+            ui.separator();
+            let schema = self
+                .view
+                .static_view
+                .as_ref()
+                .map(|v| v.schema_version)
+                .or_else(|| self.view.frame.as_ref().map(|f| f.view.schema_version));
+            ui.label(match schema {
+                Some(v) => format!("schema v{v}"),
+                None => "schema —".to_string(),
+            });
+            ui.separator();
+            ui.label(format!("epoch {}", self.view.epoch));
+        });
+    }
+
+    fn canvas_ui(&mut self, ui: &mut egui::Ui) {
+        let available = ui.available_size();
+        let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
+        let rect = response.rect;
+        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(24, 26, 31));
+
+        if self.fit_pending {
+            if let Some(static_view) = &self.view.static_view {
+                self.camera.fit(&static_view.bounds, rect, 24.0);
+                self.fit_pending = false;
+            }
+        }
+
+        if let Some(static_view) = &self.view.static_view {
+            let stats = render::draw_static(&painter, &self.camera, rect, static_view);
+            self.draw_stats.lanes_filled = stats.lanes_filled;
+            self.draw_stats.lane_edges = stats.lane_edges;
+            self.draw_stats.connectors_drawn = stats.connectors_drawn;
+            self.draw_stats.connectors_skipped = stats.connectors_skipped;
+        }
+        if let Some(frame) = &self.view.frame {
+            let stats = render::draw_vehicles(&painter, &self.camera, rect, &frame.view);
+            self.draw_stats.vehicles_drawn = stats.vehicles_drawn;
+            self.draw_stats.vehicles_skipped = stats.vehicles_skipped;
+        }
+
+        if let Some(err) = &self.view.error {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                err,
+                FontId::proportional(16.0),
+                Color32::from_rgb(255, 120, 120),
+            );
+        } else if self.view.static_view.is_none() {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "正在加载路网…",
+                FontId::proportional(16.0),
+                Color32::from_rgb(200, 204, 212),
+            );
+        }
+
+        if response.dragged() {
+            self.camera.pan_by_screen_delta(response.drag_delta());
+        }
+        if response.double_clicked() {
+            if let Some(static_view) = &self.view.static_view {
+                self.camera.fit(&static_view.bounds, rect, 24.0);
+            }
+        }
+        if let Some(hover) = response.hover_pos() {
+            let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                let factor = (scroll as f64 * 0.0015).exp();
+                self.camera.zoom_at(hover, rect, factor);
+            }
+        }
+    }
+}
+
+impl eframe::App for GuiApp {
+    fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
+        self.fps.tick();
+        self.drain_events();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("controls").show(ui, |ui| self.controls_ui(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_ui(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.canvas_ui(ui));
+    }
+}
+
+/// 启动 eframe 窗口（阻塞直到窗口关闭）。
+pub fn run_native(net_path: PathBuf, dt: f64) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_title("LiikeSim-rs GUI"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "LiikeSim-rs GUI",
+        options,
+        Box::new(move |cc| Ok(Box::new(GuiApp::new(cc, net_path, dt)))),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use liikesim_rs::network::load_network;
+    use liikesim_rs::sim::SimConfig;
+
+    use crate::controller::{WorkerCore, apply_command};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    const MINIMAL_XML: &str = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" length="100.0" width="3.5" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="30.0" width="3.5"/>
+  </lanes>
+</root>"#;
+
+    fn minimal_core() -> WorkerCore {
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "liikesim_gui_app_test_{}_{}.xml",
+            std::process::id(),
+            id
+        ));
+        std::fs::write(&path, MINIMAL_XML).expect("写临时路网");
+        let net = load_network(&path).expect("解析临时路网");
+        let _ = std::fs::remove_file(&path);
+        WorkerCore::new_with_config(net, 0.1, &SimConfig::default())
+    }
+
+    fn feed(core: &mut WorkerCore, state: &mut ViewState, cmd: SimCommand) {
+        let (events, _) = apply_command(core, cmd);
+        for event in events {
+            state.apply_event(event);
+        }
+    }
+
+    #[test]
+    fn view_state_drops_stale_epoch_frames_and_duplicate_seqs() {
+        let mut core = minimal_core();
+        let mut state = ViewState::default();
+        state.apply_event(WorkerEvent::Static {
+            epoch: core.epoch(),
+            view: Arc::new(core.static_view()),
+        });
+        state.apply_event(WorkerEvent::Frame(core.build_frame()));
+        assert!(state.take_static_changed());
+        assert_eq!(state.epoch, 0);
+        assert_eq!(state.status.unwrap().seq, 0);
+
+        feed(&mut core, &mut state, SimCommand::Step);
+        assert_eq!(state.status.unwrap().seq, 1);
+        // 重复/倒退 seq 被丢弃。
+        let duplicate = core.build_frame();
+        state.apply_event(WorkerEvent::Frame(duplicate));
+        assert_eq!(state.status.unwrap().seq, 1);
+
+        // Reset：Static(epoch=1) 后 Frame(seq=0) 被接受，并触发重新 fit。
+        feed(&mut core, &mut state, SimCommand::Reset);
+        assert!(state.take_static_changed());
+        assert_eq!(state.epoch, 1);
+        assert_eq!(state.status.unwrap().seq, 0);
+        assert!(!state.status.unwrap().playing);
+
+        // 旧 epoch 的延迟帧与静态视图都不覆盖新 epoch。
+        let mut stale = core.build_frame();
+        stale.epoch = 0;
+        stale.state.epoch = 0;
+        stale.state.seq = 99;
+        state.apply_event(WorkerEvent::Frame(stale));
+        assert_eq!(state.epoch, 1);
+        assert_eq!(state.status.unwrap().seq, 0);
+        let stale_static = core.static_view();
+        state.apply_event(WorkerEvent::Static {
+            epoch: 0,
+            view: Arc::new(stale_static),
+        });
+        assert_eq!(state.epoch, 1);
+        assert!(!state.take_static_changed());
+
+        feed(&mut core, &mut state, SimCommand::Step);
+        assert_eq!(state.epoch, 1);
+        assert_eq!(state.status.unwrap().seq, 1);
+    }
+
+    #[test]
+    fn view_state_records_error_and_ignores_old_epoch_status() {
+        let mut state = ViewState::default();
+        state.epoch = 2;
+        let old = WorkerState {
+            epoch: 1,
+            seq: 5,
+            playing: true,
+            speed: 1.0,
+            sim_time: 0.5,
+            vehicle_count: 0,
+            dt: 0.1,
+            end_time: 0.0,
+            finished: false,
+        };
+        state.apply_event(WorkerEvent::Status(old));
+        assert!(state.status.is_none());
+        state.apply_event(WorkerEvent::Error("读取路网失败".to_string()));
+        assert_eq!(state.error.as_deref(), Some("读取路网失败"));
+    }
+
+    #[test]
+    fn frame_epoch_larger_than_current_is_accepted_and_resets_seq_tracking() {
+        let core = minimal_core();
+        let mut state = ViewState::default();
+        let mut frame = core.build_frame();
+        frame.state.seq = 7;
+        state.epoch = 0;
+        state.last_seq = Some(7);
+        frame.epoch = 3;
+        frame.state.epoch = 3;
+        frame.state.seq = 0;
+        let mut view = (*frame.view).clone();
+        view.seq = 0;
+        frame.view = Arc::new(view);
+        state.apply_event(WorkerEvent::Frame(frame));
+        assert_eq!(state.epoch, 3);
+        assert_eq!(state.status.unwrap().seq, 0);
+    }
+}
