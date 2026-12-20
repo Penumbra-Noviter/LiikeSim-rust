@@ -27,6 +27,7 @@ use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
+use crate::road_editor::{RoadEditor, RoadEditorAction};
 use crate::signals;
 use crate::smoke::{SmokeConfig, SmokeTracker};
 
@@ -244,6 +245,8 @@ pub struct GuiApp {
     controls: ControlPanel,
     /// 结果分析面板（右侧停靠；快照、六类图与导出）。
     results: ResultsPanel,
+    /// 路网编辑面板（左侧停靠；路由/车道/NMV 三表 + 保存/另存为）。
+    editor: RoadEditor,
     /// G0-3 可复现窗口冒烟跟踪器（`--smoke-seconds` 时启用）。
     smoke: Option<SmokeTracker>,
     /// 本次冒烟已接受的仿真帧数。
@@ -287,6 +290,7 @@ impl GuiApp {
             pending_load: None,
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
+            editor: RoadEditor::default(),
             smoke: smoke.map(SmokeTracker::new),
             smoke_accepted_frames: 0,
         }
@@ -411,6 +415,20 @@ impl GuiApp {
             }
             if ui.button("结果分析").clicked() {
                 self.results.visible = !self.results.visible;
+            }
+            if ui.button("路网编辑").clicked() {
+                self.editor.visible = !self.editor.visible;
+                if self.editor.visible {
+                    let stale = self.editor.path() != Some(self.net_path.as_path());
+                    if self.editor.path().is_none() || (stale && !self.editor.dirty()) {
+                        let _ = self.editor.open_path(&self.net_path);
+                    }
+                    if stale && self.editor.dirty() {
+                        self.editor.message = None;
+                        self.editor.error =
+                            Some("编辑中的路网与当前路网不同；请先保存/另存为或重新载入".into());
+                    }
+                }
             }
             ui.separator();
             ui.label("速度");
@@ -605,6 +623,17 @@ impl eframe::App for GuiApp {
             .resizable(true)
             .default_size(110.0)
             .show(ui, |ui| self.events_panel_ui(ui));
+        let editor_action = if self.editor.visible {
+            egui::Panel::left("road_editor")
+                .resizable(true)
+                .default_size(620.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::both().show(ui, |ui| self.editor.ui(ui)).inner
+                })
+                .inner
+        } else {
+            None
+        };
         let results_action = if self.results.visible {
             egui::Panel::right("results")
                 .resizable(true)
@@ -618,6 +647,13 @@ impl eframe::App for GuiApp {
             .resizable(true)
             .default_size(320.0)
             .show(ui, |ui| self.inspector_panel_ui(ui));
+        match editor_action {
+            Some(RoadEditorAction::Reload(path)) => {
+                self.pending_load = Some(path.clone());
+                let _ = self.handle.send(SimCommand::LoadNetwork(path));
+            }
+            None => {}
+        }
         match results_action {
             Some(ResultsAction::Refresh) => {
                 let _ = self.handle.send(SimCommand::RefreshResults);

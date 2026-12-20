@@ -20,6 +20,7 @@ pub mod plot;
 pub mod render;
 pub mod results;
 pub mod results_panel;
+pub mod road_editor;
 pub mod signals;
 pub mod smoke;
 
