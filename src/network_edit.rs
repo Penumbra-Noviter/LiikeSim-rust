@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use crate::connector_geom;
 use crate::network::load_network;
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
@@ -84,8 +85,52 @@ pub struct RouteEdit {
     pub road_level: String,
     /// `length`（应急车道线属性 `{length},S,WHITE;` 的来源；编辑几何后由折线重算）。
     pub length: f64,
+    /// `upNodeId`（连接器 `nodeId` 取自下游路段的 `upNodeId`）。
+    pub up_node_id: i32,
+    /// `downNodeId`（连接器 `nodeId` 取自上游路段的 `downNodeId`）。
+    pub down_node_id: i32,
     /// `geom` 折线控制点（解析失败在 `from_doc` 报错；缺失/空为 `[]`）。
     pub geom: Vec<RoutePoint>,
+}
+
+/// 普通 `<connector>` 编辑视图（拓扑键：`node_id/from_edge/from_lane/to_edge/to_lane`）。
+///
+/// 只覆盖普通连接器：`<rdConnector>` / `<rampConnector>` 在本层只读保留，不重建。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectorEdit {
+    /// `nodeId`。
+    pub node_id: i32,
+    /// `fromEdge`。
+    pub from_edge: i32,
+    /// `fromLane`。
+    pub from_lane: i32,
+    /// `toEdge`。
+    pub to_edge: i32,
+    /// `toLane`。
+    pub to_lane: i32,
+    /// `linkIndex`。
+    pub link_index: i32,
+    /// `speed`。
+    pub speed: f64,
+    /// `length`。
+    pub length: f64,
+    /// `shape`（原样文本；重建时按几何重算）。
+    pub shape: String,
+}
+
+/// 连接器拓扑键（`remove_connector` / 重排用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectorKey {
+    /// `nodeId`。
+    pub node_id: i32,
+    /// `fromEdge`。
+    pub from_edge: i32,
+    /// `fromLane`。
+    pub from_lane: i32,
+    /// `toEdge`。
+    pub to_edge: i32,
+    /// `toLane`。
+    pub to_lane: i32,
 }
 
 /// 车道编辑视图。
@@ -158,6 +203,7 @@ pub struct NetworkEditModel {
     routes: Vec<RouteEdit>,
     lanes: Vec<LaneEdit>,
     nodes: Vec<NodeEdit>,
+    connectors: Vec<ConnectorEdit>,
     nmv_inputs: Vec<NmvInputEdit>,
     dirty: bool,
 }
@@ -189,12 +235,14 @@ impl NetworkEditModel {
         let routes = read_routes(&doc)?;
         let lanes = read_lanes(&doc)?;
         let nodes = read_nodes(&doc)?;
+        let connectors = read_connectors(&doc)?;
         let nmv_inputs = read_nmv_inputs(&doc)?;
         Ok(Self {
             doc,
             routes,
             lanes,
             nodes,
+            connectors,
             nmv_inputs,
             dirty: false,
         })
@@ -223,6 +271,11 @@ impl NetworkEditModel {
     /// 节点视图（文档顺序；`num` 必须唯一，重复时 `from_doc` 已报错）。
     pub fn nodes(&self) -> &[NodeEdit] {
         &self.nodes
+    }
+
+    /// 普通 `<connector>` 视图（`<connectors>` 段内文档顺序）。
+    pub fn connectors(&self) -> &[ConnectorEdit] {
+        &self.connectors
     }
 
     /// 是否有未保存修改。
@@ -631,6 +684,293 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 计算一条连接器的 `(shape, length)`，不修改任何状态。
+    ///
+    /// 校验：两端路段与车道存在、`from_edge != to_edge`、两路段由同一节点衔接
+    /// （`fromRoute.downNodeId == toRoute.upNodeId && != 0`，与原版 `NodeEditController` 一致）。
+    pub fn connector_shape_length(
+        &self,
+        from_edge: i32,
+        from_lane: i32,
+        to_edge: i32,
+        to_lane: i32,
+    ) -> Result<(String, f64), String> {
+        let (from_quad, _) = self.lane_quad_for(from_edge, from_lane)?;
+        let (to_quad, _) = self.lane_quad_for(to_edge, to_lane)?;
+        if from_edge == to_edge {
+            return Err(format!("连接器不能自连同一路段: {from_edge}"));
+        }
+        let from_route = self
+            .routes
+            .iter()
+            .find(|route| route.road_no == from_edge)
+            .ok_or_else(|| format!("路段不存在: {from_edge}"))?;
+        let to_route = self
+            .routes
+            .iter()
+            .find(|route| route.road_no == to_edge)
+            .ok_or_else(|| format!("路段不存在: {to_edge}"))?;
+        if from_route.down_node_id == 0 || from_route.down_node_id != to_route.up_node_id {
+            return Err(format!(
+                "路段 {from_edge} 与 {to_edge} 未由同一节点衔接（downNodeId={} upNodeId={}）",
+                from_route.down_node_id, to_route.up_node_id
+            ));
+        }
+        let shape = connector_geom::shape_points(&from_quad, &to_quad);
+        let (_, length) = connector_geom::path_length(&from_quad, &to_quad)
+            .ok_or_else(|| "连接器几何退化，无法计算 shape/length".to_string())?;
+        Ok((connector_geom::shape_to_string(&shape), length))
+    }
+
+    /// 某路段某车道的 4 点序列与累计宽度比。
+    fn lane_quad_for(
+        &self,
+        road_no: i32,
+        lane_no: i32,
+    ) -> Result<(connector_geom::LaneQuad, f64), String> {
+        let route = self
+            .routes
+            .iter()
+            .find(|route| route.road_no == road_no)
+            .ok_or_else(|| format!("路段不存在: {road_no}"))?;
+        if route.geom.len() < 2 {
+            return Err(format!("路段 {road_no} 缺少几何（geom 至少 2 点）"));
+        }
+        if !(route.width.is_finite() && route.width > 0.0) {
+            return Err(format!("路段 {road_no} width 必须为正数: {}", route.width));
+        }
+        let mut widths: Vec<(i32, f64)> = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == road_no)
+            .map(|lane| (lane.lane_no, lane.width))
+            .collect();
+        widths.sort_by_key(|(no, _)| *no);
+        let mut cumulative = 0.0;
+        let mut ratio_cur = None;
+        let mut ratio_prev = None;
+        for (index, (no, width)) in widths.iter().enumerate() {
+            let before = cumulative;
+            cumulative += width;
+            if *no == lane_no {
+                ratio_cur = Some(cumulative / route.width);
+                ratio_prev = (index > 0).then_some(before / route.width);
+                break;
+            }
+        }
+        let ratio_cur = ratio_cur.ok_or_else(|| format!("路段 {road_no} 没有车道 {lane_no}"))?;
+        let corners = connector_geom::corner_points(&route.geom, route.width)
+            .ok_or_else(|| format!("路段 {road_no} 几何退化，无法求边界点"))?;
+        let quad = connector_geom::lane_quad(&corners, ratio_cur, ratio_prev)
+            .ok_or_else(|| format!("路段 {road_no} 车道 {lane_no} 比例非法"))?;
+        Ok((quad, ratio_cur))
+    }
+
+    /// 新增一条普通 `<connector>`：形状/长度由几何重算，`linkIndex` 取同节点最大 +1。
+    pub fn add_connector(
+        &mut self,
+        from_edge: i32,
+        from_lane: i32,
+        to_edge: i32,
+        to_lane: i32,
+    ) -> Result<(), String> {
+        let (shape, length) =
+            self.connector_shape_length(from_edge, from_lane, to_edge, to_lane)?;
+        let node_id = self
+            .routes
+            .iter()
+            .find(|route| route.road_no == from_edge)
+            .map(|route| route.down_node_id)
+            .ok_or_else(|| format!("路段不存在: {from_edge}"))?;
+        let key = ConnectorKey {
+            node_id,
+            from_edge,
+            from_lane,
+            to_edge,
+            to_lane,
+        };
+        if self.connectors.iter().any(|conn| conn_key(conn) == key) {
+            return Err(format!(
+                "连接器已存在: {from_edge}:{from_lane} → {to_edge}:{to_lane}"
+            ));
+        }
+        let link_index = self
+            .connectors
+            .iter()
+            .filter(|conn| conn.node_id == node_id)
+            .map(|conn| conn.link_index)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut element = XmlElement::new("connector");
+        for (name, value) in [
+            ("nodeId", node_id.to_string()),
+            ("num", "0".to_string()),
+            ("contpos", "0.0".to_string()),
+            ("fromEdge", from_edge.to_string()),
+            ("fromLane", from_lane.to_string()),
+            ("indirect", "false".to_string()),
+            ("keepClear", "false".to_string()),
+            ("length", length.to_string()),
+            ("isLeft", "false".to_string()),
+            ("leftlength", "0.0".to_string()),
+            ("pass", "false".to_string()),
+            ("speed", "30.0".to_string()),
+            ("toEdge", to_edge.to_string()),
+            ("toLane", to_lane.to_string()),
+            ("uncontrolled", "false".to_string()),
+            ("visibility", "0.0".to_string()),
+            ("linkIndex", link_index.to_string()),
+            ("shape", shape.clone()),
+        ] {
+            element.set_attr(name, value);
+        }
+        for name in ["allow", "changeLeft", "changeRight", "disallow", "type"] {
+            element.set_attr(name, "");
+        }
+        self.connector_section_mut()?
+            .children
+            .push(XmlNode::Element(element));
+        self.connectors.push(ConnectorEdit {
+            node_id,
+            from_edge,
+            from_lane,
+            to_edge,
+            to_lane,
+            link_index,
+            speed: 30.0,
+            length,
+            shape,
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 删除一条普通 `<connector>`，并把同节点剩余连接器的 `linkIndex` 重排为 `1..n`。
+    pub fn remove_connector(&mut self, key: ConnectorKey) -> Result<(), String> {
+        let index = self
+            .connectors
+            .iter()
+            .position(|conn| conn_key(conn) == key)
+            .ok_or_else(|| {
+                format!(
+                    "连接器不存在: {}:{} → {}:{}",
+                    key.from_edge, key.from_lane, key.to_edge, key.to_lane
+                )
+            })?;
+        let mut doc = self.doc.clone();
+        let section = doc
+            .section_mut("connectors")
+            .ok_or_else(|| "文档中缺少 <connectors> 段".to_string())?;
+        let mut seen = 0usize;
+        let mut target = None;
+        for (pos, node) in section.children.iter().enumerate() {
+            let XmlNode::Element(element) = node else {
+                continue;
+            };
+            if element.name != "connector" {
+                continue;
+            }
+            if seen == index {
+                target = Some(pos);
+                break;
+            }
+            seen += 1;
+        }
+        let pos = target.ok_or_else(|| "文档中找不到目标 <connector>".to_string())?;
+        section.children.remove(pos);
+        // 同节点普通连接器按文档顺序重排 linkIndex。
+        let mut order = 0;
+        for node in section.children.iter_mut() {
+            let XmlNode::Element(element) = node else {
+                continue;
+            };
+            if element.name != "connector" {
+                continue;
+            }
+            if element.attr("nodeId").and_then(|v| v.parse::<i32>().ok()) == Some(key.node_id) {
+                order += 1;
+                element.set_attr("linkIndex", order.to_string());
+            }
+        }
+        self.connectors = read_connectors(&doc)?;
+        self.doc = doc;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 重算全部普通连接器的 `shape` / `length`（先在内存算完全部，任一条失败则整体不落地）。
+    pub fn rebuild_connectors(&mut self) -> Result<(), String> {
+        let mut computed = Vec::with_capacity(self.connectors.len());
+        for conn in &self.connectors {
+            let (shape, length) = self.connector_shape_length(
+                conn.from_edge,
+                conn.from_lane,
+                conn.to_edge,
+                conn.to_lane,
+            )?;
+            computed.push((shape, length));
+        }
+        let mut doc = self.doc.clone();
+        if let Some(section) = doc.section_mut("connectors") {
+            let mut index = 0usize;
+            for node in section.children.iter_mut() {
+                let XmlNode::Element(element) = node else {
+                    continue;
+                };
+                if element.name != "connector" {
+                    continue;
+                }
+                let (shape, length) = &computed[index];
+                element.set_attr("shape", shape.clone());
+                element.set_attr("length", length.to_string());
+                index += 1;
+            }
+        }
+        for (conn, (shape, length)) in self.connectors.iter_mut().zip(computed) {
+            conn.shape = shape;
+            conn.length = length;
+        }
+        self.doc = doc;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 保存前校验：普通连接器的两端路段与车道号必须存在且不超过各自 `laneNum`。
+    pub fn validate_connector_refs(&self) -> Result<(), String> {
+        for conn in &self.connectors {
+            for (edge, lane, side) in [
+                (conn.from_edge, conn.from_lane, "from"),
+                (conn.to_edge, conn.to_lane, "to"),
+            ] {
+                let route = self
+                    .routes
+                    .iter()
+                    .find(|route| route.road_no == edge)
+                    .ok_or_else(|| format!("连接器 {side} 引用不存在的路段 {edge}"))?;
+                if lane < 1 || lane > route.lane_num {
+                    return Err(format!(
+                        "连接器 {side} 车道越界：路段 {edge} laneNo={lane}，laneNum={}",
+                        route.lane_num
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn connector_section_mut(&mut self) -> Result<&mut XmlElement, String> {
+        if self.doc.section("connectors").is_none() {
+            self.doc
+                .root_mut()
+                .children
+                .push(XmlNode::Element(XmlElement::new("connectors")));
+        }
+        self.doc
+            .section_mut("connectors")
+            .ok_or_else(|| "无法创建 <connectors> 段".to_string())
+    }
+
     pub fn add_nmv_input(&mut self, input: NmvInputEdit) -> Result<(), String> {
         self.validate_nmv_input(&input)?;
         if !self
@@ -760,6 +1100,7 @@ impl NetworkEditModel {
     /// 写回前先落临时文件用主库解析器验证，验证通过才原子替换目标并清除脏标记；
     /// 验证/写回失败都不碰原目标文件。
     pub fn save_and_validate(&mut self, path: &Path) -> Result<(), String> {
+        self.validate_connector_refs()?;
         let file_name = path
             .file_name()
             .ok_or_else(|| format!("写回目标缺少文件名: {path:?}"))?;
@@ -799,6 +1140,8 @@ fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
             width: optional_f64(element, "width")?.unwrap_or(0.0),
             road_level: element.attr("roadLevel").unwrap_or_default().to_string(),
             length: optional_f64(element, "length")?.unwrap_or(0.0),
+            up_node_id: optional_i32(element, "upNodeId")?.unwrap_or(0),
+            down_node_id: optional_i32(element, "downNodeId")?.unwrap_or(0),
             geom: parse_geom_points(element)?,
         });
     }
@@ -839,6 +1182,44 @@ fn read_lanes(doc: &NetworkDoc) -> Result<Vec<LaneEdit>, String> {
 }
 
 /// 读取 `<nodes><node num x y z .../>`（缺失 `x/y/z` 按 `0.0`；`num` 重复报错不静默取首项）。
+/// 读取 `<connectors><connector …/>`（只读普通连接器；`rdConnector`/`rampConnector` 不在此段）。
+fn read_connectors(doc: &NetworkDoc) -> Result<Vec<ConnectorEdit>, String> {
+    let Some(section) = doc.section("connectors") else {
+        return Ok(Vec::new());
+    };
+    let mut connectors = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "connector" {
+            continue;
+        }
+        connectors.push(ConnectorEdit {
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            from_edge: required_i32(element, "fromEdge")?,
+            from_lane: required_i32(element, "fromLane")?,
+            to_edge: required_i32(element, "toEdge")?,
+            to_lane: required_i32(element, "toLane")?,
+            link_index: optional_i32(element, "linkIndex")?.unwrap_or(0),
+            speed: optional_f64(element, "speed")?.unwrap_or(30.0),
+            length: optional_f64(element, "length")?.unwrap_or(0.0),
+            shape: element.attr("shape").unwrap_or_default().to_string(),
+        });
+    }
+    Ok(connectors)
+}
+
+fn conn_key(conn: &ConnectorEdit) -> ConnectorKey {
+    ConnectorKey {
+        node_id: conn.node_id,
+        from_edge: conn.from_edge,
+        from_lane: conn.from_lane,
+        to_edge: conn.to_edge,
+        to_lane: conn.to_lane,
+    }
+}
+
 fn read_nodes(doc: &NetworkDoc) -> Result<Vec<NodeEdit>, String> {
     let Some(section) = doc.section("nodes") else {
         return Ok(Vec::new());
@@ -1802,6 +2183,219 @@ mod tests {
         );
         let err = NetworkEditModel::from_text(&xml).unwrap_err();
         assert!(err.contains("num 重复"), "{err}");
+    }
+
+    /// 真实路网（`runs/highM_decoded.xml`）5 条路段 / 11 条车道 / 6 条普通连接器的内联夹具。
+    ///
+    /// 只取几何相关字段，属性顺序与原文件一致；`shape`/`length` 是原版工具产出的真值。
+    const HIGHM_GEOM_FIXTURE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/>
+    <route roadNo="2" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/>
+    <route roadNo="3" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2968.22,1982.39,0;3080.56,1982.43,0]"/>
+    <route roadNo="4" laneNum="2" width="7.0" upNodeId="2" downNodeId="0" geom="[3110.63,1980.58,0;3410.63,1980.58,0]"/>
+    <route roadNo="5" laneNum="1" width="3.5" upNodeId="0" downNodeId="1" geom="[2666.74,2056.33,0;2803.34,1994.35,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/>
+    <lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/>
+    <lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/>
+    <lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/>
+    <lane roadsegId="2" laneNo="3" width="3.5" speed="30.0"/>
+    <lane roadsegId="3" laneNo="1" width="3.5" speed="30.0"/>
+    <lane roadsegId="3" laneNo="2" width="3.5" speed="30.0"/>
+    <lane roadsegId="3" laneNo="3" width="3.5" speed="30.0"/>
+    <lane roadsegId="4" laneNo="1" width="3.5" speed="30.0"/>
+    <lane roadsegId="4" laneNo="2" width="3.5" speed="30.0"/>
+    <lane roadsegId="5" laneNo="1" width="3.5" speed="30.0"/>
+  </lanes>
+  <connectors>
+    <connector nodeId="2" fromEdge="3" fromLane="1" toEdge="4" toLane="1" length="30.07" speed="30.0" linkIndex="1" shape="[3080.562,1977.18][3080.561,1980.68][3110.63,1977.08][3110.63,1980.58]"/>
+    <connector nodeId="2" fromEdge="3" fromLane="2" toEdge="4" toLane="2" length="30.07" speed="30.0" linkIndex="2" shape="[3080.561,1980.68][3080.559,1984.18][3110.63,1980.58][3110.63,1984.08]"/>
+    <connector nodeId="2" fromEdge="3" fromLane="3" toEdge="4" toLane="2" length="30.29" speed="30.0" linkIndex="3" shape="[3080.559,1984.18][3080.558,1987.68][3110.63,1980.58][3110.63,1984.08]"/>
+    <connector nodeId="1" fromEdge="5" fromLane="1" toEdge="2" toLane="3" length="40.27" speed="30.0" linkIndex="1" shape="[2802.617,1992.756][2804.063,1995.944][2841.681,1984.32][2841.683,1987.82]"/>
+    <connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/>
+    <connector nodeId="1" fromEdge="1" fromLane="2" toEdge="2" toLane="2" length="20.32" speed="30.0" linkIndex="3" shape="[2821.36,1980.78][2821.377,1984.28][2841.679,1980.82][2841.681,1984.32]"/>
+  </connectors>
+</root>"#;
+
+    fn parse_shape(text: &str) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        for part in text.split('[').skip(1) {
+            let inner = part.split(']').next().unwrap_or("");
+            let mut nums = inner.split(',').filter_map(|v| v.trim().parse::<f64>().ok());
+            if let (Some(x), Some(y)) = (nums.next(), nums.next()) {
+                out.push((x, y));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn connector_shape_and_length_match_original_highm_fixture() {
+        let model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析真实几何夹具");
+        assert_eq!(model.connectors().len(), 6, "夹具 6 条普通 connector");
+        for conn in model.connectors() {
+            let (shape, length) = model
+                .connector_shape_length(
+                    conn.from_edge,
+                    conn.from_lane,
+                    conn.to_edge,
+                    conn.to_lane,
+                )
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}:{} → {}:{} 计算失败: {e}",
+                        conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane
+                    )
+                });
+            let expected = parse_shape(&conn.shape);
+            let actual = parse_shape(&shape);
+            assert_eq!(actual.len(), 4, "shape 必须是 4 点: {shape}");
+            for (i, (exp, act)) in expected.iter().zip(actual.iter()).enumerate() {
+                assert!(
+                    (exp.0 - act.0).abs() <= 0.01 && (exp.1 - act.1).abs() <= 0.01,
+                    "{}:{}→{}:{} 第 {} 点 {act:?} ≠ 原版 {exp:?}",
+                    conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane, i + 1
+                );
+            }
+            assert!(
+                (conn.length - length).abs() <= 0.01,
+                "{}:{}→{}:{} length {length} ≠ 原版 {}",
+                conn.from_edge, conn.from_lane, conn.to_edge, conn.to_lane, conn.length
+            );
+        }
+    }
+
+    #[test]
+    fn connector_uturn_branch_uses_quadratic_curve() {
+        // 掉头：两条路段首尾相接但方向相反（angle > 175°）。
+        let xml = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" width="3.5" upNodeId="0" downNodeId="1" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" laneNum="1" width="3.5" upNodeId="1" downNodeId="0" geom="[100,0,0;0,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/>
+    <lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/>
+  </lanes>
+  <connectors/>
+</root>"#;
+        let model = NetworkEditModel::from_text(xml).expect("解析掉头路网");
+        let from_quad = model.lane_quad_for(1, 1).expect("from quad").0;
+        let to_quad = model.lane_quad_for(2, 1).expect("to quad").0;
+        let (branch, length) =
+            connector_geom::path_length(&from_quad, &to_quad).expect("掉头长度");
+        assert_eq!(branch, connector_geom::PathBranch::UTurn, "反向应走二次曲线支");
+        assert!(length.is_finite() && length > 0.0, "length={length}");
+        // 退化输入：零长路段报错不 panic。
+        let degenerate = NetworkEditModel::from_text(
+            &xml.replace("[0,0,0;100,0,0]", "[5,5,0;5,5,0]"),
+        )
+        .expect("解析退化路网");
+        assert!(degenerate.connector_shape_length(1, 1, 2, 1).is_err());
+    }
+
+    #[test]
+    fn add_remove_and_rebuild_connectors() {
+        let mut model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析夹具");
+        // 4:1 → 2:1 不存在（节点 2 的 downNodeId=0）⇒ 拒绝且无副作用。
+        let before = model.doc().clone();
+        assert!(model.add_connector(4, 1, 2, 1).is_err());
+        assert_eq!(model.doc(), &before);
+
+        // 合法新增：3:2 → 4:1（同节点 2）。
+        model.add_connector(3, 2, 4, 1).expect("新增连接器");
+        assert_eq!(model.connectors().len(), 7);
+        let added = model.connectors().last().unwrap().clone();
+        assert_eq!(added.node_id, 2);
+        assert_eq!(added.link_index, 4, "同节点最大 linkIndex(3) + 1");
+        assert_eq!(parse_shape(&added.shape).len(), 4);
+        assert!(model.dirty());
+
+        // 保存并回读：主库能解析，shape 非空。
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_conn_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存连接器路网");
+        let net = load_network(&out).expect("主库读回");
+        assert_eq!(net.connectors.len(), 7);
+        let _ = std::fs::remove_file(&out);
+
+        // 删除并重排 linkIndex：删掉 3:1 → 4:1（linkIndex 1），同节点 2 剩余重排 1..n。
+        model
+            .remove_connector(ConnectorKey {
+                node_id: 2,
+                from_edge: 3,
+                from_lane: 1,
+                to_edge: 4,
+                to_lane: 1,
+            })
+            .expect("删除连接器");
+        assert_eq!(model.connectors().len(), 6);
+        let node2: Vec<i32> = model
+            .connectors()
+            .iter()
+            .filter(|c| c.node_id == 2)
+            .map(|c| c.link_index)
+            .collect();
+        assert_eq!(node2, vec![1, 2, 3], "同节点 linkIndex 重排为 1..n");
+        // rdConnector 段不存在也不应被创建。
+        assert!(model.doc().section("rdConnectors").is_none());
+
+        // 重建：幂等（二次重建 DOM 文本相同）。
+        model.rebuild_connectors().expect("重建");
+        let once = model.doc().to_xml();
+        model.rebuild_connectors().expect("二次重建");
+        assert_eq!(model.doc().to_xml(), once, "重建应幂等");
+    }
+
+    #[test]
+    fn rebuild_connectors_updates_shape_after_geometry_change() {
+        let mut model = NetworkEditModel::from_text(HIGHM_GEOM_FIXTURE).expect("解析夹具");
+        model.rebuild_connectors().expect("基线重建");
+        let original_shape = model
+            .connectors()
+            .iter()
+            .find(|c| c.from_edge == 1 && c.from_lane == 1)
+            .map(|c| c.shape.clone())
+            .unwrap();
+        // 拉长路段 1 的末端 50 m：连接器 1:1 → 2:1 的形状必须变化。
+        model
+            .update_route(
+                1,
+                RouteUpdate {
+                    geom: Some(vec![
+                        RoutePoint { x: 2612.13, y: 1981.81, z: 0.0 },
+                        RoutePoint { x: 2871.36, y: 1980.78, z: 0.0 },
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .expect("改几何");
+        model.rebuild_connectors().expect("重建");
+        let new_shape = model
+            .connectors()
+            .iter()
+            .find(|c| c.from_edge == 1 && c.from_lane == 1)
+            .map(|c| c.shape.clone())
+            .unwrap();
+        assert_ne!(new_shape, original_shape, "几何变化后 shape 必须重算");
+        let x: f64 = parse_shape(&new_shape)[0].0;
+        assert!((x - 2871.34).abs() < 0.05, "新 shape 起点应随路段末端移动: {new_shape}");
+    }
+
+    #[test]
+    fn connector_ref_validation_rejects_out_of_range_lane() {
+        let xml = HIGHM_GEOM_FIXTURE.replace(
+            r#"<connector nodeId="2" fromEdge="3" fromLane="1" toEdge="4" toLane="1""#,
+            r#"<connector nodeId="2" fromEdge="3" fromLane="9" toEdge="4" toLane="1""#,
+        );
+        let model = NetworkEditModel::from_text(&xml).expect("解析夹具");
+        let err = model.validate_connector_refs().unwrap_err();
+        assert!(err.contains("越界"), "{err}");
     }
 
     #[test]

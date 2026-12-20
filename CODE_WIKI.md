@@ -31,9 +31,16 @@ src/
   network_doc.rs 原始路网 XML 文档模型（G4 编辑器地基）：整棵树保序保留（未知元素/属性/注释/文本/CDATA）、
                  base64 明文自动识别与原包装写回、属性/元素可变查找、临时文件+重命名原子写回 `save_to`；
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
-  network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`）：`NetworkEditModel`（`RouteEdit`/`LaneEdit`/`NmvInputEdit`）、
-                 路段/车道标量更新、NMV 增删改（空段移除）、字段校验失败不污染文档、`save_and_validate` 先临时文件经
-                 `load_network` 校验再原子替换；不改几何/拓扑与仿真解析路径（G1 零影响）
+  network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
+                 （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`）、路段/车道/节点标量更新、
+                 车道数外侧增减（`set_lane_num`，含连接器引用阻断）、普通连接器增删与 `rebuild_connectors`、
+                 NMV 增删改（空段移除）、字段校验失败不污染文档（先在文档副本上构造再替换）、
+                 `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
+                 不改几何/拓扑与仿真解析路径（G1 零影响）
+  connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
+                 `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
+                 （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
+                 多段折线取首/末段法向（票面允许的简化），不参与仿真默认路径（G1 零影响）
   attr_query.rs  attributes 查询契约的唯一实现（形态/全量字符串预检、eager/lazy 白名单策略、
                  未知属性消息；crate 私有，T-127A）
   command_table.rs 协议命令表的读写效果类型与统一分派（CommandHandler::Read(&Simulator) /
@@ -168,6 +175,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/bin/sim_diag.rs` | 23 |
 | `src/bin/traj_diag.rs` | 213 |
 | `src/command_table.rs` | 100 |
+| `src/connector_geom.rs` | 268 |
 | `src/detector.rs` | 477 |
 | `src/detector_api.rs` | 1286 |
 | `src/geom.rs` | 1469 |
@@ -176,11 +184,11 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
 | `src/legacy_api.rs` | 489 |
-| `src/lib.rs` | 35 |
+| `src/lib.rs` | 36 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 1873 |
+| `src/network_edit.rs` | 2467 |
 | `src/nmv_api.rs` | 768 |
 | `src/nmv_runtime.rs` | 455 |
 | `src/obstacle.rs` | 463 |
@@ -232,7 +240,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1146 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **53679** |
+| **合计** | **54542** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

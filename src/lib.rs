@@ -2,6 +2,7 @@
 
 mod attr_query;
 mod command_table;
+pub mod connector_geom;
 pub mod detector;
 pub mod detector_api;
 pub mod geom;
