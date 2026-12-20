@@ -35,6 +35,10 @@ pub struct DrawStats {
     pub vehicles_skipped: usize,
     /// 高亮绘制的选中车辆数（0 或 1；选中 id 不在当前帧时为 0）。
     pub vehicles_selected: usize,
+    /// 已绘制的信号灯位圆点数。
+    pub signals_drawn: usize,
+    /// 因无对应灯位 / 非有限坐标跳过的信控连接器数。
+    pub signals_skipped: usize,
 }
 
 fn finite_point(p: [f64; 2]) -> bool {
@@ -140,6 +144,56 @@ pub fn draw_static(
             }
             None => stats.connectors_skipped += 1,
         }
+    }
+    stats
+}
+
+/// 取帧侧某 `(node_id, link_index)` 的灯色串；找不到返回 `None`。
+fn signal_light_for<'a>(frame: &'a FrameView, node_id: i32, link_index: i32) -> Option<&'a str> {
+    frame
+        .signals
+        .iter()
+        .find(|s| s.node_id == node_id)?
+        .lights
+        .iter()
+        .find(|l| l.link_index == link_index)
+        .map(|l| l.light.as_str())
+}
+
+/// 在信控连接器末端（`path.last()`）画灯位圆点（颜色取帧侧同 `(node_id, link_index)` 灯色）。
+///
+/// 只处理 `node_id > 0 && link_index > 0 && path.len() >= 2` 的连接器；帧侧找不到对应灯位
+/// （无相位节点的 `lights` 为空）或末端坐标非有限时跳过并计入 `signals_skipped`，不画假灯。
+pub fn draw_signals(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    static_view: &StaticView,
+    frame: &FrameView,
+) -> DrawStats {
+    let mut stats = DrawStats::default();
+    for connector in &static_view.connectors {
+        if connector.node_id <= 0 || connector.link_index <= 0 || connector.path.len() < 2 {
+            continue;
+        }
+        let Some(light) = signal_light_for(frame, connector.node_id, connector.link_index) else {
+            stats.signals_skipped += 1;
+            continue;
+        };
+        let end = connector.path[connector.path.len() - 1];
+        if !finite_point(end) {
+            stats.signals_skipped += 1;
+            continue;
+        }
+        let screen = cam.world_to_screen(end, rect);
+        if !screen.x.is_finite() || !screen.y.is_finite() {
+            stats.signals_skipped += 1;
+            continue;
+        }
+        let color = crate::signals::light_color(light);
+        painter.circle_filled(screen, 4.5, color);
+        painter.circle_stroke(screen, 4.5, Stroke::new(1.0, VEHICLE_STROKE));
+        stats.signals_drawn += 1;
     }
     stats
 }
@@ -348,6 +402,94 @@ mod tests {
             frame.vehicles.clear();
             let _ = draw_vehicles(painter, &cam, rect, &frame);
             let _ = (&a, &b);
+        });
+    }
+
+    #[test]
+    fn draw_signals_marks_only_matched_link_lights_at_connector_endpoints() {
+        use liikesim_rs::sim::view::{LinkLightView, SignalStateView};
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            let cam = Camera::default();
+            let mk_conn = |from_lane: i32, node_id: i32, link_index: i32, path: Vec<[f64; 2]>| {
+                let mut c = connector(path);
+                c.from_lane = from_lane;
+                c.node_id = node_id;
+                c.link_index = link_index;
+                c
+            };
+            let static_view = StaticView {
+                schema_version: 3,
+                dt: 0.1,
+                end_time: 0.0,
+                bounds: liikesim_rs::sim::view::Bounds {
+                    min_x: 0.0,
+                    min_y: 0.0,
+                    max_x: 20.0,
+                    max_y: 20.0,
+                },
+                roads: Vec::new(),
+                connectors: vec![
+                    // 命中：节点 1 灯位 1 有绿灯。
+                    mk_conn(1, 1, 1, vec![[0.0, 0.0], [10.0, 0.0]]),
+                    // 节点 1 灯位 2 在帧侧不存在（lights 只有 1）→ 跳过。
+                    mk_conn(2, 1, 2, vec![[0.0, 5.0], [10.0, 5.0]]),
+                    // 节点 2 无相位（lights 空）→ 跳过。
+                    mk_conn(3, 2, 1, vec![[0.0, 9.0], [10.0, 9.0]]),
+                    // 非信控节点 / 无灯位 → 不参与计数。
+                    mk_conn(4, 0, 0, vec![[0.0, 12.0], [10.0, 12.0]]),
+                    // path 不足两顶点（退化）→ 不参与计数。
+                    mk_conn(5, 1, 1, Vec::new()),
+                    // 末端坐标非有限 → 跳过。
+                    mk_conn(6, 1, 1, vec![[0.0, 15.0], [f64::NAN, 15.0]]),
+                ],
+                nodes: Vec::new(),
+                signals: Vec::new(),
+                rsu: None,
+                vehicle_types: Vec::new(),
+                capture_points: Vec::new(),
+            };
+            let frame = FrameView {
+                schema_version: 3,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: Vec::new(),
+                events: liikesim_rs::sim::view::FrameEvents {
+                    departed: Vec::new(),
+                    arrived: Vec::new(),
+                },
+                signals: vec![
+                    SignalStateView {
+                        node_id: 1,
+                        phase: 3,
+                        phase_duration: 20,
+                        next_phase: 1,
+                        cycle_time: 50,
+                        lights: vec![LinkLightView {
+                            link_index: 1,
+                            light: "green".to_string(),
+                        }],
+                    },
+                    SignalStateView {
+                        node_id: 2,
+                        phase: 0,
+                        phase_duration: 0,
+                        next_phase: 0,
+                        cycle_time: 0,
+                        lights: Vec::new(),
+                    },
+                ],
+                lane_overlays: Vec::new(),
+                rsu: None,
+                obstacles: Vec::new(),
+                people: Vec::new(),
+                detectors: Vec::new(),
+            };
+            let stats = draw_signals(painter, &cam, rect(), &static_view, &frame);
+            assert_eq!(stats.signals_drawn, 1, "只有节点 1 灯位 1 命中");
+            assert_eq!(stats.signals_skipped, 3, "缺灯位 1 + 无相位 1 + 非有限末端 1");
         });
     }
 

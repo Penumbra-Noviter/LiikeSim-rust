@@ -20,6 +20,7 @@ use crate::controller::{
 };
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::render::{self, DrawStats};
+use crate::signals;
 
 /// 可选的速度倍率按钮。
 pub const SPEED_CHOICES: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
@@ -329,6 +330,11 @@ impl GuiApp {
             self.draw_stats.connectors_drawn = stats.connectors_drawn;
             self.draw_stats.connectors_skipped = stats.connectors_skipped;
         }
+        if let (Some(static_view), Some(frame)) = (&self.view.static_view, &self.view.frame) {
+            let stats = render::draw_signals(&painter, &self.camera, rect, static_view, &frame.view);
+            self.draw_stats.signals_drawn = stats.signals_drawn;
+            self.draw_stats.signals_skipped = stats.signals_skipped;
+        }
         if let Some(frame) = &self.view.frame {
             let stats = render::draw_vehicles_selected(
                 &painter,
@@ -387,8 +393,14 @@ impl GuiApp {
 
     fn inspector_panel_ui(&mut self, ui: &mut egui::Ui) {
         let report = self.inspector_report();
+        let signal_rows = signals::build_signal_rows(
+            self.view.static_view.as_deref(),
+            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+        );
         egui::ScrollArea::vertical().show(ui, |ui| {
             inspect::inspector_ui(ui, report.as_ref());
+            ui.separator();
+            signals::signals_ui(ui, &signal_rows);
         });
     }
 }
