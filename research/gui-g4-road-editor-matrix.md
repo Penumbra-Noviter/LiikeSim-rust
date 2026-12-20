@@ -1,7 +1,7 @@
 # GUI G4 路网编辑矩阵与分阶段计划（T-908）
 
-> 2026-12-21；基线 `9b41e22`（已含 `src/network_doc.rs`）。本文件只盘点**源码事实与差距、分阶段边界**，
-> 不把未实现项写成已完成。原版事实源：`F:\rs\decompiled\com\nj\simapp\...`。
+> 2026-12-21（批次 153 收尾更新）：T-908A–F 已完成，基线收尾 HEAD 见 `TO-TICKETS.md` 批次 153。
+> 本文件保留原版事实、第一段交付状态与第二段拆票候选；未立项候选不进入活跃工单。
 
 ## 1. 原版保存/装载事实
 | 环节 | 原版事实 | 对本实现的要求 |
@@ -19,12 +19,12 @@
 ## 2. 当前实现差距（G0–G3 已交付 vs G4）
 | 能力 | 当前状态 | 缺口 |
 |---|---|---|
-| 原始 XML 文档保留 | ✅ `src/network_doc.rs`（9b41e22）：顺序 DOM、base64 明文自动识别与按原包装写回、属性编辑、原子写回、未知/注释/文本/CDATA 保留 | 尚未接 GUI |
-| 编辑 DTO 与校验 | ✅ `src/network_edit.rs`：路段/车道标量更新、NMV 输入增删改、字段校验、写前临时文件经 `load_network` 校验 | 尚未接 GUI；几何/拓扑字段未开放 |
-| 仿真路网模型 | `src/network.rs` 只保留仿真字段；`Network` 不保存原始 DOM | 编辑层不要改 `Network` 解析契约（G1 冻结）；编辑器独立持有 `NetworkDoc` |
-| GUI 界面 | 只读地图/车辆、G2 运行期控制、G3 结果分析 | 无路网编辑面板、无脏标记/保存/另存为、无 NMV 表格、无应急车道 UI |
-| NMV 仿真绑定 | 主库 5 条命令参数校验已复刻但恒「尚未绑定」 | 需要主库 NMV 生成/步进/查询和 GUI runtime 绑定（拆独立票，先决策范围） |
-| 应急车道 | 仿真核无 `emergency` 字段；XML 不解析不写 | 需要 `LaneInfo`/运行期状态/落位跳过/换道闸门及编辑器 UI |
+| 原始 XML 文档保留 | ✅ `src/network_doc.rs`（9b41e22）：顺序 DOM、base64 明文自动识别与按原包装写回、属性编辑、原子写回、未知/注释/文本/CDATA 保留 | 已接 GUI（T-908C） |
+| 编辑 DTO 与校验 | ✅ `src/network_edit.rs`：路段/车道标量更新（含 `inputLeftLine`/`inputRightLine`/route `length`）、NMV 输入增删改、字段校验、写前临时文件经 `load_network` 校验 | 已接 GUI（T-908C）；几何/拓扑字段未开放 |
+| 仿真路网模型 | `src/network.rs` 只保留仿真字段并新增只读 `nmv_inputs`；`Network` 不保存原始 DOM | 编辑层不要改 `Network` 解析契约（G1 冻结）；编辑器独立持有 `NetworkDoc` |
+| GUI 界面 | 只读地图/车辆、G2 运行期控制、G3 结果分析、G4 左侧「路网编辑」面板（三表、脏标记、保存/另存为、重载） | 几何/拓扑拖拽未做（见 §5 候选） |
+| NMV 仿真绑定 | 主库 `src/nmv_runtime.rs`：输入表→生成计划/推进/查询，确定性简化模型；GUI worker 非空输入绑定、空表不绑定（`WorkerCore::nmv`）；socket `nmv_api` 5 条仍保持未绑定退化契约 #38 | 物理/避让模型简化；socket 面是否切换成功路径见 TD-232 |
+| 应急车道 | `LaneState.emergency` 覆盖 + `lane_open` 闸门（拒绝出发/换出，目标选择按原版只看限行）；GUI 车道表「应急」复选框写线属性并即时下发 `SetLaneEmergency`；`emergency` 不落盘（known-differences #64） | 若产品需要跨 reload 保留须扩展 XML 属性并获批（TD-233） |
 | 复现窗口性能门 | ✅ `--smoke-seconds` / `--smoke-speed`（86c289f）；4x 20 s ≈ 67.6 fps，工作集约 114 MB | 无自动化 CI 窗口 job（TD-228 仍在） |
 
 ## 3. 分阶段计划（G4 第一段：文档与标量编辑）
@@ -32,10 +32,10 @@
 |---|---|---|---|
 | T-908A（已完成） | `src/network_doc.rs` 保序文档模型 + base64 往返 + 原子写回 + 单测 | 默认路网读→写→读 DOM 等价；base64 往返等价；未知字段/注释保留；`src/network.rs` 默认解析/G1 不变 | — |
 | T-908B（已完成） | 主库 `src/network_edit.rs`：从 `NetworkDoc` 构建可编辑 DTO（路段/车道/NMV 输入），字段定位键、标量校验、修改落回属性；NMV 段增删改并保持未知属性 | 表驱动单测：合法修改只改目标属性；非法值返回明确错误且不污染文档；未知属性/未知段保持；默认路网完整往返一致 | T-908A（已满足） |
-| T-908C | GUI 编辑器面板：从当前路网路径加载 `NetworkDoc`（base64/明文），三张表（路段/车道/NMV 输入）展示与标量编辑、脏标记、保存/另存为（保存先 `save_and_validate`，成功后发 `LoadNetwork` 重载预览） | headless UI 测试 + 真实窗口冒烟；取消/失败不覆盖磁盘；保存后 `load_network` 成功；文件名/状态栏显示脏状态 | T-908B（已满足） |
-| T-908D | NMV 运行时绑定（可独立决策）：主库非机动车生成/推进/查询，GUI 启动时按非空 NMV 输入绑定 runtime，解除 `known-differences` #38 的 GUI 缺口 | 生成时刻/流量/路段键与 `NonMotorizedVehInput` 一致；空表不绑定；协议面仍按既有口径 | T-908C；需先确认是否本轮纳入 |
-| T-908E | 应急车道：按原版实现勾选后的线属性效果 + 内存 flag + 仿真核 `emergency` 消费（可用/换道/落位跳过）；持久化策略单列决策 | 勾选后 `inputLeftLine`/`inputRightLine` 写 `{length},S,WHITE;`；默认 XML reload 行为与原版一致（flag 不落盘）；仿真消费有定向单测 | T-908C；持久化扩展需用户批准 |
-| T-908F | 收尾：G4 第二段（几何/拓扑拖拽）评估与拆票；文档/ADR/known-differences 更新；全量 gate、GUI 测试与窗口冒烟 | `gate.py --full` 13/13 PASS；GUI lib 测试全绿；窗口 smoke 通过 | T-908C/D/E |
+| T-908C（已完成，a7e2a46） | GUI 编辑器面板 `gui/src/road_editor.rs`：从当前路网路径加载 `NetworkDoc`，三张表（路段/车道/NMV 输入）展示与标量编辑、脏标记、保存/另存为（`save_and_validate` 成功返回 `Reload` → `LoadNetwork` 重载预览）、非法字段阻断且不改磁盘；应急列在 T-908E 接入 | headless UI 测试 + 真实窗口冒烟；保存后 `load_network` 成功；文件名/状态栏显示脏状态 | T-908B（已满足） |
+| T-908D（已完成，cb2ce25） | 主库 `src/nmv_runtime.rs`：`NmvInput`/`NmvAgent`/`NmvInfo`/`NmvRuntime::bind/update/get_info/add_external/move_external/remove/id_list/agents/schedules`，生成计划逐行复刻原版公式；`Network.nmv_inputs` 解析 `<nonMotorizedVehInput>`；`WorkerCore` 加载/复位时非空输入绑定、空表 `None`、`step_once` 推进；socket `nmv_api` 保持 #38 契约不变 | 生成时刻/流量/路段键与 `NonMotorizedVehInput` 一致；空表不绑定；协议面仍按既有口径 | T-908C（已满足） |
+| T-908E（已完成，000425b） | `LaneOverlay` 增 `emergency` + `Simulator::set_lane_emergency`；`lane_open` 拒绝应急车道出发/换出（对齐 `LaneDto`），目标选择按原版 `isVehicleTypeAllowed` 不拦应急；`LaneUpdate` 支持 `inputLeftLine/inputRightLine`、`RouteEdit.length`；GUI 车道表应急复选框按 `TollStationUtils` 写本车道及相邻车道线属性并下发 `RuntimeOp::SetLaneEmergency`；`emergency` 不落盘（已知差异 #64），默认 XML reload 行为与原版一致 | 勾选后 `inputLeftLine`/`inputRightLine` 写 `{length},S,WHITE;`；仿真消费有定向单测；持久化扩展未做（未获用户批准） | T-908C（已满足） |
+| T-908F（已完成） | 收尾：README/known-differences/本矩阵/DEV_LOG/TO-TICKETS/TECH_DEBT 同步；拆第二段候选 TD-231..TD-233；全量 gate、GUI 测试与窗口冒烟；修复 `view` 字段绑定表对 `LaneState.emergency` 的 ignored 声明 | `gate.py --full` 13/13 PASS；GUI lib 测试全绿；窗口 smoke 通过 | T-908C/D/E |
 
 ## 4. 关键决策与风险
 1. **写回保真优先**：不得用 `Network` 重建 XML；所有修改走 `NetworkDoc`，未知字段和文档顺序必须保留。
@@ -43,3 +43,15 @@
 3. **应急车道持久化冲突**：忠实原版 = 只落盘线属性、`emergency` 不落盘；若产品需要跨 reload 保留，须新增扩展属性并写入 known-differences/ADR，不能默认打开。
 4. **NMV 范围**：XML 编辑与 runtime 绑定拆开；若本轮只做编辑层，界面须明确「仅编辑/保存，不参与仿真」。
 5. **保存校验**：写盘前 `save_and_validate` 用临时文件经 `load_network` 验证，失败不替换原文件。
+
+## 5. G4 第二段候选拆票（未立项，已登记 TECH_DEBT 候选）
+
+> 第二段直接改 `geom` / `laneNum` / 连接器拓扑，牵动 `Network` 解析与默认轨迹/G1，必须先立独立工单并做显式 G1 影响评估，不在第一段顺手实现。
+
+| 候选 | 范围 | 风险与前置 |
+|---|---|---|
+| TD-231 / T-910（候选） | 路段几何控制点拖拽：画布选路段、拖动/增删折线控制点，写回 `route.geom` 并同步 `length`（或由几何重算的明确规则）；光标命中测试与吸附 | 几何与 `length` 语义、行人/NMV/车辆坐标系；需先做 G1 影响评估（非默认路网编辑不触碰默认基线） |
+| TD-231 / T-911（候选） | 车道数与几何拓扑编辑：`laneNum` 增减、车道宽度/偏移落位、节点移动与连接器重建（对齐原版 `ConnectorXmlUtils.createConnectors` 语义） | 依赖 T-910 几何坐标；连接器重建若偏差会改变默认路网轨迹 |
+| TD-231 / T-912（候选） | 编辑器体验补齐：撤销/重做、保存前差异对比、快捷键、脏关闭提示、最近文件 | 依赖 T-908C 面板稳定性与现有测试夹具 |
+| TD-232（候选） | NMV 物理/避让/类型与路径传播完整复刻（`nmvsim` `SceneManager` 的跟驰/避让/跨路段），并决策 socket `nmv_api` 5 条是否切换成功路径 | 需要完整读原版 `nmvsim` 类并更新 known-differences #38 与对拍语料；当前 GUI 运行时是可用的确定性简化版 |
+| TD-233（候选） | 应急车道 `emergency` 跨 save→reload 持久化扩展（新增 XML 属性） | 与 known-differences #64 冲突，属有偏产品扩展，需用户明确批准并记 ADR |

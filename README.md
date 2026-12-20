@@ -9,12 +9,12 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 2（T-908..T-909），技术债候选 3（TD-228..TD-230）；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（T-908 G4 第一段已完成并归档，第二段几何/拓扑拖拽候选见 `TECH_DEBT.md` TD-231..TD-233），技术债候选 6（TD-228..TD-233）；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
 - **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
-- **尚未实现**：原版 JavaFX GUI 与路网编辑器（含收费站编辑器「应急车道」勾选）；当前提供独立 `gui/` crate 的 Rust 原生查看器与运行期控制（G0/G1：打开路网、播放控制、选车检查器、信号/事件/曲线面板、中文字体嵌入、界面内切换路网、性能基准；G2：经 worker 下发信号、车道、RSU、障碍物、行人操作；G3：结果分析与导出，含队列/轨迹 CSV 导出与六类图），后续 G4 与 G0-3 决策门见 `TO-TICKETS.md` 活跃工单（T-908..T-909）。
+- **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 第一段路网编辑（标量字段、NMV 输入表、应急车道勾选、保序 XML 写回与校验；NMV 运行时为确定性简化模型）；几何/拓扑拖拽与连接器重建留待第二段（候选见 `TO-TICKETS.md` / `TECH_DEBT.md`）。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
 ## 快速开始
@@ -38,7 +38,7 @@ D:\Desktop\ai-course\venv38\Scripts\python.exe main.py --mode baseline --net $NE
 
 ## GUI 查看器、运行期控制与结果分析（G0/G1 + G2 + G3）
 
-独立 crate `gui/`（`liikesim-gui`，eframe/egui 0.38.1，曲线用 `egui_plot` 0.39.0）不依赖主库 CLI，直接消费 `StaticView` / `FrameView`。当前能力：打开默认路网（或顶栏「打开路网…」界面内对话框切换路网）；支持播放/暂停/单步/复位与 0.5/1/2/4x 速度；地图（车道/连接器）与车辆旋转矩形只读刷新，播放时按两帧位移外推平滑移动；点击车辆选中高亮并显示检查器面板；信号灯/相位时钟面板（静态与帧侧信号节点并集，地图上连接器末端显示灯位圆点）；底部事件面板（发车/到达，环形 200 条，epoch 变化清空）；右侧实时曲线（速度/加速度/均值，最近 600 帧）；界面中文字体由嵌入的 Noto Sans SC OFL 子集提供（`gui/assets/`，不依赖系统字体）；状态栏显示时间、seq、车辆数、`view_frame` 耗时、帧率、schema 版本与 epoch。G2 运行期控制：顶栏「运行期控制」打开浮窗，经 worker 线程下发并显示结果（最新在前，上限 50 条），成功时以同 seq 刷新帧就地更新视图；覆盖信号相位/状态/时长、车道限速/开闭/限行、RSU 目标限速、障碍物添加（落石）、行人添加/移动/移除（行人写命令为待落地，推进一个仿真步后生效）。G3 结果分析与导出：顶栏「结果分析」打开右侧停靠面板；「刷新」向 worker 请求结果快照（不推进仿真），显示时刻/车辆数/排队行/轨迹行与检测器快照；「导出 CSV」经主库 `result_api::dispatch("showSimulationResult", …)` 将与 socket 路径字节同源的 `-simQueue.csv`/`-simTrajectory.csv` 写入导出目录（默认 `C:\simfiles\`，可编辑）并显示本次新增文件；六类图（排队长度、路段平均速度、路段投放车辆数、路段平均行程时间、断面流量、断面平均速度）用 `egui_plot` 绘制，单图可导出 SVG/PNG（零新依赖自实现，不画 PNG 文字）。相位/周期类图与 `-simdelay.csv`/`-simStopTimes.csv` 缺主库统计暂不实现（见 `reference/known-differences.md` #41 与 `TECH_DEBT.md` TD-230）。G0-3 决策门已完成（`research/gui-g0-3-decision.md`：4x 真实窗口 20 s ≈ 67.6 fps / 114 MB ⇒ Go G4）；G4 第一段地基已落主库（`src/network_doc.rs` 保序 XML 文档模型 + `src/network_edit.rs` 标量编辑/校验/原子写回），下一步 GUI 编辑面板与 NMV/应急车道拆票见 `research/gui-g4-road-editor-matrix.md` 与 `TO-TICKETS.md` 活跃工单 T-908。
+独立 crate `gui/`（`liikesim-gui`，eframe/egui 0.38.1，曲线用 `egui_plot` 0.39.0）不依赖主库 CLI，直接消费 `StaticView` / `FrameView`。当前能力：打开默认路网（或顶栏「打开路网…」界面内对话框切换路网）；支持播放/暂停/单步/复位与 0.5/1/2/4x 速度；地图（车道/连接器）与车辆旋转矩形只读刷新，播放时按两帧位移外推平滑移动；点击车辆选中高亮并显示检查器面板；信号灯/相位时钟面板（静态与帧侧信号节点并集，地图上连接器末端显示灯位圆点）；底部事件面板（发车/到达，环形 200 条，epoch 变化清空）；右侧实时曲线（速度/加速度/均值，最近 600 帧）；界面中文字体由嵌入的 Noto Sans SC OFL 子集提供（`gui/assets/`，不依赖系统字体）；状态栏显示时间、seq、车辆数、`view_frame` 耗时、帧率、schema 版本与 epoch。G2 运行期控制：顶栏「运行期控制」打开浮窗，经 worker 线程下发并显示结果（最新在前，上限 50 条），成功时以同 seq 刷新帧就地更新视图；覆盖信号相位/状态/时长、车道限速/开闭/限行、RSU 目标限速、障碍物添加（落石）、行人添加/移动/移除（行人写命令为待落地，推进一个仿真步后生效）。G3 结果分析与导出：顶栏「结果分析」打开右侧停靠面板；「刷新」向 worker 请求结果快照（不推进仿真），显示时刻/车辆数/排队行/轨迹行与检测器快照；「导出 CSV」经主库 `result_api::dispatch("showSimulationResult", …)` 将与 socket 路径字节同源的 `-simQueue.csv`/`-simTrajectory.csv` 写入导出目录（默认 `C:\simfiles\`，可编辑）并显示本次新增文件；六类图（排队长度、路段平均速度、路段投放车辆数、路段平均行程时间、断面流量、断面平均速度）用 `egui_plot` 绘制，单图可导出 SVG/PNG（零新依赖自实现，不画 PNG 文字）。相位/周期类图与 `-simdelay.csv`/`-simStopTimes.csv` 缺主库统计暂不实现（见 `reference/known-differences.md` #41 与 `TECH_DEBT.md` TD-230）。G0-3 决策门已完成（`research/gui-g0-3-decision.md`：4x 真实窗口 20 s ≈ 67.6 fps / 114 MB ⇒ Go G4）；G4 路网编辑第一段（批次 153）：顶栏「路网编辑」打开左侧停靠面板，按当前路网路径加载保序文档（base64/明文），三张表编辑路段/车道/NMV 输入并显示脏标记；「保存」一次性校验后原子写回并经 worker `LoadNetwork` 重载，失败不改磁盘；「另存为」切换会话路径；应急车道勾选按原版写 `inputLeftLine`/`inputRightLine` 的 `{length},S,WHITE;` 并经新增 `SetLaneEmergency` 即时驱动仿真核（flag 不落盘，reload 后回到非应急，与原版一致）；非空 `<nonMotorizedVehicles>` 输入表在 worker 绑定确定性 NMV 运行时（空表不绑定；socket 5 条命令仍保持既有未绑定契约 #38）；设计矩阵、已完成范围与第二段拆票见 `research/gui-g4-road-editor-matrix.md`。
 
 ```powershell
 # 在仓库根目录构建（独立 Cargo.lock，--locked 可复现）

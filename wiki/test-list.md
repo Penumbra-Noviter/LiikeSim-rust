@@ -808,10 +808,10 @@
 | `deserialization_rejects_unknown_fields` | `src/sim/view/tests.rs:1018` |
 | `integer_typed_fields_serialize_without_a_decimal_point` | `src/sim/view/tests.rs:1056` |
 | `every_dto_declares_deny_unknown_fields` | `src/sim/view/tests.rs:1086` |
-| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1549` |
-| `degenerate_connector_has_empty_path_and_no_control` | `src/sim/view/tests.rs:1673` |
-| `empty_network_bounds_are_all_zero` | `src/sim/view/tests.rs:1721` |
-| `push_point_ignores_non_finite_and_keeps_finite_box` | `src/sim/view/tests.rs:1754` |
+| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1550` |
+| `degenerate_connector_has_empty_path_and_no_control` | `src/sim/view/tests.rs:1674` |
+| `empty_network_bounds_are_all_zero` | `src/sim/view/tests.rs:1722` |
+| `push_point_ignores_non_finite_and_keeps_finite_box` | `src/sim/view/tests.rs:1755` |
 | `trim_bsms_drops_oldest_when_over_capacity` | `src/sim/vsl.rs:591` |
 | `build_vsl_zone_tail_is_capped_at_100m` | `src/sim/vsl.rs:612` |
 | `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road` | `src/sim/vsl.rs:642` |

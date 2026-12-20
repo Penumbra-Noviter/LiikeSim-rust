@@ -1388,7 +1388,8 @@
                 ("banned_types", "banned_types"),
             ],
             nested: &[],
-            ignored: &[],
+            // 应急车道是 GUI 路网编辑面板驱动的内部仿真闸门，不投影到只读视图（无消费者）。
+            ignored: &["emergency"],
             // 覆盖层 map 的键 `(edge, lane)`。
             derived: &["edge", "lane"],
         },
