@@ -21,6 +21,7 @@ pub mod render;
 pub mod results;
 pub mod results_panel;
 pub mod signals;
+pub mod smoke;
 
 /// 返回 GUI crate 的版本号（用于状态栏与 `--help`）。
 pub fn crate_version() -> &'static str {

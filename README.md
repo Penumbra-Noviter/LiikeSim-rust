@@ -50,11 +50,11 @@ cargo test --release --locked
 .\target\release\liikesim-gui.exe
 .\target\release\liikesim-gui.exe --net ..\runs\highM_decoded.xml --dt 0.1
 
-# 无窗性能基准（默认路网 N=1000）：view_frame 耗时分位、帧 JSON 体积、车辆数、总耗时
-.\target\release\liikesim-gui.exe --bench 1000
+# 可复现窗口冒烟（G0-3 决策门）：自动播放 N 秒，打印 [smoke] 帧数/接受帧/时刻/车辆后关窗
+.\gui\target\release\liikesim-gui.exe --net runs\highM_decoded.xml --smoke-seconds 20 --smoke-speed 4
 ```
 
-窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-20，默认路网 N=1000）：`view_frame` p50 ≈ 6 µs / p99 ≈ 10 µs、帧 JSON 6,365 B（最大）、窗口 4x 播放 FPS ≈ 600、工作集约 105–117 MB；数据与截图见 `.scratch/gui-g0-g1/evidence/`（本机临时证据，不入库）。
+窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-21，默认路网）：`--bench 1000` 的 `view_frame` p50 ≈ 5.9 µs / p99 ≈ 11.1 µs、16,761 steps/s；窗口 4x 播放 20 s 真实 UI 平均 67.6 fps、接受 646 帧、sim_time 64.5 s、工作集 113.1→113.6 MB（G0-3 决策记录见 `research/gui-g0-3-decision.md`）。
 
 ## 验证
 

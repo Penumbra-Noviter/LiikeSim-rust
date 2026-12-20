@@ -4,11 +4,13 @@
 
 use std::process::ExitCode;
 
-const USAGE: &str = "用法: liikesim-gui [--net <路网.xml>] [--dt 0.1] [--bench <N>] [--help]\n\
-  --net <路网.xml>  路网 XML 路径（默认: 仓库 runs/highM_decoded.xml）\n\
-  --dt <秒>         仿真步长（默认 0.1，必须为有限正数）\n\
-  --bench <N>       无窗运行 N 步性能基准后退出（不打开窗口）\n\
-  --help            显示本用法\n";
+const USAGE: &str = "用法: liikesim-gui [--net <路网.xml>] [--dt 0.1] [--bench <N>] [--smoke-seconds <秒>] [--smoke-speed <倍率>] [--help]\n\
+  --net <路网.xml>      路网 XML 路径（默认: 仓库 runs/highM_decoded.xml）\n\
+  --dt <秒>             仿真步长（默认 0.1，必须为有限正数）\n\
+  --bench <N>           无窗运行 N 步性能基准后退出（不打开窗口）\n\
+  --smoke-seconds <秒>  打开窗口自动播放若干秒，打印 [smoke] 指标后自动退出（G0-3 决策门）\n\
+  --smoke-speed <倍率>  窗口冒烟的播放速度倍率（默认 1.0，必须为有限正数）\n\
+  --help                显示本用法\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +21,8 @@ fn main() -> ExitCode {
     let mut net_path = liikesim_gui::default_network_path();
     let mut dt = 0.1_f64;
     let mut bench_steps: Option<usize> = None;
+    let mut smoke_seconds: Option<f64> = None;
+    let mut smoke_speed = 1.0_f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -53,6 +57,34 @@ fn main() -> ExitCode {
                     Ok(v) if v >= 1 => bench_steps = Some(v),
                     _ => {
                         eprintln!("--bench 非法（需要 ≥ 1 的整数）: {value:?}");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
+            }
+            "--smoke-seconds" => {
+                let Some(value) = args.get(i + 1) else {
+                    eprintln!("--smoke-seconds 缺少参数值\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                match value.parse::<f64>() {
+                    Ok(v) if v.is_finite() && v > 0.0 => smoke_seconds = Some(v),
+                    _ => {
+                        eprintln!("--smoke-seconds 非法（需要有限正数）: {value:?}");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
+            }
+            "--smoke-speed" => {
+                let Some(value) = args.get(i + 1) else {
+                    eprintln!("--smoke-speed 缺少参数值\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                match value.parse::<f64>() {
+                    Ok(v) if v.is_finite() && v > 0.0 => smoke_speed = v,
+                    _ => {
+                        eprintln!("--smoke-speed 非法（需要有限正数）: {value:?}");
                         return ExitCode::from(2);
                     }
                 }
@@ -95,7 +127,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    match liikesim_gui::app::run_native(net_path, dt) {
+    let smoke = smoke_seconds.map(|seconds| liikesim_gui::smoke::SmokeConfig {
+        seconds,
+        speed: smoke_speed,
+    });
+    match liikesim_gui::app::run_native_with_smoke(net_path, dt, smoke) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("GUI 启动失败: {err}");

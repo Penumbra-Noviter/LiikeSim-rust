@@ -28,6 +28,7 @@ use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
 use crate::signals;
+use crate::smoke::{SmokeConfig, SmokeTracker};
 
 /// 可选的速度倍率按钮。
 pub const SPEED_CHOICES: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
@@ -243,15 +244,33 @@ pub struct GuiApp {
     controls: ControlPanel,
     /// 结果分析面板（右侧停靠；快照、六类图与导出）。
     results: ResultsPanel,
+    /// G0-3 可复现窗口冒烟跟踪器（`--smoke-seconds` 时启用）。
+    smoke: Option<SmokeTracker>,
+    /// 本次冒烟已接受的仿真帧数。
+    smoke_accepted_frames: u64,
 }
 
 impl GuiApp {
     /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
     pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
+        Self::new_with_smoke(cc, net_path, dt, None)
+    }
+
+    /// 创建应用；`smoke` 存在时自动设置速度并播放，到时长后打印摘要并关闭窗口。
+    pub fn new_with_smoke(
+        cc: &eframe::CreationContext<'_>,
+        net_path: PathBuf,
+        dt: f64,
+        smoke: Option<SmokeConfig>,
+    ) -> Self {
         install_fonts(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let handle = WorkerHandle::spawn(net_path.clone(), dt, notify);
+        if let Some(cfg) = smoke {
+            let _ = handle.send(SimCommand::SetSpeed(cfg.speed));
+            let _ = handle.send(SimCommand::Play);
+        }
         Self {
             handle,
             view: ViewState::default(),
@@ -268,6 +287,8 @@ impl GuiApp {
             pending_load: None,
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
+            smoke: smoke.map(SmokeTracker::new),
+            smoke_accepted_frames: 0,
         }
     }
 
@@ -331,6 +352,9 @@ impl GuiApp {
             self.history.push_frame(frame.epoch, &frame.view);
             self.interp.on_frame(frame, Instant::now());
         }
+        self.smoke_accepted_frames = self
+            .smoke_accepted_frames
+            .saturating_add(accepted.len() as u64);
         self.events.sync_epoch(self.view.epoch);
         self.history.sync_epoch(self.view.epoch);
         self.controls.sync_epoch(self.view.epoch);
@@ -628,11 +652,46 @@ impl eframe::App for GuiApp {
             self.controls.last_error = None;
             let _ = self.handle.send(SimCommand::Control(op));
         }
+        if let Some(smoke) = &mut self.smoke {
+            let sim_time = self
+                .view
+                .status
+                .as_ref()
+                .map(|status| status.sim_time)
+                .unwrap_or(0.0);
+            let vehicles = self
+                .view
+                .status
+                .as_ref()
+                .map(|status| status.vehicle_count)
+                .unwrap_or(0);
+            if smoke.record(
+                smoke.elapsed_secs(),
+                self.smoke_accepted_frames,
+                sim_time,
+                vehicles,
+            ) {
+                println!("{}", smoke.summary());
+            }
+            if smoke.finished() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 }
 
 /// 启动 eframe 窗口（阻塞直到窗口关闭）。
 pub fn run_native(net_path: PathBuf, dt: f64) -> Result<(), String> {
+    run_native_with_smoke(net_path, dt, None)
+}
+
+/// 启动 eframe 窗口；可选窗口冒烟配置（用于 T-909 G0-3 决策门复验）。
+pub fn run_native_with_smoke(
+    net_path: PathBuf,
+    dt: f64,
+    smoke: Option<SmokeConfig>,
+) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -642,7 +701,7 @@ pub fn run_native(net_path: PathBuf, dt: f64) -> Result<(), String> {
     eframe::run_native(
         "LiikeSim-rs GUI",
         options,
-        Box::new(move |cc| Ok(Box::new(GuiApp::new(cc, net_path, dt)))),
+        Box::new(move |cc| Ok(Box::new(GuiApp::new_with_smoke(cc, net_path, dt, smoke)))),
     )
     .map_err(|err| err.to_string())
 }
