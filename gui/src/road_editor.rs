@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, LaneChangeMode, LaneUpdate,
-    NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
-    StaticCarRouteEdit,
+    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, GreenbeltEdit, LaneChangeMode,
+    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, RsuEdit,
+    SignalTimingEdit, StaticCarRouteEdit, format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -118,6 +118,9 @@ enum EditorCommand {
     AddRsu,
     UpdateRsu,
     RemoveRsu,
+    AddGreenbelt,
+    UpdateGreenbelt(usize),
+    RemoveGreenbelt(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -352,6 +355,40 @@ impl CapturePointRow {
     }
 }
 
+/// 绿化带（`<greenbelts><greenbelt>`）草稿行。
+#[derive(Clone)]
+struct GreenbeltRow {
+    num: String,
+    width: String,
+    geom: String,
+}
+
+impl GreenbeltRow {
+    fn from_edit(e: &GreenbeltEdit) -> Self {
+        Self {
+            num: e.num.to_string(),
+            width: e.greenbelt_width.to_string(),
+            geom: format_geom(&e.geom),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            num: "1".into(),
+            width: "3.5".into(),
+            geom: "[0,0,0;10,0,0]".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<GreenbeltEdit, String> {
+        Ok(GreenbeltEdit {
+            num: parse_i32(&self.num, "绿化带编号")?,
+            greenbelt_width: parse_f64(&self.width, "绿化带宽度")?,
+            geom: parse_geom_text(&self.geom, "绿化带")?,
+        })
+    }
+}
+
 /// RSU（`<rsus><rsu>`）草稿行（只编辑第一条 `<rsu>`）。
 #[derive(Clone)]
 struct RsuRow {
@@ -576,6 +613,8 @@ struct EditorSnapshot {
     car_routes: Vec<CarRouteRow>,
     /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
     rsu: Option<RsuRow>,
+    /// 绿化带草稿（`<greenbelts><greenbelt>` 文档顺序）。
+    greenbelts: Vec<GreenbeltRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -584,6 +623,7 @@ struct EditorSnapshot {
     new_signal_timing: SignalTimingRow,
     new_car_route: CarRouteRow,
     new_rsu: RsuRow,
+    new_greenbelt: GreenbeltRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -629,6 +669,9 @@ struct EditorSession {
     /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
     rsu: Option<RsuRow>,
     new_rsu: RsuRow,
+    /// 绿化带草稿。
+    greenbelts: Vec<GreenbeltRow>,
+    new_greenbelt: GreenbeltRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -721,6 +764,11 @@ impl EditorSession {
             .collect();
         let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
         let rsu = model.rsu().map(RsuRow::from_edit);
+        let greenbelts: Vec<GreenbeltRow> = model
+            .greenbelts()
+            .iter()
+            .map(GreenbeltRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -733,12 +781,14 @@ impl EditorSession {
             signal_timings: signal_timings.clone(),
             car_routes: car_routes.clone(),
             rsu: rsu.clone(),
+            greenbelts: greenbelts.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
             new_signal_timing: SignalTimingRow::empty(),
             new_car_route: CarRouteRow::empty(),
             new_rsu: RsuRow::empty(),
+            new_greenbelt: GreenbeltRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -761,6 +811,8 @@ impl EditorSession {
             new_car_route: CarRouteRow::empty(),
             rsu,
             new_rsu: RsuRow::empty(),
+            greenbelts,
+            new_greenbelt: GreenbeltRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -787,12 +839,14 @@ impl EditorSession {
             signal_timings: self.signal_timings.clone(),
             car_routes: self.car_routes.clone(),
             rsu: self.rsu.clone(),
+            greenbelts: self.greenbelts.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
             new_signal_timing: self.new_signal_timing.clone(),
             new_car_route: self.new_car_route.clone(),
             new_rsu: self.new_rsu.clone(),
+            new_greenbelt: self.new_greenbelt.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -809,12 +863,14 @@ impl EditorSession {
         self.signal_timings = snapshot.signal_timings;
         self.car_routes = snapshot.car_routes;
         self.rsu = snapshot.rsu;
+        self.greenbelts = snapshot.greenbelts;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
         self.new_signal_timing = snapshot.new_signal_timing;
         self.new_car_route = snapshot.new_car_route;
         self.new_rsu = snapshot.new_rsu;
+        self.new_greenbelt = snapshot.new_greenbelt;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -1393,6 +1449,26 @@ impl EditorSession {
             (Some(o), Some(n)) if o != n => out.push(format!("RSU 修改: {:?} → {:?}", o, n)),
             _ => {}
         }
+        // 绿化带：按索引对比基线模型。
+        let base_gb = self.baseline.model.greenbelts();
+        let cur_gb = self.model.greenbelts();
+        for i in 0..base_gb.len().max(cur_gb.len()) {
+            match (base_gb.get(i), cur_gb.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "绿化带 新增 #{}: num={} 宽度{} 点数{}",
+                    i + 1,
+                    n.num,
+                    n.greenbelt_width,
+                    n.geom.len()
+                )),
+                (Some(o), None) => out.push(format!("绿化带 删除 #{}: num={}", i + 1, o.num)),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "绿化带 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -1595,6 +1671,28 @@ impl EditorSession {
     fn remove_rsu(&mut self) -> Result<(), String> {
         self.model.remove_rsu()?;
         self.rsu = None;
+        Ok(())
+    }
+
+    fn add_greenbelt(&mut self) -> Result<(), String> {
+        let edit = self.new_greenbelt.parse()?;
+        self.model.add_greenbelt(edit)?;
+        self.greenbelts.push(self.new_greenbelt.clone());
+        Ok(())
+    }
+
+    fn update_greenbelt(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .greenbelts
+            .get(index)
+            .ok_or_else(|| format!("绿化带索引越界: {index}"))?
+            .parse()?;
+        self.model.update_greenbelt(index, edit)
+    }
+
+    fn remove_greenbelt(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_greenbelt(index)?;
+        self.greenbelts.remove(index);
         Ok(())
     }
 
@@ -2494,6 +2592,13 @@ impl RoadEditor {
             EditorCommand::AddRsu => self.apply_table_command(|s| s.add_rsu()),
             EditorCommand::UpdateRsu => self.apply_table_command(|s| s.update_rsu()),
             EditorCommand::RemoveRsu => self.apply_table_command(|s| s.remove_rsu()),
+            EditorCommand::AddGreenbelt => self.apply_table_command(|s| s.add_greenbelt()),
+            EditorCommand::UpdateGreenbelt(index) => {
+                self.apply_table_command(|s| s.update_greenbelt(index))
+            }
+            EditorCommand::RemoveGreenbelt(index) => {
+                self.apply_table_command(|s| s.remove_greenbelt(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -3231,6 +3336,8 @@ impl RoadEditor {
         let mut want_add_rsu = false;
         let mut want_update_rsu = false;
         let mut want_remove_rsu = false;
+        let mut want_add_greenbelt = false;
+        let mut greenbelt_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -3935,6 +4042,79 @@ impl RoadEditor {
                     }
                 });
 
+            egui::CollapsingHeader::new("绿化带（greenbelts）")
+                .id_salt("road_editor_greenbelts")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 / 宽度 / 几何（[x,y,z;…]，至少 2 点；只改已知属性，未知 XML 保留）");
+                    for (idx, row) in session.greenbelts.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.num, 40.0),
+                                (&mut row.width, 50.0),
+                                (&mut row.geom, 280.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_greenbelt",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                greenbelt_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            greenbelt_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_greenbelt;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.num, 40.0),
+                            (&mut row.width, 50.0),
+                            (&mut row.geom, 280.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_greenbelt_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_greenbelt = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -4365,6 +4545,27 @@ impl RoadEditor {
         if want_remove_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveRsu),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_greenbelt {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddGreenbelt),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = greenbelt_action {
+            let command = if remove {
+                EditorCommand::RemoveGreenbelt(idx)
+            } else {
+                EditorCommand::UpdateGreenbelt(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -5196,6 +5397,7 @@ mod tests {
             EditorCommand::AddCapturePoint,
             EditorCommand::AddSignalTiming,
             EditorCommand::AddRsu,
+            EditorCommand::AddGreenbelt,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -5218,6 +5420,7 @@ mod tests {
             (egui::Id::unique(("road_editor_signal_timing", 0usize, 0usize)), "信号配时"),
             (egui::Id::unique(("road_editor_signal_timing_new", 0usize)), "信号配时新增行"),
             (egui::Id::unique(("road_editor_rsu", 0usize, 0usize)), "RSU"),
+            (egui::Id::unique(("road_editor_greenbelt", 0usize, 0usize)), "绿化带"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -5446,6 +5649,133 @@ mod tests {
         assert!(ed.undo(), "撤销应成功");
         assert_eq!(
             ed.session.as_ref().unwrap().new_rsu.name,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn greenbelt_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><greenbelts><greenbelt num="1" geom="[0,0,0;10,0,0;10,5,0]" greenbeltWidth="3.5" keep="x"/><x a="1"/></greenbelts></root>"#;
+        let p = temp_file_with("greenbelt_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.greenbelts.len(), 1);
+            assert_eq!(s.greenbelts[0].num, "1");
+            assert_eq!(s.greenbelts[0].geom, "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]");
+        }
+        // 修改草稿 → 应用
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.greenbelts[0];
+            row.num = "2".into();
+            row.width = "4".into();
+            row.geom = "[0,0,0;20,0,0]".into();
+            s.draft_dirty = true;
+        }
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let out = ed.apply_command(EditorCommand::UpdateGreenbelt(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("绿化带 修改")), "{lines:?}");
+        // 撤销/重做
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts()[0].num, 1);
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts()[0].num, 2);
+        // 保存并回读：未知属性 keep 与未知子节点 <x> 保留
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"num="2""#), "{raw}");
+        assert!(raw.contains(r#"greenbeltWidth="4""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(raw.contains("<x a=\"1\"/>"), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.greenbelts().len(), 1);
+        assert_eq!(model.greenbelts()[0].num, 2);
+        assert_eq!(model.greenbelts()[0].greenbelt_width, 4.0);
+        // 删除 → diff → 撤销
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveGreenbelt(0)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().model.greenbelts().is_empty());
+        assert!(ed.diff_lines().iter().any(|l| l.contains("绿化带 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts().len(), 1);
+        let _ = std::fs::remove_file(p);
+
+        // 无绿化带的路网：新增表单 → 新增 → diff → 重复 num 拒绝 → 撤销
+        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p2 = temp_file_with("greenbelt_add", xml2);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2.session.as_ref().unwrap().greenbelts.is_empty());
+        {
+            let s = ed2.session.as_mut().unwrap();
+            s.new_greenbelt.num = "7".into();
+            s.new_greenbelt.width = "2.5".into();
+            s.new_greenbelt.geom = "[0,0,0;5,0,0]".into();
+        }
+        let before_add = ed2.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed2.apply_command(EditorCommand::AddGreenbelt).mutated,
+            "{:?}",
+            ed2.error
+        );
+        ed2.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed2.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("绿化带 新增")), "{lines:?}");
+        assert!(
+            !ed2.apply_command(EditorCommand::AddGreenbelt).mutated,
+            "重复 num 应被拒绝"
+        );
+        assert!(ed2.error.as_deref().unwrap().contains("重复"));
+        assert!(ed2.undo());
+        assert!(ed2.session.as_ref().unwrap().greenbelts.is_empty());
+        let _ = std::fs::remove_file(p2);
+    }
+
+    #[test]
+    fn greenbelt_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("greenbelt_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_greenbelt_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_greenbelt.num.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_greenbelt.num.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_greenbelt.num,
             before,
             "撤销恢复新增表单草稿"
         );

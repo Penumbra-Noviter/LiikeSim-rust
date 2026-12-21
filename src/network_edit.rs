@@ -330,6 +330,20 @@ pub struct RsuEdit {
     pub enabled: bool,
 }
 
+/// 绿化带（`<greenbelts><greenbelt>`）编辑视图（三属性，字段名照 XML）。
+///
+/// 原版依据：`XMLUtils.java:199-206`（写 `num`/`geom`/`greenbeltWidth`）、
+/// `GreenbeltService.java:101-107`（读侧 `Integer.parseInt(num)` / `geom` 原串 / `Double.parseDouble`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GreenbeltEdit {
+    /// `num`（正整数且唯一）。
+    pub num: i32,
+    /// `geom` 折线控制点（至少 2 点、有限且二维总长 > 0；写回规范文本 `[x,y,z;…]`）。
+    pub geom: Vec<RoutePoint>,
+    /// `greenbeltWidth`（米，有限正数）。
+    pub greenbelt_width: f64,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -349,6 +363,8 @@ pub struct NetworkEditModel {
     rsu: Option<RsuEdit>,
     /// `rsu` 在 `<rsus>` 直接子元素 `<rsu>` 中的序号（`rsu` 为 `None` 时无意义）。
     rsu_index: usize,
+    /// 绿化带视图（`<greenbelts><greenbelt>` 文档顺序）。
+    greenbelts: Vec<GreenbeltEdit>,
     dirty: bool,
 }
 
@@ -399,6 +415,7 @@ impl NetworkEditModel {
         let signal_timings = read_signal_timings(&doc)?;
         let (car_routes, static_car_routes) = read_car_routes(&doc)?;
         let (rsu, rsu_index) = read_rsu(&doc);
+        let greenbelts = read_greenbelts(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -413,6 +430,7 @@ impl NetworkEditModel {
             static_car_routes,
             rsu,
             rsu_index,
+            greenbelts,
             dirty: false,
         })
     }
@@ -467,6 +485,11 @@ impl NetworkEditModel {
     /// 主 RSU 视图（`<rsus>` 下最后一条**有效** `<rsu>`，与 `Network::handle_rsu` 一致；无则 `None`）。
     pub fn rsu(&self) -> Option<&RsuEdit> {
         self.rsu.as_ref()
+    }
+
+    /// 绿化带视图（`<greenbelts><greenbelt>` 文档顺序）。
+    pub fn greenbelts(&self) -> &[GreenbeltEdit] {
+        &self.greenbelts
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2042,6 +2065,69 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增绿化带（写到 `<greenbelts>` 末尾；段不存在则创建）。
+    pub fn add_greenbelt(&mut self, greenbelt: GreenbeltEdit) -> Result<(), String> {
+        self.validate_greenbelt(&greenbelt, None)?;
+        let element = greenbelt_element(&greenbelt);
+        let section = ensure_section(&mut self.doc, "greenbelts")?;
+        section.children.push(XmlNode::Element(element));
+        self.greenbelts.push(greenbelt);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新绿化带（只改 `num`/`geom`/`greenbeltWidth`，未知属性/子元素原样保留）。
+    pub fn update_greenbelt(&mut self, index: usize, greenbelt: GreenbeltEdit) -> Result<(), String> {
+        if index >= self.greenbelts.len() {
+            return Err(format!("绿化带索引越界: {index}"));
+        }
+        self.validate_greenbelt(&greenbelt, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("greenbelts")
+            .and_then(|section| nth_child_element_mut(section, "greenbelt", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 greenbelt"))?;
+        apply_greenbelt_attrs(element, &greenbelt);
+        self.greenbelts[index] = greenbelt;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除绿化带；段内无剩余 `<greenbelt>` 且无未知子节点时移除 `<greenbelts>` 段。
+    pub fn remove_greenbelt(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.greenbelts.len() {
+            return Err(format!("绿化带索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(&mut self.doc, "greenbelts", "greenbelt", index) {
+            return Err(format!("文档中找不到第 {index} 条 greenbelt"));
+        }
+        self.greenbelts.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_greenbelt(&self, greenbelt: &GreenbeltEdit, skip_index: Option<usize>) -> Result<(), String> {
+        if greenbelt.num <= 0 {
+            return Err(format!("绿化带 num 必须为正整数: {}", greenbelt.num));
+        }
+        if self
+            .greenbelts
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.num == greenbelt.num)
+        {
+            return Err(format!("绿化带编号 num 重复: {}", greenbelt.num));
+        }
+        validate_geom_points_labeled(&greenbelt.geom, &format!("绿化带 {}", greenbelt.num))?;
+        if !greenbelt.greenbelt_width.is_finite() || greenbelt.greenbelt_width <= 0.0 {
+            return Err(format!(
+                "绿化带 greenbeltWidth 必须为有限正数: {}",
+                greenbelt.greenbelt_width
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -2580,11 +2666,10 @@ fn optional_f64(element: &XmlElement, name: &str) -> Result<Option<f64>, String>
     }
 }
 
-/// 解析 `<route geom="[x,y,z;x,y,z]">`（z 缺省按 0；非法坐标报错不静默改文档）。
-fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
-    let Some(raw) = element.attr("geom") else {
-        return Ok(Vec::new());
-    };
+/// 解析 `geom` 属性文本（`[x,y,z;x,y,z]`，z 缺省按 0；非法坐标报错不静默改文档）。
+///
+/// `label` 用于错误文案（如 `"<route>"` / `"绿化带 1"`）；空串返回空点列。
+pub fn parse_geom_text(raw: &str, label: &str) -> Result<Vec<RoutePoint>, String> {
     let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
     let mut points = Vec::new();
     for (i, part) in inner.split(';').enumerate() {
@@ -2595,19 +2680,17 @@ fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
         let vals: Vec<&str> = part.split(',').map(str::trim).collect();
         if vals.len() < 2 {
             return Err(format!(
-                "<{}> geom 第 {} 个点格式错误: {part:?}",
-                element.name,
+                "{label} geom 第 {} 个点格式错误: {part:?}",
                 i + 1
             ));
         }
-        let parse = |label: &str, text: &str| -> Result<f64, String> {
-            let value = text.parse::<f64>().map_err(|_| {
-                format!("<{}> geom 第 {} 个点 {label} 不是数值: {text:?}", element.name, i + 1)
-            })?;
+        let parse = |axis: &str, text: &str| -> Result<f64, String> {
+            let value = text
+                .parse::<f64>()
+                .map_err(|_| format!("{label} geom 第 {} 个点 {axis} 不是数值: {text:?}", i + 1))?;
             if !value.is_finite() {
                 return Err(format!(
-                    "<{}> geom 第 {} 个点 {label} 不是有限数值: {text:?}",
-                    element.name,
+                    "{label} geom 第 {} 个点 {axis} 不是有限数值: {text:?}",
                     i + 1
                 ));
             }
@@ -2621,6 +2704,14 @@ fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
     Ok(points)
 }
 
+/// 解析 `<route geom="[x,y,z;x,y,z]">`（z 缺省按 0；非法坐标报错不静默改文档）。
+fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
+    let Some(raw) = element.attr("geom") else {
+        return Ok(Vec::new());
+    };
+    parse_geom_text(&raw, &format!("<{}>", element.name))
+}
+
 /// 折线二维总长（与 `Road.length` = `<route geom>` 几何长口径一致）。
 fn geom_length(points: &[RoutePoint]) -> f64 {
     points
@@ -2630,7 +2721,7 @@ fn geom_length(points: &[RoutePoint]) -> f64 {
 }
 
 /// 写回 `geom` 的规范文本（固定保留 z；Rust f64 最短往返形态与 Java 接近）。
-fn format_geom(points: &[RoutePoint]) -> String {
+pub fn format_geom(points: &[RoutePoint]) -> String {
     let text: Vec<String> = points
         .iter()
         .map(|p| format!("{:?},{:?},{:?}", p.x, p.y, p.z))
@@ -2639,17 +2730,22 @@ fn format_geom(points: &[RoutePoint]) -> String {
 }
 
 fn validate_geom_points(points: &[RoutePoint], road_no: i32) -> Result<(), String> {
+    validate_geom_points_labeled(points, &format!("路段 {road_no}"))
+}
+
+/// 折线几何校验：至少 2 点、坐标有限、二维总长 > 0；`label` 用于错误文案。
+fn validate_geom_points_labeled(points: &[RoutePoint], label: &str) -> Result<(), String> {
     if points.len() < 2 {
-        return Err(format!("路段 {road_no} geom 至少需要 2 个控制点"));
+        return Err(format!("{label} geom 至少需要 2 个控制点"));
     }
     for (i, p) in points.iter().enumerate() {
         if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
-            return Err(format!("路段 {road_no} geom 第 {} 个点含非有限坐标", i + 1));
+            return Err(format!("{label} geom 第 {} 个点含非有限坐标", i + 1));
         }
     }
     let length = geom_length(points);
     if !(length.is_finite() && length > 0.0) {
-        return Err(format!("路段 {road_no} geom 总长度必须大于 0: {length}"));
+        return Err(format!("{label} geom 总长度必须大于 0: {length}"));
     }
     Ok(())
 }
@@ -2970,6 +3066,39 @@ fn read_rsu(doc: &NetworkDoc) -> (Option<RsuEdit>, usize) {
         );
     }
     main
+}
+
+fn read_greenbelts(doc: &NetworkDoc) -> Result<Vec<GreenbeltEdit>, String> {
+    let Some(section) = doc.section("greenbelts") else {
+        return Ok(Vec::new());
+    };
+    let mut greenbelts = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "greenbelt" {
+            continue;
+        }
+        greenbelts.push(GreenbeltEdit {
+            num: required_i32(element, "num")?,
+            geom: parse_geom_points(element)?,
+            greenbelt_width: optional_f64(element, "greenbeltWidth")?.unwrap_or(0.0),
+        });
+    }
+    Ok(greenbelts)
+}
+
+fn greenbelt_element(greenbelt: &GreenbeltEdit) -> XmlElement {
+    let mut element = XmlElement::new("greenbelt");
+    apply_greenbelt_attrs(&mut element, greenbelt);
+    element
+}
+
+fn apply_greenbelt_attrs(element: &mut XmlElement, greenbelt: &GreenbeltEdit) {
+    element.set_attr("num", greenbelt.num.to_string());
+    element.set_attr("geom", format_geom(&greenbelt.geom));
+    element.set_attr("greenbeltWidth", greenbelt.greenbelt_width.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -5312,5 +5441,137 @@ mod tests {
         let out = model.doc().to_xml();
         assert!(out.contains("<x a=\"1\"/>"), "未知子节点不得被连带删除: {out}");
         assert!(out.contains("<rsus>"), "段内有未知子节点时保留段: {out}");
+    }
+
+    #[test]
+    fn greenbelt_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <greenbelts>
+    <greenbelt num="1" geom="[0,0,0;10,0,0;10,5,0]" greenbeltWidth="3.5" keep="x"/>
+    <x a="1"/>
+  </greenbelts>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let gb = model.greenbelts();
+        assert_eq!(gb.len(), 1);
+        assert_eq!(gb[0].num, 1);
+        assert_eq!(gb[0].greenbelt_width, 3.5);
+        assert_eq!(gb[0].geom.len(), 3);
+        assert!(!model.dirty());
+        // 更新：只改已知属性，未知属性 keep 与未知子节点 <x> 保留。
+        model
+            .update_greenbelt(
+                0,
+                GreenbeltEdit {
+                    num: 2,
+                    geom: vec![
+                        RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                        RoutePoint { x: 20.0, y: 5.0, z: 0.0 },
+                    ],
+                    greenbelt_width: 4.0,
+                },
+            )
+            .expect("更新");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"num="2""#), "{out}");
+        assert!(out.contains(r#"greenbeltWidth="4""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<x a=\"1\"/>"), "未知子节点保留: {out}");
+        assert!(
+            out.contains("geom=\"[0.0,0.0,0.0;20.0,5.0,0.0]\""),
+            "geom 规范文本: {out}"
+        );
+        // 校验失败不改模型
+        let before = model.greenbelts()[0].clone();
+        for bad in [
+            GreenbeltEdit {
+                num: 0,
+                ..before.clone()
+            },
+            GreenbeltEdit {
+                greenbelt_width: 0.0,
+                ..before.clone()
+            },
+            GreenbeltEdit {
+                greenbelt_width: f64::NAN,
+                ..before.clone()
+            },
+            GreenbeltEdit {
+                geom: vec![RoutePoint { x: 0.0, y: 0.0, z: 0.0 }],
+                ..before.clone()
+            },
+            GreenbeltEdit {
+                geom: vec![
+                    RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                    RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                ],
+                ..before.clone()
+            },
+        ] {
+            assert!(model.update_greenbelt(0, bad).is_err());
+        }
+        assert_eq!(model.greenbelts()[0], before, "校验失败不改模型");
+        // 新增重复 num 拒绝；唯一 num 成功。
+        assert!(model
+            .add_greenbelt(GreenbeltEdit {
+                num: 2,
+                geom: before.geom.clone(),
+                greenbelt_width: 1.0,
+            })
+            .is_err());
+        model
+            .add_greenbelt(GreenbeltEdit {
+                num: 3,
+                geom: before.geom.clone(),
+                greenbelt_width: 1.5,
+            })
+            .expect("新增");
+        assert_eq!(model.greenbelts().len(), 2);
+        // 删除第 0 条：未知子节点保留段。
+        model.remove_greenbelt(0).expect("删除");
+        assert_eq!(model.greenbelts().len(), 1);
+        assert_eq!(model.greenbelts()[0].num, 3);
+        let out = model.doc().to_xml();
+        assert!(out.contains("<x a=\"1\"/>"), "{out}");
+        // 删除最后一条后段内仍有未知子节点 ⇒ 保留段。
+        model.remove_greenbelt(0).expect("删除");
+        assert!(model.greenbelts().is_empty());
+        assert!(model.doc().to_xml().contains("<greenbelts>"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_greenbelt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("greenbelt.xml");
+        model
+            .add_greenbelt(GreenbeltEdit {
+                num: 5,
+                geom: vec![
+                    RoutePoint { x: 0.0, y: 0.0, z: 0.0 },
+                    RoutePoint { x: 30.0, y: 0.0, z: 0.0 },
+                ],
+                greenbelt_width: 2.5,
+            })
+            .expect("新增");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.greenbelts().len(), 1);
+        assert_eq!(reloaded.greenbelts()[0].num, 5);
+        assert_eq!(reloaded.greenbelts()[0].greenbelt_width, 2.5);
+        assert_eq!(reloaded.greenbelts()[0].geom.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn greenbelt_reads_missing_section_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无绿化带");
+        assert!(model.greenbelts().is_empty());
+        let bad_geom = NetworkEditModel::from_text(
+            r#"<root><greenbelts><greenbelt num="1" geom="[0,0;1]" greenbeltWidth="2"/></greenbelts></root>"#,
+        );
+        assert!(bad_geom.is_err(), "坏 geom 拒绝");
+        let bad_num = NetworkEditModel::from_text(
+            r#"<root><greenbelts><greenbelt num="x" geom="[0,0;1,0]" greenbeltWidth="2"/></greenbelts></root>"#,
+        );
+        assert!(bad_num.is_err(), "坏 num 拒绝");
     }
 }
