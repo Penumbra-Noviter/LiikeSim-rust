@@ -9,12 +9,12 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（T-910 路段几何编辑、T-912 编辑器体验补齐已完成并归档；剩余 laneNum/连接器重建等候选见 `TECH_DEBT.md` TD-231..TD-233），技术债候选 6（TD-228..TD-233）；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（T-910 路段几何编辑、T-912 编辑器体验补齐、T-911 车道数/节点/连接器重建均已完成并归档；剩余 NMV 物理复刻等候选见 `TECH_DEBT.md` TD-232..TD-233），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
 - **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
-- **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 路网编辑（标量字段、NMV 输入表、应急车道勾选、路段控制点几何编辑与画布拖拽预览，保序 XML 写回与校验；NMV 运行时为确定性简化模型）；`laneNum` 增减、节点移动与连接器重建留待后续（T-911 候选，见 `TO-TICKETS.md` / `TECH_DEBT.md`）；编辑器体验已补齐撤销/重做、保存前差异预览、快捷键、脏关闭确认与最近编辑列表。
+- **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 路网编辑（标量字段、NMV 输入表、应急车道勾选、路段控制点几何编辑与画布拖拽预览，保序 XML 写回与校验；NMV 运行时为确定性简化模型）；`laneNum` 四模式增减、节点坐标表与连接器重建已于批次 156（T-911）补齐；画布拖动节点联动路段端点仍未立项（见 `TECH_DEBT.md`）；编辑器体验已补齐撤销/重做、保存前差异预览、快捷键、脏关闭确认与最近编辑列表。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
 ## 快速开始
