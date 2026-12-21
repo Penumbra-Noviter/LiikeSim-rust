@@ -1,7 +1,7 @@
 # GUI 板块缺口盘点与后续开展方向（调研笔记）
 
-- 日期：2026-12-21；仓库基线 `ce96ab7`（批次 161 收尾）；`research/` 既有 GUI 矩阵：`gui-g3-results-matrix.md`、`gui-g4-road-editor-matrix.md`、`gui-g0-3-decision.md`。
-- 性质：研究笔记（非规范、非工单）。未改源码、未 commit；候选优先级的最终裁决在用户。
+- 初版日期：2026-12-21；本次复核：2026-12-21，仓库基线 `049f4ed`（批次 162 的 P0 已交付，后续 CI 修复已合入）。
+- 性质：研究笔记（非规范、非工单）。本次按当前工作区重排候选；任何开发项仍须从 `TO-TICKETS.md` 显式立项。
 - 一手来源：
   1. 本仓源码：`gui/src/*.rs`、`src/network.rs`、`src/network_edit.rs`、`src/sim/view.rs`、`README.md`、`DEV_LOG.md`、`TECH_DEBT.md`；
   2. 原版 JavaFX 源码（CFR 反编译）：`F:\rs\decompiled\com\nj\simapp\{layout,jfxcontroller,menu,components}\...`；
@@ -12,13 +12,13 @@
 
 ## 一、结论摘要
 
-1. **主链已通，覆盖仍窄**：Rust GUI 已完成「查看器（G0/G1）＋运行期控制（G2）＋结果分析（G3）＋路网编辑（G4，4 张编辑表）」，但它对原版 JavaFX 的 **左栏 13 个编辑模块只覆盖 4 个**（路段/车道、交叉口节点坐标、连接器、非机动车输入），其余 9 个模块（路段类型、冲突区域、信号灯头、车型模版、车辆输入、车辆路径、绿化带、数据采集点、行人输入、断面）没有编辑入口。
-2. **最划算的一批缺口在「已有数据没上屏」**：`FrameView`/`StaticView` 已经带出 `obstacles`、`people`、`rsu`、`detectors`、`lane_overlays`、`capture_points`，但画布只画车道、连接器、信号灯、车辆（`gui/src/app.rs:610-645` 只调 `draw_static`/`draw_signals`/`draw_vehicle_list`），运行期加进来的落石/行人、静态检测点、限速/封闭覆盖层在画布上都看不见。NMV（`src/nmv_runtime.rs`）甚至不在 `FrameView` 里（`src/sim/view.rs` 零 `nmv` 命中）⇒ 要上屏需升 `VIEW_SCHEMA_VERSION`（当前 3）＋ADR。
-3. **第二划算的是「主库已解析、编辑层未开放」的 3 个模块**：车辆输入 `carInputs`（默认路网 6 条）、数据采集点 `dataCapturePoints`（golden `m4_with_dcp` 有现成语料）、静态信号配时 `signalTimings`（默认路网 4 条）。三者的 XML 实体主库已在算/已解析，编辑侧只需按 `NetworkEditModel` 同一模式扩 DTO＋GUI 表（信号配时需要先补静态段解析与写回格式）。
+1. **主链已通，编辑覆盖仍窄**：Rust GUI 已有查看器（G0/G1）、运行期控制（G2）、结果分析（G3）与路网编辑（G4）。批次 162 已新增车辆输入、数据采集点、静态信号配时三张编辑表；对原版 13 个左栏模块，按严格模块口径约 **6/13 有至少部分入口**（路段、节点坐标、信号配时、车辆输入、数据采集点、非机动车输入）；普通连接器是右键菜单能力，不计入左栏 13 项。已覆盖的 6 项中，路段和节点仍不完整，信号配时只编辑静态 XML，未覆盖独立信号灯头实体。路段类型、冲突区域、车型模板、车辆路径、绿化带、行人输入、断面仍无完整编辑能力。
+2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关。还未绘制 `FrameView.detectors` 的实时数值；RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做。NMV 仍不在 `FrameView`，若需显示要增投影字段、升级 `VIEW_SCHEMA_VERSION` 并记录 ADR。
+3. **主库已解析、编辑层未开放的首批三项已完成**：车辆输入、数据采集点、静态信号配时均已由 T-918A/C 增加 DTO、校验、字段级写回与编辑表。静态信号配时目前只改 XML，不改变运行期当前信号；导入/导出独立配时 XML 尚未接线。下一批宜转向「能直接交付用户的发布包」和「具备模型/数据前置的编辑能力」，而不是重复立项这三张表。
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes`、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
-6. **工程/发布缺口**：`dist/` 交付包（v0.2.0）只含 headless `liikesim-rs.exe`，**GUI 不在发布包内**；CI 的 `gui` job 只跑无窗构建/测试/无窗 `--bench`，真实窗口帧率与 GPU 上屏仍靠本地人工；`DEV_LOG.md:122` 记有「GUI debug 全量测试 18 条既有 egui `TexturesDelta` debug 断言失败」（当前按 `--release` 验收）；「最近编辑」与编辑历史不落盘；`gui/src/road_editor.rs` 已 2,953 行，是 GUI 侧最大单文件。
-7. **速度档位**：原版倍速菜单 1/2/4/8/10/20/30/60，Rust GUI 只暴露 0.5/1/2/4（`gui/src/app.rs:38`），且 `controller.rs` 的 worker 是「一个 deadline 走一步」（`controller.rs:158` `interval_for = dt/speed`，上限 `MAX_SPEED=16`）——直接加 8x–60x 按钮会每步发一帧帧事件，需要先把高倍速改成「一次 deadline 批量步进、每渲染帧只发 1 帧」。
+6. **交付与体验仍有未闭环项**：`dist/` 仍是仅含 headless 程序的 v0.2.0 包；CI 已有 GUI release build/test 与无窗 egui 基准，但无真实窗口/GPU 上屏验证（窗口冒烟工具可本地运行）；GUI debug 全量测试仍有 18 条既有 egui `TexturesDelta` 断言失败，现行验收走 release。批次 162 已持久化最近路网与最近编辑文件列表，**没有持久化撤销/重做历史**。`road_editor.rs` 规模仍大，但单纯按行数拆文件没有独立用户收益，应由具体功能增长或可验证维护痛点触发。
+7. **速度档位仍未扩展**：原版有 1/2/4/8/10/20/30/60 倍，Rust GUI 当前仍只暴露 0.5/1/2/4 倍，worker 的速度上限为 16 且按 deadline 单步发帧。若用户需要高倍速，应先定义仿真步进与 UI 刷新节奏，再实现批量步进；不可只加 8x–60x 按钮。
 
 ---
 
@@ -30,7 +30,7 @@
 |---|---|---|
 | 文件 | 导入、保存、另存为、退出 | `新建/上传` 在 FXML 里 `visible="false"` |
 | 列表→路网 | 路口连接器、交叉口、（干线设置 visible=false） | 表格式列表 |
-| 基本数据 | 加载数据 | |
+| 基本数据 | 加载数据 |
 | 信号控制 | 配时计算、信号控制机、导入信号配时、导出信号配时、信号配时设置 | 5 项，对 `SignalTimingEdit/PhaseStateEdit/TrafficControllerEdit/TimeDivision.fxml` |
 | 视图 | 隐藏数据列表；显示/隐藏 路段编号、连接器编号、路口编号；比例尺 10/20/50/100 m | `RootController.java:244-316,629-669` |
 | 配置 | 保存车型参数配置、重置车型参数配置、关闭/开启 V2X 通信功能 | |
@@ -69,36 +69,36 @@
 
 ---
 
-## 三、当前 Rust GUI 已覆盖（基线 `ce96ab7`，152 条 GUI 测试）
+## 三、当前 Rust GUI 已覆盖（原始基线 `ce96ab7`；批次 162 后 GUI release 测试 163 条）
 
 | 块 | 现状 | 证据 |
 |---|---|---|
-| 查看器 | 默认路网/打开路网对话框；播放/暂停/单步/复位；0.5/1/2/4x；画布（车道、连接器、信号灯位圆点、车辆旋转矩形 + 两帧外推平滑）；点选车辆 + 检查器；信号灯/相位时钟面板；底部事件面板（环形 200 条）；右侧实时曲线（速度/加速度/均值，600 点）；嵌入 Noto Sans SC OFL 子集；状态栏 | `README.md:39-41`；`gui/src/{app,render,interp,inspect,signals,events,plot,fonts,net_picker}.rs` |
+| 查看器 | 默认/打开路网；播放/暂停/单步/复位；0.5/1/2/4x；画布及批次 162 的障碍物/行人/RSU/采集点/车道覆盖层/编号/比例尺；车辆检查器、信号面板、事件面板、实时曲线；最近路网记录已落盘 | `README.md`；`gui/src/{app,render,interp,inspect,signals,events,plot,fonts,net_picker,prefs}.rs` |
 | 运行期控制 | 信号相位切换/状态/时长、车道限速/开闭/限行、RSU 目标限速、障碍物（仅落石，主库 `ROCK_TYPE` 硬编码「落石」）、行人添加/移动/移除（待落地语义）；控制结果日志（50 条） | `gui/src/{control,control_panel}.rs`；`src/obstacle.rs:30-44` |
 | 结果分析 | 9 张全局图（6 原 + 相位通行能力/相位延误/路口总延误）＋输入路段/车道后的 3 张周期图；CSV 导出（queue/trajectory；周期 simdelay/simStopTimes）；单图 SVG/PNG | `research/gui-g3-results-matrix.md`；`gui/src/{results,results_panel,chart_export}.rs` |
-| 路网编辑（G4） | 路段表（编号/名称/描述/通行能力/宽度/等级/车道数±）、车道表（限速/宽度/加速/允许/禁行/左右换道/节点 id/应急勾选）、路段几何控制点（数值 + 画布 12px 拾取拖拽，写 `geom`+`length`）、节点 `x/y/z` 元数据表、普通连接器表（新增/删除/重建 shape+length）、NMV 输入表；撤销/重做（100 步）、保存前差异预览、Ctrl+Z/Y/Shift+Z/S、脏关闭确认、最近编辑（内存 8 条）、保存/另存为/重载、`save_and_validate` 原子写回 | `gui/src/road_editor.rs`（2,953 行）；`src/network_edit.rs`；`research/gui-g4-road-editor-matrix.md` |
-| 验证 | 窗口冒烟 `--smoke-seconds/--smoke-speed`、`tools/gui_smoke_check.py`（WorkingSet 阈值 + self-check 10 条）、无窗 egui `--bench`、CI `gui` job（windows-latest，无窗） | `.github/workflows/ci.yml`；`research/gui-g0-3-decision.md` |
+| 路网编辑（G4） | 路段/车道/几何/节点坐标/普通连接器/NMV/车辆输入/采集点/静态信号配时表；撤销重做（100 步）、差异预览、保存/另存为/重载与校验写回；最近编辑文件列表已落盘，撤销栈不落盘 | `gui/src/road_editor.rs`；`src/network_edit.rs`；`research/gui-g4-road-editor-matrix.md` |
+| 文件与验证 | 加密/解密对话框；最近路网/最近编辑文件列表写入配置；CI GUI release 构建/测试/无窗布局基准；本地窗口冒烟与 WorkingSet 检查 | `gui/src/{netfile,prefs}.rs`；`.github/workflows/ci.yml`；`research/gui-g0-3-decision.md` |
 
 ---
 
 ## 四、缺口矩阵
 
-### A. 画布 / 查看器（数据已在 `FrameView`/`StaticView`，GUI 未消费）
+### A. 画布 / 查看器（批次 162 已完成首轮消费；以下列出剩余缺口）
 
 | # | 缺口 | 数据是否可达 | 说明 / 证据 | 量级 |
 |---|---|---|---|---|
-| A1 | 障碍物（落石多边形）不上屏 | ✅ `FrameView.obstacles`（`ObstacleView{id, obstacle_type, center, points}`） | 运行期控制能加落石但画布看不见结果 | S |
-| A2 | 行人不上屏 | ✅ `FrameView.people`（`PersonView{id,x,y,speed,vx,vy,…}`） | 同上，行人添加/移动后画布无反馈 | S |
-| A3 | RSU 圆/控制区不上屏 | ✅ `StaticView.rsu`（`RsuView{name,radius,road_no,enabled,has_vsl_zone}`）、`FrameView.rsu` | 只能看控制面板文字状态 | S |
-| A4 | 数据采集点/检测器不上屏 | ✅ `StaticView.capture_points`、`FrameView.detectors` | 结果面板有数值、画布无位置标记 | S |
-| A5 | 车道运行期覆盖层无高亮 | ✅ `FrameView.lane_overlays`（限速/开闭/禁行） | 运行期改了限速/封道，画布无色差 | S |
+| A1 | 障碍物（落石多边形）不上屏 | ✅ 已完成（T-918B） | 落石多边形/圆点按可用几何绘制 | — |
+| A2 | 行人不上屏 | ✅ 已完成（T-918B） | 绘制行人点与速度方向 | — |
+| A3 | RSU 圆/控制区不上屏 | ✅ 已完成（T-918B） | 按所属路段首条车道中点近似定位覆盖圆；不是精确 RSU 坐标 | — |
+| A4 | 数据采集点/实时检测器值 | 部分：`StaticView.capture_points` 已在批次 162 上屏；`FrameView.detectors` 尚未绘制 | 采集点位置与编号可见；实时检测器值/状态仍只在结果面板 | S |
+| A5 | 车道运行期覆盖层无高亮 | ✅ 已完成（T-918B） | 封闭/限行/限速覆盖层按状态着色 | — |
 | A6 | NMV 智能体不上屏 | ❌ `src/sim/view.rs` 无 `nmv` 字段 | 需给 `FrameView` 加 NMV 投影、`VIEW_SCHEMA_VERSION` 3→4、ADR（参照 TD-219/TD-223 先例）；主库 `Simulator` 已持有 `NmvRuntime` | M |
-| A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 静态视图已含 id/几何 | 原版 `RootController.java:244-316,629-669`；便于对照数值 | S |
+| A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 部分：路段/连接器编号开关与比例尺已完成；路口编号受 `NodeView` 无坐标限制 | 原版 `RootController.java:244-316,629-669`；节点编号需先补充可验证的位置来源 | S |
 | A8 | 倍速档位 8/10/20/30/60x | controller `MAX_SPEED=16` 且一步一帧 | 需要 worker「按 deadline 批量 step，每渲染帧只发 1 帧」的改造（原版 `SimulationScene$Refresh` 即累计阈值驱动，`F:\rs\docs\01 §5`） | M |
 | A9 | 检查器字段与选中对象类型 | `inspector_report` 只覆盖车辆+连接器（`gui/src/inspect.rs:125-135`） | 可扩到路段/信号/RSU 点击选中 | S–M |
 | A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | `NetworkDoc` 可保留未知段；`Network` 不解析 | 原版右键「添加背景图片」+ 锁定/删除；画布绘制需读 `NetworkDoc` | M |
 
-### B. 编辑器：原版左栏 13 个模块的覆盖（4/13）
+### B. 编辑器：原版左栏 13 个模块的覆盖（约 6/13 有至少部分入口）
 
 | 原版模块 | 现状 | 缺口/依赖 | 量级 |
 |---|---|---|---|
@@ -106,12 +106,12 @@
 | 路段类型 | ❌ | 原版 `RdsectTypeService`；主库未解析该段 | M |
 | 交叉口节点 | 部分：仅 `x/y/z` 元数据表；无画布拖动联动端点、无「一键生成连接器」（按进出口方向批量生成） | 节点拖拽联动端点是已登记未立项候选（`research/gui-g4-road-editor-matrix.md §5`） | M–L |
 | 冲突区域 | ❌ | `ConflictService` 16.7 KB；主库无解析 | M |
-| 信号灯头 / 信号配时 | 运行期可改**当前**相位/状态/时长；**静态** `signalTimings`/相位表无编辑器、无导入/导出配时 XML、无 `PhaseStateEdit`、无配时计算/控制机/时段划分 | 主库 `Network.signal_phases` 已解析信号相位；写回 `signalTimings` 需先在 `network_edit` 建 DTO；导入/导出配时参照 `RootLayout.java:292-330` | M（静态编辑）／L（控制机/配时计算） |
+| 信号灯头 / 信号配时 | 静态 `signalTimings` 编辑表 ✅ 批次 162；运行期当前相位/状态/时长可控；导入/导出配时 XML、独立信号灯头实体表、`PhaseStateEdit`、配时计算/控制机/时段划分未做 | T-918A/C 完成 DTO、校验、写回与 GUI 表；导入/导出 XML 可在现有模型上接线；控制机/配时计算需单独产品与内核评估 | M（导入/导出）／L（控制机/配时计算） |
 | 车型模版 | ❌ | 主库只在 `<carInput><vehicleProperties>` 下解析每车输入车型动力参数（`src/network.rs:187-213`），无独立模板表；原版「保存/重置车型参数配置」也缺 | M |
-| 车辆输入 `carInputs` | ❌ | 主库已解析 `Network.car_inputs`（默认路网 6 条）；`end_time = max(carInput.endTime)`；需 `NetworkEditModel` 增 CRUD + GUI 表 | M |
+| 车辆输入 `carInputs` | ✅ 批次 162 | T-918A/C 已加 DTO、CRUD、字段校验、写回与 GUI 表；保存前经 `save_and_validate` 校验 reload 后的 `end_time` | — |
 | 车辆路径 `carRoutes/staticCarRoutes` | ❌ | 主库已解析 `Network.static_routes`（默认 2 条）；原版 `CarRouteService` 45.6 KB（含画布画线 `DrawCRLine`） | M–L |
 | 绿化带 | ❌ | 主库无解析；`GreenbeltService` 7.5 KB | S–M |
-| 数据采集点 `dataCapturePoints` | ❌ | 主库已解析 `Network.capture_points`；golden `tools/golden/m4_datacapture/m4_with_dcp.xml` 可做语料；需要 `NetworkDoc` 编辑 + 画布位置选择 | S–M |
+| 数据采集点 `dataCapturePoints` | ✅ 批次 162 | DTO/CRUD/写回/GUI 表与画布位置标记已做；仍可改善画布选点交互 | — |
 | 行人输入 / 行人区 / 斑马线 / 行人信号 | ❌ | 默认路网已有 `pedInfos/pedAreas/zebraCrossings/pedInputs`，但 `src/network.rs` 解析命中 0；`ZebraLineService` 34.8 KB（含画布框选、行人仿真开关） | L |
 | 断面 `transects` | ❌ | 主库无解析；`TransectService` 14.1 KB（含画布 marker 位置） | M |
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；但 NMV 不上画布（见 A6） | — | — |
@@ -128,10 +128,10 @@
 
 | 缺口 | 说明 | 量级 |
 |---|---|---|
-| 路网文件加密/解密对话框 | 原版 `RootController.java:467-512`；主库 `NetworkDoc` 已支持 base64 包装往返（`research/gui-g4-road-editor-matrix.md §1`），补 UI + 另存为即可 | S |
+| 路网文件加密/解密对话框 | ✅ 已完成（T-918D）：标准 Base64 转换、同目录输出与 GUI 对话框 | — |
 | 信号配时 XML 导入/导出 | 原版 `RootLayout.java:292-330`；需先有静态信号编辑模型 | M（依赖 B 信号配时） |
 | 历史记录菜单（清空记录） | 原版全局 `HistoryRecord`；Rust 只有编辑器内撤销栈 | S |
-| 最近编辑/最近打开落盘 | 当前内存列表，关窗即清空（T-912 注） | S |
+| 最近编辑/最近打开落盘 | ✅ 已完成（T-918D）：最近路网与最近编辑文件列表写入配置；编辑撤销栈仍为内存状态 | — |
 | 左下角数据列表（表格浏览） | 原版底部表 + `路网对象/层/背景` tabs；Rust 编辑表只在「路网编辑」面板内 | M（可作为统一数据浏览器的入口） |
 | 仿真设置（跟驰/换道模型选择） | 原版 `SimulationSettings.fxml`；主库仅 Krauss+LC2013 一套实现，选 IDM/CACC/Platoon 需内核先实现（当前未做） | 产品裁决；内核依赖 |
 | V2X 开关、保存/重置车型参数 | 原版 `配置` 菜单 | S–M（主库通信开关现状待核） |
@@ -142,10 +142,10 @@
 
 | 缺口 | 证据 |
 |---|---|
-| GUI 未进 `dist/` 发布包（v0.2.0 只有 headless `liikesim-rs.exe`） | `dist/RELEASE_NOTES.md`、`dist/使用说明.md` |
-| CI 无真实窗口 job；GPU 上屏耗时不在无窗基准内 | `.github/workflows/ci.yml` `gui` job；`research/gui-g0-3-decision.md`；`TECH_DEBT.md` TD-228/229 残留 |
-| GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败（按 `--release` 验收） | `DEV_LOG.md:122` |
-| 无吸附/搜索/历史持久化 | `research/gui-g4-road-editor-matrix.md §5` |
+| GUI 未进 `dist/` 发布包（当前仓库仍只有 v0.2.0 headless 包） | `dist/RELEASE_NOTES.md`、`dist/使用说明.md`；需为 GUI 设计独立可运行包与说明 |
+| CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`；`research/gui-g0-3-decision.md`；真实窗口冒烟可由本地 `tools/gui_smoke_check.py` 运行 |
+| GUI debug 全量测试仍有 18 条既有 egui `TexturesDelta` 断言失败（批次 162 release 163 条通过） | `DEV_LOG.md`〈批次 162〉否证/边界 |
+| 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233（候选区唯一 GUI 项，待产品裁决） |
 | 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | `reference/known-differences.md #42`；`gui/src/results_panel.rs` |
@@ -154,31 +154,42 @@
 
 ## 五、推荐后续开展方向
 
-### P0（只改 GUI + 极少量 `network_edit`，不触 `src/sim.rs`，默认路径零影响）
+### P0（已完成；不再作为后续计划）
 
-1. **画布叠加层补全（A1–A5、A7）**：把 `FrameView/StaticView` 已知字段画出来——落石多边形、行人点/朝向、RSU 圆与 VSL 区、检测点标记与实时数值、车道覆盖层着色（限速/封闭/禁行/应急），外加编号显示开关与比例尺。全部是只读消费，无 schema 变更，可直接用现有 `--bench`/`gui_smoke_check.py` 回归。
-2. **三个「主库已解析」的编辑模块（B 车辆输入 / 数据采集点 / RSU 静态）**：按 `NetworkEditModel` 现有模式（DTO + 字段校验 + `NetworkDoc` 字段级写回 + `save_and_validate`）扩 `RouteUpdate/LaneUpdate` 风格的结构；GUI 在「路网编辑」面板增表；`m4_with_dcp.xml` 作采集点编辑语料；`carInput` 的 `endTime` 改成会影响 `Network.end_time`，需在保存重载后校验。
-3. **文件与体验小项**：加密/解密对话框（复用 `NetworkDoc` 包装识别）、最近文件/编辑历史落盘（小 JSON，放应用配置目录）、历史记录清空。
-4. **发布与测试卫生**：`scripts/package_dist.ps1` 增 GUI 可执行（及字体说明）；排查 18 条 debug 测试失败（egui `TexturesDelta` debug 断言，应属 egui 版本行为而非产品缺陷，需钉版本/降级断言或在 CI 说明）；给 GUI 冒烟检查器在仓库根提供一键脚本。
+批次 162 的 T-918A–D 已交付：车辆输入/数据采集点/静态信号配时三张表、障碍物/行人/RSU/采集点/车道覆盖层/编号/比例尺、加密/解密对话框、最近路网与最近编辑文件列表持久化及菜单接线。
 
-### P1（需要主库增解析/增写回，仍不动默认仿真路径）
+| 原 P0 项 | 当前结果 | 未覆盖边界 |
+|---|---|---|
+| 画布叠加层、标注与比例尺 | ✅ T-918B | 未画实时 detector 数值；RSU 坐标近似；NodeView 无坐标所以没有路口编号 |
+| 车辆输入/采集点/静态信号配时编辑 | ✅ T-918A/C | 信号配时只改 XML；独立 XML 导入/导出未接线 |
+| 加密/解密、最近文件与编辑历史落盘 | ✅ T-918D | 最近文件列表已持久化；撤销栈与全局历史记录未持久化 |
+| GUI 发布与测试卫生 | ⏳ 未做 | GUI 未进 dist；CI 无真实窗口/GPU job；18 条 debug `TexturesDelta` 失败仍待调查 |
 
-5. **静态信号配时编辑 + 信号配时 XML 导入/导出**：`network_edit` 增 `signalTimings`/`signalPhases` 编辑 DTO（按原版 `SignalTimingEdit.fxml` 字段：编号/相位/信号灯序列/红黄绿时长/周期/相位差），GUI 增表；导入/导出按原版 dialog 语义；G1 靠「不调用即零行为」守护。
-6. **车辆路径 `carRoutes/staticCarRoutes` 编辑**：主库已解析 `static_routes`，编辑侧加 CRUD；画布点选路段序列（参考 `DrawCRLine`），并做「路径引用的路段/车道被删」校验。
-7. **NMV 上屏（A6）**：`FrameView` 增 NMV 投影，`VIEW_SCHEMA_VERSION` 3→4 + ADR（按 TD-219/TD-223 先例），GUI 画 NMV 点/箭头。
-8. **断面的编辑 + 画布 marker**、**绿化带编辑**、**路段类型表**、**冲突区域**、**车型模版**：每项先补 `NetworkDoc`/`Network` 解析与校验测试，再上 GUI 表。
+验收证据：GUI release 163/163、`gate --full` 13/13、窗口冒烟 PASS、G1 不变；详见 `DEV_LOG.md`〈批次 162〉和 `TO-TICKETS.md`。
 
-### P2（产品裁决 / 大改动）
+### P1（建议先完成交付闭环，再扩编辑能力）
 
-9. **画布建路与拓扑交互**：添加路段（`Routecreate`）、路口/路段/匝道连接器绘制（`Node.fxml` 一键生成、`RdConnectorEdit`/`RampConnectorEdit`）、画布节点拖拽联动路段端点、`rdConnector`/`rampConnector` 重建；统一接入撤销栈；属于结构性编辑，需显式 G1 影响评估。
-10. **高倍速播放（8x–60x）**：worker 改「按 deadline 批量步进、每渲染帧一帧」，再放开档位（A8）。
-11. **行人输入/行人区/斑马线/行人信号**：需要主库先解析 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段）并决定是否复刻原版行人仿真的完整语义（当前 `known-differences.md #35/#37` 已登记「车辆不让行」「复位清行人」）。
-12. **原版插件级功能**：信号控制机 / 配时计算 / 时段划分 / 双向绿波 / SUMO 导出 / 仿真设置（IDM 等新跟驰模型）——建议先做产品决策：默认 ❌ 不立项（依赖原版专有工具链或新内核模型），除非明确需要。
-13. **架构整理**：`road_editor.rs` 按表格拆子模块（路线/车道/几何/节点/连接器/NMV），与 `app.rs` 的加载事务、`controller.rs` 的 worker 调度分开；现有 152 条 GUI 测试与 `--bench` 可作搬移护栏。
+1. **GUI 进入发布包**（依赖：确认 GUI 使用场景与包目录结构；不依赖主库功能改动）。为 Windows GUI 生成独立可运行包，包含可执行文件、必要资源/字体许可说明、启动说明与版本信息。验收：干净解压目录可启动 GUI、打开随包或用户指定路网、退出正常；headless 包原有文件与说明无回归。需新工单。
+2. **完成 GUI 验证闭环**（依赖：发布包目标平台）。先调查 18 条 debug `TexturesDelta` 失败并定位到可复现原因，再决定修复或记录上游限制；为发布目标增加可重复窗口冒烟。验收：目标平台窗口启动、打开路网、推进仿真、退出均有机器可判定结果；debug 测试要么全过，要么有最小复现与明确隔离理由。真实 GUI job 是否可放 CI 取决于 runner 桌面能力，不能预设可行。需新工单；与打包可并行调查，但发布验收依赖验证闭环。
+3. **信号配时 XML 导入/导出**（依赖：已完成的 T-918A/C 模型）。复用现有 DTO，先核对真实原版格式，再定义读写、校验与失败原子性。验收：有效样例导入后编辑表逐字段一致；导出再导入语义往返；畸形/缺字段输入拒绝且不改当前路网。需新工单。
+4. **车辆路径编辑**（依赖：`static_routes` 文档字段与路段/车道引用规则核验）。确认引用和保存语义后做 CRUD 与 GUI 表；画布点选路段序列可后置。验收：新增/更新/删除往返；无效路段/车道引用被拒；既有未知 XML 保留。需新工单，可能需主库解析补充。
+5. **NMV 上屏**（依赖：产品确认是否需要显示；需新增只读视图字段）。若纳入，先 ADR 定义 schema 与生命周期，再增 `FrameView` 投影/版本和 GUI 图元。验收：启用 NMV 路网可观察到稳定身份与位置；旧 schema 被拒；无 NMV 路网 G1 不变。需产品裁决后立项。
 
-### 建议的第一刀（若要立刻开工）
+### P2（依赖领域数据、交互设计或产品裁决）
 
-选 **P0-1（画布叠加层）＋ P0-2 中的「车辆输入表」**：前者几乎零风险、用户可见收益最大（运行期加的落石/行人、检测点、车道覆盖层立即在图上可见）；后者补的正是原版左栏使用频率最高、且默认路网直接带 6 条数据、改了就能影响仿真（`endTime`）的编辑入口。
+6. **剩余路网编辑模块**：路段类型、冲突区域、独立车型模板、绿化带、断面、行人输入/区域/斑马线。按单模块先验证 XML 样本和解析依赖，再拆票；验收覆盖真实路网往返、未知段保留及引用完整性。行人项还需处理 `known-differences.md #35/#37` 的运行约束，不合并成宽泛的“复刻原版”工单。
+7. **拓扑交互**：新增/删除路段、节点拖拽联动端点、`rdConnector`/`rampConnector` 重建。依赖引用约束核验与 G1 影响分析；验收证明失败操作回滚、撤销/重做闭环、保存重载拓扑一致。需单独产品/技术决策后立项。
+8. **高倍速播放**：仅在用户明确需要 8x 以上后立项。先定义 deadline 与仿真步数、UI 帧刷新关系；验收需证明仿真时钟推进率、控制响应和事件/结果完整性，不只验证按钮显示。
+9. **原版插件级功能**：信号控制机、配时计算/时段划分、双向绿波、SUMO 导出、新跟驰/换道模型等依赖产品价值与外部/内核能力，维持未立项状态。
+10. **路网编辑器拆分**：只列观察项，不以文件行数作为立项理由。触发条件应是具体变更导致定位/测试/维护成本可量化；验收要求行为零变化并通过现有 GUI release 测试。
+
+### P0 后建议顺序
+
+1. 先做 **GUI 发布包与验证闭环**：已有核心 GUI 能力尚未进入发布包，窗口路径也未自动验证，可降低后续功能的交付风险。
+2. 再做 **信号配时 XML 导入/导出**：复用已落地模型，范围清晰；先核对真实文件格式，再立项。
+3. **车辆路径编辑与 NMV 上屏二选一**：依据产品价值及数据/视图依赖决定，不并行启动；大型编辑模块随后按真实样例和引用复杂度逐项拆分。
+
+上述是研究建议，不代表已立项。当前唯一 GUI 技术债候选 TD-233 是应急车道跨 reload 持久化，属于偏离原版的 XML 扩展，需单独产品裁决，不并入默认顺序。
 
 ---
 
