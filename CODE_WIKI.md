@@ -129,8 +129,13 @@ src/
                  **不依赖内核任何类型**；外部行人从不由内核推进（位置只被 `moveSinglePeople` 改）
   people_api.rs  行人族 5 条命令装配（3 写 + 2 读），五个前缀（`请求失败：` / `添加行人失败：` /
                  `移动行人失败：` / `移除行人失败：` / `获取行人信息失败：`）；四属性回读走 `round_double`
-  nmv_api.rs     非机动车族 5 条命令装配（**零状态**：只复刻参数校验顺序，全部通过后一律
-                 `请求失败：非机动车运行管理器尚未绑定`）；**不实现** runtime / 属性白名单（原版不可达）
+  nmv_api.rs     非机动车族 5 条命令装配（3 写 + 2 读；`Simulator::nmv()` 未绑定回
+                 `请求失败：非机动车运行管理器尚未绑定`，已绑定走 id 列表 JSON / 单查属性 JSON /
+                 中文成功串）；整数 id 解析与 `attributes` 白名单，错误统一 `请求失败：`
+  nmv_runtime.rs 非机动车运行时（`NmvRuntime`：输入表非空绑定、固定种子 SplitMix64、
+                 多类型生成/跨路段路径/跟驰避让墙力步进、外部增移删即时生效、四属性查询/复位）
+  nmv_path.rs    NMV 路径与受力层（crate 私有：路线/曲线几何、Bezier 半径拟合、Social Force
+                 自驱+排斥+墙力、接触衰减与避让目标；无 I/O 依赖）
   prof.rs        可选性能分段计时（`LIIKESIM_PROFILE=1` 开启、默认关闭；非 `LS_*` 开关，不改任何输出）
   proto_util.rs  TD-51 协议工具模块（`java_list` / `java_string_list` / `fail_with` / `REQUEST` /
                  `int_param` / `finite_f32_param` / `string_list` / `int_list` / `java_int_value` /
@@ -193,13 +198,14 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
 | `src/legacy_api.rs` | 489 |
-| `src/lib.rs` | 37 |
+| `src/lib.rs` | 38 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
 | `src/network_edit.rs` | 2924 |
-| `src/nmv_api.rs` | 768 |
-| `src/nmv_runtime.rs` | 455 |
+| `src/nmv_api.rs` | 1031 |
+| `src/nmv_path.rs` | 1151 |
+| `src/nmv_runtime.rs` | 728 |
 | `src/obstacle.rs` | 463 |
 | `src/obstacle_api.rs` | 1203 |
 | `src/people.rs` | 405 |
@@ -241,16 +247,16 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4557 |
+| `src/sim/tests.rs` | 4585 |
 | `src/sim/vehicle.rs` | 557 |
 | `src/sim/view/tests.rs` | 1814 |
 | `src/sim/view.rs` | 1034 |
 | `src/sim/vsl.rs` | 884 |
 | `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1146 |
+| `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **56320** |
+| **合计** | **58054** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

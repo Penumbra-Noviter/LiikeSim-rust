@@ -226,16 +226,27 @@
     对拍语料因此声明 `meta.reset = [start]`。
     出处：源码 `InitUtils.reset:204`、`Simulation.resetSimulation:273`；实测见 `evidence/T-601a.md` §3.1 末段。
 
-38. **非机动车 5 条恒报 `请求失败：非机动车运行管理器尚未绑定`**（原版对这类失败**关连接、零响应**）。
-    原版 5 条命令都先 `NonMotorRuntimeRegistry.requireRuntime()`，而 runtime 的唯一绑定点是 GUI 输入表
-    （`SimulationScene.java:75-79`）⇒ 纯 socket 会话下**恒未绑定**；原版抛未捕获
-    `IllegalStateException`，`ClientHandler.java:29-43` 只捕 `IOException` ⇒ 连接被终结，
-    8/8 条（含 3 条参数错误）在协议面**完全不可区分**。本仓按 D3 改写成 `请求失败：` + 内层串，
-    并**复刻参数校验顺序**（NMV 的四类内层串 `缺少字符串参数` / `缺少整数参数` / `缺少数值参数` /
-    `缺少attributes参数` 都是外层助手在 `requireRuntime()` **之前**抛的）。
-    **不是缺陷**：换成有 GUI 输入表的形态才会生效；当前架构无该通道（§2.0 的 2026-12-05 增补段）。**2026-12-19 起 GUI 不再作为项目排除项**：2026-12-21 批次 153（T-908D）已在 GUI worker 绑定输入表驱动的确定性 NMV 运行时（`src/nmv_runtime.rs`：生成计划/推进/查询，空表不绑定），但 **socket 面仍恒未绑定**（`nmv_api` 未接该运行时，保持本差异的协议契约）；若后续要把 socket 5 条命令切到成功路径，须另立项并更新本差异。
-    出处：源码 `SimulationScene.java:75-79`、`NonMotorRuntimeRegistry.java:29-35`（jar 栈实测 `:30`）、
-    `ClientRequest.java:1646-1862`；实测见 `evidence/T-601a.md` §5（8/8 CLOSED + jar console 逐字栈）。
+38. **非机动车 5 条：空输入表仍报未绑定；有输入表时走本地 NMV 完整复刻运行时**（原版未捕获失败**关连接、零响应**，本仓按 D3 改写为 `请求失败：` + 内层串）。
+    原版 5 条命令先 `NonMotorRuntimeRegistry.requireRuntime()`；空路由网无 `<nonMotorizedVehInput>` 时
+    与旧契约一致恒回 `请求失败：非机动车运行管理器尚未绑定`，参数校验顺序（`缺少字符串参数` /
+    `缺少整数参数` / `缺少数值参数` / `缺少attributes参数` / `attributes必须是列表` /
+    `attributes中包含非字符串类型`）保持在未绑定串之前。**2026-12-21 批次 161（TD-232）起**：路网含
+    NMV 输入时 `Simulator` 绑定 `src/nmv_runtime.rs`（路径/受力层 `src/nmv_path.rs`）并随步推进，
+    socket 走原版成功路径——`getNonMotorIdList` 回 Gson 风格 JSON 字符串数组、`getSingleNonMotorInfo`
+    回属性子集 JSON（4 位小数、键序确定升序）、`addNonMotorXY`/`moveSingleNonMotor`/`removeNonMotor`
+    当刻立即生效并回中文成功串（原版 `Interface/StateChanging/Impl` 经 gateway 直调
+    `SceneManager.apply*`）；查询/重复/未知属性/id 非整数错误串按原版，统一加 `请求失败：`。
+    **实现取舍**（均不影响默认 G1 路径）：① `Math.random()` → 每 runtime 固定种子 SplitMix64
+    （横向偏移与类型/颜色两次抽样，`reset` 复位种子），同输入可复现；② 接触衰减墙钟
+    `currentTimeMillis()` → 仿真毫秒 `sim_time*1000`；③ 路径横向限值按 `NVMDataInitUtils` 默认
+    `ROAD_WIDTH=3.0` 取 `max(0.2, 3.0/2-0.9)=0.6`，曲线半径限值按当前段宽 clamp；④ 原版
+    `Arc.contains` 四角判定无 JavaFX 等价实现，按 `fully_inside=false`，保留 `distance<0.5` 避让；
+    ⑤ `rdConnector` 直线支（angle<10°）原版强转 `QuadCurveTo` 会异常，本实现跳过曲线只接下一路段；
+    ⑥ 路线段表用全局递增段索引（原版 `segmentIdStart=roadNo` 可能覆盖）；⑦ 外部命令与
+    `agents`/id 列表采用插入序（原版列表序），重复校验按解析后的整数 id。
+    出处：源码 `SimulationScene.java:75-79`、`NonMotorRuntimeRegistry.java:29-35`、
+    `ClientRequest.java:1646-1862`、`SceneManager.java:510-548`。
+    实测见 `evidence/T-601a.md` §5（旧未绑定 8/8 CLOSED）；新路径单测见 `src/nmv_api.rs` 与 `src/nmv_runtime.rs`。
 
 39. **`getSinglePeopleInfo` 的 JSON 键序是确定升序，大数文本形态可能与原版分叉**。
     本实现按键名升序输出（`angle` / `xCoordinate` / `yCoordinate` / `zCoordinate`）；原版是 Gson 迭代

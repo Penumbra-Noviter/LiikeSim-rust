@@ -211,26 +211,33 @@
 | `unified_lane_engine_reindexes_inner_connectors_and_updates_width` | `src/network_edit.rs:2832` |
 | `default_network_if_present_loads_edits_and_saves` | `src/network_edit.rs:2858` |
 | `save_and_validate_writes_file_under_original_wrapping` | `src/network_edit.rs:2889` |
-| `nmv_commands_are_all_claimed` | `src/nmv_api.rs:316` |
-| `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/nmv_api.rs:328` |
-| `nmv_commands_always_report_unbound` | `src/nmv_api.rs:347` |
-| `nmv_get_single_validation_order` | `src/nmv_api.rs:374` |
-| `nmv_add_validation_order` | `src/nmv_api.rs:408` |
-| `nmv_move_and_remove_validation_order` | `src/nmv_api.rs:462` |
-| `nmv_snake_case_aliases` | `src/nmv_api.rs:495` |
-| `all_id_commands_share_one_missing_id_response` | `src/nmv_api.rs:555` |
-| `nmv_id_list_zero_param_validation` | `src/nmv_api.rs:594` |
-| `nmv_never_returns_success_or_attribute_whitelist` | `src/nmv_api.rs:612` |
-| `first_present_falls_back_only_when_primary_null` | `src/nmv_api.rs:635` |
-| `int_value_truncates_and_saturates_like_java` | `src/nmv_api.rs:656` |
-| `helper_shape_strings_are_distinct` | `src/nmv_api.rs:682` |
-| `nmv_attributes_explicit_null_is_missing_at_socket_layer` | `src/nmv_api.rs:726` |
-| `nmv_api_does_not_touch_simulator_state` | `src/nmv_api.rs:759` |
-| `empty_inputs_do_not_bind` | `src/nmv_runtime.rs:359` |
-| `schedule_matches_original_formula_and_edge_cases` | `src/nmv_runtime.rs:365` |
-| `update_spawns_by_schedule_moves_and_is_deterministic` | `src/nmv_runtime.rs:380` |
-| `external_add_move_query_remove_and_errors` | `src/nmv_runtime.rs:409` |
-| `xml_parser_reads_nmv_inputs_section` | `src/nmv_runtime.rs:438` |
+| `nmv_commands_are_all_claimed` | `src/nmv_api.rs:435` |
+| `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/nmv_api.rs:447` |
+| `nmv_commands_always_report_unbound` | `src/nmv_api.rs:466` |
+| `nmv_get_single_validation_order` | `src/nmv_api.rs:493` |
+| `nmv_add_validation_order` | `src/nmv_api.rs:527` |
+| `nmv_move_and_remove_validation_order` | `src/nmv_api.rs:581` |
+| `nmv_snake_case_aliases` | `src/nmv_api.rs:614` |
+| `all_id_commands_share_one_missing_id_response` | `src/nmv_api.rs:674` |
+| `nmv_id_list_zero_param_validation` | `src/nmv_api.rs:713` |
+| `nmv_bound_commands_success_and_error_paths` | `src/nmv_api.rs:724` |
+| `first_present_falls_back_only_when_primary_null` | `src/nmv_api.rs:883` |
+| `int_value_truncates_and_saturates_like_java` | `src/nmv_api.rs:904` |
+| `helper_shape_strings_are_distinct` | `src/nmv_api.rs:930` |
+| `nmv_attributes_explicit_null_is_missing_at_socket_layer` | `src/nmv_api.rs:974` |
+| `nmv_bound_write_commands_keep_outer_validation_before_id_parse` | `src/nmv_api.rs:1005` |
+| `builds_curve_and_next_straight_for_rd_connector` | `src/nmv_path.rs:1073` |
+| `straight_rd_connector_skips_curve_without_panicking` | `src/nmv_path.rs:1090` |
+| `route_target_tracks_lane_offset_and_curve_tangent` | `src/nmv_path.rs:1102` |
+| `forces_include_self_propulsion_repulsion_and_wall` | `src/nmv_path.rs:1129` |
+| `external_add_move_remove_queue_order_is_in_runtime_tests` | `src/nmv_path.rs:1147` |
+| `empty_inputs_do_not_bind` | `src/nmv_runtime.rs:543` |
+| `schedule_matches_original_formula_and_edge_cases` | `src/nmv_runtime.rs:549` |
+| `update_spawns_with_type_distribution_terminal_and_determinism` | `src/nmv_runtime.rs:564` |
+| `cross_road_path_advances_curve_and_reaches_end` | `src/nmv_runtime.rs:598` |
+| `external_commands_apply_immediately_and_match_socket_contract` | `src/nmv_runtime.rs:650` |
+| `reset_restores_time_agents_and_rng` | `src/nmv_runtime.rs:690` |
+| `xml_parser_reads_nmv_inputs_section` | `src/nmv_runtime.rs:711` |
 | `vertex_count_is_in_6_to_13_and_varies` | `src/obstacle.rs:232` |
 | `vertex_angles_are_exactly_two_pi_over_n` | `src/obstacle.rs:256` |
 | `radius_within_0_7_to_1_3_of_size` | `src/obstacle.rs:280` |
@@ -798,6 +805,7 @@
 | `stat_edge_time_series_uses_explicit_ids_slice_not_step_ids_field` | `src/sim/tests.rs:4464` |
 | `step_publishes_sorted_snapshot_for_post_step_reads_and_skips_removed_ids` | `src/sim/tests.rs:4516` |
 | `update_vehicles_returns_sorted_snapshot_and_leaves_step_ids_to_step` | `src/sim/tests.rs:4546` |
+| `simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist` | `src/sim/tests.rs:4560` |
 | `static_view_carries_the_schema_version_and_is_deterministic` | `src/sim/view/tests.rs:26` |
 | `roads_lanes_connectors_nodes_are_sorted_by_their_contract_keys` | `src/sim/view/tests.rs:36` |
 | `curved_connector_is_sampled_as_an_eleven_point_bezier` | `src/sim/view/tests.rs:94` |
@@ -909,5 +917,5 @@
 | `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
 | `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
 
-共 **898** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+共 **906** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
 <!-- doc_sync:end -->

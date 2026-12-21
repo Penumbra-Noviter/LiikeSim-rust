@@ -23,7 +23,7 @@
 | 编辑 DTO 与校验 | ✅ `src/network_edit.rs`：路段/车道标量更新（含 `inputLeftLine`/`inputRightLine`/route `length`）、路段控制点几何（`RoutePoint`、`geom` 写回 `[x,y,z;…]` 并同步 `length`，非法几何阻断且不污染文档）、NMV 输入增删改、字段校验、写前临时文件经 `load_network` 校验 | 已接 GUI（T-908C/T-910B）；`laneNum`/拓扑字段未开放（T-911） |
 | 仿真路网模型 | `src/network.rs` 只保留仿真字段并新增只读 `nmv_inputs`；`Network` 不保存原始 DOM | 编辑层不要改 `Network` 解析契约（G1 冻结）；编辑器独立持有 `NetworkDoc` |
 | GUI 界面 | 只读地图/车辆、G2 运行期控制、G3 结果分析、G4 左侧「路网编辑」面板（三表、路段几何控制点表、脏标记、保存前差异预览、撤销/重做、快捷键、脏关闭确认、最近编辑、保存/另存为、重载）；勾选「地图拖拽控制点」后画布金色折线/圆点覆盖层预览、12 px 拾取拖拽；批次 156 补齐车道数四模式增减（外侧/内侧 × 增/减）、节点 `x/y/z` 坐标表、连接器表（新增/删除/重建 shape+length） | 无（G4 第二段已闭合；`rdConnector`/`rampConnector` 重建、画布节点拖拽联动路段端点仍为未立项候选，见 §5） |
-| NMV 仿真绑定 | 主库 `src/nmv_runtime.rs`：输入表→生成计划/推进/查询，确定性简化模型；GUI worker 非空输入绑定、空表不绑定（`WorkerCore::nmv`）；socket `nmv_api` 5 条仍保持未绑定退化契约 #38 | 物理/避让模型简化；socket 面是否切换成功路径见 TD-232 |
+| NMV 仿真绑定 | 主库 `src/nmv_runtime.rs` + `src/nmv_path.rs`（`Simulator` 持有并每步推进）：输入表→生成计划/多类型/跨路段路径/跟驰避让墙力，空表不绑定；socket `nmv_api` 5 条已随批次 161（TD-232）切到绑定成功路径，空表仍保持未绑定契约 #38 | 已完整复刻原版 nmvsim 核心路径，取舍记 known-differences #38 |
 | 应急车道 | `LaneState.emergency` 覆盖 + `lane_open` 闸门（拒绝出发/换出，目标选择按原版只看限行）；GUI 车道表「应急」复选框写线属性并即时下发 `SetLaneEmergency`；`emergency` 不落盘（known-differences #64） | 若产品需要跨 reload 保留须扩展 XML 属性并获批（TD-233） |
 | 复现窗口性能门 | ✅ `--smoke-seconds` / `--smoke-speed`（86c289f）；批次 158 补齐：`--bench` 增加无窗 egui 布局/细分（T-914A）、`tools/gui_smoke_check.py` 自动解析 `[smoke]` + WorkingSet 采样（T-914B）、CI `gui` job 构建/测试/无窗基准（T-914C） | 无（TD-228/TD-229 已关闭；GPU 上屏耗时与 CI 真实窗口 job 为已记录边界，后者依赖可显示桌面 runner） |
 
@@ -63,5 +63,5 @@
 | TD-231 / T-910（已完成，批次 154：1e9394c + da2e293） | 路段几何控制点编辑：主库 `geom` 写回并同步折线总长 `length`（`RoutePoint`/`RouteUpdate.geom`/`RouteEdit.geom`）；GUI 面板选路段、x/y/z 数值编辑、插入/删除点（至少 2 点）；画布金色覆盖层预览与 12 px 拾取拖拽；仅几何 dirty 时重写 `geom`/`length` 文本；不涉及 `laneNum`/连接器重建 | 默认路网/G1 零影响（已验）；未做吸附（T-912 已补撤销重做） |
 | TD-231 / T-911（已完成，批次 156：efca9ea / 65347d2 / b68db30 / a7a00c3 / 2c75b63） | 车道数与几何拓扑编辑：`laneNum` 四模式增减（外侧/内侧 × 增/减）、车道宽度落位（`route.width` = Σ 车道宽）、节点 `x/y/z` 元数据编辑、连接器重建（shape 4 点 + length 按 `drawPath` 三支，对齐原版 `ConnectorXmlUtils.createConnectors` / `Connector.setPointsGeom` 语义） | 已交付；多段折线取首/末段法向（票面允许的简化），rd/ramp 只保留不重建；画布节点拖拽联动路段端点仍未立项 |
 | TD-231 / T-912（已完成，批次 155） | 编辑器体验补齐：撤销/重做（快照历史）、保存前差异对比（确认后才写盘）、快捷键 Ctrl+Z/Y/Shift+Z/S、脏关闭提示（退出/收起面板/重载/最近打开）、最近编辑（内存、去重、上限 8） | 不落盘最近列表（窗口关闭即清空）；未做吸附/搜索/撤销历史持久化（非本轮范围） |
-| TD-232（候选） | NMV 物理/避让/类型与路径传播完整复刻（`nmvsim` `SceneManager` 的跟驰/避让/跨路段），并决策 socket `nmv_api` 5 条是否切换成功路径 | 需要完整读原版 `nmvsim` 类并更新 known-differences #38 与对拍语料；当前 GUI 运行时是可用的确定性简化版 |
+| TD-232（已消费） | NMV 物理/避让/类型与路径传播完整复刻（`nmvsim` `SceneManager` 的跟驰/避让/跨路段），socket `nmv_api` 5 条切入成功路径 | 批次 161 已实现（`nmv_path.rs`/`nmv_runtime.rs`/`nmv_api.rs`），known-differences #38 更新，空输入未绑定契约保持 |
 | TD-233（候选） | 应急车道 `emergency` 跨 save→reload 持久化扩展（新增 XML 属性） | 与 known-differences #64 冲突，属有偏产品扩展，需用户明确批准并记 ADR |

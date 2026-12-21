@@ -54,7 +54,9 @@
 | `obstacle_api.rs` | M5 障碍物族 2 条命令（1 写 + 1 读）的参数解析与响应串、3 属性白名单、`COMMANDS` 命令表驱动的 `dispatch`（族入口，表内 2 条；批次 128 / T-128G）；入口 `f32` 窄化、三属性回读 `round_double` | 不改仿真语义（只调 `Simulator::place_rock` 与 `ObstacleTable` 读访问器）；**不建模车辆受阻**（`wiki/socket-api.md` §2.10 末） |
 | `people.rs` | 行人状态的**唯一存储**（`PeopleTable`：顺序 id 列表 + 三队列）与落地语义：写侧 `push_add` / `push_move` / `push_remove` / `process_pending`，读侧 `has_id` / `len` / `ids` / `get` / `pending_counts`（`clear` 已随 T-125D 删；复位走 `Simulator::reset()` 整对象重建） | 不做协议 I/O、不拼响应串、**不依赖内核任何类型**；**不推进行人**（外部行人只由命令改位置） |
 | `people_api.rs` | M6 行人族 5 条命令（3 写 + 2 读）的参数解析与响应串、四属性白名单、`COMMANDS` 命令表驱动的 `dispatch`（族入口，表内 5 条；批次 128 / T-128G）；`peopleId` 只收 JSON 字符串 + 早失败；入口 `f32` 窄化、四属性回读 `round_double` | 不改仿真语义（只调 `Simulator::people`（`PeopleTable`）的写/读方法与 `proto_util` 纯函数；内核**没有** `Simulator::place_person`，入队全在 `people_api` 私有 `place_person`）；**不做 vehicle 让行**（`wiki/socket-api.md` §2.11） |
-| `nmv_api.rs` | M6 非机动车族 5 条命令的**参数校验顺序**（零状态）+ `COMMANDS` 命令表驱动的 `dispatch`（族入口，表内 5 条；批次 128 / T-128G）：全部通过后一律 `请求失败：非机动车运行管理器尚未绑定` | 不实现 runtime / 状态机 / 几何 / 属性白名单；**不物化成功串**（原版不可达，无消费者的 `const` 会破 `^warning:` 门） |
+| `nmv_runtime.rs`（crate 私有） | 非机动车运行时（`NmvRuntime`）：`bind` 空输入不绑定；生成计划、固定种子 SplitMix64 类型/颜色抽样、跨路段路径推进、跟驰/避让/墙力步进、外部 add/move/remove 即时生效、四属性查询与复位 | 不做协议解析/文本拼装（协议层在 `nmv_api`）；不依赖 `Simulator`（由 `Simulator` 持有并每步调用） |
+| `nmv_path.rs`（crate 私有） | NMV 路径/受力纯几何层：路线与曲线几何、`rdConnector` Bezier 半径拟合、`Segment`/`AgentPath`/`PhysicsState`/`Neighbor`、自驱+排斥+墙力计算与避让目标 | 不做 I/O、不读网络文件、不持全局状态 |
+| `nmv_api.rs` | M6 非机动车族 5 条命令（3 写 + 2 读）的参数解析与响应串、`COMMANDS` 命令表驱动的 `dispatch`（族入口，表内 5 条；批次 128 / T-128G）；未绑定回未绑定串，已绑定走原版成功/错误串与 JSON 属性子集 | 不实现运行时/几何；只调 `Simulator::nmv()` / `nmv_mut()` 与 `proto_util` 纯函数；整数 id 解析与 `attributes` 白名单留在协议层 |
 | `result.rs` | T-801 结果记账的**唯一存储**（`ResultRecorder`：`BTreeMap<车辆编号, 有序采样>` + 队列表）与两份 CSV 文本：`push_trajectory` / `push_queue_row` / `record_step` / `clear` / 两个 `*_csv_text`；口径细节见 `wiki/socket-api.md` §2.12 | 不做协议 I/O、**不写仿真器任何字段**（只借只读引用）、不参与任何排序键 / 随机源；不落盘（那是 `result_api`） |
 | `queue_stat.rs` | **队列聚合口径的唯一实现**（TD-91，从 `result.rs` 切走的一种变化原因）：哪些车参与（在路段相位 `on_road_phase()` + `speed < 0.1`）、车道范围（`node_id != 0`）、长度用**几何折线长** − 车里程、`floor()` 且起点 `0.0`；唯一公开入口 `record_queue` | **不碰任何文本拼装**（队列 CSV 的列序 / `CRLF` / 数值文本与轨迹 CSV 是**同一种**变化原因 ⇒ 留 `result.rs`）；不写 `Simulator` 任何字段（只读）；不排序行（最终序在 `queue_csv_text`） |
 | `result_api.rs` | T-801 结果族 1 条命令（`showSimulationResult`）：表头 + 行文本 → 两份文件（命名让位 / 各自独立容错 / 写失败仍回成功串）；`COMMANDS` 命令表驱动的 `dispatch` 是族入口（批次 128 / T-128H）；**落盘根概念的单一 owner**：`DEFAULT_RESULT_DIR` + `resolve_result_dir`（CLI 覆盖优先；批次 144 / TD-218） | 不聚合（只问 `ResultRecorder` 要文本）；**不读客户端参数**（落盘根是构造期注入的 `C:\simfiles\`） |
@@ -67,7 +69,8 @@
 LCG 本身是 `sim::lcg` 的 `pub(crate)` 单份实现）⇒ 无环；`obstacle_api` / `people_api` 才是反向依赖 `sim` 的那一层。
 `network.rs` 与 `geom.rs` **不依赖任何上层模块**（`geom` 只依赖 `network` 的类型）；
 `vehicle_api` / `road_api` / `lane_api` / `detector_api` / `obstacle_api` / `people_api` / `result` 不反被 `sim` 依赖（方向永远是"协议层调内核"）；
-`nmv_api` **不读仿真状态**（终态串与参数无关，只走 `proto_util::fail_with`），故不属"协议层调内核"那一条也不构成例外；
+`nmv_api` 属「协议层调内核」：经 `Simulator::nmv()/nmv_mut()` 读写绑定的 `NmvRuntime`，不直接触达内核字段；
+`nmv_runtime` / `nmv_path` 与 `obstacle.rs` / `people.rs` 同层（内核依赖它们、它们不依赖内核），由 `Simulator` 持有并在 `step` 内推进；
 `legacy_api` 依赖 `vehicle_api`（`vehicle_attrs` 唯一实现），`vehicle_api` 不反向依赖它；
 `road_api` 与 `lane_api` **互不依赖**（同级的两个族入口，分别由 `Family::Road` / `Family::Lane` 分派，见 `CONSENSUS.md` §10 的订正）；
 `command_table` 被 8 个实体协议族消费（`api → command_table → sim`，依赖方向不倒置；批次 130 / T-130A），不依赖 `protocol`；`result_api` / `legacy_api` 保留各自专属 `Handler` 表。

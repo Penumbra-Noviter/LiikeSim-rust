@@ -361,7 +361,7 @@ JSON 走**键集合 + 值**比（`tools/m2_parity_diff.py` 的 `set_text` / `jso
 
 ### 2.11 M6 新增 10 条（`src/people_api.rs::dispatch` / `src/nmv_api.rs::dispatch`，**两个族入口：表内 5 + 5 条**）
 
-> 行人 5 条（**真实现，状态在内核**）+ 非机动车 5 条（**忠实复刻的退化族，零状态**）。
+> 行人 5 条（**真实现，状态在内核**）+ 非机动车 5 条（**真实现，运行时绑定于路网 NMV 输入表**）。
 > 返回形态按 §2.5 分类：`getPeopleIdList` 属「Java List 文本」、`getSinglePeopleInfo` 属「JSON」、
 > 其余 8 条属「中文成功串 / 失败串」。**协议面 57 → 67**。
 
@@ -389,25 +389,29 @@ JSON 走**键集合 + 值**比（`tools/m2_parity_diff.py` 的 `set_text` / `jso
 改状态侧 `行人 {id} 已存在，无法重复生成` / `行人 {id} 不在路网中` **id 两侧各一空格**。
 第 1 段先于第 3 段是**实测结论**（P18：不存在 id + 坏 `attributes` ⇒ 报 id 错而不是形态错）。
 
-**非机动车族 5 条（`src/nmv_api.rs`）——退化族：只复刻校验顺序，终态串恒「未绑定」**
+**非机动车族 5 条（`src/nmv_api.rs`）——路网含 `<nonMotorizedVehInput>` 时绑定运行时；空表保持未绑定契约**
 
-| 命令 | 校验顺序（不可换） |
-|---|---|
-| `getNonMotorIdList` | **零校验**（连参数都不读） |
-| `getSingleNonMotorInfo` | `nonMotorId` → `attributes` 缺失 → 非列表 → 元素类型 |
-| `addNonMotorXY` | `nonMotorId` → `nonMotorTypeId` → `x` → `y` → `z` → `angle` |
-| `moveSingleNonMotor` | `nonMotorId` → `x` → `y` → `z` → `angle` |
-| `removeNonMotor` | `nonMotorId` |
+| 命令 | 校验顺序（不可换） | 已绑定返回 |
+|---|---|---|
+| `getNonMotorIdList` | **零校验**（连参数都不读） | JSON 字符串数组（如 `["1","2"]`；原版 `agents` 插入序） |
+| `getSingleNonMotorInfo` | `nonMotorId` → `attributes` 缺失 → 非列表 → 元素类型 | 属性子集 JSON（4 位小数，键序确定升序） |
+| `addNonMotorXY` | `nonMotorId` → `nonMotorTypeId` → `x` → `y` → `z` → `angle` | 逐字 `添加非机动车成功`（当刻生效） |
+| `moveSingleNonMotor` | `nonMotorId` → `x` → `y` → `z` → `angle` | 逐字 `移动非机动车成功`（当刻生效） |
+| `removeNonMotor` | `nonMotorId` | 逐字 `移除非机动车成功`（当刻生效） |
 
-全部通过后**一律** `请求失败：非机动车运行管理器尚未绑定`（原版 `NonMotorRuntimeRegistry.java:29-35`
-抛 `IllegalStateException`，未捕获异常 ⇒ 关连接零响应；本仓按 D3 改写成 `请求失败：` + 内层串）。
-参数错的四类内层串：`缺少字符串参数` / `缺少整数参数` / `缺少数值参数` / `缺少attributes参数` /
-`attributes必须是列表` / `attributes中包含非字符串类型`（复刻 `ClientRequest.java:1646-1862` 的外层助手）。
-`nonMotorId` 支持 `nonMotorId` / `non_motor_id` 两种键（`first_present` 别名）；NMV 的整数取值是
-`Number.intValue()` 语义（**向零截断 + 饱和**），**不是**行人族的 `Integer.parseInt`（只收整值浮点）——
-两族刻意不同，不可抽公共 helper。
+外层参数校验全部通过后：空输入表 ⇒ `请求失败：非机动车运行管理器尚未绑定`；已绑定 ⇒ 解析整数 id
+（失败 `请求失败：非机动车ID必须是整数: {raw}`）并按原版执行——不存在 `请求失败：非机动车 {id} 不在路网中`
+（remove 加 `，无法移除`）、重复 add `请求失败：非机动车 {id} 已存在，无法重复生成`、未知属性
+`请求失败：未知非机动车参数请求: {attr}`。参数错的四类内层串：`缺少字符串参数` / `缺少整数参数` /
+`缺少数值参数` / `缺少attributes参数` / `attributes必须是列表` / `attributes中包含非字符串类型`
+（复刻 `ClientRequest.java:1646-1862` 的外层助手）。`nonMotorId` 支持 `nonMotorId` /
+`non_motor_id` 两种键；NMV 的整数取值是 `Number.intValue()` 语义（**向零截断 + 饱和**），**不是**
+行人族的 `Integer.parseInt`（只收整值浮点）——两族刻意不同，不可抽公共 helper。
+NMV 入口数值不窄化 f32（原版形参 `double`）；外部 add/move/remove 由 `Simulator::nmv_mut()` 当刻
+落地，`Simulator::step()` 内每步推进 `NmvRuntime::update(dt)`（原版 `SceneManager.update` 顺序：
+推进个体后生成到期个体）。路径/受力/类型分布取舍见 `reference/known-differences.md` #38。
 
-**四条不可换的契约（都踩过坑）**
+**四条不可换的契约（行人族，都踩过坑）**
 
 1. **pending 边界**：`add` / `move` / `remove` 在**命令时刻只查表、只入队**，落地发生在下一次
    `step()` 的**单点**（§3 第 19 条）。⇒ 同一窗口两次 `add("1")` **都成功**（族内查重看表不看 pending），
@@ -429,12 +433,10 @@ JSON 走**键集合 + 值**比（`tools/m2_parity_diff.py` 的 `set_text` / `jso
 | `getSinglePeopleInfo` 的 `-2^30` 缺省坐标 | 四个取值函数只在该命令内调用，而段 2 已做存在性校验 ⇒ 不可达 |
 | NMV 的 `attributes不是列表类型`（行人族那条串） | 外层 `listValue` 已保证是 `List` ⇒ NMV 侧的形态判断恒假；两族串**不同层不同义** |
 | NMV 的 `nonMotorTypeId == null ⇒ 1` 兜底 | socket 面 `intValue(null)` 先抛 `缺少整数参数`，兜底拿不到 null |
-| NMV 的 3 条成功串 | 必须先绑定 runtime（原版唯一绑定点是 GUI 输入表，当前架构无该通道）⇒ 当前永不可达；不物化 `const`（会破 `^warning:` 门）；2026-12-19 起 GUI 不再排除，接入 GUI 输入表后需补齐成功串 |
-| 行人 social-force 推进 / 车辆让行顾问 / `externalControlled` 标志 | 见 `PROJECT_REFERENCE.md` §4 #35 / #38；前者会让默认路径出现原版没有的分叉，后两者在原版本路网无消费者 |
+| 车辆对行人/NMV 的让行顾问 | 未接入主仿真（`PROJECT_REFERENCE.md` §4 #35 / #38）；NMV 运行时仅在显式 NMV 输入表绑定后生效 |
 
-**本族零新增开关**（仍 25 个 `LS_*`）：能力面由命令调用触发，不调用即零行为 ——
-默认路径（`traj_diag`）从不调行人/NMV 命令 ⇒ 三个 pending 队列恒空、`process_pending()` 是空表上的
-空操作 ⇒ **轨迹逐字节不变**（G1 背书）。机制级论证见 `CONSENSUS.md` §4。
+**本族零新增开关**（仍 25 个 `LS_*`）：能力面由命令调用与 NMV 输入表触发，无输入即 `Simulator::nmv()`
+为 `None`（未绑定）⇒ 默认路径（`traj_diag` / G1 路网无 NMV 输入）不执行 `nmv.update`、轨迹逐字节不变（G1 背书）。
 
 ### 2.12 T-801 新增 1 条（`src/result_api.rs::dispatch`，**第 9 族「结果族」：表内 1 条**）
 
