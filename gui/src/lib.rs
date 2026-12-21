@@ -11,6 +11,7 @@ pub mod chart_export;
 pub mod control;
 pub mod control_panel;
 pub mod controller;
+pub mod data_list;
 pub mod events;
 pub mod fonts;
 pub mod inspect;

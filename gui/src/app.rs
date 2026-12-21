@@ -22,6 +22,7 @@ use crate::controller::{
 use crate::control_panel::{self, ControlContext, ControlPanel};
 use crate::events::{self, EventLog};
 use crate::fonts;
+use crate::data_list::BottomTab;
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::interp::{self, FrameInterpolator};
 use crate::net_picker::{self, NetworkPicker, PickerAction};
@@ -278,6 +279,8 @@ pub struct GuiApp {
     geo_drag: Option<usize>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
     events: EventLog,
+    /// 底部面板当前页签（事件 / 路网对象）。
+    bottom_tab: BottomTab,
     /// 帧间平滑状态（最近两帧 + 到达时刻）。
     interp: FrameInterpolator,
     /// 实时曲线系列历史（按接受帧采样；epoch 变化清空）。
@@ -368,6 +371,7 @@ impl GuiApp {
             overlay_stats: render::OverlayStats::default(),
             geo_drag: None,
             events: EventLog::default(),
+            bottom_tab: BottomTab::default(),
             interp: FrameInterpolator::default(),
             history: SeriesHistory::default(),
             net_path,
@@ -992,7 +996,40 @@ impl GuiApp {
         egui::Panel::bottom("events")
             .resizable(true)
             .default_size(110.0)
-            .show(ui, |ui| self.events_panel_ui(ui));
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.bottom_tab == BottomTab::Events, "事件")
+                        .clicked()
+                    {
+                        self.bottom_tab = BottomTab::Events;
+                    }
+                    if ui
+                        .selectable_label(self.bottom_tab == BottomTab::Objects, "路网对象")
+                        .clicked()
+                    {
+                        self.bottom_tab = BottomTab::Objects;
+                    }
+                });
+                ui.separator();
+                match self.bottom_tab {
+                    BottomTab::Events => self.events_panel_ui(ui),
+                    BottomTab::Objects => {
+                        let rows = crate::data_list::data_rows(
+                            self.view.static_view.as_deref(),
+                            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+                        );
+                        let clicked = crate::data_list::data_list_ui(
+                            ui,
+                            &rows,
+                            self.selection.target(),
+                        );
+                        if let Some(target) = clicked {
+                            self.selection.select(Some(target));
+                        }
+                    }
+                }
+            });
         let editor_action = if self.editor.visible {
             egui::Panel::left("road_editor")
                 .resizable(true)
