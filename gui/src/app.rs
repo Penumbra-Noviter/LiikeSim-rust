@@ -283,7 +283,16 @@ impl GuiApp {
         smoke: Option<SmokeConfig>,
     ) -> Self {
         install_fonts(&cc.egui_ctx);
-        let ctx = cc.egui_ctx.clone();
+        Self::new_with_ctx(cc.egui_ctx.clone(), net_path, dt, smoke)
+    }
+
+    /// 无窗口基准用构造器（`--bench` 的 egui 布局段）：不创建 eframe 窗口/帧，只装字体并启动 worker。
+    pub fn new_headless(ctx: &Context, net_path: PathBuf, dt: f64) -> Self {
+        install_fonts(ctx);
+        Self::new_with_ctx(ctx.clone(), net_path, dt, None)
+    }
+
+    fn new_with_ctx(ctx: Context, net_path: PathBuf, dt: f64, smoke: Option<SmokeConfig>) -> Self {
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let handle = WorkerHandle::spawn(net_path.clone(), dt, notify);
         if let Some(cfg) = smoke {
@@ -394,6 +403,13 @@ impl GuiApp {
                 self.picker.close();
             }
         }
+    }
+
+    /// 无窗口跑一帧完整 UI：tick fps、吸收 worker 事件、然后布局全部面板（`--bench` 用）。
+    pub fn bench_frame(&mut self, ui: &mut egui::Ui) {
+        self.fps.tick();
+        self.drain_events();
+        self.ui_content(ui);
     }
 
     /// 当前选中车辆的检查器报告（无选中时为 `None`）。
@@ -747,6 +763,13 @@ impl eframe::App for GuiApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui_content(ui);
+    }
+}
+
+impl GuiApp {
+    /// 应用根界面（eframe `App::ui` 与无窗口 `bench_frame` 共用同一份布局代码）。
+    fn ui_content(&mut self, ui: &mut egui::Ui) {
         // 窗口退出请求先经过编辑器脏状态检查；确认退出时 allow_close 放行。
         if !self.allow_close && self.editor.dirty() && ui.ctx().input(|i| i.viewport().close_requested()) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);

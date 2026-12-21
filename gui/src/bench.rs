@@ -1,11 +1,16 @@
 //! 无窗性能基准：`--bench <N>`。
 //!
-//! 实测 `Simulator::view_frame(seq)` 的 DTO 构建耗时与 DTO JSON 体积，
-//! 作为 G0-3（是否扩大 GUI 范围）的 Rust 侧数据；不启动窗口、不依赖 GPU。
-//! 注意：本基准测不到 egui 布局/绘制与 GPU 上屏耗时，不能替代真实窗口帧率。
+//! 两段实测：
+//! 1. `Simulator::view_frame(seq)` 的 DTO 构建耗时与 DTO JSON 体积（无窗、不依赖 GPU）；
+//! 2. 无窗 egui 布局 + tessellation：用真实 [`GuiApp`] 整个面板树跑 `Context::run_ui` 并
+//!    `tessellate`，记录每帧 UI 耗时与形状/顶点规模（批次 158 / T-914A）。
+//!
+//! 注意：两段都测不到 GPU 上屏耗时与真实窗口帧率（后者由 `--smoke-seconds` + `tools/gui_smoke_check.py`）。
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
 
 use liikesim_rs::network::load_network;
 use liikesim_rs::sim::Simulator;
@@ -45,6 +50,22 @@ pub struct BenchReport {
     pub total_wall_ms: f64,
     /// 每秒推进的仿真步数（steps / wall）。
     pub steps_per_sec: f64,
+    /// 无窗 UI 布局计时帧数（`steps` 上限 60）。
+    pub ui_frames: usize,
+    /// 单帧 UI（完整面板布局 + tessellate）耗时 p50（微秒）。
+    pub ui_us_p50: f64,
+    /// 单帧 UI 耗时 p95（微秒）。
+    pub ui_us_p95: f64,
+    /// 单帧 UI 耗时 p99（微秒）。
+    pub ui_us_p99: f64,
+    /// 单帧 UI 耗时最大值（微秒）。
+    pub ui_us_max: f64,
+    /// 单帧 UI 耗时平均值（微秒）。
+    pub ui_us_mean: f64,
+    /// 每帧生成的 `ClippedShape` 数平均值。
+    pub ui_shapes_mean: f64,
+    /// 每帧 tessellate 后的网格顶点数平均值。
+    pub ui_vertices_mean: f64,
 }
 
 /// 最近秩百分位（`p ∈ [0, 100]`；输入须已升序且非空）。
@@ -113,6 +134,43 @@ pub fn run_bench(net_path: &Path, dt: f64, steps: usize) -> Result<BenchReport, 
         0.0
     };
 
+    // 第二段：无窗 egui 布局 + tessellation（真实 GuiApp 全界面）。
+    let ui_frames = steps.min(60);
+    let ctx = egui::Context::default();
+    let mut app = crate::app::GuiApp::new_headless(&ctx, net_path.to_path_buf(), dt);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    let raw_input = || egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    // 预热：让 worker 的 Static/Frame 事件到达并完成首帧字体/布局缓存。
+    for _ in 0..5 {
+        let output = ctx.run_ui(raw_input(), |ui| app.bench_frame(ui));
+        let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut ui_us = Vec::with_capacity(ui_frames);
+    let mut ui_shapes_sum = 0usize;
+    let mut ui_vertices_sum = 0usize;
+    for _ in 0..ui_frames {
+        let t0 = Instant::now();
+        let output = ctx.run_ui(raw_input(), |ui| app.bench_frame(ui));
+        ui_shapes_sum += output.shapes.len();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let mut vertices = 0usize;
+        for primitive in &primitives {
+            if let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive {
+                vertices += mesh.vertices.len();
+            }
+        }
+        ui_vertices_sum += vertices;
+        ui_us.push(t0.elapsed().as_nanos() as f64 / 1000.0);
+    }
+    let ui_us_mean = ui_us.iter().sum::<f64>() / ui_us.len() as f64;
+    let mut sorted_ui_us = ui_us;
+    sorted_ui_us.sort_by(|a, b| a.total_cmp(b));
+    let ui_us_max = *sorted_ui_us.last().unwrap_or(&0.0);
+
     Ok(BenchReport {
         steps,
         static_json_bytes: static_bytes,
@@ -130,6 +188,14 @@ pub fn run_bench(net_path: &Path, dt: f64, steps: usize) -> Result<BenchReport, 
         vehicles_mean,
         total_wall_ms,
         steps_per_sec,
+        ui_frames,
+        ui_us_p50: percentile_sorted(&sorted_ui_us, 50.0),
+        ui_us_p95: percentile_sorted(&sorted_ui_us, 95.0),
+        ui_us_p99: percentile_sorted(&sorted_ui_us, 99.0),
+        ui_us_max,
+        ui_us_mean,
+        ui_shapes_mean: ui_shapes_sum as f64 / ui_frames as f64,
+        ui_vertices_mean: ui_vertices_sum as f64 / ui_frames as f64,
     })
 }
 
@@ -141,7 +207,9 @@ pub fn format_report(report: &BenchReport) -> String {
          frame_view_json_bytes min={} mean={:.1} max={} last={}\n\
          view_frame_us p50={:.2} p95={:.2} p99={:.2} max={:.2} mean={:.2}\n\
          vehicle_count min={} max={} mean={:.2}\n\
-         total_wall_ms={:.2} steps_per_sec={:.1}",
+         total_wall_ms={:.2} steps_per_sec={:.1}\n\
+         ui_egui_us p50={:.2} p95={:.2} p99={:.2} max={:.2} mean={:.2} frames={}\n\
+         ui_egui_shapes_mean={:.1} ui_egui_vertices_mean={:.1}",
         report.steps,
         report.static_json_bytes,
         report.frame_json_min,
@@ -158,6 +226,14 @@ pub fn format_report(report: &BenchReport) -> String {
         report.vehicles_mean,
         report.total_wall_ms,
         report.steps_per_sec,
+        report.ui_us_p50,
+        report.ui_us_p95,
+        report.ui_us_p99,
+        report.ui_us_max,
+        report.ui_us_mean,
+        report.ui_frames,
+        report.ui_shapes_mean,
+        report.ui_vertices_mean,
     )
 }
 
@@ -217,8 +293,17 @@ mod tests {
         assert!(report.steps_per_sec.is_finite());
         assert!(report.vehicles_mean >= report.vehicles_min as f64);
         assert!(report.vehicles_mean <= report.vehicles_max as f64);
+        assert_eq!(report.ui_frames, 5);
+        assert!(report.ui_us_mean >= 0.0);
+        assert!(report.ui_us_max >= report.ui_us_p99);
+        assert!(report.ui_us_p99 >= report.ui_us_p95);
+        assert!(report.ui_us_p95 >= report.ui_us_p50);
+        assert!(report.ui_shapes_mean > 0.0);
+        assert!(report.ui_vertices_mean > 0.0);
         let text = format_report(&report);
         assert!(text.contains("view_frame_us"));
         assert!(text.contains("vehicle_count"));
+        assert!(text.contains("ui_egui_us"));
+        assert!(text.contains("ui_egui_shapes_mean"));
     }
 }
