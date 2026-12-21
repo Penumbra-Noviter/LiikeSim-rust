@@ -264,6 +264,8 @@ pub struct Simulator {
     /// **全限定路径**：本字段只在这里与 `new_with_config` 各出现一次，为它加一行 `use`
     /// 会多出一个「语句位」（票面 DoD：本票 `src/sim.rs` 只允许 4 处改动）。
     people: crate::people::PeopleTable,
+    /// 非机动车运行时（`<nonMotorizedVehicles>` 非空时绑定；空输入为 `None`，保持未绑定契约）。
+    nmv: Option<crate::nmv_runtime::NmvRuntime>,
     /// 障碍物形状的**独立**随机种子（私有：种子不出现在协议面）。
     ///
     /// 协议层经 [`Self::place_rock`] 放入一块落石 —— 内核把种子借给
@@ -488,6 +490,7 @@ impl Simulator {
     pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
         crate::prof::init_from_env();
         let merge_control = MergeControl::new(&net);
+        let nmv = crate::nmv_runtime::NmvRuntime::bind(&net.nmv_inputs, &net);
         let mut sim = Self {
             net,
             // 建表需要 &self.net，故先放空表，结构体构造完再填（见本函数末尾）
@@ -499,6 +502,7 @@ impl Simulator {
             // 行人表：**空表起步**，只由 `addPeopleXY` 命令入队、`step()` 末尾落地
             //（默认路径恒空 ⇒ `process_pending` 零次进入 ⇒ G1 不变）
             people: crate::people::PeopleTable::default(),
+            nmv,
             // 形状种子：独立常量（与 `rng` 可辨识地不同），`reset()` 复位成同一常量
             obstacle_rng: OBSTACLE_RNG_SEED,
             time: 0.0,
@@ -622,6 +626,16 @@ impl Simulator {
         &self.net
     }
 
+    /// 非机动车运行时只读视图（空 NMV 输入表时为 `None`）。
+    pub fn nmv(&self) -> Option<&crate::nmv_runtime::NmvRuntime> {
+        self.nmv.as_ref()
+    }
+
+    /// 非机动车运行时可变视图（供协议命令入队外部操作）。
+    pub fn nmv_mut(&mut self) -> Option<&mut crate::nmv_runtime::NmvRuntime> {
+        self.nmv.as_mut()
+    }
+
     /// 当前整秒时刻只读视图（原 `sim.time`；注意与 [`Self::current_time`] 的「time + timeStep」
     /// 语义不同：本访问器给的是已推进整秒 `self.time`）。
     pub fn time(&self) -> f64 {
@@ -739,6 +753,10 @@ impl Simulator {
         {
             let _g = crate::prof::guard(crate::prof::STEP_OTHER);
             self.people.process_pending();
+            let dt = self.dt;
+            if let Some(nmv) = &mut self.nmv {
+                nmv.update(dt);
+            }
         }
         // 步末写回字段：此后才对外可读（`vehicle_samples_from_step_ids` 的步后外读契约），
         // 同时是下一拍 `update_vehicles` 开头 `mem::take` 的 `String` 回收源（TD-183/199）。

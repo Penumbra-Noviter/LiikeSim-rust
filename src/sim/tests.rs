@@ -4555,3 +4555,31 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
             "update_vehicles 不再写字段（步末才由 step() 写回）"
         );
     }
+
+    /// T-917C：`Simulator` 持有 NMV 运行时并在每步推进；空输入表保持未绑定。
+    #[test]
+    fn simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist() {
+        let mut net = Network::default();
+        net.roads.insert(1, straight_road_t102(1, 100.0, 1));
+        net.nmv_inputs = vec![crate::nmv_runtime::NmvInput {
+            start_time: 0,
+            end_time: 1,
+            road_no: 1,
+            fino: 1,
+            fi_name: "非机动车输入1".to_string(),
+            volume: 1,
+        }];
+        let mut sim = Simulator::new(net, 0.1);
+        assert!(sim.nmv().is_some(), "非空 NMV 输入表必须绑定");
+        assert_eq!(sim.nmv().unwrap().agent_count(), 0);
+        assert!(sim.nmv_mut().is_some());
+        sim.step();
+        let runtime = sim.nmv().unwrap();
+        assert!((runtime.sim_time() - 0.1).abs() < 1e-9, "step 内按 dt 推进");
+        assert_eq!(runtime.agent_count(), 1, "schedule 0s 个体在首步生成");
+
+        let mut empty = Simulator::new(Network::default(), 0.1);
+        assert!(empty.nmv().is_none(), "空输入表不绑定");
+        empty.step();
+        assert!(empty.nmv().is_none(), "空输入表始终不绑定");
+    }
