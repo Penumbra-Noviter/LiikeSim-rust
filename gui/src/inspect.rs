@@ -1,8 +1,8 @@
 //! 点击拾取与检查器模型（纯逻辑，可无窗口单测）。
 //!
 //! 拾取按**几何**：把指针的屏幕坐标反投影到世界坐标，算它到各对象的距离，取拾取容差内最近者：
-//! 车辆（旋转矩形）→ 信号灯节点（`NodeView.position`）→ 路段（车道中心线，容差含半车道宽）→
-//! 采集点（`capture_point_world`）→ RSU（覆盖圆内，`rsu_anchor_world` 近似圆心）。
+//! 车辆（旋转矩形）→ 信号灯节点（`NodeView.position`）→ 采集点（`capture_point_world`）→
+//! 路段（车道中心线，容差含半车道宽）→ RSU（覆盖圆内，`rsu_anchor_world` 近似圆心）。
 //! 不做「屏幕中心点距离」的简化——放大后车长可达上百像素，点车头会被判成没点中。
 //!
 //! 检查器只读：不持有 `Simulator`，只从 `StaticView` / `FrameView` join（车型、连接器、相位、检测器值）。
@@ -171,7 +171,7 @@ pub fn pick_target(
             continue;
         }
         match best_signal {
-            Some((best, _)) if distance >= best => {}
+            Some((best_dist, best_id)) if (distance, signal.node_id) >= (best_dist, best_id) => {}
             _ => best_signal = Some((distance, signal.node_id)),
         }
     }
@@ -192,7 +192,7 @@ pub fn pick_target(
             continue;
         }
         match best_capture {
-            Some((best, _)) if distance >= best => {}
+            Some((best_dist, best_id)) if (distance, capture.id) >= (best_dist, best_id) => {}
             _ => best_capture = Some((distance, capture.id)),
         }
     }
@@ -216,7 +216,8 @@ pub fn pick_target(
                 continue;
             }
             match best_road {
-                Some((best, _)) if distance >= best => {}
+                Some((best_dist, best_edge)) if (distance, road.edge) >= (best_dist, best_edge) => {
+                }
                 _ => best_road = Some((distance, road.edge)),
             }
         }
@@ -1068,6 +1069,34 @@ mod tests {
     }
 
     #[test]
+    fn distance_to_polyline_measures_segments_and_rejects_degenerate() {
+        let line = [[0.0, 0.0], [40.0, 0.0]];
+        assert_eq!(distance_to_polyline(&line, [5.0, 3.0]), Some(3.0), "垂距");
+        assert_eq!(distance_to_polyline(&line, [0.0, 0.0]), Some(0.0), "端点上");
+        assert_eq!(
+            distance_to_polyline(&line, [50.0, 0.0]),
+            Some(10.0),
+            "超出末端的投影 clamp 到端点"
+        );
+        assert_eq!(
+            distance_to_polyline(&line, [-5.0, 0.0]),
+            Some(5.0),
+            "超出起点的投影 clamp 到端点"
+        );
+        // 折线拐角：点到两段中最近段。
+        let bend = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        assert_eq!(distance_to_polyline(&bend, [12.0, 2.0]), Some(2.0));
+        // 退化/非有限 ⇒ None。
+        assert_eq!(distance_to_polyline(&[], [0.0, 0.0]), None);
+        assert_eq!(distance_to_polyline(&[[0.0, 0.0]], [0.0, 0.0]), None);
+        assert_eq!(
+            distance_to_polyline(&[[0.0, 0.0], [f64::NAN, 0.0]], [0.0, 0.0]),
+            None
+        );
+        assert_eq!(distance_to_polyline(&line, [f64::NAN, 0.0]), None);
+    }
+
+    #[test]
     fn pick_target_prefers_vehicle_signal_road_capture_and_rsu() {
         let cam = camera(); // 屏幕中心 (400,300) = 世界 (5,0)，10 px/米
         let view = static_objects();
@@ -1110,6 +1139,39 @@ mod tests {
             pick_target(&cam, rect(), Some(&road_only), Some(&no_vehicle), pos2(400.0, 300.0)),
             Some(Target::Road(1)),
             "世界 (5,0) 在路段中心线上"
+        );
+        // 路段容差含半车道宽：世界 (5, 3.0) → 屏幕 (400, 270)，到中心线 3.0 m ≤ 半宽 2 + 容差 1.4
+        // 且 > 纯容差 1.4 ⇒ 仍命中路段（去掉半宽会变 None）；世界 (5, 3.5) → 屏幕 (400, 265) ⇒ 不命中。
+        assert_eq!(
+            pick_target(&cam, rect(), Some(&road_only), Some(&no_vehicle), pos2(400.0, 270.0)),
+            Some(Target::Road(1)),
+            "半车道宽计入容差"
+        );
+        assert_eq!(
+            pick_target(&cam, rect(), Some(&road_only), Some(&no_vehicle), pos2(400.0, 265.0)),
+            None,
+            "超出半宽 + 容差"
+        );
+        // RSU 半径判定：世界 (45, 0) → 屏幕 (800, 300)；距锚点 (20,0) 25 m > 半径 20，距路段端点 5 m > 3.4
+        // ⇒ None（把半径判定删掉会误选 RSU）。
+        assert_eq!(
+            pick_target(&cam, rect(), Some(&road_view), Some(&no_vehicle), pos2(800.0, 300.0)),
+            None,
+            "RSU 圆外不命中"
+        );
+        // 平距 tie：同位置两个采集点（9 与 8）取 id 小者 8。
+        let mut tied_capture = road_view.clone();
+        tied_capture.capture_points.push(liikesim_rs::sim::view::CapturePointView {
+            id: 8,
+            name: "P8".to_string(),
+            road_no: 1,
+            lane_no: 1,
+            location: 30.0,
+        });
+        assert_eq!(
+            pick_target(&cam, rect(), Some(&tied_capture), Some(&no_vehicle), pos2(650.0, 300.0)),
+            Some(Target::CapturePoint(8)),
+            "同位置采集点取编号小者"
         );
         // 把车道移开，单独验证采集点命中：车道在 y=50，采集点在 y=0（其位置由车道几何决定，
         // 因此改为车道 y=0、点选在采集点处且把路段几何移出容差不可行）——改用无路段的视图：
@@ -1278,6 +1340,31 @@ mod tests {
         let rsu = inspector_report(&Target::Rsu, Some(&objects), None).expect("RSU 报告");
         let capture =
             inspector_report(&Target::CapturePoint(9), Some(&objects), None).expect("采集点报告");
+        // 带运行期灯色与当前秒检测器值的信号/采集点报告（覆盖 UI 的 Some 分支）。
+        let mut live_frame = frame_with(Vec::new());
+        live_frame.signals = vec![SignalStateView {
+            node_id: 7,
+            phase: 1,
+            phase_duration: 20,
+            next_phase: 2,
+            cycle_time: 40,
+            lights: vec![liikesim_rs::sim::view::LinkLightView {
+                link_index: 1,
+                light: "green".to_string(),
+            }],
+        }];
+        live_frame.detectors = vec![liikesim_rs::sim::view::DetectorView {
+            id: 9,
+            road_no: 1,
+            lane_no: 1,
+            vehicle_num: 3,
+            average_speed: Some(8.5),
+        }];
+        let live_signal = inspector_report(&Target::Signal(7), Some(&objects), Some(&live_frame))
+            .expect("信号报告");
+        let live_capture =
+            inspector_report(&Target::CapturePoint(9), Some(&objects), Some(&live_frame))
+                .expect("采集点报告");
         let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             inspector_ui(ui, None);
             inspector_ui(ui, Some(&absent));
@@ -1290,6 +1377,8 @@ mod tests {
             inspector_ui(ui, Some(&signal));
             inspector_ui(ui, Some(&rsu));
             inspector_ui(ui, Some(&capture));
+            inspector_ui(ui, Some(&live_signal));
+            inspector_ui(ui, Some(&live_capture));
         });
     }
 }

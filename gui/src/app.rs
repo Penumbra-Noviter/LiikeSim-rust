@@ -268,6 +268,7 @@ pub struct GuiApp {
     fps: FpsCounter,
     draw_stats: DrawStats,
     /// 当前选中车辆（点击画布拾取；epoch 变化时清除）。
+    /// 当前选中对象（`inspect::Target`；车辆高亮用 `selected()`）。
     selection: Selection,
     /// 叠加层开关（顶栏「图层/标注」；默认叠加层开、编号标注关、比例尺 50 m）。
     layers: render::LayerOptions,
