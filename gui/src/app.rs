@@ -23,7 +23,7 @@ use crate::control_panel::{self, ControlContext, ControlPanel};
 use crate::events::{self, EventLog};
 use crate::fonts;
 use crate::data_list::BottomTab;
-use crate::inspect::{self, InspectorReport, Selection};
+use crate::inspect::{self, InspectorReport, Selection, Target};
 use crate::interp::{self, FrameInterpolator};
 use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::netfile::{self, CipherDialog};
@@ -494,6 +494,13 @@ impl GuiApp {
         self.results.visible = !self.results.visible;
         if self.results.visible {
             let _ = self.handle.send(SimCommand::RefreshResults);
+        }
+    }
+
+    /// 数据列表点击结果写入选中态（`None` = 无点击，不改选中）。
+    fn apply_data_list_click(&mut self, clicked: Option<Target>) {
+        if let Some(target) = clicked {
+            self.selection.select(Some(target));
         }
     }
 
@@ -1024,9 +1031,7 @@ impl GuiApp {
                             &rows,
                             self.selection.target(),
                         );
-                        if let Some(target) = clicked {
-                            self.selection.select(Some(target));
-                        }
+                        self.apply_data_list_click(clicked);
                     }
                 }
             });
@@ -1791,6 +1796,51 @@ mod tests {
         );
         assert!(!should_auto_refresh_results(false, false, true));
         assert!(!should_auto_refresh_results(true, false, true), "Reset 不触发刷新");
+    }
+
+    #[test]
+    fn bottom_tabs_default_events_and_objects_tab_selects_from_data_list() {
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "liikesim_gui_data_list_{}_{}.xml",
+            std::process::id(),
+            id
+        ));
+        std::fs::write(&path, MINIMAL_XML).expect("写临时路网");
+        let ctx = eframe::egui::Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .view
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        assert_eq!(app.bottom_tab, BottomTab::Events, "底部页签默认事件");
+        // 两个页签都能 headless 渲染（事件 / 路网对象）。
+        let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
+            app.bench_frame(ui);
+        });
+        app.bottom_tab = BottomTab::Objects;
+        let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
+            app.bench_frame(ui);
+        });
+        let rows = crate::data_list::data_rows(app.view.static_view.as_deref(), None);
+        assert!(
+            rows.iter().any(|r| r.section == "路段" && r.target == Some(Target::Road(1))),
+            "路网对象页签应列出路段行: {rows:?}"
+        );
+        // 点击结果写入选中态；None 不改选中。
+        app.apply_data_list_click(Some(Target::Road(1)));
+        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        app.apply_data_list_click(None);
+        assert_eq!(
+            app.selection.target(),
+            Some(&Target::Road(1)),
+            "None 点击不改选中"
+        );
+        drop(app);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

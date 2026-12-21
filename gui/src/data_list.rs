@@ -389,6 +389,91 @@ mod tests {
     }
 
     #[test]
+    fn data_list_ui_click_returns_target_and_selection_paints_background() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let ctx = egui::Context::default();
+        let view = static_view();
+        let frame = frame();
+        let rows = data_rows(Some(&view), Some(&frame));
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0));
+        let clicked: Rc<RefCell<Option<Target>>> = Rc::new(RefCell::new(None));
+        let render = |raw: egui::RawInput, clicked: &Rc<RefCell<Option<Target>>>| {
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if let Some(target) = data_list_ui(ui, &rows, None) {
+                        *clicked.borrow_mut() = Some(target);
+                    }
+                });
+            });
+        };
+        // 扫描 y 找到一行可选行，按下 + 释放模拟点击。
+        let mut hit = None;
+        'outer: for y in (8..380).step_by(4) {
+            *clicked.borrow_mut() = None;
+            let pos = pos2(40.0, y as f32);
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(rect);
+            raw.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ];
+            render(raw, &clicked);
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(rect);
+            raw.events = vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }];
+            render(raw, &clicked);
+            if let Some(target) = clicked.borrow().clone() {
+                hit = Some(target);
+                break 'outer;
+            }
+        }
+        assert!(hit.is_some(), "点击数据列表某行应返回其 target");
+        // 选中行绘制选中背景：选中 Road(1) 比未选中多至少一个填充矩形。
+        let count_fills = |selected: Option<Target>| -> usize {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(rect);
+            let out = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = data_list_ui(ui, &rows, selected.as_ref());
+                });
+            });
+            fn count(shape: &egui::Shape, n: &mut usize) {
+                match shape {
+                    egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT => *n += 1,
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            count(s, n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut n = 0;
+            for clipped in &out.shapes {
+                count(&clipped.shape, &mut n);
+            }
+            n
+        };
+        let unselected = count_fills(None);
+        let selected = count_fills(Some(Target::Road(1)));
+        assert!(
+            selected > unselected,
+            "选中行必须画出选中背景（is_selected 生效）：{selected} vs {unselected}"
+        );
+    }
+
+    #[test]
     fn data_list_ui_renders_headlessly() {
         let ctx = egui::Context::default();
         let view = static_view();
