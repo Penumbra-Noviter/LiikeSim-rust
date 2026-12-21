@@ -87,6 +87,8 @@ pub struct RouteEdit {
     pub width: f64,
     /// `roadLevel`。
     pub road_level: String,
+    /// `typeId`（路段类型；只读。车辆路径画布选线据此拒绝进口道/隧道/收费站 6/8/9）。
+    pub type_id: i32,
     /// `length`（应急车道线属性 `{length},S,WHITE;` 的来源；编辑几何后由折线重算）。
     pub length: f64,
     /// `upNodeId`（连接器 `nodeId` 取自下游路段的 `upNodeId`）。
@@ -2068,6 +2070,7 @@ fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
             lane_num: optional_i32(element, "laneNum")?.unwrap_or(0),
             width: optional_f64(element, "width")?.unwrap_or(0.0),
             road_level: element.attr("roadLevel").unwrap_or_default().to_string(),
+            type_id: optional_i32(element, "typeId")?.unwrap_or(0),
             length: optional_f64(element, "length")?.unwrap_or(0.0),
             up_node_id: optional_i32(element, "upNodeId")?.unwrap_or(0),
             down_node_id: optional_i32(element, "downNodeId")?.unwrap_or(0),
@@ -2921,6 +2924,33 @@ mod tests {
         assert!(model.lanes()[1].acceleration);
         assert_eq!(model.nmv_inputs().len(), 1);
         assert_eq!(model.nmv_inputs()[0].fi_name, "非机动车A");
+    }
+
+    #[test]
+    fn reads_route_type_id_with_default_zero() {
+        let xml = r#"<root><routes>
+          <route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]" typeId="10"/>
+          <route roadNo="2" length="100.0" geom="[0,0,0;100,0,0]"/>
+          <route roadNo="3" length="100.0" geom="[0,0,0;100,0,0]" typeId="6"/>
+        </routes></root>"#;
+        let model = NetworkEditModel::from_text(xml).expect("解析 typeId");
+        assert_eq!(model.routes()[0].type_id, 10);
+        assert_eq!(model.routes()[1].type_id, 0);
+        assert_eq!(model.routes()[2].type_id, 6);
+        // 只读字段不进入 RouteUpdate：更新其它属性后 typeId 原样保留。
+        let mut model = model;
+        model
+            .update_route(
+                1,
+                RouteUpdate {
+                    name: Some("改名".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("更新路段");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"typeId="10""#), "{out}");
+        assert!(out.contains(r#"typeId="6""#), "{out}");
     }
 
     #[test]
