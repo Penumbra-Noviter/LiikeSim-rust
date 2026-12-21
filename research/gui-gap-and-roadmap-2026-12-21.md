@@ -146,7 +146,7 @@
 | GUI 未进 `dist/` 发布包 | ✅ 已完成（批次 163 / T-919B）：`scripts/package_gui_dist.ps1` 产出 `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS），不改 headless `package_dist.ps1` 产物与说明 |
 | CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI debug+release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`（批次 163 增 debug test）；`research/gui-g0-3-decision.md`；真实窗口/归档冒烟由本地 `tools/gui_smoke_check.py [--archive]` 运行（批次 163 新增归档模式） |
 | GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 180 绿（批次 166 后），CI 双档覆盖 |
-| 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
+| 无吸附/搜索/撤销历史持久化 | ✅ 部分完成（批次 180 / T-936A）：几何区路段搜索（编号/名称过滤下拉）与拖拽吸附（12px 容差、可开关）；撤销/重做栈仍不持久化；最近编辑文件列表已落盘 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233 已按原版不落盘复核关闭（批次 168） |
 | 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | ✅ 部分完成（批次 173 / T-929A）：打开面板与到达 `end_time` 自动发 `RefreshResults`（不自动弹面板、不自动写文件，#42 保持）；仍可手动刷新 | `reference/known-differences.md #42`；`gui/src/{app,results_panel}.rs` |
