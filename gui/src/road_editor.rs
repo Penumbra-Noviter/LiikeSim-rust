@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    ConnectorKey, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint,
-    RouteUpdate,
+    CapturePointEdit, CarInputEdit, ConnectorKey, LaneChangeMode, LaneUpdate, NetworkEditModel,
+    NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, SignalTimingEdit,
 };
 
 use crate::camera::Camera;
@@ -82,6 +82,15 @@ enum EditorCommand {
     AddNmv,
     UpdateNmv(usize),
     RemoveNmv(usize),
+    AddCarInput,
+    UpdateCarInput(usize),
+    RemoveCarInput(usize),
+    AddCapturePoint,
+    UpdateCapturePoint(usize),
+    RemoveCapturePoint(usize),
+    AddSignalTiming,
+    UpdateSignalTiming(usize),
+    RemoveSignalTiming(usize),
     RequestSavePreview,
     RequestSaveAsPreview(String),
     ConfirmSavePreview,
@@ -197,6 +206,168 @@ impl NmvRow {
     }
 }
 
+/// 车辆输入（`<carInput>`）草稿行：字段 string 化，应用时解析并交由模型校验。
+#[derive(Clone)]
+struct CarInputRow {
+    cino: String,
+    ci_name: String,
+    road_no: String,
+    node_id: String,
+    start_time: String,
+    end_time: String,
+    volume: String,
+    big_car_ratio: String,
+    mid_car_ratio: String,
+    small_car_ratio: String,
+}
+
+impl CarInputRow {
+    fn from_edit(e: &CarInputEdit) -> Self {
+        Self {
+            cino: e.cino.to_string(),
+            ci_name: e.ci_name.clone(),
+            road_no: e.road_no.to_string(),
+            node_id: e.node_id.to_string(),
+            start_time: e.start_time.to_string(),
+            end_time: e.end_time.to_string(),
+            volume: e.volume.to_string(),
+            big_car_ratio: e.big_car_ratio.clone(),
+            mid_car_ratio: e.mid_car_ratio.clone(),
+            small_car_ratio: e.small_car_ratio.clone(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            cino: "1".into(),
+            ci_name: "车辆输入1".into(),
+            road_no: "1".into(),
+            node_id: "0".into(),
+            start_time: "0".into(),
+            end_time: "3600".into(),
+            volume: "100".into(),
+            big_car_ratio: "0%".into(),
+            mid_car_ratio: "0%".into(),
+            small_car_ratio: "100%".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<CarInputEdit, String> {
+        Ok(CarInputEdit {
+            cino: parse_i32(&self.cino, "车辆输入编号")?,
+            ci_name: self.ci_name.clone(),
+            road_no: parse_i32(&self.road_no, "路段号")?,
+            node_id: parse_i32(&self.node_id, "节点号")?,
+            start_time: parse_f64(&self.start_time, "开始时间")?,
+            end_time: parse_f64(&self.end_time, "结束时间")?,
+            volume: parse_f64(&self.volume, "流量")?,
+            big_car_ratio: self.big_car_ratio.clone(),
+            mid_car_ratio: self.mid_car_ratio.clone(),
+            small_car_ratio: self.small_car_ratio.clone(),
+        })
+    }
+}
+
+/// 数据采集点（`<capturePoint>`）草稿行。
+#[derive(Clone)]
+struct CapturePointRow {
+    dc_no: String,
+    dc_name: String,
+    location: String,
+    node_id: String,
+    road_no: String,
+    lane_no: String,
+}
+
+impl CapturePointRow {
+    fn from_edit(e: &CapturePointEdit) -> Self {
+        Self {
+            dc_no: e.dc_no.to_string(),
+            dc_name: e.dc_name.clone(),
+            location: e.location.to_string(),
+            node_id: e.node_id.to_string(),
+            road_no: e.road_no.to_string(),
+            lane_no: e.lane_no.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            dc_no: "1".into(),
+            dc_name: "采集点1".into(),
+            location: "0".into(),
+            node_id: "0".into(),
+            road_no: "1".into(),
+            lane_no: "1".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<CapturePointEdit, String> {
+        Ok(CapturePointEdit {
+            dc_no: parse_i32(&self.dc_no, "采集点编号")?,
+            dc_name: self.dc_name.clone(),
+            location: parse_f64(&self.location, "位置")?,
+            node_id: parse_i32(&self.node_id, "节点号")?,
+            road_no: parse_i32(&self.road_no, "路段号")?,
+            lane_no: parse_i32(&self.lane_no, "车道号")?,
+        })
+    }
+}
+
+/// 信号配时（`<signalTiming>`）草稿行。
+#[derive(Clone)]
+struct SignalTimingRow {
+    node_id: String,
+    phase_no: String,
+    phase_name: String,
+    phase_state: String,
+    ped_phase_state: String,
+    next_phase: String,
+    phase_duration: String,
+    offset: String,
+}
+
+impl SignalTimingRow {
+    fn from_edit(e: &SignalTimingEdit) -> Self {
+        Self {
+            node_id: e.node_id.to_string(),
+            phase_no: e.phase_no.to_string(),
+            phase_name: e.phase_name.clone(),
+            phase_state: e.phase_state.clone(),
+            ped_phase_state: e.ped_phase_state.clone(),
+            next_phase: e.next_phase.to_string(),
+            phase_duration: e.phase_duration.to_string(),
+            offset: e.offset.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            node_id: "1".into(),
+            phase_no: "1".into(),
+            phase_name: "相位1".into(),
+            phase_state: "GGG".into(),
+            ped_phase_state: String::new(),
+            next_phase: "1".into(),
+            phase_duration: "20".into(),
+            offset: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<SignalTimingEdit, String> {
+        Ok(SignalTimingEdit {
+            node_id: parse_i32(&self.node_id, "节点号")?,
+            phase_no: parse_i32(&self.phase_no, "相位号")?,
+            phase_name: self.phase_name.clone(),
+            phase_state: self.phase_state.clone(),
+            ped_phase_state: self.ped_phase_state.clone(),
+            next_phase: parse_i32(&self.next_phase, "下一相位")?,
+            phase_duration: parse_i32(&self.phase_duration, "相位时长")?,
+            offset: parse_i32(&self.offset, "相位差")?,
+        })
+    }
+}
+
 /// 编辑器状态快照（撤销/重做与保存前差异对比共用）。
 #[derive(Clone)]
 struct EditorSnapshot {
@@ -205,6 +376,9 @@ struct EditorSnapshot {
     lanes: Vec<LaneRow>,
     nodes: Vec<NodeRow>,
     nmv: Vec<NmvRow>,
+    car_inputs: Vec<CarInputRow>,
+    capture_points: Vec<CapturePointRow>,
+    signal_timings: Vec<SignalTimingRow>,
     draft_dirty: bool,
 }
 
@@ -236,6 +410,12 @@ struct EditorSession {
     nodes: Vec<NodeRow>,
     nmv: Vec<NmvRow>,
     new_nmv: NmvRow,
+    car_inputs: Vec<CarInputRow>,
+    new_car_input: CarInputRow,
+    capture_points: Vec<CapturePointRow>,
+    new_capture_point: CapturePointRow,
+    signal_timings: Vec<SignalTimingRow>,
+    new_signal_timing: SignalTimingRow,
     draft_dirty: bool,
     /// 当前选中的路段（几何编辑目标）。
     selected_route: Option<i32>,
@@ -296,6 +476,21 @@ impl EditorSession {
             .iter()
             .map(NmvRow::from_edit)
             .collect();
+        let car_inputs: Vec<CarInputRow> = model
+            .car_inputs()
+            .iter()
+            .map(CarInputRow::from_edit)
+            .collect();
+        let capture_points: Vec<CapturePointRow> = model
+            .capture_points()
+            .iter()
+            .map(CapturePointRow::from_edit)
+            .collect();
+        let signal_timings: Vec<SignalTimingRow> = model
+            .signal_timings()
+            .iter()
+            .map(SignalTimingRow::from_edit)
+            .collect();
         let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
@@ -304,6 +499,9 @@ impl EditorSession {
             lanes: lanes.clone(),
             nodes: nodes.clone(),
             nmv: nmv.clone(),
+            car_inputs: car_inputs.clone(),
+            capture_points: capture_points.clone(),
+            signal_timings: signal_timings.clone(),
             draft_dirty: false,
         };
         Ok(Self {
@@ -314,6 +512,12 @@ impl EditorSession {
             nodes,
             nmv,
             new_nmv: NmvRow::empty(),
+            car_inputs,
+            new_car_input: CarInputRow::empty(),
+            capture_points,
+            new_capture_point: CapturePointRow::empty(),
+            signal_timings,
+            new_signal_timing: SignalTimingRow::empty(),
             draft_dirty: false,
             selected_route,
             geometry_edit: false,
@@ -333,6 +537,9 @@ impl EditorSession {
             lanes: self.lanes.clone(),
             nodes: self.nodes.clone(),
             nmv: self.nmv.clone(),
+            car_inputs: self.car_inputs.clone(),
+            capture_points: self.capture_points.clone(),
+            signal_timings: self.signal_timings.clone(),
             draft_dirty: self.draft_dirty,
         }
     }
@@ -343,6 +550,9 @@ impl EditorSession {
         self.lanes = snapshot.lanes;
         self.nodes = snapshot.nodes;
         self.nmv = snapshot.nmv;
+        self.car_inputs = snapshot.car_inputs;
+        self.capture_points = snapshot.capture_points;
+        self.signal_timings = snapshot.signal_timings;
         self.draft_dirty = snapshot.draft_dirty;
     }
 
@@ -799,6 +1009,96 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 车辆输入 / 数据采集点 / 信号配时：同样按索引对比基线模型。
+        let base_ci = self.baseline.model.car_inputs();
+        let cur_ci = self.model.car_inputs();
+        for i in 0..base_ci.len().max(cur_ci.len()) {
+            match (base_ci.get(i), cur_ci.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "车辆输入 新增 #{}: cino={} 路段{} 名称{:?} 时间{}..{} 流量{}",
+                    i + 1, n.cino, n.road_no, n.ci_name, n.start_time, n.end_time, n.volume
+                )),
+                (Some(o), None) => out.push(format!(
+                    "车辆输入 删除 #{}: cino={} 路段{} 名称{:?}",
+                    i + 1, o.cino, o.road_no, o.ci_name
+                )),
+                (Some(o), Some(n)) if o != n => {
+                    if (o.start_time, o.end_time) != (n.start_time, n.end_time) {
+                        out.push(format!(
+                            "车辆输入 #{} 时间: {}..{} → {}..{}",
+                            i + 1, o.start_time, o.end_time, n.start_time, n.end_time
+                        ));
+                    }
+                    if o.volume != n.volume {
+                        out.push(format!("车辆输入 #{} 流量: {} → {}", i + 1, o.volume, n.volume));
+                    }
+                    let other_changed = o.cino != n.cino
+                        || o.ci_name != n.ci_name
+                        || o.road_no != n.road_no
+                        || o.node_id != n.node_id
+                        || o.big_car_ratio != n.big_car_ratio
+                        || o.mid_car_ratio != n.mid_car_ratio
+                        || o.small_car_ratio != n.small_car_ratio;
+                    if other_changed {
+                        out.push(format!(
+                            "车辆输入 #{} 修改: {:?} → {:?}",
+                            i + 1, o, n
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let base_cp = self.baseline.model.capture_points();
+        let cur_cp = self.model.capture_points();
+        for i in 0..base_cp.len().max(cur_cp.len()) {
+            match (base_cp.get(i), cur_cp.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "采集点 新增 #{}: dcNo={} 名称{:?} 路段{}/车道{} 位置{}",
+                    i + 1, n.dc_no, n.dc_name, n.road_no, n.lane_no, n.location
+                )),
+                (Some(o), None) => out.push(format!(
+                    "采集点 删除 #{}: dcNo={} 名称{:?}",
+                    i + 1, o.dc_no, o.dc_name
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "采集点 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
+        let base_st = self.baseline.model.signal_timings();
+        let cur_st = self.model.signal_timings();
+        for i in 0..base_st.len().max(cur_st.len()) {
+            match (base_st.get(i), cur_st.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "信号配时 新增 #{}: 节点{} 相位{} 名称{:?} 状态{:?} 时长{} 相位差{}",
+                    i + 1, n.node_id, n.phase_no, n.phase_name, n.phase_state, n.phase_duration, n.offset
+                )),
+                (Some(o), None) => out.push(format!(
+                    "信号配时 删除 #{}: 节点{} 相位{} 名称{:?}",
+                    i + 1, o.node_id, o.phase_no, o.phase_name
+                )),
+                (Some(o), Some(n)) if o != n => {
+                    let other_changed = o.node_id != n.node_id
+                        || o.phase_no != n.phase_no
+                        || o.phase_name != n.phase_name
+                        || o.phase_state != n.phase_state
+                        || o.ped_phase_state != n.ped_phase_state
+                        || o.next_phase != n.next_phase
+                        || o.phase_duration != n.phase_duration
+                        || o.offset != n.offset;
+                    if other_changed {
+                        out.push(format!(
+                            "信号配时 修改 #{}: {:?} → {:?}",
+                            i + 1, o, n
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
         out
     }
 
@@ -840,6 +1140,60 @@ impl EditorSession {
     fn remove_nmv(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_nmv_input(index)?;
         self.nmv.remove(index);
+        Ok(())
+    }
+
+    fn add_car_input(&mut self) -> Result<(), String> {
+        let edit = self.new_car_input.parse()?;
+        self.model.add_car_input(edit)?;
+        self.car_inputs.push(self.new_car_input.clone());
+        Ok(())
+    }
+
+    fn update_car_input(&mut self, index: usize) -> Result<(), String> {
+        let edit = self.car_inputs[index].parse()?;
+        self.model.update_car_input(index, edit)
+    }
+
+    fn remove_car_input(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_car_input(index)?;
+        self.car_inputs.remove(index);
+        Ok(())
+    }
+
+    fn add_capture_point(&mut self) -> Result<(), String> {
+        let edit = self.new_capture_point.parse()?;
+        self.model.add_capture_point(edit)?;
+        self.capture_points.push(self.new_capture_point.clone());
+        Ok(())
+    }
+
+    fn update_capture_point(&mut self, index: usize) -> Result<(), String> {
+        let edit = self.capture_points[index].parse()?;
+        self.model.update_capture_point(index, edit)
+    }
+
+    fn remove_capture_point(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_capture_point(index)?;
+        self.capture_points.remove(index);
+        Ok(())
+    }
+
+    fn add_signal_timing(&mut self) -> Result<(), String> {
+        let edit = self.new_signal_timing.parse()?;
+        self.model.add_signal_timing(edit)?;
+        self.signal_timings.push(self.new_signal_timing.clone());
+        Ok(())
+    }
+
+    fn update_signal_timing(&mut self, index: usize) -> Result<(), String> {
+        let edit = self.signal_timings[index].parse()?;
+        self.model.update_signal_timing(index, edit)
+    }
+
+    fn remove_signal_timing(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_signal_timing(index)?;
+        self.signal_timings.remove(index);
         Ok(())
     }
 }
@@ -1079,6 +1433,22 @@ impl RoadEditor {
         &self.recent
     }
 
+    /// 用持久化的「最近编辑」列表播种（启动加载偏好时调用）：去空白/去重、保留传入顺序、上限 8。
+    pub fn seed_recent(&mut self, items: &[String]) {
+        let mut out: Vec<String> = Vec::new();
+        for item in items {
+            let trimmed = item.trim();
+            if trimmed.is_empty() || out.iter().any(|existing| existing == trimmed) {
+                continue;
+            }
+            out.push(trimmed.to_string());
+            if out.len() >= MAX_RECENT_EDITOR_FILES {
+                break;
+            }
+        }
+        self.recent = out;
+    }
+
     /// 打开一条最近文件（直接打开；UI 层在脏状态下会先弹确认）。
     pub fn open_recent(&mut self, path: &Path) -> Result<(), String> {
         self.open_path(path)
@@ -1149,8 +1519,9 @@ impl RoadEditor {
         }
     }
 
-    /// 执行 NMV 增删改并记录错误；成功只标 `mutated`（由 UI 帧末合并为一步撤销）。
-    fn apply_nmv_command(
+    /// 执行表格类增删改（NMV / 车辆输入 / 采集点 / 信号配时）并记录错误；
+    /// 成功只标 `mutated`（由 UI 帧末合并为一步撤销）。
+    fn apply_table_command(
         &mut self,
         op: impl FnOnce(&mut EditorSession) -> Result<(), String>,
     ) -> CommandOutcome {
@@ -1262,12 +1633,33 @@ impl RoadEditor {
                     }
                 }
             }
-            EditorCommand::AddNmv => self.apply_nmv_command(|s| s.add_nmv()),
+            EditorCommand::AddNmv => self.apply_table_command(|s| s.add_nmv()),
             EditorCommand::UpdateNmv(index) => {
-                self.apply_nmv_command(|s| s.update_nmv(index))
+                self.apply_table_command(|s| s.update_nmv(index))
             }
             EditorCommand::RemoveNmv(index) => {
-                self.apply_nmv_command(|s| s.remove_nmv(index))
+                self.apply_table_command(|s| s.remove_nmv(index))
+            }
+            EditorCommand::AddCarInput => self.apply_table_command(|s| s.add_car_input()),
+            EditorCommand::UpdateCarInput(index) => {
+                self.apply_table_command(|s| s.update_car_input(index))
+            }
+            EditorCommand::RemoveCarInput(index) => {
+                self.apply_table_command(|s| s.remove_car_input(index))
+            }
+            EditorCommand::AddCapturePoint => self.apply_table_command(|s| s.add_capture_point()),
+            EditorCommand::UpdateCapturePoint(index) => {
+                self.apply_table_command(|s| s.update_capture_point(index))
+            }
+            EditorCommand::RemoveCapturePoint(index) => {
+                self.apply_table_command(|s| s.remove_capture_point(index))
+            }
+            EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
+            EditorCommand::UpdateSignalTiming(index) => {
+                self.apply_table_command(|s| s.update_signal_timing(index))
+            }
+            EditorCommand::RemoveSignalTiming(index) => {
+                self.apply_table_command(|s| s.remove_signal_timing(index))
             }
             EditorCommand::RequestSavePreview => {
                 self.save_preview = Some(SavePreview {
@@ -1732,6 +2124,12 @@ impl RoadEditor {
         let mut want_add_nmv = false;
         let mut recent_click: Option<PathBuf> = None;
         let mut nmv_action: Option<(usize, bool)> = None;
+        let mut want_add_car_input = false;
+        let mut car_input_action: Option<(usize, bool)> = None;
+        let mut want_add_capture_point = false;
+        let mut capture_point_action: Option<(usize, bool)> = None;
+        let mut want_add_signal_timing = false;
+        let mut signal_timing_action: Option<(usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
         let mut lane_num_action: Option<(i32, i32)> = None;
         let mut connector_select: Option<usize> = None;
@@ -2161,6 +2559,163 @@ impl RoadEditor {
                     want_add_nmv = true;
                 }
             });
+
+            ui.separator();
+            egui::CollapsingHeader::new("车辆输入（carInputs）")
+                .id_salt("road_editor_car_inputs")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 cino / 名称 / 路段 / 节点 / 开始 / 结束 / 流量 / 大车% / 中型% / 小型%");
+                    for (idx, row) in session.car_inputs.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal(|ui| {
+                            for (val, w) in [
+                                (&mut row.cino, 34.0),
+                                (&mut row.ci_name, 80.0),
+                                (&mut row.road_no, 30.0),
+                                (&mut row.node_id, 30.0),
+                                (&mut row.start_time, 40.0),
+                                (&mut row.end_time, 40.0),
+                                (&mut row.volume, 45.0),
+                                (&mut row.big_car_ratio, 42.0),
+                                (&mut row.mid_car_ratio, 42.0),
+                                (&mut row.small_car_ratio, 42.0),
+                            ] {
+                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            }
+                            if ui.button("应用").clicked() {
+                                car_input_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            car_input_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_car_input;
+                        for (val, w) in [
+                            (&mut row.cino, 34.0),
+                            (&mut row.ci_name, 80.0),
+                            (&mut row.road_no, 30.0),
+                            (&mut row.node_id, 30.0),
+                            (&mut row.start_time, 40.0),
+                            (&mut row.end_time, 40.0),
+                            (&mut row.volume, 45.0),
+                            (&mut row.big_car_ratio, 42.0),
+                            (&mut row.mid_car_ratio, 42.0),
+                            (&mut row.small_car_ratio, 42.0),
+                        ] {
+                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_car_input = true;
+                        }
+                    });
+                });
+
+            egui::CollapsingHeader::new("数据采集点（dataCapturePoints）")
+                .id_salt("road_editor_capture_points")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 dcNo / 名称 / 位置 / 节点 / 路段 / 车道");
+                    for (idx, row) in session.capture_points.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal(|ui| {
+                            for (val, w) in [
+                                (&mut row.dc_no, 34.0),
+                                (&mut row.dc_name, 110.0),
+                                (&mut row.location, 55.0),
+                                (&mut row.node_id, 34.0),
+                                (&mut row.road_no, 34.0),
+                                (&mut row.lane_no, 34.0),
+                            ] {
+                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            }
+                            if ui.button("应用").clicked() {
+                                capture_point_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            capture_point_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_capture_point;
+                        for (val, w) in [
+                            (&mut row.dc_no, 34.0),
+                            (&mut row.dc_name, 110.0),
+                            (&mut row.location, 55.0),
+                            (&mut row.node_id, 34.0),
+                            (&mut row.road_no, 34.0),
+                            (&mut row.lane_no, 34.0),
+                        ] {
+                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_capture_point = true;
+                        }
+                    });
+                });
+
+            egui::CollapsingHeader::new("信号配时（signalTimings）")
+                .id_salt("road_editor_signal_timings")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：节点 / 相位 / 名称 / 状态 / 行人状态 / 下一相位 / 时长 / 相位差（只改静态 XML，不改运行期信号）");
+                    for (idx, row) in session.signal_timings.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (val, w) in [
+                                (&mut row.node_id, 34.0),
+                                (&mut row.phase_no, 34.0),
+                                (&mut row.phase_name, 70.0),
+                                (&mut row.phase_state, 60.0),
+                                (&mut row.ped_phase_state, 50.0),
+                                (&mut row.next_phase, 40.0),
+                                (&mut row.phase_duration, 40.0),
+                                (&mut row.offset, 40.0),
+                            ] {
+                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            }
+                            if ui.button("应用").clicked() {
+                                signal_timing_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            signal_timing_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_signal_timing;
+                        for (val, w) in [
+                            (&mut row.node_id, 34.0),
+                            (&mut row.phase_no, 34.0),
+                            (&mut row.phase_name, 70.0),
+                            (&mut row.phase_state, 60.0),
+                            (&mut row.ped_phase_state, 50.0),
+                            (&mut row.next_phase, 40.0),
+                            (&mut row.phase_duration, 40.0),
+                            (&mut row.offset, 40.0),
+                        ] {
+                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_signal_timing = true;
+                        }
+                    });
+                });
         }
 
         // 按钮动作在借用结束后统一经命令状态机执行。
@@ -2254,6 +2809,69 @@ impl RoadEditor {
                 EditorCommand::RemoveNmv(idx)
             } else {
                 EditorCommand::UpdateNmv(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_car_input {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddCarInput),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = car_input_action {
+            let command = if remove {
+                EditorCommand::RemoveCarInput(idx)
+            } else {
+                EditorCommand::UpdateCarInput(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_capture_point {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddCapturePoint),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = capture_point_action {
+            let command = if remove {
+                EditorCommand::RemoveCapturePoint(idx)
+            } else {
+                EditorCommand::UpdateCapturePoint(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_signal_timing {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddSignalTiming),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = signal_timing_action {
+            let command = if remove {
+                EditorCommand::RemoveSignalTiming(idx)
+            } else {
+                EditorCommand::UpdateSignalTiming(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -3107,6 +3725,77 @@ mod tests {
             Some(EditorCloseOutcome::ExitApp)
         ));
         assert!(ed.close_intent().is_none());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn car_input_capture_point_and_signal_timing_tables_roundtrip_with_undo_and_diff() {
+        let p = temp_file("extra_tables");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        // mini_xml 没有这三段：初始为空。
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.car_inputs.is_empty());
+            assert!(s.capture_points.is_empty());
+            assert!(s.signal_timings.is_empty());
+        }
+        // 通过命令状态机新增三类条目（与 UI 按钮同一路径）。
+        let out = ed.apply_command(EditorCommand::AddCarInput);
+        assert!(out.mutated, "新增车辆输入应成功: {:?}", ed.error);
+        let out = ed.apply_command(EditorCommand::AddCapturePoint);
+        assert!(out.mutated, "新增采集点应成功: {:?}", ed.error);
+        let out = ed.apply_command(EditorCommand::AddSignalTiming);
+        assert!(out.mutated, "新增配时应成功: {:?}", ed.error);
+        // 修改并应用。
+        ed.session.as_mut().unwrap().car_inputs[0].volume = "321".into();
+        ed.session.as_mut().unwrap().car_inputs[0].cino = "5".into();
+        assert!(ed.apply_command(EditorCommand::UpdateCarInput(0)).mutated);
+        ed.session.as_mut().unwrap().capture_points[0].location = "25.5".into();
+        assert!(ed.apply_command(EditorCommand::UpdateCapturePoint(0)).mutated);
+        ed.session.as_mut().unwrap().signal_timings[0].phase_duration = "35".into();
+        assert!(ed.apply_command(EditorCommand::UpdateSignalTiming(0)).mutated);
+        // 非法值（结束早于开始）被拒且不改模型。
+        ed.session.as_mut().unwrap().car_inputs[0].end_time = "-1".into();
+        let before = ed.session.as_ref().unwrap().model.car_inputs()[0].clone();
+        let out = ed.apply_command(EditorCommand::UpdateCarInput(0));
+        assert!(!out.mutated);
+        assert!(ed.error.is_some());
+        assert_eq!(ed.session.as_ref().unwrap().model.car_inputs()[0], before);
+        ed.session.as_mut().unwrap().car_inputs[0].end_time = "3600".into();
+
+        // 差异行覆盖三类新增。
+        let diff = ed.diff_lines();
+        assert!(diff.iter().any(|l| l.contains("车辆输入 新增")), "{diff:?}");
+        assert!(diff.iter().any(|l| l.contains("采集点 新增")), "{diff:?}");
+        assert!(diff.iter().any(|l| l.contains("信号配时 新增")), "{diff:?}");
+
+        // 保存写盘并读回。
+        ed.save().unwrap();
+        let saved = std::fs::read_to_string(&p).unwrap();
+        assert!(saved.contains("<carInputs>") && saved.contains("volume=\"321\""), "{saved}");
+        assert!(saved.contains("<dataCapturePoints>") && saved.contains("location=\"25.5\""), "{saved}");
+        assert!(saved.contains("<signalTimings>") && saved.contains("phaseDuration=\"35\""), "{saved}");
+        let loaded = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(loaded.car_inputs()[0].cino, 5);
+        assert_eq!(loaded.capture_points()[0].location, 25.5);
+        assert_eq!(loaded.signal_timings()[0].phase_duration, 35);
+
+        // 保存后基线刷新：再改单个字段，差异行应精确到该字段。
+        ed.session.as_mut().unwrap().car_inputs[0].volume = "400".into();
+        assert!(ed.apply_command(EditorCommand::UpdateCarInput(0)).mutated);
+        let diff = ed.diff_lines();
+        assert!(diff.iter().any(|l| l.contains("车辆输入 #1 流量: 321 → 400")), "{diff:?}");
+        assert!(!diff.iter().any(|l| l.contains("采集点")), "未改的表不应出现在差异里: {diff:?}");
+
+        // 删除后撤销恢复（模型里重新出现）；撤销快照由 UI 帧末压栈，这里手工模拟。
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveCarInput(0)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().model.car_inputs().is_empty());
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().model.car_inputs().len(), 1);
+        assert_eq!(ed.session.as_ref().unwrap().car_inputs.len(), 1);
         let _ = std::fs::remove_file(p);
     }
 }
