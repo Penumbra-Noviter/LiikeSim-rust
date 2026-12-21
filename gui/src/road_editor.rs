@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, GreenbeltEdit, LaneChangeMode,
-    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, QueueCounterEdit, RoutePoint, RouteUpdate,
-    RsuEdit, SignalTimingEdit, StaticCarRouteEdit, TransectEdit, format_geom, parse_geom_text,
+    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, ExpectedSpeedEdit, GreenbeltEdit,
+    LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, QueueCounterEdit,
+    RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit, StaticCarRouteEdit, TransectEdit,
+    format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -127,6 +128,9 @@ enum EditorCommand {
     AddQueueCounter,
     UpdateQueueCounter(usize),
     RemoveQueueCounter(usize),
+    AddExpectedSpeed,
+    UpdateExpectedSpeed(usize),
+    RemoveExpectedSpeed(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -357,6 +361,88 @@ impl CapturePointRow {
             node_id: parse_i32(&self.node_id, "节点号")?,
             road_no: parse_i32(&self.road_no, "路段号")?,
             lane_no: parse_i32(&self.lane_no, "车道号")?,
+        })
+    }
+}
+
+/// 期望速度（`<expectedSpeeds><expectedSpeed>`）草稿行。
+#[derive(Clone)]
+struct ExpectedSpeedRow {
+    id: String,
+    start_time: String,
+    end_time: String,
+    road_no: String,
+    lane_no: String,
+    es_no: String,
+    name: String,
+    location: String,
+    d1: String,
+    d2: String,
+    d3: String,
+    d4: String,
+    d5: String,
+    d6: String,
+    node_id: String,
+}
+
+impl ExpectedSpeedRow {
+    fn from_edit(e: &ExpectedSpeedEdit) -> Self {
+        Self {
+            id: e.id.to_string(),
+            start_time: e.start_time.to_string(),
+            end_time: e.end_time.to_string(),
+            road_no: e.road_no.to_string(),
+            lane_no: e.lane_no.to_string(),
+            es_no: e.es_no.to_string(),
+            name: e.es_name.clone(),
+            location: e.location.to_string(),
+            d1: e.es_distribution1.clone(),
+            d2: e.es_distribution2.clone(),
+            d3: e.es_distribution3.clone(),
+            d4: e.es_distribution4.clone(),
+            d5: e.es_distribution5.clone(),
+            d6: e.es_distribution6.clone(),
+            node_id: e.node_id.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            id: "1".into(),
+            start_time: "0".into(),
+            end_time: "0".into(),
+            road_no: "1".into(),
+            lane_no: "1".into(),
+            es_no: "1".into(),
+            name: String::new(),
+            location: "0".into(),
+            d1: String::new(),
+            d2: String::new(),
+            d3: String::new(),
+            d4: String::new(),
+            d5: String::new(),
+            d6: String::new(),
+            node_id: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<ExpectedSpeedEdit, String> {
+        Ok(ExpectedSpeedEdit {
+            id: parse_i32(&self.id, "期望速度 ID")?,
+            start_time: parse_i32(&self.start_time, "期望速度起始时间")?,
+            end_time: parse_i32(&self.end_time, "期望速度结束时间")?,
+            road_no: parse_i32(&self.road_no, "期望速度路段号")?,
+            lane_no: parse_i32(&self.lane_no, "期望速度车道号")?,
+            es_no: parse_i32(&self.es_no, "期望速度编号")?,
+            es_name: self.name.clone(),
+            location: parse_f64(&self.location, "期望速度位置")?,
+            es_distribution1: self.d1.clone(),
+            es_distribution2: self.d2.clone(),
+            es_distribution3: self.d3.clone(),
+            es_distribution4: self.d4.clone(),
+            es_distribution5: self.d5.clone(),
+            es_distribution6: self.d6.clone(),
+            node_id: parse_i32(&self.node_id, "期望速度路口")?,
         })
     }
 }
@@ -717,6 +803,8 @@ struct EditorSnapshot {
     transects: Vec<TransectRow>,
     /// 排队计数器草稿（`<queueCounters><queueCounter>` 文档顺序）。
     queue_counters: Vec<QueueCounterRow>,
+    /// 期望速度草稿（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
+    expected_speeds: Vec<ExpectedSpeedRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -728,6 +816,7 @@ struct EditorSnapshot {
     new_greenbelt: GreenbeltRow,
     new_transect: TransectRow,
     new_queue_counter: QueueCounterRow,
+    new_expected_speed: ExpectedSpeedRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -782,6 +871,9 @@ struct EditorSession {
     /// 排队计数器草稿。
     queue_counters: Vec<QueueCounterRow>,
     new_queue_counter: QueueCounterRow,
+    /// 期望速度草稿。
+    expected_speeds: Vec<ExpectedSpeedRow>,
+    new_expected_speed: ExpectedSpeedRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -889,6 +981,11 @@ impl EditorSession {
             .iter()
             .map(QueueCounterRow::from_edit)
             .collect();
+        let expected_speeds: Vec<ExpectedSpeedRow> = model
+            .expected_speeds()
+            .iter()
+            .map(ExpectedSpeedRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -904,6 +1001,7 @@ impl EditorSession {
             greenbelts: greenbelts.clone(),
             transects: transects.clone(),
             queue_counters: queue_counters.clone(),
+            expected_speeds: expected_speeds.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
@@ -913,6 +1011,7 @@ impl EditorSession {
             new_greenbelt: GreenbeltRow::empty(),
             new_transect: TransectRow::empty(),
             new_queue_counter: QueueCounterRow::empty(),
+            new_expected_speed: ExpectedSpeedRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -941,6 +1040,8 @@ impl EditorSession {
             new_transect: TransectRow::empty(),
             queue_counters,
             new_queue_counter: QueueCounterRow::empty(),
+            expected_speeds,
+            new_expected_speed: ExpectedSpeedRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -970,6 +1071,7 @@ impl EditorSession {
             greenbelts: self.greenbelts.clone(),
             transects: self.transects.clone(),
             queue_counters: self.queue_counters.clone(),
+            expected_speeds: self.expected_speeds.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
@@ -979,6 +1081,7 @@ impl EditorSession {
             new_greenbelt: self.new_greenbelt.clone(),
             new_transect: self.new_transect.clone(),
             new_queue_counter: self.new_queue_counter.clone(),
+            new_expected_speed: self.new_expected_speed.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -998,6 +1101,7 @@ impl EditorSession {
         self.greenbelts = snapshot.greenbelts;
         self.transects = snapshot.transects;
         self.queue_counters = snapshot.queue_counters;
+        self.expected_speeds = snapshot.expected_speeds;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
@@ -1007,6 +1111,7 @@ impl EditorSession {
         self.new_greenbelt = snapshot.new_greenbelt;
         self.new_transect = snapshot.new_transect;
         self.new_queue_counter = snapshot.new_queue_counter;
+        self.new_expected_speed = snapshot.new_expected_speed;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -1661,6 +1766,38 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 期望速度：按索引对比基线模型。
+        let base_es = self.baseline.model.expected_speeds();
+        let cur_es = self.model.expected_speeds();
+        for i in 0..base_es.len().max(cur_es.len()) {
+            match (base_es.get(i), cur_es.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "期望速度 新增 #{}: id={} 路段{}/车道{} 编号{} 名称{:?} 时间{}..{} 位置{}",
+                    i + 1,
+                    n.id,
+                    n.road_no,
+                    n.lane_no,
+                    n.es_no,
+                    n.es_name,
+                    n.start_time,
+                    n.end_time,
+                    n.location
+                )),
+                (Some(o), None) => out.push(format!(
+                    "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}",
+                    i + 1,
+                    o.id,
+                    o.road_no,
+                    o.lane_no,
+                    o.es_no
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "期望速度 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -1929,6 +2066,28 @@ impl EditorSession {
     fn remove_queue_counter(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_queue_counter(index)?;
         self.queue_counters.remove(index);
+        Ok(())
+    }
+
+    fn add_expected_speed(&mut self) -> Result<(), String> {
+        let edit = self.new_expected_speed.parse()?;
+        self.model.add_expected_speed(edit)?;
+        self.expected_speeds.push(self.new_expected_speed.clone());
+        Ok(())
+    }
+
+    fn update_expected_speed(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .expected_speeds
+            .get(index)
+            .ok_or_else(|| format!("期望速度索引越界: {index}"))?
+            .parse()?;
+        self.model.update_expected_speed(index, edit)
+    }
+
+    fn remove_expected_speed(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_expected_speed(index)?;
+        self.expected_speeds.remove(index);
         Ok(())
     }
 
@@ -2849,6 +3008,13 @@ impl RoadEditor {
             EditorCommand::RemoveQueueCounter(index) => {
                 self.apply_table_command(|s| s.remove_queue_counter(index))
             }
+            EditorCommand::AddExpectedSpeed => self.apply_table_command(|s| s.add_expected_speed()),
+            EditorCommand::UpdateExpectedSpeed(index) => {
+                self.apply_table_command(|s| s.update_expected_speed(index))
+            }
+            EditorCommand::RemoveExpectedSpeed(index) => {
+                self.apply_table_command(|s| s.remove_expected_speed(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -3592,6 +3758,8 @@ impl RoadEditor {
         let mut transect_action: Option<(usize, bool)> = None;
         let mut want_add_queue_counter = false;
         let mut queue_counter_action: Option<(usize, bool)> = None;
+        let mut want_add_expected_speed = false;
+        let mut expected_speed_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -4527,6 +4695,100 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("期望速度（expectedSpeeds）")
+                .id_salt("road_editor_expected_speeds")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：ID / 起-止时间 / 路段 / 车道 / 编号 / 名称 / 位置 / 分布1-6 / 路口（只改已知属性，未知 XML 保留）");
+                    let widths = [30.0, 34.0, 34.0, 30.0, 30.0, 30.0, 70.0, 40.0, 44.0, 44.0, 44.0, 44.0, 44.0, 44.0, 30.0];
+                    for (idx, row) in session.expected_speeds.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            let fields: [&mut String; 15] = [
+                                &mut row.id,
+                                &mut row.start_time,
+                                &mut row.end_time,
+                                &mut row.road_no,
+                                &mut row.lane_no,
+                                &mut row.es_no,
+                                &mut row.name,
+                                &mut row.location,
+                                &mut row.d1,
+                                &mut row.d2,
+                                &mut row.d3,
+                                &mut row.d4,
+                                &mut row.d5,
+                                &mut row.d6,
+                                &mut row.node_id,
+                            ];
+                            for (field_idx, (val, w)) in fields.into_iter().zip(widths).enumerate() {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_expected_speed",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                expected_speed_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            expected_speed_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_expected_speed;
+                        let fields: [&mut String; 15] = [
+                            &mut row.id,
+                            &mut row.start_time,
+                            &mut row.end_time,
+                            &mut row.road_no,
+                            &mut row.lane_no,
+                            &mut row.es_no,
+                            &mut row.name,
+                            &mut row.location,
+                            &mut row.d1,
+                            &mut row.d2,
+                            &mut row.d3,
+                            &mut row.d4,
+                            &mut row.d5,
+                            &mut row.d6,
+                            &mut row.node_id,
+                        ];
+                        for (field_idx, (val, w)) in fields.into_iter().zip(widths).enumerate() {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_expected_speed_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_expected_speed = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -5017,6 +5279,27 @@ impl RoadEditor {
                 EditorCommand::RemoveQueueCounter(idx)
             } else {
                 EditorCommand::UpdateQueueCounter(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_expected_speed {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddExpectedSpeed),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = expected_speed_action {
+            let command = if remove {
+                EditorCommand::RemoveExpectedSpeed(idx)
+            } else {
+                EditorCommand::UpdateExpectedSpeed(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -5854,6 +6137,7 @@ mod tests {
             EditorCommand::AddGreenbelt,
             EditorCommand::AddTransect,
             EditorCommand::AddQueueCounter,
+            EditorCommand::AddExpectedSpeed,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -5879,6 +6163,7 @@ mod tests {
             (egui::Id::unique(("road_editor_greenbelt", 0usize, 0usize)), "绿化带"),
             (egui::Id::unique(("road_editor_transect", 0usize, 0usize)), "断面"),
             (egui::Id::unique(("road_editor_queue_counter", 0usize, 0usize)), "排队计数器"),
+            (egui::Id::unique(("road_editor_expected_speed", 0usize, 0usize)), "期望速度"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -6544,6 +6829,156 @@ mod tests {
         assert!(ed.undo(), "撤销应成功");
         assert_eq!(
             ed.session.as_ref().unwrap().new_queue_counter.id,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn expected_speed_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><expectedSpeeds><expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30" esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.1" esDistribution6="0.1" nodeId="7" keep="x"/><w d="4"/></expectedSpeeds></root>"#;
+        let p = temp_file_with("expected_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.expected_speeds.len(), 1);
+            assert_eq!(s.expected_speeds[0].id, "5");
+            assert_eq!(s.expected_speeds[0].es_no, "1");
+            assert_eq!(s.expected_speeds[0].name, "E1");
+            assert_eq!(s.expected_speeds[0].d1, "0.2");
+            assert_eq!(s.expected_speeds[0].d6, "0.1");
+        }
+        // 修改草稿 → 应用（快照在编辑前）
+        let before = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.expected_speeds[0];
+            row.id = "6".into();
+            row.es_no = "2".into();
+            row.name = "E2".into();
+            row.location = "42.5".into();
+            row.d6 = "0.15".into();
+            row.end_time = "90".into();
+            s.draft_dirty = true;
+        }
+        let out = ed.apply_command(EditorCommand::UpdateExpectedSpeed(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("期望速度 修改")), "{lines:?}");
+        // 撤销/重做（模型与草稿行文本都恢复）
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.expected_speeds()[0].id, 5);
+            assert_eq!(s.expected_speeds[0].id, "5", "撤销恢复草稿行 ID");
+            assert_eq!(s.expected_speeds[0].d6, "0.1");
+        }
+        assert!(ed.redo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.expected_speeds()[0].id, 6);
+            assert_eq!(s.expected_speeds[0].name, "E2");
+        }
+        // 保存并回读：未知属性 keep 与未知子节点 <w> 保留
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"id="6""#), "{raw}");
+        assert!(raw.contains(r#"esNo="2""#), "{raw}");
+        assert!(raw.contains(r#"esName="E2""#), "{raw}");
+        assert!(raw.contains(r#"esDistribution6="0.15""#), "{raw}");
+        assert!(raw.contains(r#"endTime="90""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(raw.contains("<w d=\"4\"/>"), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.expected_speeds().len(), 1);
+        let r = &model.expected_speeds()[0];
+        assert_eq!((r.id, r.es_no, r.end_time, r.node_id), (6, 2, 90, 7));
+        assert_eq!(r.location, 42.5);
+        // 删除 → diff → 撤销（表格草稿同步）
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveExpectedSpeed(0)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().model.expected_speeds().is_empty());
+        assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 0);
+        assert!(ed.diff_lines().iter().any(|l| l.contains("期望速度 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 1);
+        let _ = std::fs::remove_file(p);
+
+        // 无期望速度路网：新增表单 → 新增 → diff → 重复 ID 拒绝 → 撤销
+        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p2 = temp_file_with("expected_add", xml2);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2.session.as_ref().unwrap().expected_speeds.is_empty());
+        {
+            let s = ed2.session.as_mut().unwrap();
+            s.new_expected_speed.id = "8".into();
+            s.new_expected_speed.es_no = "3".into();
+            s.new_expected_speed.name = "E8".into();
+            s.new_expected_speed.end_time = "30".into();
+            s.new_expected_speed.location = "15".into();
+        }
+        let before_add = ed2.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed2.apply_command(EditorCommand::AddExpectedSpeed).mutated,
+            "{:?}",
+            ed2.error
+        );
+        ed2.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed2.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("期望速度 新增")), "{lines:?}");
+        assert_eq!(ed2.session.as_ref().unwrap().expected_speeds.len(), 1);
+        assert!(
+            !ed2.apply_command(EditorCommand::AddExpectedSpeed).mutated,
+            "重复 id/esNo 应被拒绝"
+        );
+        assert!(ed2.error.as_deref().unwrap().contains("重复"));
+        assert!(ed2.undo());
+        assert!(ed2.session.as_ref().unwrap().expected_speeds.is_empty());
+        let _ = std::fs::remove_file(p2);
+    }
+
+    #[test]
+    fn expected_speed_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("expected_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_expected_speed_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_expected_speed.id.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_expected_speed.id.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_expected_speed.id,
             before,
             "撤销恢复新增表单草稿"
         );

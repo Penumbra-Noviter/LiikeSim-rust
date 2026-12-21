@@ -384,6 +384,44 @@ pub struct QueueCounterEdit {
     pub node_id: i32,
 }
 
+/// 期望速度（`<expectedSpeeds><expectedSpeed>`）编辑视图（15 属性，字段名照 XML）。
+///
+/// 原版依据：`ExpectedSpeedService.java` 的 `readExSpeeds`/`createExSpeeds`
+/// （`id/startTime/endTime/roadNo/laneNo/esNo/esName/location/esDistribution1..6/nodeId`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpectedSpeedEdit {
+    /// `id`（主键，正整数且唯一）。
+    pub id: i32,
+    /// `startTime`（生效起始秒，非负）。
+    pub start_time: i32,
+    /// `endTime`（生效结束秒，>= start_time）。
+    pub end_time: i32,
+    /// `roadNo`（引用存在的路段）。
+    pub road_no: i32,
+    /// `laneNo`（引用存在的车道）。
+    pub lane_no: i32,
+    /// `esNo`（编号，正整数且唯一）。
+    pub es_no: i32,
+    /// `esName`（原串，可为空）。
+    pub es_name: String,
+    /// `location`（沿路段位置，有限非负数）。
+    pub location: f64,
+    /// `esDistribution1`（原串，可为空）。
+    pub es_distribution1: String,
+    /// `esDistribution2`（原串，可为空）。
+    pub es_distribution2: String,
+    /// `esDistribution3`（原串，可为空）。
+    pub es_distribution3: String,
+    /// `esDistribution4`（原串，可为空）。
+    pub es_distribution4: String,
+    /// `esDistribution5`（原串，可为空）。
+    pub es_distribution5: String,
+    /// `esDistribution6`（原串，可为空）。
+    pub es_distribution6: String,
+    /// `nodeId`（路口节点号，非负整数）。
+    pub node_id: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -409,6 +447,8 @@ pub struct NetworkEditModel {
     transects: Vec<TransectEdit>,
     /// 排队计数器视图（`<queueCounters><queueCounter>` 文档顺序）。
     queue_counters: Vec<QueueCounterEdit>,
+    /// 期望速度视图（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
+    expected_speeds: Vec<ExpectedSpeedEdit>,
     dirty: bool,
 }
 
@@ -462,6 +502,7 @@ impl NetworkEditModel {
         let greenbelts = read_greenbelts(&doc)?;
         let transects = read_transects(&doc)?;
         let queue_counters = read_queue_counters(&doc)?;
+        let expected_speeds = read_expected_speeds(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -479,6 +520,7 @@ impl NetworkEditModel {
             greenbelts,
             transects,
             queue_counters,
+            expected_speeds,
             dirty: false,
         })
     }
@@ -548,6 +590,11 @@ impl NetworkEditModel {
     /// 排队计数器视图（`<queueCounters><queueCounter>` 文档顺序）。
     pub fn queue_counters(&self) -> &[QueueCounterEdit] {
         &self.queue_counters
+    }
+
+    /// 期望速度视图（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
+    pub fn expected_speeds(&self) -> &[ExpectedSpeedEdit] {
+        &self.expected_speeds
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2343,6 +2390,121 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增期望速度（写到 `<expectedSpeeds>` 末尾；段不存在则创建）。
+    pub fn add_expected_speed(&mut self, speed: ExpectedSpeedEdit) -> Result<(), String> {
+        self.validate_expected_speed(&speed, None)?;
+        let element = expected_speed_element(&speed);
+        let section = ensure_section(&mut self.doc, "expectedSpeeds")?;
+        section.children.push(XmlNode::Element(element));
+        self.expected_speeds.push(speed);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新期望速度（只改 15 个已知属性，未知属性/子元素原样保留）。
+    pub fn update_expected_speed(&mut self, index: usize, speed: ExpectedSpeedEdit) -> Result<(), String> {
+        if index >= self.expected_speeds.len() {
+            return Err(format!("期望速度索引越界: {index}"));
+        }
+        self.validate_expected_speed(&speed, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("expectedSpeeds")
+            .and_then(|section| nth_child_element_mut(section, "expectedSpeed", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 expectedSpeed"))?;
+        apply_expected_speed_attrs(element, &speed);
+        self.expected_speeds[index] = speed;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除期望速度；段内无剩余 `<expectedSpeed>` 且无未知子节点时移除 `<expectedSpeeds>` 段。
+    pub fn remove_expected_speed(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.expected_speeds.len() {
+            return Err(format!("期望速度索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(
+            &mut self.doc,
+            "expectedSpeeds",
+            "expectedSpeed",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 expectedSpeed"));
+        }
+        self.expected_speeds.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_expected_speed(&self, speed: &ExpectedSpeedEdit, skip_index: Option<usize>) -> Result<(), String> {
+        for (text, label) in [
+            (&speed.es_name, "期望速度名称"),
+            (&speed.es_distribution1, "期望速度分布1"),
+            (&speed.es_distribution2, "期望速度分布2"),
+            (&speed.es_distribution3, "期望速度分布3"),
+            (&speed.es_distribution4, "期望速度分布4"),
+            (&speed.es_distribution5, "期望速度分布5"),
+            (&speed.es_distribution6, "期望速度分布6"),
+        ] {
+            validate_xml_text(text, label)?;
+        }
+        if speed.id <= 0 {
+            return Err(format!("期望速度 id 必须为正整数: {}", speed.id));
+        }
+        let keeps_own_id = skip_index.is_some_and(|i| self.expected_speeds[i].id == speed.id);
+        if !keeps_own_id
+            && self
+                .expected_speeds
+                .iter()
+                .enumerate()
+                .any(|(i, other)| Some(i) != skip_index && other.id == speed.id)
+        {
+            return Err(format!("期望速度 id 重复: {}", speed.id));
+        }
+        if speed.es_no <= 0 {
+            return Err(format!("期望速度 esNo 必须为正整数: {}", speed.es_no));
+        }
+        let keeps_own_es_no = skip_index.is_some_and(|i| self.expected_speeds[i].es_no == speed.es_no);
+        if !keeps_own_es_no
+            && self
+                .expected_speeds
+                .iter()
+                .enumerate()
+                .any(|(i, other)| Some(i) != skip_index && other.es_no == speed.es_no)
+        {
+            return Err(format!("期望速度编号 esNo 重复: {}", speed.es_no));
+        }
+        if !self.routes.iter().any(|route| route.road_no == speed.road_no) {
+            return Err(format!("期望速度引用不存在的路段: {}", speed.road_no));
+        }
+        if !self
+            .lanes
+            .iter()
+            .any(|lane| lane.road_no == speed.road_no && lane.lane_no == speed.lane_no)
+        {
+            return Err(format!(
+                "期望速度引用不存在的车道: {}/{}",
+                speed.road_no, speed.lane_no
+            ));
+        }
+        if speed.node_id < 0 {
+            return Err(format!("期望速度 nodeId 不能为负: {}", speed.node_id));
+        }
+        if speed.start_time < 0 {
+            return Err(format!("期望速度 startTime 不能为负: {}", speed.start_time));
+        }
+        if speed.end_time < speed.start_time {
+            return Err(format!(
+                "期望速度 endTime 不能小于 startTime: {} < {}",
+                speed.end_time, speed.start_time
+            ));
+        }
+        if !speed.location.is_finite() || speed.location < 0.0 {
+            return Err(format!("期望速度 location 必须为有限非负数: {}", speed.location));
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3404,6 +3566,68 @@ fn apply_queue_counter_attrs(element: &mut XmlElement, counter: &QueueCounterEdi
     element.set_attr("qcName", counter.qc_name.clone());
     element.set_attr("location", counter.location.to_string());
     element.set_attr("nodeId", counter.node_id.to_string());
+}
+
+/// 读 `<expectedSpeeds>` 下的 `<expectedSpeed>`（文档顺序）。
+///
+/// 读取口径：id/startTime/endTime/roadNo/laneNo/esNo/nodeId 必填整数、location 有限数缺省 0、
+/// esName/esDistribution1..6 原串缺省空；重复/非正编号等由 `validate_expected_speed` 在写路径把关。
+fn read_expected_speeds(doc: &NetworkDoc) -> Result<Vec<ExpectedSpeedEdit>, String> {
+    let Some(section) = doc.section("expectedSpeeds") else {
+        return Ok(Vec::new());
+    };
+    let mut speeds = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "expectedSpeed" {
+            continue;
+        }
+        let text = |name: &str| element.attr(name).unwrap_or_default().to_string();
+        speeds.push(ExpectedSpeedEdit {
+            id: required_i32(element, "id")?,
+            start_time: required_i32(element, "startTime")?,
+            end_time: required_i32(element, "endTime")?,
+            road_no: required_i32(element, "roadNo")?,
+            lane_no: required_i32(element, "laneNo")?,
+            es_no: required_i32(element, "esNo")?,
+            es_name: text("esName"),
+            location: optional_f64(element, "location")?.unwrap_or(0.0),
+            es_distribution1: text("esDistribution1"),
+            es_distribution2: text("esDistribution2"),
+            es_distribution3: text("esDistribution3"),
+            es_distribution4: text("esDistribution4"),
+            es_distribution5: text("esDistribution5"),
+            es_distribution6: text("esDistribution6"),
+            node_id: required_i32(element, "nodeId")?,
+        });
+    }
+    Ok(speeds)
+}
+
+fn expected_speed_element(speed: &ExpectedSpeedEdit) -> XmlElement {
+    let mut element = XmlElement::new("expectedSpeed");
+    apply_expected_speed_attrs(&mut element, speed);
+    element
+}
+
+fn apply_expected_speed_attrs(element: &mut XmlElement, speed: &ExpectedSpeedEdit) {
+    element.set_attr("id", speed.id.to_string());
+    element.set_attr("startTime", speed.start_time.to_string());
+    element.set_attr("endTime", speed.end_time.to_string());
+    element.set_attr("roadNo", speed.road_no.to_string());
+    element.set_attr("laneNo", speed.lane_no.to_string());
+    element.set_attr("esNo", speed.es_no.to_string());
+    element.set_attr("esName", speed.es_name.clone());
+    element.set_attr("location", speed.location.to_string());
+    element.set_attr("esDistribution1", speed.es_distribution1.clone());
+    element.set_attr("esDistribution2", speed.es_distribution2.clone());
+    element.set_attr("esDistribution3", speed.es_distribution3.clone());
+    element.set_attr("esDistribution4", speed.es_distribution4.clone());
+    element.set_attr("esDistribution5", speed.es_distribution5.clone());
+    element.set_attr("esDistribution6", speed.es_distribution6.clone());
+    element.set_attr("nodeId", speed.node_id.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -6207,5 +6431,154 @@ mod tests {
         dup.update_queue_counter(0, QueueCounterEdit { qc_name: "Q".into(), ..first })
             .expect("同 id 记录只改名称应成功");
         assert_eq!(dup.queue_counters()[0].qc_name, "Q");
+    }
+
+    #[test]
+    fn expected_speed_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes>
+  <expectedSpeeds>
+    <expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30"
+      esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.1"
+      esDistribution6="0.1" nodeId="7" keep="x"/>
+    <w d="4"/>
+  </expectedSpeeds>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let e = model.expected_speeds();
+        assert_eq!(e.len(), 1);
+        assert_eq!((e[0].id, e[0].start_time, e[0].end_time), (5, 0, 60));
+        assert_eq!((e[0].road_no, e[0].lane_no, e[0].es_no, e[0].node_id), (1, 1, 1, 7));
+        assert_eq!(e[0].es_name, "E1");
+        assert_eq!(e[0].location, 30.0);
+        assert_eq!(e[0].es_distribution1, "0.2");
+        assert_eq!(e[0].es_distribution6, "0.1");
+        assert!(!model.dirty());
+        // 更新：改名称/位置/分布6/结束时间，未知属性 keep 与未知子节点 <w> 保留。
+        model
+            .update_expected_speed(
+                0,
+                ExpectedSpeedEdit {
+                    es_name: "E1b".into(),
+                    location: 42.5,
+                    es_distribution6: "0.15".into(),
+                    end_time: 90,
+                    ..e[0].clone()
+                },
+            )
+            .expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"esName="E1b""#), "{out}");
+        assert!(out.contains(r#"location="42.5""#), "{out}");
+        assert!(out.contains(r#"esDistribution6="0.15""#), "{out}");
+        assert!(out.contains(r#"endTime="90""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<w d=\"4\"/>"), "未知子节点保留: {out}");
+        // 校验失败不改模型。
+        let before = model.expected_speeds()[0].clone();
+        for bad in [
+            ExpectedSpeedEdit { id: 0, ..before.clone() },
+            ExpectedSpeedEdit { es_no: 0, ..before.clone() },
+            ExpectedSpeedEdit { road_no: 99, ..before.clone() },
+            ExpectedSpeedEdit { lane_no: 99, ..before.clone() },
+            ExpectedSpeedEdit { node_id: -1, ..before.clone() },
+            ExpectedSpeedEdit { start_time: -1, ..before.clone() },
+            ExpectedSpeedEdit { end_time: 10, start_time: 20, ..before.clone() },
+            ExpectedSpeedEdit { location: -1.0, ..before.clone() },
+            ExpectedSpeedEdit { location: f64::NAN, ..before.clone() },
+            ExpectedSpeedEdit { es_name: "E\u{1}".into(), ..before.clone() },
+            ExpectedSpeedEdit { es_distribution2: "0\u{2}".into(), ..before.clone() },
+        ] {
+            assert!(model.update_expected_speed(0, bad).is_err());
+        }
+        assert_eq!(model.expected_speeds()[0], before, "校验失败不改模型");
+        // 越界 update/remove 报错。
+        assert!(model.update_expected_speed(99, before.clone()).is_err());
+        assert!(model.remove_expected_speed(99).is_err());
+        // 新增：重复 id / 重复 esNo 拒绝；唯一 id+esNo 成功。
+        assert!(model
+            .add_expected_speed(ExpectedSpeedEdit { es_no: 9, ..before.clone() })
+            .is_err());
+        assert!(model
+            .add_expected_speed(ExpectedSpeedEdit { id: 6, ..before.clone() })
+            .is_err());
+        model
+            .add_expected_speed(ExpectedSpeedEdit {
+                id: 6,
+                es_no: 9,
+                es_name: "E9".into(),
+                location: 10.0,
+                ..before.clone()
+            })
+            .expect("新增");
+        assert_eq!(model.expected_speeds().len(), 2);
+        assert!(model.dirty(), "新增成功必须标脏");
+        // 改成与另一条重复的 id / esNo 拒绝。
+        assert!(model
+            .update_expected_speed(0, ExpectedSpeedEdit { id: 6, ..before.clone() })
+            .is_err());
+        assert!(model
+            .update_expected_speed(0, ExpectedSpeedEdit { es_no: 9, ..before.clone() })
+            .is_err());
+        // 删除第 0 条：未知子节点保留段。
+        model.remove_expected_speed(0).expect("删除");
+        assert_eq!(model.expected_speeds().len(), 1);
+        assert_eq!(model.expected_speeds()[0].id, 6);
+        assert!(model.dirty(), "删除成功必须标脏");
+        assert!(model.doc().to_xml().contains("<w d=\"4\"/>"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_expected_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("expected.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.expected_speeds().len(), 1);
+        let r = &reloaded.expected_speeds()[0];
+        assert_eq!((r.id, r.es_no, r.end_time, r.node_id), (6, 9, 90, 7));
+        assert_eq!(r.es_name, "E9");
+        assert_eq!(r.location, 10.0);
+        assert_eq!(r.es_distribution6, "0.15");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expected_speed_reads_missing_section_defaults_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无期望速度");
+        assert!(model.expected_speeds().is_empty());
+        // 缺省：location=0、esName/分布空串。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><lanes><lane roadsegId="1" laneNo="1"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="2"/></expectedSpeeds></root>"#,
+        )
+        .expect("缺省属性");
+        let e = &model.expected_speeds()[0];
+        assert_eq!(e.location, 0.0);
+        assert_eq!(e.es_name, "");
+        assert_eq!(e.es_distribution1, "");
+        assert_eq!(e.es_distribution6, "");
+        // 必填整数缺失/非法 ⇒ Err。
+        for bad in [
+            r#"<root><expectedSpeeds><expectedSpeed startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="2"/></expectedSpeeds></root>"#,
+            r#"<root><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1"/></expectedSpeeds></root>"#,
+            r#"<root><expectedSpeeds><expectedSpeed id="1" startTime="x" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="2"/></expectedSpeeds></root>"#,
+            r#"<root><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="2" location="abc"/></expectedSpeeds></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏期望速度属性应拒绝: {bad}"
+            );
+        }
+        // 单条且段内无未知子节点：删除后整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><lanes><lane roadsegId="1" laneNo="1"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="2"/></expectedSpeeds></root>"#,
+        )
+        .expect("单条");
+        single.remove_expected_speed(0).expect("删除");
+        assert!(
+            !single.doc().to_xml().contains("<expectedSpeeds>"),
+            "空段且无未知子节点应移除: {}",
+            single.doc().to_xml()
+        );
     }
 }
