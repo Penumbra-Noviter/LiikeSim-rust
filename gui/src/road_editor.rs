@@ -213,7 +213,9 @@ impl EditorCommand {
 #[derive(Debug, Default)]
 struct CommandOutcome {
     action: Option<RoadEditorAction>,
+    /// 本命令已自行管理撤销步（如 `transact` 内部 `push_undo`）：帧末不再额外压栈。
     history_barrier: bool,
+    /// 模型/草稿状态已实际变更（用于帧末撤销压栈与操作历史记录；失败为 `false`）。
     mutated: bool,
 }
 
@@ -3014,40 +3016,56 @@ impl RoadEditor {
                     CommandOutcome::default()
                 }
             }
-            EditorCommand::ChangeLaneNum { road_no, delta } => CommandOutcome {
-                history_barrier: self.change_lane_num(road_no, delta).is_ok(),
-                ..Default::default()
-            },
+            EditorCommand::ChangeLaneNum { road_no, delta } => {
+                let ok = self.change_lane_num(road_no, delta).is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
             EditorCommand::SelectConnector(index) => {
                 if let Some(session) = self.session.as_mut() {
                     session.selected_connector = Some(index);
                 }
                 CommandOutcome::default()
             }
-            EditorCommand::AddConnector => CommandOutcome {
-                history_barrier: self
+            EditorCommand::AddConnector => {
+                let ok = self
                     .transact(|s| s.add_connector(), |_| Some("已新增连接器".into()))
-                    .is_ok(),
-                ..Default::default()
-            },
-            EditorCommand::RemoveConnector => CommandOutcome {
-                history_barrier: self
+                    .is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
+            EditorCommand::RemoveConnector => {
+                let ok = self
                     .transact(
                         |s| s.remove_selected_connector(),
                         |_| Some("已删除连接器（linkIndex 已重排）".into()),
                     )
-                    .is_ok(),
-                ..Default::default()
-            },
-            EditorCommand::RebuildConnectors => CommandOutcome {
-                history_barrier: self
+                    .is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
+            EditorCommand::RebuildConnectors => {
+                let ok = self
                     .transact(
                         |s| s.rebuild_connectors(),
                         |_| Some("已重建全部连接器 shape/length".into()),
                     )
-                    .is_ok(),
-                ..Default::default()
-            },
+                    .is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
             EditorCommand::ToggleEmergency(index) => {
                 let result = self
                     .session
@@ -3132,15 +3150,19 @@ impl RoadEditor {
             EditorCommand::RemoveSignalTiming(index) => {
                 self.apply_table_command(|s| s.remove_signal_timing(index))
             }
-            EditorCommand::ImportSignalTimingXml(path) => CommandOutcome {
-                history_barrier: self
+            EditorCommand::ImportSignalTimingXml(path) => {
+                let ok = self
                     .transact(
                         |s| s.import_signal_timing_xml_from_path(&path),
                         |count| Some(format!("已导入信号配时 {count} 条")),
                     )
-                    .is_ok(),
-                ..Default::default()
-            },
+                    .is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
             EditorCommand::ExportSignalTimingXml(path) => {
                 let result = self
                     .session
@@ -3211,13 +3233,10 @@ impl RoadEditor {
                         CommandOutcome {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
-                            mutated: false,
+                            mutated: true,
                         }
                     }
-                    Err(_) => CommandOutcome {
-                        mutated: true,
-                        ..Default::default()
-                    },
+                    Err(_) => CommandOutcome::default(),
                 }
             }
             EditorCommand::RequestReload => CommandOutcome {
@@ -7133,9 +7152,25 @@ mod tests {
         let mut ed = RoadEditor::default();
         ed.open_path(&p).unwrap();
         assert!(ed.history().is_empty());
-        // 失败命令不记历史。
-        assert!(!ed.apply_command(EditorCommand::UpdateNmv(99)).mutated);
+        // 失败命令不记历史（含 5 个 update 的越界路径：返回 Err 不 panic）。
+        for command in [
+            EditorCommand::UpdateNmv(99),
+            EditorCommand::UpdateCarInput(99),
+            EditorCommand::UpdateCapturePoint(99),
+            EditorCommand::UpdateSignalTiming(99),
+            EditorCommand::UpdateCarRoute(99),
+        ] {
+            assert!(!ed.apply_command(command).mutated);
+        }
         assert!(ed.history().is_empty(), "失败命令不记录历史");
+        // transact 路径成功也记（改车道数：mutated+history_barrier 同时为真）。
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 });
+        assert!(out.mutated && out.history_barrier);
+        assert_eq!(
+            ed.history().first().map(String::as_str),
+            Some("改车道数"),
+            "transact 变更命令必须进历史"
+        );
         // 成功变更记中文标签（最新在前）。
         let before = ed.session.as_ref().unwrap().snapshot();
         assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
@@ -7146,7 +7181,21 @@ mod tests {
         assert_eq!(ed.history().first().map(String::as_str), Some("撤销"));
         assert!(ed.apply_command(EditorCommand::Redo).history_barrier);
         assert_eq!(ed.history().first().map(String::as_str), Some("重做"));
-        assert!(ed.history().len() >= 3);
+        // 保存成功记「保存」；保存失败不记（失败不压撤销栈）。
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(out.mutated && out.history_barrier, "保存成功应记录");
+        assert_eq!(ed.history().first().map(String::as_str), Some("保存"));
+        ed.session.as_mut().unwrap().lanes[0].speed = "bad".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(!out.mutated && !out.history_barrier, "保存失败不记历史");
+        assert_eq!(
+            ed.history().first().map(String::as_str),
+            Some("保存"),
+            "失败保存不应新增历史（仍为上次成功保存）"
+        );
         // 清空记录。
         ed.clear_history();
         assert!(ed.history().is_empty());
@@ -7222,7 +7271,7 @@ mod tests {
         let disk = std::fs::read(&p).unwrap();
         let _ = ed.apply_command(EditorCommand::RequestSavePreview);
         let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
-        assert!(out.mutated && out.action.is_none());
+        assert!(!out.mutated && !out.history_barrier && out.action.is_none());
         assert!(ed.error.is_some() && ed.dirty());
         assert_eq!(std::fs::read(&p).unwrap(), disk);
         let _ = std::fs::remove_file(p);
