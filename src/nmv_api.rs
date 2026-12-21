@@ -1,19 +1,12 @@
-//! 非机动车族（NMV）的协议层：5 条命令**全部认领**，但**零状态**。
+//! 非机动车族（NMV）的协议层：5 条命令（T-917D 起随运行时绑定切换成功/未绑定两条路径）。
 //!
-//! ## 交付形态：忠实复刻「退化」（用户裁决 Q1-A，`CONSENSUS.md` §12）
+//! - 路网 `<nonMotorizedVehicles>` 为空 ⇒ `Simulator::nmv()` 为 `None` ⇒ 全部命令在完成
+//!   外层参数校验后回 `请求失败：非机动车运行管理器尚未绑定`（原版 `NonMotorRuntimeRegistry`）。
+//! - 路网含 NMV 输入 ⇒ 运行时已绑定：`getNonMotorIdList` 回 JSON 字符串数组，
+//!   `getSingleNonMotorInfo` 回属性子集 JSON（4 位小数），三条写命令把外部增/移/删入队并回
+//!   原版成功串（`添加非机动车成功` / `移动非机动车成功` / `移除非机动车成功`）。
 //!
-//! 原版 5 条命令全部经 `NonMotorRuntimeRegistry` 取 runtime，而绑定点唯一的写入方是
-//! **GUI 输入表**（`SimulationScene.java:75-79` 的 `RootLayout.allNMVInputs`，其初值是空表、
-//! 只由 `NonMotorizedVehService:361` / `RouteEventsUtils:244` 两个 GUI 路径填充）。
-//! 当前架构无 GUI 输入表 ⇒ 该表恒空 ⇒ runtime **恒未绑定** ⇒ 5 条命令**恒抛**
-//! `IllegalStateException("非机动车运行管理器尚未绑定")`（`NonMotorRuntimeRegistry.java:29-35`）。
-//! 原版对未捕获异常**关连接、零响应**（`ClientHandler.java:29-43`），本仓按 D3 改写成
-//! `请求失败：` + 该内层串（`PROJECT_REFERENCE.md` §4 #22/#31）。
-//!
-//! 当前不实现 runtime、状态机、几何、4 属性白名单 —— 它们在无 GUI 输入表的形态下**不可达**；
-//! 接入 GUI 输入表后需按原版补齐成功路径（GUI 不再作为项目排除项，见 ADR-12；当前不造投机面）。
-//!
-//! ## 5 条命令的校验顺序（不可换，`socket/ClientRequest.java:252-269`）
+//! ## 5 条命令的校验顺序（不可换）
 //!
 //! - `getNonMotorIdList`：**零校验**（连参数都不读）；
 //! - `getSingleNonMotorInfo`：nonMotorId → attributes 缺失 → 非列表 → 元素类型；
@@ -21,9 +14,8 @@
 //! - `moveSingleNonMotor`：nonMotorId → x → y → z → angle；
 //! - `removeNonMotor`：nonMotorId。
 //!
-//! 全部通过后一律 `请求失败：非机动车运行管理器尚未绑定`。顺序是**可观测契约**：每条 AC 都用
-//! 「只差一个参数」的输入逐级阻断 ⇒ 把 attributes 校验挪到 ISE 之后、或把 `x` 提到
-//! `nonMotorTypeId` 之前，都会立刻变串。
+//! 全部通过后：未绑定时一律 `请求失败：非机动车运行管理器尚未绑定`；已绑定时再解析整数 id
+//! 并按原版执行（解析失败 → `请求失败：非机动车ID必须是整数: {raw}`）。
 //!
 //! ## 三个**刻意不同**于行人族的点
 //!
@@ -32,18 +24,12 @@
 //! | `attributes` 形态串 | `attributes必须是列表`（`ClientRequest:1853-1862`，外层助手） | 行人族的形态串（`…不是列表类型`，Impl 内层） | 两个**不同层**的不同串，是两个原版函数 |
 //! | 整数取值面 | `Number.intValue()`：**向零截断** + 饱和（`:1831-1840`） | `Integer.parseInt`：只收整值浮点 | `7.5` 在原版 NMV 是 `7`、在行人族是错 |
 //! | 数值精度 | `double`（原版形参就是 `double`） | `float` 窄化（`finite_f32_param`） | 本轮票面明定「NMV 不窄化 f32」 |
-//!
-//! ## 成功串**不在代码中物化**
-//!
-//! 三条成功串（三个动词短语 + `成功` 后缀）在本架构下**永不可达**
-//! （必须先绑定 runtime）。无消费者的 `const` 就是 `dead_code` ⇒ 破 `^warning: ≤ 18`。
-//! 它们的存在由「命令被认领」+ `PROJECT_REFERENCE.md` §4 登记承载；
-//! `nmv_never_returns_success_or_attribute_whitelist` 断死「返回值不含 `成功`」。
 
 use serde_json::Value;
 
 use crate::command_table::{dispatch as command_dispatch, CommandHandler};
-use crate::proto_util::{fail_with, java_int_value};
+use crate::nmv_runtime::NmvInfo;
+use crate::proto_util::{fail_with, java_double_text, java_int_value};
 use crate::sim::Simulator;
 
 /// 失败串的唯一前缀（`请求失败：`，全角冒号；与 `server.rs` 兜底及各族 `prefix::REQUEST` 同前缀）。
@@ -73,39 +59,75 @@ fn unbound() -> String {
     fail_with(prefix::REQUEST, UNBOUND)
 }
 
-/// `getNonMotorIdList`：零参数校验，忽略参数与仿真器，恒回 [`unbound`]。
-fn get_non_motor_id_list(_params: &Value, _sim: &Simulator) -> String {
-    unbound()
+/// `getNonMotorIdList`：零参数校验；已绑定返回 Gson 风格 JSON 字符串数组，未绑定回 [`unbound`]。
+fn get_non_motor_id_list(_params: &Value, sim: &Simulator) -> String {
+    let Some(nmv) = sim.nmv() else {
+        return unbound();
+    };
+    let ids: Vec<String> = nmv.id_list().into_iter().map(|id| id.to_string()).collect();
+    serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
 ///
-/// 5 条命令零状态、全部只读（[`CommandHandler::Read`]：实现只拿 `&Simulator`），恒回未绑定串。
+/// 2 条读命令取 `&Simulator`，3 条写命令取 `&mut Simulator`（入队外部增删移）。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     // 零校验：即使传 `{"x":"bad"}` 也必须回未绑定串，不得回参数错（票面 AC6）。
     ("getNonMotorIdList", CommandHandler::Read(get_non_motor_id_list)),
     ("getSingleNonMotorInfo", CommandHandler::Read(get_single_non_motor_info)),
-    ("addNonMotorXY", CommandHandler::Read(add_non_motor_xy)),
-    ("moveSingleNonMotor", CommandHandler::Read(move_single_non_motor)),
-    ("removeNonMotor", CommandHandler::Read(remove_non_motor)),
+    ("addNonMotorXY", CommandHandler::Write(add_non_motor_xy)),
+    ("moveSingleNonMotor", CommandHandler::Write(move_single_non_motor)),
+    ("removeNonMotor", CommandHandler::Write(remove_non_motor)),
 ];
 
-/// 非机动车族协议入口：查 [`COMMANDS`] 表，命中则调该条 handler 返回 `Some(响应文本)`（恒为未绑定串）。
+/// 非机动车族协议入口：查 [`COMMANDS`] 表，命中则调该条 handler 返回 `Some(响应文本)`。
 ///
-/// 不认领返回 `None`。`_sim` **不被读取**：本模块零状态（票面契约 D）。保留该形参是为了与
-/// `vehicle_api::dispatch` / `people_api::dispatch` 等六个族入口**同签名**。
+/// 不认领返回 `None`。保留与 `vehicle_api::dispatch` / `people_api::dispatch` 同签名。
 pub fn dispatch(func: &str, params: &Value, _sim: &mut Simulator) -> Option<String> {
     command_dispatch(COMMANDS, func, params, _sim)
 }
 
-/// `getSingleNonMotorInfo`（`ClientRequest.java:1814-1822` + `NonMotorValueRetrieval.java:29-45`）。
-///
-/// 四段逐级阻断：id 存在 → attributes 存在且是列表 → 元素全为字符串。末段（元素类型）在
-/// **取 runtime 之前**（`:33-35` 的 `allMatch`）⇒ 它在未绑定串之前（AC3 的④）。
-fn get_single_non_motor_info(params: &Value, _sim: &Simulator) -> String {
-    if let Err(resp) = request_prefix(params, "nonMotorId", "non_motor_id") {
-        return resp;
+/// 已绑定运行时后按原版解析 `nonMotorId`（`Integer.parseInt`）。
+fn parse_non_motor_id(raw: &str) -> Result<i32, String> {
+    raw.parse::<i32>()
+        .map_err(|_| fail_with(prefix::REQUEST, format!("非机动车ID必须是整数: {raw}")))
+}
+
+/// `String.valueOf(value)` 在本仓 JSON 值上的等价文本（Gson 数字按 double 文本）。
+fn java_value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number
+            .as_f64()
+            .map(java_double_text)
+            .unwrap_or_else(|| number.to_string()),
+        other => other.to_string(),
     }
+}
+
+fn render_info(names: &[String], info: &NmvInfo) -> String {
+    let mut result = serde_json::Map::new();
+    for name in names {
+        let value = match name.as_str() {
+            "xCoordinate" => info.x,
+            "yCoordinate" => info.y,
+            "zCoordinate" => info.z,
+            "angle" => info.angle,
+            _ => continue,
+        };
+        result.insert(name.clone(), Value::from(value));
+    }
+    Value::Object(result).to_string()
+}
+
+/// `getSingleNonMotorInfo`（`ClientRequest` + `NonMotorValueRetrieval`）。
+///
+/// 外层形态校验 → 运行时绑定 → id 解析 → 存在性/属性白名单，全部错误统一加 `请求失败：`。
+fn get_single_non_motor_info(params: &Value, sim: &Simulator) -> String {
+    let raw_id = match request_id_text(params) {
+        Ok(raw) => raw,
+        Err(resp) => return resp,
+    };
     let attributes = match list_value(params.get("attributes")) {
         Ok(items) => items,
         Err(inner) => return fail_with(prefix::REQUEST, inner),
@@ -113,48 +135,113 @@ fn get_single_non_motor_info(params: &Value, _sim: &Simulator) -> String {
     if !attributes.iter().all(Value::is_string) {
         return fail_with(prefix::REQUEST, "attributes中包含非字符串类型");
     }
-    unbound()
+    let Some(nmv) = sim.nmv() else {
+        return unbound();
+    };
+    let id = match parse_non_motor_id(&raw_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let names: Vec<String> = attributes
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    match nmv.get_info(id, &names) {
+        Ok(info) => render_info(&names, &info),
+        Err(inner) => fail_with(prefix::REQUEST, inner),
+    }
 }
 
-/// `addNonMotorXY`（`ClientRequest.java:1824-1840`）：六参顺序
-/// `nonMotorId → nonMotorTypeId → x → y → z → angle`。`nonMotorTypeId` 用 [`int_value`]
-/// （`Number.intValue()`：向零截断）而**不是** `proto_util::int_param`（后者拒 `7.5`）。
-fn add_non_motor_xy(params: &Value, _sim: &Simulator) -> String {
-    if let Err(resp) = request_prefix(params, "nonMotorId", "non_motor_id") {
-        return resp;
-    }
-    let type_id = first_present(params, "nonMotorTypeId", "non_motor_type_id");
-    if let Err(inner) = int_value(type_id) {
+/// `addNonMotorXY`：六参顺序 `nonMotorId → nonMotorTypeId → x → y → z → angle`。
+fn add_non_motor_xy(params: &Value, sim: &mut Simulator) -> String {
+    let raw_id = match request_id_text(params) {
+        Ok(raw) => raw,
+        Err(resp) => return resp,
+    };
+    let type_id = match int_value(first_present(params, "nonMotorTypeId", "non_motor_type_id")) {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    let x = match double_value(params.get("x"), "x") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    let y = match double_value(params.get("y"), "y") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    if let Err(inner) = double_value(params.get("z"), "z") {
         return fail_with(prefix::REQUEST, inner);
     }
-    for key in ["x", "y", "z", "angle"] {
-        if let Err(inner) = double_value(params.get(key), key) {
-            return fail_with(prefix::REQUEST, inner);
-        }
+    let angle = match double_value(params.get("angle"), "angle") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    let Some(nmv) = sim.nmv_mut() else {
+        return unbound();
+    };
+    let id = match parse_non_motor_id(&raw_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match nmv.add_external(id, type_id, x, y, angle) {
+        Ok(()) => "添加非机动车成功".to_string(),
+        Err(inner) => fail_with(prefix::REQUEST, inner),
     }
-    unbound()
 }
 
-/// `moveSingleNonMotor`（`ClientRequest.java:1842-1851`）：五参顺序
-/// `nonMotorId → x → y → z → angle`（**没有** `nonMotorTypeId`）。
-fn move_single_non_motor(params: &Value, _sim: &Simulator) -> String {
-    if let Err(resp) = request_prefix(params, "nonMotorId", "non_motor_id") {
-        return resp;
+/// `moveSingleNonMotor`：五参顺序 `nonMotorId → x → y → z → angle`（没有 `nonMotorTypeId`）。
+fn move_single_non_motor(params: &Value, sim: &mut Simulator) -> String {
+    let raw_id = match request_id_text(params) {
+        Ok(raw) => raw,
+        Err(resp) => return resp,
+    };
+    let x = match double_value(params.get("x"), "x") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    let y = match double_value(params.get("y"), "y") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    if let Err(inner) = double_value(params.get("z"), "z") {
+        return fail_with(prefix::REQUEST, inner);
     }
-    for key in ["x", "y", "z", "angle"] {
-        if let Err(inner) = double_value(params.get(key), key) {
-            return fail_with(prefix::REQUEST, inner);
-        }
+    let angle = match double_value(params.get("angle"), "angle") {
+        Ok(value) => value,
+        Err(inner) => return fail_with(prefix::REQUEST, inner),
+    };
+    let Some(nmv) = sim.nmv_mut() else {
+        return unbound();
+    };
+    let id = match parse_non_motor_id(&raw_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match nmv.move_external(id, x, y, angle) {
+        Ok(()) => "移动非机动车成功".to_string(),
+        Err(inner) => fail_with(prefix::REQUEST, inner),
     }
-    unbound()
 }
 
-/// `removeNonMotor`（`ClientRequest.java:1853-1862` 之后同款助手）：只有 `nonMotorId`。
-fn remove_non_motor(params: &Value, _sim: &Simulator) -> String {
-    if let Err(resp) = request_prefix(params, "nonMotorId", "non_motor_id") {
-        return resp;
+/// `removeNonMotor`：只有 `nonMotorId`。
+fn remove_non_motor(params: &Value, sim: &mut Simulator) -> String {
+    let raw_id = match request_id_text(params) {
+        Ok(raw) => raw,
+        Err(resp) => return resp,
+    };
+    let Some(nmv) = sim.nmv_mut() else {
+        return unbound();
+    };
+    let id = match parse_non_motor_id(&raw_id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match nmv.remove(id) {
+        Ok(()) => "移除非机动车成功".to_string(),
+        Err(inner) => fail_with(prefix::REQUEST, inner),
     }
-    unbound()
 }
 
 // ---------------------------------------------------------------- 六个参数助手
@@ -210,9 +297,10 @@ fn string_value(value: Option<&Value>) -> Result<(), &'static str> {
 ///
 /// `Err` 里装的是**渲染完毕**的整条响应（`fail_with(prefix::REQUEST, …)`），调用点
 /// **不得**再包一层前缀 —— 那恰好是四段副本最容易写错的地方，现在只有这一个入口。
-fn request_prefix(params: &Value, primary: &str, fallback: &str) -> Result<(), String> {
-    string_value(first_present(params, primary, fallback))
-        .map_err(|inner| fail_with(prefix::REQUEST, inner))
+fn request_id_text(params: &Value) -> Result<String, String> {
+    let value = first_present(params, "nonMotorId", "non_motor_id");
+    string_value(value).map_err(|inner| fail_with(prefix::REQUEST, inner))?;
+    Ok(java_value_text(value.expect("string_value 已判非空")))
 }
 
 /// `intValue(v)`（`:1831-1840`）：缺失 ⇒ `缺少整数参数`；`Number` ⇒ **向零截断 + 饱和**
@@ -282,7 +370,38 @@ fn list_value(value: Option<&Value>) -> Result<&Vec<Value>, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::Road;
+    use crate::nmv_runtime::NmvInput;
     use serde_json::json;
+
+    /// 造一个已绑定 NMV 运行时的仿真器：一条直路 + 0 流量输入（绑定但无自动生成）。
+    fn bound_sim() -> Simulator {
+        let mut net = crate::network::Network::default();
+        net.roads.insert(
+            1,
+            Road {
+                edge: 1,
+                length: 100.0,
+                lane_num: 1,
+                width: 3.5,
+                points: vec![(0.0, 0.0), (100.0, 0.0)],
+                lane_widths: vec![3.5],
+                lane_numbers: vec![1],
+                lanes: Vec::new(),
+                speed_limit: 30.0,
+                name: String::new(),
+            },
+        );
+        net.nmv_inputs = vec![NmvInput {
+            start_time: 100,
+            end_time: 100,
+            road_no: 1,
+            fino: 1,
+            fi_name: "绑定占位".to_string(),
+            volume: 0,
+        }];
+        Simulator::new(net, 0.1)
+    }
 
     /// 发一条命令并取回响应（不被认领即 panic：本族 5 条必须全认领）。
     fn ask(func: &str, params: Value) -> String {
@@ -601,28 +720,157 @@ mod tests {
         assert_eq!(ask("getNonMotorIdList", json!({"nonMotorId": 1})), "请求失败：非机动车运行管理器尚未绑定");
     }
 
-    /// 验收 AC7：退化面完整（**不得发明**）。
-    ///
-    /// 三条断言：① 5 条命令返回值均不含`成功`；② 未知属性白名单串在**本源文件**零命中；
-    /// ③ 行人族的 attributes 形态串在**本源文件**零命中（两族该串不同，不可混用）。
-    ///
-    /// 可失败性：物化成功串 ⇒ ①红；实现白名单 ⇒ ②红；抄行人族的形态串 ⇒ ③红。
-    /// needle 用 `concat!` 拆开，否则本测试会把自己数成 1 处；
-    /// 同理本文件的**注释**也不得出现这三个字面量（下面用两段式描述代替）。
+    /// T-917D：已绑定路径覆盖 5 条命令成功/错误、JSON 形态与入队落地。
     #[test]
-    fn nmv_never_returns_success_or_attribute_whitelist() {
-        for func in COMMANDS.iter().map(|(name, _)| *name) {
-            let resp = ask(func, json!({}));
-            assert!(!resp.contains("成功"), "{func} 不得返回成功串（本架构下不可达），实际 {resp:?}");
-        }
-        let src = include_str!("nmv_api.rs");
-        for (needle, what) in [
-            (concat!("未知非机动车", "参数请求"), "未知属性白名单"),
-            (concat!("attributes不是", "列表类型"), "行人族的形态串"),
-            (concat!("添加非机动车", "成功"), "成功串"),
-        ] {
-            assert_eq!(src.matches(needle).count(), 0, "本文件不得出现{what}（{needle}）");
-        }
+    fn nmv_bound_commands_success_and_error_paths() {
+        let mut sim = bound_sim();
+        let ask_bound = |sim: &mut Simulator, func: &str, params: Value| {
+            dispatch(func, &params, sim).unwrap_or_else(|| panic!("{func} 必须被认领"))
+        };
+
+        // 绑定但空网：id 列表是 JSON 空数组，不再返回未绑定串。
+        assert_eq!(ask_bound(&mut sim, "getNonMotorIdList", json!({})), "[]");
+
+        // add → 入队（下一步落地）→ 成功串与重复错误。
+        let add7 = json!({"nonMotorId": "7", "nonMotorTypeId": 2, "x": 10.5, "y": 20.25, "z": 0.0, "angle": 0.0});
+        assert_eq!(
+            ask_bound(&mut sim, "addNonMotorXY", add7.clone()),
+            "添加非机动车成功"
+        );
+        assert_eq!(
+            ask_bound(&mut sim, "getNonMotorIdList", json!({})),
+            r#"["7"]"#,
+            "add 命令时刻立即生效（原版 gateway 直调 applyAddNonMotorXY）"
+        );
+        assert_eq!(
+            ask_bound(&mut sim, "addNonMotorXY", add7),
+            "请求失败：非机动车 7 已存在，无法重复生成"
+        );
+        sim.step();
+        assert_eq!(
+            ask_bound(&mut sim, "getNonMotorIdList", json!({})),
+            r#"["7"]"#
+        );
+        assert_eq!(sim.nmv().unwrap().agent_count(), 1);
+
+        // getSingle：四属性 JSON、子集、空列表、未知属性、不存在、非整数 id。
+        let all = ask_bound(
+            &mut sim,
+            "getSingleNonMotorInfo",
+            json!({"nonMotorId": "7", "attributes": ["xCoordinate", "yCoordinate", "zCoordinate", "angle"]}),
+        );
+        let all: Value = serde_json::from_str(&all).unwrap_or_else(|e| panic!("必须是 JSON: {e}, 得到原文"));
+        assert_eq!(all["xCoordinate"].as_f64(), Some(10.5));
+        assert_eq!(all["yCoordinate"].as_f64(), Some(20.25));
+        assert_eq!(all["zCoordinate"].as_f64(), Some(0.0));
+        assert_eq!(all["angle"].as_f64(), Some(0.0));
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "getSingleNonMotorInfo",
+                json!({"nonMotorId": "7", "attributes": ["yCoordinate"]})
+            ),
+            r#"{"yCoordinate":20.25}"#,
+            "只返回请求且已求值的属性，4 位小数 JSON"
+        );
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "getSingleNonMotorInfo",
+                json!({"nonMotorId": "7", "attributes": []})
+            ),
+            "{}"
+        );
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "getSingleNonMotorInfo",
+                json!({"nonMotorId": "7", "attributes": ["nope"]})
+            ),
+            "请求失败：未知非机动车参数请求: nope"
+        );
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "getSingleNonMotorInfo",
+                json!({"nonMotorId": "9", "attributes": ["xCoordinate"]})
+            ),
+            "请求失败：非机动车 9 不在路网中"
+        );
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "getSingleNonMotorInfo",
+                json!({"nonMotorId": "abc", "attributes": ["xCoordinate"]})
+            ),
+            "请求失败：非机动车ID必须是整数: abc"
+        );
+
+        // move → 入队落地，再查坐标/角度；错误串覆盖。
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "moveSingleNonMotor",
+                json!({"nonMotorId": "7", "x": 30.5, "y": 40.5, "z": 0.0, "angle": 90.0})
+            ),
+            "移动非机动车成功"
+        );
+        let moved_now = ask_bound(
+            &mut sim,
+            "getSingleNonMotorInfo",
+            json!({"nonMotorId": "7", "attributes": ["xCoordinate", "yCoordinate", "angle"]}),
+        );
+        let moved_now: Value = serde_json::from_str(&moved_now).expect("JSON");
+        assert_eq!(moved_now["xCoordinate"].as_f64(), Some(30.5), "move 立即生效");
+        assert_eq!(moved_now["yCoordinate"].as_f64(), Some(40.5));
+        assert_eq!(moved_now["angle"].as_f64(), Some(90.0));
+        sim.step();
+        let moved = ask_bound(
+            &mut sim,
+            "getSingleNonMotorInfo",
+            json!({"nonMotorId": "7", "attributes": ["xCoordinate", "yCoordinate", "angle"]}),
+        );
+        let moved: Value = serde_json::from_str(&moved).expect("JSON");
+        assert_eq!(moved["xCoordinate"].as_f64(), Some(30.5));
+        assert_eq!(moved["yCoordinate"].as_f64(), Some(40.5));
+        assert_eq!(moved["angle"].as_f64(), Some(90.0));
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "moveSingleNonMotor",
+                json!({"nonMotorId": "99", "x": 1.0, "y": 2.0, "z": 0.0, "angle": 0.0})
+            ),
+            "请求失败：非机动车 99 不在路网中"
+        );
+        assert_eq!(
+            ask_bound(
+                &mut sim,
+                "moveSingleNonMotor",
+                json!({"nonMotorId": "abc", "x": 1.0, "y": 2.0, "z": 0.0, "angle": 0.0})
+            ),
+            "请求失败：非机动车ID必须是整数: abc"
+        );
+
+        // remove → 入队落地清空；不存在与重复移除错误串。
+        assert_eq!(
+            ask_bound(&mut sim, "removeNonMotor", json!({"nonMotorId": "7"})),
+            "移除非机动车成功"
+        );
+        assert_eq!(
+            ask_bound(&mut sim, "getNonMotorIdList", json!({})),
+            "[]",
+            "remove 立即生效"
+        );
+        sim.step();
+        assert_eq!(ask_bound(&mut sim, "getNonMotorIdList", json!({})), "[]");
+        assert_eq!(
+            ask_bound(&mut sim, "removeNonMotor", json!({"nonMotorId": "7"})),
+            "请求失败：非机动车 7 不在路网中，无法移除"
+        );
+        assert_eq!(
+            ask_bound(&mut sim, "removeNonMotor", json!({"nonMotorId": "abc"})),
+            "请求失败：非机动车ID必须是整数: abc"
+        );
     }
 
     // ---------------------------------------------------------------- 助手级（补命令级不可达的边界）
@@ -753,16 +1001,31 @@ mod tests {
         assert_eq!(empty, "请求失败：非机动车运行管理器尚未绑定", "空数组仍是合法列表");
     }
 
-    /// 验收 AC8 第 2 条：本模块**零状态** —— 正文对 `sim` 的字段访问零命中。
-    /// needle 用 `concat!` 拼避免自数；形参名是 `_sim`（未使用），故签名里也不会出现该模式。
-    /// 可失败性：偷偷读 `Simulator` 的车辆表 / 行人表造状态 ⇒ 红。
+    /// T-917D：已绑定路径的 add/move/remove 均先完成外层参数校验，再触及运行时。
     #[test]
-    fn nmv_api_does_not_touch_simulator_state() {
-        let src = include_str!("nmv_api.rs");
+    fn nmv_bound_write_commands_keep_outer_validation_before_id_parse() {
+        let mut sim = bound_sim();
+        // 缺少坐标时，即使 id 非整数也先报外层参数错（原版实参自左向右求值）。
         assert_eq!(
-            src.matches(concat!("si", "m.")).count(),
-            0,
-            "nmv_api 必须零状态（不得读写 Simulator 的任何字段）"
+            dispatch(
+                "addNonMotorXY",
+                &json!({"nonMotorId": "abc", "nonMotorTypeId": 1, "x": 1.0}),
+                &mut sim
+            ),
+            Some("请求失败：缺少数值参数".to_string())
+        );
+        assert_eq!(
+            dispatch(
+                "moveSingleNonMotor",
+                &json!({"nonMotorId": "abc", "x": 1.0}),
+                &mut sim
+            ),
+            Some("请求失败：缺少数值参数".to_string())
+        );
+        // 参数齐全后才解析 id。
+        assert_eq!(
+            dispatch("removeNonMotor", &json!({"nonMotorId": ""}), &mut sim),
+            Some("请求失败：非机动车ID必须是整数: ".to_string())
         );
     }
 }
