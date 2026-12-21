@@ -5800,6 +5800,7 @@ mod tests {
                 TransectEdit {
                     location: 42.5,
                     transect_name: "T1b".into(),
+                    coordinates: "2,0;2,5".into(),
                     ..t[0].clone()
                 },
             )
@@ -5808,7 +5809,7 @@ mod tests {
         let out = model.doc().to_xml();
         assert!(out.contains(r#"transectName="T1b""#), "{out}");
         assert!(out.contains(r#"location="42.5""#), "{out}");
-        assert!(out.contains(r#"coordinates="1,0;1,3""#), "{out}");
+        assert!(out.contains(r#"coordinates="2,0;2,5""#), "coordinates 写入: {out}");
         assert!(out.contains(r#"sectionIndex="2""#), "{out}");
         assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
         assert!(out.contains("<y b=\"2\"/>"), "未知子节点保留: {out}");
@@ -5860,6 +5861,8 @@ mod tests {
         assert_eq!(reloaded.transects()[0].transect_no, 3);
         assert_eq!(reloaded.transects()[0].transect_name, "T1b");
         assert_eq!(reloaded.transects()[0].location, 10.0);
+        assert_eq!(reloaded.transects()[0].coordinates, "2,0;2,5");
+        assert_eq!(reloaded.transects()[0].section_index, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -233,7 +233,7 @@
 | `greenbelt_view_update_add_remove_and_validation` | `src/network_edit.rs:5589` |
 | `greenbelt_reads_missing_section_and_rejects_bad_attrs` | `src/network_edit.rs:5745` |
 | `transect_view_update_add_remove_and_validation` | `src/network_edit.rs:5776` |
-| `transect_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:5866` |
+| `transect_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:5869` |
 | `nmv_commands_are_all_claimed` | `src/nmv_api.rs:435` |
 | `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/nmv_api.rs:447` |
 | `nmv_commands_always_report_unbound` | `src/nmv_api.rs:466` |
