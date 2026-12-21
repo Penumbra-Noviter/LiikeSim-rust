@@ -114,7 +114,7 @@
 | 绿化带 | ✅ 批次 175 / T-931A：主库 `GreenbeltEdit`（`<greenbelts><greenbelt num/geom/greenbeltWidth>` 增删改查、未知属性/子节点保留、`parse_geom_text`/`format_geom` 复用）；GUI「绿化带（greenbelts）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽绿化带未做（仅 XML 编辑表）；`Network` 不解析绿化带（仿真核不消费） | 画布交互（可选） |
 | 数据采集点 `dataCapturePoints` | ✅ 批次 162 | DTO/CRUD/写回/GUI 表与画布位置标记已做；仍可改善画布选点交互 | — |
 | 行人输入 / 行人区 / 斑马线 / 行人信号 | ❌ | 默认路网已有 `pedInfos/pedAreas/zebraCrossings/pedInputs`，但 `src/network.rs` 解析命中 0；`ZebraLineService` 34.8 KB（含画布框选、行人仿真开关） | L |
-| 断面 `transects` | ❌ | 主库无解析；`TransectService` 14.1 KB（含画布 marker 位置） | M |
+| 断面 `transects` | ✅ 批次 176 / T-932A：主库 `TransectEdit`（`<transects><transect roadNo/transectNo/transectName/location/coordinates/sectionIndex>` 增删改查、未知属性/子节点保留、校验）；GUI「断面（transects）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽断面未做（仅 XML 编辑表）；`Network` 不解析断面（仿真核不消费） | 画布交互（可选） |
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
