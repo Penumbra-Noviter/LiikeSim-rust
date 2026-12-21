@@ -618,7 +618,7 @@ def _exe(root: Path, name: str) -> Path:
 
 def _build(root: Path, verbose: bool) -> dict[str, Verdict]:
     """`build` + `warnings` 两段：一次 `cargo build --release` 同时产出两者判据。"""
-    rc, out = _run(["cargo", "build", "--release"], root, verbose)
+    rc, out = _run(["cargo", "build", "--release", "--locked"], root, verbose)
     return {"build": judge_exit("build", "exit 0（无 error）", rc, out),
             "warnings": judge_warnings(count_warnings(out))}
 
@@ -1173,7 +1173,8 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true",
-                      help="提交前：build + warning 计数 + cargo test（全 target）+ doc_sync --check")
+                      help="提交前：cargo build --release --locked + warning 计数 + "
+                           "cargo test --release --locked（全 target）+ doc_sync --check")
     mode.add_argument("--full", action="store_true",
                       help="收尾：--fast 全部 + G1 + proto_smoke + 5 份语料 + 带自检/指纹 + 判据自检 "
                            "+ 变更量核算 + public API 面守卫（独立段并发执行，--jobs 控制并发度）")
@@ -1183,6 +1184,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=4,
                     help="并发执行的段数上限（默认 4；1 = 串行）。build/warnings 与 tests 总是先串行")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
+    ap.add_argument("--skip-runs-refs", action="store_true",
+                    help="CI 干净克隆：doc_sync 跳过 gitignored 的 runs/ 引用存在性校验")
+    ap.add_argument("--skip-private-docs", action="store_true",
+                    help="CI 干净克隆：doc_sync 跳过 gitignored 的内部开发文档")
     ap.add_argument("--expect-g1", default=G1_SHA256, help="覆盖 G1 期望哈希（可失败性实测）")
     ap.add_argument("--expect-g1-bytes", type=int, default=G1_BYTES,
                     help="覆盖 G1 期望字节数（可失败性实测）")
@@ -1214,14 +1219,19 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"--only {only} 与所选模式无交集")
     estimate = None if args.estimate_added is None else (args.estimate_added, args.estimate_deleted)
     tmp = Path(tempfile.mkdtemp(prefix="liikesim-gate-"))
+    doc_cmd = [sys.executable, str(root / "scripts" / "doc_sync.py"), "--check"]
+    if args.skip_runs_refs:
+        doc_cmd.append("--skip-runs-refs")
+    if args.skip_private_docs:
+        doc_cmd.append("--skip-private-docs")
     # 段名 → 执行函数；`build` / `warnings` 共用一次 `cargo build`（见下方 `built`）。
     steps: dict[str, Callable[[], Verdict]] = {
         # **全部 target**（不加 `--lib`）：`src/main.rs` 的 `serve_args_*` 只在 bin target 里，
         # 加 `--lib` 会把它们静默排除在门禁之外（`td-cleanup` 修复轮实测：4 条从未被跑过）。
-        "tests": lambda: judge_tests(*_run(["cargo", "test", "--release"],
+        "tests": lambda: judge_tests(*_run(["cargo", "test", "--release", "--locked"],
                                            root, args.verbose)),
         "doc_sync": lambda: judge_exit("doc_sync", "exit 0（机械标记与文件引用一致）", *_run(
-            [sys.executable, str(root / "scripts" / "doc_sync.py"), "--check"], root, args.verbose)),
+            doc_cmd, root, args.verbose)),
         "g1": lambda: _g1(root, tmp, args.verbose, args.expect_g1, args.expect_g1_bytes),
         "proto_smoke": lambda: _proto_smoke(root, tmp, args.verbose),
         "corpora": lambda: _corpora(root, tmp, args.verbose),
@@ -1251,7 +1261,7 @@ def main(argv: list[str] | None = None) -> int:
         if stopped:
             print("       （build 已 FAIL，后续段跳过 —— 结论已定）")
         if not stopped and "tests" in todo:
-            verdicts_by_name["tests"] = judge_tests(*_run(["cargo", "test", "--release"],
+            verdicts_by_name["tests"] = judge_tests(*_run(["cargo", "test", "--release", "--locked"],
                                                          root, args.verbose))
             order.append("tests")
             if verdicts_by_name["tests"].status == FAIL:

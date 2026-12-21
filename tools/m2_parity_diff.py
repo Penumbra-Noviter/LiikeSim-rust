@@ -799,6 +799,33 @@ def load_golden(path: Path) -> Golden:
     return Golden(meta=raw.get("meta") or {}, cases=cases)
 
 
+def override_golden_net(golden: Golden, net: Path) -> int:
+    """`--net` 覆盖时同步改写语料内 `start` 命令的路网路径，返回改写条数。
+
+    `start` 是复位/用例 setup 里的命令；若只在起服务时换网而不同步这些参数，
+    语料会把服务端拉回它写死的外部路网（CI 干净克隆上不存在）。只改输入路径，
+    不改期望值。
+    """
+    new_path = str(net.resolve())
+    changed = 0
+
+    def rewrite(entry: Any) -> None:
+        nonlocal changed
+        if not isinstance(entry, dict) or entry.get("cmd") != "start":
+            return
+        params = entry.get("params")
+        if isinstance(params, dict) and "roadNetworkXmlFilePath" in params:
+            params["roadNetworkXmlFilePath"] = new_path
+            changed += 1
+
+    for entry in golden.reset:
+        rewrite(entry)
+    for case in golden.cases:
+        for entry in case.setup:
+            rewrite(entry)
+    return changed
+
+
 def validate_golden(golden: Golden) -> list[str]:
     """语料的机器校验：**每 case 合法 + 每条命令有 case + 负例下限 + 覆盖标签 + mode 合法**。
 
@@ -1331,7 +1358,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
              "**默认不使用**，本族黄金值在 --golden 指向的版本控制文件里",
     )
     ap.add_argument("--net", default="",
-                    help="路网 XML（默认取黄金语料 meta.net，保证两侧同一份）")
+                    help="路网 XML（默认取黄金语料 meta.net；给了就同时改写语料内 start 的路网路径）")
     ap.add_argument("--port", type=_port_arg, default=None,
                     help=f"服务端口（默认取黄金语料 meta.port，缺省 {DEFAULT_PORT}；"
                          "避开 proto_smoke 的 7033 等）")
@@ -1385,6 +1412,10 @@ def main(argv: list[str] | None = None) -> int:
 
     exe = Path(args.exe) if args.exe else root / "target" / "release" / "liikesim-rs.exe"
     net = Path(args.net) if args.net else golden.net_path(root)
+    if args.net:
+        rewritten = override_golden_net(golden, net)
+        if rewritten:
+            print(f"[net] --net 覆盖：同步改写语料内 {rewritten} 处 start 路网路径")
     dt = args.dt if args.dt > 0 else float(golden.meta.get("step") or 0.1)
     port = args.port if args.port is not None else golden.port
     log_path = Path(args.log) if args.log else golden.log_path(root)

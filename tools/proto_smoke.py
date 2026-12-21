@@ -2751,13 +2751,16 @@ class Smoke:
         self.lines.append(line2)
 
     # ---------------------------------------------------------------- 报告
-    def report(self) -> int:
-        """打印逐条表与结论、落日志，返回退出码（0 全绿 / 1 有失败）。
+    def report(self, expect_asserts: int = 0) -> int:
+        """打印逐条表与结论、落日志，返回退出码（0 全绿 / 1 有失败或报告不完整）。
 
         汇总段**不再手抄各节项数**（TD-76）：每节项数由 [`Smoke._section_rows`] 用
         `len(self.checks)` 的增量算出，并额外打印「分节之和 == 总」的一行自校验 ——
         于是「总数」与「分节明细」永远是同一份事实，加删断言时不会出现旧版那种
         「分项之和 ≠ 总数」的失真说明。
+
+        `expect_asserts` > 0 时还强制核对断言总数（CI 传 `gate.PROTO_SMOKE_ASSERTS`）：
+        只看 exit 0 会让整节未跑/断言被删仍绿；分节之和不一致也一律判失败。
         """
         failed = [c for c in self.checks if not c.ok]
         self.note("")
@@ -2776,12 +2779,19 @@ class Smoke:
             if count:  # 空分组（例如没跑的节）不占一行
                 self.note(f"  {name}：{count} 项")
         section_sum = sum(count for _, count in rows)
+        consistent = section_sum == total
+        count_ok = expect_asserts <= 0 or total == expect_asserts
         self.note(f"分节之和 {section_sum} == 总 {total}："
-                  f"{'一致' if section_sum == total else '不一致（有断言未分组）'}")
+                  f"{'一致' if consistent else '不一致（有断言未分组）'}")
+        if expect_asserts > 0:
+            self.note(f"期望断言总数 {expect_asserts} == 实际 {total}："
+                      f"{'一致' if count_ok else '不一致'}")
         self.note(self.counts_line(total))
-        self.note("ALL GREEN" if not failed else f"FAILED {self.fail_count()}")
+        ok = not failed and consistent and count_ok
+        self.note("ALL GREEN" if ok else (
+            f"FAILED {len(failed)}" if failed else "FAILED（报告完整性/断言总数不符）"))
         self.write_log()
-        return EXIT_OK if not failed else EXIT_FAILED
+        return EXIT_OK if ok else EXIT_FAILED
 
     def counts_line(self, total: int) -> str:
         """「旧 + 新增 = 总」三计数（AC6）：三个数都在运行期算，不把 112 写死在代码里。
@@ -2848,6 +2858,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument(
         "--result-dir", default="",
         help=f"结果文件落盘根（默认 {DEFAULT_RESULT_DIR}，spec §4.6 的生产路径）；传了就同时注入服务端的 `serve --result-dir` 并让 result 节读该目录 —— 并发跑多个冒烟进程时各用各的目录；该目录不可创建/不可写即 exit 2",
+    )
+    ap.add_argument(
+        "--expect-asserts", type=int, default=0,
+        help="期望断言总数（0 = 不检查；CI 应传 gate.PROTO_SMOKE_ASSERTS）",
     )
     ap.add_argument("--keep-port", action="store_true",
                     help="调试用：结束时**不**杀服务进程（打印 PID）；默认必杀并复核端口释放")
@@ -3028,7 +3042,7 @@ def main(argv: list[str] | None = None) -> int:
         #      —— 之前各节的断言都已跑完，本节的复位不会污染任何人（票面 AC8）。
         smoke.begin_section("result 节 T-801-06（showSimulationResult + 文件副作用）")
         smoke.run_result(net_dcp, args.dt)
-        exit_code = smoke.report()
+        exit_code = smoke.report(args.expect_asserts)
     except (RuntimeError, ConnectionError, OSError) as exc:
         print(f"[env] 冒烟中止：{exc}", file=sys.stderr)
         if smoke is not None:

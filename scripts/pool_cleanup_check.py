@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -566,12 +567,71 @@ def check_files(
     return violations
 
 
+def _self_test() -> int:
+    """CI 干净克隆可跑的自检：临时夹具覆盖合规与典型违规分支（不读私有文档）。"""
+    valid_td = """# TECH_DEBT
+## 技术债候选区
+| 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
+|---|---|---|---|---|---|
+| E-1 | 开放条目 | 自检 | 弱 | 📝 待立项 | 自检 |
+## 复核关闭
+| 编号 | 条目 | 关闭理由 | 日期 |
+|---|---|---|---|
+| E-0 | 已关闭 | 自检 | 2026-01-01 |
+"""
+    valid_tk = """# TO-TICKETS
+## 活跃工单
+| 编号 | 标题 | 状态 | 来源 | 归属方向 |
+|---|---|---|---|---|
+| T-1 | 进行中 | 🔄 进行中 | 自检 | 自检 |
+## 已完成归档
+| 1 | 批次 | 归档 |
+"""
+
+    def run_case(td: str, tk: str) -> list[str]:
+        with tempfile.TemporaryDirectory(prefix="pool-cleanup-self-test-") as tmp:
+            root = Path(tmp)
+            (root / "TECH_DEBT.md").write_text(td, encoding="utf-8")
+            (root / "TO-TICKETS.md").write_text(tk, encoding="utf-8")
+            return check_files(root / "TECH_DEBT.md", root / "TO-TICKETS.md")
+
+    cases: list[tuple[str, str, str, str | None]] = [
+        ("合规夹具", valid_td, valid_tk, None),
+        ("候选区非开放条目", valid_td.replace("📝 待立项", "✅ 已修"), valid_tk, "非开放条目"),
+        ("活跃表完成态滞留", valid_td, valid_tk.replace("🔄 进行中", "✅ 已完成"), "完成/关闭态"),
+        ("重复顶层标题", valid_td + "\n## 复核关闭\n", valid_tk, "重复顶层标题"),
+        ("J1 同号关闭冲突", valid_td.replace("| E-0 |", "| E-1 |"), valid_tk, "J1"),
+        ("表格列数异常", valid_td, valid_tk.replace(
+            "| T-1 | 进行中 | 🔄 进行中 | 自检 | 自检 |",
+            "| T-1 | 进行中 | 🔄 进行中 | 自检 |"), "格式异常"),
+    ]
+    bad = 0
+    for label, td, tk, want in cases:
+        violations = run_case(td, tk)
+        if want is None:
+            ok = not violations
+            detail = f"意外违规={violations}"
+        else:
+            ok = any(want in v for v in violations)
+            detail = f"期望命中「{want}」，实得={violations}"
+        if not ok:
+            print(f"[FAIL] 自检 {label}: {detail}", file=sys.stderr)
+            bad += 1
+    if bad:
+        print(f"自检失败 {bad} 项", file=sys.stderr)
+        return 1
+    print(f"[OK] 自检通过：{len(cases)} 组（合规 + 候选区状态 / 活跃表状态 / 重复标题 / J1 / 列数异常）")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="清出机制机械检查（pre-commit 挂载，失败 exit 1；检查仓库根 TECH_DEBT.md / TO-TICKETS.md）"
     )
     # --check 为兼容各仓库文档/hook 既有引用而保留：恒执行检查，不改变行为
     ap.add_argument("--check", action="store_true", help="执行检查（默认即执行，兼容显式调用）")
+    ap.add_argument("--self-test", action="store_true",
+                    help="只跑临时夹具自检（不读仓库私有文档）")
     ap.add_argument(
         "--tickets-file",
         type=str,
@@ -585,6 +645,8 @@ def main(argv: list[str] | None = None) -> int:
         help="候选区节名（conver mobile 用「候选区」，默认「技术债候选区」）",
     )
     args = ap.parse_args(argv)
+    if args.self_test:
+        return _self_test()
     root = Path(__file__).resolve().parent.parent
     candidate = args.candidate_section or "## 技术债候选区"
     ledger: list[str] = []

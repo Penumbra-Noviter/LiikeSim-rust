@@ -18,6 +18,7 @@ jobs:
   rust:
     name: Rust build and tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -32,15 +33,20 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release binaries
-        run: cargo build --release --locked
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
 
-      - name: Run release tests
-        run: cargo test --release --locked
+      # 直接复用 gate.py --fast：同时强制 ^warning: ≤ 18、分目标测试地板（总 ≥ 804）
+      # 与 doc_sync；干净克隆用 skip 参数跳过 gitignored 的 runs/ 与私有开发文档。
+      - name: Run gate --fast (warnings cap, test floor, doc sync)
+        run: python tools/gate.py --fast --skip-runs-refs --skip-private-docs
 
   repository-checks:
     name: Repository self-checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -62,27 +68,18 @@ jobs:
       - name: Check no-window spawn convention
         run: python tools/check_no_window.py .
 
-      # 内部开发历程文档（AGENTS / DEV_LOG / TO-TICKETS / TECH_DEBT）已 gitignore、不入库；
-      # 两项检查依赖它们，干净克隆里跳过并在日志里显式说明。
-      - name: Check document standards (requires private docs)
-        run: |
-          if [ -f AGENTS.md ] && [ -f DEV_LOG.md ] && [ -f TO-TICKETS.md ] && [ -f TECH_DEBT.md ]; then
-            python scripts/doc_standards_check.py
-          else
-            echo "private development docs are not tracked; skipped"
-          fi
+      # 内部开发历程文档（AGENTS / DEV_LOG / TO-TICKETS / TECH_DEBT）gitignore 不入库；
+      # 干净克隆跑两个脚本的自检（临时夹具，不依赖私有文档），完整检查仍走本地 pre-commit。
+      - name: Check document standards self-tests
+        run: python scripts/doc_standards_check.py --self-test
 
-      - name: Check pool cleanup rules (requires private docs)
-        run: |
-          if [ -f TO-TICKETS.md ] && [ -f TECH_DEBT.md ]; then
-            python scripts/pool_cleanup_check.py
-          else
-            echo "private development docs are not tracked; skipped"
-          fi
+      - name: Check pool cleanup rules self-tests
+        run: python scripts/pool_cleanup_check.py --self-test
 
   gui:
     name: GUI build, tests and headless UI benchmark (windows-latest)
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -96,12 +93,30 @@ jobs:
       - name: Run GUI release tests
         run: cargo test --manifest-path gui/Cargo.toml --release --locked
 
-      - name: Run headless GUI benchmark (DTO + egui layout/tessellation)
-        run: .\gui\target\release\liikesim-gui.exe --bench 30 --net tools\golden\m4_datacapture\m4_with_dcp.xml
+      # 无窗冒烟：断言实际推进了 30 步且 egui 布局/细分指标已产出；不设性能阈值（共享 runner 抖动大）。
+      - name: Run headless GUI benchmark smoke
+        shell: pwsh
+        run: |
+          $output = & .\gui\target\release\liikesim-gui.exe --bench 30 --net tools\golden\m4_datacapture\m4_with_dcp.xml 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) { exit $code }
+          $text = $output -join "`n"
+          if ($text -notmatch '(?m)^steps=30$') {
+            Write-Error "GUI benchmark output missing steps=30"
+            exit 1
+          }
+          if ($text -notmatch '(?m)^ui_egui_shapes_mean=[0-9.]+ ui_egui_vertices_mean=[0-9.]+$') {
+            Write-Error "GUI benchmark output missing ui_egui_shapes_mean / ui_egui_vertices_mean"
+            exit 1
+          }
 
-  protocol-smoke:
-    name: Protocol smoke (repo fixture, Windows)
+  protocol:
+    name: Protocol smoke and parity corpora (Windows)
     runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CI_TMP: ${{ runner.temp }}\liikesim-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -117,9 +132,50 @@ jobs:
         with:
           python-version: "3.x"
 
+      # m4_with_dcp.xml 去掉 <dataCapturePoints> 后与训练程序 highM 路网解码内容逐字节相同，
+      # 故可由入库 fixture 派生出 CI 用的干净路网（断言恰好剥离到 1 段，防止静默失效）。
       - name: Derive clean fixture network from tracked golden network
         run: |
-          python -c "import base64,re,pathlib,tempfile; s=pathlib.Path('tools/golden/m4_datacapture/m4_with_dcp.xml').read_text(encoding='utf-8').strip(); d=base64.b64decode(s).decode('utf-8'); d=re.sub(r'<dataCapturePoints>.*?</dataCapturePoints>','',d,flags=re.S); out=pathlib.Path(tempfile.gettempdir())/'ci_highM_clean.xml'; out.write_text(base64.b64encode(d.encode('utf-8')).decode('ascii'),encoding='utf-8'); print(out)"
+          python -c "import base64,pathlib,re,sys; out=pathlib.Path(sys.argv[1]); out.parent.mkdir(parents=True,exist_ok=True); s=pathlib.Path('tools/golden/m4_datacapture/m4_with_dcp.xml').read_text(encoding='utf-8').strip(); d=base64.b64decode(s).decode('utf-8'); d,n=re.subn(r'<dataCapturePoints>.*?</dataCapturePoints>','',d,flags=re.S); assert n==1, f'expected one dataCapturePoints block, got {n}'; assert '<dataCapturePoints' not in d, 'dataCapturePoints remains after strip'; out.write_text(base64.b64encode(d.encode('utf-8')).decode('ascii'),encoding='utf-8'); print(out)" "$env:CI_TMP\clean.xml"
 
-      - name: Run protocol smoke
-        run: python tools/proto_smoke.py --exe target/release/liikesim-rs.exe --net "$env:TEMP\ci_highM_clean.xml" --port 7033 --port-dcp 7036 --result-dir "$env:TEMP\simresult" --log "$env:TEMP\proto_smoke.log"
+      - name: Run protocol smoke with assertion-count guard
+        run: |
+          $expected = python -c "import sys; sys.path.insert(0, 'tools'); import gate; print(gate.PROTO_SMOKE_ASSERTS)"
+          if ($LASTEXITCODE -ne 0 -or -not $expected) {
+            Write-Error "cannot read PROTO_SMOKE_ASSERTS from tools/gate.py"
+            exit 1
+          }
+          python tools/proto_smoke.py --exe target/release/liikesim-rs.exe --net "$env:CI_TMP\clean.xml" --port 7033 --port-dcp 7036 --result-dir "$env:CI_TMP\simresult" --log "$env:CI_TMP\proto_smoke.log" --expect-asserts $expected
+
+      - name: Run five golden parity corpora
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'target\release\liikesim-rs.exe'
+          $cleanNet = "$env:CI_TMP\clean.xml"
+          $cases = @(
+            @{ name = 'M2 signals';    golden = '';                                              net = $cleanNet; log = "$env:CI_TMP\m2_parity_diff.log" },
+            @{ name = 'M4 with DCP';   golden = 'tools\golden\m4_datacapture\m4_dcp.json';       net = '';        log = "$env:CI_TMP\m4_dcp.log" },
+            @{ name = 'M4 empty DCP';  golden = 'tools\golden\m4_datacapture\m4_empty.json';     net = $cleanNet; log = "$env:CI_TMP\m4_empty.log" },
+            @{ name = 'M5 obstacles';  golden = 'tools\golden\m5_obstacles\m5_obstacles.json';   net = $cleanNet; log = "$env:CI_TMP\m5_obstacles.log" },
+            @{ name = 'M6 people/NMV'; golden = 'tools\golden\m6_people_nmv\m6_people_nmv.json'; net = $cleanNet; log = "$env:CI_TMP\m6_people_nmv.log" }
+          )
+          foreach ($case in $cases) {
+            Write-Host "=== parity: $($case.name) ==="
+            $parityArgs = @('tools\m2_parity_diff.py', '--exe', $exe, '--log', $case.log)
+            if ($case.golden) { $parityArgs += @('--golden', $case.golden) }
+            if ($case.net) { $parityArgs += @('--net', $case.net) }
+            python @parityArgs
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "parity corpus failed: $($case.name) (exit $LASTEXITCODE)"
+              exit $LASTEXITCODE
+            }
+          }
+
+      - name: Upload protocol failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: protocol-logs
+          path: ${{ env.CI_TMP }}
+          if-no-files-found: ignore
+          retention-days: 7
