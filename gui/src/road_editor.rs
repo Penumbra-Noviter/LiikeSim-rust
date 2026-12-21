@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    CapturePointEdit, CarInputEdit, ConnectorKey, LaneChangeMode, LaneUpdate, NetworkEditModel,
-    NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, SignalTimingEdit,
+    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, LaneChangeMode, LaneUpdate,
+    NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, SignalTimingEdit,
+    StaticCarRouteEdit,
 };
 
 use crate::camera::Camera;
@@ -93,6 +94,12 @@ enum EditorCommand {
     RemoveSignalTiming(usize),
     ImportSignalTimingXml(String),
     ExportSignalTimingXml(String),
+    AddCarRoute,
+    UpdateCarRoute(usize),
+    RemoveCarRoute(usize),
+    AddStaticCarRoute(usize),
+    UpdateStaticCarRoute(usize, usize),
+    RemoveStaticCarRoute(usize, usize),
     RequestSavePreview,
     RequestSaveAsPreview(String),
     ConfirmSavePreview,
@@ -370,6 +377,112 @@ impl SignalTimingRow {
     }
 }
 
+/// 静态车辆路径（`<staticCarRoutes>`）草稿行。
+#[derive(Clone)]
+struct StaticCarRouteRow {
+    static_car_route_no: String,
+    scr_name: String,
+    car_route_no: String,
+    des_road_no: String,
+    location: String,
+    volume: String,
+    node_id: String,
+}
+
+impl StaticCarRouteRow {
+    fn from_edit(e: &StaticCarRouteEdit) -> Self {
+        Self {
+            static_car_route_no: e.static_car_route_no.to_string(),
+            scr_name: e.scr_name.clone(),
+            car_route_no: e.car_route_no.to_string(),
+            des_road_no: e.des_road_no.to_string(),
+            location: e.location.to_string(),
+            volume: e.volume.to_string(),
+            node_id: e.node_id.to_string(),
+        }
+    }
+
+    fn empty(car_route_no: i32) -> Self {
+        Self {
+            static_car_route_no: "1".into(),
+            scr_name: "静态车辆路径".into(),
+            car_route_no: car_route_no.to_string(),
+            des_road_no: "1".into(),
+            location: "0".into(),
+            volume: "100".into(),
+            node_id: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<StaticCarRouteEdit, String> {
+        Ok(StaticCarRouteEdit {
+            static_car_route_no: parse_i32(&self.static_car_route_no, "静态路径编号")?,
+            scr_name: self.scr_name.clone(),
+            car_route_no: parse_i32(&self.car_route_no, "车辆路径编号")?,
+            des_road_no: parse_i32(&self.des_road_no, "目的路段号")?,
+            location: parse_f64(&self.location, "目的地位置")?,
+            volume: parse_i32(&self.volume, "相对流量")?,
+            node_id: parse_i32(&self.node_id, "节点号")?,
+        })
+    }
+}
+
+/// 车辆路径（`<carRoute>`）草稿行，含嵌套静态路径草稿与新增表单。
+#[derive(Clone)]
+struct CarRouteRow {
+    car_route_no: String,
+    cr_name: String,
+    road_no: String,
+    location: String,
+    car_class: String,
+    all_car_type: bool,
+    node_id: String,
+    statics: Vec<StaticCarRouteRow>,
+    new_static: StaticCarRouteRow,
+}
+
+impl CarRouteRow {
+    fn from_edit(e: &CarRouteEdit, statics: &[StaticCarRouteEdit]) -> Self {
+        Self {
+            car_route_no: e.car_route_no.to_string(),
+            cr_name: e.cr_name.clone(),
+            road_no: e.road_no.to_string(),
+            location: e.location.to_string(),
+            car_class: e.car_class.clone(),
+            all_car_type: e.all_car_type,
+            node_id: e.node_id.to_string(),
+            statics: statics.iter().map(StaticCarRouteRow::from_edit).collect(),
+            new_static: StaticCarRouteRow::empty(e.car_route_no),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            car_route_no: "1".into(),
+            cr_name: "车辆路径".into(),
+            road_no: "1".into(),
+            location: "0".into(),
+            car_class: String::new(),
+            all_car_type: false,
+            node_id: "0".into(),
+            statics: Vec::new(),
+            new_static: StaticCarRouteRow::empty(1),
+        }
+    }
+
+    fn parse(&self) -> Result<CarRouteEdit, String> {
+        Ok(CarRouteEdit {
+            car_route_no: parse_i32(&self.car_route_no, "车辆路径编号")?,
+            cr_name: self.cr_name.clone(),
+            road_no: parse_i32(&self.road_no, "起点路段号")?,
+            location: parse_f64(&self.location, "起点位置")?,
+            car_class: self.car_class.clone(),
+            all_car_type: self.all_car_type,
+            node_id: parse_i32(&self.node_id, "节点号")?,
+        })
+    }
+}
+
 /// 编辑器状态快照（撤销/重做与保存前差异对比共用）。
 #[derive(Clone)]
 struct EditorSnapshot {
@@ -381,6 +494,7 @@ struct EditorSnapshot {
     car_inputs: Vec<CarInputRow>,
     capture_points: Vec<CapturePointRow>,
     signal_timings: Vec<SignalTimingRow>,
+    car_routes: Vec<CarRouteRow>,
     draft_dirty: bool,
 }
 
@@ -420,6 +534,8 @@ struct EditorSession {
     new_signal_timing: SignalTimingRow,
     /// 信号配时 XML 导入/导出路径草稿（仅 UI 状态，不入撤销快照）。
     signal_timing_io_path: String,
+    car_routes: Vec<CarRouteRow>,
+    new_car_route: CarRouteRow,
     draft_dirty: bool,
     /// 当前选中的路段（几何编辑目标）。
     selected_route: Option<i32>,
@@ -495,6 +611,17 @@ impl EditorSession {
             .iter()
             .map(SignalTimingRow::from_edit)
             .collect();
+        let car_routes: Vec<CarRouteRow> = model
+            .car_routes()
+            .iter()
+            .enumerate()
+            .map(|(index, parent)| {
+                CarRouteRow::from_edit(
+                    parent,
+                    model.static_car_routes(index).unwrap_or(&[]),
+                )
+            })
+            .collect();
         let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
@@ -506,6 +633,7 @@ impl EditorSession {
             car_inputs: car_inputs.clone(),
             capture_points: capture_points.clone(),
             signal_timings: signal_timings.clone(),
+            car_routes: car_routes.clone(),
             draft_dirty: false,
         };
         Ok(Self {
@@ -523,6 +651,8 @@ impl EditorSession {
             signal_timings,
             new_signal_timing: SignalTimingRow::empty(),
             signal_timing_io_path: String::new(),
+            car_routes,
+            new_car_route: CarRouteRow::empty(),
             draft_dirty: false,
             selected_route,
             geometry_edit: false,
@@ -545,6 +675,7 @@ impl EditorSession {
             car_inputs: self.car_inputs.clone(),
             capture_points: self.capture_points.clone(),
             signal_timings: self.signal_timings.clone(),
+            car_routes: self.car_routes.clone(),
             draft_dirty: self.draft_dirty,
         }
     }
@@ -558,6 +689,7 @@ impl EditorSession {
         self.car_inputs = snapshot.car_inputs;
         self.capture_points = snapshot.capture_points;
         self.signal_timings = snapshot.signal_timings;
+        self.car_routes = snapshot.car_routes;
         self.draft_dirty = snapshot.draft_dirty;
     }
 
@@ -1104,6 +1236,57 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 车辆路径父表与按父嵌套的静态路径子表。
+        let base_cr = self.baseline.model.car_routes();
+        let cur_cr = self.model.car_routes();
+        for i in 0..base_cr.len().max(cur_cr.len()) {
+            match (base_cr.get(i), cur_cr.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "车辆路径 新增 #{}: 编号{} 名称{:?} 路段{} 位置{}",
+                    i + 1, n.car_route_no, n.cr_name, n.road_no, n.location
+                )),
+                (Some(o), None) => out.push(format!(
+                    "车辆路径 删除 #{}: 编号{} 名称{:?}",
+                    i + 1, o.car_route_no, o.cr_name
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "车辆路径 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+            let base_sr = self.baseline.model.static_car_routes(i).unwrap_or(&[]);
+            let cur_sr = self.model.static_car_routes(i).unwrap_or(&[]);
+            for j in 0..base_sr.len().max(cur_sr.len()) {
+                match (base_sr.get(j), cur_sr.get(j)) {
+                    (None, Some(n)) => out.push(format!(
+                        "静态车辆路径 新增 父#{} #{}: 编号{} 名称{:?} 目的路段{} 位置{} 流量{}",
+                        i + 1,
+                        j + 1,
+                        n.static_car_route_no,
+                        n.scr_name,
+                        n.des_road_no,
+                        n.location,
+                        n.volume
+                    )),
+                    (Some(o), None) => out.push(format!(
+                        "静态车辆路径 删除 父#{} #{}: 编号{} 名称{:?}",
+                        i + 1,
+                        j + 1,
+                        o.static_car_route_no,
+                        o.scr_name
+                    )),
+                    (Some(o), Some(n)) if o != n => out.push(format!(
+                        "静态车辆路径 修改 父#{} #{}: {:?} → {:?}",
+                        i + 1,
+                        j + 1,
+                        o,
+                        n
+                    )),
+                    _ => {}
+                }
+            }
+        }
         out
     }
 
@@ -1261,6 +1444,89 @@ impl EditorSession {
             return Err(format!("写入配时 XML 失败 {target:?}: {err}"));
         }
         Ok(target)
+    }
+
+    // ---- 车辆路径（carRoutes / staticCarRoutes） ----
+
+    fn add_car_route(&mut self) -> Result<(), String> {
+        let edit = self.new_car_route.parse()?;
+        self.model.add_car_route(edit.clone())?;
+        self.car_routes.push(CarRouteRow::from_edit(&edit, &[]));
+        Ok(())
+    }
+
+    fn update_car_route(&mut self, index: usize) -> Result<(), String> {
+        let edit = self.car_routes[index].parse()?;
+        let old_no = self
+            .model
+            .car_routes()
+            .get(index)
+            .ok_or_else(|| format!("车辆路径索引越界: {index}"))?
+            .car_route_no;
+        self.model.update_car_route(index, edit)?;
+        let new_no = self.model.car_routes()[index].car_route_no;
+        let row = &mut self.car_routes[index];
+        row.car_route_no = new_no.to_string();
+        if old_no != new_no {
+            for static_route in &mut row.statics {
+                static_route.car_route_no = new_no.to_string();
+            }
+            row.new_static.car_route_no = new_no.to_string();
+        }
+        Ok(())
+    }
+
+    fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_car_route(index)?;
+        self.car_routes.remove(index);
+        Ok(())
+    }
+
+    fn add_static_car_route(&mut self, car_route_index: usize) -> Result<(), String> {
+        let parent_no = self
+            .model
+            .car_routes()
+            .get(car_route_index)
+            .ok_or_else(|| format!("车辆路径索引越界: {car_route_index}"))?
+            .car_route_no;
+        let mut new_row = self
+            .car_routes
+            .get(car_route_index)
+            .ok_or_else(|| format!("车辆路径索引越界: {car_route_index}"))?
+            .new_static
+            .clone();
+        new_row.car_route_no = parent_no.to_string();
+        let edit = new_row.parse()?;
+        self.model
+            .add_static_car_route(car_route_index, edit)?;
+        self.car_routes[car_route_index].statics.push(new_row);
+        Ok(())
+    }
+
+    fn update_static_car_route(
+        &mut self,
+        car_route_index: usize,
+        static_index: usize,
+    ) -> Result<(), String> {
+        let edit = self
+            .car_routes
+            .get(car_route_index)
+            .and_then(|row| row.statics.get(static_index))
+            .ok_or_else(|| format!("静态路径索引越界: 父 {car_route_index} # {static_index}"))?
+            .parse()?;
+        self.model
+            .update_static_car_route(car_route_index, static_index, edit)
+    }
+
+    fn remove_static_car_route(
+        &mut self,
+        car_route_index: usize,
+        static_index: usize,
+    ) -> Result<(), String> {
+        self.model
+            .remove_static_car_route(car_route_index, static_index)?;
+        self.car_routes[car_route_index].statics.remove(static_index);
+        Ok(())
     }
 }
 
@@ -1753,6 +2019,22 @@ impl RoadEditor {
                 }
                 CommandOutcome::default()
             }
+            EditorCommand::AddCarRoute => self.apply_table_command(|s| s.add_car_route()),
+            EditorCommand::UpdateCarRoute(index) => {
+                self.apply_table_command(|s| s.update_car_route(index))
+            }
+            EditorCommand::RemoveCarRoute(index) => {
+                self.apply_table_command(|s| s.remove_car_route(index))
+            }
+            EditorCommand::AddStaticCarRoute(parent) => {
+                self.apply_table_command(|s| s.add_static_car_route(parent))
+            }
+            EditorCommand::UpdateStaticCarRoute(parent, index) => {
+                self.apply_table_command(|s| s.update_static_car_route(parent, index))
+            }
+            EditorCommand::RemoveStaticCarRoute(parent, index) => {
+                self.apply_table_command(|s| s.remove_static_car_route(parent, index))
+            }
             EditorCommand::RequestSavePreview => {
                 self.save_preview = Some(SavePreview {
                     lines: self.diff_lines(),
@@ -2224,6 +2506,10 @@ impl RoadEditor {
         let mut signal_timing_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
+        let mut want_add_car_route = false;
+        let mut car_route_action: Option<(usize, bool)> = None;
+        let mut want_add_static_car_route: Option<usize> = None;
+        let mut static_car_route_action: Option<(usize, usize, bool)> = None;
         let mut emergency_toggle: Option<usize> = None;
         let mut lane_num_action: Option<(i32, i32)> = None;
         let mut connector_select: Option<usize> = None;
@@ -2824,6 +3110,111 @@ impl RoadEditor {
                         }
                     });
                 });
+
+            egui::CollapsingHeader::new("车辆路径（carRoutes）")
+                .id_salt("road_editor_car_routes")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 / 名称 / 起点路段 / 起点位置 / 车辆类别 / 全部车型 / 节点（只改已知属性，未知 XML 保留；画布选线后置）");
+                    for (p_idx, parent) in session.car_routes.iter_mut().enumerate() {
+                        let mut remove_parent = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (val, w) in [
+                                (&mut parent.car_route_no, 34.0),
+                                (&mut parent.cr_name, 110.0),
+                                (&mut parent.road_no, 40.0),
+                                (&mut parent.location, 55.0),
+                                (&mut parent.car_class, 80.0),
+                                (&mut parent.node_id, 34.0),
+                            ] {
+                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            }
+                            ui.checkbox(&mut parent.all_car_type, "全部车型");
+                            if ui.button("应用").clicked() {
+                                car_route_action = Some((p_idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove_parent = true;
+                            }
+                        });
+                        if remove_parent {
+                            car_route_action = Some((p_idx, true));
+                        }
+                        let volume_total: i32 = parent
+                            .statics
+                            .iter()
+                            .filter_map(|s| s.volume.trim().parse::<i32>().ok())
+                            .sum();
+                        ui.indent(format!("car_route_statics_{p_idx}"), |ui| {
+                            ui.small(format!(
+                                "静态车辆路径（父编号 {}；相对流量合计 {}%{}）",
+                                parent.car_route_no.trim(),
+                                volume_total,
+                                if volume_total == 100 { "" } else { "，原版要求合计 100%" }
+                            ));
+                            for (s_idx, static_row) in parent.statics.iter_mut().enumerate() {
+                                let mut remove_static = false;
+                                ui.horizontal_wrapped(|ui| {
+                                    for (val, w) in [
+                                        (&mut static_row.static_car_route_no, 34.0),
+                                        (&mut static_row.scr_name, 100.0),
+                                        (&mut static_row.des_road_no, 40.0),
+                                        (&mut static_row.location, 55.0),
+                                        (&mut static_row.volume, 40.0),
+                                        (&mut static_row.node_id, 34.0),
+                                    ] {
+                                        ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                                    }
+                                    ui.label(format!("carRouteNo={}", static_row.car_route_no));
+                                    if ui.button("应用").clicked() {
+                                        static_car_route_action = Some((p_idx, s_idx, false));
+                                    }
+                                    if ui.button("删除").clicked() {
+                                        remove_static = true;
+                                    }
+                                });
+                                if remove_static {
+                                    static_car_route_action = Some((p_idx, s_idx, true));
+                                }
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("新增静态：");
+                                let row = &mut parent.new_static;
+                                for (val, w) in [
+                                    (&mut row.static_car_route_no, 34.0),
+                                    (&mut row.scr_name, 100.0),
+                                    (&mut row.des_road_no, 40.0),
+                                    (&mut row.location, 55.0),
+                                    (&mut row.volume, 40.0),
+                                    (&mut row.node_id, 34.0),
+                                ] {
+                                    ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                                }
+                                if ui.button("新增").clicked() {
+                                    want_add_static_car_route = Some(p_idx);
+                                }
+                            });
+                        });
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增车辆路径：");
+                        let row = &mut session.new_car_route;
+                        for (val, w) in [
+                            (&mut row.car_route_no, 34.0),
+                            (&mut row.cr_name, 110.0),
+                            (&mut row.road_no, 40.0),
+                            (&mut row.location, 55.0),
+                            (&mut row.car_class, 80.0),
+                            (&mut row.node_id, 34.0),
+                        ] {
+                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        }
+                        ui.checkbox(&mut row.all_car_type, "全部车型");
+                        if ui.button("新增").clicked() {
+                            want_add_car_route = true;
+                        }
+                    });
+                });
         }
 
         // 按钮动作在借用结束后统一经命令状态机执行。
@@ -3009,6 +3400,48 @@ impl RoadEditor {
                 .unwrap_or_default();
             Self::merge_outcome(
                 self.apply_command(EditorCommand::ExportSignalTimingXml(path)),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_car_route {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddCarRoute),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = car_route_action {
+            let command = if remove {
+                EditorCommand::RemoveCarRoute(idx)
+            } else {
+                EditorCommand::UpdateCarRoute(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some(parent) = want_add_static_car_route {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddStaticCarRoute(parent)),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((parent, idx, remove)) = static_car_route_action {
+            let command = if remove {
+                EditorCommand::RemoveStaticCarRoute(parent, idx)
+            } else {
+                EditorCommand::UpdateStaticCarRoute(parent, idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -4074,5 +4507,127 @@ mod tests {
         ] {
             let _ = std::fs::remove_file(file);
         }
+    }
+
+    #[test]
+    fn car_route_and_static_route_tables_roundtrip_with_undo_diff_and_save() {
+        let p = temp_file_with("car_routes_base", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.session.as_ref().unwrap().car_routes.is_empty());
+        fn static_volume(ed: &RoadEditor) -> Option<i32> {
+            ed.session
+                .as_ref()?
+                .model
+                .static_car_routes(0)
+                .and_then(|routes| routes.first())
+                .map(|route| route.volume)
+        }
+
+        // 新增父车辆路径（默认 roadNo=1 在 mini_xml 存在）
+        ed.session.as_mut().unwrap().new_car_route.cr_name = "路径A".into();
+        ed.session.as_mut().unwrap().new_car_route.location = "12.5".into();
+        let out = ed.apply_command(EditorCommand::AddCarRoute);
+        assert!(out.mutated, "新增车辆路径应成功: {:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.car_routes.len(), 1);
+            assert_eq!(s.model.car_routes().len(), 1);
+            assert_eq!(s.model.car_routes()[0].cr_name, "路径A");
+            assert_eq!(s.model.car_routes()[0].location, 12.5);
+        }
+        assert!(ed.dirty());
+        // 模拟 UI 帧末压入撤销快照
+        let snapshot = ed.session.as_ref().unwrap().snapshot();
+        ed.session.as_mut().unwrap().push_undo(snapshot);
+
+        // 新增静态子路径（car_route_no 自动取父编号 1）
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].new_static.scr_name = "静态A".into();
+            s.car_routes[0].new_static.des_road_no = "1".into();
+            s.car_routes[0].new_static.volume = "100".into();
+        }
+        let out = ed.apply_command(EditorCommand::AddStaticCarRoute(0));
+        assert!(out.mutated, "新增静态路径应成功: {:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.car_routes[0].statics.len(), 1);
+            assert_eq!(s.model.static_car_routes(0).unwrap().len(), 1);
+            assert_eq!(s.model.static_car_routes(0).unwrap()[0].scr_name, "静态A");
+            assert_eq!(s.model.static_car_routes(0).unwrap()[0].car_route_no, 1);
+        }
+        let diff = ed.diff_lines();
+        assert!(diff.iter().any(|l| l.contains("车辆路径 新增")), "{diff:?}");
+        assert!(diff.iter().any(|l| l.contains("静态车辆路径 新增")), "{diff:?}");
+        let snapshot = ed.session.as_ref().unwrap().snapshot();
+        ed.session.as_mut().unwrap().push_undo(snapshot);
+
+        // 更新父编号 1→5：草稿子行同步，静态子 carRouteNo 级联
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].car_route_no = "5".into();
+        }
+        let out = ed.apply_command(EditorCommand::UpdateCarRoute(0));
+        assert!(out.mutated, "更新车辆路径应成功: {:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.car_routes()[0].car_route_no, 5);
+            assert_eq!(s.car_routes[0].statics[0].car_route_no, "5");
+            assert_eq!(s.model.static_car_routes(0).unwrap()[0].car_route_no, 5);
+        }
+        let snapshot = ed.session.as_ref().unwrap().snapshot();
+        ed.session.as_mut().unwrap().push_undo(snapshot);
+
+        // 更新静态子流量；失败输入不改模型
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].statics[0].volume = "60".into();
+        }
+        let out = ed.apply_command(EditorCommand::UpdateStaticCarRoute(0, 0));
+        assert!(out.mutated, "更新静态路径应成功: {:?}", ed.error);
+        assert_eq!(static_volume(&ed), Some(60));
+        let snapshot = ed.session.as_ref().unwrap().snapshot();
+        ed.session.as_mut().unwrap().push_undo(snapshot);
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].statics[0].volume = "101".into();
+        }
+        let out = ed.apply_command(EditorCommand::UpdateStaticCarRoute(0, 0));
+        assert!(!out.mutated);
+        assert!(ed.error.is_some());
+        assert_eq!(static_volume(&ed), Some(60));
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].statics[0].volume = "60".into();
+        }
+
+        // 删除前保存并读回：持久化结构与未知 XML 保留
+        ed.save().unwrap();
+        let loaded = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(loaded.car_routes().len(), 1);
+        assert_eq!(loaded.car_routes()[0].car_route_no, 5);
+        assert_eq!(loaded.car_routes()[0].cr_name, "路径A");
+        assert_eq!(loaded.static_car_routes(0).unwrap().len(), 1);
+        assert_eq!(loaded.static_car_routes(0).unwrap()[0].volume, 60);
+        let saved = std::fs::read_to_string(&p).unwrap();
+        assert!(saved.contains("<carRoutes>") && saved.contains("carRouteNo=\"5\""), "{saved}");
+        assert!(saved.contains("<staticCarRoutes") && saved.contains("carRouteNo=\"5\""), "{saved}");
+
+        // 删除静态与父并撤销恢复
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveStaticCarRoute(0, 0)).mutated);
+        assert!(ed.session.as_ref().unwrap().model.static_car_routes(0).unwrap().is_empty());
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().model.static_car_routes(0).unwrap().len(), 1);
+
+        let before_parent_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveCarRoute(0)).mutated);
+        assert!(ed.session.as_ref().unwrap().model.car_routes().is_empty());
+        ed.session.as_mut().unwrap().push_undo(before_parent_remove);
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().model.car_routes().len(), 1);
+        let _ = std::fs::remove_file(p);
     }
 }
