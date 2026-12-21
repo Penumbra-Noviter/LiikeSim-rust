@@ -91,6 +91,8 @@ enum EditorCommand {
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
+    ImportSignalTimingXml(String),
+    ExportSignalTimingXml(String),
     RequestSavePreview,
     RequestSaveAsPreview(String),
     ConfirmSavePreview,
@@ -416,6 +418,8 @@ struct EditorSession {
     new_capture_point: CapturePointRow,
     signal_timings: Vec<SignalTimingRow>,
     new_signal_timing: SignalTimingRow,
+    /// 信号配时 XML 导入/导出路径草稿（仅 UI 状态，不入撤销快照）。
+    signal_timing_io_path: String,
     draft_dirty: bool,
     /// 当前选中的路段（几何编辑目标）。
     selected_route: Option<i32>,
@@ -518,6 +522,7 @@ impl EditorSession {
             new_capture_point: CapturePointRow::empty(),
             signal_timings,
             new_signal_timing: SignalTimingRow::empty(),
+            signal_timing_io_path: String::new(),
             draft_dirty: false,
             selected_route,
             geometry_edit: false,
@@ -1196,6 +1201,41 @@ impl EditorSession {
         self.signal_timings.remove(index);
         Ok(())
     }
+
+    /// 从给定路径读取原版格式信号配时 XML（明文或 base64）并整体替换当前表；
+    /// 失败不修改模型/草稿（核心 `NetworkEditModel::import_signal_timings_xml` 保证原子性）。
+    fn import_signal_timing_xml_from_path(&mut self, path: &str) -> Result<usize, String> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("导入路径不能为空".into());
+        }
+        let text = std::fs::read_to_string(path)
+            .map_err(|err| format!("读取配时 XML 失败 {path:?}: {err}"))?;
+        let count = self.model.import_signal_timings_xml(&text)?;
+        self.signal_timings = self
+            .model
+            .signal_timings()
+            .iter()
+            .map(SignalTimingRow::from_edit)
+            .collect();
+        Ok(count)
+    }
+
+    /// 把当前信号配时表导出为原版格式明文 XML 到给定路径；空表拒绝导出。
+    fn export_signal_timing_xml_to(&self, path: &str) -> Result<PathBuf, String> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("导出路径不能为空".into());
+        }
+        if self.model.signal_timings().is_empty() {
+            return Err("当前没有可导出的信号配时".into());
+        }
+        let target = PathBuf::from(path);
+        let xml = self.model.export_signal_timing_xml();
+        std::fs::write(&target, xml.as_bytes())
+            .map_err(|err| format!("写入配时 XML 失败 {target:?}: {err}"))?;
+        Ok(target)
+    }
 }
 
 /// 把路由/车道草稿应用到给定模型；任一字段解析失败即返回错误（调用方负责用副本承接）。
@@ -1660,6 +1700,32 @@ impl RoadEditor {
             }
             EditorCommand::RemoveSignalTiming(index) => {
                 self.apply_table_command(|s| s.remove_signal_timing(index))
+            }
+            EditorCommand::ImportSignalTimingXml(path) => CommandOutcome {
+                history_barrier: self
+                    .transact(
+                        |s| s.import_signal_timing_xml_from_path(&path),
+                        |count| Some(format!("已导入信号配时 {count} 条")),
+                    )
+                    .is_ok(),
+                ..Default::default()
+            },
+            EditorCommand::ExportSignalTimingXml(path) => {
+                let result = self
+                    .session
+                    .as_ref()
+                    .map(|s| s.export_signal_timing_xml_to(&path))
+                    .unwrap_or_else(|| Err("尚未打开路网".into()));
+                match result {
+                    Ok(target) => {
+                        self.error = None;
+                        self.message = Some(format!("已导出信号配时 XML: {}", target.display()));
+                    }
+                    Err(err) => {
+                        self.error = Some(err);
+                    }
+                }
+                CommandOutcome::default()
             }
             EditorCommand::RequestSavePreview => {
                 self.save_preview = Some(SavePreview {
@@ -2130,6 +2196,8 @@ impl RoadEditor {
         let mut capture_point_action: Option<(usize, bool)> = None;
         let mut want_add_signal_timing = false;
         let mut signal_timing_action: Option<(usize, bool)> = None;
+        let mut want_import_signal_timing_xml = false;
+        let mut want_export_signal_timing_xml = false;
         let mut emergency_toggle: Option<usize> = None;
         let mut lane_num_action: Option<(i32, i32)> = None;
         let mut connector_select: Option<usize> = None;
@@ -2670,6 +2738,20 @@ impl RoadEditor {
                 .default_open(false)
                 .show(ui, |ui| {
                     ui.small("字段：节点 / 相位 / 名称 / 状态 / 行人状态 / 下一相位 / 时长 / 相位差（只改静态 XML，不改运行期信号）");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("配时 XML：");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut session.signal_timing_io_path)
+                                .hint_text("导入/导出 .xml 文件路径")
+                                .desired_width(280.0),
+                        );
+                        if ui.button("导入配时 XML").clicked() {
+                            want_import_signal_timing_xml = true;
+                        }
+                        if ui.button("导出配时 XML").clicked() {
+                            want_export_signal_timing_xml = true;
+                        }
+                    });
                     for (idx, row) in session.signal_timings.iter_mut().enumerate() {
                         let mut remove = false;
                         ui.horizontal_wrapped(|ui| {
@@ -2875,6 +2957,32 @@ impl RoadEditor {
             };
             Self::merge_outcome(
                 self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_import_signal_timing_xml {
+            let path = self
+                .session
+                .as_ref()
+                .map(|s| s.signal_timing_io_path.clone())
+                .unwrap_or_default();
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::ImportSignalTimingXml(path)),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_export_signal_timing_xml {
+            let path = self
+                .session
+                .as_ref()
+                .map(|s| s.signal_timing_io_path.clone())
+                .unwrap_or_default();
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::ExportSignalTimingXml(path)),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -3797,5 +3905,110 @@ mod tests {
         assert_eq!(ed.session.as_ref().unwrap().model.car_inputs().len(), 1);
         assert_eq!(ed.session.as_ref().unwrap().car_inputs.len(), 1);
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn signal_timing_xml_import_export_commands_roundtrip_and_reject_without_side_effects() {
+        let p = temp_file_with("signal_timing_io_base", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.session.as_ref().unwrap().signal_timings.is_empty());
+
+        let import_path = temp_file_with(
+            "signal_timing_io_import",
+            r#"<?xml version="1.0" encoding="UTF-8"?><root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="A&amp;B" phaseState="GGR" nxtPhaseState="2" phaseDuration="20" offset="1"/><signalTiming nodeId="2" phaseNo="2" phaseName="B" phaseState="GGG" pedPhaseState="r" nxtPhaseState="1" phaseDuration="30" offset="0"/></signalTimings></root>"#,
+        );
+        let doc_before = ed.session.as_ref().unwrap().model.doc().to_xml();
+
+        // 导入失败（缺必填属性）不修改表/文档、不产生撤销步骤。
+        let bad_import = temp_file_with(
+            "signal_timing_io_bad",
+            r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="x" phaseState="G" phaseDuration="5"/></signalTimings></root>"#,
+        );
+        let outcome = ed.apply_command(EditorCommand::ImportSignalTimingXml(
+            bad_import.to_string_lossy().into_owned(),
+        ));
+        assert!(!outcome.history_barrier);
+        assert!(ed.error.is_some());
+        assert!(ed.session.as_ref().unwrap().signal_timings.is_empty());
+        assert_eq!(ed.session.as_ref().unwrap().model.doc().to_xml(), doc_before);
+        assert!(!ed.dirty());
+        assert!(!ed.can_undo());
+
+        // 导入成功：表/草稿更新、标脏、可撤销。
+        let outcome = ed.apply_command(EditorCommand::ImportSignalTimingXml(
+            import_path.to_string_lossy().into_owned(),
+        ));
+        assert!(outcome.history_barrier, "导入成功应压入撤销步骤: {:?}", ed.error);
+        assert!(ed.error.is_none(), "{:?}", ed.error);
+        assert!(ed
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("已导入信号配时 2 条")));
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.signal_timings().len(), 2);
+            assert_eq!(s.signal_timings.len(), 2);
+            assert_eq!(s.signal_timings[0].phase_name, "A&B");
+            assert_eq!(s.signal_timings[0].node_id, "2");
+            assert_eq!(s.signal_timings[1].ped_phase_state, "r");
+        }
+        assert!(ed.dirty());
+        assert!(ed.can_undo());
+        // 撤销恢复空表与旧文档
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert!(ed.session.as_ref().unwrap().signal_timings.is_empty());
+        assert_eq!(ed.session.as_ref().unwrap().model.doc().to_xml(), doc_before);
+
+        // 空表导出被拒绝
+        let empty_export = temp_file_with("signal_timing_io_empty_export", "");
+        let out = ed.apply_command(EditorCommand::ExportSignalTimingXml(
+            empty_export.to_string_lossy().into_owned(),
+        ));
+        assert!(!out.history_barrier);
+        assert!(ed
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("没有可导出")));
+
+        // 重新导入后导出成功，且导出内容可被新编辑器导入往返
+        assert!(ed
+            .apply_command(EditorCommand::ImportSignalTimingXml(
+                import_path.to_string_lossy().into_owned()
+            ))
+            .history_barrier);
+        let export_path = temp_file_with("signal_timing_io_export", "placeholder");
+        let export_str = export_path.to_string_lossy().into_owned();
+        let outcome = ed.apply_command(EditorCommand::ExportSignalTimingXml(export_str.clone()));
+        assert!(!outcome.history_barrier);
+        assert!(ed.error.is_none(), "{:?}", ed.error);
+        let exported = std::fs::read_to_string(&export_path).unwrap();
+        assert!(
+            exported.starts_with(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root>\n  <signalTimings>\n"
+            ),
+            "{exported}"
+        );
+        assert!(exported.contains("phaseName=\"A&amp;B\""), "{exported}");
+        assert!(exported.contains("phaseDuration=\"20\""), "{exported}");
+        assert!(ed
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("已导出信号配时 XML")));
+
+        let p2 = temp_file_with("signal_timing_io_base2", &mini_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2
+            .apply_command(EditorCommand::ImportSignalTimingXml(export_str))
+            .history_barrier);
+        assert_eq!(
+            ed2.session.as_ref().unwrap().model.signal_timings(),
+            ed.session.as_ref().unwrap().model.signal_timings()
+        );
+
+        for file in [p, import_path, bad_import, export_path, empty_export, p2] {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }

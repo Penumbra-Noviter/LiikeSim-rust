@@ -373,6 +373,65 @@ impl NetworkEditModel {
         &self.signal_timings
     }
 
+    /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
+    ///
+    /// 格式依据：`SignalTimingService.createSignalTiming`（`<root><signalTimings><signalTiming .../>`）
+    /// 与 `XMLUtils.createTimingXML`（UTF-8 + XML 声明；导出端不做 base64 包装）。
+    /// 属性顺序：`nodeId phaseNo phaseName phaseState pedPhaseState nxtPhaseState phaseDuration offset`。
+    /// 空表导出 `<root><signalTimings/></root>`（不改动模型）。
+    pub fn export_signal_timing_xml(&self) -> String {
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root>\n");
+        if self.signal_timings.is_empty() {
+            out.push_str("  <signalTimings/>\n</root>\n");
+            return out;
+        }
+        out.push_str("  <signalTimings>\n");
+        for timing in &self.signal_timings {
+            let element = signal_timing_element(timing);
+            out.push_str("    <");
+            out.push_str(&element.name);
+            for (key, value) in &element.attrs {
+                out.push(' ');
+                out.push_str(key);
+                out.push_str("=\"");
+                out.push_str(&xml_attr_escape(value));
+                out.push('"');
+            }
+            out.push_str("/>\n");
+        }
+        out.push_str("  </signalTimings>\n</root>\n");
+        out
+    }
+
+    /// 从独立配时 XML（明文或 base64 包装，或含 `<signalTimings>` 的整份路网 XML）原子导入信号配时表。
+    ///
+    /// 语义照原版 `XMLUtils.readGreenWave` + `SignalTimingService.readSignalTimings`：
+    /// - `<root>` 下 `<signalTimings>` 的每个 `<signalTiming>` 子元素；
+    /// - `nodeId/phaseNo/phaseName/phaseState/nxtPhaseState/phaseDuration` 必填；
+    ///   `pedPhaseState` 缺省 `""`、`offset` 缺省 0（原版 null → "" / 0）；
+    /// - 成功时整体替换 `<signalTimings>` 段（只动该段，文档其它段与未知内容保留），
+    ///   表按文件顺序整体替换，`dirty = true`，返回导入条数；
+    /// - 任何解析/校验失败（含空段、缺属性、非法值、重复 `(nodeId, phaseNo)`、非 `signalTiming`
+    ///   子元素、坏 base64）返回 `Err`，且文档、信号配时表与 `dirty` 均保持不变。
+    pub fn import_signal_timings_xml(&mut self, text: &str) -> Result<usize, String> {
+        let imported_doc = NetworkDoc::from_text(text)?;
+        let timings = parse_imported_signal_timings(&imported_doc)?;
+        for (index, timing) in timings.iter().enumerate() {
+            validate_signal_timing_fields(timing, &timings, Some(index))?;
+        }
+        let children: Vec<XmlNode> = timings
+            .iter()
+            .map(|timing| XmlNode::Element(signal_timing_element(timing)))
+            .collect();
+        let count = timings.len();
+        // 全部校验通过后才动文档与内存表：失败路径不会执行到这里（原子性）。
+        let section = ensure_section(&mut self.doc, "signalTimings")?;
+        section.children = children;
+        self.signal_timings = timings;
+        self.dirty = true;
+        Ok(count)
+    }
+
     /// 节点视图（文档顺序；`num` 必须唯一，重复时 `from_doc` 已报错）。
     pub fn nodes(&self) -> &[NodeEdit] {
         &self.nodes
@@ -1670,35 +1729,7 @@ impl NetworkEditModel {
     }
 
     fn validate_signal_timing(&self, timing: &SignalTimingEdit, skip_index: Option<usize>) -> Result<(), String> {
-        validate_xml_text(&timing.phase_name, "相位名称")?;
-        validate_xml_text(&timing.phase_state, "相位状态")?;
-        validate_xml_text(&timing.ped_phase_state, "行人相位状态")?;
-        if timing.node_id <= 0 {
-            return Err(format!("信号配时 nodeId 必须为正整数: {}", timing.node_id));
-        }
-        if timing.phase_no <= 0 {
-            return Err(format!("信号配时 phaseNo 必须为正整数: {}", timing.phase_no));
-        }
-        if self.signal_timings.iter().enumerate().any(|(i, other)| {
-            Some(i) != skip_index
-                && other.node_id == timing.node_id
-                && other.phase_no == timing.phase_no
-        }) {
-            return Err(format!(
-                "信号配时 (nodeId={}, phaseNo={}) 重复",
-                timing.node_id, timing.phase_no
-            ));
-        }
-        if timing.next_phase < 0 {
-            return Err(format!("信号配时 nxtPhaseState 不能为负: {}", timing.next_phase));
-        }
-        if timing.phase_duration < 0 {
-            return Err(format!("信号配时 phaseDuration 不能为负: {}", timing.phase_duration));
-        }
-        if timing.offset < 0 {
-            return Err(format!("信号配时 offset 不能为负: {}", timing.offset));
-        }
-        Ok(())
+        validate_signal_timing_fields(timing, &self.signal_timings, skip_index)
     }
 
     /// 原子写回文件；成功清除脏标记。写回后调用方应再用 [`validate_saved_network`] 验证可被仿真解析。
@@ -1970,6 +2001,108 @@ fn read_signal_timings(doc: &NetworkDoc) -> Result<Vec<SignalTimingEdit>, String
         });
     }
     Ok(timings)
+}
+
+/// 严格解析「独立配时 XML」里的信号配时表：先全部读取并校验字段/重复键，不做任何文档改动。
+///
+/// 与 `read_signal_timings`（路网内嵌的宽容读取：缺席按 0/空）不同，这里的 6 个必填属性缺一即拒绝，
+/// 对应原版 `SignalTimingService.readSignalTimings` 对必填属性的直接 `Integer.parseInt`/取值。
+fn parse_imported_signal_timings(doc: &NetworkDoc) -> Result<Vec<SignalTimingEdit>, String> {
+    let section = doc
+        .section("signalTimings")
+        .ok_or_else(|| "配时 XML 缺少 <signalTimings> 段".to_string())?;
+    let mut timings = Vec::new();
+    for node in &section.children {
+        match node {
+            XmlNode::Element(element) => {
+                if element.name != "signalTiming" {
+                    return Err(format!(
+                        "<signalTimings> 含非 signalTiming 子元素 <{}>",
+                        element.name
+                    ));
+                }
+                timings.push(SignalTimingEdit {
+                    node_id: required_i32(element, "nodeId")?,
+                    phase_no: required_i32(element, "phaseNo")?,
+                    phase_name: required_attr(element, "phaseName")?,
+                    phase_state: required_attr(element, "phaseState")?,
+                    ped_phase_state: element.attr("pedPhaseState").unwrap_or_default().to_string(),
+                    next_phase: required_i32(element, "nxtPhaseState")?,
+                    phase_duration: required_i32(element, "phaseDuration")?,
+                    offset: optional_i32(element, "offset")?.unwrap_or(0),
+                });
+            }
+            XmlNode::Comment(_) => {}
+            XmlNode::Text(text) => {
+                return Err(format!("<signalTimings> 含意外文本: {text:?}"));
+            }
+            XmlNode::CData(_) => {
+                return Err("<signalTimings> 含意外 CDATA".to_string());
+            }
+        }
+    }
+    if timings.is_empty() {
+        return Err("<signalTimings> 中没有 signalTiming 条目".to_string());
+    }
+    Ok(timings)
+}
+
+fn required_attr(element: &XmlElement, name: &str) -> Result<String, String> {
+    element
+        .attr(name)
+        .map(str::to_string)
+        .ok_or_else(|| format!("<{}> 缺少属性 {name}", element.name))
+}
+
+fn validate_signal_timing_fields(
+    timing: &SignalTimingEdit,
+    timings: &[SignalTimingEdit],
+    skip_index: Option<usize>,
+) -> Result<(), String> {
+    validate_xml_text(&timing.phase_name, "相位名称")?;
+    validate_xml_text(&timing.phase_state, "相位状态")?;
+    validate_xml_text(&timing.ped_phase_state, "行人相位状态")?;
+    if timing.node_id <= 0 {
+        return Err(format!("信号配时 nodeId 必须为正整数: {}", timing.node_id));
+    }
+    if timing.phase_no <= 0 {
+        return Err(format!("信号配时 phaseNo 必须为正整数: {}", timing.phase_no));
+    }
+    if timings.iter().enumerate().any(|(i, other)| {
+        Some(i) != skip_index
+            && other.node_id == timing.node_id
+            && other.phase_no == timing.phase_no
+    }) {
+        return Err(format!(
+            "信号配时 (nodeId={}, phaseNo={}) 重复",
+            timing.node_id, timing.phase_no
+        ));
+    }
+    if timing.next_phase < 0 {
+        return Err(format!("信号配时 nxtPhaseState 不能为负: {}", timing.next_phase));
+    }
+    if timing.phase_duration < 0 {
+        return Err(format!("信号配时 phaseDuration 不能为负: {}", timing.phase_duration));
+    }
+    if timing.offset < 0 {
+        return Err(format!("信号配时 offset 不能为负: {}", timing.offset));
+    }
+    Ok(())
+}
+
+fn xml_attr_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn required_i32(element: &XmlElement, name: &str) -> Result<i32, String> {
@@ -3630,5 +3763,206 @@ mod tests {
         assert_eq!(loaded.signal_timings().len(), 2);
         assert_eq!(loaded.capture_points()[0].dc_no, 7);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 真实原版独立配时样例（来源 `F:\rs\_work\roadnet_decoded\example_timing_zl.decoded.xml`；
+    /// 无 `pedPhaseState` 属性、8 条信号配时）。
+    const REAL_TIMING_XML: &str =
+        include_str!("../tools/golden/timing_xml/example_timing_zl.xml");
+
+    #[test]
+    fn imports_real_original_timing_xml_and_round_trips() {
+        let mut source = model();
+        assert!(source.signal_timings().is_empty());
+        assert_eq!(
+            source.export_signal_timing_xml(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root>\n  <signalTimings/>\n</root>\n"
+        );
+        let count = source
+            .import_signal_timings_xml(REAL_TIMING_XML)
+            .expect("导入真实原版配时样例");
+        assert_eq!(count, 8);
+        assert!(source.dirty(), "成功导入应标脏");
+        let timings = source.signal_timings();
+        assert_eq!(timings.len(), 8);
+        let first = &timings[0];
+        assert_eq!(first.node_id, 1);
+        assert_eq!(first.phase_no, 1);
+        assert_eq!(first.phase_name, "1");
+        assert_eq!(first.phase_state, "GGGRRRRRRRRRRRGGGRRRRRRRRRRR");
+        assert_eq!(first.ped_phase_state, "", "样例缺 pedPhaseState 时应回落空串");
+        assert_eq!(first.next_phase, 2);
+        assert_eq!(first.phase_duration, 24);
+        assert_eq!(first.offset, 0);
+        let last = &timings[7];
+        assert_eq!(last.phase_no, 8);
+        assert_eq!(last.phase_state, "RRRRRRRRRRRYYYRRRRRRRRRRRYYY");
+        assert_eq!(last.next_phase, 1);
+        assert_eq!(last.phase_duration, 4);
+        let durations: Vec<i32> = timings.iter().map(|t| t.phase_duration).collect();
+        assert_eq!(durations, vec![24, 4, 24, 4, 24, 4, 24, 4]);
+        assert_eq!(source.doc().to_xml().matches("<signalTiming ").count(), 8);
+
+        // 导出→再导入：语义往返一致
+        let exported = source.export_signal_timing_xml();
+        assert!(exported.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root>\n"));
+        assert!(exported.contains("  <signalTimings>\n    <signalTiming "));
+        assert!(exported.contains("pedPhaseState=\"\""));
+        let mut target = model();
+        let imported = target
+            .import_signal_timings_xml(&exported)
+            .expect("导入导出结果");
+        assert_eq!(imported, 8);
+        assert_eq!(target.signal_timings(), source.signal_timings());
+    }
+
+    #[test]
+    fn signal_timing_xml_escapes_and_round_trips_special_characters() {
+        let mut source = model();
+        let input = r#"<root><signalTimings><signalTiming nodeId="3" phaseNo="2" phaseName="A &amp; B &lt;&quot;X&quot;&gt; &apos;q&apos;" phaseState="G&amp;R" nxtPhaseState="1" phaseDuration="7"/></signalTimings></root>"#;
+        assert_eq!(source.import_signal_timings_xml(input).expect("导入转义样例"), 1);
+        let timing = &source.signal_timings()[0];
+        assert_eq!(timing.phase_name, "A & B <\"X\"> 'q'");
+        assert_eq!(timing.phase_state, "G&R");
+        assert_eq!(timing.ped_phase_state, "");
+        assert_eq!(timing.offset, 0);
+        let exported = source.export_signal_timing_xml();
+        assert!(
+            exported.contains(
+                "phaseName=\"A &amp; B &lt;&quot;X&quot;&gt; &apos;q&apos;\""
+            ),
+            "{exported}"
+        );
+        assert!(exported.contains("phaseState=\"G&amp;R\""), "{exported}");
+        assert!(exported.contains("pedPhaseState=\"\"") && exported.contains("offset=\"0\""));
+        let mut again = model();
+        again.import_signal_timings_xml(&exported).expect("往返导入");
+        assert_eq!(again.signal_timings(), source.signal_timings());
+    }
+
+    #[test]
+    fn signal_timing_xml_import_accepts_base64_and_full_network_and_preserves_other_sections() {
+        let mut source = extra_model();
+        let timings_before = source.signal_timings().to_vec();
+        assert_eq!(timings_before.len(), 2);
+        // 整份路网 XML（含其它段）只读取 <signalTimings>，替换表并保留其它段。
+        let count = source
+            .import_signal_timings_xml(EXTRA_SAMPLE)
+            .expect("整份路网 XML 导入配时");
+        assert_eq!(count, 2);
+        assert_eq!(source.signal_timings(), timings_before.as_slice());
+        let xml = source.doc().to_xml();
+        assert!(xml.contains("<carInputs>") && xml.contains("<dataCapturePoints>"), "{xml}");
+        assert!(xml.contains("<routes>") && xml.contains("<lanes>"), "{xml}");
+
+        let wrapped = crate::network::base64_util::encode(REAL_TIMING_XML.as_bytes());
+        let mut from_b64 = model();
+        assert_eq!(
+            from_b64
+                .import_signal_timings_xml(&wrapped)
+                .expect("base64 包装配时 XML 导入"),
+            8
+        );
+        assert_eq!(from_b64.signal_timings()[0].phase_state, "GGGRRRRRRRRRRRGGGRRRRRRRRRRR");
+        assert_eq!(from_b64.signal_timings().len(), 8);
+
+        // 用含未知段的文档确认导入只替换 <signalTimings> 段。
+        let with_unknown = r#"<root><unknownSection keep="yes"><x/></unknownSection><signalTimings><signalTiming nodeId="9" phaseNo="1" phaseName="old" phaseState="G" pedPhaseState="" nxtPhaseState="1" phaseDuration="5" offset="0"/></signalTimings><routes/></root>"#;
+        let mut doc_model = NetworkEditModel::from_text(with_unknown).expect("解析含未知段文档");
+        assert_eq!(
+            doc_model
+                .import_signal_timings_xml(REAL_TIMING_XML)
+                .expect("导入替换配时段"),
+            8
+        );
+        let out = doc_model.doc().to_xml();
+        assert!(out.contains("<unknownSection keep=\"yes\">"), "{out}");
+        assert!(!out.contains("phaseName=\"old\""), "{out}");
+    }
+
+    #[test]
+    fn signal_timing_xml_import_rejects_invalid_inputs_without_side_effects() {
+        let mut model = extra_model();
+        let before_xml = model.doc().to_xml();
+        let before_timings = model.signal_timings().to_vec();
+        let before_dirty = model.dirty();
+        let valid_row = r#"<signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2" phaseDuration="10" offset="0"/>"#;
+        let invalid_cases: Vec<(&str, String)> = vec![
+            (
+                "缺 nxtPhaseState",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" phaseDuration="10"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "缺 phaseName",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseState="G" nxtPhaseState="2" phaseDuration="10"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "缺 phaseDuration",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "非整数 phaseDuration",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2" phaseDuration="abc"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "重复 (nodeId, phaseNo)",
+                format!(
+                    "<root><signalTimings>{valid_row}{valid_row}</signalTimings></root>"
+                ),
+            ),
+            (
+                "负 phaseDuration",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2" phaseDuration="-1"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "负 offset",
+                r#"<root><signalTimings><signalTiming nodeId="1" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2" phaseDuration="1" offset="-2"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "nodeId 为 0",
+                r#"<root><signalTimings><signalTiming nodeId="0" phaseNo="1" phaseName="a" phaseState="G" nxtPhaseState="2" phaseDuration="1"/></signalTimings></root>"#.to_string(),
+            ),
+            (
+                "非 signalTiming 子元素",
+                "<root><signalTimings><foo/></signalTimings></root>".to_string(),
+            ),
+            (
+                "信号配时段为空",
+                "<root><signalTimings/></root>".to_string(),
+            ),
+            (
+                "缺 signalTimings 段",
+                "<root><routes/></root>".to_string(),
+            ),
+            (
+                "坏 base64",
+                "%%%not-base64%%%".to_string(),
+            ),
+            (
+                "根不是 root",
+                "<notroot/>".to_string(),
+            ),
+            (
+                "XML 未闭合",
+                "<root><signalTimings>".to_string(),
+            ),
+            (
+                "signalTimings 内意外文本",
+                format!("<root><signalTimings>oops{valid_row}</signalTimings></root>"),
+            ),
+        ];
+        for (label, input) in invalid_cases {
+            assert!(
+                model.import_signal_timings_xml(&input).is_err(),
+                "{label} 应被拒绝"
+            );
+            assert_eq!(model.doc().to_xml(), before_xml, "{label} 不得改文档");
+            assert_eq!(
+                model.signal_timings(),
+                before_timings.as_slice(),
+                "{label} 不得改信号配时表"
+            );
+            assert_eq!(model.dirty(), before_dirty, "{label} 不得改 dirty");
+        }
     }
 }
