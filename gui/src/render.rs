@@ -549,6 +549,21 @@ pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) 
 }
 
 /// RSU 覆盖圆：以所属路段首条车道中心线中点为圆心、`radius` 按相机比例换算像素半径。
+/// RSU 覆盖圆圆心（世界坐标）：原版不落盘精确坐标，本实现沿用「所属路段首条车道中点」近似。
+///
+/// 绘制（`draw_rsu`）与点击拾取（`inspect::pick_target`）共用本函数，避免两处近似漂移。
+pub fn rsu_anchor_world(view: &StaticView) -> Option<[f64; 2]> {
+    let rsu = view.rsu.as_ref()?;
+    if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
+        return None;
+    }
+    let road = view.roads.iter().find(|road| road.edge == rsu.road_no)?;
+    let lane = road.lanes.first()?;
+    let half = polyline_length(&lane.centerline) * 0.5;
+    let anchor = polyline_point_at(&lane.centerline, half)?;
+    (anchor[0].is_finite() && anchor[1].is_finite()).then_some(anchor)
+}
+
 pub fn draw_rsu(painter: &Painter, cam: &Camera, rect: Rect, view: &StaticView) -> (usize, usize) {
     let Some(rsu) = &view.rsu else {
         return (0, 0);
@@ -556,14 +571,7 @@ pub fn draw_rsu(painter: &Painter, cam: &Camera, rect: Rect, view: &StaticView) 
     if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
         return (0, 1);
     }
-    let Some(road) = view.roads.iter().find(|road| road.edge == rsu.road_no) else {
-        return (0, 1);
-    };
-    let Some(lane) = road.lanes.first() else {
-        return (0, 1);
-    };
-    let half = polyline_length(&lane.centerline) * 0.5;
-    let Some(anchor_world) = polyline_point_at(&lane.centerline, half) else {
+    let Some(anchor_world) = rsu_anchor_world(view) else {
         return (0, 1);
     };
     let center = cam.world_to_screen(anchor_world, rect);

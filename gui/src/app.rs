@@ -535,14 +535,14 @@ impl GuiApp {
         self.ui_content(ui);
     }
 
-    /// 当前选中车辆的检查器报告（无选中时为 `None`）。
+    /// 当前选中对象的检查器报告（无选中或目标已不存在时为 `None`）。
     fn inspector_report(&self) -> Option<InspectorReport> {
-        let id = self.selection.selected()?;
-        Some(inspect::inspector_report(
-            id,
+        let target = self.selection.target()?;
+        inspect::inspector_report(
+            target,
             self.view.static_view.as_deref(),
             self.view.frame.as_ref().map(|f| f.view.as_ref()),
-        ))
+        )
     }
 
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
@@ -898,10 +898,14 @@ impl GuiApp {
             rect,
         ) && response.clicked()
         {
-            if let (Some(pointer), Some(frame)) =
-                (response.interact_pointer_pos(), &self.view.frame)
-            {
-                let picked = inspect::pick_vehicle(&self.camera, rect, &frame.view, pointer);
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let picked = inspect::pick_target(
+                    &self.camera,
+                    rect,
+                    self.view.static_view.as_deref(),
+                    self.view.frame.as_ref().map(|f| f.view.as_ref()),
+                    pointer,
+                );
                 self.selection.select(picked);
             }
         }
