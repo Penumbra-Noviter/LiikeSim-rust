@@ -987,6 +987,14 @@ impl EditorSession {
         })
     }
 
+    /// 唯一写入点：关闭/开启画布选线；从关闭切到开启时复位为起点态。
+    fn set_car_route_pick(&mut self, enabled: bool) {
+        if enabled && !self.car_route_pick {
+            self.car_route_pick_parent = None;
+        }
+        self.car_route_pick = enabled;
+    }
+
     fn mark_geometry_dirty(&mut self, route_idx: usize) {
         self.routes[route_idx].geom_dirty = true;
         self.draft_dirty = true;
@@ -1770,7 +1778,10 @@ fn redistribute_static_volumes(count: usize) -> Vec<i32> {
 }
 
 /// 画布拾取：在 `StaticView` 所有路段的车道中心线上找距 `pointer` 最近且 ≤ `radius` 像素的点，
-/// 返回 `(road_no, 沿该车道中心线的弧长 location)`；空/非有限/半径外返回 `None`。
+/// 返回 `(road_no, location)`。`location` 是**首条车道（`lane.no` 最小）中心线**上的弧长（与
+/// [`draw_car_route_overlay`] / 原版按路段中心线重绘标记同源）：命中判定可落在任一车道，
+/// 但里程投影到首条车道，避免多车道弯道下点击外侧车道得到 `location` 超过首条车道总长而标记消失。
+/// 空/非有限/半径外/无有效首条车道返回 `None`。
 pub fn pick_road_location(
     camera: &Camera,
     rect: egui::Rect,
@@ -1780,6 +1791,18 @@ pub fn pick_road_location(
 ) -> Option<(i32, f64)> {
     let mut best: Option<(f32, i32, f64)> = None;
     for road in &view.roads {
+        let Some(primary) = road.lanes.iter().min_by_key(|lane| lane.no) else {
+            continue;
+        };
+        let primary_points = &primary.centerline;
+        if primary_points.len() < 2
+            || !primary_points
+                .iter()
+                .all(|p| p[0].is_finite() && p[1].is_finite())
+        {
+            continue;
+        }
+        let mut hit_distance: Option<f32> = None;
         for lane in &road.lanes {
             let points = &lane.centerline;
             if points.len() < 2
@@ -1789,31 +1812,55 @@ pub fn pick_road_location(
             {
                 continue;
             }
-            let mut cumulative = 0.0;
             for pair in points.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                let world_len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-                if !world_len.is_finite() {
-                    break;
-                }
-                let sa = camera.world_to_screen(a, rect);
-                let sb = camera.world_to_screen(b, rect);
+                let sa = camera.world_to_screen(pair[0], rect);
+                let sb = camera.world_to_screen(pair[1], rect);
                 let ab = sb - sa;
                 let len2 = ab.length_sq();
                 if len2.is_finite() && len2 > f32::EPSILON {
                     let t = ((pointer - sa).dot(ab) / len2).clamp(0.0, 1.0);
-                    let nearest = sa + ab * t;
-                    let distance = nearest.distance(pointer);
+                    let distance = (sa + ab * t).distance(pointer);
                     if distance <= radius
-                        && best
-                            .as_ref()
-                            .is_none_or(|(best_distance, _, _)| distance < *best_distance)
+                        && hit_distance.is_none_or(|best_distance| distance < best_distance)
                     {
-                        best = Some((distance, road.edge, cumulative + world_len * t as f64));
+                        hit_distance = Some(distance);
                     }
                 }
-                cumulative += world_len;
             }
+        }
+        let Some(distance) = hit_distance else {
+            continue;
+        };
+        let mut cumulative = 0.0;
+        let mut primary_hit: Option<(f32, f64)> = None;
+        for pair in primary_points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let world_len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if !world_len.is_finite() {
+                break;
+            }
+            let sa = camera.world_to_screen(a, rect);
+            let sb = camera.world_to_screen(b, rect);
+            let ab = sb - sa;
+            let len2 = ab.length_sq();
+            if len2.is_finite() && len2 > f32::EPSILON {
+                let t = ((pointer - sa).dot(ab) / len2).clamp(0.0, 1.0);
+                let nearest = sa + ab * t;
+                let d = nearest.distance(pointer);
+                if primary_hit.is_none_or(|(best_d, _)| d < best_d) {
+                    primary_hit = Some((d, cumulative + world_len * t as f64));
+                }
+            }
+            cumulative += world_len;
+        }
+        let Some((_, location)) = primary_hit else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_distance, _, _)| distance < *best_distance)
+        {
+            best = Some((distance, road.edge, location));
         }
     }
     best.map(|(_, road_no, location)| (road_no, location))
@@ -2721,10 +2768,7 @@ impl RoadEditor {
     /// 开启/关闭车辆路径画布选线；从关闭切到开启时复位为起点态。
     pub fn set_car_route_picking(&mut self, enabled: bool) {
         if let Some(session) = self.session.as_mut() {
-            if enabled && !session.car_route_pick {
-                session.car_route_pick_parent = None;
-            }
-            session.car_route_pick = enabled;
+            session.set_car_route_pick(enabled);
         }
     }
 
@@ -2867,9 +2911,13 @@ impl RoadEditor {
                             .model
                             .update_static_car_route(parent_model_idx, i, updated)?;
                     }
-                    if let Some(row) = session.car_routes[parent_draft_idx].statics.get_mut(i) {
-                        row.volume = volume.to_string();
-                    }
+                    let row = session.car_routes[parent_draft_idx]
+                        .statics
+                        .get_mut(i)
+                        .ok_or_else(|| {
+                            format!("静态车辆路径草稿行缺失: 父 {parent_no} 第 {i} 条")
+                        })?;
+                    row.volume = volume.to_string();
                 }
                 Ok(CarRoutePickOutcome::AddedStatic {
                     car_route_no: parent_no,
@@ -3662,19 +3710,21 @@ impl RoadEditor {
                 .show(ui, |ui| {
                     ui.small("字段：编号 / 名称 / 起点路段 / 起点位置 / 车辆类别 / 全部车型 / 节点（只改已知属性，未知 XML 保留）");
                     let active_parent = session.effective_car_route_pick_parent();
+                    let mut pick = session.car_route_pick;
                     let mut pick_changed = false;
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .checkbox(
-                                &mut session.car_route_pick,
+                                &mut pick,
                                 "画布选线（右键路段：起点/终点；双击复位起点）",
                             )
                             .changed()
                         {
                             pick_changed = true;
                         }
-                        if session.car_route_pick {
-                            ui.small(match active_parent {
+                        if pick {
+                            let active = if pick_changed { None } else { active_parent };
+                            ui.small(match active {
                                 Some(no) => format!("终点模式：父路径 {no}（右键追加静态路径）"),
                                 None => "起点模式（右键新建车辆路径）".to_string(),
                             });
@@ -3682,8 +3732,8 @@ impl RoadEditor {
                             ui.small("画布选线未启用");
                         }
                     });
-                    if pick_changed && session.car_route_pick {
-                        session.car_route_pick_parent = None;
+                    if pick_changed {
+                        session.set_car_route_pick(pick);
                     }
                     for (p_idx, parent) in session.car_routes.iter_mut().enumerate() {
                         let mut remove_parent = false;
@@ -5448,6 +5498,73 @@ mod tests {
     }
 
     #[test]
+    fn pick_road_location_projects_outer_lane_hit_onto_primary_lane() {
+        use liikesim_rs::sim::view::{LaneView, RoadView};
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let camera = Camera {
+            center_x: 250.0,
+            center_y: 80.0,
+            scale: 2.0,
+        };
+        let lane = |no: i32, line: Vec<[f64; 2]>| LaneView {
+            no,
+            width: 10.0,
+            speed: 20.0,
+            acceleration: false,
+            node_id: 0,
+            centerline: line.clone(),
+            left_edge: line.clone(),
+            right_edge: line,
+            solid_left: Vec::new(),
+            solid_right: Vec::new(),
+        };
+        let mut view = canvas_static_view();
+        view.roads.push(RoadView {
+            edge: 4,
+            name: "弯道".into(),
+            length: 100.0,
+            width: 10.0,
+            speed_limit: 20.0,
+            lanes: vec![
+                lane(1, vec![[200.0, 0.0], [300.0, 0.0]]),
+                // 外侧车道中心线长 > 首条车道总长，点击中点若按命中车道算 location=130 > 100。
+                lane(2, vec![[200.0, 0.0], [250.0, 120.0], [300.0, 0.0]]),
+            ],
+        });
+        let pointer = camera.world_to_screen([250.0, 120.0], rect);
+        let (road, location) =
+            pick_road_location(&camera, rect, &view, pointer, 12.0).expect("命中弯道外车道");
+        assert_eq!(road, 4);
+        assert!((location - 50.0).abs() < 1e-6, "location={location}");
+        assert!(location <= 100.0);
+
+        // 用该 location 画叠加层应实际绘制（不再因超过首条车道总长被 skipped）。
+        let state = CanvasCarRouteState {
+            car_routes: vec![CarRouteEdit {
+                car_route_no: 1,
+                cr_name: "路径".into(),
+                road_no: 4,
+                location,
+                car_class: String::new(),
+                all_car_type: false,
+                node_id: 0,
+            }],
+            static_routes: vec![Vec::new()],
+            picking: true,
+            active_parent: None,
+        };
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(rect);
+        let mut stats = (0usize, 0usize);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            let (_response, painter) = ui.allocate_painter(rect.size(), egui::Sense::hover());
+            stats = draw_car_route_overlay(&painter, &camera, rect, &view, &state);
+        });
+        assert_eq!(stats, (1, 0), "多车道命中后 location 投影到首条车道应可绘制");
+    }
+
+    #[test]
     fn car_route_canvas_pick_creates_parent_then_static_and_redistributes_volumes() {
         let p = temp_file_with("canvas_pick", &canvas_xml());
         let mut ed = RoadEditor::default();
@@ -5737,16 +5854,23 @@ mod tests {
             picking: false,
             active_parent: None,
         };
+        let mut not_picking = state.clone();
+        not_picking.picking = false;
         let ctx = egui::Context::default();
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(rect);
-        let mut stats = ((0usize, 0usize), (0usize, 0usize));
+        let mut stats = ((0usize, 0usize), (0usize, 0usize), (0usize, 0usize));
         let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             let (_response, painter) = ui.allocate_painter(rect.size(), egui::Sense::hover());
             stats.0 = draw_car_route_overlay(&painter, &camera, rect, &view, &state);
             stats.1 = draw_car_route_overlay(&painter, &camera, rect, &view, &empty);
+            stats.2 = draw_car_route_overlay(&painter, &camera, rect, &view, &not_picking);
         });
         assert_eq!(stats.0, (2, 1), "父+静态绘制 2，缺路段跳过 1");
         assert_eq!(stats.1, (0, 0), "空表/未启用不画");
+        assert_eq!(
+            stats.2, (2, 1),
+            "picking=false 但已有车辆路径时仍按模型绘制（spec A5 已裁定）"
+        );
     }
 }

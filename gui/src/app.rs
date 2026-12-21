@@ -692,9 +692,44 @@ impl GuiApp {
         });
     }
 
+    /// 画布点击分支（与 egui `Response` 解耦，便于单测）：双击 = 适配视图 + 画布选线复位起点态；
+    /// 右键 = 画布选线拾取。返回 `true` 表示本次点击已被处理（调用方不再做车辆选中）。
+    fn canvas_click_action(
+        &mut self,
+        double_clicked: bool,
+        secondary_clicked: bool,
+        pointer: Option<egui::Pos2>,
+        rect: egui::Rect,
+    ) -> bool {
+        if double_clicked {
+            if self.editor.visible && self.editor.car_route_picking_enabled() {
+                self.editor.reset_car_route_pick_start();
+            }
+            if let Some(static_view) = &self.view.static_view {
+                self.camera.fit(&static_view.bounds, rect, 24.0);
+            }
+            true
+        } else if secondary_clicked {
+            if let Some(pointer) = pointer {
+                self.canvas_car_route_click(pointer, rect);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     /// 画布右键：仅在路网编辑可见且车辆路径画布选线开启时拾取路段并调用编辑器。
+    ///
+    /// 画布几何来自仿真视图 `view.static_view`，写入目标却是编辑器模型；两者必须是同一路网文件，
+    /// 否则按同号路段写入会静默得到错误里程（F2/A1）——不同源时拒绝并提示。
     fn canvas_car_route_click(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
         if !(self.editor.visible && self.editor.car_route_picking_enabled()) {
+            return;
+        }
+        if self.editor.path() != Some(self.net_path.as_path()) {
+            self.editor.error =
+                Some("编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入".into());
             return;
         }
         let picked = self.view.static_view.as_ref().and_then(|view| {
@@ -819,7 +854,7 @@ impl GuiApp {
             self.geo_drag = None;
         }
 
-        if self.editor.visible {
+        if self.editor.visible && self.editor.path() == Some(self.net_path.as_path()) {
             if let (Some(static_view), Some(state)) =
                 (&self.view.static_view, self.editor.canvas_car_route_state())
             {
@@ -854,21 +889,13 @@ impl GuiApp {
         if response.dragged() && self.geo_drag.is_none() {
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
-        if response.double_clicked() {
-            // 双击适配优先于单击选中（避免双击时顺带改选中态）；画布选线开启时同时复位起点态。
-            if self.editor.visible && self.editor.car_route_picking_enabled() {
-                self.editor.reset_car_route_pick_start();
-            }
-            if let Some(static_view) = &self.view.static_view {
-                self.camera.fit(&static_view.bounds, rect, 24.0);
-            }
-        } else if response.secondary_clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                self.canvas_car_route_click(pointer, rect);
-            } else if self.editor.visible && self.editor.car_route_picking_enabled() {
-                self.editor.canvas_pick_miss();
-            }
-        } else if response.clicked() {
+        if !self.canvas_click_action(
+            response.double_clicked(),
+            response.secondary_clicked(),
+            response.interact_pointer_pos(),
+            rect,
+        ) && response.clicked()
+        {
             if let (Some(pointer), Some(frame)) =
                 (response.interact_pointer_pos(), &self.view.frame)
             {
@@ -1588,5 +1615,97 @@ mod tests {
             1
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn canvas_click_branch_handles_secondary_and_double_click() {
+        let path = temp_network("canvas_branch", CANVAS_APP_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view
+                    .static_view
+                    .as_ref()
+                    .is_some_and(|v| v.roads.len() == 2)
+            }),
+            "画布分支测试路网加载超时"
+        );
+        app.editor.visible = true;
+        app.editor.open_path(&path).unwrap();
+        app.editor.set_car_route_picking(true);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        app.camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        // 右键分支：有指针 → 拾取；无指针 → 忽略（不报误导弹错）。
+        assert!(app.canvas_click_action(false, true, Some(rect.center()), rect));
+        assert_eq!(
+            app.editor.canvas_car_route_state().unwrap().car_routes.len(),
+            1
+        );
+        assert!(app.editor.error.is_none());
+        assert!(app.canvas_click_action(false, true, None, rect));
+        assert!(app.editor.error.is_none());
+        assert_eq!(
+            app.editor.canvas_car_route_state().unwrap().car_routes.len(),
+            1
+        );
+        // 双击分支：适配视图 + 复位起点态（活动父清空，仍保持画布选线开启）。
+        assert_eq!(
+            app.editor.canvas_car_route_state().unwrap().active_parent,
+            Some(1)
+        );
+        assert!(app.canvas_click_action(true, false, None, rect));
+        assert_eq!(
+            app.editor.canvas_car_route_state().unwrap().active_parent,
+            None
+        );
+        assert!(app.editor.car_route_picking_enabled());
+        // 普通左键分支不由该 helper 处理（返回 false，交给车辆选中）。
+        assert!(!app.canvas_click_action(false, false, Some(rect.center()), rect));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn canvas_right_click_rejects_when_editor_file_differs_from_view() {
+        let path_a = temp_network("canvas_src_a", CANVAS_APP_XML);
+        let path_b = temp_network("canvas_src_b", CANVAS_APP_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path_a.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view
+                    .static_view
+                    .as_ref()
+                    .is_some_and(|v| v.roads.len() == 2)
+            }),
+            "画布选线异源测试路网加载超时"
+        );
+        app.editor.visible = true;
+        app.editor.open_path(&path_b).unwrap();
+        app.editor.set_car_route_picking(true);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        app.camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        app.canvas_car_route_click(rect.center(), rect);
+        assert!(app
+            .editor
+            .error
+            .as_deref()
+            .is_some_and(|err| err.contains("不同")));
+        assert!(app
+            .editor
+            .canvas_car_route_state()
+            .unwrap()
+            .car_routes
+            .is_empty());
+        let _ = std::fs::remove_file(path_a);
+        let _ = std::fs::remove_file(path_b);
     }
 }
