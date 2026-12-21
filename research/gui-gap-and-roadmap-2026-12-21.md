@@ -111,7 +111,7 @@
 | 车型模版 | ❌ | 主库只在 `<carInput><vehicleProperties>` 下解析每车输入车型动力参数（`src/network.rs:187-213`），无独立模板表；原版「保存/重置车型参数配置」也缺 | M |
 | 车辆输入 `carInputs` | ✅ 批次 162 | T-918A/C 已加 DTO、CRUD、字段校验、写回与 GUI 表；保存前经 `save_and_validate` 校验 reload 后的 `end_time` | — |
 | 车辆路径 `carRoutes/staticCarRoutes` | ✅ 批次 164/165（T-920A/B、T-921A–C） | 主库 DTO/CRUD/校验 + `RouteEdit.type_id` 只读 + GUI 车辆路径表/静态路径子表 + 画布选线（右键起点/终点、`location` 弧长、`nodeId` 来源、编号 max+1、流量整数平均分配 1→100/2→50-50/3→33-33-34、`typeId` 6/8/9 拒绝、双击复位起点、品红/蓝跨路标记、失败回滚/一步撤销）；原版 `DrawCRLine` 的 JavaFX 像素级线宽/高亮未复刻，画布删除/拖拽已有标记未做 | ✅ 文档表 + 画布选线完成；无画布删除/拖拽标记 |
-| 绿化带 | ❌ | 主库无解析；`GreenbeltService` 7.5 KB | S–M |
+| 绿化带 | ✅ 批次 175 / T-931A：主库 `GreenbeltEdit`（`<greenbelts><greenbelt num/geom/greenbeltWidth>` 增删改查、未知属性/子节点保留、`parse_geom_text`/`format_geom` 复用）；GUI「绿化带（greenbelts）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽绿化带未做（仅 XML 编辑表）；`Network` 不解析绿化带（仿真核不消费） | 画布交互（可选） |
 | 数据采集点 `dataCapturePoints` | ✅ 批次 162 | DTO/CRUD/写回/GUI 表与画布位置标记已做；仍可改善画布选点交互 | — |
 | 行人输入 / 行人区 / 斑马线 / 行人信号 | ❌ | 默认路网已有 `pedInfos/pedAreas/zebraCrossings/pedInputs`，但 `src/network.rs` 解析命中 0；`ZebraLineService` 34.8 KB（含画布框选、行人仿真开关） | L |
 | 断面 `transects` | ❌ | 主库无解析；`TransectService` 14.1 KB（含画布 marker 位置） | M |

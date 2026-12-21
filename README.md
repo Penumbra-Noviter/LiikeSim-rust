@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 174 已完成左下角路网对象数据列表：底部页签「事件 / 路网对象」，分组列出路段/车道/连接器/节点/信号/RSU/采集点/车辆，点击行联动检查器；批次 173 已完成结果分析自动刷新；批次 172 已完成检查器扩展（五类目标）；批次 171 已完成路口编号（`NodeView.position` + schema 6 + ADR-18）；批次 170 已完成 RSU 静态编辑；批次 169 已完成高倍速 0.5–60x + 批量步进/帧节流；批次 168 已完成检测器实时值上屏 + ADR-17；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 175 已完成绿化带编辑：主库 `GreenbeltEdit`（`<greenbelt num/geom/greenbeltWidth>` 增删改查、未知属性/子节点保留）+ GUI「绿化带（greenbelts）」折叠表；批次 174 已完成左下角路网对象数据列表；批次 173 已完成结果分析自动刷新；批次 172 已完成检查器扩展（五类目标）；批次 171 已完成路口编号（`NodeView.position` + schema 6 + ADR-18）；批次 170 已完成 RSU 静态编辑；批次 169 已完成高倍速 0.5–60x + 批量步进/帧节流；批次 168 已完成检测器实时值上屏 + ADR-17；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
@@ -86,6 +86,8 @@ python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --se
 批次 173（T-929A–B，结果分析自动刷新）：打开「结果分析」面板（`visible` false→true）时发一次 `SimCommand::RefreshResults`；`drain_events` 在状态由未结束→已到达 `end_time` 且面板可见时自动发一次（`should_auto_refresh_results` 纯函数）；不自动弹面板、不自动写结果文件（known-differences #42 保持）。
 
 批次 174（T-930A–B，左下角数据列表）：新增 `gui/src/data_list.rs`（`BottomTab { Events, Objects }`、`DataRow`、`data_rows` 投影 路段→车道→连接器→节点→信号→RSU→采集点→车辆、`data_list_ui` 分组表格）；底部面板加页签「事件 / 路网对象」，点击行经 `inspect::Target` 写入 `Selection` 联动检查器。
+
+批次 175（T-931A–B，绿化带编辑）：主库 `GreenbeltEdit { num, geom: Vec<RoutePoint>, greenbelt_width }` + `greenbelts()/add_greenbelt/update_greenbelt/remove_greenbelt`（`<greenbelts><greenbelt num/geom/greenbeltWidth>`，未知属性/子节点保留；校验 num 唯一/几何 ≥2 点且总长 >0/宽度 >0；`parse_geom_text`/`format_geom` 公开复用）；GUI `road_editor` 新增 `GreenbeltRow` 草稿、「绿化带（greenbelts）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
 
 ## 验证
 
