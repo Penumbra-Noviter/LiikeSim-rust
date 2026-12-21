@@ -55,8 +55,9 @@ use crate::network::{ConnKind, Network};
 /// 历史：`1` = 批次 139 初版；`2` = 批次 145 / ADR-13 —— `VehicleFrame` 删除派生布尔
 /// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）；
 /// `3` = 批次 147 / ADR-15 —— `SignalStateView` 补运行期相位时钟字段
-/// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）。
-pub const VIEW_SCHEMA_VERSION: u32 = 3;
+/// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）；
+/// `4` = 批次 166 / ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）。
+pub const VIEW_SCHEMA_VERSION: u32 = 4;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -812,6 +813,30 @@ pub struct PersonView {
     pub vy: f64,
 }
 
+/// 一个非机动车（NMV）智能体在某帧的状态（内核 `NmvAgent` 的只读投影）。
+///
+/// 来源：`NmvRuntime::agents()`（批次 161 复刻的 `nmvsim` 运行时；批次 166 / ADR-16 上屏）。
+/// `angle` 沿用内核 / socket `angle` 的**度**口径（速度方向 `atan2(vy, vx)`；零速度时为 0），
+/// 不是弧度 —— 消费者画朝向时须自行换算。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NmvView {
+    /// 个体 id（运行时内唯一；本列表按 `id` 升序）。
+    pub id: i32,
+    /// 位置 x（世界坐标，米）。
+    pub x: f64,
+    /// 位置 y（世界坐标，米）。
+    pub y: f64,
+    /// 朝向角（**度**，取速度方向；零速度时 0）。
+    pub angle: f64,
+    /// 速度幅值（m/s）。
+    pub speed: f64,
+    /// 非机动车类型 id（内核 `non_motor_type_id`：1=Young / 2=Middle / 3=Old）。
+    pub type_id: i32,
+    /// 是否外部控制（`addNonMotorXY` 注入的个体不随路径推进）。
+    pub external_controlled: bool,
+}
+
 /// 一个采集点的静态身份（逐秒统计不进本帧：见模块文档「刻意不做」）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -828,7 +853,7 @@ pub struct DetectorView {
 ///
 /// # 全部动态段每帧填充，不设开关
 ///
-/// 默认路网（`highM`）下 `lane_overlays` / `obstacles` / `people` / `detectors` 恒空、
+/// 默认路网（`highM`）下 `lane_overlays` / `obstacles` / `people` / `detectors` / `nmv` 恒空、
 /// `signals` 两个节点 ⇒ 成本可忽略。**加开关的代价是默认路径出现两套语义**
 /// （「字段为空」到底表示「没有」还是「没采集」），而 `Option`/空 `Vec` 的二义性
 /// 正是本项目历史上吃过亏的那类歧义（见 `AGENTS.md` §3.1 的开关纪律）。
@@ -836,7 +861,7 @@ pub struct DetectorView {
 /// # 排序契约
 ///
 /// `vehicles` 按 `id` 字典序、`signals` 按 `node_id`、各节点 `lights` 按 `link_index`、
-/// `lane_overlays` 按 `(edge, lane)`、`people` / `detectors` 按 `id` —— 以上全部升序。
+/// `lane_overlays` 按 `(edge, lane)`、`people` / `detectors` / `nmv` 按 `id` —— 以上全部升序。
 /// **例外**：`obstacles` 按**追加顺序**（每块落石的 `id` 恒为 `ROCK_ID`，同 `id` 多块并存
 /// ⇒ 不能按 `id` 去重或当唯一键；见字段文档与 ADR-14）。除 `obstacles` 外可逐帧逐元素 diff。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -879,6 +904,12 @@ pub struct FrameView {
     pub people: Vec<PersonView>,
     /// 采集点身份，按 `id` 升序。
     pub detectors: Vec<DetectorView>,
+    /// 非机动车（NMV）个体，按 `id` 升序（ADR-16，schema 4）。
+    ///
+    /// 路网无 NMV 输入（运行时未绑定）或无在网个体时为空表（语义 =「本帧没有 NMV 个体」，
+    /// 不是「没采集」）。与 socket `getNonMotorIdList` 的插入顺序不同：视图契约按 `id` 升序
+    /// 以便逐帧逐元素 diff。
+    pub nmv: Vec<NmvView>,
 }
 
 impl super::Simulator {
@@ -958,6 +989,28 @@ impl super::Simulator {
                     })
                 })
                 .collect(),
+            // NMV：只读投影 `NmvRuntime::agents()`，按 id 升序（与 socket id 列表的插入序不同）。
+            // 运行时未绑定或没有在网个体 ⇒ 空表。投影不调 RNG、不 step。
+            nmv: {
+                let mut agents: Vec<&crate::nmv_runtime::NmvAgent> = self
+                    .nmv
+                    .as_ref()
+                    .map(|rt| rt.agents().collect())
+                    .unwrap_or_default();
+                agents.sort_by_key(|a| a.id);
+                agents
+                    .into_iter()
+                    .map(|a| NmvView {
+                        id: a.id,
+                        x: a.x,
+                        y: a.y,
+                        angle: a.angle,
+                        speed: a.speed,
+                        type_id: a.non_motor_type_id,
+                        external_controlled: a.external_controlled,
+                    })
+                    .collect()
+            },
         }
     }
 

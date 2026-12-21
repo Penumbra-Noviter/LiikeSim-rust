@@ -390,3 +390,41 @@
   ② 若将来允许相位号 `0` 作为真实相位（当前 `0` 保留为「无相位」哨兵），`phase == 0 ⇒ 0` 的语义须连同版本号重定；
   ③ 若消费者要求帧侧另带「当前相位剩余秒数」，那是 `now_cycle_time` 口径（`Intersection::now_cycle_time()`），
   属另一次字段增量，不在本 ADR 范围。
+
+### ADR-16：`FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，`VIEW_SCHEMA_VERSION` 3→4）（2026-12-22，批次 166 / P1-5）
+
+- **触发**：批次 161（TD-232）已把非机动车运行时完整复刻进内核（`Simulator.nmv: Option<NmvRuntime>`，每步推进），
+  但 `src/sim/view.rs` 的 `FrameView` 没有 NMV 字段 ⇒ GUI 只能看车辆/行人/障碍物，NMV 不上屏
+  （路线笔记 `research/gui-gap-and-roadmap-2026-12-21.md` A6 / P1-5）。
+
+- **可选方案**：
+  1. **A. 不加**，NMV 继续不可见。代价：已复刻的运行时在 GUI 里没有观测面，产品缺口不闭环。
+  2. **B. 放进 `StaticView`**。不可行：NMV 个体每步移动/生成/移除，是运行期状态；`StaticView` 是
+     `&Network` 纯函数、加载后不变。
+  3. **C. 帧侧 `FrameView` 追加 `nmv: Vec<NmvView>` + 抬 `VIEW_SCHEMA_VERSION` 3→4**（选）。
+
+- **最终选择**：✅ **方案 C**（全自动档按推荐假设落盘，随最终汇报呈报）。
+
+- **实现要点**：
+  - `NmvView { id: i32, x: f64, y: f64, angle: f64, speed: f64, type_id: i32, external_controlled: bool }`，
+    全部字段 `pub` + `Serialize/Deserialize` + `deny_unknown_fields`。
+  - `view_frame` 只读投影 `NmvRuntime::agents()`，按 `id` 升序（与 `vehicles`/`people`/`detectors` 同契约；
+    与 socket `getNonMotorIdList` 的插入顺序不同，字段文档写明）；无运行时或无个体 ⇒ 空 `Vec`。
+  - `angle` 沿用内核/socket 的**度**口径（速度方向 `atan2(vy, vx).to_degrees()`，零速度 0），不是弧度；
+    `type_id` = 内核 `non_motor_type_id`（1=Young / 2=Middle / 3=Old）；`external_controlled` = 内核同名标记。
+  - `VIEW_SCHEMA_VERSION` 3→4；旧版本 `1/2/3` 由 `expect_view_schema_version` 拒绝。
+  - `SOURCE_FIELD_BINDINGS` 增 `NmvAgent → NmvView`（`physics` 私有字段记 `ignored`），自检 18 条 / 17 个 DTO。
+  - GUI：`LayerOptions.nmv`（默认 `true`）+ `render::draw_nmv`（圆点 + 朝向短线，按度换算）+ 菜单
+    「非机动车（NMV）」复选框；非有限坐标/角度跳过并计 `nmv_skipped`。
+
+- **影响**：
+  - 正面：NMV 运行时在 `FrameView` 可观测且可证伪 —— 新测试钉死投影逐字段等于内核 `NmvAgent`、按 id 升序、
+    `angle` 度口径、外部标记；只读测试证明每步抓帧不改变 NMV 终态；旧 schema 字面量 `1/2/3` 全部拒绝。
+  - 代价：`FrameView` 字段集不兼容变更（`VIEW_SCHEMA_VERSION = 4`），旧消费者被显式拒绝；
+    默认路径不调用 `view_frame` ⇒ G1 逐字节不变；`src/sim.rs` 不改。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若消费者要求 NMV 分类型配色/标签或轨迹历史，那是在 `NmvView` 上追加字段（须再次升 schema）或纯 GUI 映射，
+  不在本 ADR 范围；
+  ② 若未来 NMV 视图改按插入顺序（与 socket 一致）以对齐 `getNonMotorIdList`，则排序契约须连同版本号重定；
+  ③ 若要求弧度口径 `angle`，应另加字段（或改语义）并再次升 schema，不得静默改现有字段口径。

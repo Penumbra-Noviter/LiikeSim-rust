@@ -704,6 +704,7 @@
         assert!(f.obstacles.is_empty(), "默认路网无落石");
         assert!(f.people.is_empty(), "默认路网无外部行人");
         assert!(f.detectors.is_empty(), "默认路网无采集点");
+        assert!(f.nmv.is_empty(), "默认路网无 NMV 输入");
         assert!(f.lane_overlays.is_empty(), "默认路网无车道覆盖");
     }
 
@@ -779,6 +780,115 @@
             ids,
             vec![crate::obstacle::ROCK_ID; 3],
             "每块落石的 id 恒为 Rock_0 ⇒ id 不是键，不能用它去重"
+        );
+    }
+
+    /// 批次 166 / ADR-16：`FrameView.nmv` 投影内核 `NmvRuntime::agents()`，按 `id` 升序，
+    /// 逐字段等于内核值（含**度**口径的 `angle`、类型 id、外部控制标记）。
+    ///
+    /// 可失败性：漏投影 / 按插入序不排序 / angle 改成弧度 / 外部标记写反 / 类型 id 写死 ⇒ 必红。
+    #[test]
+    fn frame_nmv_projects_the_runtime_agents_sorted_by_id() {
+        // 无 NMV 输入 ⇒ 运行时未绑定 ⇒ 空表（不是「没采集」）。
+        let plain = net_with_points(300.0, 2, &[]);
+        let sim = Simulator::new(plain, 0.1);
+        assert!(sim.view_frame(0).nmv.is_empty(), "无 NMV 运行时 ⇒ nmv 为空表");
+
+        let mut net = net_with_points(300.0, 2, &[]);
+        net.nmv_inputs = vec![crate::nmv_runtime::NmvInput {
+            start_time: 0,
+            end_time: 1,
+            road_no: 1,
+            fino: 1,
+            fi_name: "非机动车输入1".to_string(),
+            volume: 1,
+        }];
+        let mut sim = Simulator::new(net, 0.1);
+        assert!(sim.nmv().is_some(), "非空 NMV 输入表必须绑定运行时");
+        assert!(sim.view_frame(0).nmv.is_empty(), "尚未生成个体时 nmv 为空表");
+
+        // 首步生成 id=1 的自然个体；再乱序外部添加 id=9 / id=3（角度 45° / 90°）。
+        sim.step();
+        {
+            let rt = sim.nmv_mut().expect("NMV 运行时已绑定");
+            rt.add_external(9, 2, 12.5, -3.25, 45.0).expect("外部添加 id=9");
+            rt.add_external(3, 3, -1.0, 2.0, 90.0).expect("外部添加 id=3");
+        }
+        let f = sim.view_frame(1);
+        let ids: Vec<i32> = f.nmv.iter().map(|n| n.id).collect();
+        assert_eq!(ids, vec![1, 3, 9], "nmv 按 id 升序（插入序为 1,9,3）");
+        assert_eq!(f.nmv.len(), 3, "三个个体都在投影里");
+
+        // 逐字段等于内核 NmvAgent（不重算几何，不四舍五入）。
+        let rt = sim.nmv().expect("NMV 运行时已绑定");
+        for view in &f.nmv {
+            let kernel = rt
+                .agents()
+                .find(|a| a.id == view.id)
+                .unwrap_or_else(|| panic!("投影里的 id {} 在内核不存在", view.id));
+            assert_eq!(view.x, kernel.x, "x 逐字段相等（id {}）", view.id);
+            assert_eq!(view.y, kernel.y, "y 逐字段相等（id {}）", view.id);
+            assert_eq!(view.angle, kernel.angle, "angle 逐字段相等（度，id {}）", view.id);
+            assert_eq!(view.speed, kernel.speed, "speed 逐字段相等（id {}）", view.id);
+            assert_eq!(
+                view.type_id, kernel.non_motor_type_id,
+                "type_id 来自 non_motor_type_id（id {}）",
+                view.id
+            );
+            assert_eq!(
+                view.external_controlled, kernel.external_controlled,
+                "external_controlled 逐字段相等（id {}）",
+                view.id
+            );
+        }
+        let by_id = |id: i32| f.nmv.iter().find(|n| n.id == id).expect("存在");
+        // 正例锚点：外部 id=9 角度 45°（若误转弧度会变成 0.785…）且标记 external=true；
+        // 自然生成的 id=1 标记 external=false。
+        assert!((by_id(9).angle - 45.0).abs() < 1e-9, "angle 必须是度口径（45°）");
+        assert_eq!(by_id(9).type_id, 2, "外部 id=9 类型 2");
+        assert!(by_id(9).external_controlled, "外部注入个体 external_controlled=true");
+        assert!(!by_id(1).external_controlled, "自然生成个体 external_controlled=false");
+    }
+
+    /// 批次 166 / ADR-16：抓帧不改变 NMV 运行时（不推进 RNG、不 step）。
+    ///
+    /// 反自欺：必须有帧含 NMV 个体、且个体位置随步真的变了（否则「两边都空/都不动」也能通过）。
+    #[test]
+    fn view_frame_with_nmv_is_read_only() {
+        let mut net = net_with_points(300.0, 2, &[]);
+        net.nmv_inputs = vec![crate::nmv_runtime::NmvInput {
+            start_time: 0,
+            end_time: 5,
+            road_no: 1,
+            fino: 1,
+            fi_name: "非机动车输入1".to_string(),
+            volume: 5,
+        }];
+        let mut watched = Simulator::new(net.clone(), 0.1);
+        let mut control = Simulator::new(net, 0.1);
+        let mut frames = Vec::new();
+        for seq in 0..100u64 {
+            watched.step();
+            frames.push(watched.view_frame(seq));
+            control.step();
+        }
+        assert!(
+            frames.iter().any(|f| !f.nmv.is_empty()),
+            "100 帧里必须至少有一帧含 NMV 个体（否则本测试无判别力）"
+        );
+        let first = frames.iter().find(|f| !f.nmv.is_empty()).expect("有 NMV 帧");
+        let last = frames.iter().rev().find(|f| !f.nmv.is_empty()).expect("有 NMV 帧");
+        assert!(
+            first.nmv.iter().any(|a| last
+                .nmv
+                .iter()
+                .any(|b| b.id == a.id && (b.x != a.x || b.y != a.y))),
+            "同一 id 的位置必须随步推进变化（否则「两边都不动」也能通过）"
+        );
+        assert_eq!(
+            watched.view_frame(100).nmv,
+            control.view_frame(100).nmv,
+            "每步抓帧与不抓帧的 NMV 终态必须逐字段相等"
         );
     }
 
@@ -989,17 +1099,18 @@
     ///
     /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
     /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
-    /// 这里用**字面量 1 与 2**（ADR-13 之前 / ADR-15 之前）构造旧帧，不随 `VIEW_SCHEMA_VERSION` 漂移。
+    /// 这里用**字面量 1 / 2 / 3**（ADR-13 之前 / ADR-15 之前 / ADR-16 之前）构造旧帧，
+    /// 不随 `VIEW_SCHEMA_VERSION` 漂移。
     #[test]
     fn deserialization_rejects_an_older_schema_version() {
         let good = format!(
             r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
             "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
-            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            "rsu":null,"obstacles":[],"people":[],"detectors":[],"nmv":[]}}"#,
             VIEW_SCHEMA_VERSION
         );
         serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
-        for old in [1, 2] {
+        for old in [1, 2, 3] {
             let older = good.replace(
                 &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
                 &format!(r#""schema_version":{old}"#),
@@ -1020,7 +1131,7 @@
         let good = format!(
             r#"{{"schema_version":{},"seq":0,"sim_time":0.0,"vehicles":[],
             "events":{{"departed":[],"arrived":[]}},"signals":[],"lane_overlays":[],
-            "rsu":null,"obstacles":[],"people":[],"detectors":[]}}"#,
+            "rsu":null,"obstacles":[],"people":[],"detectors":[],"nmv":[]}}"#,
             VIEW_SCHEMA_VERSION
         );
         // 阳性对照：不带多余字段时必须能解析（否则下面的「被拒」可能只是 JSON 本身写错了）。
@@ -1152,8 +1263,8 @@
         derived: &'static [&'static str],
     }
 
-    /// 17 条绑定 = 静态投影 8 条（`network.rs`）+ 帧侧 9 条（`Conn` / `Vehicle` / `VehicleParams` /
-    /// `LaneState` / `RsuStatus` / `Intersection` / `Obstacle` / `Person` / `CapturePoint`）。
+    /// 18 条绑定 = 静态投影 8 条（`network.rs`）+ 帧侧 10 条（`Conn` / `Vehicle` / `VehicleParams` /
+    /// `LaneState` / `RsuStatus` / `Intersection` / `Obstacle` / `Person` / `CapturePoint` / `NmvAgent`）。
     ///
     /// 静态 8 条：`SignalPhaseView` 的字段经 `signal::Phase` 中转（`signal.rs` 的 `build_one` 里
     /// `Phase { … }` 构造：`Phase.no/name/state/next/duration` 由 `network::SignalPhase` 的
@@ -1472,6 +1583,24 @@
             ignored: &["spec", "vehicle_num", "vehicle_average_speed"],
             derived: &["id", "road_no", "lane_no"],
         },
+        FieldBinding {
+            source: "NmvAgent",
+            source_file: "src/nmv_runtime.rs",
+            view: "NmvView",
+            projected: &[
+                ("id", "id"),
+                ("non_motor_type_id", "type_id"),
+                ("x", "x"),
+                ("y", "y"),
+                ("angle", "angle"),
+                ("speed", "speed"),
+                ("external_controlled", "external_controlled"),
+            ],
+            nested: &[],
+            // 私有字段：`physics` 只供运行时推进；视图只投影公开姿态。
+            ignored: &["physics"],
+            derived: &[],
+        },
     ];
 
     /// 按 `source_file` 加载源文件并扫出全部 `pub struct` 字段（`include_str!` 相对本文件目录 `src/sim/view/`）。
@@ -1485,6 +1614,7 @@
             "src/obstacle.rs" => include_str!("../../obstacle.rs").lines().collect(),
             "src/people.rs" => include_str!("../../people.rs").lines().collect(),
             "src/detector.rs" => include_str!("../../detector.rs").lines().collect(),
+            "src/nmv_runtime.rs" => include_str!("../../nmv_runtime.rs").lines().collect(),
             other => panic!("未知 source_file：{other}（在 source_structs 的 match 里补一行 include_str!）"),
         };
         struct_fields(&lines)
@@ -1652,18 +1782,18 @@
             );
         }
 
-        // ---- 3. 表自检：17 条绑定、16 个 DTO（VehicleFrame = Vehicle + VehicleParams 两条） ----
+        // ---- 3. 表自检：18 条绑定、17 个 DTO（VehicleFrame = Vehicle + VehicleParams 两条） ----
         assert_eq!(
             SOURCE_FIELD_BINDINGS.len(),
-            17,
-            "绑定应为 17 条（静态 8 + 帧侧 9：Conn / Vehicle / VehicleParams / LaneState / RsuStatus / \
-             Intersection / Obstacle / Person / CapturePoint）"
+            18,
+            "绑定应为 18 条（静态 8 + 帧侧 10：Conn / Vehicle / VehicleParams / LaneState / RsuStatus / \
+             Intersection / Obstacle / Person / CapturePoint / NmvAgent）"
         );
         let mut views: Vec<&str> = SOURCE_FIELD_BINDINGS.iter().map(|b| b.view).collect();
         views.sort_unstable();
         views.dedup();
-        assert_eq!(views.len(), 16, "去重后应为 16 个 DTO（仅 VehicleFrame 有两条绑定）");
-        assert_eq!(done_views.len(), 16, "按 view 聚合的检查轮数应为 16");
+        assert_eq!(views.len(), 17, "去重后应为 17 个 DTO（仅 VehicleFrame 有两条绑定）");
+        assert_eq!(done_views.len(), 17, "按 view 聚合的检查轮数应为 17");
     }
 
     /// 退化连接器（零长弦）：`connector_curve` 返回 `None` ⇒ 视图里 `path` 为空、`control` 为

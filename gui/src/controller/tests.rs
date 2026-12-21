@@ -98,7 +98,7 @@ fn initial_frame_is_seq_zero_and_steps_increment_seq_and_time() {
     let initial = core.build_frame();
     assert_eq!(initial.epoch, 0);
     assert_eq!(initial.state.seq, 0);
-    assert_eq!(initial.view.schema_version, 3);
+    assert_eq!(initial.view.schema_version, 4);
     assert_eq!(initial.state.sim_time, 0.0);
 
     let step1 = core.step_once().expect("第一步");
@@ -130,7 +130,7 @@ fn build_frame_is_read_only_and_does_not_advance_seq_or_time() {
 #[test]
 fn reset_clears_seq_bumps_epoch_pauses_and_rebuilds_static() {
     let mut core = minimal_core("reset");
-    assert_eq!(core.static_view().schema_version, 3);
+    assert_eq!(core.static_view().schema_version, 4);
     let _ = core.step_once();
     let _ = core.step_once();
     core.set_playing(true);
@@ -138,7 +138,7 @@ fn reset_clears_seq_bumps_epoch_pauses_and_rebuilds_static() {
     assert_eq!(core.seq(), 2);
 
     let (static_view, frame) = core.reset();
-    assert_eq!(static_view.schema_version, 3);
+    assert_eq!(static_view.schema_version, 4);
     assert_eq!(frame.epoch, 1);
     assert_eq!(frame.state.epoch, 1);
     assert_eq!(frame.state.seq, 0);
@@ -164,7 +164,7 @@ fn reset_event_order_is_static_then_frame_with_new_epoch() {
     match &events[0] {
         WorkerEvent::Static { epoch, view } => {
             assert_eq!(*epoch, 1);
-            assert_eq!(view.schema_version, 3);
+            assert_eq!(view.schema_version, 4);
         }
         other => panic!("第一事件应为 Static，实际 {other:?}"),
     }
@@ -282,7 +282,7 @@ fn worker_thread_emits_initial_events_and_handles_step_and_reset() {
     match ev {
         WorkerEvent::Static { epoch, view } => {
             assert_eq!(epoch, 0);
-            assert_eq!(view.schema_version, 3);
+            assert_eq!(view.schema_version, 4);
         }
         _ => unreachable!(),
     }

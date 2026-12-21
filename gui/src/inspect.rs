@@ -299,6 +299,7 @@ mod tests {
             obstacles: Vec::new(),
             people: Vec::new(),
             detectors: Vec::new(),
+            nmv: Vec::new(),
         }
     }
 

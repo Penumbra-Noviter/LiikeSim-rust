@@ -265,6 +265,8 @@ pub struct LayerOptions {
     pub obstacles: bool,
     /// 行人。
     pub people: bool,
+    /// 非机动车（NMV）个体。
+    pub nmv: bool,
     /// RSU 覆盖圆。
     pub rsu: bool,
     /// 数据采集点标记。
@@ -283,6 +285,7 @@ impl Default for LayerOptions {
             lane_overlays: true,
             obstacles: true,
             people: true,
+            nmv: true,
             rsu: true,
             capture_points: true,
             route_numbers: false,
@@ -307,6 +310,10 @@ pub struct OverlayStats {
     pub people_drawn: usize,
     /// 坐标非有限被跳过的行人数。
     pub people_skipped: usize,
+    /// 已绘制非机动车（NMV）个体数。
+    pub nmv_drawn: usize,
+    /// 坐标或角度非有限被跳过的非机动车数。
+    pub nmv_skipped: usize,
     /// 是否绘制了 RSU（0/1）。
     pub rsu_drawn: usize,
     /// RSU 存在但缺路段几何/半径非法（跳过）。
@@ -329,6 +336,7 @@ const OVERLAY_BANNED: Color32 = Color32::from_rgba_premultiplied(72, 40, 104, 21
 const OBSTACLE_FILL: Color32 = Color32::from_rgba_premultiplied(150, 70, 20, 200);
 const OBSTACLE_STROKE: Color32 = Color32::from_rgb(255, 168, 96);
 const PERSON_COLOR: Color32 = Color32::from_rgb(80, 230, 200);
+const NMV_COLOR: Color32 = Color32::from_rgb(190, 130, 255);
 const RSU_COLOR: Color32 = Color32::from_rgb(120, 200, 255);
 const CAPTURE_COLOR: Color32 = Color32::from_rgb(255, 230, 90);
 const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
@@ -474,6 +482,41 @@ pub fn draw_people(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameVie
             if tip.x.is_finite() && tip.y.is_finite() && (tip.x - screen.x).abs() + (tip.y - screen.y).abs() > 0.5 {
                 painter.line_segment([screen, tip], Stroke::new(1.2, PERSON_COLOR));
             }
+        }
+        drawn += 1;
+    }
+    (drawn, skipped)
+}
+
+/// 非机动车（NMV）：圆点 + 朝向短线（`angle` 为**度**口径，取速度方向）；外部控制个体加外圈。
+///
+/// 非有限 `x` / `y` / `angle` 或屏幕坐标非有限的个体跳过并计 skipped（不画假点）。
+pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for agent in &frame.nmv {
+        if !(agent.x.is_finite() && agent.y.is_finite() && agent.angle.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        let screen = cam.world_to_screen([agent.x, agent.y], rect);
+        if !(screen.x.is_finite() && screen.y.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        painter.circle_filled(screen, 4.0, NMV_COLOR);
+        painter.circle_stroke(screen, 4.0, Stroke::new(1.0, VEHICLE_STROKE));
+        if agent.external_controlled {
+            painter.circle_stroke(screen, 6.5, Stroke::new(1.2, NMV_COLOR));
+        }
+        // `angle` 是度口径；朝向短线取世界坐标 2 m 经相机换算。
+        let rad = agent.angle.to_radians();
+        let tip_world = [agent.x + rad.cos() * 2.0, agent.y + rad.sin() * 2.0];
+        let tip = cam.world_to_screen(tip_world, rect);
+        if tip.x.is_finite()
+            && tip.y.is_finite()
+            && (tip.x - screen.x).abs() + (tip.y - screen.y).abs() > 0.5
+        {
+            painter.line_segment([screen, tip], Stroke::new(1.2, NMV_COLOR));
         }
         drawn += 1;
     }
@@ -673,6 +716,11 @@ pub fn draw_overlays(
             stats.people_drawn = drawn;
             stats.people_skipped = skipped;
         }
+        if options.nmv {
+            let (drawn, skipped) = draw_nmv(painter, cam, rect, frame);
+            stats.nmv_drawn = drawn;
+            stats.nmv_skipped = skipped;
+        }
     }
     let (route_labels, connector_labels) = draw_labels(painter, cam, rect, view, options);
     stats.route_labels = route_labels;
@@ -687,6 +735,7 @@ pub fn draw_overlays(
 mod tests {
     use super::*;
     use eframe::egui::{pos2, vec2};
+    use liikesim_rs::sim::view::VIEW_SCHEMA_VERSION;
 
     fn rect() -> Rect {
         Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))
@@ -818,7 +867,7 @@ mod tests {
             let a = connector(vec![[0.0, 0.0], [10.0, 0.0]]);
             let b = connector(Vec::new());
             let mut frame = FrameView {
-                schema_version: 3,
+                schema_version: VIEW_SCHEMA_VERSION,
                 seq: 0,
                 sim_time: 0.0,
                 vehicles: vec![vehicle(0.0), {
@@ -836,6 +885,7 @@ mod tests {
                 obstacles: Vec::new(),
                 people: Vec::new(),
                 detectors: Vec::new(),
+                nmv: Vec::new(),
             };
             let vstats = draw_vehicles(painter, &cam, rect, &frame);
             assert_eq!(vstats.vehicles_drawn, 1);
@@ -863,7 +913,7 @@ mod tests {
                 c
             };
             let static_view = StaticView {
-                schema_version: 3,
+                schema_version: VIEW_SCHEMA_VERSION,
                 dt: 0.1,
                 end_time: 0.0,
                 bounds: liikesim_rs::sim::view::Bounds {
@@ -894,7 +944,7 @@ mod tests {
                 capture_points: Vec::new(),
             };
             let frame = FrameView {
-                schema_version: 3,
+                schema_version: VIEW_SCHEMA_VERSION,
                 seq: 0,
                 sim_time: 0.0,
                 vehicles: Vec::new(),
@@ -928,6 +978,7 @@ mod tests {
                 obstacles: Vec::new(),
                 people: Vec::new(),
                 detectors: Vec::new(),
+                nmv: Vec::new(),
             };
             let stats = draw_signals(painter, &cam, rect(), &static_view, &frame);
             assert_eq!(stats.signals_drawn, 1, "只有节点 1 灯位 1 命中");
@@ -943,7 +994,7 @@ mod tests {
             let painter = ui.painter();
             let cam = Camera::default();
             let frame = FrameView {
-                schema_version: 3,
+                schema_version: VIEW_SCHEMA_VERSION,
                 seq: 0,
                 sim_time: 0.0,
                 vehicles: vec![vehicle(0.0), {
@@ -962,6 +1013,7 @@ mod tests {
                 obstacles: Vec::new(),
                 people: Vec::new(),
                 detectors: Vec::new(),
+                nmv: Vec::new(),
             };
             let stats = draw_vehicles_selected(painter, &cam, rect(), &frame, Some("v1"));
             assert_eq!(stats.vehicles_drawn, 2);
@@ -991,7 +1043,7 @@ mod tests {
             solid_right: Vec::new(),
         };
         StaticView {
-            schema_version: 3,
+            schema_version: VIEW_SCHEMA_VERSION,
             dt: 0.1,
             end_time: 0.0,
             bounds: liikesim_rs::sim::view::Bounds {
@@ -1060,7 +1112,7 @@ mod tests {
             let view = overlay_static();
             cam.fit(&view.bounds, rect(), 10.0);
             let frame = FrameView {
-                schema_version: 3,
+                schema_version: VIEW_SCHEMA_VERSION,
                 seq: 0,
                 sim_time: 0.0,
                 vehicles: Vec::new(),
@@ -1103,6 +1155,7 @@ mod tests {
                     PersonView { id: 2, x: f64::INFINITY, y: 0.0, speed: 0.0, vx: 0.0, vy: 0.0 },
                 ],
                 detectors: Vec::new(),
+                nmv: Vec::new(),
             };
             let options = LayerOptions {
                 route_numbers: true,
@@ -1129,6 +1182,7 @@ mod tests {
                 lane_overlays: false,
                 obstacles: false,
                 people: false,
+                nmv: false,
                 rsu: false,
                 capture_points: false,
                 route_numbers: false,
@@ -1144,6 +1198,93 @@ mod tests {
             assert_eq!(stats.obstacles_drawn, 0);
             assert_eq!(stats.overlays_drawn, 0);
             assert!(stats.scale_drawn);
+        });
+    }
+
+    #[test]
+    fn draw_nmv_draws_finite_agents_and_skips_non_finite() {
+        use liikesim_rs::sim::view::{FrameEvents, FrameView, NmvView};
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            let painter = ui.painter();
+            let mut cam = Camera::default();
+            let view = overlay_static();
+            cam.fit(&view.bounds, rect(), 10.0);
+            let mk = |agents: Vec<NmvView>| FrameView {
+                schema_version: VIEW_SCHEMA_VERSION,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: Vec::new(),
+                events: FrameEvents { departed: Vec::new(), arrived: Vec::new() },
+                signals: Vec::new(),
+                lane_overlays: Vec::new(),
+                rsu: None,
+                obstacles: Vec::new(),
+                people: Vec::new(),
+                detectors: Vec::new(),
+                nmv: agents,
+            };
+            let frame = mk(vec![
+                NmvView {
+                    id: 1,
+                    x: 10.0,
+                    y: 20.0,
+                    angle: 45.0,
+                    speed: 2.0,
+                    type_id: 1,
+                    external_controlled: false,
+                },
+                NmvView {
+                    id: 2,
+                    x: 30.0,
+                    y: 20.0,
+                    angle: 0.0,
+                    speed: 2.0,
+                    type_id: 2,
+                    external_controlled: true,
+                },
+                NmvView {
+                    id: 3,
+                    x: f64::NAN,
+                    y: 0.0,
+                    angle: 0.0,
+                    speed: 0.0,
+                    type_id: 3,
+                    external_controlled: false,
+                },
+                NmvView {
+                    id: 4,
+                    x: 10.0,
+                    y: 10.0,
+                    angle: f64::INFINITY,
+                    speed: 0.0,
+                    type_id: 1,
+                    external_controlled: false,
+                },
+            ]);
+            assert_eq!(
+                draw_nmv(painter, &cam, rect(), &frame),
+                (2, 2),
+                "两个有效个体绘制；NaN 坐标与无穷角度各计一个 skipped"
+            );
+            assert_eq!(
+                draw_nmv(painter, &cam, rect(), &mk(Vec::new())),
+                (0, 0),
+                "空列表不绘制也不跳过"
+            );
+
+            // 图层开关：默认开；关闭后不绘制 NMV（计数归零）。
+            assert!(LayerOptions::default().nmv, "NMV 图层默认开启");
+            let stats =
+                draw_overlays(painter, &cam, rect(), &view, Some(&frame), &LayerOptions::default());
+            assert_eq!((stats.nmv_drawn, stats.nmv_skipped), (2, 2));
+            let off = LayerOptions {
+                nmv: false,
+                ..LayerOptions::default()
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
+            assert_eq!((stats.nmv_drawn, stats.nmv_skipped), (0, 0));
         });
     }
 }

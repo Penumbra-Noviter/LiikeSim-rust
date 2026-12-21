@@ -602,6 +602,7 @@ impl GuiApp {
                 ui.checkbox(&mut self.layers.lane_overlays, "车道覆盖层（封闭/限行/限速）");
                 ui.checkbox(&mut self.layers.obstacles, "障碍物（落石）");
                 ui.checkbox(&mut self.layers.people, "行人");
+                ui.checkbox(&mut self.layers.nmv, "非机动车（NMV）");
                 ui.checkbox(&mut self.layers.rsu, "RSU 覆盖圆");
                 ui.checkbox(&mut self.layers.capture_points, "数据采集点");
                 ui.separator();
