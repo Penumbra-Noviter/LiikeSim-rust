@@ -151,6 +151,64 @@ enum EditorCommand {
     CancelDiscard,
 }
 
+impl EditorCommand {
+    /// 操作历史标签（顶栏「历史记录」显示用）。
+    fn history_label(&self) -> &'static str {
+        match self {
+            EditorCommand::Undo => "撤销",
+            EditorCommand::Redo => "重做",
+            EditorCommand::ChangeLaneNum { .. } => "改车道数",
+            EditorCommand::SelectConnector(_) => "选择连接器",
+            EditorCommand::AddConnector => "新增连接器",
+            EditorCommand::RemoveConnector => "删除连接器",
+            EditorCommand::RebuildConnectors => "重建连接器",
+            EditorCommand::ToggleEmergency(_) => "切换应急车道",
+            EditorCommand::AddNmv => "新增非机动车输入",
+            EditorCommand::UpdateNmv(_) => "修改非机动车输入",
+            EditorCommand::RemoveNmv(_) => "删除非机动车输入",
+            EditorCommand::AddCarInput => "新增车辆输入",
+            EditorCommand::UpdateCarInput(_) => "修改车辆输入",
+            EditorCommand::RemoveCarInput(_) => "删除车辆输入",
+            EditorCommand::AddCapturePoint => "新增采集点",
+            EditorCommand::UpdateCapturePoint(_) => "修改采集点",
+            EditorCommand::RemoveCapturePoint(_) => "删除采集点",
+            EditorCommand::AddRsu => "新增 RSU",
+            EditorCommand::UpdateRsu => "修改 RSU",
+            EditorCommand::RemoveRsu => "删除 RSU",
+            EditorCommand::AddGreenbelt => "新增绿化带",
+            EditorCommand::UpdateGreenbelt(_) => "修改绿化带",
+            EditorCommand::RemoveGreenbelt(_) => "删除绿化带",
+            EditorCommand::AddTransect => "新增断面",
+            EditorCommand::UpdateTransect(_) => "修改断面",
+            EditorCommand::RemoveTransect(_) => "删除断面",
+            EditorCommand::AddQueueCounter => "新增排队计数器",
+            EditorCommand::UpdateQueueCounter(_) => "修改排队计数器",
+            EditorCommand::RemoveQueueCounter(_) => "删除排队计数器",
+            EditorCommand::AddExpectedSpeed => "新增期望速度",
+            EditorCommand::UpdateExpectedSpeed(_) => "修改期望速度",
+            EditorCommand::RemoveExpectedSpeed(_) => "删除期望速度",
+            EditorCommand::AddSignalTiming => "新增信号配时",
+            EditorCommand::UpdateSignalTiming(_) => "修改信号配时",
+            EditorCommand::RemoveSignalTiming(_) => "删除信号配时",
+            EditorCommand::ImportSignalTimingXml(_) => "导入信号配时 XML",
+            EditorCommand::ExportSignalTimingXml(_) => "导出信号配时 XML",
+            EditorCommand::AddCarRoute => "新增车辆路径",
+            EditorCommand::UpdateCarRoute(_) => "修改车辆路径",
+            EditorCommand::RemoveCarRoute(_) => "删除车辆路径",
+            EditorCommand::AddStaticCarRoute(_) => "新增静态车辆路径",
+            EditorCommand::UpdateStaticCarRoute(_, _) => "修改静态车辆路径",
+            EditorCommand::RemoveStaticCarRoute(_, _) => "删除静态车辆路径",
+            EditorCommand::RequestSavePreview => "保存预览",
+            EditorCommand::RequestSaveAsPreview(_) => "另存为预览",
+            EditorCommand::ConfirmSavePreview => "保存",
+            EditorCommand::RequestReload => "重载路网",
+            EditorCommand::RequestOpenRecent(_) => "打开最近路网",
+            EditorCommand::ConfirmDiscard => "放弃修改",
+            EditorCommand::CancelDiscard => "取消放弃修改",
+        }
+    }
+}
+
 /// 单条命令执行后的副作用汇总。
 #[derive(Debug, Default)]
 struct CommandOutcome {
@@ -1935,7 +1993,11 @@ impl EditorSession {
     }
 
     fn update_nmv(&mut self, index: usize) -> Result<(), String> {
-        let edit = self.nmv[index].parse()?;
+        let edit = self
+            .nmv
+            .get(index)
+            .ok_or_else(|| format!("非机动车输入索引越界: {index}"))?
+            .parse()?;
         self.model.update_nmv_input(index, edit)
     }
 
@@ -1953,7 +2015,11 @@ impl EditorSession {
     }
 
     fn update_car_input(&mut self, index: usize) -> Result<(), String> {
-        let edit = self.car_inputs[index].parse()?;
+        let edit = self
+            .car_inputs
+            .get(index)
+            .ok_or_else(|| format!("车辆输入索引越界: {index}"))?
+            .parse()?;
         self.model.update_car_input(index, edit)
     }
 
@@ -1971,7 +2037,11 @@ impl EditorSession {
     }
 
     fn update_capture_point(&mut self, index: usize) -> Result<(), String> {
-        let edit = self.capture_points[index].parse()?;
+        let edit = self
+            .capture_points
+            .get(index)
+            .ok_or_else(|| format!("采集点索引越界: {index}"))?
+            .parse()?;
         self.model.update_capture_point(index, edit)
     }
 
@@ -2099,7 +2169,11 @@ impl EditorSession {
     }
 
     fn update_signal_timing(&mut self, index: usize) -> Result<(), String> {
-        let edit = self.signal_timings[index].parse()?;
+        let edit = self
+            .signal_timings
+            .get(index)
+            .ok_or_else(|| format!("信号配时索引越界: {index}"))?
+            .parse()?;
         self.model.update_signal_timing(index, edit)
     }
 
@@ -2180,7 +2254,11 @@ impl EditorSession {
     }
 
     fn update_car_route(&mut self, index: usize) -> Result<(), String> {
-        let edit = self.car_routes[index].parse()?;
+        let edit = self
+            .car_routes
+            .get(index)
+            .ok_or_else(|| format!("车辆路径索引越界: {index}"))?
+            .parse()?;
         let old_no = self
             .model
             .car_routes()
@@ -2703,7 +2781,12 @@ pub struct RoadEditor {
     drag_changed: bool,
     /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
     close_intent: Option<EditorCloseIntent>,
+    /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
+    history: Vec<String>,
 }
+
+/// 操作历史上限。
+const HISTORY_LIMIT: usize = 200;
 
 impl Default for RoadEditor {
     fn default() -> Self {
@@ -2719,11 +2802,27 @@ impl Default for RoadEditor {
             drag_snapshot: None,
             drag_changed: false,
             close_intent: None,
+            history: Vec::new(),
         }
     }
 }
 
 impl RoadEditor {
+    /// 操作历史（最新在前，上限 200 条）。
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// 清空操作历史（顶栏「历史记录 → 清空记录」）。
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
+    fn record_history(&mut self, label: &str) {
+        self.history.insert(0, label.to_string());
+        self.history.truncate(HISTORY_LIMIT);
+    }
+
     /// 打开路径作为当前编辑会话；失败时保留旧会话并记录错误。
     pub fn open_path(&mut self, path: &Path) -> Result<(), String> {
         match EditorSession::open(path) {
@@ -2875,8 +2974,19 @@ impl RoadEditor {
         }
     }
 
-    /// 执行一条 UI 命令：把绘制层与撤销/消息/错误状态机分离，便于无窗口测试直接驱动。
+    /// 执行一条 UI 命令并记录操作历史（仅成功变更的命令进入历史）。
     fn apply_command(&mut self, command: EditorCommand) -> CommandOutcome {
+        let label = command.history_label();
+        let undo_or_redo = matches!(command, EditorCommand::Undo | EditorCommand::Redo);
+        let outcome = self.apply_command_inner(command);
+        if outcome.mutated || (undo_or_redo && outcome.history_barrier) {
+            self.record_history(label);
+        }
+        outcome
+    }
+
+    /// 执行一条 UI 命令：把绘制层与撤销/消息/错误状态机分离，便于无窗口测试直接驱动。
+    fn apply_command_inner(&mut self, command: EditorCommand) -> CommandOutcome {
         match command {
             EditorCommand::Undo => {
                 if self.undo() {
@@ -7013,6 +7123,40 @@ mod tests {
             before,
             "撤销恢复新增表单草稿"
         );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn history_records_mutations_undo_redo_and_clears() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("history_menu", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.history().is_empty());
+        // 失败命令不记历史。
+        assert!(!ed.apply_command(EditorCommand::UpdateNmv(99)).mutated);
+        assert!(ed.history().is_empty(), "失败命令不记录历史");
+        // 成功变更记中文标签（最新在前）。
+        let before = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before);
+        assert_eq!(ed.history().first().map(String::as_str), Some("新增 RSU"));
+        // 撤销/重做成功也记录（UI 经 apply_command 驱动）。
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert_eq!(ed.history().first().map(String::as_str), Some("撤销"));
+        assert!(ed.apply_command(EditorCommand::Redo).history_barrier);
+        assert_eq!(ed.history().first().map(String::as_str), Some("重做"));
+        assert!(ed.history().len() >= 3);
+        // 清空记录。
+        ed.clear_history();
+        assert!(ed.history().is_empty());
+        // 上限 200（最新在前）。
+        for i in 0..(HISTORY_LIMIT + 5) {
+            ed.record_history(&format!("x{i}"));
+        }
+        assert_eq!(ed.history().len(), HISTORY_LIMIT);
+        assert_eq!(ed.history().first().map(String::as_str), Some("x204"));
+        assert_eq!(ed.history().last().map(String::as_str), Some("x5"));
         let _ = std::fs::remove_file(p);
     }
 

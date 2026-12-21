@@ -613,6 +613,24 @@ impl GuiApp {
                     ui.close();
                 }
             });
+            ui.menu_button("历史记录", |ui| {
+                if ui.button("清空记录").clicked() {
+                    self.editor.clear_history();
+                    ui.close();
+                }
+                ui.separator();
+                if self.editor.history().is_empty() {
+                    ui.label("暂无记录");
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for entry in self.editor.history() {
+                                ui.label(entry);
+                            }
+                        });
+                }
+            });
             if ui.button("运行期控制").clicked() {
                 self.controls.visible = !self.controls.visible;
             }
