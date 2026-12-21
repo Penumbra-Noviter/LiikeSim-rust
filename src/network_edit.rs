@@ -455,6 +455,33 @@ pub struct PedInputEdit {
     pub volume: i32,
 }
 
+/// 斑马线（`<pedInfos>/<zebraCrossings>/<zebraCrossing>`）编辑视图（九属性，字段名照 XML）。
+///
+/// 原版依据：`PedestrianInputService.java:140-190`（写 `id/nodeId/roadNo/lightDurationsUpper/
+/// lightDurationsLower/lightColor/connectedAreas/area1Id/area2Id`）、`:245-310`（读；nodeId/roadNo/
+/// area1Id/area2Id 缺省 0）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZebraCrossingEdit {
+    /// `id`（正整数且唯一）。
+    pub id: i32,
+    /// `nodeId`（路口节点号，非负整数）。
+    pub node_id: i32,
+    /// `roadNo`（引用存在的路段）。
+    pub road_no: i32,
+    /// `lightDurationsUpper`（原串，可为空；空时写回移除属性）。
+    pub light_durations_upper: String,
+    /// `lightDurationsLower`（原串，可为空；空时写回移除属性）。
+    pub light_durations_lower: String,
+    /// `lightColor`（原串，可为空；空时写回移除属性）。
+    pub light_color: String,
+    /// `connectedAreas`（逗号分隔行人区 id；空时写回移除属性）。
+    pub connected_areas: String,
+    /// `area1Id`（非负整数；非 0 时必须引用存在行人区）。
+    pub area1_id: i32,
+    /// `area2Id`（非负整数；非 0 时必须引用存在行人区）。
+    pub area2_id: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -486,6 +513,8 @@ pub struct NetworkEditModel {
     ped_areas: Vec<PedAreaEdit>,
     /// 行人输入视图（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
     ped_inputs: Vec<PedInputEdit>,
+    /// 斑马线视图（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
+    zebra_crossings: Vec<ZebraCrossingEdit>,
     dirty: bool,
 }
 
@@ -542,6 +571,7 @@ impl NetworkEditModel {
         let expected_speeds = read_expected_speeds(&doc)?;
         let ped_areas = read_ped_areas(&doc)?;
         let ped_inputs = read_ped_inputs(&doc)?;
+        let zebra_crossings = read_zebra_crossings(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -562,6 +592,7 @@ impl NetworkEditModel {
             expected_speeds,
             ped_areas,
             ped_inputs,
+            zebra_crossings,
             dirty: false,
         })
     }
@@ -646,6 +677,11 @@ impl NetworkEditModel {
     /// 行人输入视图（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
     pub fn ped_inputs(&self) -> &[PedInputEdit] {
         &self.ped_inputs
+    }
+
+    /// 斑马线视图（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
+    pub fn zebra_crossings(&self) -> &[ZebraCrossingEdit] {
+        &self.zebra_crossings
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2697,6 +2733,103 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增斑马线（写到 `<pedInfos>/<zebraCrossings>` 末尾；嵌套段不存在则创建）。
+    pub fn add_zebra_crossing(&mut self, crossing: ZebraCrossingEdit) -> Result<(), String> {
+        self.validate_zebra_crossing(&crossing, None)?;
+        let element = zebra_crossing_element(&crossing);
+        let section = ensure_nested_section(&mut self.doc, "pedInfos", "zebraCrossings")?;
+        section.children.push(XmlNode::Element(element));
+        self.zebra_crossings.push(crossing);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新斑马线（只改九个已知属性；空的可选字符串移除对应属性）。
+    pub fn update_zebra_crossing(&mut self, index: usize, crossing: ZebraCrossingEdit) -> Result<(), String> {
+        if index >= self.zebra_crossings.len() {
+            return Err(format!("斑马线索引越界: {index}"));
+        }
+        self.validate_zebra_crossing(&crossing, Some(index))?;
+        let element = nested_section_mut(&mut self.doc, "pedInfos", "zebraCrossings")
+            .and_then(|section| nth_child_element_mut(section, "zebraCrossing", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 zebraCrossing"))?;
+        apply_zebra_crossing_attrs(element, &crossing);
+        self.zebra_crossings[index] = crossing;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除斑马线；删空子段/空 `<pedInfos>` 按层移除（未知子节点保留）。
+    pub fn remove_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.zebra_crossings.len() {
+            return Err(format!("斑马线索引越界: {index}"));
+        }
+        if !remove_nested_child_preserving_unknown(
+            &mut self.doc,
+            "pedInfos",
+            "zebraCrossings",
+            "zebraCrossing",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 zebraCrossing"));
+        }
+        self.zebra_crossings.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_zebra_crossing(
+        &self,
+        crossing: &ZebraCrossingEdit,
+        skip_index: Option<usize>,
+    ) -> Result<(), String> {
+        validate_xml_text(&crossing.light_durations_upper, "斑马线上行灯时长")?;
+        validate_xml_text(&crossing.light_durations_lower, "斑马线下行灯时长")?;
+        validate_xml_text(&crossing.light_color, "斑马线灯色")?;
+        validate_xml_text(&crossing.connected_areas, "斑马线连接区域")?;
+        if crossing.id <= 0 {
+            return Err(format!("斑马线 id 必须为正整数: {}", crossing.id));
+        }
+        if self
+            .zebra_crossings
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.id == crossing.id)
+        {
+            return Err(format!("斑马线编号 id 重复: {}", crossing.id));
+        }
+        if crossing.node_id < 0 {
+            return Err(format!("斑马线 nodeId 不能为负: {}", crossing.node_id));
+        }
+        if !self.routes.iter().any(|route| route.road_no == crossing.road_no) {
+            return Err(format!("斑马线引用不存在的路段: {}", crossing.road_no));
+        }
+        for (area_id, label) in [
+            (crossing.area1_id, "area1Id"),
+            (crossing.area2_id, "area2Id"),
+        ] {
+            if area_id < 0 {
+                return Err(format!("斑马线 {label} 不能为负: {area_id}"));
+            }
+            if area_id > 0 && !self.ped_areas.iter().any(|area| area.id == area_id) {
+                return Err(format!("斑马线 {label} 引用不存在的行人区: {area_id}"));
+            }
+        }
+        let areas = crossing.connected_areas.trim();
+        if !areas.is_empty() {
+            for part in areas.split(',') {
+                let part = part.trim();
+                let Ok(area_id) = part.parse::<i32>() else {
+                    return Err(format!("斑马线 connectedAreas 不是整数列表: {:?}", crossing.connected_areas));
+                };
+                if area_id <= 0 || !self.ped_areas.iter().any(|area| area.id == area_id) {
+                    return Err(format!("斑马线 connectedAreas 引用不存在的行人区: {area_id}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3983,6 +4116,64 @@ fn apply_ped_input_attrs(element: &mut XmlElement, input: &PedInputEdit) {
     element.set_attr("startTime", input.start_time.to_string());
     element.set_attr("endTime", input.end_time.to_string());
     element.set_attr("volume", input.volume.to_string());
+}
+
+/// 读 `<pedInfos>/<zebraCrossings>/<zebraCrossing>`（文档顺序）。
+///
+/// 读取口径：`id` 必填整数、`nodeId/roadNo/area1Id/area2Id` 缺省 0（原版缺省/空按 0）、
+/// 四个字符串缺省空；缺段返回空。
+fn read_zebra_crossings(doc: &NetworkDoc) -> Result<Vec<ZebraCrossingEdit>, String> {
+    let Some(section) = nested_section(doc, "pedInfos", "zebraCrossings") else {
+        return Ok(Vec::new());
+    };
+    let mut crossings = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "zebraCrossing" {
+            continue;
+        }
+        let text = |name: &str| element.attr(name).unwrap_or_default().to_string();
+        crossings.push(ZebraCrossingEdit {
+            id: required_i32(element, "id")?,
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
+            light_durations_upper: text("lightDurationsUpper"),
+            light_durations_lower: text("lightDurationsLower"),
+            light_color: text("lightColor"),
+            connected_areas: text("connectedAreas"),
+            area1_id: optional_i32(element, "area1Id")?.unwrap_or(0),
+            area2_id: optional_i32(element, "area2Id")?.unwrap_or(0),
+        });
+    }
+    Ok(crossings)
+}
+
+fn zebra_crossing_element(crossing: &ZebraCrossingEdit) -> XmlElement {
+    let mut element = XmlElement::new("zebraCrossing");
+    apply_zebra_crossing_attrs(&mut element, crossing);
+    element
+}
+
+fn apply_zebra_crossing_attrs(element: &mut XmlElement, crossing: &ZebraCrossingEdit) {
+    element.set_attr("id", crossing.id.to_string());
+    element.set_attr("nodeId", crossing.node_id.to_string());
+    element.set_attr("roadNo", crossing.road_no.to_string());
+    for (name, value) in [
+        ("lightDurationsUpper", &crossing.light_durations_upper),
+        ("lightDurationsLower", &crossing.light_durations_lower),
+        ("lightColor", &crossing.light_color),
+        ("connectedAreas", &crossing.connected_areas),
+    ] {
+        if value.is_empty() {
+            element.remove_attr(name);
+        } else {
+            element.set_attr(name, value.clone());
+        }
+    }
+    element.set_attr("area1Id", crossing.area1_id.to_string());
+    element.set_attr("area2Id", crossing.area2_id.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -7177,5 +7368,134 @@ mod tests {
             out.contains("<pedAreas>") && out.contains("<foo a=\"1\"/>"),
             "子段有未知子节点时不得整段删除: {out}"
         );
+    }
+
+    #[test]
+    fn zebra_crossing_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <pedInfos>
+    <pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let z = model.zebra_crossings();
+        assert_eq!(z.len(), 1);
+        assert_eq!((z[0].id, z[0].node_id, z[0].road_no), (5, 7, 1));
+        assert_eq!(z[0].light_durations_upper, "R:10,G:20");
+        assert_eq!(z[0].light_durations_lower, "r:5,g:15");
+        assert_eq!(z[0].light_color, "3");
+        assert_eq!(z[0].connected_areas, "1,2");
+        assert_eq!((z[0].area1_id, z[0].area2_id), (1, 2));
+        assert!(!model.dirty());
+        // 更新：改灯时长/清空 lightColor（写回移除属性）/改 area2，未知属性 keep 与未知子节点 <zz> 保留。
+        model
+            .update_zebra_crossing(
+                0,
+                ZebraCrossingEdit {
+                    light_durations_upper: "R:12,G:22".into(),
+                    light_color: String::new(),
+                    area2_id: 0,
+                    connected_areas: "1".into(),
+                    ..z[0].clone()
+                },
+            )
+            .expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"lightDurationsUpper="R:12,G:22""#), "{out}");
+        assert!(!out.contains(r#"lightColor="#), "清空 lightColor 应移除属性: {out}");
+        assert!(out.contains(r#"connectedAreas="1""#), "{out}");
+        assert!(out.contains(r#"area2Id="0""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<zz a=\"1\"/>"), "未知子节点保留: {out}");
+        // 校验失败不改模型。
+        let before = model.zebra_crossings()[0].clone();
+        for bad in [
+            ZebraCrossingEdit { id: 0, ..before.clone() },
+            ZebraCrossingEdit { node_id: -1, ..before.clone() },
+            ZebraCrossingEdit { road_no: 99, ..before.clone() },
+            ZebraCrossingEdit { area1_id: 99, ..before.clone() },
+            ZebraCrossingEdit { area1_id: -1, ..before.clone() },
+            ZebraCrossingEdit { connected_areas: "1,x".into(), ..before.clone() },
+            ZebraCrossingEdit { connected_areas: "1,99".into(), ..before.clone() },
+            ZebraCrossingEdit { connected_areas: "0".into(), ..before.clone() },
+            ZebraCrossingEdit { light_color: "3\u{1}".into(), ..before.clone() },
+        ] {
+            assert!(model.update_zebra_crossing(0, bad).is_err());
+        }
+        assert_eq!(model.zebra_crossings()[0], before, "校验失败不改模型");
+        // 越界 Err。
+        assert!(model.update_zebra_crossing(99, before.clone()).is_err());
+        assert!(model.remove_zebra_crossing(99).is_err());
+        // 新增：重复 id 拒绝；唯一 id 成功。
+        assert!(model
+            .add_zebra_crossing(ZebraCrossingEdit { id: 5, ..before.clone() })
+            .is_err());
+        model
+            .add_zebra_crossing(ZebraCrossingEdit {
+                id: 6,
+                node_id: 8,
+                ..before.clone()
+            })
+            .expect("新增");
+        assert_eq!(model.zebra_crossings().len(), 2);
+        assert!(model.dirty());
+        // 删除第 0 条：未知子节点保留 <zebraCrossings>。
+        model.remove_zebra_crossing(0).expect("删除");
+        assert_eq!(model.zebra_crossings().len(), 1);
+        assert_eq!(model.zebra_crossings()[0].id, 6);
+        assert!(model.doc().to_xml().contains("<zz a=\"1\"/>"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_zebra_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("zebra.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.zebra_crossings().len(), 1);
+        let r = &reloaded.zebra_crossings()[0];
+        assert_eq!((r.id, r.node_id, r.road_no), (6, 8, 1));
+        assert_eq!(r.light_durations_upper, "R:12,G:22");
+        assert_eq!(r.area2_id, 0);
+        assert_eq!(r.connected_areas, "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zebra_crossing_reads_missing_section_defaults_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无斑马线");
+        assert!(model.zebra_crossings().is_empty());
+        // 缺省：nodeId/roadNo/area1Id/area2Id=0、字符串空。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><pedInfos><zebraCrossings><zebraCrossing id="1"/></zebraCrossings></pedInfos></root>"#,
+        )
+        .expect("缺省属性");
+        let z = &model.zebra_crossings()[0];
+        assert_eq!((z.node_id, z.road_no, z.area1_id, z.area2_id), (0, 0, 0, 0));
+        assert_eq!(z.light_durations_upper, "");
+        assert_eq!(z.connected_areas, "");
+        // 必填 id 缺失/非法 ⇒ Err。
+        for bad in [
+            r#"<root><pedInfos><zebraCrossings><zebraCrossing nodeId="1"/></zebraCrossings></pedInfos></root>"#,
+            r#"<root><pedInfos><zebraCrossings><zebraCrossing id="x"/></zebraCrossings></pedInfos></root>"#,
+            r#"<root><pedInfos><zebraCrossings><zebraCrossing id="1" nodeId="x"/></zebraCrossings></pedInfos></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏斑马线属性应拒绝: {bad}"
+            );
+        }
+        // 单条且段内无未知子节点：删除后 <pedInfos> 整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><pedInfos><zebraCrossings><zebraCrossing id="1"/></zebraCrossings></pedInfos></root>"#,
+        )
+        .expect("单条");
+        single.remove_zebra_crossing(0).expect("删除");
+        let out = single.doc().to_xml();
+        assert!(!out.contains("<pedInfos>"), "删空应移除外层段: {out}");
     }
 }
