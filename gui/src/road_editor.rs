@@ -3102,7 +3102,7 @@ impl RoadEditor {
         let mut car_route_action: Option<(usize, bool)> = None;
         let mut want_add_static_car_route: Option<usize> = None;
         let mut static_car_route_action: Option<(usize, usize, bool)> = None;
-        let mut car_route_draft_changed = false;
+        let mut draft_table_changed = false;
         let mut emergency_toggle: Option<usize> = None;
         let mut lane_num_action: Option<(i32, i32)> = None;
         let mut connector_select: Option<usize> = None;
@@ -3495,15 +3495,27 @@ impl RoadEditor {
             for (idx, row) in session.nmv.iter_mut().enumerate() {
                 let mut remove = false;
                 ui.horizontal(|ui| {
-                    for (val, w) in [
+                    for (field_idx, (val, w)) in [
                         (&mut row.start_time, 40.0),
                         (&mut row.end_time, 40.0),
                         (&mut row.road_no, 32.0),
                         (&mut row.fino, 32.0),
                         (&mut row.fi_name, 90.0),
                         (&mut row.volume, 45.0),
-                    ] {
-                        ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(val)
+                                    .id(egui::Id::unique(("road_editor_nmv", idx, field_idx)))
+                                    .desired_width(w),
+                            )
+                            .changed()
+                        {
+                            draft_table_changed = true;
+                        }
                     }
                     if ui.button("应用").clicked() {
                         nmv_action = Some((idx, false));
@@ -3518,15 +3530,27 @@ impl RoadEditor {
             }
             ui.horizontal(|ui| {
                 ui.label("新增：");
-                for (val, w) in [
+                for (field_idx, (val, w)) in [
                     (&mut session.new_nmv.start_time, 40.0),
                     (&mut session.new_nmv.end_time, 40.0),
                     (&mut session.new_nmv.road_no, 32.0),
                     (&mut session.new_nmv.fino, 32.0),
                     (&mut session.new_nmv.fi_name, 90.0),
                     (&mut session.new_nmv.volume, 45.0),
-                ] {
-                    ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(val)
+                                .id(egui::Id::unique(("road_editor_nmv_new", field_idx)))
+                                .desired_width(w),
+                        )
+                        .changed()
+                    {
+                        draft_table_changed = true;
+                    }
                 }
                 if ui.button("新增").clicked() {
                     want_add_nmv = true;
@@ -3542,7 +3566,7 @@ impl RoadEditor {
                     for (idx, row) in session.car_inputs.iter_mut().enumerate() {
                         let mut remove = false;
                         ui.horizontal(|ui| {
-                            for (val, w) in [
+                            for (field_idx, (val, w)) in [
                                 (&mut row.cino, 34.0),
                                 (&mut row.ci_name, 80.0),
                                 (&mut row.road_no, 30.0),
@@ -3553,8 +3577,24 @@ impl RoadEditor {
                                 (&mut row.big_car_ratio, 42.0),
                                 (&mut row.mid_car_ratio, 42.0),
                                 (&mut row.small_car_ratio, 42.0),
-                            ] {
-                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_car_input",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
                             }
                             if ui.button("应用").clicked() {
                                 car_input_action = Some((idx, false));
@@ -3570,7 +3610,7 @@ impl RoadEditor {
                     ui.horizontal(|ui| {
                         ui.label("新增：");
                         let row = &mut session.new_car_input;
-                        for (val, w) in [
+                        for (field_idx, (val, w)) in [
                             (&mut row.cino, 34.0),
                             (&mut row.ci_name, 80.0),
                             (&mut row.road_no, 30.0),
@@ -3581,8 +3621,23 @@ impl RoadEditor {
                             (&mut row.big_car_ratio, 42.0),
                             (&mut row.mid_car_ratio, 42.0),
                             (&mut row.small_car_ratio, 42.0),
-                        ] {
-                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_car_input_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
                         }
                         if ui.button("新增").clicked() {
                             want_add_car_input = true;
@@ -3598,15 +3653,31 @@ impl RoadEditor {
                     for (idx, row) in session.capture_points.iter_mut().enumerate() {
                         let mut remove = false;
                         ui.horizontal(|ui| {
-                            for (val, w) in [
+                            for (field_idx, (val, w)) in [
                                 (&mut row.dc_no, 34.0),
                                 (&mut row.dc_name, 110.0),
                                 (&mut row.location, 55.0),
                                 (&mut row.node_id, 34.0),
                                 (&mut row.road_no, 34.0),
                                 (&mut row.lane_no, 34.0),
-                            ] {
-                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_capture",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
                             }
                             if ui.button("应用").clicked() {
                                 capture_point_action = Some((idx, false));
@@ -3622,15 +3693,30 @@ impl RoadEditor {
                     ui.horizontal(|ui| {
                         ui.label("新增：");
                         let row = &mut session.new_capture_point;
-                        for (val, w) in [
+                        for (field_idx, (val, w)) in [
                             (&mut row.dc_no, 34.0),
                             (&mut row.dc_name, 110.0),
                             (&mut row.location, 55.0),
                             (&mut row.node_id, 34.0),
                             (&mut row.road_no, 34.0),
                             (&mut row.lane_no, 34.0),
-                        ] {
-                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_capture_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
                         }
                         if ui.button("新增").clicked() {
                             want_add_capture_point = true;
@@ -3660,7 +3746,7 @@ impl RoadEditor {
                     for (idx, row) in session.signal_timings.iter_mut().enumerate() {
                         let mut remove = false;
                         ui.horizontal_wrapped(|ui| {
-                            for (val, w) in [
+                            for (field_idx, (val, w)) in [
                                 (&mut row.node_id, 34.0),
                                 (&mut row.phase_no, 34.0),
                                 (&mut row.phase_name, 70.0),
@@ -3669,8 +3755,24 @@ impl RoadEditor {
                                 (&mut row.next_phase, 40.0),
                                 (&mut row.phase_duration, 40.0),
                                 (&mut row.offset, 40.0),
-                            ] {
-                                ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_signal_timing",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
                             }
                             if ui.button("应用").clicked() {
                                 signal_timing_action = Some((idx, false));
@@ -3686,7 +3788,7 @@ impl RoadEditor {
                     ui.horizontal_wrapped(|ui| {
                         ui.label("新增：");
                         let row = &mut session.new_signal_timing;
-                        for (val, w) in [
+                        for (field_idx, (val, w)) in [
                             (&mut row.node_id, 34.0),
                             (&mut row.phase_no, 34.0),
                             (&mut row.phase_name, 70.0),
@@ -3695,8 +3797,23 @@ impl RoadEditor {
                             (&mut row.next_phase, 40.0),
                             (&mut row.phase_duration, 40.0),
                             (&mut row.offset, 40.0),
-                        ] {
-                            ui.add(egui::TextEdit::singleline(val).desired_width(w));
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_signal_timing_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
                         }
                         if ui.button("新增").clicked() {
                             want_add_signal_timing = true;
@@ -3750,11 +3867,11 @@ impl RoadEditor {
                                     .add(egui::TextEdit::singleline(val).desired_width(w))
                                     .changed()
                                 {
-                                    car_route_draft_changed = true;
+                                    draft_table_changed = true;
                                 }
                             }
                             if ui.checkbox(&mut parent.all_car_type, "全部车型").changed() {
-                                car_route_draft_changed = true;
+                                draft_table_changed = true;
                             }
                             if ui.button("应用").clicked() {
                                 car_route_action = Some((p_idx, false));
@@ -3803,7 +3920,7 @@ impl RoadEditor {
                                             .add(egui::TextEdit::singleline(val).desired_width(w))
                                             .changed()
                                         {
-                                            car_route_draft_changed = true;
+                                            draft_table_changed = true;
                                         }
                                     }
                                     ui.label(format!("carRouteNo={}", static_row.car_route_no));
@@ -3833,7 +3950,7 @@ impl RoadEditor {
                                         .add(egui::TextEdit::singleline(val).desired_width(w))
                                         .changed()
                                     {
-                                        car_route_draft_changed = true;
+                                        draft_table_changed = true;
                                     }
                                 }
                                 if ui.button("新增").clicked() {
@@ -3857,11 +3974,11 @@ impl RoadEditor {
                                 .add(egui::TextEdit::singleline(val).desired_width(w))
                                 .changed()
                             {
-                                car_route_draft_changed = true;
+                                draft_table_changed = true;
                             }
                         }
                         if ui.checkbox(&mut row.all_car_type, "全部车型").changed() {
-                            car_route_draft_changed = true;
+                            draft_table_changed = true;
                         }
                         if ui.button("新增").clicked() {
                             want_add_car_route = true;
@@ -3870,7 +3987,7 @@ impl RoadEditor {
                 });
         }
 
-        if car_route_draft_changed {
+        if draft_table_changed {
             if let Some(session) = self.session.as_mut() {
                 session.draft_dirty = true;
             }
@@ -4826,6 +4943,102 @@ mod tests {
             NetworkEditModel::from_file(&p).unwrap().routes()[1].lane_num,
             3
         );
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-238：NMV / 车辆输入 / 采集点 / 信号配时四张表的**未应用草稿**编辑必须标 `draft_dirty`
+    /// 并触发关闭确认（与车辆路径表同一守卫）。
+    ///
+    /// 用显式 egui id 聚焦各表首个输入框并发送 `Event::Text`，验证 `.changed()` 路径本身。
+    #[test]
+    fn table_draft_edits_mark_dirty_and_guard_close() {
+        let p = temp_file("table_draft_dirty");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        for cmd in [
+            EditorCommand::AddNmv,
+            EditorCommand::AddCarInput,
+            EditorCommand::AddCapturePoint,
+            EditorCommand::AddSignalTiming,
+        ] {
+            assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
+        }
+        ed.save().expect("保存新增后的表");
+        assert!(!ed.dirty(), "保存后必须干净");
+
+        let ctx = egui::Context::default();
+        // 测试环境无窗口：让折叠区内容始终可见（否则默认折叠的表格不创建输入框）。
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        // 打开三个默认折叠的 CollapsingHeader（用与 UI 相同的 persistent id）。
+        let mut header_ids = Vec::new();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                for salt in [
+                    "road_editor_car_inputs",
+                    "road_editor_capture_points",
+                    "road_editor_signal_timings",
+                ] {
+                    header_ids.push(ui.make_persistent_id(egui::IdSalt::new(salt)));
+                }
+                let _ = ed.ui(ui);
+            });
+        });
+        for id in header_ids {
+            let mut state =
+                egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, false);
+            state.set_open(true);
+            state.store(&ctx);
+        }
+
+        let cases = [
+            (egui::Id::unique(("road_editor_nmv", 0usize, 0usize)), "NMV"),
+            (egui::Id::unique(("road_editor_car_input", 0usize, 0usize)), "车辆输入"),
+            (egui::Id::unique(("road_editor_capture", 0usize, 0usize)), "采集点"),
+            (egui::Id::unique(("road_editor_signal_timing", 0usize, 0usize)), "信号配时"),
+        ];
+        for (id, label) in cases {
+            assert!(!ed.dirty(), "{label}: 编辑前应干净");
+            assert!(
+                ed.request_close(EditorCloseIntent::HidePanel),
+                "{label}: 干净时关闭应直接放行"
+            );
+            // 第 1 帧：渲染并聚焦目标输入框。
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen);
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                ctx.memory_mut(|m| m.request_focus(id));
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = ed.ui(ui);
+                });
+            });
+            // 第 2 帧：发送文本输入（`.changed()` 触发标脏）。
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen);
+            raw.events.push(egui::Event::Text("7".to_string()));
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = ed.ui(ui);
+                });
+            });
+            assert!(ed.dirty(), "{label}: 草稿输入后必须标脏");
+            assert!(
+                !ed.request_close(EditorCloseIntent::HidePanel),
+                "{label}: 脏草稿关闭必须要求确认"
+            );
+            assert!(ed.close_intent().is_some(), "{label}: 关闭意图已记录");
+            // 放弃修改 → 重载回磁盘版本并清脏。
+            assert!(
+                matches!(
+                    ed.resolve_close(EditorCloseChoice::Discard),
+                    Some(EditorCloseOutcome::HidePanel { .. })
+                ),
+                "{label}: 放弃修改应返回 HidePanel"
+            );
+            assert!(!ed.dirty(), "{label}: 放弃后应干净");
+        }
         let _ = std::fs::remove_file(p);
     }
 
