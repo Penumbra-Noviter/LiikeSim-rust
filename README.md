@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 177 已完成排队计数器编辑：主库 `QueueCounterEdit`（`<queueCounter id/roadNo/qcNo/qcName/location/nodeId>` 增删改查、未知属性/子节点保留）+ GUI「排队计数器（queueCounters）」折叠表；批次 176 已完成断面编辑；批次 175 已完成绿化带编辑；批次 174 已完成左下角路网对象数据列表；批次 173 已完成结果分析自动刷新；批次 172 已完成检查器扩展（五类目标）；批次 171 已完成路口编号（`NodeView.position` + schema 6 + ADR-18）；批次 170 已完成 RSU 静态编辑；批次 169 已完成高倍速 0.5–60x + 批量步进/帧节流；批次 168 已完成检测器实时值上屏 + ADR-17；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 178 已完成期望速度编辑：主库 `ExpectedSpeedEdit`（`<expectedSpeed>` 15 属性增删改查、未知属性/子节点保留）+ GUI「期望速度（expectedSpeeds）」折叠表；批次 177 已完成排队计数器编辑；批次 176 已完成断面编辑；批次 175 已完成绿化带编辑；批次 174 已完成左下角路网对象数据列表；批次 173 已完成结果分析自动刷新；批次 172 已完成检查器扩展（五类目标）；批次 171 已完成路口编号（`NodeView.position` + schema 6 + ADR-18）；批次 170 已完成 RSU 静态编辑；批次 169 已完成高倍速 0.5–60x + 批量步进/帧节流；批次 168 已完成检测器实时值上屏 + ADR-17；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
@@ -92,6 +92,8 @@ python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --se
 批次 176（T-932A–B，断面编辑）：主库 `TransectEdit { road_no, transect_no, transect_name, location, coordinates, section_index }` + `transects()/add_transect/update_transect/remove_transect`（`<transects><transect roadNo/transectNo/transectName/location/coordinates/sectionIndex>`，未知属性/子节点保留；校验 transectNo 唯一正整数/roadNo 存在/location 有限非负/sectionIndex 非负/文本合法）；GUI `road_editor` 新增 `TransectRow` 草稿、「断面（transects）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
 
 批次 177（T-933A–B，排队计数器编辑）：主库 `QueueCounterEdit { id, road_no, qc_no, qc_name, location, node_id }` + `queue_counters()/add_queue_counter/update_queue_counter/remove_queue_counter`（`<queueCounters><queueCounter id/roadNo/qcNo/qcName/location/nodeId>`，未知属性/子节点保留；校验 id/qcNo 唯一正整数、roadNo 存在、location 有限非负、nodeId 非负、名称合法）；GUI `road_editor` 新增 `QueueCounterRow` 草稿、「排队计数器（queueCounters）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
+
+批次 178（T-934A–B，期望速度编辑）：主库 `ExpectedSpeedEdit`（15 属性 `id/startTime/endTime/roadNo/laneNo/esNo/esName/location/esDistribution1..6/nodeId`）+ `expected_speeds()/add_expected_speed/update_expected_speed/remove_expected_speed`（`<expectedSpeeds><expectedSpeed>`，未知属性/子节点保留；校验 id/esNo 唯一正整数、路段/车道存在、nodeId 非负、startTime>=0、endTime>=startTime、location 有限非负、文本合法）；GUI `road_editor` 新增 `ExpectedSpeedRow` 草稿、「期望速度（expectedSpeeds）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
 
 ## 验证
 

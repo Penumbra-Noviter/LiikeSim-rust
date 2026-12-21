@@ -1766,14 +1766,14 @@ impl EditorSession {
                 _ => {}
             }
         }
-        // 期望速度：按索引对比基线模型。
+        // 期望速度：按 id 对齐（删非尾行不误报「修改」）。
         let base_es = self.baseline.model.expected_speeds();
         let cur_es = self.model.expected_speeds();
-        for i in 0..base_es.len().max(cur_es.len()) {
-            match (base_es.get(i), cur_es.get(i)) {
-                (None, Some(n)) => out.push(format!(
+        for n in cur_es {
+            match base_es.iter().find(|o| o.id == n.id) {
+                None => out.push(format!(
                     "期望速度 新增 #{}: id={} 路段{}/车道{} 编号{} 名称{:?} 时间{}..{} 位置{}",
-                    i + 1,
+                    n.id,
                     n.id,
                     n.road_no,
                     n.lane_no,
@@ -1783,19 +1783,19 @@ impl EditorSession {
                     n.end_time,
                     n.location
                 )),
-                (Some(o), None) => out.push(format!(
-                    "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}",
-                    i + 1,
-                    o.id,
-                    o.road_no,
-                    o.lane_no,
-                    o.es_no
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
+                Some(o) if o != n => out.push(format!(
                     "期望速度 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
+                    n.id, o, n
                 )),
                 _ => {}
+            }
+        }
+        for o in base_es {
+            if !cur_es.iter().any(|n| n.id == o.id) {
+                out.push(format!(
+                    "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}",
+                    o.id, o.id, o.road_no, o.lane_no, o.es_no
+                ));
             }
         }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
@@ -6867,7 +6867,14 @@ mod tests {
         assert!(out.mutated, "{:?}", ed.error);
         ed.session.as_mut().unwrap().push_undo(before);
         let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("期望速度 修改")), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("期望速度 新增 #6")),
+            "改 id 后按 id 对齐应报新增: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("期望速度 删除 #5")),
+            "改 id 后按 id 对齐应报删除: {lines:?}"
+        );
         // 撤销/重做（模型与草稿行文本都恢复）
         assert!(ed.undo());
         {
@@ -6897,15 +6904,39 @@ mod tests {
         let r = &model.expected_speeds()[0];
         assert_eq!((r.id, r.es_no, r.end_time, r.node_id), (6, 2, 90, 7));
         assert_eq!(r.location, 42.5);
-        // 删除 → diff → 撤销（表格草稿同步）
+        // 再新增一条（多行 diff 场景），删除第 0 条（id=6）时按 id 对齐应报「删除 #6」而非「修改」。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_expected_speed.id = "9".into();
+            s.new_expected_speed.es_no = "9".into();
+            s.new_expected_speed.name = "E9".into();
+            s.new_expected_speed.end_time = "30".into();
+            s.new_expected_speed.location = "15".into();
+        }
+        assert!(
+            ed.apply_command(EditorCommand::AddExpectedSpeed).mutated,
+            "{:?}",
+            ed.error
+        );
+        assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 2);
         let before_remove = ed.session.as_ref().unwrap().snapshot();
         assert!(ed.apply_command(EditorCommand::RemoveExpectedSpeed(0)).mutated);
         ed.session.as_mut().unwrap().push_undo(before_remove);
-        assert!(ed.session.as_ref().unwrap().model.expected_speeds().is_empty());
-        assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 0);
-        assert!(ed.diff_lines().iter().any(|l| l.contains("期望速度 删除")));
-        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.expected_speeds().len(), 1);
         assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 1);
+        let lines = ed.diff_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("期望速度 删除 #6")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("期望速度 修改")),
+            "按 id 对齐不应误报修改: {lines:?}"
+        );
+        assert!(!ed.apply_command(EditorCommand::RemoveExpectedSpeed(99)).mutated);
+        assert!(ed.error.as_deref().unwrap().contains("越界"));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().expected_speeds.len(), 2);
         let _ = std::fs::remove_file(p);
 
         // 无期望速度路网：新增表单 → 新增 → diff → 重复 ID 拒绝 → 撤销

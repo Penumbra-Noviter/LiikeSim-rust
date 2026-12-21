@@ -2451,26 +2451,22 @@ impl NetworkEditModel {
         if speed.id <= 0 {
             return Err(format!("期望速度 id 必须为正整数: {}", speed.id));
         }
-        let keeps_own_id = skip_index.is_some_and(|i| self.expected_speeds[i].id == speed.id);
-        if !keeps_own_id
-            && self
-                .expected_speeds
-                .iter()
-                .enumerate()
-                .any(|(i, other)| Some(i) != skip_index && other.id == speed.id)
+        if self
+            .expected_speeds
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.id == speed.id)
         {
             return Err(format!("期望速度 id 重复: {}", speed.id));
         }
         if speed.es_no <= 0 {
             return Err(format!("期望速度 esNo 必须为正整数: {}", speed.es_no));
         }
-        let keeps_own_es_no = skip_index.is_some_and(|i| self.expected_speeds[i].es_no == speed.es_no);
-        if !keeps_own_es_no
-            && self
-                .expected_speeds
-                .iter()
-                .enumerate()
-                .any(|(i, other)| Some(i) != skip_index && other.es_no == speed.es_no)
+        if self
+            .expected_speeds
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.es_no == speed.es_no)
         {
             return Err(format!("期望速度编号 esNo 重复: {}", speed.es_no));
         }
@@ -6436,8 +6432,8 @@ mod tests {
     #[test]
     fn expected_speed_view_update_add_remove_and_validation() {
         let xml = r#"<root>
-  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
-  <lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/><route roadNo="2" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/><lane roadsegId="2" laneNo="1" speed="20" width="3.5"/></lanes>
   <expectedSpeeds>
     <expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30"
       esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.1"
@@ -6463,7 +6459,13 @@ mod tests {
                     es_name: "E1b".into(),
                     location: 42.5,
                     es_distribution6: "0.15".into(),
+                    es_distribution1: "0.3".into(),
+                    es_distribution5: "0.05".into(),
                     end_time: 90,
+                    start_time: 10,
+                    road_no: 2,
+                    lane_no: 1,
+                    node_id: 8,
                     ..e[0].clone()
                 },
             )
@@ -6472,8 +6474,14 @@ mod tests {
         let out = model.doc().to_xml();
         assert!(out.contains(r#"esName="E1b""#), "{out}");
         assert!(out.contains(r#"location="42.5""#), "{out}");
+        assert!(out.contains(r#"esDistribution1="0.3""#), "{out}");
+        assert!(out.contains(r#"esDistribution5="0.05""#), "{out}");
         assert!(out.contains(r#"esDistribution6="0.15""#), "{out}");
         assert!(out.contains(r#"endTime="90""#), "{out}");
+        assert!(out.contains(r#"startTime="10""#), "{out}");
+        assert!(out.contains(r#"roadNo="2""#), "{out}");
+        assert!(out.contains(r#"laneNo="1""#), "{out}");
+        assert!(out.contains(r#"nodeId="8""#), "{out}");
         assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
         assert!(out.contains("<w d=\"4\"/>"), "未知子节点保留: {out}");
         // 校验失败不改模型。
@@ -6536,9 +6544,12 @@ mod tests {
         let reloaded = NetworkEditModel::from_file(&path).expect("回读");
         assert_eq!(reloaded.expected_speeds().len(), 1);
         let r = &reloaded.expected_speeds()[0];
-        assert_eq!((r.id, r.es_no, r.end_time, r.node_id), (6, 9, 90, 7));
+        assert_eq!((r.id, r.es_no, r.end_time, r.node_id), (6, 9, 90, 8));
+        assert_eq!((r.road_no, r.lane_no, r.start_time), (2, 1, 10));
         assert_eq!(r.es_name, "E9");
         assert_eq!(r.location, 10.0);
+        assert_eq!(r.es_distribution1, "0.3");
+        assert_eq!(r.es_distribution5, "0.05");
         assert_eq!(r.es_distribution6, "0.15");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -6580,5 +6591,25 @@ mod tests {
             "空段且无未知子节点应移除: {}",
             single.doc().to_xml()
         );
+        // 读侧宽容（重复 id）：但写路径 A3 唯一性不豁免（保留重复 id 更新应报错）。
+        let mut dup = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><lanes><lane roadsegId="1" laneNo="1"/></lanes><expectedSpeeds><expectedSpeed id="5" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="0"/><expectedSpeed id="5" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="2" nodeId="0"/></expectedSpeeds></root>"#,
+        )
+        .expect("重复 id 读取宽容");
+        let first = dup.expected_speeds()[0].clone();
+        assert!(
+            dup.update_expected_speed(0, ExpectedSpeedEdit { es_name: "X".into(), ..first })
+                .is_err(),
+            "保留重复 id 的更新必须报重复"
+        );
+        // 删除第一条后，剩余记录的未知属性保留。
+        let mut two = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><lanes><lane roadsegId="1" laneNo="1"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" nodeId="0" keep="a"/><expectedSpeed id="2" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="2" nodeId="0" keep="b"/></expectedSpeeds></root>"#,
+        )
+        .expect("两条");
+        two.remove_expected_speed(0).expect("删除第一条");
+        let out = two.doc().to_xml();
+        assert!(out.contains(r#"keep="b""#), "剩余记录未知属性保留: {out}");
+        assert!(!out.contains(r#"keep="a""#), "{out}");
     }
 }
