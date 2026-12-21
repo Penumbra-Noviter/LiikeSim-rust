@@ -485,6 +485,14 @@ impl GuiApp {
         let _ = self.handle.send(SimCommand::Reset);
     }
 
+    /// 切换「结果分析」面板；打开时立即请求一次结果快照（关闭不发）。
+    fn toggle_results_panel(&mut self) {
+        self.results.visible = !self.results.visible;
+        if self.results.visible {
+            let _ = self.handle.send(SimCommand::RefreshResults);
+        }
+    }
+
     fn drain_events(&mut self) {
         let was_finished = self.view.status.is_some_and(|s| s.finished);
         let mut accepted = Vec::new();
@@ -598,10 +606,7 @@ impl GuiApp {
                 self.controls.visible = !self.controls.visible;
             }
             if ui.button("结果分析").clicked() {
-                self.results.visible = !self.results.visible;
-                if self.results.visible {
-                    let _ = self.handle.send(SimCommand::RefreshResults);
-                }
+                self.toggle_results_panel();
             }
             if ui.button("路网编辑").clicked() {
                 if self.editor.visible {
@@ -1749,5 +1754,71 @@ mod tests {
         );
         assert!(!should_auto_refresh_results(false, false, true));
         assert!(!should_auto_refresh_results(true, false, true), "Reset 不触发刷新");
+    }
+
+    #[test]
+    fn results_auto_refresh_on_panel_open_and_on_end_time() {
+        // 极小 end_time 路网（carInput endTime=0.1 ⇒ 1 步到达结束）。
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "liikesim_gui_auto_refresh_{}_{}.xml",
+            std::process::id(),
+            id
+        ));
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" length="100.0" width="3.5" geom="[0,0,0;100,0,0]"/></routes>
+  <lanes><lane laneNo="1" roadsegId="1" speed="30.0" width="3.5"/></lanes>
+  <carInputs><carInput cino="1" ciName="c" roadNo="1" nodeId="1" startTime="0" endTime="0.1" volume="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%"/></carInputs>
+</root>"#;
+        std::fs::write(&path, xml).expect("写临时路网");
+        let ctx = eframe::egui::Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .view
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        assert!(!app.results.visible);
+        // 打开面板：toggle 发 RefreshResults ⇒ 快照到达（删除该 send 会超时失败）。
+        app.toggle_results_panel();
+        assert!(app.results.visible);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .results
+                .snapshot
+                .is_some()),
+            "打开面板应自动请求结果快照"
+        );
+        // 播放到 end_time：drain_events 检测未结束→已结束且面板可见 ⇒ 自动刷新（删除该 send 会超时失败）。
+        app.results.snapshot = None;
+        let _ = app.handle.send(SimCommand::Play);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .view
+                .status
+                .is_some_and(|s| s.finished)),
+            "未到达 end_time"
+        );
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .results
+                .snapshot
+                .is_some()),
+            "到达 end_time 应自动刷新结果"
+        );
+        // 关闭面板不再发刷新：清空快照后短等不应再有新快照。
+        app.toggle_results_panel();
+        assert!(!app.results.visible);
+        app.results.snapshot = None;
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            app.drain_events();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.results.snapshot.is_none(), "关闭面板不触发刷新");
+        drop(app);
+        let _ = std::fs::remove_file(&path);
     }
 }
