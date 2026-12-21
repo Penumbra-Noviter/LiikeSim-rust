@@ -310,6 +310,17 @@ pub struct GuiApp {
     allow_close: bool,
 }
 
+/// 是否在本次事件吸收后自动请求结果快照：状态由「未结束」变为「已到达 end_time」且结果面板可见。
+///
+/// 纯函数便于单测；`RefreshResults` 不推进仿真、不改 seq/epoch（worker 既有语义）。
+pub fn should_auto_refresh_results(
+    was_finished: bool,
+    now_finished: bool,
+    results_visible: bool,
+) -> bool {
+    !was_finished && now_finished && results_visible
+}
+
 impl GuiApp {
     /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
     pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
@@ -475,6 +486,7 @@ impl GuiApp {
     }
 
     fn drain_events(&mut self) {
+        let was_finished = self.view.status.is_some_and(|s| s.finished);
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
             match &event {
@@ -522,6 +534,14 @@ impl GuiApp {
         self.results.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
+        // 到达 end_time 且结果面板打开：自动请求一次结果快照（不推进仿真/不改 seq）。
+        if should_auto_refresh_results(
+            was_finished,
+            self.view.status.is_some_and(|s| s.finished),
+            self.results.visible,
+        ) {
+            let _ = self.handle.send(SimCommand::RefreshResults);
+        }
         if self.view.take_static_changed() {
             self.fit_pending = true;
             // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
@@ -579,6 +599,9 @@ impl GuiApp {
             }
             if ui.button("结果分析").clicked() {
                 self.results.visible = !self.results.visible;
+                if self.results.visible {
+                    let _ = self.handle.send(SimCommand::RefreshResults);
+                }
             }
             if ui.button("路网编辑").clicked() {
                 if self.editor.visible {
@@ -1714,5 +1737,17 @@ mod tests {
             .is_empty());
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
+    }
+
+    #[test]
+    fn auto_refresh_requires_finished_transition_and_visible_results() {
+        assert!(should_auto_refresh_results(false, true, true));
+        assert!(!should_auto_refresh_results(false, true, false));
+        assert!(
+            !should_auto_refresh_results(true, true, true),
+            "已结束后再收到帧不重复刷新"
+        );
+        assert!(!should_auto_refresh_results(false, false, true));
+        assert!(!should_auto_refresh_results(true, false, true), "Reset 不触发刷新");
     }
 }
