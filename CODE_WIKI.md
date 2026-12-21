@@ -39,6 +39,9 @@ src/
                  内侧模式平移或删除普通连接器车道号，`rdConnector`/`rampConnector` 引用时拒绝）、普通连接器增删与 `rebuild_connectors`、
                  NMV 增删改（空段移除）、车辆输入 `<carInput>` 十属性增删改（嵌套 `<vehicleProperties>` 原样保留）、
                  数据采集点 `<capturePoint>` 与信号配时 `<signalTiming>` 八属性增删改（段不存在时创建、删空移除）、
+                 信号配时独立 XML 导入/导出（`import_signal_timings_xml` / `export_signal_timing_xml`，批次 163 / T-919C；
+                 原版 `<root><signalTimings><signalTiming .../>` 8 属性格式，明文/Base64/整份路网输入，6 必填 +
+                 `pedPhaseState`/`offset` 缺省；失败原子不改文档/表/dirty；`tools/golden/timing_xml/example_timing_zl.xml` 真实样例）、
                  字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）
@@ -205,7 +208,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 3968 |
+| `src/network_edit.rs` | 3987 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -259,7 +262,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **59098** |
+| **合计** | **59117** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -333,7 +336,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | 模块 | 用途 |
 |---|---|
 | `tools/_spawn.py` | **Windows 无窗启动的唯一入口**：`no_window()` 在 Windows 上返回 `{"creationflags": subprocess.CREATE_NO_WINDOW}`、其它平台返回 `{}`，调用点统一写 `**no_window()`；治的是「Python 工具召唤 `liikesim-rs.exe serve` / `taskkill` / `java.exe` 时闪过黑色控制台窗口」（T-801-08）。判定逻辑只此一处，不在各工具里复制 `os.name == "nt"` 三元式（TD-51/53/82 同族的「第 N 份副本」防治）。`python tools/_spawn.py` 是它的自检（exit 0/1） |
-| `tools/gui_smoke_check.py` | **GUI 窗口冒烟自动检查器（批次 158 / T-914B / TD-228, TD-229）**：启动 `liikesim-gui --smoke-seconds ...`（`**no_window()` 无控制台），解析 `[smoke]` 行；Windows 下用 psapi `GetProcessMemoryInfo` 周期采样 WorkingSet（`--warmup-seconds` 跳过启动预热，默认 2 s）；判定 exit 0 / 冒烟字段齐全 / frames≥1 / accepted_frames≥1 / sim_time>0 / avg_fps ≥ `--min-fps`（默认 5）/ 峰值 WorkingSet ≤ `--max-working-set-mb`（默认 600 MB）/ 波动 ≤ `--max-growth-mb`（默认 80 MB）；非 Windows 显式跳过内存判定；`--self-check` 10 条合成判定自检（不启动 GUI）；`--json` 输出结构化结果；exit 0/1/2 |
+| `tools/gui_smoke_check.py` | **GUI 窗口冒烟自动检查器（批次 158 / T-914B / TD-228, TD-229；批次 163 / T-919A 增 `--archive`）**：启动 `liikesim-gui --smoke-seconds ...`（`**no_window()` 无控制台），解析 `[smoke]` 行；Windows 下用 psapi `GetProcessMemoryInfo` 周期采样 WorkingSet（`--warmup-seconds` 跳过启动预热，默认 2 s）；判定 exit 0 / 冒烟字段齐全 / frames≥1 / accepted_frames≥1 / sim_time>0 / avg_fps ≥ `--min-fps`（默认 5）/ 峰值 WorkingSet ≤ `--max-working-set-mb`（默认 600 MB）/ 波动 ≤ `--max-growth-mb`（默认 80 MB）；非 Windows 显式跳过内存判定；`--archive <zip>` 解压到临时干净目录（拒绝绝对路径/`..`/盘符穿越条目）定位包内 `liikesim-gui.exe` 与 `sample/*.xml` 并以解压目录为 CWD 跑同一条窗口冒烟（`--net` 可覆盖样例）；`--self-check` 17 条合成判定/归档路径自检（不启动 GUI；含路径穿越/绝对路径/盘符/坏 zip/缺 exe 拒绝）；`--json` 输出结构化结果；exit 0/1/2 |
 | `tools/_proof_harness.py` | **真 socket 验收工具（`proto_smoke.py` / `m2_parity_diff.py` / `m3_parity_diff.py`）的共用传输 / 进程 / CLI harness**（TD-211 / T-136A）：`ProtoSocket`（单行 JSON + `\n` 分帧）、`repo_root` / `clean_env`、`port_report` / `port_in_use` / `wait_port_free` / `wait_port_bindable`（占用判据 = `netstat -ano` 本地地址列非 `TIME_WAIT` 行，`netstat` 字面命中行只留证）、`start_server` / `kill_tree` / `connect`、`port_arg` / `tail`。只收管道，不收黄金期望 / 比对策略 / `_fmt` / `_clip` / 各工具 `_parse_args`（那是各工具自己的断言口径）。`python tools/_proof_harness.py` 是它的自检（exit 0/1） |
 | `tools/_probe_table.py` | **只读诊断探针共用表格 helper**（TD-212 / T-137A）：`fmt_num` / `fmt_pct_ratio` / `quantile_nearest` / `ratio_or_none` / `split_path_label` / `read_csv_header` / `split_probe_row`，供 `edge_speed_probe.py` / `merge_capacity_probe.py` / `ramp_capacity_probe.py` 别名导入（删 7 个同名同体副本）。**只收同名同体**：`zip_sustain_probe` 的 `_pct(hit,total)` / `_split_arg` 与 `dwell_decomp` 的 `_pct(hist,q)` / `_fmt_pct` / `_split_item` 语义不同，保持本地；各探针 `analyse` / `gate*` / `report` 不动。`python tools/_probe_table.py` 是它的自检（exit 0/1） |
 | `tools/check_no_window.py` | **`_spawn.py` 约定的机械判据**：`tools/*.py` 里每个 `subprocess.Popen` / `subprocess.run` 调用点的实参列表内都必须出现 `**no_window()`。用 `tokenize`（不是文本 grep）——调用点多为多行写法，而纯括号配对会把 docstring 里的用法示例误数成调用点。**三值退出码契约**：`0` = 范围内零漏 / `1` = 有漏（逐条打印 `文件:行号`）/ `2` = 用法或 IO 错、或**无法扫描**（目录不存在、无 `.py`、源码语法错、出现 `from subprocess import run` 或 `import subprocess as sp` 这类本脚本解析不了的写法、以及**工具自身判据自检失效**）。「查不到」与「查到了没问题」刻意分成两个结论，绝不因为扫不出来就报 0。`--allowlist a.py,b.py` 给定时，范围外的漏项只作 `[OUT-OF-SCOPE]` 上报（不判失败但不许静默）。调用点清单的数字**不写在这里**：每次运行自打印「合计调用点 N 处 / 已带 M 处」，本页不存第二份会漂移的数 |

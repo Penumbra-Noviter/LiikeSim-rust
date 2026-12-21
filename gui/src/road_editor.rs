@@ -1221,7 +1221,9 @@ impl EditorSession {
         Ok(count)
     }
 
-    /// 把当前信号配时表导出为原版格式明文 XML 到给定路径；空表拒绝导出。
+    /// 把当前信号配时表导出为原版格式明文 XML 到给定路径；
+    /// 空表/空路径/目标已存在（拒绝覆盖，防误覆盖路网或已有文件）/目标为当前路网路径均拒绝；
+    /// 写入走同目录临时文件 + 重命名，失败清理临时文件且不碰目标。
     fn export_signal_timing_xml_to(&self, path: &str) -> Result<PathBuf, String> {
         let path = path.trim();
         if path.is_empty() {
@@ -1231,9 +1233,33 @@ impl EditorSession {
             return Err("当前没有可导出的信号配时".into());
         }
         let target = PathBuf::from(path);
+        if target == self.path {
+            return Err(format!("导出目标不能是当前路网文件：{}", target.display()));
+        }
+        if target.exists() {
+            return Err(format!(
+                "导出目标已存在，拒绝覆盖（请改用新路径）：{}",
+                target.display()
+            ));
+        }
         let xml = self.model.export_signal_timing_xml();
-        std::fs::write(&target, xml.as_bytes())
-            .map_err(|err| format!("写入配时 XML 失败 {target:?}: {err}"))?;
+        let file_name = target
+            .file_name()
+            .ok_or_else(|| format!("导出路径缺少文件名：{target:?}"))?;
+        let mut tmp_name = file_name.to_os_string();
+        tmp_name.push(".tmp");
+        let tmp = match target.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(dir) => dir.join(tmp_name),
+            None => PathBuf::from(tmp_name),
+        };
+        if let Err(err) = std::fs::write(&tmp, xml.as_bytes()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写入配时 XML 临时文件失败 {tmp:?}: {err}"));
+        }
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写入配时 XML 失败 {target:?}: {err}"));
+        }
         Ok(target)
     }
 }
@@ -3977,7 +4003,37 @@ mod tests {
                 import_path.to_string_lossy().into_owned()
             ))
             .history_barrier);
-        let export_path = temp_file_with("signal_timing_io_export", "placeholder");
+        // 目标已存在（含当前路网文件）必须拒绝覆盖且不改磁盘
+        let existing = temp_file_with("signal_timing_io_existing", "keep-me");
+        let out = ed.apply_command(EditorCommand::ExportSignalTimingXml(
+            existing.to_string_lossy().into_owned(),
+        ));
+        assert!(!out.history_barrier);
+        assert!(ed
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("拒绝覆盖")));
+        assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep-me");
+        let out = ed.apply_command(EditorCommand::ExportSignalTimingXml(
+            p.to_string_lossy().into_owned(),
+        ));
+        assert!(!out.history_barrier);
+        assert!(ed.error.is_some());
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            mini_xml(),
+            "导出不能覆盖当前路网文件"
+        );
+
+        let export_path = std::env::temp_dir().join(format!(
+            "liikesim_road_editor_signal_export_{}_{}.xml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(!export_path.exists());
         let export_str = export_path.to_string_lossy().into_owned();
         let outcome = ed.apply_command(EditorCommand::ExportSignalTimingXml(export_str.clone()));
         assert!(!outcome.history_barrier);
@@ -4007,7 +4063,15 @@ mod tests {
             ed.session.as_ref().unwrap().model.signal_timings()
         );
 
-        for file in [p, import_path, bad_import, export_path, empty_export, p2] {
+        for file in [
+            p,
+            import_path,
+            bad_import,
+            export_path,
+            empty_export,
+            existing,
+            p2,
+        ] {
             let _ = std::fs::remove_file(file);
         }
     }

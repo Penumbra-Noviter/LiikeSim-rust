@@ -454,6 +454,26 @@ def self_check() -> int:
         traversal_dir.mkdir()
         checks.append(("archive_traversal_rejected", safe_extract_zip(traversal_zip, traversal_dir) is not None))
 
+        abs_zip = tmp_path / "absolute.zip"
+        with zipfile.ZipFile(abs_zip, "w") as zf:
+            zf.writestr("/abs.txt", "x")
+        abs_dir = tmp_path / "absolute"
+        abs_dir.mkdir()
+        checks.append(("archive_absolute_rejected", safe_extract_zip(abs_zip, abs_dir) is not None))
+
+        drive_zip = tmp_path / "drive.zip"
+        with zipfile.ZipFile(drive_zip, "w") as zf:
+            zf.writestr("C:/abs.txt", "x")
+        drive_dir = tmp_path / "drive"
+        drive_dir.mkdir()
+        checks.append(("archive_drive_rejected", safe_extract_zip(drive_zip, drive_dir) is not None))
+
+        bad_zip = tmp_path / "bad.zip"
+        bad_zip.write_bytes(b"not a zip archive")
+        bad_dir = tmp_path / "bad"
+        bad_dir.mkdir()
+        checks.append(("archive_bad_zip_rejected", safe_extract_zip(bad_zip, bad_dir) is not None))
+
         missing_zip = tmp_path / "missing.zip"
         with zipfile.ZipFile(missing_zip, "w") as zf:
             zf.writestr("pkg/sample/net.xml", b"<root/>")

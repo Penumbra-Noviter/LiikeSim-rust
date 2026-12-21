@@ -145,8 +145,7 @@ pub fn run_bench(net_path: &Path, dt: f64, steps: usize) -> Result<BenchReport, 
     };
     // 预热：让 worker 的 Static/Frame 事件到达并完成首帧字体/布局缓存。
     for _ in 0..5 {
-        let mut output = ctx.run_ui(raw_input(), |ui| app.bench_frame(ui));
-        output.textures_delta.clear();
+        let output = crate::run_ui_headless(&ctx, raw_input(), |ui| app.bench_frame(ui));
         let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -155,8 +154,7 @@ pub fn run_bench(net_path: &Path, dt: f64, steps: usize) -> Result<BenchReport, 
     let mut ui_vertices_sum = 0usize;
     for _ in 0..ui_frames {
         let t0 = Instant::now();
-        let mut output = ctx.run_ui(raw_input(), |ui| app.bench_frame(ui));
-        output.textures_delta.clear();
+        let output = crate::run_ui_headless(&ctx, raw_input(), |ui| app.bench_frame(ui));
         ui_shapes_sum += output.shapes.len();
         let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
         let mut vertices = 0usize;

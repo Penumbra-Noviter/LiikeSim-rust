@@ -15,7 +15,7 @@ use std::path::Path;
 
 use crate::connector_geom;
 use crate::network::load_network;
-use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
+use crate::network_doc::{NetworkDoc, XmlElement, XmlNode, escape_attr};
 
 /// 路段几何折线控制点（`route.geom` 的一个 `x,y,z` 顶点）。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -394,7 +394,7 @@ impl NetworkEditModel {
                 out.push(' ');
                 out.push_str(key);
                 out.push_str("=\"");
-                out.push_str(&xml_attr_escape(value));
+                out.push_str(&escape_attr(value));
                 out.push('"');
             }
             out.push_str("/>\n");
@@ -2090,21 +2090,6 @@ fn validate_signal_timing_fields(
     Ok(())
 }
 
-fn xml_attr_escape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 fn required_i32(element: &XmlElement, name: &str) -> Result<i32, String> {
     let value = element
         .attr(name)
@@ -3785,22 +3770,29 @@ mod tests {
         assert!(source.dirty(), "成功导入应标脏");
         let timings = source.signal_timings();
         assert_eq!(timings.len(), 8);
-        let first = &timings[0];
-        assert_eq!(first.node_id, 1);
-        assert_eq!(first.phase_no, 1);
-        assert_eq!(first.phase_name, "1");
-        assert_eq!(first.phase_state, "GGGRRRRRRRRRRRGGGRRRRRRRRRRR");
-        assert_eq!(first.ped_phase_state, "", "样例缺 pedPhaseState 时应回落空串");
-        assert_eq!(first.next_phase, 2);
-        assert_eq!(first.phase_duration, 24);
-        assert_eq!(first.offset, 0);
-        let last = &timings[7];
-        assert_eq!(last.phase_no, 8);
-        assert_eq!(last.phase_state, "RRRRRRRRRRRYYYRRRRRRRRRRRYYY");
-        assert_eq!(last.next_phase, 1);
-        assert_eq!(last.phase_duration, 4);
-        let durations: Vec<i32> = timings.iter().map(|t| t.phase_duration).collect();
-        assert_eq!(durations, vec![24, 4, 24, 4, 24, 4, 24, 4]);
+        let expected_names = ["1", "2", "3", "4", "5", "6", "7", "8"];
+        let expected_states = [
+            "GGGRRRRRRRRRRRGGGRRRRRRRRRRR",
+            "YYYRRRRRRRRRRRYYYRRRRRRRRRRR",
+            "RRRGGGGGRRRRRRRRRGGGGGRRRRRR",
+            "RRRYYYYYRRRRRRRRRYYYYYRRRRRR",
+            "RRRRRRRGGGGRRRRRRRRRRGGGGRRR",
+            "RRRRRRRYYYYRRRRRRRRRRYYYYRRR",
+            "RRRRRRRRRRRGGGRRRRRRRRRRRGGG",
+            "RRRRRRRRRRRYYYRRRRRRRRRRRYYY",
+        ];
+        let expected_durations = [24, 4, 24, 4, 24, 4, 24, 4];
+        let expected_next = [2, 3, 4, 5, 6, 7, 8, 1];
+        for (index, timing) in timings.iter().enumerate() {
+            assert_eq!(timing.node_id, 1);
+            assert_eq!(timing.phase_no, index as i32 + 1);
+            assert_eq!(timing.phase_name, expected_names[index]);
+            assert_eq!(timing.phase_state, expected_states[index]);
+            assert_eq!(timing.ped_phase_state, "", "样例缺 pedPhaseState 时应回落空串");
+            assert_eq!(timing.next_phase, expected_next[index]);
+            assert_eq!(timing.phase_duration, expected_durations[index]);
+            assert_eq!(timing.offset, 0);
+        }
         assert_eq!(source.doc().to_xml().matches("<signalTiming ").count(), 8);
 
         // 导出→再导入：语义往返一致
@@ -3827,9 +3819,10 @@ mod tests {
         assert_eq!(timing.ped_phase_state, "");
         assert_eq!(timing.offset, 0);
         let exported = source.export_signal_timing_xml();
+        // 双引号属性里的单引号无需转义；其余四字符用 XML 实体（与 network_doc::escape_attr 同源）。
         assert!(
             exported.contains(
-                "phaseName=\"A &amp; B &lt;&quot;X&quot;&gt; &apos;q&apos;\""
+                "phaseName=\"A &amp; B &lt;&quot;X&quot;&gt; 'q'\""
             ),
             "{exported}"
         );
@@ -3838,6 +3831,32 @@ mod tests {
         let mut again = model();
         again.import_signal_timings_xml(&exported).expect("往返导入");
         assert_eq!(again.signal_timings(), source.signal_timings());
+
+        // XML 属性值规范化：裸换行/制表符必须写成字符引用，否则原版解析后会被折成空格。
+        let whitespace_input = r#"<root><signalTimings><signalTiming nodeId="4" phaseNo="1" phaseName="A&#10;B" phaseState="G&#9;R" nxtPhaseState="2" phaseDuration="10"/></signalTimings></root>"#;
+        assert_eq!(
+            source
+                .import_signal_timings_xml(whitespace_input)
+                .expect("导入含换行/制表的属性"),
+            1
+        );
+        assert_eq!(source.signal_timings()[0].phase_name, "A\nB");
+        assert_eq!(source.signal_timings()[0].phase_state, "G\tR");
+        let ws_exported = source.export_signal_timing_xml();
+        assert!(
+            ws_exported.contains("phaseName=\"A&#10;B\""),
+            "{ws_exported}"
+        );
+        assert!(
+            ws_exported.contains("phaseState=\"G&#9;R\""),
+            "{ws_exported}"
+        );
+        assert!(!ws_exported.contains("phaseName=\"A\nB\""), "{ws_exported}");
+        let mut ws_again = model();
+        ws_again
+            .import_signal_timings_xml(&ws_exported)
+            .expect("换行/制表属性往返导入");
+        assert_eq!(ws_again.signal_timings(), source.signal_timings());
     }
 
     #[test]

@@ -31,7 +31,6 @@ pub mod smoke;
 /// 无渲染器消费 `FullOutput.textures_delta`；epaint 0.38.1 在 debug 构建下会在 Drop
 /// 仍含未应用增量时 panic（`Dropped TexturesDelta with N unapplied deltas`），
 /// 故按上游契约显式 `clear()`（`TexturesDelta::clear`）后再返回。
-#[cfg(test)]
 pub(crate) fn run_ui_headless(
     ctx: &eframe::egui::Context,
     raw: eframe::egui::RawInput,
