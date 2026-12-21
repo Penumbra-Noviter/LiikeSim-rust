@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 166 已完成 NMV 上屏：`FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影）、`VIEW_SCHEMA_VERSION` 3→4 + ADR-16、GUI 图层 `LayerOptions.nmv`/`draw_nmv`/菜单「非机动车（NMV）」；批次 165 已完成车辆路径画布选线：右键路段新建 `carRoute`/追加 `staticCarRoutes`、原版整数平均流量分配、`typeId` 6/8/9 拒绝、双击复位起点、画布品红/蓝标记；批次 164 已完成车辆路径编辑 `carRoutes`/`staticCarRoutes` 三件套与 GUI 折叠表；批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；TD-232 NMV 完整复刻已随批次 161 落地；剩余候选见 `TECH_DEBT.md` TD-233/TD-238），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 167 已消费 TD-238：四张既有编辑表未应用草稿编辑标脏并触发关闭确认；批次 166 已完成 NMV 上屏：`FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影）、`VIEW_SCHEMA_VERSION` 3→4 + ADR-16、GUI 图层 `LayerOptions.nmv`/`draw_nmv`/菜单「非机动车（NMV）」；批次 165 已完成车辆路径画布选线：右键路段新建 `carRoute`/追加 `staticCarRoutes`、原版整数平均流量分配、`typeId` 6/8/9 拒绝、双击复位起点、画布品红/蓝标记；批次 164 已完成车辆路径编辑 `carRoutes`/`staticCarRoutes` 三件套与 GUI 折叠表；批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；TD-232 NMV 完整复刻已随批次 161 落地；剩余候选见 `TECH_DEBT.md` TD-233），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
