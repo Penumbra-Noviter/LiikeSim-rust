@@ -422,6 +422,39 @@ pub struct ExpectedSpeedEdit {
     pub node_id: i32,
 }
 
+/// 行人区（`<pedInfos>/<pedAreas>/<area>`）编辑视图（四属性，字段名照 XML）。
+///
+/// 原版依据：`PedestrianInputService.java:130-140`（写 `id/length/x/y`）、`:225-240`（读）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PedAreaEdit {
+    /// `id`（正整数且唯一）。
+    pub id: i32,
+    /// `length`（边长，有限正数）。
+    pub length: f64,
+    /// `x`（世界坐标，有限数）。
+    pub x: f64,
+    /// `y`（世界坐标，有限数）。
+    pub y: f64,
+}
+
+/// 行人输入（`<pedInfos>/<pedInputs>/<pedInput>`）编辑视图（五属性，字段名照 XML）。
+///
+/// 原版依据：`PedestrianInputService.java:192-201`（写 `areaId/nodeId/startTime/endTime/volume`）、
+/// `:314-325`（读：nodeId 空/null 按 0）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PedInputEdit {
+    /// `areaId`（引用存在的行人区）。
+    pub area_id: i32,
+    /// `nodeId`（路口节点号，非负整数；原版空按 0）。
+    pub node_id: i32,
+    /// `startTime`（起始秒，非负整数）。
+    pub start_time: i32,
+    /// `endTime`（结束秒，>= startTime）。
+    pub end_time: i32,
+    /// `volume`（人次，非负整数）。
+    pub volume: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -449,6 +482,10 @@ pub struct NetworkEditModel {
     queue_counters: Vec<QueueCounterEdit>,
     /// 期望速度视图（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
     expected_speeds: Vec<ExpectedSpeedEdit>,
+    /// 行人区视图（`<pedInfos>/<pedAreas>/<area>` 文档顺序）。
+    ped_areas: Vec<PedAreaEdit>,
+    /// 行人输入视图（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
+    ped_inputs: Vec<PedInputEdit>,
     dirty: bool,
 }
 
@@ -503,6 +540,8 @@ impl NetworkEditModel {
         let transects = read_transects(&doc)?;
         let queue_counters = read_queue_counters(&doc)?;
         let expected_speeds = read_expected_speeds(&doc)?;
+        let ped_areas = read_ped_areas(&doc)?;
+        let ped_inputs = read_ped_inputs(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -521,6 +560,8 @@ impl NetworkEditModel {
             transects,
             queue_counters,
             expected_speeds,
+            ped_areas,
+            ped_inputs,
             dirty: false,
         })
     }
@@ -595,6 +636,16 @@ impl NetworkEditModel {
     /// 期望速度视图（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
     pub fn expected_speeds(&self) -> &[ExpectedSpeedEdit] {
         &self.expected_speeds
+    }
+
+    /// 行人区视图（`<pedInfos>/<pedAreas>/<area>` 文档顺序）。
+    pub fn ped_areas(&self) -> &[PedAreaEdit] {
+        &self.ped_areas
+    }
+
+    /// 行人输入视图（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
+    pub fn ped_inputs(&self) -> &[PedInputEdit] {
+        &self.ped_inputs
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2501,6 +2552,139 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增行人区（写到 `<pedInfos>/<pedAreas>` 末尾；嵌套段不存在则创建）。
+    pub fn add_ped_area(&mut self, area: PedAreaEdit) -> Result<(), String> {
+        self.validate_ped_area(&area, None)?;
+        let element = ped_area_element(&area);
+        let section = ensure_nested_section(&mut self.doc, "pedInfos", "pedAreas")?;
+        section.children.push(XmlNode::Element(element));
+        self.ped_areas.push(area);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新行人区（只改四个已知属性，未知属性/子元素原样保留）。
+    pub fn update_ped_area(&mut self, index: usize, area: PedAreaEdit) -> Result<(), String> {
+        if index >= self.ped_areas.len() {
+            return Err(format!("行人区索引越界: {index}"));
+        }
+        self.validate_ped_area(&area, Some(index))?;
+        let element = nested_section_mut(&mut self.doc, "pedInfos", "pedAreas")
+            .and_then(|section| nth_child_element_mut(section, "area", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 area"))?;
+        apply_ped_area_attrs(element, &area);
+        self.ped_areas[index] = area;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除行人区；删空子段移除 `<pedAreas>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
+    pub fn remove_ped_area(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.ped_areas.len() {
+            return Err(format!("行人区索引越界: {index}"));
+        }
+        if !remove_nested_child_preserving_unknown(
+            &mut self.doc,
+            "pedInfos",
+            "pedAreas",
+            "area",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 area"));
+        }
+        self.ped_areas.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_ped_area(&self, area: &PedAreaEdit, skip_index: Option<usize>) -> Result<(), String> {
+        if area.id <= 0 {
+            return Err(format!("行人区 id 必须为正整数: {}", area.id));
+        }
+        if self
+            .ped_areas
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.id == area.id)
+        {
+            return Err(format!("行人区编号 id 重复: {}", area.id));
+        }
+        if !area.length.is_finite() || area.length <= 0.0 {
+            return Err(format!("行人区 length 必须为有限正数: {}", area.length));
+        }
+        if !area.x.is_finite() || !area.y.is_finite() {
+            return Err(format!("行人区坐标必须为有限数: ({}, {})", area.x, area.y));
+        }
+        Ok(())
+    }
+
+    /// 新增行人输入（写到 `<pedInfos>/<pedInputs>` 末尾；嵌套段不存在则创建）。
+    pub fn add_ped_input(&mut self, input: PedInputEdit) -> Result<(), String> {
+        self.validate_ped_input(&input)?;
+        let element = ped_input_element(&input);
+        let section = ensure_nested_section(&mut self.doc, "pedInfos", "pedInputs")?;
+        section.children.push(XmlNode::Element(element));
+        self.ped_inputs.push(input);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新行人输入（只改五个已知属性，未知属性/子元素原样保留）。
+    pub fn update_ped_input(&mut self, index: usize, input: PedInputEdit) -> Result<(), String> {
+        if index >= self.ped_inputs.len() {
+            return Err(format!("行人输入索引越界: {index}"));
+        }
+        self.validate_ped_input(&input)?;
+        let element = nested_section_mut(&mut self.doc, "pedInfos", "pedInputs")
+            .and_then(|section| nth_child_element_mut(section, "pedInput", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 pedInput"))?;
+        apply_ped_input_attrs(element, &input);
+        self.ped_inputs[index] = input;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除行人输入；删空子段移除 `<pedInputs>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
+    pub fn remove_ped_input(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.ped_inputs.len() {
+            return Err(format!("行人输入索引越界: {index}"));
+        }
+        if !remove_nested_child_preserving_unknown(
+            &mut self.doc,
+            "pedInfos",
+            "pedInputs",
+            "pedInput",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 pedInput"));
+        }
+        self.ped_inputs.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_ped_input(&self, input: &PedInputEdit) -> Result<(), String> {
+        if input.area_id <= 0 || !self.ped_areas.iter().any(|area| area.id == input.area_id) {
+            return Err(format!("行人输入引用不存在的行人区: {}", input.area_id));
+        }
+        if input.node_id < 0 {
+            return Err(format!("行人输入 nodeId 不能为负: {}", input.node_id));
+        }
+        if input.start_time < 0 {
+            return Err(format!("行人输入 startTime 不能为负: {}", input.start_time));
+        }
+        if input.end_time < input.start_time {
+            return Err(format!(
+                "行人输入 endTime 不能小于 startTime: {} < {}",
+                input.end_time, input.start_time
+            ));
+        }
+        if input.volume < 0 {
+            return Err(format!("行人输入 volume 不能为负: {}", input.volume));
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3624,6 +3808,169 @@ fn apply_expected_speed_attrs(element: &mut XmlElement, speed: &ExpectedSpeedEdi
     element.set_attr("esDistribution5", speed.es_distribution5.clone());
     element.set_attr("esDistribution6", speed.es_distribution6.clone());
     element.set_attr("nodeId", speed.node_id.to_string());
+}
+
+/// 嵌套段 `<outer>/<inner>` 的不可变引用（`outer` 或 `inner` 不存在 ⇒ `None`）。
+fn nested_section<'a>(doc: &'a NetworkDoc, outer: &str, inner: &str) -> Option<&'a XmlElement> {
+    let outer_element = doc.section(outer)?;
+    outer_element.children.iter().find_map(|node| match node {
+        XmlNode::Element(element) if element.name == inner => Some(element),
+        _ => None,
+    })
+}
+
+/// 嵌套段 `<outer>/<inner>` 的可变引用。
+fn nested_section_mut<'a>(
+    doc: &'a mut NetworkDoc,
+    outer: &str,
+    inner: &str,
+) -> Option<&'a mut XmlElement> {
+    let outer_element = doc.section_mut(outer)?;
+    outer_element.children.iter_mut().find_map(|node| match node {
+        XmlNode::Element(element) if element.name == inner => Some(element),
+        _ => None,
+    })
+}
+
+/// 确保 `<outer>/<inner>` 存在（`outer` 或 `inner` 缺失时按层创建）。
+fn ensure_nested_section<'a>(
+    doc: &'a mut NetworkDoc,
+    outer: &str,
+    inner: &str,
+) -> Result<&'a mut XmlElement, String> {
+    let outer_element = ensure_section(doc, outer)?;
+    if !outer_element
+        .children
+        .iter()
+        .any(|node| matches!(node, XmlNode::Element(element) if element.name == inner))
+    {
+        outer_element
+            .children
+            .push(XmlNode::Element(XmlElement::new(inner)));
+    }
+    outer_element
+        .children
+        .iter_mut()
+        .find_map(|node| match node {
+            XmlNode::Element(element) if element.name == inner => Some(element),
+            _ => None,
+        })
+        .ok_or_else(|| format!("无法创建 <{outer}>/<{inner}> 段"))
+}
+
+/// 在嵌套段 `<outer>/<inner>` 内删除第 `index` 个 `tag` 子元素；删空子段移除 `<inner>`，
+/// 再删空 `<outer>` 时移除外层段（未知子节点/属性保留）。返回是否删除成功。
+fn remove_nested_child_preserving_unknown(
+    doc: &mut NetworkDoc,
+    outer: &str,
+    inner: &str,
+    tag: &str,
+    index: usize,
+) -> bool {
+    let mut removed = false;
+    let mut remove_inner = false;
+    let mut remove_outer = false;
+    if let Some(outer_element) = doc.section_mut(outer) {
+        if let Some(inner_pos) = outer_element.children.iter().position(
+            |node| matches!(node, XmlNode::Element(element) if element.name == inner),
+        ) {
+            if let XmlNode::Element(inner_element) = &mut outer_element.children[inner_pos] {
+                if let Some(pos) = nth_child_element_position(inner_element, tag, index) {
+                    inner_element.children.remove(pos);
+                    removed = true;
+                    remove_inner = inner_element.children.is_empty();
+                }
+            }
+            if remove_inner {
+                outer_element.children.remove(inner_pos);
+                remove_outer = outer_element.children.is_empty();
+            }
+        }
+    }
+    if remove_outer {
+        remove_first_section(doc, outer);
+    }
+    removed
+}
+
+/// 读 `<pedInfos>/<pedAreas>/<area>`（文档顺序）。
+///
+/// 读取口径：`id` 必填整数、`length`/`x`/`y` 有限数缺省 0（原版 `Double.parseDouble` 缺属性会抛；
+/// 本实现读取宽松、写路径校验）；缺段返回空。
+fn read_ped_areas(doc: &NetworkDoc) -> Result<Vec<PedAreaEdit>, String> {
+    let Some(section) = nested_section(doc, "pedInfos", "pedAreas") else {
+        return Ok(Vec::new());
+    };
+    let mut areas = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "area" {
+            continue;
+        }
+        areas.push(PedAreaEdit {
+            id: required_i32(element, "id")?,
+            length: optional_f64(element, "length")?.unwrap_or(0.0),
+            x: optional_f64(element, "x")?.unwrap_or(0.0),
+            y: optional_f64(element, "y")?.unwrap_or(0.0),
+        });
+    }
+    Ok(areas)
+}
+
+fn ped_area_element(area: &PedAreaEdit) -> XmlElement {
+    let mut element = XmlElement::new("area");
+    apply_ped_area_attrs(&mut element, area);
+    element
+}
+
+fn apply_ped_area_attrs(element: &mut XmlElement, area: &PedAreaEdit) {
+    element.set_attr("id", area.id.to_string());
+    element.set_attr("length", area.length.to_string());
+    element.set_attr("x", area.x.to_string());
+    element.set_attr("y", area.y.to_string());
+}
+
+/// 读 `<pedInfos>/<pedInputs>/<pedInput>`（文档顺序）。
+///
+/// 读取口径：`areaId`/`startTime`/`endTime`/`volume` 必填整数、`nodeId` 缺省 0（原版空串按 0）；
+/// 缺段返回空。
+fn read_ped_inputs(doc: &NetworkDoc) -> Result<Vec<PedInputEdit>, String> {
+    let Some(section) = nested_section(doc, "pedInfos", "pedInputs") else {
+        return Ok(Vec::new());
+    };
+    let mut inputs = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "pedInput" {
+            continue;
+        }
+        inputs.push(PedInputEdit {
+            area_id: required_i32(element, "areaId")?,
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            start_time: required_i32(element, "startTime")?,
+            end_time: required_i32(element, "endTime")?,
+            volume: required_i32(element, "volume")?,
+        });
+    }
+    Ok(inputs)
+}
+
+fn ped_input_element(input: &PedInputEdit) -> XmlElement {
+    let mut element = XmlElement::new("pedInput");
+    apply_ped_input_attrs(&mut element, input);
+    element
+}
+
+fn apply_ped_input_attrs(element: &mut XmlElement, input: &PedInputEdit) {
+    element.set_attr("areaId", input.area_id.to_string());
+    element.set_attr("nodeId", input.node_id.to_string());
+    element.set_attr("startTime", input.start_time.to_string());
+    element.set_attr("endTime", input.end_time.to_string());
+    element.set_attr("volume", input.volume.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -6611,5 +6958,185 @@ mod tests {
         let out = two.doc().to_xml();
         assert!(out.contains(r#"keep="b""#), "剩余记录未知属性保留: {out}");
         assert!(!out.contains(r#"keep="a""#), "{out}");
+    }
+
+    #[test]
+    fn ped_area_and_input_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+    </pedAreas>
+    <zebraCrossings><zebraCrossing id="9" nodeId="2" roadNo="1" lightColor="1" connectedAreas="1,2" area1Id="1" area2Id="2"/></zebraCrossings>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+    </pedInputs>
+  </pedInfos>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        assert_eq!(model.ped_areas().len(), 2);
+        assert_eq!(model.ped_inputs().len(), 1);
+        assert_eq!(model.ped_areas()[0].length, 10.0);
+        assert_eq!(
+            (model.ped_inputs()[0].area_id, model.ped_inputs()[0].node_id),
+            (1, 2)
+        );
+        assert_eq!(model.ped_inputs()[0].volume, 5);
+        assert!(!model.dirty());
+        // 更新行人区（保留未知属性 keep 与未知 <zebraCrossings>）。
+        model
+            .update_ped_area(
+                0,
+                PedAreaEdit {
+                    length: 12.5,
+                    x: 1.0,
+                    y: 2.0,
+                    ..model.ped_areas()[0].clone()
+                },
+            )
+            .expect("更新行人区");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"length="12.5""#), "{out}");
+        assert!(out.contains(r#"x="1""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "{out}");
+        assert!(out.contains("<zebraCrossing"), "{out}");
+        // 更新行人输入（改 areaId/nodeId/endTime/volume，保留未知属性 keep）。
+        model
+            .update_ped_input(
+                0,
+                PedInputEdit {
+                    area_id: 2,
+                    node_id: 3,
+                    end_time: 20,
+                    volume: 7,
+                    ..model.ped_inputs()[0].clone()
+                },
+            )
+            .expect("更新行人输入");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"areaId="2""#), "{out}");
+        assert!(out.contains(r#"nodeId="3""#), "{out}");
+        assert!(out.contains(r#"endTime="20""#), "{out}");
+        assert!(out.contains(r#"volume="7""#), "{out}");
+        assert!(out.contains(r#"keep="k""#), "{out}");
+        // 校验失败不改模型。
+        let area_before = model.ped_areas()[0].clone();
+        for bad in [
+            PedAreaEdit { id: 0, ..area_before.clone() },
+            PedAreaEdit { id: 2, ..area_before.clone() },
+            PedAreaEdit { length: 0.0, ..area_before.clone() },
+            PedAreaEdit { length: f64::NAN, ..area_before.clone() },
+            PedAreaEdit { x: f64::INFINITY, ..area_before.clone() },
+        ] {
+            assert!(model.update_ped_area(0, bad).is_err());
+        }
+        assert_eq!(model.ped_areas()[0], area_before, "校验失败不改模型");
+        let input_before = model.ped_inputs()[0].clone();
+        for bad in [
+            PedInputEdit { area_id: 99, ..input_before.clone() },
+            PedInputEdit { area_id: 0, ..input_before.clone() },
+            PedInputEdit { node_id: -1, ..input_before.clone() },
+            PedInputEdit { start_time: -1, ..input_before.clone() },
+            PedInputEdit { end_time: 1, start_time: 2, ..input_before.clone() },
+            PedInputEdit { volume: -1, ..input_before.clone() },
+        ] {
+            assert!(model.update_ped_input(0, bad).is_err());
+        }
+        assert_eq!(model.ped_inputs()[0], input_before, "校验失败不改模型");
+        // 越界 Err。
+        assert!(model.update_ped_area(99, area_before.clone()).is_err());
+        assert!(model.remove_ped_area(99).is_err());
+        assert!(model.update_ped_input(99, input_before.clone()).is_err());
+        assert!(model.remove_ped_input(99).is_err());
+        // 新增：重复 id 拒绝；唯一 id 成功。
+        assert!(model
+            .add_ped_area(PedAreaEdit { id: 2, length: 1.0, x: 0.0, y: 0.0 })
+            .is_err());
+        model
+            .add_ped_area(PedAreaEdit {
+                id: 4,
+                length: 5.0,
+                x: 3.0,
+                y: 4.0,
+            })
+            .expect("新增行人区");
+        model
+            .add_ped_input(PedInputEdit {
+                area_id: 4,
+                node_id: 0,
+                start_time: 0,
+                end_time: 5,
+                volume: 1,
+            })
+            .expect("新增行人输入");
+        assert_eq!(model.ped_areas().len(), 3);
+        assert_eq!(model.ped_inputs().len(), 2);
+        assert!(model.dirty());
+        // 删除一条行人区（未知子节点保留 <pedInfos>）。
+        model.remove_ped_area(0).expect("删除行人区");
+        assert_eq!(model.ped_areas().len(), 2);
+        assert!(model.doc().to_xml().contains("<zebraCrossing"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_ped_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ped.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.ped_areas().len(), 2);
+        assert_eq!(reloaded.ped_inputs().len(), 2);
+        assert_eq!(reloaded.ped_areas()[0].id, 2);
+        assert_eq!(reloaded.ped_inputs()[0].area_id, 2);
+        assert_eq!(reloaded.ped_inputs()[0].volume, 7);
+        assert_eq!(reloaded.ped_inputs()[1].area_id, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ped_infos_missing_sections_defaults_and_empty_removal() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无 pedInfos");
+        assert!(model.ped_areas().is_empty());
+        assert!(model.ped_inputs().is_empty());
+        // 缺省：area length/x/y 缺省 0；pedInput nodeId 缺省 0。
+        let model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1"/></pedAreas><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="2"/></pedInputs></pedInfos></root>"#,
+        )
+        .expect("缺省属性");
+        assert_eq!(
+            (model.ped_areas()[0].length, model.ped_areas()[0].x, model.ped_areas()[0].y),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(model.ped_inputs()[0].node_id, 0);
+        // 必填整数缺失/非法 ⇒ Err。
+        for bad in [
+            r#"<root><pedInfos><pedAreas><area length="1" x="0" y="0"/></pedAreas></pedInfos></root>"#,
+            r#"<root><pedInfos><pedInputs><pedInput nodeId="1" startTime="0" endTime="5" volume="2"/></pedInputs></pedInfos></root>"#,
+            r#"<root><pedInfos><pedInputs><pedInput areaId="1" startTime="0" endTime="5"/></pedInputs></pedInfos></root>"#,
+            r#"<root><pedInfos><pedAreas><area id="1" length="abc"/></pedAreas></pedInfos></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏 pedInfos 属性应拒绝: {bad}"
+            );
+        }
+        // 仅含 pedAreas 的模型：删空后 <pedInfos> 整段移除。
+        let mut only_areas = NetworkEditModel::from_text(
+            r#"<root><routes/><pedInfos><pedAreas><area id="1" length="1" x="0" y="0"/></pedAreas></pedInfos></root>"#,
+        )
+        .expect("仅 pedAreas");
+        only_areas.remove_ped_area(0).expect("删除");
+        let out = only_areas.doc().to_xml();
+        assert!(!out.contains("<pedInfos>"), "删空应移除外层段: {out}");
+        // 仅含 pedInputs 的模型：删空后 <pedInfos> 整段移除。
+        let mut only_inputs = NetworkEditModel::from_text(
+            r#"<root><routes/><pedInfos><pedAreas><area id="1" length="1" x="0" y="0"/></pedAreas><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="2"/></pedInputs></pedInfos></root>"#,
+        )
+        .expect("仅 pedInputs");
+        only_inputs.remove_ped_area(0).expect("删 area");
+        assert!(only_inputs.doc().to_xml().contains("<pedInfos>"), "还有 pedInputs 保留外层");
+        only_inputs.remove_ped_input(0).expect("删 input");
+        let out = only_inputs.doc().to_xml();
+        assert!(!out.contains("<pedInfos>"), "删空应移除外层段: {out}");
     }
 }
