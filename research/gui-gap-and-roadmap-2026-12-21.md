@@ -17,7 +17,7 @@
 3. **主库已解析、编辑层未开放的首批三项已完成**：车辆输入、数据采集点、静态信号配时均已由 T-918A/C 增加 DTO、校验、字段级写回与编辑表。静态信号配时目前只改 XML，不改变运行期当前信号；导入/导出独立配时 XML 尚未接线。下一批宜转向「能直接交付用户的发布包」和「具备模型/数据前置的编辑能力」，而不是重复立项这三张表。
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes`、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
-6. **交付与体验仍有未闭环项**：`dist/` 仍是仅含 headless 程序的 v0.2.0 包；CI 已有 GUI release build/test 与无窗 egui 基准，但无真实窗口/GPU 上屏验证（窗口冒烟工具可本地运行）；GUI debug 全量测试仍有 18 条既有 egui `TexturesDelta` 断言失败，现行验收走 release。批次 162 已持久化最近路网与最近编辑文件列表，**没有持久化撤销/重做历史**。`road_editor.rs` 规模仍大，但单纯按行数拆文件没有独立用户收益，应由具体功能增长或可验证维护痛点触发。
+6. **交付与体验未闭环项已收窄（批次 163）**：`dist/` 现有 headless v0.2.0 与 GUI 独立包 v0.1.0（`liikesim-gui-0.1.0-win64.zip`，T-919B）；CI 已有 GUI release + debug 测试与无窗 egui 基准，真实窗口冒烟由本地 `tools/gui_smoke_check.py --archive` 复验（CI 仍无桌面窗口 job）；GUI debug 18 条 `TexturesDelta` 断言失败已修（T-919A，debug/release 均 166 绿）。批次 162 已持久化最近路网与最近编辑文件列表，**没有持久化撤销/重做历史**。`road_editor.rs` 规模仍大，但单纯按行数拆文件没有独立用户收益，应由具体功能增长或可验证维护痛点触发。
 7. **速度档位仍未扩展**：原版有 1/2/4/8/10/20/30/60 倍，Rust GUI 当前仍只暴露 0.5/1/2/4 倍，worker 的速度上限为 16 且按 deadline 单步发帧。若用户需要高倍速，应先定义仿真步进与 UI 刷新节奏，再实现批量步进；不可只加 8x–60x 按钮。
 
 ---
@@ -142,9 +142,9 @@
 
 | 缺口 | 证据 |
 |---|---|
-| GUI 未进 `dist/` 发布包（当前仓库仍只有 v0.2.0 headless 包） | `dist/RELEASE_NOTES.md`、`dist/使用说明.md`；需为 GUI 设计独立可运行包与说明 |
-| CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`；`research/gui-g0-3-decision.md`；真实窗口冒烟可由本地 `tools/gui_smoke_check.py` 运行 |
-| GUI debug 全量测试仍有 18 条既有 egui `TexturesDelta` 断言失败（批次 162 release 163 条通过） | `DEV_LOG.md`〈批次 162〉否证/边界 |
+| GUI 未进 `dist/` 发布包 | ✅ 已完成（批次 163 / T-919B）：`scripts/package_gui_dist.ps1` 产出 `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS），不改 headless `package_dist.ps1` 产物与说明 |
+| CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI debug+release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`（批次 163 增 debug test）；`research/gui-g0-3-decision.md`；真实窗口/归档冒烟由本地 `tools/gui_smoke_check.py [--archive]` 运行（批次 163 新增归档模式） |
+| GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 166 绿，CI 双档覆盖 |
 | 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233（候选区唯一 GUI 项，待产品裁决） |
@@ -169,9 +169,9 @@
 
 ### P1（建议先完成交付闭环，再扩编辑能力）
 
-1. **GUI 进入发布包**（依赖：确认 GUI 使用场景与包目录结构；不依赖主库功能改动）。为 Windows GUI 生成独立可运行包，包含可执行文件、必要资源/字体许可说明、启动说明与版本信息。验收：干净解压目录可启动 GUI、打开随包或用户指定路网、退出正常；headless 包原有文件与说明无回归。需新工单。
-2. **完成 GUI 验证闭环**（依赖：发布包目标平台）。先调查 18 条 debug `TexturesDelta` 失败并定位到可复现原因，再决定修复或记录上游限制；为发布目标增加可重复窗口冒烟。验收：目标平台窗口启动、打开路网、推进仿真、退出均有机器可判定结果；debug 测试要么全过，要么有最小复现与明确隔离理由。真实 GUI job 是否可放 CI 取决于 runner 桌面能力，不能预设可行。需新工单；与打包可并行调查，但发布验收依赖验证闭环。
-3. **信号配时 XML 导入/导出**（依赖：已完成的 T-918A/C 模型）。复用现有 DTO，先核对真实原版格式，再定义读写、校验与失败原子性。验收：有效样例导入后编辑表逐字段一致；导出再导入语义往返；畸形/缺字段输入拒绝且不改当前路网。需新工单。
+1. **GUI 进入发布包**（✅ 批次 163 / T-919B `51cdc57`）：新增 `scripts/package_gui_dist.ps1` 产出 `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS）；`default_network_path` 增 exe 同目录 `sample/m4_with_dcp.xml` 回落使解压目录不带 `--net` 可打开随包样例；headless `package_dist.ps1` 未改、产物/说明无回归。验收：干净解压可启动、打开随包/用户路网、退出正常（`gui_smoke_check.py --archive` PASS）。
+2. **完成 GUI 验证闭环**（✅ 批次 163 / T-919A `a94eb6d`）：18 条 debug `TexturesDelta` 失败根因 = 无头 `ctx.run_ui` 的 `FullOutput.textures_delta` 未清空触发 epaint debug Drop 断言；已修（测试 helper + bench 生产输出清空 + 回归测试），CI `gui` job 同时跑 debug 与 release 测试；`gui_smoke_check.py` 增 `--archive` 对发布包干净解压目录做窗口冒烟。**剩余边界**：CI 真实窗口/GPU job 仍不做（runner 桌面能力未证），真实窗口由本地复验。
+3. **信号配时 XML 导入/导出**（✅ 批次 163 / T-919C `c1ac97d`）：真实原版格式已核对（`example_timing_zl.decoded.xml` 入库为 `tools/golden/timing_xml/example_timing_zl.xml`）；主库 `NetworkEditModel::export_signal_timing_xml`/`import_signal_timings_xml`（明文/Base64/整份路网、6 必填 + `pedPhaseState`/`offset` 缺省、失败原子、真实样例 8 条往返）；GUI 信号配时区导入/导出入口与撤销接线。**剩余边界**：导入空 `<signalTimings/>` 拒绝（不清空）；只改静态 XML、不改运行期当前信号；原版控制机/配时计算仍属产品裁决。
 4. **车辆路径编辑**（依赖：`static_routes` 文档字段与路段/车道引用规则核验）。确认引用和保存语义后做 CRUD 与 GUI 表；画布点选路段序列可后置。验收：新增/更新/删除往返；无效路段/车道引用被拒；既有未知 XML 保留。需新工单，可能需主库解析补充。
 5. **NMV 上屏**（依赖：产品确认是否需要显示；需新增只读视图字段）。若纳入，先 ADR 定义 schema 与生命周期，再增 `FrameView` 投影/版本和 GUI 图元。验收：启用 NMV 路网可观察到稳定身份与位置；旧 schema 被拒；无 NMV 路网 G1 不变。需产品裁决后立项。
 
@@ -185,9 +185,9 @@
 
 ### P0 后建议顺序
 
-1. 先做 **GUI 发布包与验证闭环**：已有核心 GUI 能力尚未进入发布包，窗口路径也未自动验证，可降低后续功能的交付风险。
-2. 再做 **信号配时 XML 导入/导出**：复用已落地模型，范围清晰；先核对真实文件格式，再立项。
-3. **车辆路径编辑与 NMV 上屏二选一**：依据产品价值及数据/视图依赖决定，不并行启动；大型编辑模块随后按真实样例和引用复杂度逐项拆分。
+1. ~~先做 **GUI 发布包与验证闭环**~~ ✅ 批次 163（T-919A/B，`a94eb6d`/`51cdc57`）已完成；剩余仅 CI 真实窗口 job（未证 runner 桌面能力，本地复验）。
+2. ~~再做 **信号配时 XML 导入/导出**~~ ✅ 批次 163（T-919C，`c1ac97d`）已完成。
+3. 下一步候选：**车辆路径编辑与 NMV 上屏二选一**（P1-4 / P1-5，仍未立项；依据产品价值及数据/视图依赖决定，不并行启动）；大型编辑模块随后按真实样例和引用复杂度逐项拆分。
 
 上述是研究建议，不代表已立项。当前唯一 GUI 技术债候选 TD-233 是应急车道跨 reload 持久化，属于偏离原版的 XML 扩展，需单独产品裁决，不并入默认顺序。
 

@@ -9,12 +9,12 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（TD-232 NMV 完整复刻已随批次 161 落地；剩余候选见 `TECH_DEBT.md` TD-233），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；TD-232 NMV 完整复刻已随批次 161 落地；剩余候选见 `TECH_DEBT.md` TD-233），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
 - **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
-- **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 路网编辑（标量字段、NMV 输入表、应急车道勾选、路段控制点几何编辑与画布拖拽预览，保序 XML 写回与校验；NMV 运行时为确定性简化模型）；`laneNum` 四模式增减、节点坐标表与连接器重建已于批次 156（T-911）补齐；画布拖动节点联动路段端点仍未立项（见 `TECH_DEBT.md`）；编辑器体验已补齐撤销/重做、保存前差异预览、快捷键、脏关闭确认与最近编辑列表。
+- **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 路网编辑（标量字段、NMV 输入表、应急车道勾选、路段控制点几何编辑与画布拖拽预览，保序 XML 写回与校验；NMV 运行时已随批次 161 按原版完整复刻）；`laneNum` 四模式增减、节点坐标表与连接器重建已于批次 156（T-911）补齐；画布拖动节点联动路段端点仍未立项（见 `TECH_DEBT.md`）；编辑器体验已补齐撤销/重做、保存前差异预览、快捷键、脏关闭确认、最近编辑列表、信号配时 XML 导入/导出。GUI 独立发布包与验证闭环见批次 163（`scripts/gui_dist_usage.md`、`tools/gui_smoke_check.py --archive`）；车辆路径编辑与 NMV 上屏仍未立项（见 `research/gui-gap-and-roadmap-2026-12-21.md`）。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
 ## 快速开始
@@ -45,8 +45,9 @@ D:\Desktop\ai-course\venv38\Scripts\python.exe main.py --mode baseline --net $NE
 cd gui
 cargo build --release --locked
 cargo test --release --locked
+cargo test --locked                              # debug 档（egui/epaint debug 断言也须绿；批次 163 起）
 
-# 启动窗口（默认 runs/highM_decoded.xml；--net / --dt 可覆盖）
+# 启动窗口（默认 runs/highM_decoded.xml；发布包内回落到随包 sample/m4_with_dcp.xml；--net / --dt 可覆盖）
 .\target\release\liikesim-gui.exe
 .\target\release\liikesim-gui.exe --net ..\runs\highM_decoded.xml --dt 0.1
 
@@ -55,9 +56,14 @@ cargo test --release --locked
 
 # 自动检查窗口冒烟 + WorkingSet 阈值（批次 158）：
 python tools\gui_smoke_check.py --exe .\gui\target\release\liikesim-gui.exe --net runs\highM_decoded.xml --seconds 8 --speed 4
+
+# 发布包干净解压窗口冒烟（批次 163 / T-919A）：
+python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --seconds 4 --speed 4
 ```
 
-窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-21，默认路网）：`--bench 1000` 的 `view_frame` p50 ≈ 5.9 µs / p99 ≈ 11.1 µs、16,761 steps/s；窗口 4x 播放 20 s 真实 UI 平均 67.6 fps、接受 646 帧、sim_time 64.5 s、工作集 113.1→113.6 MB（G0-3 决策记录见 `research/gui-g0-3-decision.md`）。GUI 验证自动化（批次 158，T-914 / TD-228+TD-229）：`--bench` 追加无窗 egui 布局 + tessellation 实测（`ui_egui_us` / `ui_egui_shapes_mean` / `ui_egui_vertices_mean`，不打开窗口）；`tools/gui_smoke_check.py` 启动真实窗口冒烟并解析 `[smoke]`、周期采样 WorkingSet、按阈值判定（exit 0/1/2，`--self-check` 10 条）；CI 新增 `gui` job（windows-latest）执行 GUI release build/test 与无窗布局基准（GPU 上屏耗时与 CI 真实窗口仍由本地/人工复验）。
+窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-21，默认路网）：`--bench 1000` 的 `view_frame` p50 ≈ 5.9 µs / p99 ≈ 11.1 µs、16,761 steps/s；窗口 4x 播放 20 s 真实 UI 平均 67.6 fps、接受 646 帧、sim_time 64.5 s、工作集 113.1→113.6 MB（G0-3 决策记录见 `research/gui-g0-3-decision.md`）。GUI 验证自动化（批次 158，T-914 / TD-228+TD-229）：`--bench` 追加无窗 egui 布局 + tessellation 实测（`ui_egui_us` / `ui_egui_shapes_mean` / `ui_egui_vertices_mean`，不打开窗口）；`tools/gui_smoke_check.py` 启动真实窗口冒烟并解析 `[smoke]`、周期采样 WorkingSet、按阈值判定（exit 0/1/2，`--self-check` 17 条含归档解析/路径穿越/绝对路径/盘符/坏 zip/缺 exe 拒绝）；CI `gui` job（windows-latest）执行 GUI release build/test、**debug test**（批次 163 起）与无窗布局基准（GPU 上屏耗时、真实窗口与 CI 真实窗口仍由本地/人工/`--archive` 复验）。
+
+批次 163（T-919A–C）：① GUI debug 套件 18 条 `TexturesDelta` 失败根因修复——无头 `egui::Context::run_ui` 返回的 `FullOutput` 被丢弃时 `textures_delta` 未清空，epaint 0.38.1 在 debug Drop 断言 panic；新增 `gui/src/lib.rs` 的 `run_ui_headless` 清空增量，22 处测试调用与 `bench.rs` 生产无头输出统一走该 helper 并加回归测试，debug/release GUI 测试均 166 全绿；② GUI 独立发布包 `scripts/package_gui_dist.ps1` → `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS；不改 headless 包），干净解压可启动、打开随包或用户指定路网并正常退出，`gui/src/lib.rs` 的 `default_network_path` 增加 exe 同目录 `sample/m4_with_dcp.xml` 回落；③ 信号配时 XML 导入/导出：主库 `NetworkEditModel::export_signal_timing_xml` / `import_signal_timings_xml`（原版 `<root><signalTimings><signalTiming .../>` 8 属性格式；明文/Base64/整份路网输入；6 必填属性 + `pedPhaseState`/`offset` 缺省；失败原子不改文档/表/dirty；真实样例 `tools/golden/timing_xml/example_timing_zl.xml` 8 条可往返；属性转义复用 `network_doc::escape_attr`，含换行/制表符字符引用）；GUI 信号配时折叠区新增「配时 XML」路径输入与「导入配时 XML」「导出配时 XML」按钮（导入入撤销快照、失败提示且不改表；空表/空路径/目标已存在/目标为当前路网均拒绝导出；临时文件+重命名写入）。
 
 ## 验证
 
