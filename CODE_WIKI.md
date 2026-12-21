@@ -141,10 +141,13 @@ src/
                  驱动 `dispatch`（批次 128 / T-128H）一个入口，落盘根 `C:\simfiles\` 由构造期注入、协议参数不参与；
                  **落盘根概念的单一 owner**：默认常量 `DEFAULT_RESULT_DIR` + `resolve_result_dir`（CLI 覆盖
                  优先，批次 144 / TD-218）
-  result_stats.rs 结果统计只读观察者（批次 157 / T-913A–C / TD-230）：相位通行能力（1600 veh/h × 相位时长/周期，
-                 图筛选 `黄灯 || duration != 3`）、相位延误/路口总延误、`edgeLaneDelayTimeList`、`exitTime`/`delayIndex`、
-                 `stopTimeList`；周期桶（`"{i+cycle}s"`）与 `-simdelay.csv` / `-simStopTimes.csv` 文本；
-                 经 `ResultRecorder::record_step` 每步只读 `Simulator` + `protocol_signal_intersections` / `protocol_next_conn`
+  result_stats.rs 结果统计只读观察者（批次 157 / T-913A–C / TD-230；批次 159 / T-915A–B）：
+                 相位通行能力（1600 veh/h × 相位时长/周期，图筛选 `黄灯 || duration != 3`）、相位延误/路口总延误、
+                 `edgeLaneDelayTimeList`、`exitTime`/`delayIndex`、`stopTimeList`；
+                 **周期分析单一 owner**：`CycleAnalytics`/`CycleBucket` + `ResultStats::cycle_analytics(time)`
+                 统一桶边界、延误/停车聚合与 `-simdelay.csv` / `-simStopTimes.csv` 格式化；GUI 快照只消费结果，
+                 不再自行分桶或拼 CSV；经 `ResultRecorder::record_step` 每步只读 `Simulator` +
+                 `protocol_signal_intersections` / `protocol_next_conn`
   server.rs      socket 传输层（accept loop、请求行帧 seam `read_request_line`：读时限/64 KiB 行上限/UTF-8、
                  响应写帧、`serve`）；调试请求日志 `LIIKESIM_LOG_REQ=1` 写进程 CWD 下 `_req.log`（相对路径，
                  不硬编码；批次 144 / TD-218）
