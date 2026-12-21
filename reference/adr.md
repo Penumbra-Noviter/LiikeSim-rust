@@ -428,3 +428,39 @@
   不在本 ADR 范围；
   ② 若未来 NMV 视图改按插入顺序（与 socket 一致）以对齐 `getNonMotorIdList`，则排序契约须连同版本号重定；
   ③ 若要求弧度口径 `angle`，应另加字段（或改语义）并再次升 schema，不得静默改现有字段口径。
+
+### ADR-17：`DetectorView` 补当前秒统计值（检测器实时值上屏，`VIEW_SCHEMA_VERSION` 4→5）（2026-12-22，批次 168 / A4）
+
+- **触发**：路线笔记 A4：静态采集点已上屏（批次 162），但 `FrameView.detectors` 只有静态身份
+  （`id` / `road_no` / `lane_no`），画布上看不到实时车辆数/平均速度；这些值只在结果面板
+  （走 socket `getSingleDataCaptureInfo` 的 1 s 窗口聚合）可见。
+
+- **可选方案**：
+  1. **A. GUI 另调 socket 聚合**：GUI 同进程持有 `Simulator`，但结果面板的查询路径需要 `&mut Simulator`
+     且是 1 s 窗口口径；画布每帧都要值，另起查询链会引入第二份口径与锁竞争。
+  2. **B. 放进 `StaticView`**：不可行，逐秒统计是运行期状态。
+  3. **C. 帧侧 `DetectorView` 追加当前秒字段 + 抬 `VIEW_SCHEMA_VERSION` 4→5**（选）。
+
+- **最终选择**：✅ **方案 C**（全自动档按推荐假设落盘，随最终汇报呈报）。
+
+- **实现要点**：
+  - `DetectorView` 增 `vehicle_num: i32`（`CapturePoint::num_at(sec)`，未记录=0）与
+    `average_speed: Option<f64>`（`CapturePoint::avg_at(sec)`；该秒无样本 `None`）。
+  - `sec = self.time.round() as i32`，与采样侧 `sample_capture_points` 写桶的 `sec` 同源（**不是**
+    `current_time()` 的 `time + time_step`）。
+  - **口径边界**：这是当前秒原始值；socket `getSingleDataCaptureInfo` 是 `interval` 窗口的按车数加权
+    聚合、空窗口回 `-1.0`（`detector_api` 的唯一 owner）。视图不复用其聚合，也不填 `-1.0` 哨兵。
+  - `SOURCE_FIELD_BINDINGS` 的 `CapturePoint → DetectorView` 的 `derived` 增两字段（源字段仍经
+    `num_at`/`avg_at` 访问器读，ignored 不变）。
+  - GUI：`render::draw_detector_values` 在采集点菱形下方画 `"{n}辆 {v:.1}m/s"` / `"{n}辆 —"`；
+    随 `capture_points` 图层开关；`OverlayStats` 增 `detector_values_drawn/skipped`。
+
+- **影响**：
+  - 正面：画布可实时看到采集点当前秒计数与均速；主库测试钉死「逐字段等于内核 num_at/avg_at、
+    无样本 0/None、换秒清零」；旧 schema 1/2/3/4 被拒。
+  - 代价：`FrameView` 字段集不兼容变更（`VIEW_SCHEMA_VERSION = 5`）；默认路径不调用 `view_frame` ⇒ G1 不变。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若产品要求画布显示 socket 1 s 窗口加权值，应另加字段（或改语义）并再次升 schema，不得静默复用；
+  ② 若未来 `time` 与采样桶对齐方式改变（例如改 `current_time()` 口径），`sec` 的取法须同步并重定本 ADR；
+  ③ 若采集点数量很大导致每帧投影变慢，可在投影侧缓存（但不得引入写状态破坏只读契约）。

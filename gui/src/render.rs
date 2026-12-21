@@ -324,6 +324,10 @@ pub struct OverlayStats {
     pub capture_points_drawn: usize,
     /// 缺路段/车道几何或位置非法的采集点数。
     pub capture_points_skipped: usize,
+    /// 已绘制采集点实时值标签数（当前秒车辆数/平均速度）。
+    pub detector_values_drawn: usize,
+    /// 缺采集点几何/位置非法/帧侧无对应检测器的采集点数。
+    pub detector_values_skipped: usize,
     /// 已绘制的路段编号标注数。
     pub route_labels: usize,
     /// 已绘制的连接器灯位号标注数。
@@ -343,6 +347,7 @@ const NMV_COLOR: Color32 = Color32::from_rgb(190, 130, 255);
 const NMV_DIRECTION_LEN: f64 = 2.0;
 const RSU_COLOR: Color32 = Color32::from_rgb(120, 200, 255);
 const CAPTURE_COLOR: Color32 = Color32::from_rgb(255, 230, 90);
+const DETECTOR_VALUE_COLOR: Color32 = Color32::from_rgb(255, 240, 150);
 const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
 
 /// 沿折线按弧长取点（`dist <= 0` 取首点，超过总长取末点）；空/非有限返回 `None`。
@@ -609,6 +614,48 @@ pub fn draw_capture_points(painter: &Painter, cam: &Camera, rect: Rect, view: &S
     (drawn, skipped)
 }
 
+/// 采集点实时值（当前秒车辆数 / 平均速度）：在采集点菱形下方显示 `"{n}辆 {v:.1}m/s"` 或 `"{n}辆 —"`。
+///
+/// 位置复用 `capture_point_world`；按 `id` 匹配 `frame.detectors`；缺几何/非有限坐标/帧侧无该检测器
+/// 计入 skipped（不画假标签）。`average_speed` 为 `None` 或非有限时显示 `—`。
+pub fn draw_detector_values(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &StaticView,
+    frame: &FrameView,
+) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for capture in &view.capture_points {
+        let Some(detector) = frame.detectors.iter().find(|d| d.id == capture.id) else {
+            skipped += 1;
+            continue;
+        };
+        let Some(world) = capture_point_world(view, capture) else {
+            skipped += 1;
+            continue;
+        };
+        let screen = cam.world_to_screen(world, rect);
+        if !(screen.x.is_finite() && screen.y.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        let text = match detector.average_speed {
+            Some(avg) if avg.is_finite() => format!("{}辆 {avg:.1}m/s", detector.vehicle_num),
+            _ => format!("{}辆 —", detector.vehicle_num),
+        };
+        painter.text(
+            screen + eframe::egui::vec2(7.0, 12.0),
+            eframe::egui::Align2::LEFT_CENTER,
+            text,
+            eframe::egui::FontId::proportional(11.0),
+            DETECTOR_VALUE_COLOR,
+        );
+        drawn += 1;
+    }
+    (drawn, skipped)
+}
+
 /// 标注：路段编号（车道中心线中点）与连接器灯位号（连接器末端旁）。
 pub fn draw_labels(
     painter: &Painter,
@@ -703,6 +750,11 @@ pub fn draw_overlays(
 ) -> OverlayStats {
     let mut stats = OverlayStats::default();
     if let Some(frame) = frame {
+        if options.capture_points {
+            let (drawn, skipped) = draw_detector_values(painter, cam, rect, view, frame);
+            stats.detector_values_drawn = drawn;
+            stats.detector_values_skipped = skipped;
+        }
         if options.lane_overlays {
             let (drawn, skipped) = draw_lane_overlays(painter, cam, rect, view, frame);
             stats.overlays_drawn = drawn;
@@ -1327,6 +1379,70 @@ mod tests {
             };
             let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
             assert_eq!((stats.nmv_drawn, stats.nmv_skipped), (0, 0));
+        });
+    }
+
+    #[test]
+    fn draw_detector_values_renders_labels_and_respects_capture_layer() {
+        use liikesim_rs::sim::view::{DetectorView, FrameEvents, FrameView};
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            let painter = ui.painter();
+            let mut cam = Camera::default();
+            let view = overlay_static();
+            cam.fit(&view.bounds, rect(), 10.0);
+            let mk = |detectors: Vec<DetectorView>| FrameView {
+                schema_version: VIEW_SCHEMA_VERSION,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: Vec::new(),
+                events: FrameEvents { departed: Vec::new(), arrived: Vec::new() },
+                signals: Vec::new(),
+                lane_overlays: Vec::new(),
+                rsu: None,
+                obstacles: Vec::new(),
+                people: Vec::new(),
+                detectors,
+                nmv: Vec::new(),
+            };
+            let frame = mk(vec![
+                DetectorView {
+                    id: 7,
+                    road_no: 1,
+                    lane_no: 1,
+                    vehicle_num: 3,
+                    average_speed: Some(8.25),
+                },
+                // 帧侧多出的检测器不参与静态采集点绘制。
+                DetectorView {
+                    id: 99,
+                    road_no: 1,
+                    lane_no: 1,
+                    vehicle_num: 1,
+                    average_speed: None,
+                },
+            ]);
+            assert_eq!(
+                draw_detector_values(painter, &cam, rect(), &view, &frame),
+                (1, 0),
+                "静态采集点 7 命中帧侧检测器 7 绘制标签"
+            );
+            let no_match = mk(Vec::new());
+            assert_eq!(
+                draw_detector_values(painter, &cam, rect(), &view, &no_match),
+                (0, 1),
+                "帧侧无对应检测器计 skipped"
+            );
+            // 随 capture_points 图层开关；关闭时计数归零。
+            let on = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &LayerOptions::default());
+            assert_eq!((on.detector_values_drawn, on.detector_values_skipped), (1, 0));
+            let off = LayerOptions {
+                capture_points: false,
+                ..LayerOptions::default()
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
+            assert_eq!((stats.detector_values_drawn, stats.detector_values_skipped), (0, 0));
         });
     }
 }

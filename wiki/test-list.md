@@ -850,18 +850,19 @@
 | `frame_obstacles_are_the_append_list_not_a_by_id_view` | `src/sim/view/tests.rs:761` |
 | `frame_nmv_projects_the_runtime_agents_sorted_by_id` | `src/sim/view/tests.rs:790` |
 | `view_frame_with_nmv_is_read_only` | `src/sim/view/tests.rs:856` |
-| `view_frame_is_read_only_against_a_parallel_simulator` | `src/sim/view/tests.rs:948` |
-| `view_frame_is_read_only_across_a_reset` | `src/sim/view/tests.rs:996` |
-| `view_frame_does_not_perturb_the_vehicle_id_sequence` | `src/sim/view/tests.rs:1034` |
-| `static_view_and_frame_view_survive_a_json_round_trip` | `src/sim/view/tests.rs:1059` |
-| `deserialization_rejects_an_older_schema_version` | `src/sim/view/tests.rs:1104` |
-| `deserialization_rejects_unknown_fields` | `src/sim/view/tests.rs:1129` |
-| `integer_typed_fields_serialize_without_a_decimal_point` | `src/sim/view/tests.rs:1167` |
-| `every_dto_declares_deny_unknown_fields` | `src/sim/view/tests.rs:1197` |
-| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1680` |
-| `degenerate_connector_has_empty_path_and_no_control` | `src/sim/view/tests.rs:1804` |
-| `empty_network_bounds_are_all_zero` | `src/sim/view/tests.rs:1852` |
-| `push_point_ignores_non_finite_and_keeps_finite_box` | `src/sim/view/tests.rs:1885` |
+| `frame_detector_views_carry_the_current_second_values` | `src/sim/view/tests.rs:899` |
+| `view_frame_is_read_only_against_a_parallel_simulator` | `src/sim/view/tests.rs:992` |
+| `view_frame_is_read_only_across_a_reset` | `src/sim/view/tests.rs:1040` |
+| `view_frame_does_not_perturb_the_vehicle_id_sequence` | `src/sim/view/tests.rs:1078` |
+| `static_view_and_frame_view_survive_a_json_round_trip` | `src/sim/view/tests.rs:1103` |
+| `deserialization_rejects_an_older_schema_version` | `src/sim/view/tests.rs:1148` |
+| `deserialization_rejects_unknown_fields` | `src/sim/view/tests.rs:1173` |
+| `integer_typed_fields_serialize_without_a_decimal_point` | `src/sim/view/tests.rs:1211` |
+| `every_dto_declares_deny_unknown_fields` | `src/sim/view/tests.rs:1241` |
+| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1724` |
+| `degenerate_connector_has_empty_path_and_no_control` | `src/sim/view/tests.rs:1848` |
+| `empty_network_bounds_are_all_zero` | `src/sim/view/tests.rs:1896` |
+| `push_point_ignores_non_finite_and_keeps_finite_box` | `src/sim/view/tests.rs:1929` |
 | `trim_bsms_drops_oldest_when_over_capacity` | `src/sim/vsl.rs:591` |
 | `build_vsl_zone_tail_is_capped_at_100m` | `src/sim/vsl.rs:612` |
 | `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road` | `src/sim/vsl.rs:642` |
@@ -935,5 +936,5 @@
 | `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
 | `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
 
-共 **924** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+共 **925** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
 <!-- doc_sync:end -->

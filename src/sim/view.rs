@@ -56,8 +56,9 @@ use crate::network::{ConnKind, Network};
 /// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）；
 /// `3` = 批次 147 / ADR-15 —— `SignalStateView` 补运行期相位时钟字段
 /// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）；
-/// `4` = 批次 166 / ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）。
-pub const VIEW_SCHEMA_VERSION: u32 = 4;
+/// `4` = 批次 166 / ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）；
+/// `5` = 批次 168 / ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）。
+pub const VIEW_SCHEMA_VERSION: u32 = 5;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -837,7 +838,13 @@ pub struct NmvView {
     pub external_controlled: bool,
 }
 
-/// 一个采集点的静态身份（逐秒统计不进本帧：见模块文档「刻意不做」）。
+/// 一个采集点在某帧的身份与**当前秒**统计值（历史逐秒表不进本帧，结果面板走 socket/结果快照）。
+///
+/// `vehicle_num` / `average_speed` 取自内核 `CapturePoint::num_at(sec)` / `avg_at(sec)`，
+/// `sec = self.time.round() as i32`——与采样侧 `sample_capture_points` 写桶的 `sec` 同源。
+/// **不是** socket `getSingleDataCaptureInfo` 的
+/// `interval` 窗口聚合口径（后者是 `Σ(avg×num)/Σnum` 的按车数加权、空窗口回 `-1.0`）；
+/// 需要窗口聚合请走 `detector_api`。`average_speed` 为 `None` = 该秒无均速样本。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DetectorView {
@@ -847,6 +854,10 @@ pub struct DetectorView {
     pub road_no: i32,
     /// 所属车道号。
     pub lane_no: i32,
+    /// 当前秒（`Simulator::time.round()`）该采集点记录到的车辆数（未记录 = 0）。
+    pub vehicle_num: i32,
+    /// 当前秒的平均速度（m/s）；该秒无样本为 `None`。
+    pub average_speed: Option<f64>,
 }
 
 /// 帧视图：每步一帧的**全部运行期状态**。
@@ -902,7 +913,7 @@ pub struct FrameView {
     pub obstacles: Vec<ObstacleView>,
     /// 行人，按 `id` 升序。
     pub people: Vec<PersonView>,
-    /// 采集点身份，按 `id` 升序。
+    /// 采集点身份与当前秒统计值，按 `id` 升序。
     pub detectors: Vec<DetectorView>,
     /// 非机动车（NMV）个体，按 `id` 升序（ADR-16，schema 4）。
     ///
@@ -977,18 +988,23 @@ impl super::Simulator {
                 })
                 .collect(),
             people: self.person_views(),
-            detectors: self
-                .detector
-                .id_list()
-                .into_iter()
-                .filter_map(|id| {
-                    self.detector.point(id).map(|p| DetectorView {
-                        id,
-                        road_no: p.road_no(),
-                        lane_no: p.lane_no(),
+            detectors: {
+                // 当前整秒与采样侧 `sample_capture_points` 的 `sec = self.time.round() as i32` 同源。
+                let sec = self.time.round() as i32;
+                self.detector
+                    .id_list()
+                    .into_iter()
+                    .filter_map(|id| {
+                        self.detector.point(id).map(|p| DetectorView {
+                            id,
+                            road_no: p.road_no(),
+                            lane_no: p.lane_no(),
+                            vehicle_num: p.num_at(sec),
+                            average_speed: p.avg_at(sec),
+                        })
                     })
-                })
-                .collect(),
+                    .collect()
+            },
             // NMV：只读投影 `NmvRuntime::agents()`，按 id 升序（与 socket id 列表的插入序不同）。
             // 运行时未绑定或没有在网个体 ⇒ 空表。投影不调 RNG、不 step。
             nmv: {

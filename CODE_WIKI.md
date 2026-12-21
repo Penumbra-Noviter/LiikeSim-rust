@@ -88,10 +88,10 @@ src/
                                       `parse_port_arg`、`parse_seed` / `DEFAULT_SIM_SEED`（批次 133 / T-133C；批次 134 / T-134A 收 seed 解析；
                                       `sim.rs` 经 `pub use` 重导出；测试片段 `sim/tests/config.rs` 11 条）
                    sim/view.rs        只读投影唯一 owner（`pub mod view`，批次 139 / T-139A–C）：`StaticView`（路网骨架 +
-                                      静态状态表）+ `FrameView`（每步一帧全部运行期状态，含 `nmv: Vec<NmvView>`（批次 166 / ADR-16，按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`））；入口
+                                      静态状态表）+ `FrameView`（每步一帧全部运行期状态，含 `nmv: Vec<NmvView>`（批次 166 / ADR-16，按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）与 `detectors[].vehicle_num/average_speed`（批次 168 / ADR-17，当前秒 `time.round()` 的 `num_at`/`avg_at`，非 socket 窗口聚合））；入口
                                       `StaticView::from_network(&Network, dt)` / `Simulator::view_static(&self)` /
                                       `Simulator::view_frame(&self, seq)`；DTO 全部 `pub` 字段 + serde
-                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION = 4` 随帧带出（旧 1/2/3 被拒）；几何与车辆位姿
+                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION = 5` 随帧带出（旧 1/2/3/4 被拒）；几何与车辆位姿
                                       走 `geom` seam 与 `sim/observer.rs`，不另算一套；**DTO ↔ 源类型字段集绑定**：测试侧
                                       `SOURCE_FIELD_BINDINGS`（18 条 = 静态 8 + 帧侧 10，跨 9 个源文件；
                                       projected/nested/ignored/derived，含私有字段；
@@ -261,14 +261,14 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim/tests/zipper.rs` | 622 |
 | `src/sim/tests.rs` | 4585 |
 | `src/sim/vehicle.rs` | 557 |
-| `src/sim/view/tests.rs` | 1944 |
-| `src/sim/view.rs` | 1087 |
+| `src/sim/view/tests.rs` | 1988 |
+| `src/sim/view.rs` | 1103 |
 | `src/sim/vsl.rs` | 884 |
 | `src/sim/zipper.rs` | 330 |
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **60237** |
+| **合计** | **60297** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

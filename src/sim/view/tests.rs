@@ -892,6 +892,50 @@
         );
     }
 
+    /// 批次 168 / ADR-17：`FrameView.detectors` 带当前秒（`time.round()`）的车辆数与平均速度，
+    /// 逐字段等于内核 `num_at` / `avg_at`；无样本 `0 / None`；换秒后旧秒值不再出现。
+    ///
+    /// 可失败性：漏填 / 取错秒（用 `current_time()` 而非 `time`）/ `None` 填成 `-1.0` / 换秒不清旧值 ⇒ 必红。
+    #[test]
+    fn frame_detector_views_carry_the_current_second_values() {
+        let net = net_with_points(300.0, 2, &[(30, 1, 1, 100.0), (10, 1, 2, 50.0)]);
+        let mut sim = Simulator::new(net, 0.1);
+        sim.set_test_time(3.0);
+        // 第 3 秒：采集点 30 记录 2 辆车（速度 10 与 20 ⇒ 均值 15），采集点 10 无样本。
+        sim.detector.sample(1, 1, 99.0, 101.0, 10.0, 3);
+        sim.detector.sample(1, 1, 99.0, 101.0, 20.0, 3);
+        let f = sim.view_frame(0);
+        let ids: Vec<i32> = f.detectors.iter().map(|d| d.id).collect();
+        assert_eq!(ids, vec![10, 30], "detectors 按 id 升序");
+        let d30 = f.detectors.iter().find(|d| d.id == 30).expect("采集点 30");
+        let p30 = sim.detector.point(30).expect("内核采集点 30");
+        assert_eq!(d30.vehicle_num, 2, "当前秒车辆数");
+        assert_eq!(d30.vehicle_num, p30.num_at(3), "逐字段等于内核 num_at");
+        assert_eq!(d30.average_speed, Some(15.0), "当前秒按车等权均值 (10+20)/2");
+        assert_eq!(d30.average_speed, p30.avg_at(3), "逐字段等于内核 avg_at");
+        assert_eq!((d30.road_no, d30.lane_no), (1, 1));
+        let d10 = f.detectors.iter().find(|d| d.id == 10).expect("采集点 10");
+        assert_eq!(d10.vehicle_num, 0, "无样本秒车辆数 0");
+        assert_eq!(d10.average_speed, None, "无样本秒均速为 None（不是 -1.0）");
+
+        // 换到第 4 秒：旧秒值不再出现。
+        sim.set_test_time(4.0);
+        let f4 = sim.view_frame(1);
+        let d30_4 = f4.detectors.iter().find(|d| d.id == 30).expect("采集点 30");
+        assert_eq!(d30_4.vehicle_num, 0, "换秒后车辆数清零");
+        assert_eq!(d30_4.average_speed, None, "换秒后无旧均速");
+
+        // 第 4 秒记录单样本：均值=该样本速度。
+        sim.detector.sample(1, 2, 49.0, 51.0, 7.5, 4);
+        let f5 = sim.view_frame(2);
+        let d10_5 = f5.detectors.iter().find(|d| d.id == 10).expect("采集点 10");
+        assert_eq!(d10_5.vehicle_num, 1);
+        assert_eq!(d10_5.average_speed, Some(7.5));
+        let d30_5 = f5.detectors.iter().find(|d| d.id == 30).expect("采集点 30");
+        assert_eq!(d30_5.vehicle_num, 0, "未在新秒记录的采集点仍为 0");
+        assert_eq!(d30_5.average_speed, None);
+    }
+
     // ---- 只读等价性（G1 的行为证据） ----
 
     /// 有真实交通的合成路网：一条 300 m 双车道路 + 需求源。
@@ -1099,7 +1143,7 @@
     ///
     /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
     /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
-    /// 这里用**字面量 1 / 2 / 3**（ADR-13 之前 / ADR-15 之前 / ADR-16 之前）构造旧帧，
+    /// 这里用**字面量 1 / 2 / 3 / 4**（ADR-13 / ADR-15 / ADR-16 / ADR-17 之前）构造旧帧，
     /// 不随 `VIEW_SCHEMA_VERSION` 漂移。
     #[test]
     fn deserialization_rejects_an_older_schema_version() {
@@ -1110,7 +1154,7 @@
             VIEW_SCHEMA_VERSION
         );
         serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
-        for old in [1, 2, 3] {
+        for old in [1, 2, 3, 4] {
             let older = good.replace(
                 &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
                 &format!(r#""schema_version":{old}"#),
@@ -1581,7 +1625,7 @@
             // 私有字段：`spec` 经 `road_no()` / `lane_no()` 访问器读；`id` 来自 `DetectorTable::id_list()` 键；
             // 两个统计表帧侧不投影。
             ignored: &["spec", "vehicle_num", "vehicle_average_speed"],
-            derived: &["id", "road_no", "lane_no"],
+            derived: &["id", "road_no", "lane_no", "vehicle_num", "average_speed"],
         },
         FieldBinding {
             source: "NmvAgent",
