@@ -33,12 +33,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::java_number::float_text as java_float_text;
 use crate::network::{ConnKind, Connector, Network};
 use crate::signal::{Intersection, Light};
 use crate::sim::{Conn, Simulator};
 
 /// 饱和流率（veh/h）：`3600 / 2.25 = 1600`（`SimPropertyConst.saturatedThw = 2.25f`）。
 pub const SATURATION_FLOW: f32 = 1600.0;
+/// `-simdelay.csv` 表头（逐字，`SimResultUtilsV3.java:640`）。
+pub const DELAY_HEADER: &str = "路段编号,车道编号,时间(s),延迟指数";
+/// `-simStopTimes.csv` 表头（逐字，`SimResultUtilsV3.java:661`）。
+pub const STOP_TIMES_HEADER: &str = "路段编号,车道编号,时间(s),停车次数";
+/// 行尾（与 `result.rs` 的 `CRLF` 同口径：Windows `BufferedWriter.newLine()`）。
+pub const CRLF: &str = "\r\n";
 
 /// 单辆车在观察者内的历史状态（跨步）。
 #[derive(Debug, Clone)]
@@ -260,6 +267,111 @@ impl ResultStats {
             .as_ref()
             .and_then(|t| t.signal_cycle.get(&edge).copied())
     }
+
+    /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`；
+    /// 返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
+    pub fn cycle_delay_index_rows(
+        &self,
+        edge: i32,
+        lane: i32,
+        cycle: i32,
+        time: i32,
+    ) -> Vec<(String, f64)> {
+        if cycle <= 0 || time <= 0 {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        let mut i: i32 = 0;
+        while i < time {
+            let lo = f64::from(i);
+            let hi = f64::from(i + cycle);
+            let mut sum = 0.0f64;
+            for (&(e, l, link_index), times) in &self.exit_time {
+                if e != edge || l != lane {
+                    continue;
+                }
+                for (vid, t) in times {
+                    if *t < lo || *t >= hi {
+                        continue;
+                    }
+                    if let Some(di) = self
+                        .delay_index
+                        .get(&(e, l, link_index))
+                        .and_then(|m| m.get(vid))
+                    {
+                        sum += *di;
+                    }
+                }
+            }
+            // 原版 `Double di` 求和后 `Float.valueOf(di.floatValue())` 写入图与文件。
+            rows.push((format!("{}s", i + cycle), f64::from(sum as f32)));
+            i += cycle;
+        }
+        rows
+    }
+
+    /// 周期-停车次数桶：返回 `(标签 "{i+cycle}s", 该车道该桶内停车事件数)`。
+    pub fn cycle_stop_rows(
+        &self,
+        edge: i32,
+        lane: i32,
+        cycle: i32,
+        time: i32,
+    ) -> Vec<(String, f64)> {
+        if cycle <= 0 || time <= 0 {
+            return Vec::new();
+        }
+        let times = self.stop_times.get(&(edge, lane));
+        let mut rows = Vec::new();
+        let mut i: i32 = 0;
+        while i < time {
+            let lo = i as f32;
+            let hi = (i + cycle) as f32;
+            let count = times
+                .map(|list| list.iter().filter(|t| **t >= lo && **t < hi).count())
+                .unwrap_or(0);
+            rows.push((format!("{}s", i + cycle), count as f64));
+            i += cycle;
+        }
+        rows
+    }
+
+    /// `<millis>-simdelay.csv` 的全文（表头逐字 + CRLF + 桶行；值走 `java_float_text`）。
+    pub fn delay_csv_text(&self, edge: i32, lane: i32, cycle: i32, time: i32) -> String {
+        csv_text(
+            DELAY_HEADER,
+            edge,
+            lane,
+            &self.cycle_delay_index_rows(edge, lane, cycle, time),
+        )
+    }
+
+    /// `<millis>-simStopTimes.csv` 的全文（表头逐字 + CRLF + 桶行）。
+    pub fn stop_csv_text(&self, edge: i32, lane: i32, cycle: i32, time: i32) -> String {
+        csv_text(
+            STOP_TIMES_HEADER,
+            edge,
+            lane,
+            &self.cycle_stop_rows(edge, lane, cycle, time),
+        )
+    }
+}
+
+fn csv_text(header: &str, edge: i32, lane: i32, rows: &[(String, f64)]) -> String {
+    let mut out = String::new();
+    out.push_str(header);
+    out.push_str(CRLF);
+    for (label, value) in rows {
+        out.push_str(&format!(
+            "{},{},{},{}{}",
+            edge,
+            lane,
+            label,
+            java_float_text(*value as f32),
+            CRLF
+        ));
+    }
+    out
 }
 
 fn mean_f32(list: &[f32]) -> f32 {
@@ -949,6 +1061,39 @@ mod tests {
         assert!(p1.mean_delay > 0.0, "绿灯相位应累计延误");
         let p2 = pd.iter().find(|r| r.node == 7 && r.phase == 2).unwrap();
         assert_eq!(p2.mean_delay, 0.0);
+    }
+
+    #[test]
+    fn cycle_buckets_and_csv_texts_match_source_format() {
+        let mut stats = ResultStats::default();
+        stats
+            .exit_time
+            .insert((1, 2, 3), BTreeMap::from([("a".into(), 4.0), ("b".into(), 10.0)]));
+        stats
+            .delay_index
+            .insert((1, 2, 3), BTreeMap::from([("a".into(), 1.5), ("b".into(), 2.25)]));
+        stats.stop_times.insert((1, 2), vec![4.0, 10.0, 10.5]);
+        let rows = stats.cycle_delay_index_rows(1, 2, 10, 25);
+        assert_eq!(rows.len(), 3, "time=25 cycle=10 ⇒ 桶 [0,10) [10,20) [20,30)");
+        assert_eq!(rows[0], ("10s".into(), 1.5));
+        assert_eq!(rows[1], ("20s".into(), 2.25));
+        assert_eq!(rows[2], ("30s".into(), 0.0));
+        let stops = stats.cycle_stop_rows(1, 2, 10, 25);
+        assert_eq!(stops[0], ("10s".into(), 1.0));
+        assert_eq!(stops[1], ("20s".into(), 2.0));
+        assert_eq!(
+            stats.delay_csv_text(1, 2, 10, 25),
+            "路段编号,车道编号,时间(s),延迟指数\r\n1,2,10s,1.5\r\n1,2,20s,2.25\r\n1,2,30s,0.0\r\n"
+        );
+        assert_eq!(
+            stats.stop_csv_text(1, 2, 10, 25),
+            "路段编号,车道编号,时间(s),停车次数\r\n1,2,10s,1.0\r\n1,2,20s,2.0\r\n1,2,30s,0.0\r\n"
+        );
+        assert_eq!(
+            stats.delay_csv_text(1, 2, 0, 25),
+            "路段编号,车道编号,时间(s),延迟指数\r\n"
+        );
+        assert!(stats.cycle_stop_rows(1, 2, 10, 0).is_empty());
     }
 
     #[test]
