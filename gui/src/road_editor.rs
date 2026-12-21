@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, ExpectedSpeedEdit, GreenbeltEdit,
-    LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, QueueCounterEdit,
-    RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit, StaticCarRouteEdit, TransectEdit,
-    format_geom, parse_geom_text,
+    LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, PedAreaEdit,
+    PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
+    StaticCarRouteEdit, TransectEdit, format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -131,6 +131,12 @@ enum EditorCommand {
     AddExpectedSpeed,
     UpdateExpectedSpeed(usize),
     RemoveExpectedSpeed(usize),
+    AddPedArea,
+    UpdatePedArea(usize),
+    RemovePedArea(usize),
+    AddPedInput,
+    UpdatePedInput(usize),
+    RemovePedInput(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -187,6 +193,12 @@ impl EditorCommand {
             EditorCommand::AddExpectedSpeed => "新增期望速度",
             EditorCommand::UpdateExpectedSpeed(_) => "修改期望速度",
             EditorCommand::RemoveExpectedSpeed(_) => "删除期望速度",
+            EditorCommand::AddPedArea => "新增行人区",
+            EditorCommand::UpdatePedArea(_) => "修改行人区",
+            EditorCommand::RemovePedArea(_) => "删除行人区",
+            EditorCommand::AddPedInput => "新增行人输入",
+            EditorCommand::UpdatePedInput(_) => "修改行人输入",
+            EditorCommand::RemovePedInput(_) => "删除行人输入",
             EditorCommand::AddSignalTiming => "新增信号配时",
             EditorCommand::UpdateSignalTiming(_) => "修改信号配时",
             EditorCommand::RemoveSignalTiming(_) => "删除信号配时",
@@ -430,6 +442,86 @@ impl CapturePointRow {
             node_id: parse_i32(&self.node_id, "节点号")?,
             road_no: parse_i32(&self.road_no, "路段号")?,
             lane_no: parse_i32(&self.lane_no, "车道号")?,
+        })
+    }
+}
+
+/// 行人区（`<pedInfos>/<pedAreas>/<area>`）草稿行。
+#[derive(Clone)]
+struct PedAreaRow {
+    id: String,
+    length: String,
+    x: String,
+    y: String,
+}
+
+impl PedAreaRow {
+    fn from_edit(e: &PedAreaEdit) -> Self {
+        Self {
+            id: e.id.to_string(),
+            length: e.length.to_string(),
+            x: e.x.to_string(),
+            y: e.y.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            id: "1".into(),
+            length: "10".into(),
+            x: "0".into(),
+            y: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<PedAreaEdit, String> {
+        Ok(PedAreaEdit {
+            id: parse_i32(&self.id, "行人区编号")?,
+            length: parse_f64(&self.length, "行人区边长")?,
+            x: parse_f64(&self.x, "行人区 x")?,
+            y: parse_f64(&self.y, "行人区 y")?,
+        })
+    }
+}
+
+/// 行人输入（`<pedInfos>/<pedInputs>/<pedInput>`）草稿行。
+#[derive(Clone)]
+struct PedInputRow {
+    area_id: String,
+    node_id: String,
+    start_time: String,
+    end_time: String,
+    volume: String,
+}
+
+impl PedInputRow {
+    fn from_edit(e: &PedInputEdit) -> Self {
+        Self {
+            area_id: e.area_id.to_string(),
+            node_id: e.node_id.to_string(),
+            start_time: e.start_time.to_string(),
+            end_time: e.end_time.to_string(),
+            volume: e.volume.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            area_id: "1".into(),
+            node_id: "0".into(),
+            start_time: "0".into(),
+            end_time: "0".into(),
+            volume: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<PedInputEdit, String> {
+        Ok(PedInputEdit {
+            area_id: parse_i32(&self.area_id, "行人输入行人区")?,
+            node_id: parse_i32(&self.node_id, "行人输入路口")?,
+            start_time: parse_i32(&self.start_time, "行人输入起始时间")?,
+            end_time: parse_i32(&self.end_time, "行人输入结束时间")?,
+            volume: parse_i32(&self.volume, "行人输入人次")?,
         })
     }
 }
@@ -874,6 +966,10 @@ struct EditorSnapshot {
     queue_counters: Vec<QueueCounterRow>,
     /// 期望速度草稿（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
     expected_speeds: Vec<ExpectedSpeedRow>,
+    /// 行人区草稿（`<pedInfos>/<pedAreas>/<area>` 文档顺序）。
+    ped_areas: Vec<PedAreaRow>,
+    /// 行人输入草稿（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
+    ped_inputs: Vec<PedInputRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -886,6 +982,8 @@ struct EditorSnapshot {
     new_transect: TransectRow,
     new_queue_counter: QueueCounterRow,
     new_expected_speed: ExpectedSpeedRow,
+    new_ped_area: PedAreaRow,
+    new_ped_input: PedInputRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -943,6 +1041,12 @@ struct EditorSession {
     /// 期望速度草稿。
     expected_speeds: Vec<ExpectedSpeedRow>,
     new_expected_speed: ExpectedSpeedRow,
+    /// 行人区草稿。
+    ped_areas: Vec<PedAreaRow>,
+    new_ped_area: PedAreaRow,
+    /// 行人输入草稿。
+    ped_inputs: Vec<PedInputRow>,
+    new_ped_input: PedInputRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -1059,6 +1163,12 @@ impl EditorSession {
             .iter()
             .map(ExpectedSpeedRow::from_edit)
             .collect();
+        let ped_areas: Vec<PedAreaRow> = model.ped_areas().iter().map(PedAreaRow::from_edit).collect();
+        let ped_inputs: Vec<PedInputRow> = model
+            .ped_inputs()
+            .iter()
+            .map(PedInputRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -1075,6 +1185,8 @@ impl EditorSession {
             transects: transects.clone(),
             queue_counters: queue_counters.clone(),
             expected_speeds: expected_speeds.clone(),
+            ped_areas: ped_areas.clone(),
+            ped_inputs: ped_inputs.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
@@ -1085,6 +1197,8 @@ impl EditorSession {
             new_transect: TransectRow::empty(),
             new_queue_counter: QueueCounterRow::empty(),
             new_expected_speed: ExpectedSpeedRow::empty(),
+            new_ped_area: PedAreaRow::empty(),
+            new_ped_input: PedInputRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -1115,6 +1229,10 @@ impl EditorSession {
             new_queue_counter: QueueCounterRow::empty(),
             expected_speeds,
             new_expected_speed: ExpectedSpeedRow::empty(),
+            ped_areas,
+            new_ped_area: PedAreaRow::empty(),
+            ped_inputs,
+            new_ped_input: PedInputRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -1147,6 +1265,8 @@ impl EditorSession {
             transects: self.transects.clone(),
             queue_counters: self.queue_counters.clone(),
             expected_speeds: self.expected_speeds.clone(),
+            ped_areas: self.ped_areas.clone(),
+            ped_inputs: self.ped_inputs.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
@@ -1157,6 +1277,8 @@ impl EditorSession {
             new_transect: self.new_transect.clone(),
             new_queue_counter: self.new_queue_counter.clone(),
             new_expected_speed: self.new_expected_speed.clone(),
+            new_ped_area: self.new_ped_area.clone(),
+            new_ped_input: self.new_ped_input.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -1177,6 +1299,8 @@ impl EditorSession {
         self.transects = snapshot.transects;
         self.queue_counters = snapshot.queue_counters;
         self.expected_speeds = snapshot.expected_speeds;
+        self.ped_areas = snapshot.ped_areas;
+        self.ped_inputs = snapshot.ped_inputs;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
@@ -1187,6 +1311,8 @@ impl EditorSession {
         self.new_transect = snapshot.new_transect;
         self.new_queue_counter = snapshot.new_queue_counter;
         self.new_expected_speed = snapshot.new_expected_speed;
+        self.new_ped_area = snapshot.new_ped_area;
+        self.new_ped_input = snapshot.new_ped_input;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -1910,6 +2036,55 @@ impl EditorSession {
                 ));
             }
         }
+        // 行人区：按索引对比基线模型。
+        let base_pa = self.baseline.model.ped_areas();
+        let cur_pa = self.model.ped_areas();
+        for i in 0..base_pa.len().max(cur_pa.len()) {
+            match (base_pa.get(i), cur_pa.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "行人区 新增 #{}: id={} 边长{} 位置({},{})",
+                    i + 1,
+                    n.id,
+                    n.length,
+                    n.x,
+                    n.y
+                )),
+                (Some(o), None) => out.push(format!("行人区 删除 #{}: id={}", i + 1, o.id)),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "行人区 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
+        // 行人输入：按索引对比基线模型。
+        let base_pi = self.baseline.model.ped_inputs();
+        let cur_pi = self.model.ped_inputs();
+        for i in 0..base_pi.len().max(cur_pi.len()) {
+            match (base_pi.get(i), cur_pi.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "行人输入 新增 #{}: 区域{} 路口{} 时间{}..{} 人次{}",
+                    i + 1,
+                    n.area_id,
+                    n.node_id,
+                    n.start_time,
+                    n.end_time,
+                    n.volume
+                )),
+                (Some(o), None) => out.push(format!(
+                    "行人输入 删除 #{}: 区域{} 时间{}..{}",
+                    i + 1,
+                    o.area_id,
+                    o.start_time,
+                    o.end_time
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "行人输入 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -2212,6 +2387,50 @@ impl EditorSession {
     fn remove_expected_speed(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_expected_speed(index)?;
         self.expected_speeds.remove(index);
+        Ok(())
+    }
+
+    fn add_ped_area(&mut self) -> Result<(), String> {
+        let edit = self.new_ped_area.parse()?;
+        self.model.add_ped_area(edit)?;
+        self.ped_areas.push(self.new_ped_area.clone());
+        Ok(())
+    }
+
+    fn update_ped_area(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .ped_areas
+            .get(index)
+            .ok_or_else(|| format!("行人区索引越界: {index}"))?
+            .parse()?;
+        self.model.update_ped_area(index, edit)
+    }
+
+    fn remove_ped_area(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_ped_area(index)?;
+        self.ped_areas.remove(index);
+        Ok(())
+    }
+
+    fn add_ped_input(&mut self) -> Result<(), String> {
+        let edit = self.new_ped_input.parse()?;
+        self.model.add_ped_input(edit)?;
+        self.ped_inputs.push(self.new_ped_input.clone());
+        Ok(())
+    }
+
+    fn update_ped_input(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .ped_inputs
+            .get(index)
+            .ok_or_else(|| format!("行人输入索引越界: {index}"))?
+            .parse()?;
+        self.model.update_ped_input(index, edit)
+    }
+
+    fn remove_ped_input(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_ped_input(index)?;
+        self.ped_inputs.remove(index);
         Ok(())
     }
 
@@ -3195,6 +3414,20 @@ impl RoadEditor {
             EditorCommand::RemoveExpectedSpeed(index) => {
                 self.apply_table_command(|s| s.remove_expected_speed(index))
             }
+            EditorCommand::AddPedArea => self.apply_table_command(|s| s.add_ped_area()),
+            EditorCommand::UpdatePedArea(index) => {
+                self.apply_table_command(|s| s.update_ped_area(index))
+            }
+            EditorCommand::RemovePedArea(index) => {
+                self.apply_table_command(|s| s.remove_ped_area(index))
+            }
+            EditorCommand::AddPedInput => self.apply_table_command(|s| s.add_ped_input()),
+            EditorCommand::UpdatePedInput(index) => {
+                self.apply_table_command(|s| s.update_ped_input(index))
+            }
+            EditorCommand::RemovePedInput(index) => {
+                self.apply_table_command(|s| s.remove_ped_input(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -3955,6 +4188,10 @@ impl RoadEditor {
         let mut queue_counter_action: Option<(usize, bool)> = None;
         let mut want_add_expected_speed = false;
         let mut expected_speed_action: Option<(usize, bool)> = None;
+        let mut want_add_ped_area = false;
+        let mut ped_area_action: Option<(usize, bool)> = None;
+        let mut want_add_ped_input = false;
+        let mut ped_input_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -4995,6 +5232,155 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("行人区（pedAreas）")
+                .id_salt("road_editor_ped_areas")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 / 边长 / x / y（`<pedInfos>/<pedAreas>/<area>`，只改已知属性）");
+                    for (idx, row) in session.ped_areas.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.id, 40.0),
+                                (&mut row.length, 60.0),
+                                (&mut row.x, 70.0),
+                                (&mut row.y, 70.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_ped_area",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                ped_area_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            ped_area_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_ped_area;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.id, 40.0),
+                            (&mut row.length, 60.0),
+                            (&mut row.x, 70.0),
+                            (&mut row.y, 70.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique(("road_editor_ped_area_new", field_idx)))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_ped_area = true;
+                        }
+                    });
+                });
+
+            egui::CollapsingHeader::new("行人输入（pedInputs）")
+                .id_salt("road_editor_ped_inputs")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：行人区 / 路口 / 起始 / 结束 / 人次（`<pedInfos>/<pedInputs>/<pedInput>`）");
+                    for (idx, row) in session.ped_inputs.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.area_id, 40.0),
+                                (&mut row.node_id, 40.0),
+                                (&mut row.start_time, 50.0),
+                                (&mut row.end_time, 50.0),
+                                (&mut row.volume, 50.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_ped_input",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                ped_input_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            ped_input_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_ped_input;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.area_id, 40.0),
+                            (&mut row.node_id, 40.0),
+                            (&mut row.start_time, 50.0),
+                            (&mut row.end_time, 50.0),
+                            (&mut row.volume, 50.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_ped_input_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_ped_input = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -5506,6 +5892,48 @@ impl RoadEditor {
                 EditorCommand::RemoveExpectedSpeed(idx)
             } else {
                 EditorCommand::UpdateExpectedSpeed(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_ped_area {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddPedArea),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = ped_area_action {
+            let command = if remove {
+                EditorCommand::RemovePedArea(idx)
+            } else {
+                EditorCommand::UpdatePedArea(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_ped_input {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddPedInput),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = ped_input_action {
+            let command = if remove {
+                EditorCommand::RemovePedInput(idx)
+            } else {
+                EditorCommand::UpdatePedInput(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -6344,6 +6772,8 @@ mod tests {
             EditorCommand::AddTransect,
             EditorCommand::AddQueueCounter,
             EditorCommand::AddExpectedSpeed,
+            EditorCommand::AddPedArea,
+            EditorCommand::AddPedInput,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -6370,6 +6800,8 @@ mod tests {
             (egui::Id::unique(("road_editor_transect", 0usize, 0usize)), "断面"),
             (egui::Id::unique(("road_editor_queue_counter", 0usize, 0usize)), "排队计数器"),
             (egui::Id::unique(("road_editor_expected_speed", 0usize, 0usize)), "期望速度"),
+            (egui::Id::unique(("road_editor_ped_area", 0usize, 0usize)), "行人区"),
+            (egui::Id::unique(("road_editor_ped_input", 0usize, 0usize)), "行人输入"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -7348,6 +7780,147 @@ mod tests {
             empty.snap_geometry_point(0, 1.0, 2.0, 5.0),
             [1.0, 2.0],
             "无会话原样返回"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn ped_area_and_input_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0" keep="x"/><area id="2" length="20" x="5" y="5"/></pedAreas><zebraCrossings><zebraCrossing id="9" nodeId="2" roadNo="1"/></zebraCrossings><pedInputs><pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/></pedInputs></pedInfos></root>"#;
+        let p = temp_file_with("ped_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.ped_areas.len(), 2);
+            assert_eq!(s.ped_inputs.len(), 1);
+            assert_eq!(s.ped_areas[0].id, "1");
+            assert_eq!(s.ped_inputs[0].area_id, "1");
+            assert_eq!(s.ped_inputs[0].volume, "5");
+        }
+        // 修改行人区 → 应用（快照在编辑前）
+        let before = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.ped_areas[0];
+            row.length = "12.5".into();
+            row.x = "1".into();
+            row.y = "2".into();
+            s.draft_dirty = true;
+        }
+        assert!(
+            ed.apply_command(EditorCommand::UpdatePedArea(0)).mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.session.as_mut().unwrap().push_undo(before);
+        assert!(ed.diff_lines().iter().any(|l| l.contains("行人区 修改")));
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.ped_areas()[0].length, 10.0);
+            assert_eq!(s.ped_areas[0].length, "10", "撤销恢复草稿行");
+        }
+        assert!(ed.redo());
+        // 修改行人输入 → 应用
+        let before_input = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.ped_inputs[0];
+            row.area_id = "2".into();
+            row.node_id = "3".into();
+            row.end_time = "20".into();
+            row.volume = "7".into();
+            s.draft_dirty = true;
+        }
+        assert!(
+            ed.apply_command(EditorCommand::UpdatePedInput(0)).mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.session.as_mut().unwrap().push_undo(before_input);
+        assert!(ed.diff_lines().iter().any(|l| l.contains("行人输入 修改")));
+        // 保存并回读：未知属性/未知子节点保留
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"length="12.5""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(raw.contains(r#"volume="7""#), "{raw}");
+        assert!(raw.contains(r#"keep="k""#), "{raw}");
+        assert!(raw.contains("<zebraCrossing"), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.ped_areas()[0].length, 12.5);
+        assert_eq!(model.ped_inputs()[0].area_id, 2);
+        assert_eq!(model.ped_inputs()[0].volume, 7);
+        // 新增行人区/输入 → diff → 撤销
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_ped_area.id = "4".into();
+            s.new_ped_area.length = "5".into();
+            s.new_ped_input.area_id = "4".into();
+            s.new_ped_input.end_time = "5".into();
+            s.new_ped_input.volume = "1".into();
+        }
+        let before_add = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::AddPedArea).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::AddPedInput).mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("行人区 新增")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("行人输入 新增")), "{lines:?}");
+        assert_eq!(ed.session.as_ref().unwrap().ped_areas.len(), 3);
+        assert_eq!(ed.session.as_ref().unwrap().ped_inputs.len(), 2);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().ped_areas.len(), 2);
+        // 删除行人区（未删输入引用）→ 撤销
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemovePedArea(1)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.diff_lines().iter().any(|l| l.contains("行人区 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().ped_areas.len(), 2);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn ped_area_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("ped_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_ped_area_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_ped_area.id.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_ped_area.id.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_ped_area.id,
+            before,
+            "撤销恢复新增表单草稿"
         );
         let _ = std::fs::remove_file(p);
     }
