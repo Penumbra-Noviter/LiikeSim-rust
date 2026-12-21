@@ -313,6 +313,15 @@ pub struct GuiApp {
     allow_close: bool,
 }
 
+/// 几何拖拽吸附容差（世界米）：屏幕 12 px 换算；相机 scale 非有限或 ≤0 时为 0（不吸附）。
+pub fn geometry_snap_tolerance(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        12.0 / scale
+    } else {
+        0.0
+    }
+}
+
 /// 是否在本次事件吸收后自动请求结果快照：状态由「未结束」变为「已到达 end_time」且结果面板可见。
 ///
 /// 纯函数便于单测；`RefreshResults` 不推进仿真、不改 seq/epoch（worker 既有语义）。
@@ -886,11 +895,7 @@ impl GuiApp {
             if response.dragged() {
                 if let (Some(idx), Some(p)) = (self.geo_drag, pointer) {
                     let world = self.camera.screen_to_world(p, rect);
-                    let tolerance = if self.camera.scale.is_finite() && self.camera.scale > 0.0 {
-                        12.0 / self.camera.scale
-                    } else {
-                        0.0
-                    };
+                    let tolerance = geometry_snap_tolerance(self.camera.scale);
                     let world =
                         self.editor
                             .snap_geometry_point(idx, world[0], world[1], tolerance);
@@ -1810,6 +1815,16 @@ mod tests {
             .is_empty());
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
+    }
+
+    #[test]
+    fn geometry_snap_tolerance_uses_12px_and_rejects_bad_scale() {
+        assert_eq!(geometry_snap_tolerance(10.0), 1.2);
+        assert_eq!(geometry_snap_tolerance(0.5), 24.0);
+        assert_eq!(geometry_snap_tolerance(0.0), 0.0);
+        assert_eq!(geometry_snap_tolerance(-3.0), 0.0);
+        assert_eq!(geometry_snap_tolerance(f64::NAN), 0.0);
+        assert_eq!(geometry_snap_tolerance(f64::INFINITY), 0.0);
     }
 
     #[test]

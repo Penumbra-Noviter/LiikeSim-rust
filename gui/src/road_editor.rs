@@ -7319,6 +7319,8 @@ mod tests {
             assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 2.0), [0.0, 50.0]);
             // 容差外不变。
             assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 0.1), [0.5, 50.4]);
+            // 距离 == 容差（2.0）仍吸附（≤ 判定）。
+            assert_eq!(s.snap_geometry_point(0, 2.0, 50.0, 2.0), [0.0, 50.0]);
             // 吸附同路段其它控制点（拖动 index 1 靠近 (0,0)）。
             assert_eq!(s.snap_geometry_point(1, 0.2, 0.2, 2.0), [0.0, 0.0]);
             // 被拖点自身不算吸附目标（(0,0) 是 index 0 自身，最近其它点 (100,0) 超容差）。
@@ -7333,6 +7335,20 @@ mod tests {
         ed.session.as_mut().unwrap().geometry_snap = false;
         let s = ed.session.as_ref().unwrap();
         assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 2.0), [0.5, 50.4]);
+        // RoadEditor 委托：有会话走会话逻辑；无会话原样返回。
+        assert_eq!(ed.snap_geometry_point(0, 0.5, 50.4, 2.0), [0.5, 50.4]);
+        ed.session.as_mut().unwrap().geometry_snap = true;
+        assert_eq!(
+            ed.snap_geometry_point(0, 0.5, 50.4, 2.0),
+            [0.0, 50.0],
+            "委托层应走吸附"
+        );
+        let empty = RoadEditor::default();
+        assert_eq!(
+            empty.snap_geometry_point(0, 1.0, 2.0, 5.0),
+            [1.0, 2.0],
+            "无会话原样返回"
+        );
         let _ = std::fs::remove_file(p);
     }
 
