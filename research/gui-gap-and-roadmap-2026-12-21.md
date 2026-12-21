@@ -19,7 +19,7 @@
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes` 文档表与画布选线已补（批次 164 T-920A/B + 批次 165 T-921A–C；无画布删除/拖拽标记）、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
 6. **交付与体验未闭环项已收窄（批次 163）**：`dist/` 现有 headless v0.2.0 与 GUI 独立包 v0.1.0（`liikesim-gui-0.1.0-win64.zip`，T-919B）；CI 已有 GUI release + debug 测试与无窗 egui 基准，真实窗口冒烟由本地 `tools/gui_smoke_check.py --archive` 复验（CI 仍无桌面窗口 job）；GUI debug 18 条 `TexturesDelta` 断言失败已修（T-919A，debug/release 均 176 绿，批次 165 后）。批次 162 已持久化最近路网与最近编辑文件列表，**没有持久化撤销/重做历史**。`road_editor.rs` 规模仍大，但单纯按行数拆文件没有独立用户收益，应由具体功能增长或可验证维护痛点触发。
-7. **速度档位仍未扩展**：原版有 1/2/4/8/10/20/30/60 倍，Rust GUI 当前仍只暴露 0.5/1/2/4 倍，worker 的速度上限为 16 且按 deadline 单步发帧。若用户需要高倍速，应先定义仿真步进与 UI 刷新节奏，再实现批量步进；不可只加 8x–60x 按钮。
+7. **速度档位已扩展（批次 169 / T-925A）**：原版 1/2/4/8/10/20/30/60 倍，Rust GUI 现提供 0.5/1/2/4/8/10/20/30/60 倍；worker 改为「按步长截止 + 批量补步（上限 64/次）+ 16 ms 帧节流」，`step_batch` 连推多步只构建一帧，`seq` 仍为物理步计数。
 
 ---
 
@@ -95,7 +95,7 @@
 | A5 | 车道运行期覆盖层无高亮 | ✅ 已完成（T-918B） | 封闭/限行/限速覆盖层按状态着色 | — |
 | A6 | NMV 智能体不上屏 | ✅ 已完成（批次 166 / T-922A，`7459736`） | `FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）、`VIEW_SCHEMA_VERSION` 3→4（ADR-16，旧 1/2/3 被拒）、GUI `LayerOptions.nmv`（默认开）/`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）/菜单「非机动车（NMV）」；未做类型分色/轨迹/检查器 | — |
 | A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 部分：路段/连接器编号开关与比例尺已完成；路口编号受 `NodeView` 无坐标限制 | 原版 `RootController.java:244-316,629-669`；节点编号需先补充可验证的位置来源 | S |
-| A8 | 倍速档位 8/10/20/30/60x | controller `MAX_SPEED=16` 且一步一帧 | 需要 worker「按 deadline 批量 step，每渲染帧只发 1 帧」的改造（原版 `SimulationScene$Refresh` 即累计阈值驱动，`F:\rs\docs\01 §5`） | M |
+| A8 | 倍速档位 8/10/20/30/60x | ✅ 已完成（批次 169 / T-925A） | `MAX_SPEED` 16→60、`SPEED_CHOICES` 9 档；worker `next_step` 截止 + `steps_due` 批量补步（≤64/次）+ `next_frame` 帧节流（16 ms）；`WorkerCore::step_batch(n)` 连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停 | — |
 | A9 | 检查器字段与选中对象类型 | `inspector_report` 只覆盖车辆+连接器（`gui/src/inspect.rs:125-135`） | 可扩到路段/信号/RSU 点击选中 | S–M |
 | A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | `NetworkDoc` 可保留未知段；`Network` 不解析 | 原版右键「添加背景图片」+ 锁定/删除；画布绘制需读 `NetworkDoc` | M |
 
