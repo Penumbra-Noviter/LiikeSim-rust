@@ -350,17 +350,17 @@
 | `queue_aggregation_survives_degenerate_lanes_and_threshold_edges` | `src/queue_stat.rs:356` |
 | `queue_ignores_nan_speed_vehicles` | `src/queue_stat.rs:391` |
 | `real_network_queue_rows_cover_exactly_nine_lanes` | `src/queue_stat.rs:409` |
-| `headers_are_the_verbatim_source_text` | `src/result.rs:354` |
-| `both_files_are_exactly_header_plus_crlf` | `src/result.rs:371` |
-| `recorder_accumulates_then_clear_empties_both_tables` | `src/result.rs:398` |
-| `trajectory_row_is_the_probed_original_line_verbatim` | `src/result.rs:426` |
-| `integral_sim_time_and_speed_keep_a_single_dot_zero` | `src/result.rs:443` |
-| `trajectory_rows_are_grouped_by_vehicle_id_lexicographically` | `src/result.rs:461` |
-| `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order` | `src/result.rs:486` |
-| `record_step_samples_every_vehicle_once_per_call` | `src/result.rs:502` |
-| `record_step_row_columns_follow_the_probed_semantics` | `src/result.rs:533` |
-| `record_step_without_vehicles_produces_no_samples` | `src/result.rs:558` |
-| `record_step_survives_missing_road_and_non_finite_position` | `src/result.rs:575` |
+| `headers_are_the_verbatim_source_text` | `src/result.rs:363` |
+| `both_files_are_exactly_header_plus_crlf` | `src/result.rs:380` |
+| `recorder_accumulates_then_clear_empties_both_tables` | `src/result.rs:407` |
+| `trajectory_row_is_the_probed_original_line_verbatim` | `src/result.rs:435` |
+| `integral_sim_time_and_speed_keep_a_single_dot_zero` | `src/result.rs:452` |
+| `trajectory_rows_are_grouped_by_vehicle_id_lexicographically` | `src/result.rs:470` |
+| `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order` | `src/result.rs:495` |
+| `record_step_samples_every_vehicle_once_per_call` | `src/result.rs:511` |
+| `record_step_row_columns_follow_the_probed_semantics` | `src/result.rs:542` |
+| `record_step_without_vehicles_produces_no_samples` | `src/result.rs:567` |
+| `record_step_survives_missing_road_and_non_finite_position` | `src/result.rs:584` |
 | `one_call_creates_exactly_two_correctly_named_non_empty_files` | `src/result_api.rs:502` |
 | `on_disk_bytes_are_header_plus_crlf_for_both_files` | `src/result_api.rs:556` |
 | `two_calls_produce_four_distinct_names_and_never_overwrite` | `src/result_api.rs:603` |
@@ -376,6 +376,11 @@
 | `name_collision_bumps_the_millisecond_until_free` | `src/result_api.rs:1289` |
 | `default_result_dir_is_the_hardcoded_windows_path` | `src/result_api.rs:1324` |
 | `resolve_result_dir_uses_override_or_production_default` | `src/result_api.rs:1337` |
+| `phase_capacity_matches_saturation_flow_and_chart_filter` | `src/result_stats.rs:797` |
+| `lane_utilization_factor_replicates_unreachable_chain_source_fact` | `src/result_stats.rs:822` |
+| `stop_delay_and_exit_index_follow_step_semantics` | `src/result_stats.rs:862` |
+| `clear_empties_every_stat_table` | `src/result_stats.rs:954` |
+| `recorder_clear_resets_stats_and_step_records_them` | `src/result_stats.rs:968` |
 | `edge_id_list_is_java_list_text_verbatim` | `src/road_api.rs:566` |
 | `edge_id_list_empty_network_is_exactly_empty_brackets` | `src/road_api.rs:577` |
 | `edge_id_list_is_sorted_ascending_regardless_of_insertion_order` | `src/road_api.rs:586` |
@@ -593,7 +598,7 @@
 | `accel_escape_moves_away_from_occupied_left_acceleration_lane` | `src/sim/lane_change.rs:1969` |
 | `accel_escape_checks_left_neighbour_first_when_both_sides_occupied` | `src/sim/lane_change.rs:1977` |
 | `accel_escape_does_not_trigger_without_occupied_acceleration_lane` | `src/sim/lane_change.rs:1983` |
-| `protocol_rsu_active_matches_enabled_name_only` | `src/sim/protocol.rs:321` |
+| `protocol_rsu_active_matches_enabled_name_only` | `src/sim/protocol.rs:326` |
 | `types_resolve_through_the_sim_reexport` | `src/sim/stats.rs:291` |
 | `debug_field_order_starts_with_the_first_listed_field` | `src/sim/stats.rs:307` |
 | `edge_stat_averages_are_none_without_samples` | `src/sim/stats.rs:324` |
@@ -902,5 +907,5 @@
 | `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
 | `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
 
-共 **891** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+共 **896** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/nmv_api.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
 <!-- doc_sync:end -->

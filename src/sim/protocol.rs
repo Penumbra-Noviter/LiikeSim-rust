@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use crate::geom::{project_to_connector, project_to_lane};
-use crate::network::Road;
+use crate::network::{Connector, Road};
 use crate::people::Person;
 use crate::signal::{DurationError, Intersection, RejectReason};
 
@@ -45,6 +45,11 @@ impl Simulator {
     /// 车辆车型 id（替代 `sim.vehicles.get(id).map(|v| v.params.type_id)`）。
     pub(crate) fn protocol_vehicle_type_id(&self, id: &str) -> Option<i32> {
         self.vehicles.get(id).map(|v| v.params.type_id)
+    }
+
+    /// 统计观察者用：该车下一连接器（[`Self::next_conn`] 的只读投影，不参与仿真）。
+    pub(crate) fn protocol_next_conn(&self, v: &Vehicle) -> Option<&Connector> {
+        self.next_conn(v.edge, v.lane, &v.route, v.params.type_id)
     }
 
     /// 协议口径的步内加速度：`(speed − lastSpeed) / dt`，`dt <= 0` 回落缓存值。

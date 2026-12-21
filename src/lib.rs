@@ -26,6 +26,7 @@ pub mod protocol;
 pub mod queue_stat;
 pub mod result;
 pub mod result_api;
+pub mod result_stats;
 pub mod road_api;
 pub mod server;
 pub mod server_state;

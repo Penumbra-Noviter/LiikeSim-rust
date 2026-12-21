@@ -102,6 +102,8 @@ pub struct ResultRecorder {
     trajectories: BTreeMap<String, Vec<TrajectorySample>>,
     /// 队列表：按步追加的行（原版 `VehicleStatistics.getQueueDataDtoList()`）。
     queue_rows: Vec<QueueRow>,
+    /// 只读统计观察者（批次 157 / T-913A）：相位通行能力/延误、exitTime/delayIndex、stopTimeList。
+    stats: crate::result_stats::ResultStats,
 }
 
 impl ResultRecorder {
@@ -120,10 +122,16 @@ impl ResultRecorder {
         self.queue_rows.push(row);
     }
 
-    /// 清空两张表。`start` 与 `simulationRestart` 共用这一份语义（spec §4.2）。
+    /// 清空两张表与结果统计观察者。`start` 与 `simulationRestart` 共用这一份语义（spec §4.2）。
     pub fn clear(&mut self) {
         self.trajectories.clear();
         self.queue_rows.clear();
+        self.stats.clear();
+    }
+
+    /// 只读统计观察者（`-simdelay.csv` / `-simStopTimes.csv`、相位/周期类图的数据源）。
+    pub fn stats(&self) -> &crate::result_stats::ResultStats {
+        &self.stats
     }
 
     /// **每步记账**：把这一步的在网车辆全部采样进轨迹表、把每条信控车道的排队长度
@@ -174,6 +182,7 @@ impl ResultRecorder {
             );
         }
         crate::queue_stat::record_queue(&mut self.queue_rows, sim, sim_time);
+        crate::result_stats::observe(&mut self.stats, sim);
     }
 
     /// 两张表是否都为空（`start` 清空的断言口径）。

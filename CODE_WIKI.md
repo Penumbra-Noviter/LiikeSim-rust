@@ -185,7 +185,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
 | `src/legacy_api.rs` | 489 |
-| `src/lib.rs` | 36 |
+| `src/lib.rs` | 37 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
@@ -200,8 +200,9 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/proto_util.rs` | 949 |
 | `src/protocol.rs` | 1037 |
 | `src/queue_stat.rs` | 429 |
-| `src/result.rs` | 601 |
+| `src/result.rs` | 610 |
 | `src/result_api.rs` | 1351 |
+| `src/result_stats.rs` | 982 |
 | `src/road_api.rs` | 1962 |
 | `src/server.rs` | 2242 |
 | `src/server_state.rs` | 140 |
@@ -216,7 +217,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim/lane_index.rs` | 361 |
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
-| `src/sim/protocol.rs` | 341 |
+| `src/sim/protocol.rs` | 346 |
 | `src/sim/routing.rs` | 265 |
 | `src/sim/stats.rs` | 358 |
 | `src/sim/test_support.rs` | 179 |
@@ -241,7 +242,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1146 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **55056** |
+| **合计** | **56053** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
