@@ -5667,7 +5667,8 @@ mod tests {
             assert_eq!(s.greenbelts[0].num, "1");
             assert_eq!(s.greenbelts[0].geom, "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]");
         }
-        // 修改草稿 → 应用
+        // 修改草稿 → 应用（快照在编辑前：真实 UI 帧首取快照、帧末压栈）
+        let before = ed.session.as_ref().unwrap().snapshot();
         {
             let s = ed.session.as_mut().unwrap();
             let row = &mut s.greenbelts[0];
@@ -5676,17 +5677,30 @@ mod tests {
             row.geom = "[0,0,0;20,0,0]".into();
             s.draft_dirty = true;
         }
-        let before = ed.session.as_ref().unwrap().snapshot();
         let out = ed.apply_command(EditorCommand::UpdateGreenbelt(0));
         assert!(out.mutated, "{:?}", ed.error);
         ed.session.as_mut().unwrap().push_undo(before);
         let lines = ed.diff_lines();
         assert!(lines.iter().any(|l| l.contains("绿化带 修改")), "{lines:?}");
-        // 撤销/重做
+        // 撤销/重做（模型与草稿行文本都必须恢复，否则再点「应用」会把旧草稿写回）
         assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts()[0].num, 1);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.greenbelts()[0].num, 1);
+            assert_eq!(s.greenbelts[0].num, "1", "撤销恢复草稿行编号");
+            assert_eq!(
+                s.greenbelts[0].geom,
+                "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]",
+                "撤销恢复草稿行几何文本"
+            );
+        }
         assert!(ed.redo());
-        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts()[0].num, 2);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.greenbelts()[0].num, 2);
+            assert_eq!(s.greenbelts[0].num, "2", "重做恢复草稿行编号");
+            assert_eq!(s.greenbelts[0].geom, "[0,0,0;20,0,0]");
+        }
         // 保存并回读：未知属性 keep 与未知子节点 <x> 保留
         ed.save().unwrap();
         let raw = std::fs::read_to_string(&p).unwrap();

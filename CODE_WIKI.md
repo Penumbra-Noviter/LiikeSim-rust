@@ -33,10 +33,12 @@ src/
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
                  （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`/`CarInputEdit`/
-                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`；
+                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`/`GreenbeltEdit`；
                  `RsuEdit` 批次 170 / T-926A：取 `<rsus>` 最后一条有效 `<rsu>`（读取口径对齐 `Network::handle_rsu`），
                  `rsuName/rsuNo/location="[x,y]"/radius/roadNo/status`，未知属性与其他 `<rsu>` 保留，
-                 `rsu()/add_rsu/update_rsu/remove_rsu`；`RouteEdit.type_id` 只读
+                 `rsu()/add_rsu/update_rsu/remove_rsu`；`GreenbeltEdit` 批次 175 / T-931A：`<greenbelts><greenbelt>`
+                 `num/geom/greenbeltWidth` 增删改查（`parse_geom_text`/`format_geom` 复用，未知属性/子节点保留）；
+                 `RouteEdit.type_id` 只读
                  `typeId`（批次 165 / T-921A，车辆路径画布选线拒绝 6/8/9））、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
                  `apply_lane_change` 引擎与 `LaneConnectorPolicy`；外侧裁减删普通连接器、
@@ -218,7 +220,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 5577 |
+| `src/network_edit.rs` | 5636 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -272,7 +274,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **61114** |
+| **合计** | **61173** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

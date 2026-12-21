@@ -3068,6 +3068,10 @@ fn read_rsu(doc: &NetworkDoc) -> (Option<RsuEdit>, usize) {
     main
 }
 
+/// 读 `<greenbelts>` 下的 `<greenbelt>`（文档顺序）。
+///
+/// 读取口径：`num` 必填整数、`geom` 复用 `parse_geom_points`、`greenbeltWidth` 缺省 0；
+/// 重复/非正 `num` 与 `width<=0` 在读取时**不拒绝**（宽容打开已有路网），由 `validate_greenbelt` 在写路径把关。
 fn read_greenbelts(doc: &NetworkDoc) -> Result<Vec<GreenbeltEdit>, String> {
     let Some(section) = doc.section("greenbelts") else {
         return Ok(Vec::new());
@@ -5473,6 +5477,7 @@ mod tests {
                 },
             )
             .expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
         let out = model.doc().to_xml();
         assert!(out.contains(r#"num="2""#), "{out}");
         assert!(out.contains(r#"greenbeltWidth="4""#), "{out}");
@@ -5512,14 +5517,19 @@ mod tests {
             assert!(model.update_greenbelt(0, bad).is_err());
         }
         assert_eq!(model.greenbelts()[0], before, "校验失败不改模型");
-        // 新增重复 num 拒绝；唯一 num 成功。
-        assert!(model
-            .add_greenbelt(GreenbeltEdit {
-                num: 2,
-                geom: before.geom.clone(),
-                greenbelt_width: 1.0,
-            })
-            .is_err());
+        // 同 num 自更新（只改宽度/几何）必须成功（skip_index 自匹配不算重复）。
+        model
+            .update_greenbelt(
+                0,
+                GreenbeltEdit {
+                    greenbelt_width: 5.0,
+                    ..before.clone()
+                },
+            )
+            .expect("同 num 更新宽度应成功");
+        assert_eq!(model.greenbelts()[0].greenbelt_width, 5.0);
+        assert_eq!(model.greenbelts()[0].num, 2);
+        // 改成与另一条重复的 num 拒绝：先新增 num=3，再把第 0 条改成 3。
         model
             .add_greenbelt(GreenbeltEdit {
                 num: 3,
@@ -5527,7 +5537,39 @@ mod tests {
                 greenbelt_width: 1.5,
             })
             .expect("新增");
-        assert_eq!(model.greenbelts().len(), 2);
+        assert!(model
+            .update_greenbelt(
+                0,
+                GreenbeltEdit {
+                    num: 3,
+                    ..before.clone()
+                },
+            )
+            .is_err());
+        // 越界 update/remove 报错。
+        assert!(model.update_greenbelt(99, before.clone()).is_err());
+        assert!(model.remove_greenbelt(99).is_err());
+        // 新增重复 num 拒绝。
+        assert!(model
+            .add_greenbelt(GreenbeltEdit {
+                num: 2,
+                geom: before.geom.clone(),
+                greenbelt_width: 1.0,
+            })
+            .is_err());
+        // 新增唯一 num。
+        let len_before = model.greenbelts().len();
+        model
+            .add_greenbelt(GreenbeltEdit {
+                num: 4,
+                geom: before.geom.clone(),
+                greenbelt_width: 1.0,
+            })
+            .expect("新增");
+        assert_eq!(model.greenbelts().len(), len_before + 1);
+        // 删掉 num=4（新增的）后回到 2 条（num=2 与 num=3）。
+        model.remove_greenbelt(len_before).expect("删除新增");
+        assert_eq!(model.greenbelts().len(), len_before);
         // 删除第 0 条：未知子节点保留段。
         model.remove_greenbelt(0).expect("删除");
         assert_eq!(model.greenbelts().len(), 1);
@@ -5573,5 +5615,22 @@ mod tests {
             r#"<root><greenbelts><greenbelt num="x" geom="[0,0;1,0]" greenbeltWidth="2"/></greenbelts></root>"#,
         );
         assert!(bad_num.is_err(), "坏 num 拒绝");
+        // greenbeltWidth 缺省按 0（原版 Double.parseDouble 缺属性会抛，这里读取宽松、写时校验）。
+        let default_width = NetworkEditModel::from_text(
+            r#"<root><greenbelts><greenbelt num="1" geom="[0,0;1,0]"/></greenbelts></root>"#,
+        )
+        .expect("缺省宽度");
+        assert_eq!(default_width.greenbelts()[0].greenbelt_width, 0.0);
+        // 最后一条且段内无未知子节点：删除后整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><greenbelts><greenbelt num="1" geom="[0,0;1,0]" greenbeltWidth="2"/></greenbelts></root>"#,
+        )
+        .expect("单条");
+        single.remove_greenbelt(0).expect("删除");
+        assert!(
+            !single.doc().to_xml().contains("<greenbelts>"),
+            "空段且无未知子节点应移除: {}",
+            single.doc().to_xml()
+        );
     }
 }
