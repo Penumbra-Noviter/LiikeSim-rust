@@ -14,7 +14,7 @@ use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, ExpectedSpeedEdit, GreenbeltEdit,
     LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, PedAreaEdit,
     PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
-    StaticCarRouteEdit, TransectEdit, format_geom, parse_geom_text,
+    StaticCarRouteEdit, TransectEdit, ZebraCrossingEdit, format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -137,6 +137,9 @@ enum EditorCommand {
     AddPedInput,
     UpdatePedInput(usize),
     RemovePedInput(usize),
+    AddZebraCrossing,
+    UpdateZebraCrossing(usize),
+    RemoveZebraCrossing(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -199,6 +202,9 @@ impl EditorCommand {
             EditorCommand::AddPedInput => "新增行人输入",
             EditorCommand::UpdatePedInput(_) => "修改行人输入",
             EditorCommand::RemovePedInput(_) => "删除行人输入",
+            EditorCommand::AddZebraCrossing => "新增斑马线",
+            EditorCommand::UpdateZebraCrossing(_) => "修改斑马线",
+            EditorCommand::RemoveZebraCrossing(_) => "删除斑马线",
             EditorCommand::AddSignalTiming => "新增信号配时",
             EditorCommand::UpdateSignalTiming(_) => "修改信号配时",
             EditorCommand::RemoveSignalTiming(_) => "删除信号配时",
@@ -442,6 +448,64 @@ impl CapturePointRow {
             node_id: parse_i32(&self.node_id, "节点号")?,
             road_no: parse_i32(&self.road_no, "路段号")?,
             lane_no: parse_i32(&self.lane_no, "车道号")?,
+        })
+    }
+}
+
+/// 斑马线（`<pedInfos>/<zebraCrossings>/<zebraCrossing>`）草稿行。
+#[derive(Clone)]
+struct ZebraRow {
+    id: String,
+    node_id: String,
+    road_no: String,
+    upper: String,
+    lower: String,
+    light_color: String,
+    connected_areas: String,
+    area1_id: String,
+    area2_id: String,
+}
+
+impl ZebraRow {
+    fn from_edit(e: &ZebraCrossingEdit) -> Self {
+        Self {
+            id: e.id.to_string(),
+            node_id: e.node_id.to_string(),
+            road_no: e.road_no.to_string(),
+            upper: e.light_durations_upper.clone(),
+            lower: e.light_durations_lower.clone(),
+            light_color: e.light_color.clone(),
+            connected_areas: e.connected_areas.clone(),
+            area1_id: e.area1_id.to_string(),
+            area2_id: e.area2_id.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            id: "1".into(),
+            node_id: "0".into(),
+            road_no: "1".into(),
+            upper: String::new(),
+            lower: String::new(),
+            light_color: String::new(),
+            connected_areas: String::new(),
+            area1_id: "0".into(),
+            area2_id: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<ZebraCrossingEdit, String> {
+        Ok(ZebraCrossingEdit {
+            id: parse_i32(&self.id, "斑马线编号")?,
+            node_id: parse_i32(&self.node_id, "斑马线路口")?,
+            road_no: parse_i32(&self.road_no, "斑马线路段")?,
+            light_durations_upper: self.upper.clone(),
+            light_durations_lower: self.lower.clone(),
+            light_color: self.light_color.clone(),
+            connected_areas: self.connected_areas.clone(),
+            area1_id: parse_i32(&self.area1_id, "斑马线区域1")?,
+            area2_id: parse_i32(&self.area2_id, "斑马线区域2")?,
         })
     }
 }
@@ -970,6 +1034,8 @@ struct EditorSnapshot {
     ped_areas: Vec<PedAreaRow>,
     /// 行人输入草稿（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
     ped_inputs: Vec<PedInputRow>,
+    /// 斑马线草稿（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
+    zebra_crossings: Vec<ZebraRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -984,6 +1050,7 @@ struct EditorSnapshot {
     new_expected_speed: ExpectedSpeedRow,
     new_ped_area: PedAreaRow,
     new_ped_input: PedInputRow,
+    new_zebra: ZebraRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -1047,6 +1114,9 @@ struct EditorSession {
     /// 行人输入草稿。
     ped_inputs: Vec<PedInputRow>,
     new_ped_input: PedInputRow,
+    /// 斑马线草稿。
+    zebra_crossings: Vec<ZebraRow>,
+    new_zebra: ZebraRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -1169,6 +1239,11 @@ impl EditorSession {
             .iter()
             .map(PedInputRow::from_edit)
             .collect();
+        let zebra_crossings: Vec<ZebraRow> = model
+            .zebra_crossings()
+            .iter()
+            .map(ZebraRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -1187,6 +1262,7 @@ impl EditorSession {
             expected_speeds: expected_speeds.clone(),
             ped_areas: ped_areas.clone(),
             ped_inputs: ped_inputs.clone(),
+            zebra_crossings: zebra_crossings.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
@@ -1199,6 +1275,7 @@ impl EditorSession {
             new_expected_speed: ExpectedSpeedRow::empty(),
             new_ped_area: PedAreaRow::empty(),
             new_ped_input: PedInputRow::empty(),
+            new_zebra: ZebraRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -1233,6 +1310,8 @@ impl EditorSession {
             new_ped_area: PedAreaRow::empty(),
             ped_inputs,
             new_ped_input: PedInputRow::empty(),
+            zebra_crossings,
+            new_zebra: ZebraRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -1267,6 +1346,7 @@ impl EditorSession {
             expected_speeds: self.expected_speeds.clone(),
             ped_areas: self.ped_areas.clone(),
             ped_inputs: self.ped_inputs.clone(),
+            zebra_crossings: self.zebra_crossings.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
@@ -1279,6 +1359,7 @@ impl EditorSession {
             new_expected_speed: self.new_expected_speed.clone(),
             new_ped_area: self.new_ped_area.clone(),
             new_ped_input: self.new_ped_input.clone(),
+            new_zebra: self.new_zebra.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -1301,6 +1382,7 @@ impl EditorSession {
         self.expected_speeds = snapshot.expected_speeds;
         self.ped_areas = snapshot.ped_areas;
         self.ped_inputs = snapshot.ped_inputs;
+        self.zebra_crossings = snapshot.zebra_crossings;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
@@ -1313,6 +1395,7 @@ impl EditorSession {
         self.new_expected_speed = snapshot.new_expected_speed;
         self.new_ped_area = snapshot.new_ped_area;
         self.new_ped_input = snapshot.new_ped_input;
+        self.new_zebra = snapshot.new_zebra;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -2085,6 +2168,33 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 斑马线：按索引对比基线模型。
+        let base_z = self.baseline.model.zebra_crossings();
+        let cur_z = self.model.zebra_crossings();
+        for i in 0..base_z.len().max(cur_z.len()) {
+            match (base_z.get(i), cur_z.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "斑马线 新增 #{}: id={} 路口{} 路段{} 连接区域{:?}",
+                    i + 1,
+                    n.id,
+                    n.node_id,
+                    n.road_no,
+                    n.connected_areas
+                )),
+                (Some(o), None) => out.push(format!(
+                    "斑马线 删除 #{}: id={} 路口{} 路段{}",
+                    i + 1,
+                    o.id,
+                    o.node_id,
+                    o.road_no
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "斑马线 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -2431,6 +2541,28 @@ impl EditorSession {
     fn remove_ped_input(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_ped_input(index)?;
         self.ped_inputs.remove(index);
+        Ok(())
+    }
+
+    fn add_zebra_crossing(&mut self) -> Result<(), String> {
+        let edit = self.new_zebra.parse()?;
+        self.model.add_zebra_crossing(edit)?;
+        self.zebra_crossings.push(self.new_zebra.clone());
+        Ok(())
+    }
+
+    fn update_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .zebra_crossings
+            .get(index)
+            .ok_or_else(|| format!("斑马线索引越界: {index}"))?
+            .parse()?;
+        self.model.update_zebra_crossing(index, edit)
+    }
+
+    fn remove_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_zebra_crossing(index)?;
+        self.zebra_crossings.remove(index);
         Ok(())
     }
 
@@ -3428,6 +3560,13 @@ impl RoadEditor {
             EditorCommand::RemovePedInput(index) => {
                 self.apply_table_command(|s| s.remove_ped_input(index))
             }
+            EditorCommand::AddZebraCrossing => self.apply_table_command(|s| s.add_zebra_crossing()),
+            EditorCommand::UpdateZebraCrossing(index) => {
+                self.apply_table_command(|s| s.update_zebra_crossing(index))
+            }
+            EditorCommand::RemoveZebraCrossing(index) => {
+                self.apply_table_command(|s| s.remove_zebra_crossing(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -4192,6 +4331,8 @@ impl RoadEditor {
         let mut ped_area_action: Option<(usize, bool)> = None;
         let mut want_add_ped_input = false;
         let mut ped_input_action: Option<(usize, bool)> = None;
+        let mut want_add_zebra = false;
+        let mut zebra_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -5381,6 +5522,88 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("斑马线（zebraCrossings）")
+                .id_salt("road_editor_zebra_crossings")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 / 路口 / 路段 / 上行灯时长 / 下行灯时长 / 灯色 / 连接区域 / 区域1 / 区域2（空的可选属性写回移除）");
+                    for (idx, row) in session.zebra_crossings.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.id, 36.0),
+                                (&mut row.node_id, 36.0),
+                                (&mut row.road_no, 36.0),
+                                (&mut row.upper, 90.0),
+                                (&mut row.lower, 90.0),
+                                (&mut row.light_color, 40.0),
+                                (&mut row.connected_areas, 60.0),
+                                (&mut row.area1_id, 36.0),
+                                (&mut row.area2_id, 36.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_zebra",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                zebra_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            zebra_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_zebra;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.id, 36.0),
+                            (&mut row.node_id, 36.0),
+                            (&mut row.road_no, 36.0),
+                            (&mut row.upper, 90.0),
+                            (&mut row.lower, 90.0),
+                            (&mut row.light_color, 40.0),
+                            (&mut row.connected_areas, 60.0),
+                            (&mut row.area1_id, 36.0),
+                            (&mut row.area2_id, 36.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique(("road_editor_zebra_new", field_idx)))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_zebra = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -5934,6 +6157,27 @@ impl RoadEditor {
                 EditorCommand::RemovePedInput(idx)
             } else {
                 EditorCommand::UpdatePedInput(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_zebra {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddZebraCrossing),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = zebra_action {
+            let command = if remove {
+                EditorCommand::RemoveZebraCrossing(idx)
+            } else {
+                EditorCommand::UpdateZebraCrossing(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -6774,6 +7018,7 @@ mod tests {
             EditorCommand::AddExpectedSpeed,
             EditorCommand::AddPedArea,
             EditorCommand::AddPedInput,
+            EditorCommand::AddZebraCrossing,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -6803,6 +7048,7 @@ mod tests {
             (egui::Id::unique(("road_editor_ped_area", 0usize, 0usize)), "行人区"),
             (egui::Id::unique(("road_editor_ped_input", 0usize, 0usize)), "行人输入"),
             (egui::Id::unique(("road_editor_ped_input_new", 0usize)), "行人输入新增表单"),
+            (egui::Id::unique(("road_editor_zebra", 0usize, 0usize)), "斑马线"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -7925,6 +8171,142 @@ mod tests {
         assert!(ed.undo(), "撤销应成功");
         assert_eq!(
             ed.session.as_ref().unwrap().new_ped_area.id,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn zebra_crossing_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas><zebraCrossings><zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/></zebraCrossings></pedInfos></root>"#;
+        let p = temp_file_with("zebra_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.zebra_crossings.len(), 1);
+            assert_eq!(s.zebra_crossings[0].id, "5");
+            assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
+            assert_eq!(s.zebra_crossings[0].connected_areas, "1,2");
+        }
+        // 修改草稿 → 应用（快照在编辑前）
+        let before = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.zebra_crossings[0];
+            row.id = "6".into();
+            row.upper = "R:12,G:22".into();
+            row.light_color = String::new();
+            row.connected_areas = "1".into();
+            row.area2_id = "0".into();
+            s.draft_dirty = true;
+        }
+        let out = ed.apply_command(EditorCommand::UpdateZebraCrossing(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("斑马线 修改")), "{lines:?}");
+        // 撤销/重做（模型与草稿行文本都恢复）
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.zebra_crossings()[0].id, 5);
+            assert_eq!(s.zebra_crossings[0].id, "5", "撤销恢复草稿行 ID");
+            assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
+        }
+        assert!(ed.redo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.zebra_crossings()[0].id, 6);
+            assert_eq!(s.zebra_crossings[0].upper, "R:12,G:22");
+        }
+        // 保存并回读：未知属性 keep 保留；清空的 lightColor 属性被移除。
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"id="6""#), "{raw}");
+        assert!(raw.contains(r#"lightDurationsUpper="R:12,G:22""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(!raw.contains(r#"lightColor="#), "清空可选属性应移除: {raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.zebra_crossings().len(), 1);
+        let r = &model.zebra_crossings()[0];
+        assert_eq!((r.id, r.node_id, r.road_no), (6, 7, 1));
+        assert_eq!(r.light_durations_upper, "R:12,G:22");
+        assert_eq!(r.light_color, "");
+        assert_eq!(r.area2_id, 0);
+        // 新增 → diff → 重复 id 拒绝 → 撤销
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_zebra.id = "8".into();
+            s.new_zebra.node_id = "9".into();
+            s.new_zebra.connected_areas = "1".into();
+        }
+        let before_add = ed.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed.apply_command(EditorCommand::AddZebraCrossing).mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("斑马线 新增")), "{lines:?}");
+        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 2);
+        assert!(
+            !ed.apply_command(EditorCommand::AddZebraCrossing).mutated,
+            "重复 id 应被拒绝"
+        );
+        assert!(ed.error.as_deref().unwrap().contains("重复"));
+        // 撤销新增回到 1 条，再删除第 0 条 → diff 删除 → 撤销
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 1);
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveZebraCrossing(0)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 0);
+        assert!(ed.diff_lines().iter().any(|l| l.contains("斑马线 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn zebra_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("zebra_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_zebra_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_zebra.id.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_zebra.id.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_zebra.id,
             before,
             "撤销恢复新增表单草稿"
         );
