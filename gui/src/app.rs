@@ -692,6 +692,22 @@ impl GuiApp {
         });
     }
 
+    /// 画布右键：仅在路网编辑可见且车辆路径画布选线开启时拾取路段并调用编辑器。
+    fn canvas_car_route_click(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
+        if !(self.editor.visible && self.editor.car_route_picking_enabled()) {
+            return;
+        }
+        let picked = self.view.static_view.as_ref().and_then(|view| {
+            road_editor::pick_road_location(&self.camera, rect, view, pointer, 12.0)
+        });
+        match picked {
+            Some((road_no, location)) => {
+                let _ = self.editor.canvas_pick_car_route(road_no, location);
+            }
+            None => self.editor.canvas_pick_miss(),
+        }
+    }
+
     fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -803,6 +819,20 @@ impl GuiApp {
             self.geo_drag = None;
         }
 
+        if self.editor.visible {
+            if let (Some(static_view), Some(state)) =
+                (&self.view.static_view, self.editor.canvas_car_route_state())
+            {
+                let _ = road_editor::draw_car_route_overlay(
+                    &painter,
+                    &self.camera,
+                    rect,
+                    static_view,
+                    &state,
+                );
+            }
+        }
+
         if let Some(err) = &self.view.error {
             painter.text(
                 rect.center(),
@@ -825,9 +855,18 @@ impl GuiApp {
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
         if response.double_clicked() {
-            // 双击适配优先于单击选中（避免双击时顺带改选中态）。
+            // 双击适配优先于单击选中（避免双击时顺带改选中态）；画布选线开启时同时复位起点态。
+            if self.editor.visible && self.editor.car_route_picking_enabled() {
+                self.editor.reset_car_route_pick_start();
+            }
             if let Some(static_view) = &self.view.static_view {
                 self.camera.fit(&static_view.bounds, rect, 24.0);
+            }
+        } else if response.secondary_clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                self.canvas_car_route_click(pointer, rect);
+            } else if self.editor.visible && self.editor.car_route_picking_enabled() {
+                self.editor.canvas_pick_miss();
             }
         } else if response.clicked() {
             if let (Some(pointer), Some(frame)) =

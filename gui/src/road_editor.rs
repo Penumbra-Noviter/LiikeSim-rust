@@ -17,6 +17,32 @@ use liikesim_rs::network_edit::{
 };
 
 use crate::camera::Camera;
+use liikesim_rs::sim::view::StaticView;
+
+/// 车辆路径画布选线状态（供 `GuiApp` 绘制叠加层与显示提示）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasCarRouteState {
+    /// 当前模型里的车辆路径（`<carRoutes>` 文档顺序）。
+    pub car_routes: Vec<CarRouteEdit>,
+    /// 与 `car_routes` 平行的静态路径列表。
+    pub static_routes: Vec<Vec<StaticCarRouteEdit>>,
+    /// 画布选线是否启用。
+    pub picking: bool,
+    /// 有效活动父编号；`None` 表示起点态（右键新建车辆路径）。
+    pub active_parent: Option<i32>,
+}
+
+/// 画布右键选线的成功结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CarRoutePickOutcome {
+    /// 新建了一条车辆路径（起点）。
+    Started { car_route_no: i32 },
+    /// 给活动父追加了一条静态路径（终点）。
+    AddedStatic {
+        car_route_no: i32,
+        static_car_route_no: i32,
+    },
+}
 
 /// 面板动作：保存成功后请求 `GuiApp` 让 worker 重载该路径；
 /// 应急复选框切换即时请求 worker 设置 `LaneOverlay.emergency`。
@@ -536,6 +562,10 @@ struct EditorSession {
     signal_timing_io_path: String,
     car_routes: Vec<CarRouteRow>,
     new_car_route: CarRouteRow,
+    /// 车辆路径画布选线：UI 状态（不入撤销快照）。
+    car_route_pick: bool,
+    /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
+    car_route_pick_parent: Option<i32>,
     draft_dirty: bool,
     /// 当前选中的路段（几何编辑目标）。
     selected_route: Option<i32>,
@@ -653,6 +683,8 @@ impl EditorSession {
             signal_timing_io_path: String::new(),
             car_routes,
             new_car_route: CarRouteRow::empty(),
+            car_route_pick: false,
+            car_route_pick_parent: None,
             draft_dirty: false,
             selected_route,
             geometry_edit: false,
@@ -943,6 +975,16 @@ impl EditorSession {
     fn selected_route_index(&self) -> Option<usize> {
         let road_no = self.selected_route?;
         self.routes.iter().position(|r| r.road_no == road_no)
+    }
+
+    /// 画布选线的有效活动父编号（模型里已不存在则视为起点态）。
+    fn effective_car_route_pick_parent(&self) -> Option<i32> {
+        self.car_route_pick_parent.filter(|no| {
+            self.model
+                .car_routes()
+                .iter()
+                .any(|route| route.car_route_no == *no)
+        })
     }
 
     fn mark_geometry_dirty(&mut self, route_idx: usize) {
@@ -1524,13 +1566,20 @@ impl EditorSession {
                 static_route.car_route_no = new_no.to_string();
             }
             row.new_static.car_route_no = new_no.to_string();
+            if self.car_route_pick_parent == Some(old_no) {
+                self.car_route_pick_parent = Some(new_no);
+            }
         }
         Ok(())
     }
 
     fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
+        let removed_no = self.model.car_routes().get(index).map(|route| route.car_route_no);
         self.model.remove_car_route(index)?;
         self.car_routes.remove(index);
+        if removed_no.is_some() && self.car_route_pick_parent == removed_no {
+            self.car_route_pick_parent = None;
+        }
         Ok(())
     }
 
@@ -1701,6 +1750,234 @@ pub fn draw_geometry_overlay(
             egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 220, 140)),
         );
     }
+}
+
+/// 原版 `CarRouteService.drawCarRoute2` 的整数平均分配：`ratio=100/n`，前 n−1 条 ratio，末条取余。
+fn redistribute_static_volumes(count: usize) -> Vec<i32> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let ratio = 100 / count as i32;
+    (0..count)
+        .map(|i| {
+            if i + 1 == count {
+                100 - ratio * (count as i32 - 1)
+            } else {
+                ratio
+            }
+        })
+        .collect()
+}
+
+/// 画布拾取：在 `StaticView` 所有路段的车道中心线上找距 `pointer` 最近且 ≤ `radius` 像素的点，
+/// 返回 `(road_no, 沿该车道中心线的弧长 location)`；空/非有限/半径外返回 `None`。
+pub fn pick_road_location(
+    camera: &Camera,
+    rect: egui::Rect,
+    view: &StaticView,
+    pointer: egui::Pos2,
+    radius: f32,
+) -> Option<(i32, f64)> {
+    let mut best: Option<(f32, i32, f64)> = None;
+    for road in &view.roads {
+        for lane in &road.lanes {
+            let points = &lane.centerline;
+            if points.len() < 2
+                || !points
+                    .iter()
+                    .all(|p| p[0].is_finite() && p[1].is_finite())
+            {
+                continue;
+            }
+            let mut cumulative = 0.0;
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let world_len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                if !world_len.is_finite() {
+                    break;
+                }
+                let sa = camera.world_to_screen(a, rect);
+                let sb = camera.world_to_screen(b, rect);
+                let ab = sb - sa;
+                let len2 = ab.length_sq();
+                if len2.is_finite() && len2 > f32::EPSILON {
+                    let t = ((pointer - sa).dot(ab) / len2).clamp(0.0, 1.0);
+                    let nearest = sa + ab * t;
+                    let distance = nearest.distance(pointer);
+                    if distance <= radius
+                        && best
+                            .as_ref()
+                            .is_none_or(|(best_distance, _, _)| distance < *best_distance)
+                    {
+                        best = Some((distance, road.edge, cumulative + world_len * t as f64));
+                    }
+                }
+                cumulative += world_len;
+            }
+        }
+    }
+    best.map(|(_, road_no, location)| (road_no, location))
+}
+
+/// 在路段首条车道中心线上按弧长 `location` 取世界点、切向单位向量与路段宽度；越界/缺失返回 `None`。
+fn car_route_marker_world(
+    view: &StaticView,
+    road_no: i32,
+    location: f64,
+) -> Option<([f64; 2], [f64; 2], f64)> {
+    if !location.is_finite() || location < 0.0 {
+        return None;
+    }
+    let road = view.roads.iter().find(|road| road.edge == road_no)?;
+    let lane = road.lanes.iter().min_by_key(|lane| lane.no)?;
+    let points = &lane.centerline;
+    if points.len() < 2
+        || !points
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite())
+    {
+        return None;
+    }
+    let mut total = 0.0;
+    for pair in points.windows(2) {
+        let seg = ((pair[1][0] - pair[0][0]).powi(2) + (pair[1][1] - pair[0][1]).powi(2)).sqrt();
+        if !seg.is_finite() {
+            return None;
+        }
+        total += seg;
+    }
+    if !(total.is_finite() && total > 0.0) || location > total + 1e-6 {
+        return None;
+    }
+    let target = location.min(total);
+    let mut cumulative = 0.0;
+    for (index, pair) in points.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let seg = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        if seg <= 0.0 {
+            continue;
+        }
+        let is_last = index + 2 == points.len();
+        if target <= cumulative + seg || is_last {
+            let t = ((target - cumulative) / seg).clamp(0.0, 1.0);
+            let point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let tangent = [(b[0] - a[0]) / seg, (b[1] - a[1]) / seg];
+            return Some((point, tangent, road.width));
+        }
+        cumulative += seg;
+    }
+    None
+}
+
+fn draw_route_marker(
+    painter: &egui::Painter,
+    camera: &Camera,
+    rect: egui::Rect,
+    point: [f64; 2],
+    tangent: [f64; 2],
+    road_width: f64,
+    color: egui::Color32,
+    label: &str,
+    active: bool,
+) {
+    let half_width = road_width.max(0.5) * 0.5;
+    let normal = [-tangent[1], tangent[0]];
+    let a = [
+        point[0] - normal[0] * half_width,
+        point[1] - normal[1] * half_width,
+    ];
+    let b = [
+        point[0] + normal[0] * half_width,
+        point[1] + normal[1] * half_width,
+    ];
+    let sa = camera.world_to_screen(a, rect);
+    let sb = camera.world_to_screen(b, rect);
+    let stroke_width = if active { 4.0 } else { 2.5 };
+    painter.line_segment([sa, sb], egui::Stroke::new(stroke_width, color));
+    let center = camera.world_to_screen(point, rect);
+    painter.circle_filled(center, if active { 5.0 } else { 3.5 }, color);
+    if active {
+        painter.circle_stroke(
+            center,
+            7.0,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 255, 255)),
+        );
+    }
+    painter.text(
+        center + egui::vec2(7.0, -7.0),
+        egui::Align2::LEFT_BOTTOM,
+        label,
+        egui::FontId::proportional(11.0),
+        color,
+    );
+}
+
+/// 画布叠加层：绘制车辆路径起点（品红 `#C70B78`）与静态路径终点（蓝 `#0D5FC7`）。
+///
+/// 位置取路段首条车道中心线的弧长 `location`，短线沿路段宽度法向跨越；缺路段/车道/非有限/超里程
+/// 计入 skipped。返回 `(drawn, skipped)`。空表/未启用不画任何图元（仍返回 0,0）。
+pub fn draw_car_route_overlay(
+    painter: &egui::Painter,
+    camera: &Camera,
+    rect: egui::Rect,
+    view: &StaticView,
+    state: &CanvasCarRouteState,
+) -> (usize, usize) {
+    if !state.picking && state.car_routes.is_empty() {
+        return (0, 0);
+    }
+    let parent_color = egui::Color32::from_rgb(199, 11, 120);
+    let static_color = egui::Color32::from_rgb(13, 95, 199);
+    let mut drawn = 0;
+    let mut skipped = 0;
+    for (index, parent) in state.car_routes.iter().enumerate() {
+        let active = state.active_parent == Some(parent.car_route_no);
+        match car_route_marker_world(view, parent.road_no, parent.location) {
+            Some((point, tangent, width)) => {
+                draw_route_marker(
+                    painter,
+                    camera,
+                    rect,
+                    point,
+                    tangent,
+                    width,
+                    parent_color,
+                    &format!("CR{}", parent.car_route_no),
+                    active,
+                );
+                drawn += 1;
+            }
+            None => skipped += 1,
+        }
+        for static_route in state
+            .static_routes
+            .get(index)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            match car_route_marker_world(view, static_route.des_road_no, static_route.location) {
+                Some((point, tangent, width)) => {
+                    draw_route_marker(
+                        painter,
+                        camera,
+                        rect,
+                        point,
+                        tangent,
+                        width,
+                        static_color,
+                        &format!(
+                            "SR{}.{}",
+                            parent.car_route_no, static_route.static_car_route_no
+                        ),
+                        false,
+                    );
+                    drawn += 1;
+                }
+                None => skipped += 1,
+            }
+        }
+    }
+    (drawn, skipped)
 }
 
 fn yn(value: bool) -> &'static str {
@@ -2441,6 +2718,221 @@ impl RoadEditor {
             .map(|_| ())
     }
 
+    /// 开启/关闭车辆路径画布选线；从关闭切到开启时复位为起点态。
+    pub fn set_car_route_picking(&mut self, enabled: bool) {
+        if let Some(session) = self.session.as_mut() {
+            if enabled && !session.car_route_pick {
+                session.car_route_pick_parent = None;
+            }
+            session.car_route_pick = enabled;
+        }
+    }
+
+    /// 车辆路径画布选线是否启用。
+    pub fn car_route_picking_enabled(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.car_route_pick)
+    }
+
+    /// 当前车辆路径画布状态（供画布叠加层与状态提示）。
+    pub fn canvas_car_route_state(&self) -> Option<CanvasCarRouteState> {
+        let session = self.session.as_ref()?;
+        let car_routes = session.model.car_routes().to_vec();
+        let static_routes = (0..car_routes.len())
+            .map(|i| session.model.static_car_routes(i).unwrap_or(&[]).to_vec())
+            .collect();
+        Some(CanvasCarRouteState {
+            car_routes,
+            static_routes,
+            picking: session.car_route_pick,
+            active_parent: session.effective_car_route_pick_parent(),
+        })
+    }
+
+    /// 双击复位车辆路径画布选线为起点态（不解锁复选框）。
+    pub fn reset_car_route_pick_start(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.car_route_pick_parent = None;
+            self.message = Some("车辆路径画布选线：已复位为起点模式".into());
+            self.error = None;
+        }
+    }
+
+    /// 右键未命中路段。
+    pub fn canvas_pick_miss(&mut self) {
+        self.error = Some("未命中路段：请在画布上右键点击路段中心线附近".into());
+        self.message = None;
+    }
+
+    /// 画布右键选线：起点态创建车辆路径，终点态给活动父追加静态路径。
+    ///
+    /// 语义照原版 `CarRouteService.drawCarRoute2`：起点建父（`nodeId` = 路段 `downNodeId`，
+    /// 名称 `车辆路径{n}`）；终点给父追加静态（`nodeId` = 父 `nodeId`，名称 `静态车辆路径{n}`），
+    /// 同父全部静态 `volume` 按文档顺序整数平均分配（`ratio=100/n`，前 n−1 条 ratio，末条取余）。
+    /// `typeId ∈ {6,8,9}`（进口道/隧道/收费站）起点与终点均拒绝（原版起点分支漏 `return`，本实现修正）。
+    /// 成功一次落一步撤销；任一失败回滚模型/草稿/`dirty`，活动父与撤销栈不变。
+    pub fn canvas_pick_car_route(
+        &mut self,
+        road_no: i32,
+        location: f64,
+    ) -> Result<CarRoutePickOutcome, String> {
+        let Some(session) = self.session.as_mut() else {
+            let err = "尚未打开路网".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        };
+        if !session.car_route_pick {
+            let err = "车辆路径画布选线未启用".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        if !location.is_finite() || location < 0.0 {
+            let err = format!("画布点击位置非法: {location}");
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        let Some(route) = session
+            .model
+            .routes()
+            .iter()
+            .find(|route| route.road_no == road_no)
+            .cloned()
+        else {
+            let err = format!("画布点击的路段不存在: {road_no}");
+            self.error = Some(err.clone());
+            return Err(err);
+        };
+        let parent_no = session.effective_car_route_pick_parent();
+        session.car_route_pick_parent = parent_no;
+        let endpoint_kind = if parent_no.is_some() { "终点" } else { "起点" };
+        if matches!(route.type_id, 6 | 8 | 9) {
+            let err = format!("请不要在进口道/隧道/收费站设置车辆路径{endpoint_kind}！");
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        let before = session.snapshot();
+        let result = if let Some(parent_no) = parent_no {
+            (|| -> Result<CarRoutePickOutcome, String> {
+                let parent_model_idx = session
+                    .model
+                    .car_routes()
+                    .iter()
+                    .position(|parent| parent.car_route_no == parent_no)
+                    .ok_or_else(|| format!("活动车辆路径不存在: {parent_no}"))?;
+                let parent_draft_idx = parent_model_idx;
+                if session.car_routes.get(parent_draft_idx).is_none() {
+                    return Err(format!("车辆路径 {parent_no} 未同步到草稿表"));
+                }
+                let parent_edit = session.model.car_routes()[parent_model_idx].clone();
+                let static_no = session
+                    .model
+                    .static_car_routes(parent_model_idx)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|route| route.static_car_route_no)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let edit = StaticCarRouteEdit {
+                    static_car_route_no: static_no,
+                    scr_name: format!("静态车辆路径{static_no}"),
+                    car_route_no: parent_no,
+                    des_road_no: road_no,
+                    location,
+                    volume: 100,
+                    node_id: parent_edit.node_id,
+                };
+                session
+                    .model
+                    .add_static_car_route(parent_model_idx, edit.clone())?;
+                session.car_routes[parent_draft_idx]
+                    .statics
+                    .push(StaticCarRouteRow::from_edit(&edit));
+                let count = session
+                    .model
+                    .static_car_routes(parent_model_idx)
+                    .unwrap_or(&[])
+                    .len();
+                let volumes = redistribute_static_volumes(count);
+                for (i, volume) in volumes.into_iter().enumerate() {
+                    let current = session
+                        .model
+                        .static_car_routes(parent_model_idx)
+                        .and_then(|routes| routes.get(i))
+                        .cloned()
+                        .ok_or_else(|| format!("静态车辆路径索引越界: 父 {parent_no} 第 {i} 条"))?;
+                    if current.volume != volume {
+                        let mut updated = current;
+                        updated.volume = volume;
+                        session
+                            .model
+                            .update_static_car_route(parent_model_idx, i, updated)?;
+                    }
+                    if let Some(row) = session.car_routes[parent_draft_idx].statics.get_mut(i) {
+                        row.volume = volume.to_string();
+                    }
+                }
+                Ok(CarRoutePickOutcome::AddedStatic {
+                    car_route_no: parent_no,
+                    static_car_route_no: static_no,
+                })
+            })()
+        } else {
+            (|| -> Result<CarRoutePickOutcome, String> {
+                let car_route_no = session
+                    .model
+                    .car_routes()
+                    .iter()
+                    .map(|route| route.car_route_no)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let edit = CarRouteEdit {
+                    car_route_no,
+                    cr_name: format!("车辆路径{car_route_no}"),
+                    road_no,
+                    location,
+                    car_class: String::new(),
+                    all_car_type: false,
+                    node_id: route.down_node_id,
+                };
+                session.model.add_car_route(edit.clone())?;
+                session
+                    .car_routes
+                    .push(CarRouteRow::from_edit(&edit, &[]));
+                Ok(CarRoutePickOutcome::Started { car_route_no })
+            })()
+        };
+        match result {
+            Ok(outcome) => {
+                match outcome {
+                    CarRoutePickOutcome::Started { car_route_no } => {
+                        session.car_route_pick_parent = Some(car_route_no);
+                        self.message = Some(format!(
+                            "画布选线：已创建车辆路径 {car_route_no}（路段 {road_no}，位置 {location:.2} m）"
+                        ));
+                    }
+                    CarRoutePickOutcome::AddedStatic {
+                        car_route_no,
+                        static_car_route_no,
+                    } => {
+                        self.message = Some(format!(
+                            "画布选线：车辆路径 {car_route_no} 新增静态路径 {static_car_route_no}（路段 {road_no}，位置 {location:.2} m），流量已平均分配"
+                        ));
+                    }
+                }
+                session.draft_dirty = true;
+                session.push_undo(before);
+                self.error = None;
+                Ok(outcome)
+            }
+            Err(err) => {
+                session.restore(before);
+                self.error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
     /// 外侧调整路段车道数（`delta` 为 +1 / −1，或面板直接给的绝对目标值）。
     /// 成功压入一步撤销；失败保留旧草稿并在 `error` 记录原因。
     pub fn change_lane_num(&mut self, road_no: i32, delta: i32) -> Result<(), String> {
@@ -3168,7 +3660,31 @@ impl RoadEditor {
                 .id_salt("road_editor_car_routes")
                 .default_open(false)
                 .show(ui, |ui| {
-                    ui.small("字段：编号 / 名称 / 起点路段 / 起点位置 / 车辆类别 / 全部车型 / 节点（只改已知属性，未知 XML 保留；画布选线后置）");
+                    ui.small("字段：编号 / 名称 / 起点路段 / 起点位置 / 车辆类别 / 全部车型 / 节点（只改已知属性，未知 XML 保留）");
+                    let active_parent = session.effective_car_route_pick_parent();
+                    let mut pick_changed = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .checkbox(
+                                &mut session.car_route_pick,
+                                "画布选线（右键路段：起点/终点；双击复位起点）",
+                            )
+                            .changed()
+                        {
+                            pick_changed = true;
+                        }
+                        if session.car_route_pick {
+                            ui.small(match active_parent {
+                                Some(no) => format!("终点模式：父路径 {no}（右键追加静态路径）"),
+                                None => "起点模式（右键新建车辆路径）".to_string(),
+                            });
+                        } else {
+                            ui.small("画布选线未启用");
+                        }
+                    });
+                    if pick_changed && session.car_route_pick {
+                        session.car_route_pick_parent = None;
+                    }
                     for (p_idx, parent) in session.car_routes.iter_mut().enumerate() {
                         let mut remove_parent = false;
                         ui.horizontal_wrapped(|ui| {
