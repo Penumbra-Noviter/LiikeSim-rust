@@ -337,6 +337,11 @@ pub struct Network {
     pub capture_points: Vec<CapturePointSpec>,
     /// 主链（供简化路由用；真实路由以 static_routes 为准）
     pub edge_order: Vec<i32>,
+    /// 路段 → `(upNodeId, downNodeId)`（`<route upNodeId/downNodeId>`，缺省/坏值 0）。
+    ///
+    /// 只供 `StaticView::from_network` 按原版 `NodeUI.showNo` 口径计算路口编号位置
+    /// （批次 171 / ADR-18）；不参与仿真/G1 默认路径。
+    pub road_nodes: HashMap<i32, (i32, i32)>,
     /// 仿真结束时刻 = 所有 carInput.endTime 最大值（docs/03 §1）
     pub end_time: f64,
 }
@@ -616,6 +621,13 @@ impl<'a> NetworkBuilder<'a> {
                 speed_limit: 30.0,
                 name: attr_val(attrs, "name").unwrap_or_default(),
             });
+            self.net.road_nodes.insert(
+                edge,
+                (
+                    attr_i32(attrs, "upNodeId").unwrap_or(0),
+                    attr_i32(attrs, "downNodeId").unwrap_or(0),
+                ),
+            );
         }
     }
 

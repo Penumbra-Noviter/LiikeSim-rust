@@ -94,7 +94,8 @@ src/
                                       静态状态表）+ `FrameView`（每步一帧全部运行期状态，含 `nmv: Vec<NmvView>`（批次 166 / ADR-16，按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）与 `detectors[].vehicle_num/average_speed`（批次 168 / ADR-17，当前秒 `time.round()` 的 `num_at`/`avg_at`，非 socket 窗口聚合））；入口
                                       `StaticView::from_network(&Network, dt)` / `Simulator::view_static(&self)` /
                                       `Simulator::view_frame(&self, seq)`；DTO 全部 `pub` 字段 + serde
-                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION = 5` 随帧带出（旧 1/2/3/4 被拒）；几何与车辆位姿
+                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION = 6` 随帧带出（旧 1/2/3/4/5 被拒；`NodeView.position`
+                                      为原版 `NodeUI.showNo` 端点平均，批次 171 / ADR-18）；几何与车辆位姿
                                       走 `geom` seam 与 `sim/observer.rs`，不另算一套；**DTO ↔ 源类型字段集绑定**：测试侧
                                       `SOURCE_FIELD_BINDINGS`（18 条 = 静态 8 + 帧侧 10，跨 9 个源文件；
                                       projected/nested/ignored/derived，含私有字段；
@@ -215,7 +216,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/legacy_api.rs` | 489 |
 | `src/lib.rs` | 38 |
 | `src/main.rs` | 432 |
-| `src/network.rs` | 2215 |
+| `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 626 |
 | `src/network_edit.rs` | 5316 |
 | `src/nmv_api.rs` | 1031 |
@@ -264,14 +265,14 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim/tests/zipper.rs` | 622 |
 | `src/sim/tests.rs` | 4585 |
 | `src/sim/vehicle.rs` | 557 |
-| `src/sim/view/tests.rs` | 2003 |
-| `src/sim/view.rs` | 1103 |
+| `src/sim/view/tests.rs` | 2044 |
+| `src/sim/view.rs` | 1166 |
 | `src/sim/vsl.rs` | 884 |
 | `src/sim/zipper.rs` | 330 |
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **60704** |
+| **合计** | **60820** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

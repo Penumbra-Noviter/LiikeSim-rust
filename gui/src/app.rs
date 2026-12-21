@@ -608,6 +608,7 @@ impl GuiApp {
                 ui.separator();
                 ui.checkbox(&mut self.layers.route_numbers, "显示路段编号");
                 ui.checkbox(&mut self.layers.connector_numbers, "显示连接器灯位号");
+                ui.checkbox(&mut self.layers.node_numbers, "显示路口编号");
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("比例尺");

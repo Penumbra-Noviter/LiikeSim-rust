@@ -57,8 +57,9 @@ use crate::network::{ConnKind, Network};
 /// `3` = 批次 147 / ADR-15 —— `SignalStateView` 补运行期相位时钟字段
 /// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）；
 /// `4` = 批次 166 / ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）；
-/// `5` = 批次 168 / ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）。
-pub const VIEW_SCHEMA_VERSION: u32 = 5;
+/// `5` = 批次 168 / ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）；
+/// `6` = 批次 171 / ADR-18 —— `NodeView` 补 `position: Option<[f64; 2]>`（字段集不兼容变更）。
+pub const VIEW_SCHEMA_VERSION: u32 = 6;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -211,6 +212,14 @@ pub struct NodeView {
     pub tl: i32,
     /// 节点类型（XML `nodeType` 原样）。
     pub node_type: String,
+    /// 节点位置（世界坐标 x/y，米）；按原版 `NodeUI.showNo` 口径由相邻路段端点平均得到。
+    ///
+    /// 口径（批次 171 / ADR-18）：`ConnKind::RdConnector` 的 `from_edge` 不参与其 down 端、
+    /// `to_edge` 不参与其 up 端（原版 `r2downnode`/`r2upnode`）；其余路段：`downNodeId == num`
+    /// 取折线末点，否则 `upNodeId == num` 取折线首点；无命中或平均非有限 ⇒ `None`
+    /// （**不**回落到 XML `<node x/y>`，原版同样不用它）。核心未解析 `rampConnector`，
+    /// 故 ramp 排除集缺失（边界见 DEV_LOG）。
+    pub position: Option<[f64; 2]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -521,6 +530,17 @@ fn connector_views(net: &Network) -> Vec<ConnectorView> {
 }
 
 fn node_views(net: &Network) -> Vec<NodeView> {
+    // 原版 NodeUI.showNo（`NodeUI.java:43-119`）：rdConnector/rampConnector 引用的路段端点
+    // 不参与节点中心平均。核心只解析 connector/rdConnector（无 rampConnector）⇒ 排除集只来自
+    // RdConnector（`r2upnode` 加 to_edge、`r2downnode` 加 from_edge）。
+    let mut r2upnode = std::collections::HashSet::new();
+    let mut r2downnode = std::collections::HashSet::new();
+    for connector in &net.connectors {
+        if connector.kind == ConnKind::RdConnector {
+            r2upnode.insert(connector.to_edge);
+            r2downnode.insert(connector.from_edge);
+        }
+    }
     let mut nums: Vec<i32> = net.nodes.keys().copied().collect();
     nums.sort_unstable();
     nums.into_iter()
@@ -529,8 +549,51 @@ fn node_views(net: &Network) -> Vec<NodeView> {
             num: n.num,
             tl: n.tl,
             node_type: n.node_type.clone(),
+            position: node_position(net, n.num, &r2upnode, &r2downnode),
         })
         .collect()
+}
+
+/// 按原版 `NodeUI.showNo` 口径求节点位置：相邻路段端点平均（rdConnector 端点路段排除）。
+///
+/// 按 `edge` 升序累加（HashMap 迭代序不得泄漏进浮点结果）；无命中/非有限 ⇒ `None`。
+fn node_position(
+    net: &Network,
+    num: i32,
+    r2upnode: &std::collections::HashSet<i32>,
+    r2downnode: &std::collections::HashSet<i32>,
+) -> Option<[f64; 2]> {
+    let mut edges: Vec<i32> = net.roads.keys().copied().collect();
+    edges.sort_unstable();
+    let (mut sx, mut sy, mut count) = (0.0f64, 0.0f64, 0usize);
+    for edge in edges {
+        let Some(road) = net.roads.get(&edge) else { continue };
+        let Some(&(up, down)) = net.road_nodes.get(&edge) else { continue };
+        let (Some(&first), Some(&last)) = (road.points.first(), road.points.last()) else {
+            continue;
+        };
+        if down == num && !r2downnode.contains(&edge) {
+            sx += last.0;
+            sy += last.1;
+            count += 1;
+            continue;
+        }
+        if up == num && !r2upnode.contains(&edge) {
+            sx += first.0;
+            sy += first.1;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let n = count as f64;
+    let position = [sx / n, sy / n];
+    if position[0].is_finite() && position[1].is_finite() {
+        Some(position)
+    } else {
+        None
+    }
 }
 
 fn signal_views(net: &Network) -> Vec<SignalNodeView> {

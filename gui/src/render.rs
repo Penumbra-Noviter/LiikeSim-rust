@@ -277,6 +277,8 @@ pub struct LayerOptions {
     pub route_numbers: bool,
     /// 连接器灯位号标注。
     pub connector_numbers: bool,
+    /// 路口（节点）编号标注。
+    pub node_numbers: bool,
     /// 比例尺长度（米）；`None` 不画。
     pub scale_m: Option<f64>,
 }
@@ -292,6 +294,7 @@ impl Default for LayerOptions {
             capture_points: true,
             route_numbers: false,
             connector_numbers: false,
+            node_numbers: false,
             scale_m: Some(50.0),
         }
     }
@@ -332,6 +335,8 @@ pub struct OverlayStats {
     pub route_labels: usize,
     /// 已绘制的连接器灯位号标注数。
     pub connector_labels: usize,
+    /// 已绘制的路口（节点）编号标注数。
+    pub node_labels: usize,
     /// 是否绘制了比例尺。
     pub scale_drawn: bool,
 }
@@ -348,6 +353,7 @@ const NMV_DIRECTION_LEN: f64 = 2.0;
 const RSU_COLOR: Color32 = Color32::from_rgb(120, 200, 255);
 const CAPTURE_COLOR: Color32 = Color32::from_rgb(255, 230, 90);
 const DETECTOR_VALUE_COLOR: Color32 = Color32::from_rgb(255, 240, 150);
+const NODE_COLOR: Color32 = Color32::from_rgb(255, 80, 80);
 const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
 
 /// 沿折线按弧长取点（`dist <= 0` 取首点，超过总长取末点）；空/非有限返回 `None`。
@@ -657,14 +663,17 @@ pub fn draw_detector_values(
 }
 
 /// 标注：路段编号（车道中心线中点）与连接器灯位号（连接器末端旁）。
+/// 标注：路段编号（车道中心线中点）、连接器灯位号（连接器末端旁）与路口编号（`NodeView.position`）。
+///
+/// 返回 `(route_labels, connector_labels, node_labels)`；路口无位置（`position = None`）或非有限时跳过。
 pub fn draw_labels(
     painter: &Painter,
     cam: &Camera,
     rect: Rect,
     view: &StaticView,
     options: &LayerOptions,
-) -> (usize, usize) {
-    let (mut route_labels, mut connector_labels) = (0usize, 0usize);
+) -> (usize, usize, usize) {
+    let (mut route_labels, mut connector_labels, mut node_labels) = (0usize, 0usize, 0usize);
     let font = eframe::egui::FontId::proportional(11.0);
     if options.route_numbers {
         for road in &view.roads {
@@ -708,7 +717,27 @@ pub fn draw_labels(
             connector_labels += 1;
         }
     }
-    (route_labels, connector_labels)
+    if options.node_numbers {
+        for node in &view.nodes {
+            let Some(position) = node.position else { continue };
+            if !finite_point(position) {
+                continue;
+            }
+            let screen = cam.world_to_screen(position, rect);
+            if !(screen.x.is_finite() && screen.y.is_finite()) {
+                continue;
+            }
+            painter.text(
+                screen,
+                eframe::egui::Align2::CENTER_CENTER,
+                format!("{}", node.num),
+                font.clone(),
+                NODE_COLOR,
+            );
+            node_labels += 1;
+        }
+    }
+    (route_labels, connector_labels, node_labels)
 }
 
 /// 比例尺：左下角画 `scale_m` 米长的标尺（屏幕像素 = 米 × 缩放）。
@@ -739,7 +768,7 @@ pub fn draw_scale_bar(painter: &Painter, cam: &Camera, rect: Rect, scale_m: f64)
     true
 }
 
-/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人/NMV → 采集点实时值 → 标注 → 比例尺）。
+/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人/NMV → 采集点实时值 → 标注（路段/连接器/路口） → 比例尺）。
 pub fn draw_overlays(
     painter: &Painter,
     cam: &Camera,
@@ -788,9 +817,10 @@ pub fn draw_overlays(
             stats.detector_values_skipped = skipped;
         }
     }
-    let (route_labels, connector_labels) = draw_labels(painter, cam, rect, view, options);
+    let (route_labels, connector_labels, node_labels) = draw_labels(painter, cam, rect, view, options);
     stats.route_labels = route_labels;
     stats.connector_labels = connector_labels;
+    stats.node_labels = node_labels;
     if let Some(scale_m) = options.scale_m {
         stats.scale_drawn = draw_scale_bar(painter, cam, rect, scale_m);
     }
@@ -1253,6 +1283,7 @@ mod tests {
                 capture_points: false,
                 route_numbers: false,
                 connector_numbers: false,
+                node_numbers: false,
                 scale_m: None,
             };
             let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
@@ -1379,6 +1410,54 @@ mod tests {
             };
             let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
             assert_eq!((stats.nmv_drawn, stats.nmv_skipped), (0, 0));
+        });
+    }
+
+    #[test]
+    fn draw_labels_draws_node_numbers_and_skips_missing_or_non_finite() {
+        use liikesim_rs::sim::view::NodeView;
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            let painter = ui.painter();
+            let mut cam = Camera::default();
+            let mut view = overlay_static();
+            view.nodes = vec![
+                NodeView {
+                    num: 1,
+                    tl: 0,
+                    node_type: "priority".into(),
+                    position: Some([10.0, 0.0]),
+                },
+                NodeView {
+                    num: 2,
+                    tl: 1,
+                    node_type: "priority".into(),
+                    position: None,
+                },
+                NodeView {
+                    num: 3,
+                    tl: 0,
+                    node_type: "priority".into(),
+                    position: Some([f64::NAN, 0.0]),
+                },
+            ];
+            cam.fit(&view.bounds, rect(), 10.0);
+            let on = LayerOptions {
+                node_numbers: true,
+                ..LayerOptions::default()
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, None, &on);
+            assert_eq!(stats.node_labels, 1, "只有节点 1 有有限位置并绘制");
+            // 直接调 draw_labels 验证三元组计数与开关。
+            let (routes, connectors, nodes) = draw_labels(painter, &cam, rect(), &view, &on);
+            assert_eq!((routes, connectors, nodes), (0, 0, 1));
+            let off = LayerOptions {
+                node_numbers: false,
+                ..LayerOptions::default()
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, None, &off);
+            assert_eq!(stats.node_labels, 0, "开关关闭不画");
         });
     }
 

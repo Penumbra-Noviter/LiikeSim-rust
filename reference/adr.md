@@ -464,3 +464,40 @@
   ① 若产品要求画布显示 socket 1 s 窗口加权值，应另加字段（或改语义）并再次升 schema，不得静默复用；
   ② 若未来 `time` 与采样桶对齐方式改变（例如改 `current_time()` 口径），`sec` 的取法须同步并重定本 ADR；
   ③ 若采集点数量很大导致每帧投影变慢，可在投影侧缓存（但不得引入写状态破坏只读契约）。
+
+### ADR-18：`NodeView` 补 `position`（路口编号上屏，`VIEW_SCHEMA_VERSION` 5→6）（2026-12-22，批次 171 / A7）
+
+- **触发**：路线笔记 A7：路段/连接器编号与比例尺已完成，但 `StaticView.nodes` 的 `NodeView` 只有
+  `num` / `tl` / `node_type` 没有坐标，画布无法按原版 `NodeUI.showNo` 绘制路口编号；原版位置 = 相邻路段
+  端点平均（排除 rdConnector/rampConnector 引用的端点路段），**不用** XML `<node x/y>`（默认路网里全是 0）。
+
+- **可选方案**：
+  1. **A. 用 XML `<node x/y>`**：不可行——默认路网全 0，且原版不这么算。
+  2. **B. GUI 从 `StaticView` 现算**：`RoadView` 无路段几何端点（车道折线有，但缺 `upNodeId/downNodeId`），
+     无法还原「哪条路段的端点属于哪个节点」；且每个消费者各算一份易漂移。
+  3. **C. 主库 `Network` 增 `road_nodes: HashMap<edge, (up, down)>` + `NodeView.position: Option<[f64;2]>`
+     + 抬 `VIEW_SCHEMA_VERSION` 5→6**（选）。
+
+- **最终选择**：✅ **方案 C**（全自动档按推荐假设落盘）。
+
+- **实现要点**：
+  - `Network.road_nodes` 由 `handle_route` 解析 `<route upNodeId/downNodeId>`（缺省/坏值 0）；
+    **不改** `Road` 字段（避免 40+ 测试字面量）与 `src/sim.rs`。
+  - `node_position`（`src/sim/view.rs`）：`r2upnode` = `ConnKind::RdConnector` 的 `to_edge` 集合、
+    `r2downnode` = 其 `from_edge` 集合；按 `edge` 升序遍历路段：`down_node_id == num && !r2downnode`
+    → 取折线**末点**；否则 `up_node_id == num && !r2upnode` → 取折线**首点**；无命中或平均非有限 ⇒ `None`。
+  - **边界**：核心只解析 `connector`/`rdConnector`，未解析 `rampConnector` ⇒ 原版 ramp 排除集缺失；
+    未写 `upNodeId/downNodeId` 的旧路网 `position = None`（不画假编号）。
+  - GUI：`LayerOptions.node_numbers`（默认 false，与路段/连接器编号一致）、`draw_labels` 返回
+    `(route_labels, connector_labels, node_labels)`、`OverlayStats.node_labels`、菜单「显示路口编号」。
+
+- **影响**：
+  - 正面：画布可按原版口径显示路口编号；`StaticView` 确定性（按 edge 排序累加，不泄漏 HashMap 序）；
+    主库测试钉死 rd 排除/端点平均/缺失与 NaN → None。
+  - 代价：`StaticView` 字段集不兼容变更（`VIEW_SCHEMA_VERSION = 6`）；`src/network.rs` 增量解析
+    `road_nodes`（默认路径不读 ⇒ G1 逐字节不变）。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若将来核心解析 `rampConnector`，须把 ramp 的 `from_edge/to_edge` 加入排除集并重定本 ADR；
+  ② 若产品要求用 `<node x/y>` 元数据而不是端点平均，应改语义并再次升 schema（与「忠实复刻」冲突，需裁决）；
+  ③ 若节点编号需要显示 z/3D 坐标，应另加字段（`position` 是 2D）。

@@ -1158,7 +1158,48 @@
     ///
     /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
     /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
-    /// 这里用**字面量 1 / 2 / 3 / 4**（ADR-13 / ADR-15 / ADR-16 / ADR-17 之前）构造旧帧，
+    /// 批次 171 / ADR-18：`NodeView.position` 按原版 `NodeUI.showNo` 口径（相邻路段端点平均，
+    /// rdConnector 引用的端点路段排除）；无命中/非有限 → `None`。
+    ///
+    /// 可失败性：改成读 XML `<node x/y>`（恒 0）、不排除 rdConnector（节点 2 会变 (350,0)）、
+    /// 用首点代替末点（节点 1 会变 (50,0)）⇒ 必红。
+    #[test]
+    fn node_views_carry_positions_from_route_endpoints_excluding_rd_connectors() {
+        let xml = r#"<root>
+          <routes>
+            <route roadNo="1" laneNum="1" length="100" geom="[0,0,0;100,0,0]" upNodeId="0" downNodeId="1"/>
+            <route roadNo="2" laneNum="1" length="100" geom="[200,0,0;300,0,0]" upNodeId="1" downNodeId="2"/>
+            <route roadNo="3" laneNum="1" length="100" geom="[400,0,0;500,0,0]" upNodeId="2" downNodeId="0"/>
+            <route roadNo="4" laneNum="1" length="100" geom="[600,0,0;700,0,0]" upNodeId="0" downNodeId="2"/>
+          </routes>
+          <nodes>
+            <node num="1" tl="0" x="0.0" y="0.0" type="priority"/>
+            <node num="2" tl="1" x="0.0" y="0.0" type="priority"/>
+            <node num="9" tl="0" x="5.0" y="5.0" type="priority"/>
+          </nodes>
+          <rdConnectors>
+            <rdConnector nodeId="2" fromEdge="2" fromLane="1" toEdge="3" toLane="1" length="10" speed="20" linkIndex="1"/>
+          </rdConnectors>
+        </root>"#;
+        let net = crate::network::parse_network_text(xml).expect("路网可解析");
+        assert_eq!(net.road_nodes.get(&2), Some(&(1, 2)), "road_nodes 解析 upNodeId/downNodeId");
+        let v = StaticView::from_network(&net, 0.1);
+        let pos = |num: i32| v.nodes.iter().find(|n| n.num == num).expect("节点存在").position;
+        // 节点 1：road1 down 末点 (100,0) + road2 up 首点 (200,0) ⇒ (150,0)。
+        assert_eq!(pos(1), Some([150.0, 0.0]));
+        // 节点 2：road2 down 被 rdConnector 排除、road3 up 被排除，只剩 road4 末点 (700,0)。
+        assert_eq!(pos(2), Some([700.0, 0.0]), "rdConnector 引用的端点路段不参与平均");
+        // 节点 9：无相邻路段 ⇒ None（不回落 XML `<node x/y>` 的 (5,5)）。
+        assert_eq!(pos(9), None, "无相邻路段 ⇒ None，不用 <node x/y>");
+        // 非有限端点 ⇒ 平均非有限 ⇒ None。
+        let mut bad = net.clone();
+        bad.roads.get_mut(&1).expect("road1").points = vec![(0.0, 0.0), (f64::NAN, 0.0)];
+        let v = StaticView::from_network(&bad, 0.1);
+        let n1 = v.nodes.iter().find(|n| n.num == 1).expect("节点 1");
+        assert_eq!(n1.position, None, "非有限端点 ⇒ None");
+    }
+
+    /// 这里用**字面量 1 / 2 / 3 / 4 / 5**（ADR-13 / ADR-15 / ADR-16 / ADR-17 / ADR-18 之前）构造旧帧，
     /// 不随 `VIEW_SCHEMA_VERSION` 漂移。
     #[test]
     fn deserialization_rejects_an_older_schema_version() {
@@ -1169,7 +1210,7 @@
             VIEW_SCHEMA_VERSION
         );
         serde_json::from_str::<FrameView>(&good).expect("当前版本必须可解析");
-        for old in [1, 2, 3, 4] {
+        for old in [1, 2, 3, 4, 5] {
             let older = good.replace(
                 &format!(r#""schema_version":{VIEW_SCHEMA_VERSION}"#),
                 &format!(r#""schema_version":{old}"#),
@@ -1392,7 +1433,7 @@
             projected: &[("num", "num"), ("tl", "tl"), ("node_type", "node_type")],
             nested: &[],
             ignored: &[],
-            derived: &[],
+            derived: &["position"],
         },
         FieldBinding {
             source: "Rsu",
