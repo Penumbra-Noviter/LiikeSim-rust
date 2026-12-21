@@ -53,6 +53,9 @@ jobs:
       - name: Check gate self-tests
         run: python tools/gate.py --self-test
 
+      - name: Check GUI smoke checker self-tests
+        run: python tools/gui_smoke_check.py --self-check
+
       - name: Check document sync
         run: python scripts/doc_sync.py --check --skip-runs-refs --skip-private-docs
 
@@ -76,6 +79,25 @@ jobs:
           else
             echo "private development docs are not tracked; skipped"
           fi
+
+  gui:
+    name: GUI build, tests and headless UI benchmark (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build GUI release binary
+        run: cargo build --manifest-path gui/Cargo.toml --release --locked
+
+      - name: Run GUI release tests
+        run: cargo test --manifest-path gui/Cargo.toml --release --locked
+
+      - name: Run headless GUI benchmark (DTO + egui layout/tessellation)
+        run: .\gui\target\release\liikesim-gui.exe --bench 30 --net tools\golden\m4_datacapture\m4_with_dcp.xml
 
   protocol-smoke:
     name: Protocol smoke (repo fixture, Windows)
