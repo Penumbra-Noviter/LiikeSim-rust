@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, LaneChangeMode, LaneUpdate,
-    NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, SignalTimingEdit,
+    NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
     StaticCarRouteEdit,
 };
 
@@ -115,6 +115,9 @@ enum EditorCommand {
     AddCapturePoint,
     UpdateCapturePoint(usize),
     RemoveCapturePoint(usize),
+    AddRsu,
+    UpdateRsu,
+    RemoveRsu,
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -349,6 +352,56 @@ impl CapturePointRow {
     }
 }
 
+/// RSU（`<rsus><rsu>`）草稿行（只编辑第一条 `<rsu>`）。
+#[derive(Clone)]
+struct RsuRow {
+    name: String,
+    rsu_no: String,
+    x: String,
+    y: String,
+    radius: String,
+    road_no: String,
+    enabled: bool,
+}
+
+impl RsuRow {
+    fn from_edit(e: &RsuEdit) -> Self {
+        Self {
+            name: e.name.clone(),
+            rsu_no: e.rsu_no.to_string(),
+            x: e.x.to_string(),
+            y: e.y.to_string(),
+            radius: e.radius.to_string(),
+            road_no: e.road_no.to_string(),
+            enabled: e.enabled,
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            name: "RSU_1".into(),
+            rsu_no: "1".into(),
+            x: "0".into(),
+            y: "0".into(),
+            radius: "200".into(),
+            road_no: "1".into(),
+            enabled: true,
+        }
+    }
+
+    fn parse(&self) -> Result<RsuEdit, String> {
+        Ok(RsuEdit {
+            name: self.name.clone(),
+            rsu_no: parse_i32(&self.rsu_no, "RSU 编号")?,
+            x: parse_f64(&self.x, "RSU x")?,
+            y: parse_f64(&self.y, "RSU y")?,
+            radius: parse_f64(&self.radius, "RSU 半径")?,
+            road_no: parse_i32(&self.road_no, "RSU 路段号")?,
+            enabled: self.enabled,
+        })
+    }
+}
+
 /// 信号配时（`<signalTiming>`）草稿行。
 #[derive(Clone)]
 struct SignalTimingRow {
@@ -521,6 +574,8 @@ struct EditorSnapshot {
     capture_points: Vec<CapturePointRow>,
     signal_timings: Vec<SignalTimingRow>,
     car_routes: Vec<CarRouteRow>,
+    /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
+    rsu: Option<RsuRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -528,6 +583,7 @@ struct EditorSnapshot {
     new_capture_point: CapturePointRow,
     new_signal_timing: SignalTimingRow,
     new_car_route: CarRouteRow,
+    new_rsu: RsuRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -570,6 +626,9 @@ struct EditorSession {
     signal_timing_io_path: String,
     car_routes: Vec<CarRouteRow>,
     new_car_route: CarRouteRow,
+    /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
+    rsu: Option<RsuRow>,
+    new_rsu: RsuRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -661,6 +720,7 @@ impl EditorSession {
             })
             .collect();
         let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
+        let rsu = model.rsu().map(RsuRow::from_edit);
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -672,11 +732,13 @@ impl EditorSession {
             capture_points: capture_points.clone(),
             signal_timings: signal_timings.clone(),
             car_routes: car_routes.clone(),
+            rsu: rsu.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
             new_signal_timing: SignalTimingRow::empty(),
             new_car_route: CarRouteRow::empty(),
+            new_rsu: RsuRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -697,6 +759,8 @@ impl EditorSession {
             signal_timing_io_path: String::new(),
             car_routes,
             new_car_route: CarRouteRow::empty(),
+            rsu,
+            new_rsu: RsuRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -722,11 +786,13 @@ impl EditorSession {
             capture_points: self.capture_points.clone(),
             signal_timings: self.signal_timings.clone(),
             car_routes: self.car_routes.clone(),
+            rsu: self.rsu.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
             new_signal_timing: self.new_signal_timing.clone(),
             new_car_route: self.new_car_route.clone(),
+            new_rsu: self.new_rsu.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -742,11 +808,13 @@ impl EditorSession {
         self.capture_points = snapshot.capture_points;
         self.signal_timings = snapshot.signal_timings;
         self.car_routes = snapshot.car_routes;
+        self.rsu = snapshot.rsu;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
         self.new_signal_timing = snapshot.new_signal_timing;
         self.new_car_route = snapshot.new_car_route;
+        self.new_rsu = snapshot.new_rsu;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -1312,6 +1380,19 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // RSU：主 RSU 单条（新增 / 删除 / 修改）。
+        match (self.baseline.model.rsu(), self.model.rsu()) {
+            (None, Some(n)) => out.push(format!(
+                "RSU 新增: 名称{:?} 编号{} 位置[{},{}] 半径{} 路段{} 启用{}",
+                n.name, n.rsu_no, n.x, n.y, n.radius, n.road_no, n.enabled
+            )),
+            (Some(o), None) => out.push(format!(
+                "RSU 删除: 名称{:?} 编号{}",
+                o.name, o.rsu_no
+            )),
+            (Some(o), Some(n)) if o != n => out.push(format!("RSU 修改: {:?} → {:?}", o, n)),
+            _ => {}
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -1492,6 +1573,28 @@ impl EditorSession {
     fn remove_capture_point(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_capture_point(index)?;
         self.capture_points.remove(index);
+        Ok(())
+    }
+
+    fn add_rsu(&mut self) -> Result<(), String> {
+        let edit = self.new_rsu.parse()?;
+        self.model.add_rsu(edit)?;
+        self.rsu = Some(self.new_rsu.clone());
+        Ok(())
+    }
+
+    fn update_rsu(&mut self) -> Result<(), String> {
+        let edit = self
+            .rsu
+            .as_ref()
+            .ok_or_else(|| "当前路网没有 RSU".to_string())?
+            .parse()?;
+        self.model.update_rsu(edit)
+    }
+
+    fn remove_rsu(&mut self) -> Result<(), String> {
+        self.model.remove_rsu()?;
+        self.rsu = None;
         Ok(())
     }
 
@@ -2388,6 +2491,9 @@ impl RoadEditor {
             EditorCommand::RemoveCapturePoint(index) => {
                 self.apply_table_command(|s| s.remove_capture_point(index))
             }
+            EditorCommand::AddRsu => self.apply_table_command(|s| s.add_rsu()),
+            EditorCommand::UpdateRsu => self.apply_table_command(|s| s.update_rsu()),
+            EditorCommand::RemoveRsu => self.apply_table_command(|s| s.remove_rsu()),
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -3122,6 +3228,9 @@ impl RoadEditor {
         let mut capture_point_action: Option<(usize, bool)> = None;
         let mut want_add_signal_timing = false;
         let mut signal_timing_action: Option<(usize, bool)> = None;
+        let mut want_add_rsu = false;
+        let mut want_update_rsu = false;
+        let mut want_remove_rsu = false;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -3750,6 +3859,82 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("RSU（rsus）")
+                .id_salt("road_editor_rsu")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：名称 / 编号 / x / y / 半径 / 路段 / 启用（只编辑第一条 <rsu>，未知属性保留）");
+                    if let Some(row) = session.rsu.as_mut() {
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.name, 110.0),
+                                (&mut row.rsu_no, 40.0),
+                                (&mut row.x, 80.0),
+                                (&mut row.y, 80.0),
+                                (&mut row.radius, 60.0),
+                                (&mut row.road_no, 40.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique(("road_editor_rsu", 0usize, field_idx)))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.checkbox(&mut row.enabled, "启用").changed() {
+                                draft_table_changed = true;
+                            }
+                            if ui.button("应用").clicked() {
+                                want_update_rsu = true;
+                            }
+                            if ui.button("删除").clicked() {
+                                want_remove_rsu = true;
+                            }
+                        });
+                    } else {
+                        ui.label("当前路网没有 RSU。");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("新增：");
+                            let row = &mut session.new_rsu;
+                            for (field_idx, (val, w)) in [
+                                (&mut row.name, 110.0),
+                                (&mut row.rsu_no, 40.0),
+                                (&mut row.x, 80.0),
+                                (&mut row.y, 80.0),
+                                (&mut row.radius, 60.0),
+                                (&mut row.road_no, 40.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique(("road_editor_rsu_new", field_idx)))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.checkbox(&mut row.enabled, "启用").changed() {
+                                draft_table_changed = true;
+                            }
+                            if ui.button("新增").clicked() {
+                                want_add_rsu = true;
+                            }
+                        });
+                    }
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -4156,6 +4341,30 @@ impl RoadEditor {
             };
             Self::merge_outcome(
                 self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_rsu {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddRsu),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_update_rsu {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::UpdateRsu),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_remove_rsu {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RemoveRsu),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -4986,6 +5195,7 @@ mod tests {
             EditorCommand::AddCarInput,
             EditorCommand::AddCapturePoint,
             EditorCommand::AddSignalTiming,
+            EditorCommand::AddRsu,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -5007,6 +5217,7 @@ mod tests {
             (egui::Id::unique(("road_editor_capture_new", 0usize)), "采集点新增行"),
             (egui::Id::unique(("road_editor_signal_timing", 0usize, 0usize)), "信号配时"),
             (egui::Id::unique(("road_editor_signal_timing_new", 0usize)), "信号配时新增行"),
+            (egui::Id::unique(("road_editor_rsu", 0usize, 0usize)), "RSU"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -5104,6 +5315,96 @@ mod tests {
             "重做必须恢复新增表单草稿文本"
         );
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn rsu_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><rsus><rsu roadNo="1" rsuNo="1" rsuName="RSU_1" location="[10,20]" radius="200" status="true" height="10.0"/></rsus></root>"#;
+        let p = temp_file_with("rsu_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.session.as_ref().unwrap().rsu.is_some(), "打开时读入主 RSU");
+        // 修改草稿 → 应用
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = s.rsu.as_mut().unwrap();
+            row.name = "RSU_改".into();
+            row.x = "11.5".into();
+            row.y = "-2".into();
+            row.radius = "150".into();
+            row.enabled = false;
+            s.draft_dirty = true;
+        }
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let out = ed.apply_command(EditorCommand::UpdateRsu);
+        assert!(out.mutated, "{:?}", ed.error);
+        assert!(ed.error.is_none());
+        ed.session.as_mut().unwrap().push_undo(before);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("RSU 修改")), "{lines:?}");
+        // 撤销/重做
+        assert!(ed.undo());
+        assert_eq!(
+            ed.session.as_ref().unwrap().model.rsu().unwrap().name,
+            "RSU_1"
+        );
+        assert!(ed.redo());
+        assert_eq!(
+            ed.session.as_ref().unwrap().model.rsu().unwrap().name,
+            "RSU_改"
+        );
+        // 保存并回读：未知属性 height 保留
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("rsuName=\"RSU_改\""), "{raw}");
+        assert!(raw.contains("height=\"10.0\""), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        let rsu = model.rsu().unwrap();
+        assert_eq!((rsu.x, rsu.y), (11.5, -2.0));
+        assert!(!rsu.enabled);
+        // 删除 → diff → 撤销
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        let out = ed.apply_command(EditorCommand::RemoveRsu);
+        assert!(out.mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().model.rsu().is_none());
+        assert!(ed.diff_lines().iter().any(|l| l.contains("RSU 删除")));
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().model.rsu().is_some());
+        let _ = std::fs::remove_file(p);
+
+        // 无 RSU 的路网：新增表单 → 新增 → diff → 重复新增拒绝 → 撤销
+        let xml2 = xml.replace(
+            "<rsus><rsu roadNo=\"1\" rsuNo=\"1\" rsuName=\"RSU_1\" location=\"[10,20]\" radius=\"200\" status=\"true\" height=\"10.0\"/></rsus>",
+            "",
+        );
+        let p2 = temp_file_with("rsu_add", &xml2);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2.session.as_ref().unwrap().rsu.is_none());
+        {
+            let s = ed2.session.as_mut().unwrap();
+            s.new_rsu.name = "RSU_新".into();
+            s.new_rsu.x = "3".into();
+            s.new_rsu.y = "4".into();
+        }
+        let before_add = ed2.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed2.apply_command(EditorCommand::AddRsu).mutated,
+            "{:?}",
+            ed2.error
+        );
+        ed2.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed2.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("RSU 新增")), "{lines:?}");
+        assert!(
+            !ed2.apply_command(EditorCommand::AddRsu).mutated,
+            "重复新增应被拒绝"
+        );
+        assert!(ed2.error.as_deref().unwrap().contains("已存在主 RSU"));
+        assert!(ed2.undo());
+        assert!(ed2.session.as_ref().unwrap().rsu.is_none());
+        let _ = std::fs::remove_file(p2);
     }
 
     #[test]
