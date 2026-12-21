@@ -521,6 +521,14 @@ struct EditorSnapshot {
     capture_points: Vec<CapturePointRow>,
     signal_timings: Vec<SignalTimingRow>,
     car_routes: Vec<CarRouteRow>,
+    /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
+    /// 而表单文本仍留着改动（TD-238 / 批次 167）。
+    new_nmv: NmvRow,
+    new_car_input: CarInputRow,
+    new_capture_point: CapturePointRow,
+    new_signal_timing: SignalTimingRow,
+    new_car_route: CarRouteRow,
+    new_connector: [String; 4],
     draft_dirty: bool,
 }
 
@@ -664,6 +672,12 @@ impl EditorSession {
             capture_points: capture_points.clone(),
             signal_timings: signal_timings.clone(),
             car_routes: car_routes.clone(),
+            new_nmv: NmvRow::empty(),
+            new_car_input: CarInputRow::empty(),
+            new_capture_point: CapturePointRow::empty(),
+            new_signal_timing: SignalTimingRow::empty(),
+            new_car_route: CarRouteRow::empty(),
+            new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
         Ok(Self {
@@ -708,6 +722,12 @@ impl EditorSession {
             capture_points: self.capture_points.clone(),
             signal_timings: self.signal_timings.clone(),
             car_routes: self.car_routes.clone(),
+            new_nmv: self.new_nmv.clone(),
+            new_car_input: self.new_car_input.clone(),
+            new_capture_point: self.new_capture_point.clone(),
+            new_signal_timing: self.new_signal_timing.clone(),
+            new_car_route: self.new_car_route.clone(),
+            new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
     }
@@ -722,6 +742,12 @@ impl EditorSession {
         self.capture_points = snapshot.capture_points;
         self.signal_timings = snapshot.signal_timings;
         self.car_routes = snapshot.car_routes;
+        self.new_nmv = snapshot.new_nmv;
+        self.new_car_input = snapshot.new_car_input;
+        self.new_capture_point = snapshot.new_capture_point;
+        self.new_signal_timing = snapshot.new_signal_timing;
+        self.new_car_route = snapshot.new_car_route;
+        self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
 
@@ -4967,40 +4993,27 @@ mod tests {
         assert!(!ed.dirty(), "保存后必须干净");
 
         let ctx = egui::Context::default();
-        // 测试环境无窗口：让折叠区内容始终可见（否则默认折叠的表格不创建输入框）。
+        // 测试环境无窗口：让折叠区内容始终可见（`CollapsingState::openness` 直接返回 1.0），
+        // 否则默认折叠的车辆输入/采集点/信号配时表不创建输入框。
         ctx.memory_mut(|m| m.set_everything_is_visible(true));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        // 打开三个默认折叠的 CollapsingHeader（用与 UI 相同的 persistent id）。
-        let mut header_ids = Vec::new();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                for salt in [
-                    "road_editor_car_inputs",
-                    "road_editor_capture_points",
-                    "road_editor_signal_timings",
-                ] {
-                    header_ids.push(ui.make_persistent_id(egui::IdSalt::new(salt)));
-                }
-                let _ = ed.ui(ui);
-            });
-        });
-        for id in header_ids {
-            let mut state =
-                egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, false);
-            state.set_open(true);
-            state.store(&ctx);
-        }
 
         let cases = [
             (egui::Id::unique(("road_editor_nmv", 0usize, 0usize)), "NMV"),
+            (egui::Id::unique(("road_editor_nmv_new", 0usize)), "NMV 新增行"),
             (egui::Id::unique(("road_editor_car_input", 0usize, 0usize)), "车辆输入"),
+            (egui::Id::unique(("road_editor_car_input_new", 0usize)), "车辆输入新增行"),
             (egui::Id::unique(("road_editor_capture", 0usize, 0usize)), "采集点"),
+            (egui::Id::unique(("road_editor_capture_new", 0usize)), "采集点新增行"),
             (egui::Id::unique(("road_editor_signal_timing", 0usize, 0usize)), "信号配时"),
+            (egui::Id::unique(("road_editor_signal_timing_new", 0usize)), "信号配时新增行"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
+            assert!(
+                ed.session.as_ref().unwrap().undo_stack.is_empty(),
+                "{label}: 编辑前撤销栈应为空"
+            );
             assert!(
                 ed.request_close(EditorCloseIntent::HidePanel),
                 "{label}: 干净时关闭应直接放行"
@@ -5025,11 +5038,28 @@ mod tests {
             });
             assert!(ed.dirty(), "{label}: 草稿输入后必须标脏");
             assert!(
+                !ed.session.as_ref().unwrap().undo_stack.is_empty(),
+                "{label}: 帧末应压入撤销快照"
+            );
+            assert!(
                 !ed.request_close(EditorCloseIntent::HidePanel),
                 "{label}: 脏草稿关闭必须要求确认"
             );
             assert!(ed.close_intent().is_some(), "{label}: 关闭意图已记录");
-            // 放弃修改 → 重载回磁盘版本并清脏。
+            // 撤销/重做：撤销回到干净、重做恢复脏。
+            assert!(ed.undo(), "{label}: 撤销应成功");
+            assert!(!ed.dirty(), "{label}: 撤销后应干净");
+            assert!(ed.redo(), "{label}: 重做应成功");
+            assert!(ed.dirty(), "{label}: 重做后应恢复脏");
+            // Cancel：清意图但保留草稿与脏标记。
+            assert!(
+                ed.resolve_close(EditorCloseChoice::Cancel).is_none(),
+                "{label}: 取消不应关闭"
+            );
+            assert!(ed.close_intent().is_none(), "{label}: 取消后意图清空");
+            assert!(ed.dirty(), "{label}: 取消后草稿仍脏");
+            // 再次请求关闭并放弃：重载回磁盘版本并清脏。
+            assert!(!ed.request_close(EditorCloseIntent::HidePanel), "{label}: 仍脏需确认");
             assert!(
                 matches!(
                     ed.resolve_close(EditorCloseChoice::Discard),
@@ -5039,6 +5069,40 @@ mod tests {
             );
             assert!(!ed.dirty(), "{label}: 放弃后应干净");
         }
+
+        // 新增表单草稿的撤销/重做必须恢复表单文本（EditorSnapshot 含 `new_*`）：
+        // 否则撤销只回退 `draft_dirty` 而 `new_nmv` 文本仍留着改动。
+        let before = ed.session.as_ref().unwrap().new_nmv.start_time.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::unique(("road_editor_nmv_new", 0usize))));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_nmv.start_time.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.undo());
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_nmv.start_time,
+            before,
+            "撤销必须恢复新增表单草稿文本"
+        );
+        assert!(ed.redo());
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_nmv.start_time,
+            typed,
+            "重做必须恢复新增表单草稿文本"
+        );
         let _ = std::fs::remove_file(p);
     }
 
