@@ -33,7 +33,7 @@ src/
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
                  （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`/`CarInputEdit`/
-                 `CapturePointEdit`/`SignalTimingEdit`）、路段/车道/节点标量更新、
+                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`）、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
                  `apply_lane_change` 引擎与 `LaneConnectorPolicy`；外侧裁减删普通连接器、
                  内侧模式平移或删除普通连接器车道号，`rdConnector`/`rampConnector` 引用时拒绝）、普通连接器增删与 `rebuild_connectors`、
@@ -42,6 +42,11 @@ src/
                  信号配时独立 XML 导入/导出（`import_signal_timings_xml` / `export_signal_timing_xml`，批次 163 / T-919C；
                  原版 `<root><signalTimings><signalTiming .../>` 8 属性格式，明文/Base64/整份路网输入，6 必填 +
                  `pedPhaseState`/`offset` 缺省；失败原子不改文档/表/dirty；`tools/golden/timing_xml/example_timing_zl.xml` 真实样例）、
+                 车辆路径 `<carRoutes><carRoute>` 与嵌套 `<staticCarRoutes>` 增删改（`CarRouteEdit`/`StaticCarRouteEdit`，批次 164 / T-920A；
+                 `car_routes()` / `static_car_routes(index)` 视图，`add/update/remove_car_route` 与
+                 `add/update/remove_static_car_route`；`carRouteNo` 全局唯一、同父 `staticCarRouteNo` 唯一、`static.carRouteNo==parent`、
+                 `roadNo`/`desRoadNo` 必须存在、`volume` 非负整数（真实样例 raw 值可 >100；原版读取按同父累计截断到 100%，本保序编辑器保留原值）；
+                 父编号变更级联子编号；未知 XML 保留；删父不误删同名后续 `<carRoutes>` 段）、
                  字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）
@@ -208,7 +213,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 4814 |
+| `src/network_edit.rs` | 4894 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -262,7 +267,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **59944** |
+| **合计** | **60024** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

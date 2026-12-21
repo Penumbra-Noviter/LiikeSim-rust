@@ -298,7 +298,8 @@ pub struct StaticCarRouteEdit {
     pub des_road_no: i32,
     /// `location`（沿目的路段里程，米，有限非负数）。
     pub location: f64,
-    /// `volume`（相对流量整数百分比，0..=100）。
+    /// `volume`（相对流量整数；校验只用非负下界，真实样例可 >100。原版 GUI 读取时按同父
+    /// 累计截断到 100%，本保序编辑器不截断、写回原值；同父合计不等于 100 由 GUI 提示）。
     pub volume: i32,
     /// `nodeId`（非负整数）。
     pub node_id: i32,
@@ -2006,9 +2007,9 @@ impl NetworkEditModel {
                 route.location
             ));
         }
-        if !(0..=100).contains(&route.volume) {
+        if route.volume < 0 {
             return Err(format!(
-                "静态车辆路径 volume 必须在 0..=100: {}",
+                "静态车辆路径 volume 不能为负: {}",
                 route.volume
             ));
         }
@@ -2379,6 +2380,8 @@ fn validate_signal_timing_fields(
 /// 读取 `<carRoutes>` 下每个 `<carRoute>` 及其直接子 `<staticCarRoutes>`（宽容缺省，非法数字串报错）。
 ///
 /// 原版依据：`CarRouteService.java#readCarRoute`；字段名照 XML。未知属性/子元素/注释保留在文档中。
+/// 与原版读取的刻意差异：`volume` 原样保留（不按同父累计截断到 100%），避免无编辑写回时改写
+/// 真实路网里的原始数值（`example_net_zl.decoded.xml` 存在 178/185/182/187 等 raw 值）。
 fn read_car_routes(
     doc: &NetworkDoc,
 ) -> Result<(Vec<CarRouteEdit>, Vec<Vec<StaticCarRouteEdit>>), String> {
@@ -2696,21 +2699,23 @@ fn nth_child_element_mut<'a>(
         .nth(index)
 }
 
-/// 在顶层 section 内删除第 `index` 个 `tag` 子元素；删空后移除该空段。返回是否删除成功。
-/// 在父元素直接子元素里删除第 `index` 个 `tag` 元素；不改父元素本身（车路由静态子表用）。
-fn remove_child_element(parent: &mut XmlElement, tag: &str, index: usize) -> bool {
+/// 在父元素直接子元素里找第 `index` 个 `tag` 元素的位置（索引统计只看 Element 节点）。
+fn nth_child_element_position(parent: &XmlElement, tag: &str, index: usize) -> Option<usize> {
     let mut seen = 0usize;
-    let mut target = None;
     for (pos, node) in parent.children.iter().enumerate() {
         if matches!(node, XmlNode::Element(element) if element.name == tag) {
             if seen == index {
-                target = Some(pos);
-                break;
+                return Some(pos);
             }
             seen += 1;
         }
     }
-    if let Some(pos) = target {
+    None
+}
+
+/// 在父元素直接子元素里删除第 `index` 个 `tag` 元素；不改父元素本身（车路由静态子表用）。
+fn remove_child_element(parent: &mut XmlElement, tag: &str, index: usize) -> bool {
+    if let Some(pos) = nth_child_element_position(parent, tag, index) {
         parent.children.remove(pos);
         true
     } else {
@@ -2718,8 +2723,19 @@ fn remove_child_element(parent: &mut XmlElement, tag: &str, index: usize) -> boo
     }
 }
 
-/// 与 [`remove_section_child`] 相同地删除第 `index` 个 `tag` 子元素，但只在段内**完全无子节点**
-/// （元素/注释/文本/CDATA 皆无）时移除空段——段内仍有未知子元素时保留该段，避免误删未知 XML。
+/// 删除根下第一个名为 `section_name` 的空段（只删一个；同名后续段保留）。
+fn remove_first_section(doc: &mut NetworkDoc, section_name: &str) {
+    let pos = doc.root_mut().children.iter().position(|node| {
+        matches!(node, XmlNode::Element(element) if element.name == section_name)
+    });
+    if let Some(pos) = pos {
+        doc.root_mut().children.remove(pos);
+    }
+}
+
+/// 与 [`remove_section_child`] 相同地删除顶层 section 内第 `index` 个 `tag` 子元素，
+/// 但只在段内**完全无子节点**（元素/注释/文本/CDATA 皆无）时移除该段——段内仍有未知子元素时
+/// 保留该段，避免误删未知 XML；同名后续 `<section>` 不受影响。
 fn remove_section_child_preserving_unknown(
     doc: &mut NetworkDoc,
     section_name: &str,
@@ -2729,47 +2745,25 @@ fn remove_section_child_preserving_unknown(
     let mut removed = false;
     let mut remove_section = false;
     if let Some(section) = doc.section_mut(section_name) {
-        let mut seen = 0usize;
-        let mut target = None;
-        for (pos, node) in section.children.iter().enumerate() {
-            if matches!(node, XmlNode::Element(element) if element.name == tag) {
-                if seen == index {
-                    target = Some(pos);
-                    break;
-                }
-                seen += 1;
-            }
-        }
-        if let Some(pos) = target {
+        if let Some(pos) = nth_child_element_position(section, tag, index) {
             section.children.remove(pos);
             removed = true;
             remove_section = section.children.is_empty();
         }
     }
     if remove_section {
-        doc.root_mut().children.retain(|node| {
-            !matches!(node, XmlNode::Element(element) if element.name == section_name)
-        });
+        remove_first_section(doc, section_name);
     }
     removed
 }
 
+/// 在顶层 section 内删除第 `index` 个 `tag` 子元素；删空（该 tag 已无剩余）后移除该空段。
+/// 返回是否删除成功。
 fn remove_section_child(doc: &mut NetworkDoc, section_name: &str, tag: &str, index: usize) -> bool {
     let mut removed = false;
     let mut remove_section = false;
     if let Some(section) = doc.section_mut(section_name) {
-        let mut seen = 0usize;
-        let mut target = None;
-        for (pos, node) in section.children.iter().enumerate() {
-            if matches!(node, XmlNode::Element(element) if element.name == tag) {
-                if seen == index {
-                    target = Some(pos);
-                    break;
-                }
-                seen += 1;
-            }
-        }
-        if let Some(pos) = target {
+        if let Some(pos) = nth_child_element_position(section, tag, index) {
             section.children.remove(pos);
             removed = true;
             remove_section = !section
@@ -2779,9 +2773,7 @@ fn remove_section_child(doc: &mut NetworkDoc, section_name: &str, tag: &str, ind
         }
     }
     if remove_section {
-        doc.root_mut().children.retain(|node| {
-            !matches!(node, XmlNode::Element(element) if element.name == section_name)
-        });
+        remove_first_section(doc, section_name);
     }
     removed
 }
@@ -4442,6 +4434,82 @@ mod tests {
         NetworkEditModel::from_text(CAR_ROUTE_SAMPLE).expect("解析车辆路径样本")
     }
 
+    /// 真实 `example_net_zl.decoded.xml` 的 4 父×3 静态片段（raw volume 合计 244/258/248/250）。
+    const CAR_ROUTE_REAL_SAMPLE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="3" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="4" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="5" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="6" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="7" length="300.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="8" length="300.0" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="车辆路径1" roadNo="5" location="623.5180180413395" carClass="" allCarType="false" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="1" desRoadNo="4" location="70.73667746005187" volume="32" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="静态车辆路径2" carRouteNo="1" desRoadNo="2" location="73.79226399020172" volume="178" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态车辆路径3" carRouteNo="1" desRoadNo="8" location="80.88417087019116" volume="34" nodeId="0"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="车辆路径2" roadNo="3" location="628.6121394787634" carClass="" allCarType="false" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="2" desRoadNo="2" location="52.57299613233954" volume="37" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="静态车辆路径2" carRouteNo="2" desRoadNo="8" location="65.6941775268615" volume="185" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态车辆路径3" carRouteNo="2" desRoadNo="6" location="46.68365188901499" volume="36" nodeId="0"/>
+    </carRoute>
+    <carRoute carRouteNo="3" crName="车辆路径3" roadNo="1" location="671.1503473490453" carClass="" allCarType="false" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="3" desRoadNo="8" location="52.023183517865164" volume="26" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="静态车辆路径2" carRouteNo="3" desRoadNo="6" location="78.55232372774891" volume="182" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态车辆路径3" carRouteNo="3" desRoadNo="4" location="50.989716236153534" volume="40" nodeId="0"/>
+    </carRoute>
+    <carRoute carRouteNo="4" crName="车辆路径4" roadNo="7" location="524.9403256127512" carClass="" allCarType="false" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="4" desRoadNo="4" location="129.70829854354545" volume="187" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="静态车辆路径2" carRouteNo="4" desRoadNo="2" location="122.85334792712774" volume="34" nodeId="0"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态车辆路径3" carRouteNo="4" desRoadNo="6" location="159.9251628866555" volume="29" nodeId="0"/>
+    </carRoute>
+  </carRoutes>
+</root>"#;
+
+    #[test]
+    fn real_four_parent_sample_with_raw_volume_over_100_stays_editable() {
+        let mut model =
+            NetworkEditModel::from_text(CAR_ROUTE_REAL_SAMPLE).expect("解析真实 4 父×3 静态片段");
+        assert_eq!(model.car_routes().len(), 4);
+        let volumes: Vec<Vec<i32>> = (0..4)
+            .map(|i| {
+                model
+                    .static_car_routes(i)
+                    .expect("每个父都有静态路径")
+                    .iter()
+                    .map(|route| route.volume)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            volumes,
+            vec![
+                vec![32, 178, 34],
+                vec![37, 185, 36],
+                vec![26, 182, 40],
+                vec![187, 34, 29]
+            ]
+        );
+        // 原版读取按同父累计截断到 100%；本编辑器原样保留 raw 值，且仍可编辑其它字段。
+        let mut updated = model.static_car_routes(0).unwrap()[1].clone();
+        updated.scr_name = "只改名称".into();
+        model
+            .update_static_car_route(0, 1, updated)
+            .expect("raw volume>100 的静态路径仍可编辑");
+        assert_eq!(model.static_car_routes(0).unwrap()[1].volume, 178);
+        assert!(model.doc().to_xml().contains("volume=\"178\""));
+        let reparsed =
+            NetworkEditModel::from_text(&model.doc().to_xml()).expect("往返解析");
+        assert_eq!(reparsed.car_routes(), model.car_routes());
+        for i in 0..4 {
+            assert_eq!(reparsed.static_car_routes(i), model.static_car_routes(i));
+        }
+    }
+
     fn assert_car_route_state(
         model: &NetworkEditModel,
         doc_xml: &str,
@@ -4722,14 +4790,6 @@ mod tests {
                 }),
             ),
             (
-                "静态路径 volume 超界",
-                Box::new(|m: &mut NetworkEditModel| {
-                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
-                    s.volume = 101;
-                    m.update_static_car_route(0, 0, s)
-                }),
-            ),
-            (
                 "静态路径 volume 为负",
                 Box::new(|m: &mut NetworkEditModel| {
                     let mut s = m.static_car_routes(0).unwrap()[0].clone();
@@ -4810,5 +4870,25 @@ mod tests {
         assert_eq!(reloaded.car_routes(), model.car_routes());
         assert_eq!(reloaded.static_car_routes(0), model.static_car_routes(0));
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn removing_last_car_route_keeps_later_duplicate_car_routes_section() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/></routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="第一段" roadNo="1" location="0" carClass="" allCarType="false" nodeId="0"/>
+  </carRoutes>
+  <carRoutes>
+    <carRoute carRouteNo="2" crName="第二段保留" roadNo="1" location="0" carClass="" allCarType="false" nodeId="0"/>
+  </carRoutes>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析重复段");
+        assert_eq!(model.car_routes().len(), 1);
+        model.remove_car_route(0).expect("删除第一段最后一条父");
+        let out = model.doc().to_xml();
+        assert!(!out.contains("第一段"), "第一段应删除: {out}");
+        assert!(out.contains("第二段保留"), "后续同名 carRoutes 段不得被连带删除: {out}");
+        assert_eq!(out.matches("<carRoutes>").count(), 1, "{out}");
     }
 }
