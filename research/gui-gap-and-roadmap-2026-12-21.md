@@ -97,18 +97,18 @@
 | A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | ✅ 已完成（批次 162 路段/连接器编号与比例尺；批次 171 / T-927A 路口编号） | `NodeView.position: Option<[f64;2]>` 按原版 `NodeUI.showNo` 端点平均（`Network.road_nodes` 增量解析 up/downNodeId，rdConnector 端点路段排除；`VIEW_SCHEMA_VERSION` 5→6 + ADR-18）；GUI `LayerOptions.node_numbers`/`draw_labels` 三元组/`OverlayStats.node_labels`/菜单「显示路口编号」；`rampConnector` 未解析（排除集只含 rdConnector）、无 up/downNodeId 的旧路网 `position=None` | — |
 | A8 | 倍速档位 8/10/20/30/60x | ✅ 已完成（批次 169 / T-925A） | `MAX_SPEED` 16→60、`SPEED_CHOICES` 9 档；worker `next_step` 截止 + `steps_due` 批量补步（≤64/次）+ `next_frame` 帧节流（16 ms）；`WorkerCore::step_batch(n)` 连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停 | — |
 | A9 | 检查器字段与选中对象类型 | ✅ 已完成（批次 172 / T-928A） | `inspect::Target` 五类（Vehicle/Road/Signal/Rsu/CapturePoint）、`pick_target` 优先级 车辆 → 信号节点（`NodeView.position`）→ 采集点 → 路段（车道中心线，容差含半宽）→ RSU（近似圆心圆内）；`InspectorReport` 枚举：路段（车道摘要）/信号（相位 + 运行期灯色）/RSU/采集点（当前秒检测器值）；`inspector_ui` 分派；`render::rsu_anchor_world` 共用 | — |
-| A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | `NetworkDoc` 可保留未知段；`Network` 不解析 | 原版右键「添加背景图片」+ 锁定/删除；画布绘制需读 `NetworkDoc` | M |
+| A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | ⛔ 产品裁决：不实现（2026-12-22） | 画布绘制需图片解码（PNG/JPEG）；本仓 `Cargo.toml`/`Cargo.lock` 零 diff 硬门禁禁止新增依赖，且无自实现解码器的价值；`NetworkDoc` 已能原样保留 `<imageviews>` 段 | 需新增依赖（当前不可执行） |
 
 ### B. 编辑器：原版左栏 13 个模块的覆盖（约 6/13 有至少部分入口）
 
 | 原版模块 | 现状 | 缺口/依赖 | 量级 |
 |---|---|---|---|
 | 路段（RouteEdit/Routecreate） | 部分：名称/描述/通行能力/宽度/等级/车道数±/几何/`geom`；**无新建路段、无删除路段、无类型/显示类型/层/起始结束高度/Z 偏移/厚度、无上/下游节点号编辑**（`up_node_id/down_node_id` 只读，`RouteUpdate` 无此字段，`src/network_edit.rs:29-42`） | 画布建路＝拓扑交互，需主库 `add_route/remove_route`（引用与 G1 影响评估） | L |
-| 路段类型 | ❌ | 原版 `RdsectTypeService`；主库未解析该段 | M |
-| 交叉口节点 | 部分：仅 `x/y/z` 元数据表；无画布拖动联动端点、无「一键生成连接器」（按进出口方向批量生成） | 节点拖拽联动端点是已登记未立项候选（`research/gui-g4-road-editor-matrix.md §5`） | M–L |
-| 冲突区域 | ❌ | `ConflictService` 16.7 KB；主库无解析 | M |
+| 路段类型 | ⛔ 产品裁决：不实现（2026-12-22） | 原版 `RdsectTypeApiUtils` 走外部 HTTP API（`URLPath.BASE_URL + "rdtype/"` 的 `all`/`saveAll`），不是路网 XML；离线编辑器无可对接服务 | 外部服务依赖 |
+| 交叉口节点 | 部分：仅 `x/y/z` 元数据表；无画布拖动联动端点、无「一键生成连接器」（按进出口方向批量生成） | 节点拖拽联动端点是已登记未立项候选（`research/gui-g4-road-editor-matrix.md §5`）；需单独产品/技术决策后立项 | M–L |
+| 冲突区域 | ⛔ 产品裁决：不实现（2026-12-22） | `ConflictService` 仅从几何/运行数据计算展示，无保存/读取路径（无 XML 段）；属分析视图而非编辑数据 | 派生数据 |
 | 信号灯头 / 信号配时 | 静态 `signalTimings` 编辑表 ✅ 批次 162；运行期当前相位/状态/时长可控；导入/导出配时 XML、独立信号灯头实体表、`PhaseStateEdit`、配时计算/控制机/时段划分未做 | T-918A/C 完成 DTO、校验、写回与 GUI 表；导入/导出 XML 可在现有模型上接线；控制机/配时计算需单独产品与内核评估 | M（导入/导出）／L（控制机/配时计算） |
-| 车型模版 | ❌ | 主库只在 `<carInput><vehicleProperties>` 下解析每车输入车型动力参数（`src/network.rs:187-213`），无独立模板表；原版「保存/重置车型参数配置」也缺 | M |
+| 车型模版 | ⛔ 产品裁决：不实现（2026-12-22） | `<carInput><vehicleProperties>` 已原样保留（不编辑）；原版「保存/重置车型参数配置」写全局配置文件（`ConfigLoadUtils.saveVehProConfig`），不是路网 XML；独立车型模板表依赖外部服务 | 配置/外部服务 |
 | 车辆输入 `carInputs` | ✅ 批次 162 | T-918A/C 已加 DTO、CRUD、字段校验、写回与 GUI 表；保存前经 `save_and_validate` 校验 reload 后的 `end_time` | — |
 | 车辆路径 `carRoutes/staticCarRoutes` | ✅ 批次 164/165（T-920A/B、T-921A–C） | 主库 DTO/CRUD/校验 + `RouteEdit.type_id` 只读 + GUI 车辆路径表/静态路径子表 + 画布选线（右键起点/终点、`location` 弧长、`nodeId` 来源、编号 max+1、流量整数平均分配 1→100/2→50-50/3→33-33-34、`typeId` 6/8/9 拒绝、双击复位起点、品红/蓝跨路标记、失败回滚/一步撤销）；原版 `DrawCRLine` 的 JavaFX 像素级线宽/高亮未复刻，画布删除/拖拽已有标记未做 | ✅ 文档表 + 画布选线完成；无画布删除/拖拽标记 |
 | 绿化带 | ✅ 批次 175 / T-931A：主库 `GreenbeltEdit`（`<greenbelts><greenbelt num/geom/greenbeltWidth>` 增删改查、未知属性/子节点保留、`parse_geom_text`/`format_geom` 复用）；GUI「绿化带（greenbelts）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽绿化带未做（仅 XML 编辑表）；`Network` 不解析绿化带（仿真核不消费） | 画布交互（可选） |
@@ -118,7 +118,7 @@
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
-| （附加）其他 XML 段 | ✅ 批次 177 / T-933A：`queueCounters`（`QueueCounterEdit` 六属性增删改查 + GUI 折叠表；原版写侧误用 `allExpectedSpeeds` 判空的 bug 不复刻）；✅ 批次 178 / T-934A：`expectedSpeeds`（`ExpectedSpeedEdit` 15 属性增删改查 + GUI 折叠表）；`trunklines`/`droneRoutes`/`imageviews` 等仍无编辑入口 | `imageviews`（背景图片）需图片解码依赖，另议；原版多已在 FXML 中被注释（未启用），优先级低 | — |
+| （附加）其他 XML 段 | ✅ 批次 177 / T-933A：`queueCounters`（`QueueCounterEdit` 六属性增删改查 + GUI 折叠表；原版写侧误用 `allExpectedSpeeds` 判空的 bug 不复刻）；✅ 批次 178 / T-934A：`expectedSpeeds`（`ExpectedSpeedEdit` 15 属性增删改查 + GUI 折叠表）；⛔ 产品裁决（2026-12-22）：`trunkLine`（单元素 6 属性）/`droneRoutes` 原版菜单多被注释未启用、优先级低不立项；`imageviews` 需图片解码依赖（见 A10） | `trunkLine`/`droneRoutes` 仍无编辑入口（原样保留） | — |
 
 **属性覆盖细化**：
 
@@ -134,8 +134,8 @@
 | 历史记录菜单（清空记录） | ✅ 部分完成（批次 179 / T-935A）：`RoadEditor.history` 记录成功变更命令（中文标签、最新在前、上限 200，含撤销/重做）+ 顶栏「历史记录」列表与「清空记录」 | 原版全局跨模块 `HistoryRecord` 汇总未做（仅编辑器命令）；不持久化/不回放/不点击跳转 | — |
 | 最近编辑/最近打开落盘 | ✅ 已完成（T-918D）：最近路网与最近编辑文件列表写入配置；编辑撤销栈仍为内存状态 | — |
 | 左下角数据列表（表格浏览） | ✅ 部分完成（批次 174 / T-930A）：底部页签「事件 / 路网对象」，分组列出路段/车道/连接器/节点/信号/RSU/采集点/车辆并点击联动检查器 | 原版「层 / 背景」页签未做（背景图片需图片解码依赖，另议）；编辑仍在「路网编辑」面板 | — |
-| 仿真设置（跟驰/换道模型选择） | 原版 `SimulationSettings.fxml`；主库仅 Krauss+LC2013 一套实现，选 IDM/CACC/Platoon 需内核先实现（当前未做） | 产品裁决；内核依赖 |
-| V2X 开关、保存/重置车型参数 | 原版 `配置` 菜单 | S–M（主库通信开关现状待核） |
+| 仿真设置（跟驰/换道模型选择） | ⛔ 产品裁决：不实现（2026-12-22） | 原版 `SimulationSettings.fxml`；主库仅 Krauss+LC2013 一套实现，选 IDM/CACC/Platoon 需内核先实现（当前未做）；不伪造无效果下拉 | 产品裁决；内核依赖 |
+| V2X 开关、保存/重置车型参数 | ⛔ 产品裁决：不实现（2026-12-22） | V2X 开关只翻转 `RootLayout.containV2X` 并改菜单文字，全仓无消费点（原版空转开关）；保存/重置车型参数写全局配置文件（非路网 XML） | 原版空转/配置 |
 | 双向绿波工具、信号控制机、配时计算/时段划分、SUMO 导出、测试碰撞、浏览器预览、非机动车仿真测试、软件激活 | 原版插件/工具；多数依赖原版专有工具链或外部 SUMO；建议默认不立项 | 产品裁决 |
 | 行人仿真独立开关（`行人仿真` 菜单） | 原版行人区/斑马线独立仿真控制 | 与 B 行人输入同批 |
 
@@ -146,7 +146,7 @@
 | GUI 未进 `dist/` 发布包 | ✅ 已完成（批次 163 / T-919B）：`scripts/package_gui_dist.ps1` 产出 `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS），不改 headless `package_dist.ps1` 产物与说明 |
 | CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI debug+release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`（批次 163 增 debug test）；`research/gui-g0-3-decision.md`；真实窗口/归档冒烟由本地 `tools/gui_smoke_check.py [--archive]` 运行（批次 163 新增归档模式） |
 | GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 180 绿（批次 166 后），CI 双档覆盖 |
-| 无吸附/搜索/撤销历史持久化 | ✅ 部分完成（批次 180 / T-936A）：几何区路段搜索（编号/名称过滤下拉）与拖拽吸附（12px 容差、可开关）；撤销/重做栈仍不持久化；最近编辑文件列表已落盘 |
+| 无吸附/搜索/撤销历史持久化 | ✅ 部分完成（批次 180 / T-936A）：几何区路段搜索（编号/名称过滤下拉）与拖拽吸附（12px 容差、可开关）；撤销/重做栈仍不持久化（产品裁决：内存态撤销即可，不落盘）；最近编辑文件列表已落盘 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233 已按原版不落盘复核关闭（批次 168） |
 | 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | ✅ 部分完成（批次 173 / T-929A）：打开面板与到达 `end_time` 自动发 `RefreshResults`（不自动弹面板、不自动写文件，#42 保持）；仍可手动刷新 | `reference/known-differences.md #42`；`gui/src/{app,results_panel}.rs` |
@@ -178,7 +178,7 @@
 
 ### P2（依赖领域数据、交互设计或产品裁决）
 
-6. **剩余路网编辑模块**：路段类型、冲突区域、独立车型模板、绿化带、断面、行人输入/区域/斑马线。按单模块先验证 XML 样本和解析依赖，再拆票；验收覆盖真实路网往返、未知段保留及引用完整性。行人项还需处理 `known-differences.md #35/#37` 的运行约束，不合并成宽泛的“复刻原版”工单。
+6. **剩余路网编辑模块**：✅ 已交付 绿化带（批次 175）、断面（批次 176）、排队计数器（批次 177）、期望速度（批次 178）、行人区/行人输入（批次 181）、斑马线（批次 182）；路段类型（外部 HTTP API）/冲突区域（派生数据）/独立车型模板（全局配置）按 §八 裁决不实现。
 7. **拓扑交互**：新增/删除路段、节点拖拽联动端点、`rdConnector`/`rampConnector` 重建。依赖引用约束核验与 G1 影响分析；验收证明失败操作回滚、撤销/重做闭环、保存重载拓扑一致。需单独产品/技术决策后立项。
 8. **高倍速播放**：仅在用户明确需要 8x 以上后立项。先定义 deadline 与仿真步数、UI 帧刷新关系；验收需证明仿真时钟推进率、控制响应和事件/结果完整性，不只验证按钮显示。
 9. **原版插件级功能**：信号控制机、配时计算/时段划分、双向绿波、SUMO 导出、新跟驰/换道模型等依赖产品价值与外部/内核能力，维持未立项状态。
@@ -220,3 +220,26 @@ print(txt)
 - 当前编辑模型：`src/network_edit.rs` `NetworkEditModel`；主库路网字段：`src/network.rs` `pub struct Network`（含 `road_nodes`）；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 6`，批次 171 / ADR-18 起；`FrameView.nmv` 为 NMV 投影、`FrameView.detectors[].vehicle_num/average_speed` 为当前秒检测器值、`NodeView.position` 为路口编号位置）。
 - 默认路网 XML 段计数（`runs/highM_decoded.xml`，base64 解包后）：`lane 11, connector 6, carInput 6, vehicleProperties 6, obu 6, route 5, signalTiming 4, rdConnector 3, node 2, carRoute 2, staticCarRoutes 2, rsu 1, trunkLine 1, pedInfos 1, pedAreas 1, zebraCrossings 1, pedInputs 1`。
 - 既有决策/矩阵：`research/gui-g0-3-decision.md`、`research/gui-g3-results-matrix.md`、`research/gui-g4-road-editor-matrix.md`、`TECH_DEBT.md`（候选区已清零）。
+
+---
+
+## 八、剩余项裁决（2026-12-22，批次 182 后）
+
+> 批次 163–182 已交付：A4–A9 查看器/上屏/检查器、历史记录菜单、结果分析自动刷新、左下角数据列表、路段搜索与几何吸附、
+> 路网编辑器的 RSU/绿化带/断面/排队计数器/期望速度/行人区/行人输入/斑马线 XML 表。技术债候选区为 0。
+> 下表是**不立项/不可执行**的剩余项及依据（已逐条核对原版实现与仓库门禁）：
+
+| 剩余项 | 裁决 | 依据 |
+|---|---|---|
+| A10 背景图片（`imageviews`） | 不实现（依赖门禁阻塞） | 绘制需 PNG/JPEG 解码；`Cargo.toml`/`Cargo.lock` 零 diff 硬门禁禁止新增依赖；`NetworkDoc` 已原样保留段 |
+| 路段类型 | 不实现（外部服务） | 原版 `RdsectTypeApiUtils` 走 `URLPath.BASE_URL + "rdtype/"` 的 HTTP API（`all`/`saveAll`），非路网 XML |
+| 冲突区域 | 不实现（派生数据） | `ConflictService` 仅从几何/运行数据计算展示，无保存/读取路径 |
+| 独立车型模板 / 保存重置车型参数 | 不实现（配置/外部） | `<carInput><vehicleProperties>` 原样保留；原版「保存/重置车型参数配置」写全局配置文件（`ConfigLoadUtils.saveVehProConfig`） |
+| V2X 开关 | 不实现（原版空转） | 只翻转 `RootLayout.containV2X` 并改菜单文字，全仓无消费点 |
+| 仿真设置（跟驰/换道模型选择） | 不实现（内核依赖） | 主库仅 Krauss+LC2013 一套实现；不伪造无效果下拉 |
+| 原版插件级功能（信号控制机、配时计算/时段划分、双向绿波、SUMO 导出等） | 不立项（产品裁决） | 依赖原版专有工具链或外部 SUMO；研究建议默认不立项 |
+| 拓扑交互（新增/删除路段、节点拖拽联动端点、`rdConnector`/`rampConnector` 重建） | 未立项（需单独产品/技术决策） | 引用约束与 G1 影响面大；roadmap §五 P2 第 7 条要求先做产品/技术决策 |
+| 撤销/重做栈持久化 | 不做（产品裁决） | 撤销栈保持内存态；最近打开/编辑文件列表已落盘 |
+| `trunkLine` / `droneRoutes` 编辑 | 不立项（低优先级） | 原版菜单多被注释未启用；段原样保留 |
+| 画布级交互（画布框选斑马线/绿化带/断面、右键新增 RSU、画布删除/拖拽车辆路径标记、行人仿真独立开关） | 未立项（可选增强） | XML 表已覆盖增删改；画布交互另需交互设计与 G1 影响评估 |
+| 路网编辑器拆分 | 观察项 | roadmap §五 P2 第 10 条：仅具体变更导致定位/测试/维护成本可量化时触发 |
