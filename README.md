@@ -73,11 +73,19 @@ python tools/e2e_restart_smoke.py                           # 两回合重启确
 ## 交付打包
 
 ```powershell
+# headless / socket 服务包（既有）
 pwsh -File scripts\package_dist.ps1              # 编译 release → 二进制 + 必要文档 → dist\liikesim-rs-0.2.0-win64.zip
 pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，用现有 target\release
+
+# GUI 独立包（批次 163 / T-919B）
+pwsh -File scripts\package_gui_dist.ps1              # 编译 GUI release → dist\liikesim-gui-0.1.0-win64.zip
+pwsh -File scripts\package_gui_dist.ps1 -SkipBuild   # 跳过编译，用现有 gui\target\release
 ```
 
-产物在 `dist\`（已 gitignore）：zip + `使用说明.md` + `SHA256SUMS.txt`；收件人怎么用见 `scripts/dist_usage.md`（起 `serve` 后照常跑训练程序）。
+产物在 `dist\`（已 gitignore）：headless 包含 zip + `使用说明.md` + `SHA256SUMS.txt`（收件人见 `scripts/dist_usage.md`）；
+GUI 包含 zip + `liikesim-gui-使用说明.md` + `liikesim-gui-SHA256SUMS.txt`（收件人见 `scripts/gui_dist_usage.md`）。
+GUI 包内包含 `liikesim-gui.exe`、`sample/m4_with_dcp.xml`、`licenses/OFL.txt`、`BUILD_INFO.txt`、`SHA256SUMS.txt`；
+干净解压后可用 `python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --seconds 4 --speed 4` 做窗口冒烟验收。
 
 ## 技术栈
 

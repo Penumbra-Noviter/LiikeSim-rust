@@ -1,0 +1,188 @@
+# package_gui_dist.ps1 —— 一键打包 GUI 独立交付产物到 dist\（GUI exe + 说明 + 字体许可 + 样例路网 → 单个 zip）
+#
+# 用法（在仓库任意位置执行均可）：
+#   pwsh -File scripts\package_gui_dist.ps1              # cargo build GUI release → 打包 → 校验 zip
+#   pwsh -File scripts\package_gui_dist.ps1 -SkipBuild   # 跳过编译，直接用现有 gui\target\release\liikesim-gui.exe
+#
+# 产物（dist\）：
+#   liikesim-gui-<版本>-win64.zip         交付压缩包（内含同名根目录）
+#   liikesim-gui-使用说明.md              与 zip 内同名文件一致的副本（不解压即可阅读）
+#   liikesim-gui-SHA256SUMS.txt           zip / zip 内 exe / 样例路网 的 SHA256
+#
+# 与 headless 包（scripts\package_dist.ps1）相互独立：不覆盖其 dist\使用说明.md / SHA256SUMS.txt。
+# 退出码：0 成功 / 1 打包或校验失败（输入缺失、编译失败、zip 内容或哈希不符）。
+param(
+  [switch]$SkipBuild,
+  [string]$Version = '0.1.0'
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$root      = Split-Path -Parent $PSScriptRoot
+$dist      = Join-Path $root 'dist'
+$exeSrc    = Join-Path $root 'gui\target\release\liikesim-gui.exe'
+$usageMd   = Join-Path $root 'scripts\gui_dist_usage.md'
+$ofl       = Join-Path $root 'gui\assets\OFL.txt'
+$sampleNet = Join-Path $root 'tools\golden\m4_datacapture\m4_with_dcp.xml'
+$pkgName   = "liikesim-gui-$Version-win64"
+
+$files = @(
+  @{ Src = $exeSrc;    Dest = 'liikesim-gui.exe' },
+  @{ Src = $usageMd;   Dest = '使用说明.md' },
+  @{ Src = $ofl;       Dest = 'licenses\OFL.txt' },
+  @{ Src = $sampleNet; Dest = 'sample\m4_with_dcp.xml' }
+)
+
+function Get-ZipEntrySha256 {
+  param([System.IO.Compression.ZipArchiveEntry]$Entry)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $stream = $Entry.Open()
+  try {
+    return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
+# ---- 1. 编译 GUI release（默认执行）----
+if (-not $SkipBuild) {
+  Write-Host "[1/5] cargo build --manifest-path gui/Cargo.toml --release --locked ..."
+  Push-Location $root
+  try {
+    & cargo build --manifest-path gui/Cargo.toml --release --locked
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --manifest-path gui/Cargo.toml --release --locked 失败（exit $LASTEXITCODE）" }
+  } finally { Pop-Location }
+} else {
+  Write-Host "[1/5] 跳过编译（-SkipBuild）"
+}
+
+foreach ($f in $files) {
+  if (-not (Test-Path -LiteralPath $f.Src -PathType Leaf)) { throw "缺少打包输入: $($f.Src)" }
+}
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+# ---- 2. 暂存到临时目录（不污染工作区）----
+Write-Host "[2/5] 暂存 $pkgName ..."
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("liikesim-gui-dist-" + [guid]::NewGuid().ToString('N'))
+$pkgDir = Join-Path $stage $pkgName
+try {
+  New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+  foreach ($f in $files) {
+    $dest = Join-Path $pkgDir $f.Dest
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+    Copy-Item -LiteralPath $f.Src -Destination $dest
+  }
+
+  # BUILD_INFO.txt（版本、构建、exe 与样例路网哈希）
+  $exeInfo = Get-Item -LiteralPath (Join-Path $pkgDir 'liikesim-gui.exe')
+  $exeSha = (Get-FileHash -LiteralPath $exeInfo.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sampleInfo = Get-Item -LiteralPath (Join-Path $pkgDir 'sample\m4_with_dcp.xml')
+  $sampleSha = (Get-FileHash -LiteralPath $sampleInfo.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+  if (-not $commit) { $commit = '(未知：无 git 信息)' }
+  $dirty = (& git -C $root status --porcelain --untracked-files=no 2>$null)
+  $state = if ($dirty) { '工作区已跟踪文件有未提交改动' } else { '干净' }
+  $rustc = (& rustc -V 2>$null | Select-Object -First 1)
+  $info = @(
+    'liikesim-gui 交付包'
+    "版本: $Version"
+    '平台: windows-x64 (x86_64-pc-windows-msvc)'
+    "打包时间(本地): $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+    "git commit: $commit（$state）"
+    "rustc: $rustc"
+    "liikesim-gui.exe: $($exeInfo.Length) bytes"
+    "liikesim-gui.exe SHA256: $exeSha"
+    "sample/m4_with_dcp.xml: $($sampleInfo.Length) bytes"
+    "sample/m4_with_dcp.xml SHA256: $sampleSha"
+  ) -join "`r`n"
+  Set-Content -LiteralPath (Join-Path $pkgDir 'BUILD_INFO.txt') -Value $info -Encoding utf8
+
+  # 包内 SHA256SUMS.txt（列出除自身外全部文件）
+  $lines = Get-ChildItem -LiteralPath $pkgDir -Recurse -File |
+    Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+    Sort-Object FullName |
+    ForEach-Object {
+      $rel = $_.FullName.Substring($pkgDir.Length + 1).Replace('\', '/')
+      "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
+    }
+  $lines = @($lines)
+  Set-Content -LiteralPath (Join-Path $pkgDir 'SHA256SUMS.txt') -Value $lines -Encoding utf8
+  $expectedCount = $lines.Count + 1   # + SHA256SUMS.txt 自身
+
+  # ---- 3. 压缩为单个 zip（UTF-8 文件名，保证中文条目可读）----
+  Write-Host "[3/5] 压缩 zip ..."
+  $zip = Join-Path $dist ($pkgName + '.zip')
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }   # 本脚本自己的产物，覆盖
+  [System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $pkgDir, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true, [Text.Encoding]::UTF8)
+
+  # ---- 4. 校验 zip 内容、清单与哈希 ----
+  Write-Host "[4/5] 校验 zip ..."
+  $required = @(
+    "$pkgName/liikesim-gui.exe",
+    "$pkgName/使用说明.md",
+    "$pkgName/licenses/OFL.txt",
+    "$pkgName/sample/m4_with_dcp.xml",
+    "$pkgName/BUILD_INFO.txt",
+    "$pkgName/SHA256SUMS.txt"
+  )
+  $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
+  try {
+    $entries = @($z.Entries)
+    if ($entries.Count -ne $expectedCount) {
+      throw "zip 条目数不符：期望 $expectedCount，实际 $($entries.Count)"
+    }
+    $names = @($entries | ForEach-Object { $_.FullName })
+    foreach ($req in $required) {
+      if ($names -notcontains $req) { throw "zip 内缺少必需条目: $req" }
+    }
+    $exeEntry = $entries | Where-Object { $_.FullName -eq "$pkgName/liikesim-gui.exe" }
+    if ((Get-ZipEntrySha256 $exeEntry) -ne $exeSha) {
+      throw "zip 内 liikesim-gui.exe 的 SHA256 与源文件不一致"
+    }
+    $sampleEntry = $entries | Where-Object { $_.FullName -eq "$pkgName/sample/m4_with_dcp.xml" }
+    if ((Get-ZipEntrySha256 $sampleEntry) -ne $sampleSha) {
+      throw "zip 内 sample/m4_with_dcp.xml 的 SHA256 与源文件不一致"
+    }
+
+    # SHA256SUMS.txt 必须覆盖除自身外全部条目，且逐条核对 zip 内实际哈希
+    $sumRel = @()
+    foreach ($line in $lines) {
+      if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "SHA256SUMS 行格式错误: $line" }
+      $expectedHash = $Matches[1]
+      $rel = $Matches[2]
+      $sumRel += $rel
+      $entryName = "$pkgName/$rel"
+      $entry = $entries | Where-Object { $_.FullName -eq $entryName }
+      if (-not $entry) { throw "SHA256SUMS 引用的条目不存在于 zip: $rel" }
+      $actualHash = Get-ZipEntrySha256 $entry
+      if ($actualHash -ne $expectedHash) { throw "zip 内条目哈希不符: $rel（期望 $expectedHash，实际 $actualHash）" }
+    }
+    $actualRel = @($entries |
+      Where-Object { $_.FullName -ne "$pkgName/SHA256SUMS.txt" } |
+      ForEach-Object { $_.FullName.Substring($pkgName.Length + 1) } |
+      Sort-Object)
+    $diff = Compare-Object @($sumRel | Sort-Object) $actualRel
+    if ($diff) { throw "SHA256SUMS 覆盖文件清单与 zip 条目不一致：$($diff | Out-String)" }
+  } finally { $z.Dispose() }
+
+  # dist/ 附带副本（不覆盖 headless 的 使用说明.md / SHA256SUMS.txt）
+  Copy-Item -LiteralPath $usageMd -Destination (Join-Path $dist 'liikesim-gui-使用说明.md') -Force
+  $zipSha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sumText = @(
+    "zip:  $zipSha  $([IO.Path]::GetFileName($zip)) ($([math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 2)) MB)"
+    "exe:  $exeSha  $pkgName/liikesim-gui.exe (zip 内)"
+    "net:  $sampleSha  $pkgName/sample/m4_with_dcp.xml (zip 内)"
+  ) -join "`r`n"
+  Set-Content -LiteralPath (Join-Path $dist 'liikesim-gui-SHA256SUMS.txt') -Value $sumText -Encoding utf8
+
+  Write-Host "[5/5] 完成：$zip"
+  Write-Host "  zip: $zipSha"
+  Write-Host "  exe: $exeSha ($($exeInfo.Length) bytes)"
+  Write-Host "  条目数: $expectedCount（已校验条目清单、exe/样例哈希与 SHA256SUMS）"
+} finally {
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}

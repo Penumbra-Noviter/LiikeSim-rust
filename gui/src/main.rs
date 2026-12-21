@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 const USAGE: &str = "用法: liikesim-gui [--net <路网.xml>] [--dt 0.1] [--bench <N>] [--smoke-seconds <秒>] [--smoke-speed <倍率>] [--help]\n\
-  --net <路网.xml>      路网 XML 路径（默认: 仓库 runs/highM_decoded.xml）\n\
+  --net <路网.xml>      路网 XML 路径（默认: runs/highM_decoded.xml → 随包 sample/m4_with_dcp.xml）\n\
   --dt <秒>             仿真步长（默认 0.1，必须为有限正数）\n\
   --bench <N>           无窗运行 N 步性能基准后退出（DTO 构建 + 无窗 egui 布局/细分；不打开窗口）\n\
   --smoke-seconds <秒>  打开窗口自动播放若干秒，打印 [smoke] 指标后自动退出（G0-3 决策门）\n\

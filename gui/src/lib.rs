@@ -47,22 +47,51 @@ pub fn crate_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// 解析默认路网路径：优先仓库 `runs/highM_decoded.xml` 的常见相对位置，
-/// 最后回落到 `CARGO_MANIFEST_DIR/../runs/highM_decoded.xml`（源码态启动）。
-///
-/// 找不到时仍返回最后候选路径，由调用方给出明确的「读取路网失败」错误。
-pub fn default_network_path() -> std::path::PathBuf {
-    let candidates = [
+/// 默认路网候选列表：先仓库开发态路径，再发布包随包样例回落（可执行文件同目录
+/// `sample/m4_with_dcp.xml` 与 CWD 相对 `sample/m4_with_dcp.xml`）。
+fn network_path_candidates(
+    manifest_dir: &std::path::Path,
+    exe_dir: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    let mut candidates = vec![
         std::path::PathBuf::from("runs/highM_decoded.xml"),
         std::path::PathBuf::from("../runs/highM_decoded.xml"),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runs/highM_decoded.xml"),
     ];
-    for path in &candidates {
-        if path.is_file() {
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join("sample").join("m4_with_dcp.xml"));
+    }
+    candidates.push(std::path::PathBuf::from("sample/m4_with_dcp.xml"));
+    candidates.push(manifest_dir.join("../runs/highM_decoded.xml"));
+    candidates
+}
+
+/// 在候选列表中选第一个存在的路径；都不存在时返回最后一项（源码态候选，供报错提示）。
+fn pick_existing_network_path(
+    candidates: &[std::path::PathBuf],
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    for path in candidates {
+        if exists(path) {
             return path.clone();
         }
     }
-    candidates[2].clone()
+    candidates[candidates.len() - 1].clone()
+}
+
+/// 解析默认路网路径：优先仓库 `runs/highM_decoded.xml` 的常见相对位置，
+/// 其次回落可执行文件同目录 `sample/m4_with_dcp.xml`（发布包随包样例），
+/// 最后回落到 `CARGO_MANIFEST_DIR/../runs/highM_decoded.xml`（源码态启动）。
+///
+/// 找不到时仍返回源码态候选路径，由调用方给出明确的「读取路网失败」错误。
+pub fn default_network_path() -> std::path::PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+    let candidates = network_path_candidates(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        exe_dir.as_deref(),
+    );
+    pick_existing_network_path(&candidates, |path| path.is_file())
 }
 
 #[cfg(test)]
@@ -82,5 +111,25 @@ mod tests {
             },
         );
         assert!(output.textures_delta.is_empty());
+    }
+
+    #[test]
+    fn default_network_candidates_include_packaged_sample_fallback() {
+        let manifest = std::path::Path::new("C:/repo/gui");
+        let exe_dir = std::path::Path::new("C:/dist/liikesim-gui-0.1.0-win64");
+        let candidates = network_path_candidates(manifest, Some(exe_dir));
+        assert_eq!(candidates[0], std::path::PathBuf::from("runs/highM_decoded.xml"));
+        assert_eq!(candidates[1], std::path::PathBuf::from("../runs/highM_decoded.xml"));
+        let packaged_sample = exe_dir.join("sample").join("m4_with_dcp.xml");
+        assert_eq!(candidates[2], packaged_sample);
+        assert_eq!(candidates[3], std::path::PathBuf::from("sample/m4_with_dcp.xml"));
+        assert_eq!(candidates[4], manifest.join("../runs/highM_decoded.xml"));
+        // 发布包场景（仓库 runs/ 不存在）：exe 同目录 sample 先于编译期仓库路径被选中。
+        let selected =
+            pick_existing_network_path(&candidates, |path| path == packaged_sample.as_path());
+        assert_eq!(selected, packaged_sample);
+        // 全部不存在时回落到最后一项（源码态候选），保留既有报错语义。
+        let none = pick_existing_network_path(&candidates, |_| false);
+        assert_eq!(none, candidates[4]);
     }
 }
