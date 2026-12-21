@@ -113,7 +113,7 @@
 | 车辆路径 `carRoutes/staticCarRoutes` | ✅ 批次 164/165（T-920A/B、T-921A–C） | 主库 DTO/CRUD/校验 + `RouteEdit.type_id` 只读 + GUI 车辆路径表/静态路径子表 + 画布选线（右键起点/终点、`location` 弧长、`nodeId` 来源、编号 max+1、流量整数平均分配 1→100/2→50-50/3→33-33-34、`typeId` 6/8/9 拒绝、双击复位起点、品红/蓝跨路标记、失败回滚/一步撤销）；原版 `DrawCRLine` 的 JavaFX 像素级线宽/高亮未复刻，画布删除/拖拽已有标记未做 | ✅ 文档表 + 画布选线完成；无画布删除/拖拽标记 |
 | 绿化带 | ✅ 批次 175 / T-931A：主库 `GreenbeltEdit`（`<greenbelts><greenbelt num/geom/greenbeltWidth>` 增删改查、未知属性/子节点保留、`parse_geom_text`/`format_geom` 复用）；GUI「绿化带（greenbelts）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽绿化带未做（仅 XML 编辑表）；`Network` 不解析绿化带（仿真核不消费） | 画布交互（可选） |
 | 数据采集点 `dataCapturePoints` | ✅ 批次 162 | DTO/CRUD/写回/GUI 表与画布位置标记已做；仍可改善画布选点交互 | — |
-| 行人输入 / 行人区 / 斑马线 / 行人信号 | ✅ 部分完成（批次 181 / T-937A–B）：`<pedInfos>/<pedAreas>`（`PedAreaEdit`）与 `<pedInfos>/<pedInputs>`（`PedInputEdit`）主库 CRUD/校验 + GUI「行人区」「行人输入」折叠表 | 斑马线/行人信号（`zebraCrossings`）与画布框选/行人仿真开关未做；`Network` 仍不解析（仿真核不消费） | 斑马线另批 |
+| 行人输入 / 行人区 / 斑马线 / 行人信号 | ✅ XML 编辑完成（批次 181 / T-937A–B：`PedAreaEdit` + `PedInputEdit` + GUI 两张折叠表；批次 182 / T-938A–B：`ZebraCrossingEdit` 9 属性 + GUI「斑马线（zebraCrossings）」折叠表） | 画布框选/绘制斑马线、行人信号灯运行时、行人仿真独立开关未做；`Network` 仍不解析（仿真核不消费） | 画布/仿真开关（可选） |
 | 断面 `transects` | ✅ 批次 176 / T-932A：主库 `TransectEdit`（`<transects><transect roadNo/transectNo/transectName/location/coordinates/sectionIndex>` 增删改查、未知属性/子节点保留、校验）；GUI「断面（transects）」折叠表（编辑/新增/删除/撤销/diff/草稿关闭确认） | 画布绘制/拖拽断面未做（仅 XML 编辑表）；`Network` 不解析断面（仿真核不消费） | 画布交互（可选） |
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |

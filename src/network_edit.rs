@@ -4166,10 +4166,11 @@ fn apply_zebra_crossing_attrs(element: &mut XmlElement, crossing: &ZebraCrossing
         ("lightColor", &crossing.light_color),
         ("connectedAreas", &crossing.connected_areas),
     ] {
-        if value.is_empty() {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
             element.remove_attr(name);
         } else {
-            element.set_attr(name, value.clone());
+            element.set_attr(name, trimmed.to_string());
         }
     }
     element.set_attr("area1Id", crossing.area1_id.to_string());
@@ -7383,7 +7384,7 @@ mod tests {
   </pedInfos>
 </root>"#;
         let mut model = NetworkEditModel::from_text(xml).expect("解析");
-        let z = model.zebra_crossings();
+        let z = model.zebra_crossings().to_vec();
         assert_eq!(z.len(), 1);
         assert_eq!((z[0].id, z[0].node_id, z[0].road_no), (5, 7, 1));
         assert_eq!(z[0].light_durations_upper, "R:10,G:20");
@@ -7392,6 +7393,23 @@ mod tests {
         assert_eq!(z[0].connected_areas, "1,2");
         assert_eq!((z[0].area1_id, z[0].area2_id), (1, 2));
         assert!(!model.dirty());
+        // 非空 lower/lightColor 与 nodeId 写回。
+        model
+            .update_zebra_crossing(
+                0,
+                ZebraCrossingEdit {
+                    light_durations_lower: "r:6,g:16".into(),
+                    light_color: "4".into(),
+                    node_id: 8,
+                    ..z[0].clone()
+                },
+            )
+            .expect("更新非空灯色/下行时长");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"lightDurationsLower="r:6,g:16""#), "{out}");
+        assert!(out.contains(r#"lightColor="4""#), "{out}");
+        assert!(out.contains(r#"nodeId="8""#), "{out}");
+        let mid = model.zebra_crossings()[0].clone();
         // 更新：改灯时长/清空 lightColor（写回移除属性）/改 area2，未知属性 keep 与未知子节点 <zz> 保留。
         model
             .update_zebra_crossing(
@@ -7401,7 +7419,7 @@ mod tests {
                     light_color: String::new(),
                     area2_id: 0,
                     connected_areas: "1".into(),
-                    ..z[0].clone()
+                    ..mid.clone()
                 },
             )
             .expect("更新");
@@ -7413,8 +7431,9 @@ mod tests {
         assert!(out.contains(r#"area2Id="0""#), "{out}");
         assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
         assert!(out.contains("<zz a=\"1\"/>"), "未知子节点保留: {out}");
-        // 校验失败不改模型。
+        // 校验失败不改模型（视图与文档 XML 都不变）。
         let before = model.zebra_crossings()[0].clone();
+        let doc_before = model.doc().to_xml();
         for bad in [
             ZebraCrossingEdit { id: 0, ..before.clone() },
             ZebraCrossingEdit { node_id: -1, ..before.clone() },
@@ -7429,6 +7448,7 @@ mod tests {
             assert!(model.update_zebra_crossing(0, bad).is_err());
         }
         assert_eq!(model.zebra_crossings()[0], before, "校验失败不改模型");
+        assert_eq!(model.doc().to_xml(), doc_before, "校验失败不改文档 XML");
         // 越界 Err。
         assert!(model.update_zebra_crossing(99, before.clone()).is_err());
         assert!(model.remove_zebra_crossing(99).is_err());
@@ -7460,6 +7480,7 @@ mod tests {
         let r = &reloaded.zebra_crossings()[0];
         assert_eq!((r.id, r.node_id, r.road_no), (6, 8, 1));
         assert_eq!(r.light_durations_upper, "R:12,G:22");
+        assert_eq!(r.light_durations_lower, "r:6,g:16");
         assert_eq!(r.area2_id, 0);
         assert_eq!(r.connected_areas, "1");
         let _ = std::fs::remove_dir_all(&dir);
@@ -7497,5 +7518,27 @@ mod tests {
         single.remove_zebra_crossing(0).expect("删除");
         let out = single.doc().to_xml();
         assert!(!out.contains("<pedInfos>"), "删空应移除外层段: {out}");
+        // 无 <pedInfos> 时新增斑马线自动按层创建 <pedInfos>/<zebraCrossings>；空白可选字符串写回移除属性。
+        let mut fresh = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes></root>"#,
+        )
+        .expect("无 pedInfos");
+        fresh
+            .add_zebra_crossing(ZebraCrossingEdit {
+                id: 1,
+                node_id: 0,
+                road_no: 1,
+                light_durations_upper: "  ".into(),
+                light_durations_lower: String::new(),
+                light_color: String::new(),
+                connected_areas: "  ".into(),
+                area1_id: 0,
+                area2_id: 0,
+            })
+            .expect("新增斑马线");
+        let out = fresh.doc().to_xml();
+        assert!(out.contains("<pedInfos>") && out.contains("<zebraCrossings>"), "{out}");
+        assert!(!out.contains("lightDurationsUpper="), "空白字符串不应写出属性: {out}");
+        assert!(!out.contains("connectedAreas="), "空白字符串不应写出属性: {out}");
     }
 }

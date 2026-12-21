@@ -49,6 +49,9 @@ src/
                  `PedAreaEdit`/`PedInputEdit` 批次 181 / T-937A：`<pedInfos>/<pedAreas>/<area>`（`id/length/x/y`）与
                  `<pedInfos>/<pedInputs>/<pedInput>`（`areaId/nodeId/startTime/endTime/volume`）增删改查（嵌套段
                  helper；未知属性/子节点保留；空子段/空 `<pedInfos>` 按层移除）；
+                 `ZebraCrossingEdit` 批次 182 / T-938A：`<pedInfos>/<zebraCrossings>/<zebraCrossing>`
+                 `id/nodeId/roadNo/lightDurationsUpper/lightDurationsLower/lightColor/connectedAreas/area1Id/area2Id`
+                 增删改查（空的可选字符串写回移除属性；校验路段/行人区引用；未知属性/子节点保留）；
                  `RouteEdit.type_id` 只读
                  `typeId`（批次 165 / T-921A，车辆路径画布选线拒绝 6/8/9））、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
@@ -231,7 +234,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 7501 |
+| `src/network_edit.rs` | 7544 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -285,7 +288,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **63038** |
+| **合计** | **63081** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
