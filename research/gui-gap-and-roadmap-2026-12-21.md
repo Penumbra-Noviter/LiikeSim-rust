@@ -149,7 +149,7 @@
 | 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233 已按原版不落盘复核关闭（批次 168） |
-| 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | `reference/known-differences.md #42`；`gui/src/results_panel.rs` |
+| 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | ✅ 部分完成（批次 173 / T-929A）：打开面板与到达 `end_time` 自动发 `RefreshResults`（不自动弹面板、不自动写文件，#42 保持）；仍可手动刷新 | `reference/known-differences.md #42`；`gui/src/{app,results_panel}.rs` |
 
 ---
 
