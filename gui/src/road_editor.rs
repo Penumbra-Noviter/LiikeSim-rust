@@ -209,6 +209,15 @@ impl EditorCommand {
     }
 }
 
+/// 路段搜索匹配：空/空白匹配全部；否则 `road_no` 十进制子串或 `name`（不区分大小写）包含查询串。
+fn route_matches_query(row: &RouteRow, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    row.road_no.to_string().contains(&query) || row.name.to_lowercase().contains(&query)
+}
+
 /// 单条命令执行后的副作用汇总。
 #[derive(Debug, Default)]
 struct CommandOutcome {
@@ -943,6 +952,10 @@ struct EditorSession {
     selected_route: Option<i32>,
     /// 是否启用画布控制点拖拽。
     geometry_edit: bool,
+    /// 几何拖拽吸附到最近控制点（UI 状态，不入快照）。
+    geometry_snap: bool,
+    /// 几何区「选中路段」搜索文本（UI 状态，不入快照）。
+    route_search: String,
     /// 最近一次保存/打开时的状态（差异对比基线）。
     baseline: EditorSnapshot,
     /// 撤销栈（栈顶最近）。
@@ -1107,6 +1120,8 @@ impl EditorSession {
             draft_dirty: false,
             selected_route,
             geometry_edit: false,
+            geometry_snap: true,
+            route_search: String::new(),
             baseline,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -1421,6 +1436,43 @@ impl EditorSession {
             )?;
         }
         Ok((road_no, lane_no, emergency))
+    }
+
+    /// 几何拖拽吸附：在全部路段控制点中取距离 `(x,y)` ≤ `tolerance`（米）的最近点，
+    /// 排除当前路段被拖的第 `dragged_index` 个点自身；未开吸附/容差非法/无命中/非有限输入 ⇒ 原样返回。
+    fn snap_geometry_point(
+        &self,
+        dragged_index: usize,
+        x: f64,
+        y: f64,
+        tolerance: f64,
+    ) -> [f64; 2] {
+        if !self.geometry_snap
+            || !(x.is_finite() && y.is_finite())
+            || !(tolerance.is_finite() && tolerance > 0.0)
+        {
+            return [x, y];
+        }
+        let mut best: Option<(f64, [f64; 2])> = None;
+        for row in &self.routes {
+            let is_selected = Some(row.road_no) == self.selected_route;
+            for (point_idx, p) in row.geom.iter().enumerate() {
+                if is_selected && point_idx == dragged_index {
+                    continue;
+                }
+                if !(p.x.is_finite() && p.y.is_finite()) {
+                    continue;
+                }
+                let distance = ((p.x - x).powi(2) + (p.y - y).powi(2)).sqrt();
+                if distance > tolerance {
+                    continue;
+                }
+                if best.is_none_or(|(best_d, _)| distance < best_d) {
+                    best = Some((distance, [p.x, p.y]));
+                }
+            }
+        }
+        best.map(|(_, point)| point).unwrap_or([x, y])
     }
 
     fn selected_route_index(&self) -> Option<usize> {
@@ -3507,6 +3559,20 @@ impl RoadEditor {
         Some((session.routes[idx].road_no, session.routes[idx].geom.clone()))
     }
 
+    /// 画布拖拽吸附：委托当前会话（无会话时原样返回）。
+    pub fn snap_geometry_point(
+        &self,
+        dragged_index: usize,
+        x: f64,
+        y: f64,
+        tolerance: f64,
+    ) -> [f64; 2] {
+        self.session
+            .as_ref()
+            .map(|s| s.snap_geometry_point(dragged_index, x, y, tolerance))
+            .unwrap_or([x, y])
+    }
+
     /// 画布拖拽：移动当前选中路段的第 `index` 个控制点到世界坐标 `(x, y)`。
     pub fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
         let dragging = self.drag_snapshot.is_some();
@@ -4042,6 +4108,9 @@ impl RoadEditor {
                     .selected_text(selected_text)
                     .show_ui(ui, |ui| {
                         for row in &session.routes {
+                            if !route_matches_query(row, &session.route_search) {
+                                continue;
+                            }
                             ui.selectable_value(
                                 &mut session.selected_route,
                                 Some(row.road_no),
@@ -4049,6 +4118,14 @@ impl RoadEditor {
                             );
                         }
                     });
+                ui.label("搜索：");
+                ui.add(
+                    egui::TextEdit::singleline(&mut session.route_search)
+                        .id(egui::Id::unique("road_editor_route_search"))
+                        .desired_width(90.0)
+                        .hint_text("编号/名称"),
+                );
+                ui.checkbox(&mut session.geometry_snap, "吸附控制点");
                 ui.checkbox(&mut session.geometry_edit, "地图拖拽控制点");
             });
             if session.geometry_edit {
@@ -7206,6 +7283,56 @@ mod tests {
         assert_eq!(ed.history().len(), HISTORY_LIMIT);
         assert_eq!(ed.history().first().map(String::as_str), Some("x204"));
         assert_eq!(ed.history().last().map(String::as_str), Some("x5"));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn route_search_matches_id_or_name() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="Alpha" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/><route roadNo="2" capacity="10" name="Beta" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,50,0;100,50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("route_search", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let s = ed.session.as_ref().unwrap();
+        let rows = &s.routes;
+        assert_eq!(rows.len(), 2);
+        assert!(route_matches_query(&rows[0], ""));
+        assert!(route_matches_query(&rows[0], "  "), "空白匹配全部");
+        assert!(route_matches_query(&rows[0], "1"), "编号子串");
+        assert!(!route_matches_query(&rows[0], "2"), "编号不匹配");
+        assert!(route_matches_query(&rows[0], "alpha"), "名称不区分大小写");
+        assert!(route_matches_query(&rows[1], "  BETA "), "名称前后空白");
+        assert!(!route_matches_query(&rows[0], "zzz"), "无命中");
+        assert!(!route_matches_query(&rows[1], "zzz"));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn geometry_snap_to_nearest_point_and_toggle() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="Alpha" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/><route roadNo="2" capacity="10" name="Beta" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,50,0;100,50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("geometry_snap", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.geometry_snap, "默认开启吸附");
+            // 吸附其它路段的控制点（(0,50)）。
+            assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 2.0), [0.0, 50.0]);
+            // 容差外不变。
+            assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 0.1), [0.5, 50.4]);
+            // 吸附同路段其它控制点（拖动 index 1 靠近 (0,0)）。
+            assert_eq!(s.snap_geometry_point(1, 0.2, 0.2, 2.0), [0.0, 0.0]);
+            // 被拖点自身不算吸附目标（(0,0) 是 index 0 自身，最近其它点 (100,0) 超容差）。
+            assert_eq!(s.snap_geometry_point(0, -0.2, -0.1, 2.0), [-0.2, -0.1]);
+            // 非有限输入/非法容差不变。
+            let nan = s.snap_geometry_point(0, f64::NAN, 0.0, 2.0);
+            assert!(nan[0].is_nan() && nan[1] == 0.0, "非有限输入原样返回");
+            assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 0.0), [0.5, 50.4]);
+            assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, f64::NAN), [0.5, 50.4]);
+        }
+        // 关闭吸附：不变。
+        ed.session.as_mut().unwrap().geometry_snap = false;
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.snap_geometry_point(0, 0.5, 50.4, 2.0), [0.5, 50.4]);
         let _ = std::fs::remove_file(p);
     }
 

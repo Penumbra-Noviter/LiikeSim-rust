@@ -886,6 +886,14 @@ impl GuiApp {
             if response.dragged() {
                 if let (Some(idx), Some(p)) = (self.geo_drag, pointer) {
                     let world = self.camera.screen_to_world(p, rect);
+                    let tolerance = if self.camera.scale.is_finite() && self.camera.scale > 0.0 {
+                        12.0 / self.camera.scale
+                    } else {
+                        0.0
+                    };
+                    let world =
+                        self.editor
+                            .snap_geometry_point(idx, world[0], world[1], tolerance);
                     let _ = self.editor.move_geometry_point(idx, world[0], world[1]);
                 }
             }
