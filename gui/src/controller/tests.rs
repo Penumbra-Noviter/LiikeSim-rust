@@ -85,6 +85,99 @@ fn clamp_speed_clamps_and_recovers_from_non_finite() {
 }
 
 #[test]
+fn high_speed_choices_and_steps_due_math() {
+    assert_eq!(MAX_SPEED, 60.0, "速度上限扩到原版 60x");
+    assert_eq!(clamp_speed(60.0), 60.0);
+    assert_eq!(clamp_speed(1000.0), 60.0);
+    assert_eq!(
+        crate::app::SPEED_CHOICES,
+        [0.5, 1.0, 2.0, 4.0, 8.0, 10.0, 20.0, 30.0, 60.0],
+        "档位含原版 1–60x 与既有 0.5x"
+    );
+    assert!((step_interval_secs(1.0, 0.1) - 0.1).abs() < 1e-12);
+    assert!((step_interval_secs(60.0, 0.1) - (0.1 / 60.0)).abs() < 1e-12);
+    assert!((interval_for(60.0, 0.1).as_secs_f64() - (0.1 / 60.0)).abs() < 1e-6);
+    assert_eq!(steps_due(0.0, 0.01, 64), 1, "刚到点补 1 步");
+    assert_eq!(steps_due(0.025, 0.01, 64), 3, "2.5 个间隔 ⇒ 补 3 步");
+    assert_eq!(steps_due(10.0, 0.01, 64), 64, "超上限 clamp 到 max");
+    assert_eq!(steps_due(f64::NAN, 0.01, 64), 1, "NaN 回落 1 步");
+    assert_eq!(steps_due(-1.0, 0.01, 64), 1, "负落后时长回落 1 步");
+    assert_eq!(steps_due(1.0, 0.0, 64), 1, "0 间隔回落 1 步");
+    assert_eq!(steps_due(1.0, 0.01, 0), 1, "max=0 回落 1 步");
+}
+
+#[test]
+fn step_batch_steps_n_times_builds_one_frame_and_stops_at_end_time() {
+    let path = temp_network("step_batch");
+    let mut net = load_network(&path).expect("解析临时路网");
+    let _ = std::fs::remove_file(&path);
+    net.end_time = 0.0; // 不自动停
+    let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
+    core.sim_for_test().insert_external_vehicle(
+        "v1",
+        &VehicleParams::default(),
+        Landing::on_road(1, 1, 10.0),
+    );
+    assert!(core.step_batch(0).is_none(), "0 步不构建帧");
+    let frame = core.step_batch(5).expect("5 步一帧");
+    assert_eq!(frame.state.seq, 5, "seq 是物理步计数");
+    assert_eq!(frame.view.seq, 5, "帧视图携带最终 seq");
+    assert!((frame.state.sim_time - 0.5).abs() < 1e-9, "5 步 × 0.1 s");
+    assert_eq!(
+        core.recorder_for_test().trajectory_row_count(),
+        5,
+        "每步仍记账一次（不是每帧一次）"
+    );
+    assert!(!frame.state.finished);
+
+    // 到达 end_time 立即停：只推进到停止步，finished=true、playing=false。
+    let path2 = temp_network("step_batch_end");
+    let mut net2 = load_network(&path2).expect("解析临时路网");
+    let _ = std::fs::remove_file(&path2);
+    net2.end_time = 0.3;
+    let mut core2 = WorkerCore::new_with_config(net2, 0.1, &SimConfig::default());
+    core2.set_playing(true);
+    let frame = core2.step_batch(10).expect("中途到达 end_time 仍返回最终帧");
+    assert_eq!(frame.state.seq, 3, "0.3 s / 0.1 s = 3 步后停止");
+    assert!(frame.state.finished);
+    assert!(!frame.state.playing, "到达 end_time 自动暂停");
+    assert!(core2.step_batch(1).is_none(), "finished 后不再推进");
+}
+
+#[test]
+fn worker_high_speed_batches_steps_without_per_step_frames() {
+    let path = temp_network("worker_high_speed");
+    let handle = WorkerHandle::spawn(path.clone(), 0.1, Arc::new(|| {}));
+    let _ = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(_)),
+        Duration::from_secs(5),
+    );
+    assert!(handle.send(SimCommand::SetSpeed(30.0)));
+    assert!(handle.send(SimCommand::Play));
+    // 30x × dt 0.1 = 300 步/秒；帧节流 ≈60 fps，若每帧只走 1 步 1 s 内最多 ~60 步。
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut max_seq = 0u64;
+    while Instant::now() < deadline {
+        if let Ok(WorkerEvent::Frame(f)) = handle.recv_timeout(Duration::from_millis(200)) {
+            max_seq = max_seq.max(f.state.seq);
+            if max_seq >= 100 {
+                break;
+            }
+        }
+    }
+    assert!(max_seq >= 100, "30x 下应快速批量推进（实得 seq={max_seq}）");
+    assert!(handle.send(SimCommand::Pause));
+    let _ = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Status(s) if !s.playing),
+        Duration::from_secs(5),
+    );
+    drop(handle);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn reached_end_requires_positive_end_time() {
     assert!(!reached_end(100.0, 0.0));
     assert!(!reached_end(0.29, 0.3));

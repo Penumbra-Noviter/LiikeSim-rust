@@ -37,7 +37,7 @@ use crate::signals;
 use crate::smoke::{SmokeConfig, SmokeTracker};
 
 /// 可选的速度倍率按钮。
-pub const SPEED_CHOICES: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
+pub const SPEED_CHOICES: [f64; 9] = [0.5, 1.0, 2.0, 4.0, 8.0, 10.0, 20.0, 30.0, 60.0];
 
 /// 只读视图缓冲与事件过滤（纯逻辑，可无窗口单测）。
 ///

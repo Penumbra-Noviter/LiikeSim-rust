@@ -24,10 +24,17 @@ use crate::control::{self, RuntimeOp};
 
 /// 速度倍率下限。
 pub const MIN_SPEED: f64 = 0.25;
-/// 速度倍率上限。
-pub const MAX_SPEED: f64 = 16.0;
+/// 速度倍率上限（原版最高 60 倍）。
+pub const MAX_SPEED: f64 = 60.0;
 /// 默认速度倍率（1x）。
 pub const DEFAULT_SPEED: f64 = 1.0;
+/// 高倍速下两次帧发布的最小间隔（秒，≈60 fps 上限）。
+///
+/// 帧发布与物理步进解耦：到点的物理步按 [`steps_due`] 批量推进，但最多每 16 ms 发一帧，
+/// 避免 60x 时每 1.67 ms 往 GUI 通道塞一帧把渲染线程拖垮。
+pub const MIN_FRAME_INTERVAL_SECS: f64 = 0.016;
+/// 单次调度循环最多连续补跑的物理步数（落后时的追帧上限，防追帧螺旋）。
+pub const MAX_STEPS_PER_TICK: usize = 64;
 
 /// GUI 下发给 worker 的命令。
 #[derive(Debug, Clone, PartialEq)]
@@ -154,11 +161,32 @@ pub fn reached_end(sim_time: f64, end_time: f64) -> bool {
     end_time > 0.0 && sim_time >= end_time
 }
 
-/// 单步调度间隔：`dt / speed`（非法值由调用方保证已 clamp/validate）。
-pub fn interval_for(speed: f64, dt: f64) -> Duration {
+/// 单步调度间隔（秒）：`dt / speed`（非法值由调用方保证已 clamp/validate）。
+pub fn step_interval_secs(speed: f64, dt: f64) -> f64 {
     let speed = clamp_speed(speed);
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.1 };
-    Duration::from_secs_f64(dt / speed)
+    dt / speed
+}
+
+/// 单步调度间隔：`dt / speed`（非法值由调用方保证已 clamp/validate）。
+pub fn interval_for(speed: f64, dt: f64) -> Duration {
+    Duration::from_secs_f64(step_interval_secs(speed, dt))
+}
+
+/// 本次调度循环应补跑的物理步数：`floor(elapsed / step_interval) + 1`，clamp 到 `1..=max_steps`。
+///
+/// `elapsed` 是「当前时刻 − 原定下一步截止时刻」的落后时长（秒）；非法入参回落 1 步。
+pub fn steps_due(elapsed_secs: f64, step_interval_secs: f64, max_steps: usize) -> usize {
+    if max_steps == 0
+        || !elapsed_secs.is_finite()
+        || elapsed_secs < 0.0
+        || !step_interval_secs.is_finite()
+        || step_interval_secs <= 0.0
+    {
+        return 1;
+    }
+    let due = (elapsed_secs / step_interval_secs).floor() as usize + 1;
+    due.clamp(1, max_steps)
 }
 
 /// 纯逻辑 worker 核心：持有 `Simulator` 与 seq/epoch/播放态。
@@ -275,15 +303,32 @@ impl WorkerCore {
     ///
     /// seq 由本函数递增，调用方不参与（`view_frame(seq)` 的 seq 唯一来源）。
     pub fn step_once(&mut self) -> Option<FrameEnvelope> {
-        if self.finished {
+        self.step_batch(1)
+    }
+
+    /// 连续推进 `steps` 个物理步，**只构建一帧**；已 `finished` 或 `steps == 0` 返回 `None`。
+    ///
+    /// 每步仍 `sim.step()` + `recorder.record_step` + `seq += 1`（seq 是物理步计数，不是帧计数）；
+    /// 中途到达 `end_time` 立即停止并置 `finished`/暂停。高倍速调度用本方法批量补步，
+    /// 避免每步都投影一帧把 worker/GUI 通道拖垮。
+    pub fn step_batch(&mut self, steps: usize) -> Option<FrameEnvelope> {
+        if self.finished || steps == 0 {
             return None;
         }
-        self.sim.step();
-        self.recorder.record_step(&self.sim);
-        self.seq += 1;
-        self.finished = reached_end(self.sim.current_time(), self.sim.net().end_time);
-        if self.finished {
-            self.playing = false;
+        let mut ran = 0usize;
+        for _ in 0..steps {
+            self.sim.step();
+            self.recorder.record_step(&self.sim);
+            self.seq += 1;
+            ran += 1;
+            if reached_end(self.sim.current_time(), self.sim.net().end_time) {
+                self.finished = true;
+                self.playing = false;
+                break;
+            }
+        }
+        if ran == 0 {
+            return None;
         }
         Some(self.build_frame())
     }
@@ -550,7 +595,8 @@ fn worker_main(
         return;
     }
 
-    let mut next_deadline: Option<Instant> = None;
+    let mut next_step: Option<Instant> = None;
+    let mut next_frame: Option<Instant> = None;
     loop {
         // 先排空全部待处理命令，保证 Pause/Reset 不会被上一帧拖住。
         let mut stop = false;
@@ -580,53 +626,17 @@ fn worker_main(
         }
 
         if !core.playing() {
-            next_deadline = None;
-        } else if next_deadline.is_none() {
-            next_deadline = Some(Instant::now());
+            next_step = None;
+            next_frame = None;
+        } else if next_step.is_none() {
+            let now = Instant::now();
+            next_step = Some(now);
+            next_frame = Some(now);
         }
 
-        match next_deadline {
-            Some(deadline) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    match core.step_once() {
-                        Some(frame) => {
-                            let still_playing = frame.state.playing;
-                            if !emit(WorkerEvent::Frame(frame)) {
-                                return;
-                            }
-                            next_deadline = if still_playing {
-                                Some(Instant::now() + interval_for(core.speed(), core.dt()))
-                            } else {
-                                None
-                            };
-                        }
-                        None => {
-                            if !emit(WorkerEvent::Status(core.state())) {
-                                return;
-                            }
-                            next_deadline = None;
-                        }
-                    }
-                    continue;
-                }
-                match cmd_rx.recv_timeout(deadline.saturating_duration_since(now)) {
-                    Ok(cmd) => {
-                        let (events, shutdown) = apply_command(&mut core, cmd);
-                        for event in events {
-                            if !emit(event) {
-                                return;
-                            }
-                        }
-                        if shutdown {
-                            return;
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            }
-            None => match cmd_rx.recv() {
+        let Some(step_deadline) = next_step else {
+            // 暂停态：只等命令，不推进。
+            match cmd_rx.recv() {
                 Ok(cmd) => {
                     let (events, shutdown) = apply_command(&mut core, cmd);
                     for event in events {
@@ -639,7 +649,67 @@ fn worker_main(
                     }
                 }
                 Err(_) => return,
-            },
+            }
+            continue;
+        };
+
+        let now = Instant::now();
+        if now >= step_deadline {
+            // 按落后时长批量补步（上限 MAX_STEPS_PER_TICK，防追帧螺旋）。
+            let step_interval = step_interval_secs(core.speed(), core.dt());
+            let behind = now.saturating_duration_since(step_deadline).as_secs_f64();
+            let steps = steps_due(behind, step_interval, MAX_STEPS_PER_TICK);
+            let advance = steps as f64 * step_interval;
+            // 正常按步长推进 deadline；若落后超过本次补步量（被上限截断），重置到 now + interval。
+            next_step = Some(if behind + step_interval > advance {
+                now + Duration::from_secs_f64(step_interval)
+            } else {
+                step_deadline + Duration::from_secs_f64(advance)
+            });
+            match core.step_batch(steps) {
+                Some(frame) => {
+                    let still_playing = frame.state.playing;
+                    let frame_due = next_frame.is_none_or(|t| now >= t);
+                    if frame_due || !still_playing {
+                        if !emit(WorkerEvent::Frame(frame)) {
+                            return;
+                        }
+                        next_frame = Some(
+                            Instant::now() + Duration::from_secs_f64(MIN_FRAME_INTERVAL_SECS),
+                        );
+                    }
+                    if !still_playing {
+                        if !emit(WorkerEvent::Status(core.state())) {
+                            return;
+                        }
+                        next_step = None;
+                        next_frame = None;
+                    }
+                }
+                None => {
+                    if !emit(WorkerEvent::Status(core.state())) {
+                        return;
+                    }
+                    next_step = None;
+                    next_frame = None;
+                }
+            }
+            continue;
+        }
+        match cmd_rx.recv_timeout(step_deadline.saturating_duration_since(now)) {
+            Ok(cmd) => {
+                let (events, shutdown) = apply_command(&mut core, cmd);
+                for event in events {
+                    if !emit(event) {
+                        return;
+                    }
+                }
+                if shutdown {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
