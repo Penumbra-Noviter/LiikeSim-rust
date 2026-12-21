@@ -6456,8 +6456,18 @@ mod tests {
         ed.session.as_mut().unwrap().push_undo(before_remove);
         assert!(ed.session.as_ref().unwrap().model.queue_counters().is_empty());
         assert!(ed.diff_lines().iter().any(|l| l.contains("排队计数器 删除")));
+        assert_eq!(
+            ed.session.as_ref().unwrap().queue_counters.len(),
+            0,
+            "删除成功必须从表格移除草稿行（否则幽灵行残留）"
+        );
         assert!(ed.undo());
         assert_eq!(ed.session.as_ref().unwrap().model.queue_counters().len(), 1);
+        assert_eq!(
+            ed.session.as_ref().unwrap().queue_counters.len(),
+            1,
+            "撤销恢复表格草稿行"
+        );
         let _ = std::fs::remove_file(p);
 
         // 无排队计数器路网：新增表单 → 新增 → diff → 重复 ID 拒绝 → 撤销
@@ -6482,6 +6492,11 @@ mod tests {
         ed2.session.as_mut().unwrap().push_undo(before_add);
         let lines = ed2.diff_lines();
         assert!(lines.iter().any(|l| l.contains("排队计数器 新增")), "{lines:?}");
+        assert_eq!(
+            ed2.session.as_ref().unwrap().queue_counters.len(),
+            1,
+            "新增成功必须把草稿行加进表格（否则新增行不可见）"
+        );
         assert!(
             !ed2.apply_command(EditorCommand::AddQueueCounter).mutated,
             "重复 id/qcNo 应被拒绝"

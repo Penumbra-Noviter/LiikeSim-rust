@@ -118,7 +118,7 @@
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
-| （附加）其他 XML 段 | `expectedSpeeds`/`queueCounters`/`trunklines`/`droneRoutes` 等无编辑入口 | 原版多已在 FXML 中被注释（未启用），优先级低 | — |
+| （附加）其他 XML 段 | ✅ 批次 177 / T-933A：`queueCounters`（`QueueCounterEdit` 六属性增删改查 + GUI「排队计数器（queueCounters）」折叠表；原版写侧误用 `allExpectedSpeeds` 判空的 bug 不复刻）；`expectedSpeeds`/`trunklines`/`droneRoutes` 等仍无编辑入口 | 原版多已在 FXML 中被注释（未启用），优先级低 | — |
 
 **属性覆盖细化**：
 

@@ -2304,22 +2304,27 @@ impl NetworkEditModel {
         if counter.id <= 0 {
             return Err(format!("排队计数器 id 必须为正整数: {}", counter.id));
         }
-        if self
-            .queue_counters
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.id == counter.id)
+        let keeps_own_id = skip_index.is_some_and(|i| self.queue_counters[i].id == counter.id);
+        if !keeps_own_id
+            && self
+                .queue_counters
+                .iter()
+                .enumerate()
+                .any(|(i, other)| Some(i) != skip_index && other.id == counter.id)
         {
             return Err(format!("排队计数器 id 重复: {}", counter.id));
         }
         if counter.qc_no <= 0 {
             return Err(format!("排队计数器 qcNo 必须为正整数: {}", counter.qc_no));
         }
-        if self
-            .queue_counters
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.qc_no == counter.qc_no)
+        let keeps_own_qc_no =
+            skip_index.is_some_and(|i| self.queue_counters[i].qc_no == counter.qc_no);
+        if !keeps_own_qc_no
+            && self
+                .queue_counters
+                .iter()
+                .enumerate()
+                .any(|(i, other)| Some(i) != skip_index && other.qc_no == counter.qc_no)
         {
             return Err(format!("排队计数器编号 qcNo 重复: {}", counter.qc_no));
         }
@@ -6083,6 +6088,8 @@ mod tests {
                 QueueCounterEdit {
                     qc_name: "Q1b".into(),
                     location: 42.5,
+                    qc_no: 2,
+                    node_id: 9,
                     ..q[0].clone()
                 },
             )
@@ -6091,7 +6098,8 @@ mod tests {
         let out = model.doc().to_xml();
         assert!(out.contains(r#"qcName="Q1b""#), "{out}");
         assert!(out.contains(r#"location="42.5""#), "{out}");
-        assert!(out.contains(r#"nodeId="7""#), "{out}");
+        assert!(out.contains(r#"qcNo="2""#), "{out}");
+        assert!(out.contains(r#"nodeId="9""#), "{out}");
         assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
         assert!(out.contains("<z c=\"3\"/>"), "未知子节点保留: {out}");
         // 校验失败不改模型。
@@ -6128,6 +6136,7 @@ mod tests {
             })
             .expect("新增");
         assert_eq!(model.queue_counters().len(), 2);
+        assert!(model.dirty(), "新增成功必须标脏");
         // 改成与另一条重复的 id / qcNo 拒绝。
         assert!(model
             .update_queue_counter(0, QueueCounterEdit { id: 6, ..before.clone() })
@@ -6139,6 +6148,7 @@ mod tests {
         model.remove_queue_counter(0).expect("删除");
         assert_eq!(model.queue_counters().len(), 1);
         assert_eq!(model.queue_counters()[0].id, 6);
+        assert!(model.dirty(), "删除成功必须标脏");
         assert!(model.doc().to_xml().contains("<z c=\"3\"/>"));
         // 写盘 + 回读。
         let dir = std::env::temp_dir().join(format!("liikesim_queue_{}", std::process::id()));
@@ -6148,7 +6158,7 @@ mod tests {
         let reloaded = NetworkEditModel::from_file(&path).expect("回读");
         assert_eq!(reloaded.queue_counters().len(), 1);
         let r = &reloaded.queue_counters()[0];
-        assert_eq!((r.id, r.qc_no, r.node_id), (6, 9, 7));
+        assert_eq!((r.id, r.qc_no, r.node_id), (6, 9, 9));
         assert_eq!(r.qc_name, "Q9");
         assert_eq!(r.location, 10.0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -6188,5 +6198,14 @@ mod tests {
             "空段且无未知子节点应移除: {}",
             single.doc().to_xml()
         );
+        // 读侧宽容（允许重复 id）：两条同 id 时仍可编辑（保留自身 id 不算重复）。
+        let mut dup = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><queueCounters><queueCounter id="5" roadNo="1" qcNo="1" nodeId="2"/><queueCounter id="5" roadNo="1" qcNo="2" nodeId="2"/></queueCounters></root>"#,
+        )
+        .expect("重复 id 读取宽容");
+        let first = dup.queue_counters()[0].clone();
+        dup.update_queue_counter(0, QueueCounterEdit { qc_name: "Q".into(), ..first })
+            .expect("同 id 记录只改名称应成功");
+        assert_eq!(dup.queue_counters()[0].qc_name, "Q");
     }
 }
