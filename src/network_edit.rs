@@ -364,6 +364,26 @@ pub struct TransectEdit {
     pub section_index: i32,
 }
 
+/// 排队计数器（`<queueCounters><queueCounter>`）编辑视图（六属性，字段名照 XML）。
+///
+/// 原版依据：`QueueCounterService.java` 的 `readQueueCounters`/`createQueueCounters`
+/// （`id`/`roadNo`/`qcNo`/`qcName`/`location`/`nodeId`；写侧原版误用 `allExpectedSpeeds` 判空，本实现不复刻）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueCounterEdit {
+    /// `id`（主键，正整数且唯一）。
+    pub id: i32,
+    /// `roadNo`（引用存在的路段）。
+    pub road_no: i32,
+    /// `qcNo`（编号，正整数且唯一）。
+    pub qc_no: i32,
+    /// `qcName`（原串，可为空）。
+    pub qc_name: String,
+    /// `location`（沿路段位置，有限非负数）。
+    pub location: f64,
+    /// `nodeId`（路口节点号，非负整数）。
+    pub node_id: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -387,6 +407,8 @@ pub struct NetworkEditModel {
     greenbelts: Vec<GreenbeltEdit>,
     /// 断面视图（`<transects><transect>` 文档顺序）。
     transects: Vec<TransectEdit>,
+    /// 排队计数器视图（`<queueCounters><queueCounter>` 文档顺序）。
+    queue_counters: Vec<QueueCounterEdit>,
     dirty: bool,
 }
 
@@ -439,6 +461,7 @@ impl NetworkEditModel {
         let (rsu, rsu_index) = read_rsu(&doc);
         let greenbelts = read_greenbelts(&doc)?;
         let transects = read_transects(&doc)?;
+        let queue_counters = read_queue_counters(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -455,6 +478,7 @@ impl NetworkEditModel {
             rsu_index,
             greenbelts,
             transects,
+            queue_counters,
             dirty: false,
         })
     }
@@ -519,6 +543,11 @@ impl NetworkEditModel {
     /// 断面视图（`<transects><transect>` 文档顺序）。
     pub fn transects(&self) -> &[TransectEdit] {
         &self.transects
+    }
+
+    /// 排队计数器视图（`<queueCounters><queueCounter>` 文档顺序）。
+    pub fn queue_counters(&self) -> &[QueueCounterEdit] {
+        &self.queue_counters
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2224,6 +2253,91 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增排队计数器（写到 `<queueCounters>` 末尾；段不存在则创建）。
+    pub fn add_queue_counter(&mut self, counter: QueueCounterEdit) -> Result<(), String> {
+        self.validate_queue_counter(&counter, None)?;
+        let element = queue_counter_element(&counter);
+        let section = ensure_section(&mut self.doc, "queueCounters")?;
+        section.children.push(XmlNode::Element(element));
+        self.queue_counters.push(counter);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新排队计数器（只改六个已知属性，未知属性/子元素原样保留）。
+    pub fn update_queue_counter(&mut self, index: usize, counter: QueueCounterEdit) -> Result<(), String> {
+        if index >= self.queue_counters.len() {
+            return Err(format!("排队计数器索引越界: {index}"));
+        }
+        self.validate_queue_counter(&counter, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("queueCounters")
+            .and_then(|section| nth_child_element_mut(section, "queueCounter", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 queueCounter"))?;
+        apply_queue_counter_attrs(element, &counter);
+        self.queue_counters[index] = counter;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除排队计数器；段内无剩余 `<queueCounter>` 且无未知子节点时移除 `<queueCounters>` 段。
+    pub fn remove_queue_counter(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.queue_counters.len() {
+            return Err(format!("排队计数器索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(
+            &mut self.doc,
+            "queueCounters",
+            "queueCounter",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 queueCounter"));
+        }
+        self.queue_counters.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_queue_counter(&self, counter: &QueueCounterEdit, skip_index: Option<usize>) -> Result<(), String> {
+        validate_xml_text(&counter.qc_name, "排队计数器名称")?;
+        if counter.id <= 0 {
+            return Err(format!("排队计数器 id 必须为正整数: {}", counter.id));
+        }
+        if self
+            .queue_counters
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.id == counter.id)
+        {
+            return Err(format!("排队计数器 id 重复: {}", counter.id));
+        }
+        if counter.qc_no <= 0 {
+            return Err(format!("排队计数器 qcNo 必须为正整数: {}", counter.qc_no));
+        }
+        if self
+            .queue_counters
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.qc_no == counter.qc_no)
+        {
+            return Err(format!("排队计数器编号 qcNo 重复: {}", counter.qc_no));
+        }
+        if !self.routes.iter().any(|route| route.road_no == counter.road_no) {
+            return Err(format!("排队计数器引用不存在的路段: {}", counter.road_no));
+        }
+        if !counter.location.is_finite() || counter.location < 0.0 {
+            return Err(format!(
+                "排队计数器 location 必须为有限非负数: {}",
+                counter.location
+            ));
+        }
+        if counter.node_id < 0 {
+            return Err(format!("排队计数器 nodeId 不能为负: {}", counter.node_id));
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3242,6 +3356,49 @@ fn apply_transect_attrs(element: &mut XmlElement, transect: &TransectEdit) {
     element.set_attr("location", transect.location.to_string());
     element.set_attr("coordinates", transect.coordinates.clone());
     element.set_attr("sectionIndex", transect.section_index.to_string());
+}
+
+/// 读 `<queueCounters>` 下的 `<queueCounter>`（文档顺序）。
+///
+/// 读取口径：`id`/`roadNo`/`qcNo`/`nodeId` 必填整数、`location` 有限数缺省 0、`qcName` 原串缺省空；
+/// 重复/非正编号等由 `validate_queue_counter` 在写路径把关。
+fn read_queue_counters(doc: &NetworkDoc) -> Result<Vec<QueueCounterEdit>, String> {
+    let Some(section) = doc.section("queueCounters") else {
+        return Ok(Vec::new());
+    };
+    let mut counters = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "queueCounter" {
+            continue;
+        }
+        counters.push(QueueCounterEdit {
+            id: required_i32(element, "id")?,
+            road_no: required_i32(element, "roadNo")?,
+            qc_no: required_i32(element, "qcNo")?,
+            qc_name: element.attr("qcName").unwrap_or_default().to_string(),
+            location: optional_f64(element, "location")?.unwrap_or(0.0),
+            node_id: required_i32(element, "nodeId")?,
+        });
+    }
+    Ok(counters)
+}
+
+fn queue_counter_element(counter: &QueueCounterEdit) -> XmlElement {
+    let mut element = XmlElement::new("queueCounter");
+    apply_queue_counter_attrs(&mut element, counter);
+    element
+}
+
+fn apply_queue_counter_attrs(element: &mut XmlElement, counter: &QueueCounterEdit) {
+    element.set_attr("id", counter.id.to_string());
+    element.set_attr("roadNo", counter.road_no.to_string());
+    element.set_attr("qcNo", counter.qc_no.to_string());
+    element.set_attr("qcName", counter.qc_name.clone());
+    element.set_attr("location", counter.location.to_string());
+    element.set_attr("nodeId", counter.node_id.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -5898,6 +6055,136 @@ mod tests {
         single.remove_transect(0).expect("删除");
         assert!(
             !single.doc().to_xml().contains("<transects>"),
+            "空段且无未知子节点应移除: {}",
+            single.doc().to_xml()
+        );
+    }
+
+    #[test]
+    fn queue_counter_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <queueCounters>
+    <queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/>
+    <z c="3"/>
+  </queueCounters>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let q = model.queue_counters();
+        assert_eq!(q.len(), 1);
+        assert_eq!((q[0].id, q[0].road_no, q[0].qc_no, q[0].node_id), (5, 1, 1, 7));
+        assert_eq!(q[0].qc_name, "Q1");
+        assert_eq!(q[0].location, 30.0);
+        assert!(!model.dirty());
+        // 更新：只改已知属性，未知属性 keep 与未知子节点 <z> 保留。
+        model
+            .update_queue_counter(
+                0,
+                QueueCounterEdit {
+                    qc_name: "Q1b".into(),
+                    location: 42.5,
+                    ..q[0].clone()
+                },
+            )
+            .expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"qcName="Q1b""#), "{out}");
+        assert!(out.contains(r#"location="42.5""#), "{out}");
+        assert!(out.contains(r#"nodeId="7""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<z c=\"3\"/>"), "未知子节点保留: {out}");
+        // 校验失败不改模型。
+        let before = model.queue_counters()[0].clone();
+        for bad in [
+            QueueCounterEdit { id: 0, ..before.clone() },
+            QueueCounterEdit { qc_no: 0, ..before.clone() },
+            QueueCounterEdit { road_no: 99, ..before.clone() },
+            QueueCounterEdit { location: -1.0, ..before.clone() },
+            QueueCounterEdit { location: f64::NAN, ..before.clone() },
+            QueueCounterEdit { node_id: -1, ..before.clone() },
+            QueueCounterEdit { qc_name: "Q\u{1}".into(), ..before.clone() },
+        ] {
+            assert!(model.update_queue_counter(0, bad).is_err());
+        }
+        assert_eq!(model.queue_counters()[0], before, "校验失败不改模型");
+        // 越界 update/remove 报错。
+        assert!(model.update_queue_counter(99, before.clone()).is_err());
+        assert!(model.remove_queue_counter(99).is_err());
+        // 新增：重复 id / 重复 qcNo 拒绝；唯一 id+qcNo 成功。
+        assert!(model
+            .add_queue_counter(QueueCounterEdit { qc_no: 9, ..before.clone() })
+            .is_err());
+        assert!(model
+            .add_queue_counter(QueueCounterEdit { id: 6, ..before.clone() })
+            .is_err());
+        model
+            .add_queue_counter(QueueCounterEdit {
+                id: 6,
+                qc_no: 9,
+                qc_name: "Q9".into(),
+                location: 10.0,
+                ..before.clone()
+            })
+            .expect("新增");
+        assert_eq!(model.queue_counters().len(), 2);
+        // 改成与另一条重复的 id / qcNo 拒绝。
+        assert!(model
+            .update_queue_counter(0, QueueCounterEdit { id: 6, ..before.clone() })
+            .is_err());
+        assert!(model
+            .update_queue_counter(0, QueueCounterEdit { qc_no: 9, ..before.clone() })
+            .is_err());
+        // 删除第 0 条：未知子节点保留段。
+        model.remove_queue_counter(0).expect("删除");
+        assert_eq!(model.queue_counters().len(), 1);
+        assert_eq!(model.queue_counters()[0].id, 6);
+        assert!(model.doc().to_xml().contains("<z c=\"3\"/>"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_queue_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("queue.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.queue_counters().len(), 1);
+        let r = &reloaded.queue_counters()[0];
+        assert_eq!((r.id, r.qc_no, r.node_id), (6, 9, 7));
+        assert_eq!(r.qc_name, "Q9");
+        assert_eq!(r.location, 10.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_counter_reads_missing_section_defaults_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无排队计数器");
+        assert!(model.queue_counters().is_empty());
+        // 缺省：location=0、qcName 空串。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" nodeId="2"/></queueCounters></root>"#,
+        )
+        .expect("缺省属性");
+        assert_eq!(model.queue_counters()[0].location, 0.0);
+        assert_eq!(model.queue_counters()[0].qc_name, "");
+        // 必填整数缺失/非法 ⇒ Err。
+        for bad in [
+            r#"<root><queueCounters><queueCounter roadNo="1" qcNo="1" nodeId="2"/></queueCounters></root>"#,
+            r#"<root><queueCounters><queueCounter id="1" roadNo="1" qcNo="1"/></queueCounters></root>"#,
+            r#"<root><queueCounters><queueCounter id="x" roadNo="1" qcNo="1" nodeId="2"/></queueCounters></root>"#,
+            r#"<root><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" nodeId="2" location="abc"/></queueCounters></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏排队计数器属性应拒绝: {bad}"
+            );
+        }
+        // 单条且段内无未知子节点：删除后整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" nodeId="2"/></queueCounters></root>"#,
+        )
+        .expect("单条");
+        single.remove_queue_counter(0).expect("删除");
+        assert!(
+            !single.doc().to_xml().contains("<queueCounters>"),
             "空段且无未知子节点应移除: {}",
             single.doc().to_xml()
         );

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, GreenbeltEdit, LaneChangeMode,
-    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, RoutePoint, RouteUpdate, RsuEdit,
-    SignalTimingEdit, StaticCarRouteEdit, TransectEdit, format_geom, parse_geom_text,
+    LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, QueueCounterEdit, RoutePoint, RouteUpdate,
+    RsuEdit, SignalTimingEdit, StaticCarRouteEdit, TransectEdit, format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -124,6 +124,9 @@ enum EditorCommand {
     AddTransect,
     UpdateTransect(usize),
     RemoveTransect(usize),
+    AddQueueCounter,
+    UpdateQueueCounter(usize),
+    RemoveQueueCounter(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -354,6 +357,52 @@ impl CapturePointRow {
             node_id: parse_i32(&self.node_id, "节点号")?,
             road_no: parse_i32(&self.road_no, "路段号")?,
             lane_no: parse_i32(&self.lane_no, "车道号")?,
+        })
+    }
+}
+
+/// 排队计数器（`<queueCounters><queueCounter>`）草稿行。
+#[derive(Clone)]
+struct QueueCounterRow {
+    id: String,
+    road_no: String,
+    qc_no: String,
+    name: String,
+    location: String,
+    node_id: String,
+}
+
+impl QueueCounterRow {
+    fn from_edit(e: &QueueCounterEdit) -> Self {
+        Self {
+            id: e.id.to_string(),
+            road_no: e.road_no.to_string(),
+            qc_no: e.qc_no.to_string(),
+            name: e.qc_name.clone(),
+            location: e.location.to_string(),
+            node_id: e.node_id.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            id: "1".into(),
+            road_no: "1".into(),
+            qc_no: "1".into(),
+            name: String::new(),
+            location: "0".into(),
+            node_id: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<QueueCounterEdit, String> {
+        Ok(QueueCounterEdit {
+            id: parse_i32(&self.id, "排队计数器 ID")?,
+            road_no: parse_i32(&self.road_no, "排队计数器路段号")?,
+            qc_no: parse_i32(&self.qc_no, "排队计数器编号")?,
+            qc_name: self.name.clone(),
+            location: parse_f64(&self.location, "排队计数器位置")?,
+            node_id: parse_i32(&self.node_id, "排队计数器路口")?,
         })
     }
 }
@@ -666,6 +715,8 @@ struct EditorSnapshot {
     greenbelts: Vec<GreenbeltRow>,
     /// 断面草稿（`<transects><transect>` 文档顺序）。
     transects: Vec<TransectRow>,
+    /// 排队计数器草稿（`<queueCounters><queueCounter>` 文档顺序）。
+    queue_counters: Vec<QueueCounterRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -676,6 +727,7 @@ struct EditorSnapshot {
     new_rsu: RsuRow,
     new_greenbelt: GreenbeltRow,
     new_transect: TransectRow,
+    new_queue_counter: QueueCounterRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -727,6 +779,9 @@ struct EditorSession {
     /// 断面草稿。
     transects: Vec<TransectRow>,
     new_transect: TransectRow,
+    /// 排队计数器草稿。
+    queue_counters: Vec<QueueCounterRow>,
+    new_queue_counter: QueueCounterRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -829,6 +884,11 @@ impl EditorSession {
             .iter()
             .map(TransectRow::from_edit)
             .collect();
+        let queue_counters: Vec<QueueCounterRow> = model
+            .queue_counters()
+            .iter()
+            .map(QueueCounterRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -843,6 +903,7 @@ impl EditorSession {
             rsu: rsu.clone(),
             greenbelts: greenbelts.clone(),
             transects: transects.clone(),
+            queue_counters: queue_counters.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
@@ -851,6 +912,7 @@ impl EditorSession {
             new_rsu: RsuRow::empty(),
             new_greenbelt: GreenbeltRow::empty(),
             new_transect: TransectRow::empty(),
+            new_queue_counter: QueueCounterRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -877,6 +939,8 @@ impl EditorSession {
             new_greenbelt: GreenbeltRow::empty(),
             transects,
             new_transect: TransectRow::empty(),
+            queue_counters,
+            new_queue_counter: QueueCounterRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -905,6 +969,7 @@ impl EditorSession {
             rsu: self.rsu.clone(),
             greenbelts: self.greenbelts.clone(),
             transects: self.transects.clone(),
+            queue_counters: self.queue_counters.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
@@ -913,6 +978,7 @@ impl EditorSession {
             new_rsu: self.new_rsu.clone(),
             new_greenbelt: self.new_greenbelt.clone(),
             new_transect: self.new_transect.clone(),
+            new_queue_counter: self.new_queue_counter.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -931,6 +997,7 @@ impl EditorSession {
         self.rsu = snapshot.rsu;
         self.greenbelts = snapshot.greenbelts;
         self.transects = snapshot.transects;
+        self.queue_counters = snapshot.queue_counters;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
@@ -939,6 +1006,7 @@ impl EditorSession {
         self.new_rsu = snapshot.new_rsu;
         self.new_greenbelt = snapshot.new_greenbelt;
         self.new_transect = snapshot.new_transect;
+        self.new_queue_counter = snapshot.new_queue_counter;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -1564,6 +1632,35 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 排队计数器：按索引对比基线模型。
+        let base_qc = self.baseline.model.queue_counters();
+        let cur_qc = self.model.queue_counters();
+        for i in 0..base_qc.len().max(cur_qc.len()) {
+            match (base_qc.get(i), cur_qc.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "排队计数器 新增 #{}: id={} 路段{} 编号{} 名称{:?} 位置{} 路口{}",
+                    i + 1,
+                    n.id,
+                    n.road_no,
+                    n.qc_no,
+                    n.qc_name,
+                    n.location,
+                    n.node_id
+                )),
+                (Some(o), None) => out.push(format!(
+                    "排队计数器 删除 #{}: id={} 路段{} 编号{}",
+                    i + 1,
+                    o.id,
+                    o.road_no,
+                    o.qc_no
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "排队计数器 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -1810,6 +1907,28 @@ impl EditorSession {
     fn remove_transect(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_transect(index)?;
         self.transects.remove(index);
+        Ok(())
+    }
+
+    fn add_queue_counter(&mut self) -> Result<(), String> {
+        let edit = self.new_queue_counter.parse()?;
+        self.model.add_queue_counter(edit)?;
+        self.queue_counters.push(self.new_queue_counter.clone());
+        Ok(())
+    }
+
+    fn update_queue_counter(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .queue_counters
+            .get(index)
+            .ok_or_else(|| format!("排队计数器索引越界: {index}"))?
+            .parse()?;
+        self.model.update_queue_counter(index, edit)
+    }
+
+    fn remove_queue_counter(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_queue_counter(index)?;
+        self.queue_counters.remove(index);
         Ok(())
     }
 
@@ -2723,6 +2842,13 @@ impl RoadEditor {
             EditorCommand::RemoveTransect(index) => {
                 self.apply_table_command(|s| s.remove_transect(index))
             }
+            EditorCommand::AddQueueCounter => self.apply_table_command(|s| s.add_queue_counter()),
+            EditorCommand::UpdateQueueCounter(index) => {
+                self.apply_table_command(|s| s.update_queue_counter(index))
+            }
+            EditorCommand::RemoveQueueCounter(index) => {
+                self.apply_table_command(|s| s.remove_queue_counter(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -3464,6 +3590,8 @@ impl RoadEditor {
         let mut greenbelt_action: Option<(usize, bool)> = None;
         let mut want_add_transect = false;
         let mut transect_action: Option<(usize, bool)> = None;
+        let mut want_add_queue_counter = false;
+        let mut queue_counter_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -4320,6 +4448,85 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("排队计数器（queueCounters）")
+                .id_salt("road_editor_queue_counters")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：ID / 路段号 / 编号 / 名称 / 位置 / 路口（只改已知属性，未知 XML 保留）");
+                    for (idx, row) in session.queue_counters.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.id, 36.0),
+                                (&mut row.road_no, 36.0),
+                                (&mut row.qc_no, 36.0),
+                                (&mut row.name, 90.0),
+                                (&mut row.location, 50.0),
+                                (&mut row.node_id, 36.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_queue_counter",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                queue_counter_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            queue_counter_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_queue_counter;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.id, 36.0),
+                            (&mut row.road_no, 36.0),
+                            (&mut row.qc_no, 36.0),
+                            (&mut row.name, 90.0),
+                            (&mut row.location, 50.0),
+                            (&mut row.node_id, 36.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_queue_counter_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_queue_counter = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -4789,6 +4996,27 @@ impl RoadEditor {
                 EditorCommand::RemoveTransect(idx)
             } else {
                 EditorCommand::UpdateTransect(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_queue_counter {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddQueueCounter),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = queue_counter_action {
+            let command = if remove {
+                EditorCommand::RemoveQueueCounter(idx)
+            } else {
+                EditorCommand::UpdateQueueCounter(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -5625,6 +5853,7 @@ mod tests {
             EditorCommand::AddRsu,
             EditorCommand::AddGreenbelt,
             EditorCommand::AddTransect,
+            EditorCommand::AddQueueCounter,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -5649,6 +5878,7 @@ mod tests {
             (egui::Id::unique(("road_editor_rsu", 0usize, 0usize)), "RSU"),
             (egui::Id::unique(("road_editor_greenbelt", 0usize, 0usize)), "绿化带"),
             (egui::Id::unique(("road_editor_transect", 0usize, 0usize)), "断面"),
+            (egui::Id::unique(("road_editor_queue_counter", 0usize, 0usize)), "排队计数器"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -6157,6 +6387,148 @@ mod tests {
         assert!(ed.undo(), "撤销应成功");
         assert_eq!(
             ed.session.as_ref().unwrap().new_transect.road_no,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn queue_counter_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><queueCounters><queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/><z c="3"/></queueCounters></root>"#;
+        let p = temp_file_with("queue_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.queue_counters.len(), 1);
+            assert_eq!(s.queue_counters[0].id, "5");
+            assert_eq!(s.queue_counters[0].qc_no, "1");
+            assert_eq!(s.queue_counters[0].name, "Q1");
+            assert_eq!(s.queue_counters[0].node_id, "7");
+        }
+        // 修改草稿 → 应用（快照在编辑前）
+        let before = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let row = &mut s.queue_counters[0];
+            row.id = "6".into();
+            row.qc_no = "2".into();
+            row.name = "Q2".into();
+            row.location = "42.5".into();
+            s.draft_dirty = true;
+        }
+        let out = ed.apply_command(EditorCommand::UpdateQueueCounter(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("排队计数器 修改")), "{lines:?}");
+        // 撤销/重做（模型与草稿行文本都恢复）
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.queue_counters()[0].id, 5);
+            assert_eq!(s.queue_counters[0].id, "5", "撤销恢复草稿行 ID");
+            assert_eq!(s.queue_counters[0].qc_no, "1");
+        }
+        assert!(ed.redo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.queue_counters()[0].id, 6);
+            assert_eq!(s.queue_counters[0].name, "Q2");
+        }
+        // 保存并回读：未知属性 keep 与未知子节点 <z> 保留
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"id="6""#), "{raw}");
+        assert!(raw.contains(r#"qcNo="2""#), "{raw}");
+        assert!(raw.contains(r#"qcName="Q2""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(raw.contains("<z c=\"3\"/>"), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(model.queue_counters().len(), 1);
+        let r = &model.queue_counters()[0];
+        assert_eq!((r.id, r.qc_no, r.node_id), (6, 2, 7));
+        assert_eq!(r.location, 42.5);
+        // 删除 → diff → 撤销
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveQueueCounter(0)).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().model.queue_counters().is_empty());
+        assert!(ed.diff_lines().iter().any(|l| l.contains("排队计数器 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.queue_counters().len(), 1);
+        let _ = std::fs::remove_file(p);
+
+        // 无排队计数器路网：新增表单 → 新增 → diff → 重复 ID 拒绝 → 撤销
+        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p2 = temp_file_with("queue_add", xml2);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2.session.as_ref().unwrap().queue_counters.is_empty());
+        {
+            let s = ed2.session.as_mut().unwrap();
+            s.new_queue_counter.id = "8".into();
+            s.new_queue_counter.qc_no = "3".into();
+            s.new_queue_counter.name = "Q8".into();
+            s.new_queue_counter.location = "15".into();
+        }
+        let before_add = ed2.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed2.apply_command(EditorCommand::AddQueueCounter).mutated,
+            "{:?}",
+            ed2.error
+        );
+        ed2.session.as_mut().unwrap().push_undo(before_add);
+        let lines = ed2.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("排队计数器 新增")), "{lines:?}");
+        assert!(
+            !ed2.apply_command(EditorCommand::AddQueueCounter).mutated,
+            "重复 id/qcNo 应被拒绝"
+        );
+        assert!(ed2.error.as_deref().unwrap().contains("重复"));
+        assert!(ed2.undo());
+        assert!(ed2.session.as_ref().unwrap().queue_counters.is_empty());
+        let _ = std::fs::remove_file(p2);
+    }
+
+    #[test]
+    fn queue_counter_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("queue_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_queue_counter_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_queue_counter.id.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_queue_counter.id.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_queue_counter.id,
             before,
             "撤销恢复新增表单草稿"
         );
