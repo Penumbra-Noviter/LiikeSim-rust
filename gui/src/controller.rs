@@ -173,19 +173,19 @@ pub fn interval_for(speed: f64, dt: f64) -> Duration {
     Duration::from_secs_f64(step_interval_secs(speed, dt))
 }
 
-/// 本次调度循环应补跑的物理步数：`floor(elapsed / step_interval) + 1`，clamp 到 `1..=max_steps`。
+/// 本次调度循环应补跑的物理步数：`floor(elapsed / interval) + 1`，clamp 到 `1..=max_steps`。
 ///
 /// `elapsed` 是「当前时刻 − 原定下一步截止时刻」的落后时长（秒）；非法入参回落 1 步。
-pub fn steps_due(elapsed_secs: f64, step_interval_secs: f64, max_steps: usize) -> usize {
+pub fn steps_due(elapsed_secs: f64, interval: f64, max_steps: usize) -> usize {
     if max_steps == 0
         || !elapsed_secs.is_finite()
         || elapsed_secs < 0.0
-        || !step_interval_secs.is_finite()
-        || step_interval_secs <= 0.0
+        || !interval.is_finite()
+        || interval <= 0.0
     {
         return 1;
     }
-    let due = (elapsed_secs / step_interval_secs).floor() as usize + 1;
+    let due = (elapsed_secs / interval).floor() as usize + 1;
     due.clamp(1, max_steps)
 }
 
@@ -306,14 +306,13 @@ impl WorkerCore {
         self.step_batch(1)
     }
 
-    /// 连续推进 `steps` 个物理步，**只构建一帧**；已 `finished` 或 `steps == 0` 返回 `None`。
+    /// 连续推进 `steps` 个物理步（**不构建帧**）；到达 `end_time` 立即停止并置
+    /// `finished`/暂停；返回实际推进的步数（已 `finished` 或 `steps == 0` 返回 0）。
     ///
-    /// 每步仍 `sim.step()` + `recorder.record_step` + `seq += 1`（seq 是物理步计数，不是帧计数）；
-    /// 中途到达 `end_time` 立即停止并置 `finished`/暂停。高倍速调度用本方法批量补步，
-    /// 避免每步都投影一帧把 worker/GUI 通道拖垮。
-    pub fn step_batch(&mut self, steps: usize) -> Option<FrameEnvelope> {
+    /// 每步 `sim.step()` + `recorder.record_step` + `seq += 1`（seq 是物理步计数，不是帧计数）。
+    pub fn advance_steps(&mut self, steps: usize) -> usize {
         if self.finished || steps == 0 {
-            return None;
+            return 0;
         }
         let mut ran = 0usize;
         for _ in 0..steps {
@@ -327,7 +326,15 @@ impl WorkerCore {
                 break;
             }
         }
-        if ran == 0 {
+        ran
+    }
+
+    /// 连续推进 `steps` 个物理步并构建**一帧**；已 `finished` 或 `steps == 0` 返回 `None`。
+    ///
+    /// 高倍速调度用 [`Self::advance_steps`] 批量补步、只在帧节流放行时调用 [`Self::build_frame`]，
+    /// 避免为被丢弃的显示帧白跑投影；本方法是「推进 + 构建」的便捷组合。
+    pub fn step_batch(&mut self, steps: usize) -> Option<FrameEnvelope> {
+        if self.advance_steps(steps) == 0 {
             return None;
         }
         Some(self.build_frame())
@@ -463,7 +470,10 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
         }
         SimCommand::Pause => {
             core.set_playing(false);
-            (vec![WorkerEvent::Status(core.state())], false)
+            let state = core.state();
+            // 帧节流下最近一帧可能被丢弃：Pause 补发当前 seq 的帧，保证显示与 Status.seq 一致。
+            let frame = core.build_frame();
+            (vec![WorkerEvent::Status(state), WorkerEvent::Frame(frame)], false)
         }
         SimCommand::Step => {
             // 单步不改变 playing：暂停态单步后仍暂停，播放态也保持播放。
@@ -660,39 +670,39 @@ fn worker_main(
             let behind = now.saturating_duration_since(step_deadline).as_secs_f64();
             let steps = steps_due(behind, step_interval, MAX_STEPS_PER_TICK);
             let advance = steps as f64 * step_interval;
-            // 正常按步长推进 deadline；若落后超过本次补步量（被上限截断），重置到 now + interval。
-            next_step = Some(if behind + step_interval > advance {
+            // 只有「被上限截断」（补满 MAX_STEPS_PER_TICK 仍落后）才重置 deadline 丢弃积压；
+            // 否则保留残差 `step_deadline + advance`，避免每次唤醒都丢掉余数导致 60x 欠速。
+            next_step = Some(if steps == MAX_STEPS_PER_TICK && behind + step_interval > advance {
                 now + Duration::from_secs_f64(step_interval)
             } else {
                 step_deadline + Duration::from_secs_f64(advance)
             });
-            match core.step_batch(steps) {
-                Some(frame) => {
-                    let still_playing = frame.state.playing;
-                    let frame_due = next_frame.is_none_or(|t| now >= t);
-                    if frame_due || !still_playing {
-                        if !emit(WorkerEvent::Frame(frame)) {
-                            return;
-                        }
-                        next_frame = Some(
-                            Instant::now() + Duration::from_secs_f64(MIN_FRAME_INTERVAL_SECS),
-                        );
+            let ran = core.advance_steps(steps);
+            if ran > 0 {
+                let still_playing = core.playing();
+                let frame_due = next_frame.is_none_or(|t| now >= t);
+                if frame_due || !still_playing {
+                    let frame = core.build_frame();
+                    if !emit(WorkerEvent::Frame(frame)) {
+                        return;
                     }
-                    if !still_playing {
-                        if !emit(WorkerEvent::Status(core.state())) {
-                            return;
-                        }
-                        next_step = None;
-                        next_frame = None;
-                    }
+                    next_frame = Some(
+                        Instant::now() + Duration::from_secs_f64(MIN_FRAME_INTERVAL_SECS),
+                    );
                 }
-                None => {
+                if !still_playing {
                     if !emit(WorkerEvent::Status(core.state())) {
                         return;
                     }
                     next_step = None;
                     next_frame = None;
                 }
+            } else {
+                if !emit(WorkerEvent::Status(core.state())) {
+                    return;
+                }
+                next_step = None;
+                next_frame = None;
             }
             continue;
         }

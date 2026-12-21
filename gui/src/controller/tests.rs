@@ -153,26 +153,54 @@ fn worker_high_speed_batches_steps_without_per_step_frames() {
         |e| matches!(e, WorkerEvent::Frame(_)),
         Duration::from_secs(5),
     );
-    assert!(handle.send(SimCommand::SetSpeed(30.0)));
+    assert!(handle.send(SimCommand::SetSpeed(60.0)));
     assert!(handle.send(SimCommand::Play));
-    // 30x × dt 0.1 = 300 步/秒；帧节流 ≈60 fps，若每帧只走 1 步 1 s 内最多 ~60 步。
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // 60x × dt 0.1 = 600 步/秒；帧节流 ≈60 fps ⇒ 帧数远小于步数，且存在 seq 跨度 > 1 的帧。
+    let start = Instant::now();
+    let mut frames = 0usize;
     let mut max_seq = 0u64;
-    while Instant::now() < deadline {
-        if let Ok(WorkerEvent::Frame(f)) = handle.recv_timeout(Duration::from_millis(200)) {
+    let mut last_seq: Option<u64> = None;
+    let mut saw_gap = false;
+    while start.elapsed() < Duration::from_millis(600) {
+        if let Ok(WorkerEvent::Frame(f)) = handle.recv_timeout(Duration::from_millis(30)) {
+            frames += 1;
             max_seq = max_seq.max(f.state.seq);
-            if max_seq >= 100 {
-                break;
+            if last_seq.is_some_and(|last| f.state.seq > last + 1) {
+                saw_gap = true;
             }
+            last_seq = Some(f.state.seq);
         }
     }
-    assert!(max_seq >= 100, "30x 下应快速批量推进（实得 seq={max_seq}）");
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!(
+        max_seq >= 120,
+        "60x 下 0.6 s 应至少推进 120 步（实得 seq={max_seq}）"
+    );
+    assert!(saw_gap, "应存在 seq 跨度 > 1 的帧（批量步进生效）");
+    assert!(
+        (frames as f64) / elapsed <= 80.0,
+        "帧节流应把帧率压在 ~60 fps 内：{frames} 帧 / {elapsed:.2} s"
+    );
+    // Pause 后 Status 与显示帧的 seq 一致（节流丢帧不造成显示落后）。
     assert!(handle.send(SimCommand::Pause));
-    let _ = recv_until(
+    let status = recv_until(
         &handle,
         |e| matches!(e, WorkerEvent::Status(s) if !s.playing),
         Duration::from_secs(5),
     );
+    let status_seq = match status {
+        WorkerEvent::Status(s) => s.seq,
+        _ => unreachable!(),
+    };
+    let frame = recv_until(
+        &handle,
+        |e| matches!(e, WorkerEvent::Frame(f) if f.state.seq == status_seq),
+        Duration::from_secs(5),
+    );
+    match frame {
+        WorkerEvent::Frame(f) => assert_eq!(f.state.seq, status_seq),
+        _ => unreachable!(),
+    }
     drop(handle);
     let _ = std::fs::remove_file(&path);
 }

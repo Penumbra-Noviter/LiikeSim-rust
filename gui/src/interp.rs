@@ -1,11 +1,12 @@
 //! 帧间平滑：以最近两帧的位移外推当前帧与下一帧之间的位置（纯逻辑 + 时钟）。
 //!
 //! 语义（SPEC §3 已定前提）：
-//! - 帧按 `seq` 严格递增到达，间隔 ≈ `dt / speed`（秒）；
+//! - 帧按 `seq` 严格递增到达（高倍速批量步进下可跳号：seq 跨度 > 1），显示帧间隔 ≈
+//!   `max(dt / speed, 16 ms)`（worker 帧节流上限 ≈60 fps）；
 //! - 相邻两帧之间用 `cur + (cur - prev) * alpha` 外推，`alpha = elapsed / interval` clamp 到 `[0, 1]`：
 //!   `alpha = 0` 恰为当前帧原值；`alpha = 1` 为按上一帧间位移预测的下一帧位置。下一帧到达时
 //!   `cur` 变成新帧、`prev` 变成旧 `cur`、`alpha` 归 0 → 画面无缝衔接；
-//! - 暂停（`playing == false`）、`interval <= 0`、`elapsed` 非有限、跳号 / 新 epoch → 直接用当前帧
+//! - 暂停（`playing == false`）、`interval <= 0`、`elapsed` 非有限、`seq` 非递增 / 新 epoch → 直接用当前帧
 //!   原值，不做外推（不把停住的画面继续往前推）；
 //! - 角度走最短弧；仅两帧都存在的车辆外推；新车 / 非有限字段取 `cur` 原值。
 
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use liikesim_rs::sim::view::{FrameView, VehicleFrame};
 
-use crate::controller::FrameEnvelope;
+use crate::controller::{FrameEnvelope, MIN_FRAME_INTERVAL_SECS};
 
 /// 播放态下的外推系数：`playing == false` / `interval == 0` / 非有限 → `0`；
 /// 否则 `elapsed / interval` clamp 到 `[0, 1]`。
@@ -31,7 +32,8 @@ pub fn interpolation_alpha(playing: bool, elapsed: Duration, interval: Duration)
     }
 }
 
-/// 由播放倍率与仿真步长估算相邻帧间隔（秒）：`dt / speed`，clamp 到 `[1 ms, 60 s]` 防 panic/离谱外推。
+/// 由播放倍率与仿真步长估算相邻**显示帧**间隔（秒）：`max(dt / speed, 16 ms)`（worker 帧节流下限），
+/// 上限 60 s 防 panic/离谱外推。高倍速下 `dt/speed` 小于帧节流间隔时，按 16 ms 算 `alpha` 才不会提前饱和。
 pub fn frame_interval(speed: f64, dt: f64) -> Duration {
     let speed = if speed.is_finite() && speed > 0.0 {
         speed
@@ -39,7 +41,7 @@ pub fn frame_interval(speed: f64, dt: f64) -> Duration {
         1.0
     };
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.1 };
-    Duration::from_secs_f64((dt / speed).clamp(0.001, 60.0))
+    Duration::from_secs_f64((dt / speed).clamp(MIN_FRAME_INTERVAL_SECS, 60.0))
 }
 
 /// 把角度规约到 `(-π, π]`。
@@ -112,21 +114,24 @@ pub struct FrameInterpolator {
 }
 
 impl FrameInterpolator {
-    /// 记录一帧**被接受**的帧。仅在「同 epoch 且 `seq` 恰好 +1」时把旧当前帧提升为 `prev`；
-    /// 跳号 / 新 epoch / 首帧 → `prev = None`（暂停态与重置后不做外推）。
+    /// 记录一帧**被接受**的帧。同 epoch 且 `seq` 严格递增时把旧当前帧提升为 `prev`；
+    /// 非递增 / 新 epoch / 首帧 → `prev = None`（暂停态与重置后不做外推）。
+    ///
+    /// 高倍速批量步进下 `seq` 跨度可 > 1（seq 是物理步计数、帧是节流后的显示帧）；相邻显示帧之间
+    /// 仍可外推，只是每帧位移覆盖多步。
     pub fn on_frame(&mut self, frame: &FrameEnvelope, now: Instant) {
-        let consecutive = self.cur_epoch == frame.epoch
+        let advancing = self.cur_epoch == frame.epoch
             && self
                 .cur_seq
-                .is_some_and(|last| frame.state.seq == last.saturating_add(1));
-        self.prev = if consecutive { self.cur.clone() } else { None };
+                .is_some_and(|last| frame.state.seq > last);
+        self.prev = if advancing { self.cur.clone() } else { None };
         self.cur_epoch = frame.epoch;
         self.cur_seq = Some(frame.state.seq);
         self.cur = Some(frame.view.clone());
         self.received_at = Some(now);
     }
 
-    /// 当前应绘制的车辆列表：无帧 → `None`；暂停 / 无前帧 / 非连续 / 到达时刻缺失 → 当前帧原值；
+    /// 当前应绘制的车辆列表：无帧 → `None`；暂停 / 无前帧 / 非递增 / 到达时刻缺失 → 当前帧原值；
     /// 播放态 → 以最近两帧位移外推。
     pub fn vehicles_at(
         &self,
@@ -308,12 +313,13 @@ mod tests {
         assert_eq!(frame_interval(0.0, 0.1), Duration::from_millis(100), "非法倍率回落 1.0");
         assert_eq!(frame_interval(f64::NAN, 0.1), Duration::from_millis(100));
         assert_eq!(frame_interval(1.0, f64::NAN), Duration::from_millis(100), "非法 dt 回落 0.1");
-        assert_eq!(frame_interval(1e6, 0.1), Duration::from_millis(1), "下限 1 ms");
+        assert_eq!(frame_interval(1e6, 0.1), Duration::from_millis(16), "下限 = 帧节流 16 ms");
+        assert_eq!(frame_interval(60.0, 0.1), Duration::from_millis(16), "60x 帧间隔 = 16 ms");
         assert_eq!(frame_interval(1e-9, 1.0), Duration::from_secs(60), "上限 60 s");
     }
 
     #[test]
-    fn interpolator_only_extrapolates_on_consecutive_seq_in_same_epoch() {
+    fn interpolator_extrapolates_on_increasing_seq_and_resets_on_epoch_or_non_increasing() {
         let t0 = Instant::now();
         let interval = Duration::from_millis(100);
         let mut interp = FrameInterpolator::default();
@@ -340,15 +346,25 @@ mod tests {
         let v = interp.vehicles_at(t1 + interval * 5, true, interval).expect("有帧");
         assert!((v[0].x - 20.0).abs() < 1e-12);
 
-        // 跳号（seq 1 → 3）：prev 清空，不外推。
+        // 跳号（seq 1 → 3，批量步进常态）：同 epoch 且 seq 递增 ⇒ 仍可外推。
         let t2 = t1 + interval;
         interp.on_frame(&envelope(0, 3, 99.0), t2);
-        assert!(!interp.has_previous(), "跳号清前帧");
+        assert!(interp.has_previous(), "seq 递增（可跳号）保留前帧");
         let v = interp.vehicles_at(t2 + interval / 2, true, interval).expect("有帧");
-        assert!((v[0].x - 99.0).abs() < 1e-12);
+        assert!(
+            (v[0].x - (99.0 + (99.0 - 10.0) * 0.5)).abs() < 1e-9,
+            "半间隔外推按 prev→cur 位移：实得 {}",
+            v[0].x
+        );
+
+        // seq 非递增（重复/回退）：prev 清空，不外推。
+        interp.on_frame(&envelope(0, 3, 77.0), t2 + interval);
+        assert!(!interp.has_previous(), "seq 非递增清前帧");
+        let v = interp.vehicles_at(t2 + interval * 2, true, interval).expect("有帧");
+        assert!((v[0].x - 77.0).abs() < 1e-12);
 
         // 新 epoch：prev 清空。
-        interp.on_frame(&envelope(1, 0, 5.0), t2 + interval);
+        interp.on_frame(&envelope(1, 0, 5.0), t2 + interval * 2);
         assert!(!interp.has_previous(), "新 epoch 清前帧");
         assert_eq!(interp.epoch(), 1);
     }
