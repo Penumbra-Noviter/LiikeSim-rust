@@ -96,7 +96,7 @@
 | A6 | NMV 智能体不上屏 | ✅ 已完成（批次 166 / T-922A，`7459736`） | `FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）、`VIEW_SCHEMA_VERSION` 3→4（ADR-16，旧 1/2/3 被拒）、GUI `LayerOptions.nmv`（默认开）/`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）/菜单「非机动车（NMV）」；未做类型分色/轨迹/检查器 | — |
 | A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | ✅ 已完成（批次 162 路段/连接器编号与比例尺；批次 171 / T-927A 路口编号） | `NodeView.position: Option<[f64;2]>` 按原版 `NodeUI.showNo` 端点平均（`Network.road_nodes` 增量解析 up/downNodeId，rdConnector 端点路段排除；`VIEW_SCHEMA_VERSION` 5→6 + ADR-18）；GUI `LayerOptions.node_numbers`/`draw_labels` 三元组/`OverlayStats.node_labels`/菜单「显示路口编号」；`rampConnector` 未解析（排除集只含 rdConnector）、无 up/downNodeId 的旧路网 `position=None` | — |
 | A8 | 倍速档位 8/10/20/30/60x | ✅ 已完成（批次 169 / T-925A） | `MAX_SPEED` 16→60、`SPEED_CHOICES` 9 档；worker `next_step` 截止 + `steps_due` 批量补步（≤64/次）+ `next_frame` 帧节流（16 ms）；`WorkerCore::step_batch(n)` 连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停 | — |
-| A9 | 检查器字段与选中对象类型 | `inspector_report` 只覆盖车辆+连接器（`gui/src/inspect.rs:125-135`） | 可扩到路段/信号/RSU 点击选中 | S–M |
+| A9 | 检查器字段与选中对象类型 | ✅ 已完成（批次 172 / T-928A） | `inspect::Target` 五类（Vehicle/Road/Signal/Rsu/CapturePoint）、`pick_target` 优先级 车辆 → 信号节点（`NodeView.position`）→ 采集点 → 路段（车道中心线，容差含半宽）→ RSU（近似圆心圆内）；`InspectorReport` 枚举：路段（车道摘要）/信号（相位 + 运行期灯色）/RSU/采集点（当前秒检测器值）；`inspector_ui` 分派；`render::rsu_anchor_world` 共用 | — |
 | A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | `NetworkDoc` 可保留未知段；`Network` 不解析 | 原版右键「添加背景图片」+ 锁定/删除；画布绘制需读 `NetworkDoc` | M |
 
 ### B. 编辑器：原版左栏 13 个模块的覆盖（约 6/13 有至少部分入口）
