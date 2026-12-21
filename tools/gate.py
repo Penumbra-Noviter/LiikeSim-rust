@@ -231,6 +231,9 @@ PASS, FAIL, UNDETERMINED, PARTIAL = "PASS", "FAIL", "无法判定", "部分"
 
 _WARNING_LINE = re.compile(r"^warning:", re.M)  # 与 §4 第 7 条 Select-String 同口径
 _TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed")
+#: ANSI CSI 转义序列（`CARGO_TERM_COLOR=always` 下 `cargo test/build` 会给 Running/test result/warning
+#: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `Running`/`warning:` 判丢）。
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _RUNNING_LINE = re.compile(r"^Running\b(.*)$")
 _SMOKE_PASS, _SMOKE_SUM = re.compile(r"通过 (\d+)/(\d+)"), re.compile(r"分节之和 (\d+) == 总 (\d+)：一致")
 _NUMSTAT = re.compile(r"^(\d+|-)\t(\d+|-)\t(.+)$")
@@ -259,9 +262,14 @@ def _v(name: str, ok: bool, expected: str, actual: str, detail: str = "") -> Ver
 # ---------------------------------------------------------------- 判据（纯函数，自检覆盖）
 
 
+def strip_ansi(output: str) -> str:
+    """剥离 ANSI CSI 转义（保留文本），供解析 `cargo` 的彩色输出。"""
+    return _ANSI_ESCAPE.sub("", output)
+
+
 def count_warnings(output: str) -> int:
-    """统计编译器输出里以 `warning:` 开头的行数。"""
-    return len(_WARNING_LINE.findall(output))
+    """统计编译器输出里以 `warning:` 开头的行数（先剥离 ANSI 颜色，CI `CARGO_TERM_COLOR=always`）。"""
+    return len(_WARNING_LINE.findall(strip_ansi(output)))
 
 
 def judge_warnings(count: int) -> Verdict:
@@ -297,7 +305,7 @@ def judge_tests(returncode: int, output: str) -> Verdict:
     cur: str | None = None
     saw_result = False
     saw_target = False
-    for raw in output.splitlines():
+    for raw in strip_ansi(output).splitlines():
         line = raw.strip()
         if line.startswith("Doc-tests"):
             cur = None
@@ -917,6 +925,9 @@ _TESTS_FLOORS = {
 SELF_CASES = [
     ("warning 16 ≤ 18", judge_warnings(16), PASS, {"WARNING_MAX": 18}),
     ("warning 19 超限", judge_warnings(19), FAIL, {"WARNING_MAX": 18}),
+    ("warning ANSI 彩色行仍计数（CI CARGO_TERM_COLOR=always）", judge_warnings(
+        count_warnings("\x1b[33mwarning:\x1b[0m unused variable\n" * 19)),
+     FAIL, {"WARNING_MAX": 18}),
     # ---- `tests` 段地板（TD-181，批次 112 T-112C；批次 132 T-132B 抬到跨平台最小实测；
     # 批次 135 T-135A 删 8 条扫描器自测后按实测重定为 lib 797 + main 7 = 804）：
     # 总地板 = lib 797 + main 7 = 804，**按 target 分列**。
@@ -981,6 +992,12 @@ SELF_CASES = [
            "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
            "   Doc-tests liikesim_rs\n"
            "test result: ok. 0 passed; 0 failed; 0 ignored; 1 measured; 0 filtered out; finished in 0.00s\n"),
+     PASS, _TESTS_FLOORS),
+    ("tests ANSI 彩色输出仍按 target 归属（CI CARGO_TERM_COLOR=always）", judge_tests(
+        0, "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+           "\x1b[32mtest result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\x1b[0m\n"
+           "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
+           "\x1b[32mtest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\x1b[0m\n"),
      PASS, _TESTS_FLOORS),
     ("tests 无汇总行", judge_tests(101, "error[E0308]: mismatched types"), UNDETERMINED),
     ("tests 有汇总行但无目标标题行 ⇒ 无法判定", judge_tests(
