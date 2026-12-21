@@ -196,7 +196,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 2981 |
+| `src/network_edit.rs` | 2924 |
 | `src/nmv_api.rs` | 768 |
 | `src/nmv_runtime.rs` | 455 |
 | `src/obstacle.rs` | 463 |
@@ -249,7 +249,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1146 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **56377** |
+| **合计** | **56320** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
