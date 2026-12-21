@@ -88,14 +88,14 @@ src/
                                       `parse_port_arg`、`parse_seed` / `DEFAULT_SIM_SEED`（批次 133 / T-133C；批次 134 / T-134A 收 seed 解析；
                                       `sim.rs` 经 `pub use` 重导出；测试片段 `sim/tests/config.rs` 11 条）
                    sim/view.rs        只读投影唯一 owner（`pub mod view`，批次 139 / T-139A–C）：`StaticView`（路网骨架 +
-                                      静态状态表）+ `FrameView`（每步一帧全部运行期状态）；入口
+                                      静态状态表）+ `FrameView`（每步一帧全部运行期状态，含 `nmv: Vec<NmvView>`（批次 166 / ADR-16，按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`））；入口
                                       `StaticView::from_network(&Network, dt)` / `Simulator::view_static(&self)` /
                                       `Simulator::view_frame(&self, seq)`；DTO 全部 `pub` 字段 + serde
-                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION` 随帧带出；几何与车辆位姿
+                                      + `deny_unknown_fields`，`VIEW_SCHEMA_VERSION = 4` 随帧带出（旧 1/2/3 被拒）；几何与车辆位姿
                                       走 `geom` seam 与 `sim/observer.rs`，不另算一套；**DTO ↔ 源类型字段集绑定**：测试侧
-                                      `SOURCE_FIELD_BINDINGS`（17 条 = 静态 8 + 帧侧 9，跨 8 个源文件；
+                                      `SOURCE_FIELD_BINDINGS`（18 条 = 静态 8 + 帧侧 10，跨 9 个源文件；
                                       projected/nested/ignored/derived，含私有字段；
-                                      批次 142 / TD-216 + 批次 147 / TD-221）+ 源码扫描测试
+                                      批次 142 / TD-216 + 批次 147 / TD-221 + 批次 166 / ADR-16）+ 源码扫描测试
                    sim/test_support.rs 共享测试夹具 + `#[cfg(test)]` 字段访问器（批次 133 / T-133D 起；批次 134 / T-134E 扩夹具，T-134D 增访问器）
                    sim/tests/fixtures.rs 共享夹具片段（17 个夹具；`include!` 嵌入 `sim/test_support.rs` 的 `mod fixtures`；批次 134 / T-134E 整块搬移）
                    sim/tests.rs       内核核心测试套件（115 条；`include!` 嵌入 `mod tests`；T-125A；批次 133/134 剪出 9 个 owner 片段与夹具）

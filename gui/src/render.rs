@@ -6,7 +6,9 @@
 
 use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 
-use liikesim_rs::sim::view::{ConnectorView, FrameView, LaneView, StaticView, VehicleFrame};
+use liikesim_rs::sim::view::{
+    ConnectorView, FrameView, LaneView, NmvView, StaticView, VehicleFrame,
+};
 
 use crate::camera::Camera;
 
@@ -337,6 +339,8 @@ const OBSTACLE_FILL: Color32 = Color32::from_rgba_premultiplied(150, 70, 20, 200
 const OBSTACLE_STROKE: Color32 = Color32::from_rgb(255, 168, 96);
 const PERSON_COLOR: Color32 = Color32::from_rgb(80, 230, 200);
 const NMV_COLOR: Color32 = Color32::from_rgb(190, 130, 255);
+/// NMV 朝向短线在世界坐标中的长度（米）。
+const NMV_DIRECTION_LEN: f64 = 2.0;
 const RSU_COLOR: Color32 = Color32::from_rgb(120, 200, 255);
 const CAPTURE_COLOR: Color32 = Color32::from_rgb(255, 230, 90);
 const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
@@ -488,6 +492,18 @@ pub fn draw_people(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameVie
     (drawn, skipped)
 }
 
+/// NMV 朝向短线的世界坐标端点：`angle` 是**度**口径（内核/socket 同口径），长度 [`NMV_DIRECTION_LEN`] 米。
+///
+/// 拆成纯函数是为了让「度→弧度」换算可失败：只断言绘制计数无法区分度/弧度（45° 与 45 rad
+/// 的屏幕偏移都 > 0.5 px，走同一分支）。
+pub fn nmv_tip_world(agent: &NmvView) -> [f64; 2] {
+    let rad = agent.angle.to_radians();
+    [
+        agent.x + rad.cos() * NMV_DIRECTION_LEN,
+        agent.y + rad.sin() * NMV_DIRECTION_LEN,
+    ]
+}
+
 /// 非机动车（NMV）：圆点 + 朝向短线（`angle` 为**度**口径，取速度方向）；外部控制个体加外圈。
 ///
 /// 非有限 `x` / `y` / `angle` 或屏幕坐标非有限的个体跳过并计 skipped（不画假点）。
@@ -508,10 +524,8 @@ pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) 
         if agent.external_controlled {
             painter.circle_stroke(screen, 6.5, Stroke::new(1.2, NMV_COLOR));
         }
-        // `angle` 是度口径；朝向短线取世界坐标 2 m 经相机换算。
-        let rad = agent.angle.to_radians();
-        let tip_world = [agent.x + rad.cos() * 2.0, agent.y + rad.sin() * 2.0];
-        let tip = cam.world_to_screen(tip_world, rect);
+        // `angle` 是度口径；朝向短线端点由纯函数换算。
+        let tip = cam.world_to_screen(nmv_tip_world(agent), rect);
         if tip.x.is_finite()
             && tip.y.is_finite()
             && (tip.x - screen.x).abs() + (tip.y - screen.y).abs() > 0.5
@@ -678,7 +692,7 @@ pub fn draw_scale_bar(painter: &Painter, cam: &Camera, rect: Rect, scale_m: f64)
     true
 }
 
-/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人 → 标注 → 比例尺）。
+/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人/NMV → 标注 → 比例尺）。
 pub fn draw_overlays(
     painter: &Painter,
     cam: &Camera,
@@ -1199,6 +1213,34 @@ mod tests {
             assert_eq!(stats.overlays_drawn, 0);
             assert!(stats.scale_drawn);
         });
+    }
+
+    #[test]
+    fn nmv_tip_world_converts_degrees_to_radians() {
+        let mk = |angle: f64| NmvView {
+            id: 1,
+            x: 10.0,
+            y: 20.0,
+            angle,
+            speed: 0.0,
+            type_id: 1,
+            external_controlled: false,
+        };
+        let p0 = nmv_tip_world(&mk(0.0));
+        assert!(
+            (p0[0] - 12.0).abs() < 1e-9 && (p0[1] - 20.0).abs() < 1e-9,
+            "0° → +x 2 m，实得 {p0:?}"
+        );
+        let p90 = nmv_tip_world(&mk(90.0));
+        assert!(
+            (p90[0] - 10.0).abs() < 1e-9 && (p90[1] - 22.0).abs() < 1e-9,
+            "90° → +y 2 m（若把度当弧度 90 rad ≈ 0.894 rad 会偏），实得 {p90:?}"
+        );
+        let p180 = nmv_tip_world(&mk(180.0));
+        assert!(
+            (p180[0] - 8.0).abs() < 1e-9 && (p180[1] - 20.0).abs() < 1e-9,
+            "180° → -x 2 m，实得 {p180:?}"
+        );
     }
 
     #[test]
