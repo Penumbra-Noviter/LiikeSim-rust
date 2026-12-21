@@ -123,6 +123,87 @@ pub struct StopRecord {
     pub time: f32,
 }
 
+/// 一个周期桶的聚合值（`[start_time, end_time)`；x 标签为 `"{end_time}s"`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CycleBucket {
+    /// 桶左端点（秒，含）。
+    pub start_time: i32,
+    /// 桶右端点（秒，不含）；同时是原版 x 标签数字。
+    pub end_time: i32,
+    /// 桶内退出车辆 `delayIndex` 之和（原版按 f32 写出）。
+    pub delay_index: f64,
+    /// 桶内停车事件数。
+    pub stop_count: usize,
+}
+
+/// 周期分析只读结果（[`ResultStats::cycle_analytics`] 一次产出；GUI 快照图与 CSV 共用）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CycleAnalytics {
+    /// 分析窗 `[0, time)`（通常为 `floor(sim_time)`）；`time <= 0` 时为空。
+    pub time: i32,
+    /// 路段 → 信号周期（秒，仅 > 0）。
+    pub cycles: BTreeMap<i32, i32>,
+    /// `(edge, lane)` → 周期桶序列（按 `end_time` 升序；缺记录车道查询时补零桶）。
+    pub lanes: BTreeMap<(i32, i32), Vec<CycleBucket>>,
+}
+
+impl CycleAnalytics {
+    fn bucket_ranges(cycle: i32, time: i32) -> Vec<(i32, i32)> {
+        if cycle <= 0 || time <= 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < time {
+            out.push((i, i + cycle));
+            i += cycle;
+        }
+        out
+    }
+
+    /// 某路段某车道的周期桶：非法选择 / 无信号周期 / 时段不足 ⇒ `None`；无记录车道补零桶。
+    pub fn buckets(&self, edge: i32, lane: i32) -> Option<Vec<CycleBucket>> {
+        if edge <= 0 || lane <= 0 {
+            return None;
+        }
+        let cycle = *self.cycles.get(&edge)?;
+        if cycle <= 0 || self.time <= 0 {
+            return None;
+        }
+        if let Some(rows) = self.lanes.get(&(edge, lane)) {
+            return Some(rows.clone());
+        }
+        Some(
+            Self::bucket_ranges(cycle, self.time)
+                .into_iter()
+                .map(|(start_time, end_time)| CycleBucket {
+                    start_time,
+                    end_time,
+                    delay_index: 0.0,
+                    stop_count: 0,
+                })
+                .collect(),
+        )
+    }
+
+    /// 两份周期 CSV 全文（表头逐字 + CRLF + `java_float_text`）；非法选择/无周期 ⇒ `None`。
+    pub fn csv_texts(&self, edge: i32, lane: i32) -> Option<(String, String)> {
+        let buckets = self.buckets(edge, lane)?;
+        let delay_rows: Vec<(String, f64)> = buckets
+            .iter()
+            .map(|b| (format!("{}s", b.end_time), b.delay_index))
+            .collect();
+        let stop_rows: Vec<(String, f64)> = buckets
+            .iter()
+            .map(|b| (format!("{}s", b.end_time), b.stop_count as f64))
+            .collect();
+        Some((
+            csv_text(DELAY_HEADER, edge, lane, &delay_rows),
+            csv_text(STOP_TIMES_HEADER, edge, lane, &stop_rows),
+        ))
+    }
+}
+
 /// 结果统计容器（`ResultRecorder` 的一个字段；`clear()` 同步清空）。
 #[derive(Debug, Clone, Default)]
 pub struct ResultStats {
@@ -276,20 +357,13 @@ impl ResultStats {
             .unwrap_or_default()
     }
 
-    /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`；
-    /// 返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
-    pub fn cycle_delay_index_rows(
-        &self,
-        edge: i32,
-        lane: i32,
-        cycle: i32,
-        time: i32,
-    ) -> Vec<(String, f64)> {
+    /// 单车道周期桶（唯一分桶/聚合实现；所有公开周期接口都走这里）。
+    fn cycle_metrics(&self, edge: i32, lane: i32, cycle: i32, time: i32) -> Vec<CycleBucket> {
         if cycle <= 0 || time <= 0 {
             return Vec::new();
         }
-        let mut rows = Vec::new();
-        let mut i: i32 = 0;
+        let mut out = Vec::new();
+        let mut i = 0;
         while i < time {
             let lo = f64::from(i);
             let hi = f64::from(i + cycle);
@@ -311,11 +385,83 @@ impl ResultStats {
                     }
                 }
             }
+            let stop_count = self
+                .stop_times
+                .get(&(edge, lane))
+                .map(|list| {
+                    list.iter()
+                        .filter(|t| {
+                            let tf = f64::from(**t);
+                            tf >= lo && tf < hi
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
             // 原版 `Double di` 求和后 `Float.valueOf(di.floatValue())` 写入图与文件。
-            rows.push((format!("{}s", i + cycle), f64::from(sum as f32)));
+            out.push(CycleBucket {
+                start_time: i,
+                end_time: i + cycle,
+                delay_index: f64::from(sum as f32),
+                stop_count,
+            });
             i += cycle;
         }
-        rows
+        out
+    }
+
+    /// 周期分析快照（按 `signal_cycles()` 的全部有效路段预聚合所有出现过的车道；
+    /// 无记录车道在 [`CycleAnalytics::buckets`] 中补零桶）。
+    pub fn cycle_analytics(&self, time: i32) -> CycleAnalytics {
+        let time = time.max(0);
+        let mut analytics = CycleAnalytics {
+            time,
+            ..Default::default()
+        };
+        if time <= 0 {
+            return analytics;
+        }
+        for (edge, cycle) in self.signal_cycles() {
+            if cycle <= 0 {
+                continue;
+            }
+            analytics.cycles.insert(edge, cycle);
+            let mut lane_set: BTreeSet<i32> = BTreeSet::new();
+            for &(e, l, _) in self.exit_time.keys() {
+                if e == edge {
+                    lane_set.insert(l);
+                }
+            }
+            for &(e, l) in self.stop_times.keys() {
+                if e == edge {
+                    lane_set.insert(l);
+                }
+            }
+            for lane in lane_set {
+                if lane <= 0 {
+                    continue;
+                }
+                let buckets = self.cycle_metrics(edge, lane, cycle, time);
+                if !buckets.is_empty() {
+                    analytics.lanes.insert((edge, lane), buckets);
+                }
+            }
+        }
+        analytics
+    }
+
+    /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`；
+    /// 返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
+    pub fn cycle_delay_index_rows(
+        &self,
+        edge: i32,
+        lane: i32,
+        cycle: i32,
+        time: i32,
+    ) -> Vec<(String, f64)> {
+        self.cycle_metrics(edge, lane, cycle, time)
+            .into_iter()
+            .map(|b| (format!("{}s", b.end_time), b.delay_index))
+            .collect()
     }
 
     /// 周期-停车次数桶：返回 `(标签 "{i+cycle}s", 该车道该桶内停车事件数)`。
@@ -326,22 +472,10 @@ impl ResultStats {
         cycle: i32,
         time: i32,
     ) -> Vec<(String, f64)> {
-        if cycle <= 0 || time <= 0 {
-            return Vec::new();
-        }
-        let times = self.stop_times.get(&(edge, lane));
-        let mut rows = Vec::new();
-        let mut i: i32 = 0;
-        while i < time {
-            let lo = i as f32;
-            let hi = (i + cycle) as f32;
-            let count = times
-                .map(|list| list.iter().filter(|t| **t >= lo && **t < hi).count())
-                .unwrap_or(0);
-            rows.push((format!("{}s", i + cycle), count as f64));
-            i += cycle;
-        }
-        rows
+        self.cycle_metrics(edge, lane, cycle, time)
+            .into_iter()
+            .map(|b| (format!("{}s", b.end_time), b.stop_count as f64))
+            .collect()
     }
 
     /// `<millis>-simdelay.csv` 的全文（表头逐字 + CRLF + 桶行；值走 `java_float_text`）。
@@ -1074,6 +1208,10 @@ mod tests {
             .delay_index
             .insert((1, 2, 3), BTreeMap::from([("a".into(), 1.5), ("b".into(), 2.25)]));
         stats.stop_times.insert((1, 2), vec![4.0, 10.0, 10.5]);
+        stats.tables = Some(StaticTables {
+            signal_cycle: BTreeMap::from([(1, 10)]),
+            ..Default::default()
+        });
         let rows = stats.cycle_delay_index_rows(1, 2, 10, 25);
         assert_eq!(rows.len(), 3, "time=25 cycle=10 ⇒ 桶 [0,10) [10,20) [20,30)");
         assert_eq!(rows[0], ("10s".into(), 1.5));
@@ -1095,6 +1233,46 @@ mod tests {
             "路段编号,车道编号,时间(s),延迟指数\r\n"
         );
         assert!(stats.cycle_stop_rows(1, 2, 10, 0).is_empty());
+
+        // 新快照接口与旧显式接口必须逐项一致（唯一分桶/CSV 实现的双面绑定）。
+        let analytics = stats.cycle_analytics(25);
+        let buckets = analytics.buckets(1, 2).expect("有信号周期应有桶");
+        assert_eq!(
+            buckets,
+            vec![
+                CycleBucket { start_time: 0, end_time: 10, delay_index: 1.5, stop_count: 1 },
+                CycleBucket { start_time: 10, end_time: 20, delay_index: 2.25, stop_count: 2 },
+                CycleBucket { start_time: 20, end_time: 30, delay_index: 0.0, stop_count: 0 },
+            ]
+        );
+        let (delay_csv, stop_csv) = analytics.csv_texts(1, 2).expect("应生成两份 CSV");
+        assert_eq!(delay_csv, stats.delay_csv_text(1, 2, 10, 25));
+        assert_eq!(stop_csv, stats.stop_csv_text(1, 2, 10, 25));
+        // 无记录车道补零桶；非法选择 / 无信号周期 / 零时段均无桶。
+        let zero = analytics.buckets(1, 99).expect("无记录车道补零桶");
+        assert_eq!(zero.len(), 3);
+        assert!(zero.iter().all(|b| b.delay_index == 0.0 && b.stop_count == 0));
+        assert!(analytics.csv_texts(1, 0).is_none());
+        assert!(analytics.csv_texts(9, 2).is_none());
+        assert!(stats.cycle_analytics(0).buckets(1, 2).is_none());
+        // f32 写出舍入：0.1 + 0.2 必须落成 f32 值而不是 f64 值。
+        let mut rounded = ResultStats {
+            tables: Some(StaticTables {
+                signal_cycle: BTreeMap::from([(5, 10)]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        rounded.exit_time.insert(
+            (5, 1, 1),
+            BTreeMap::from([("a".into(), 1.0), ("b".into(), 2.0)]),
+        );
+        rounded.delay_index.insert(
+            (5, 1, 1),
+            BTreeMap::from([("a".into(), 0.1), ("b".into(), 0.2)]),
+        );
+        let rounded_buckets = rounded.cycle_analytics(25).buckets(5, 1).unwrap();
+        assert_eq!(rounded_buckets[0].delay_index, f64::from((0.1f64 + 0.2f64) as f32));
     }
 
     #[test]
