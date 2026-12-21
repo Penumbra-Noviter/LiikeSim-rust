@@ -1,11 +1,15 @@
-//! G4 路网编辑 DTO：从 [`NetworkDoc`] 读取可编辑的路段/车道/NMV 输入标量字段，
-//! 校验后只修改目标 XML 元素的属性，再经 [`NetworkEditModel::save_to`] 原子写回。
+//! G4 路网编辑 DTO：从 [`NetworkDoc`] 读取可编辑的路段/车道/NMV 输入/车辆输入/采集点/
+//! 信号配时标量字段，校验后只修改目标 XML 元素的属性，再经 [`NetworkEditModel::save_to`]
+//! 原子写回。
 //!
 //! 设计边界：
 //! - 不重建整份 XML，未知元素/属性/顺序/注释/文本/CDATA 全部保留（见 `network_doc`）；
 //! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum` 外侧增减与
 //!   路宽同步在本层；节点元数据与连接器拓扑重建留给后续工单；
-//! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时。
+//! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时；
+//! - 车辆输入只编辑 `<carInput>` 自身十个属性，嵌套 `<vehicleProperties>` 原样保留；
+//! - 采集点编辑 `<dataCapturePoints><capturePoint .../>` 六属性；
+//! - 信号配时编辑 `<signalTimings><signalTiming .../>` 八属性（不改运行期信号状态）。
 
 use std::path::Path;
 
@@ -196,6 +200,70 @@ pub struct NmvInputEdit {
     pub volume: i32,
 }
 
+/// 车辆输入（`<carInput>`）编辑视图：只覆盖 `<carInput>` 自身的十个属性；
+/// 嵌套 `<vehicleProperties>`（每车输入一组车型动力学参数）原样保留，不在此层编辑。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CarInputEdit {
+    /// `cino`（车辆输入编号，正整数且唯一）。
+    pub cino: i32,
+    /// `ciName`（名称，自由文本）。
+    pub ci_name: String,
+    /// `roadNo`（入口路段号，必须存在）。
+    pub road_no: i32,
+    /// `nodeId`（非负整数）。
+    pub node_id: i32,
+    /// `startTime`（秒，有限非负数）。
+    pub start_time: f64,
+    /// `endTime`（秒，有限且不早于 `startTime`；全路网最大者决定 `end_time`）。
+    pub end_time: f64,
+    /// `volume`（时段总量，辆/时段，有限非负数）。
+    pub volume: f64,
+    /// `bigCarRatio` 原样文本（如 `"0%"`）。
+    pub big_car_ratio: String,
+    /// `midCarRatio` 原样文本。
+    pub mid_car_ratio: String,
+    /// `smallCarRatio` 原样文本。
+    pub small_car_ratio: String,
+}
+
+/// 数据采集点（`<dataCapturePoints><capturePoint>`）编辑视图（六属性，字段名照 XML）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapturePointEdit {
+    /// `dcNo`（采集点编号，正整数且唯一）。
+    pub dc_no: i32,
+    /// `dcName`（名称，自由文本）。
+    pub dc_name: String,
+    /// `location`（沿车道里程，米，有限非负数）。
+    pub location: f64,
+    /// `nodeId`（非负整数）。
+    pub node_id: i32,
+    /// `roadNo`（必须存在）。
+    pub road_no: i32,
+    /// `laneNo`（该路段上必须存在）。
+    pub lane_no: i32,
+}
+
+/// 信号配时（`<signalTimings><signalTiming>`）编辑视图（八属性，字段名照 XML）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalTimingEdit {
+    /// `nodeId`（信控节点号，正整数）。
+    pub node_id: i32,
+    /// `phaseNo`（相位号，正整数；(nodeId, phaseNo) 唯一）。
+    pub phase_no: i32,
+    /// `phaseName`。
+    pub phase_name: String,
+    /// `phaseState`（如 `"GGG"`）。
+    pub phase_state: String,
+    /// `pedPhaseState`（原样保留，可空）。
+    pub ped_phase_state: String,
+    /// `nxtPhaseState`（下一相位号，非负整数）。
+    pub next_phase: i32,
+    /// `phaseDuration`（秒，非负整数）。
+    pub phase_duration: i32,
+    /// `offset`（秒，非负整数）。
+    pub offset: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -205,6 +273,9 @@ pub struct NetworkEditModel {
     nodes: Vec<NodeEdit>,
     connectors: Vec<ConnectorEdit>,
     nmv_inputs: Vec<NmvInputEdit>,
+    car_inputs: Vec<CarInputEdit>,
+    capture_points: Vec<CapturePointEdit>,
+    signal_timings: Vec<SignalTimingEdit>,
     dirty: bool,
 }
 
@@ -250,6 +321,9 @@ impl NetworkEditModel {
         let nodes = read_nodes(&doc)?;
         let connectors = read_connectors(&doc)?;
         let nmv_inputs = read_nmv_inputs(&doc)?;
+        let car_inputs = read_car_inputs(&doc)?;
+        let capture_points = read_capture_points(&doc)?;
+        let signal_timings = read_signal_timings(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -257,6 +331,9 @@ impl NetworkEditModel {
             nodes,
             connectors,
             nmv_inputs,
+            car_inputs,
+            capture_points,
+            signal_timings,
             dirty: false,
         })
     }
@@ -279,6 +356,21 @@ impl NetworkEditModel {
     /// 非机动车输入视图。
     pub fn nmv_inputs(&self) -> &[NmvInputEdit] {
         &self.nmv_inputs
+    }
+
+    /// 车辆输入视图（`<carInputs>` 文档顺序）。
+    pub fn car_inputs(&self) -> &[CarInputEdit] {
+        &self.car_inputs
+    }
+
+    /// 数据采集点视图（`<dataCapturePoints>` 文档顺序）。
+    pub fn capture_points(&self) -> &[CapturePointEdit] {
+        &self.capture_points
+    }
+
+    /// 信号配时视图（`<signalTimings>` 文档顺序）。
+    pub fn signal_timings(&self) -> &[SignalTimingEdit] {
+        &self.signal_timings
     }
 
     /// 节点视图（文档顺序；`num` 必须唯一，重复时 `from_doc` 已报错）。
@@ -1367,6 +1459,248 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    // ---- 车辆输入 / 数据采集点 / 信号配时（三张新增编辑表） ----
+
+    /// 新增一条车辆输入（写到 `<carInputs>` 末尾；段不存在则创建）。
+    pub fn add_car_input(&mut self, input: CarInputEdit) -> Result<(), String> {
+        self.validate_car_input(&input, None)?;
+        let element = car_input_element(&input);
+        let section = ensure_section(&mut self.doc, "carInputs")?;
+        section.children.push(XmlNode::Element(element));
+        self.car_inputs.push(input);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新车辆输入（`<carInput>` 在 `<carInputs>` 内的顺序）；嵌套 `<vehicleProperties>` 保留。
+    pub fn update_car_input(&mut self, index: usize, input: CarInputEdit) -> Result<(), String> {
+        if index >= self.car_inputs.len() {
+            return Err(format!("车辆输入索引越界: {index}"));
+        }
+        self.validate_car_input(&input, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("carInputs")
+            .and_then(|section| nth_child_element_mut(section, "carInput", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 carInput"))?;
+        apply_car_input_attrs(element, &input);
+        self.car_inputs[index] = input;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除车辆输入；删空后移除 `<carInputs>` 空段。
+    pub fn remove_car_input(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.car_inputs.len() {
+            return Err(format!("车辆输入索引越界: {index}"));
+        }
+        let removed = remove_section_child(&mut self.doc, "carInputs", "carInput", index);
+        if !removed {
+            return Err(format!("文档中找不到第 {index} 条 carInput"));
+        }
+        self.car_inputs.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_car_input(&self, input: &CarInputEdit, skip_index: Option<usize>) -> Result<(), String> {
+        validate_xml_text(&input.ci_name, "车辆输入名称")?;
+        for (label, value) in [
+            ("bigCarRatio", &input.big_car_ratio),
+            ("midCarRatio", &input.mid_car_ratio),
+            ("smallCarRatio", &input.small_car_ratio),
+        ] {
+            validate_xml_text(value, &format!("车辆输入 {label}"))?;
+        }
+        if input.cino <= 0 {
+            return Err(format!("车辆输入 cino 必须为正整数: {}", input.cino));
+        }
+        if self
+            .car_inputs
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.cino == input.cino)
+        {
+            return Err(format!("车辆输入 cino 重复: {}", input.cino));
+        }
+        if !self.routes.iter().any(|route| route.road_no == input.road_no) {
+            return Err(format!("车辆输入引用不存在的路段: {}", input.road_no));
+        }
+        if input.node_id < 0 {
+            return Err(format!("车辆输入 nodeId 不能为负: {}", input.node_id));
+        }
+        if !input.start_time.is_finite() || input.start_time < 0.0 {
+            return Err(format!(
+                "车辆输入 startTime 必须为有限非负数: {}",
+                input.start_time
+            ));
+        }
+        if !input.end_time.is_finite() || input.end_time < input.start_time {
+            return Err(format!(
+                "车辆输入 endTime({}) 必须为有限数且不早于 startTime({})",
+                input.end_time, input.start_time
+            ));
+        }
+        if !input.volume.is_finite() || input.volume < 0.0 {
+            return Err(format!("车辆输入 volume 必须为有限非负数: {}", input.volume));
+        }
+        Ok(())
+    }
+
+    /// 新增一个数据采集点（写到 `<dataCapturePoints>` 末尾；段不存在则创建）。
+    pub fn add_capture_point(&mut self, point: CapturePointEdit) -> Result<(), String> {
+        self.validate_capture_point(&point, None)?;
+        let element = capture_point_element(&point);
+        let section = ensure_section(&mut self.doc, "dataCapturePoints")?;
+        section.children.push(XmlNode::Element(element));
+        self.capture_points.push(point);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新数据采集点。
+    pub fn update_capture_point(&mut self, index: usize, point: CapturePointEdit) -> Result<(), String> {
+        if index >= self.capture_points.len() {
+            return Err(format!("采集点索引越界: {index}"));
+        }
+        self.validate_capture_point(&point, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("dataCapturePoints")
+            .and_then(|section| nth_child_element_mut(section, "capturePoint", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 capturePoint"))?;
+        apply_capture_point_attrs(element, &point);
+        self.capture_points[index] = point;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除数据采集点；删空后移除 `<dataCapturePoints>` 空段。
+    pub fn remove_capture_point(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.capture_points.len() {
+            return Err(format!("采集点索引越界: {index}"));
+        }
+        let removed = remove_section_child(&mut self.doc, "dataCapturePoints", "capturePoint", index);
+        if !removed {
+            return Err(format!("文档中找不到第 {index} 条 capturePoint"));
+        }
+        self.capture_points.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_capture_point(&self, point: &CapturePointEdit, skip_index: Option<usize>) -> Result<(), String> {
+        validate_xml_text(&point.dc_name, "采集点名称")?;
+        if point.dc_no <= 0 {
+            return Err(format!("采集点 dcNo 必须为正整数: {}", point.dc_no));
+        }
+        if self
+            .capture_points
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.dc_no == point.dc_no)
+        {
+            return Err(format!("采集点编号 dcNo 重复: {}", point.dc_no));
+        }
+        if !self.routes.iter().any(|route| route.road_no == point.road_no) {
+            return Err(format!("采集点引用不存在的路段: {}", point.road_no));
+        }
+        if !self
+            .lanes
+            .iter()
+            .any(|lane| lane.road_no == point.road_no && lane.lane_no == point.lane_no)
+        {
+            return Err(format!(
+                "采集点引用不存在的车道: {}/{}",
+                point.road_no, point.lane_no
+            ));
+        }
+        if point.node_id < 0 {
+            return Err(format!("采集点 nodeId 不能为负: {}", point.node_id));
+        }
+        if !point.location.is_finite() || point.location < 0.0 {
+            return Err(format!(
+                "采集点 location 必须为有限非负数: {}",
+                point.location
+            ));
+        }
+        Ok(())
+    }
+
+    /// 新增一条信号配时（写到 `<signalTimings>` 末尾；段不存在则创建）。
+    pub fn add_signal_timing(&mut self, timing: SignalTimingEdit) -> Result<(), String> {
+        self.validate_signal_timing(&timing, None)?;
+        let element = signal_timing_element(&timing);
+        let section = ensure_section(&mut self.doc, "signalTimings")?;
+        section.children.push(XmlNode::Element(element));
+        self.signal_timings.push(timing);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新信号配时。
+    pub fn update_signal_timing(&mut self, index: usize, timing: SignalTimingEdit) -> Result<(), String> {
+        if index >= self.signal_timings.len() {
+            return Err(format!("信号配时索引越界: {index}"));
+        }
+        self.validate_signal_timing(&timing, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("signalTimings")
+            .and_then(|section| nth_child_element_mut(section, "signalTiming", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 signalTiming"))?;
+        apply_signal_timing_attrs(element, &timing);
+        self.signal_timings[index] = timing;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除信号配时；删空后移除 `<signalTimings>` 空段。
+    pub fn remove_signal_timing(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.signal_timings.len() {
+            return Err(format!("信号配时索引越界: {index}"));
+        }
+        let removed = remove_section_child(&mut self.doc, "signalTimings", "signalTiming", index);
+        if !removed {
+            return Err(format!("文档中找不到第 {index} 条 signalTiming"));
+        }
+        self.signal_timings.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_signal_timing(&self, timing: &SignalTimingEdit, skip_index: Option<usize>) -> Result<(), String> {
+        validate_xml_text(&timing.phase_name, "相位名称")?;
+        validate_xml_text(&timing.phase_state, "相位状态")?;
+        validate_xml_text(&timing.ped_phase_state, "行人相位状态")?;
+        if timing.node_id <= 0 {
+            return Err(format!("信号配时 nodeId 必须为正整数: {}", timing.node_id));
+        }
+        if timing.phase_no <= 0 {
+            return Err(format!("信号配时 phaseNo 必须为正整数: {}", timing.phase_no));
+        }
+        if self.signal_timings.iter().enumerate().any(|(i, other)| {
+            Some(i) != skip_index
+                && other.node_id == timing.node_id
+                && other.phase_no == timing.phase_no
+        }) {
+            return Err(format!(
+                "信号配时 (nodeId={}, phaseNo={}) 重复",
+                timing.node_id, timing.phase_no
+            ));
+        }
+        if timing.next_phase < 0 {
+            return Err(format!("信号配时 nxtPhaseState 不能为负: {}", timing.next_phase));
+        }
+        if timing.phase_duration < 0 {
+            return Err(format!("信号配时 phaseDuration 不能为负: {}", timing.phase_duration));
+        }
+        if timing.offset < 0 {
+            return Err(format!("信号配时 offset 不能为负: {}", timing.offset));
+        }
+        Ok(())
+    }
+
     /// 原子写回文件；成功清除脏标记。写回后调用方应再用 [`validate_saved_network`] 验证可被仿真解析。
     pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
         self.doc.save_to(path)?;
@@ -1558,6 +1892,84 @@ fn read_nmv_inputs(doc: &NetworkDoc) -> Result<Vec<NmvInputEdit>, String> {
         });
     }
     Ok(inputs)
+}
+
+fn read_car_inputs(doc: &NetworkDoc) -> Result<Vec<CarInputEdit>, String> {
+    let Some(section) = doc.section("carInputs") else {
+        return Ok(Vec::new());
+    };
+    let mut inputs = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "carInput" {
+            continue;
+        }
+        inputs.push(CarInputEdit {
+            cino: optional_i32(element, "cino")?.unwrap_or(0),
+            ci_name: element.attr("ciName").unwrap_or_default().to_string(),
+            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            start_time: optional_f64(element, "startTime")?.unwrap_or(0.0),
+            end_time: optional_f64(element, "endTime")?.unwrap_or(0.0),
+            volume: optional_f64(element, "volume")?.unwrap_or(0.0),
+            big_car_ratio: element.attr("bigCarRatio").unwrap_or_default().to_string(),
+            mid_car_ratio: element.attr("midCarRatio").unwrap_or_default().to_string(),
+            small_car_ratio: element.attr("smallCarRatio").unwrap_or_default().to_string(),
+        });
+    }
+    Ok(inputs)
+}
+
+fn read_capture_points(doc: &NetworkDoc) -> Result<Vec<CapturePointEdit>, String> {
+    let Some(section) = doc.section("dataCapturePoints") else {
+        return Ok(Vec::new());
+    };
+    let mut points = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "capturePoint" {
+            continue;
+        }
+        points.push(CapturePointEdit {
+            dc_no: optional_i32(element, "dcNo")?.unwrap_or(0),
+            dc_name: element.attr("dcName").unwrap_or_default().to_string(),
+            location: optional_f64(element, "location")?.unwrap_or(0.0),
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
+            lane_no: optional_i32(element, "laneNo")?.unwrap_or(0),
+        });
+    }
+    Ok(points)
+}
+
+fn read_signal_timings(doc: &NetworkDoc) -> Result<Vec<SignalTimingEdit>, String> {
+    let Some(section) = doc.section("signalTimings") else {
+        return Ok(Vec::new());
+    };
+    let mut timings = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "signalTiming" {
+            continue;
+        }
+        timings.push(SignalTimingEdit {
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+            phase_no: optional_i32(element, "phaseNo")?.unwrap_or(0),
+            phase_name: element.attr("phaseName").unwrap_or_default().to_string(),
+            phase_state: element.attr("phaseState").unwrap_or_default().to_string(),
+            ped_phase_state: element.attr("pedPhaseState").unwrap_or_default().to_string(),
+            next_phase: optional_i32(element, "nxtPhaseState")?.unwrap_or(0),
+            phase_duration: optional_i32(element, "phaseDuration")?.unwrap_or(0),
+            offset: optional_i32(element, "offset")?.unwrap_or(0),
+        });
+    }
+    Ok(timings)
 }
 
 fn required_i32(element: &XmlElement, name: &str) -> Result<i32, String> {
@@ -1797,6 +2209,117 @@ fn apply_nmv_attrs(element: &mut XmlElement, input: &NmvInputEdit) {
     element.set_attr("fino", input.fino.to_string());
     element.set_attr("fiName", input.fi_name.clone());
     element.set_attr("volume", input.volume.to_string());
+}
+
+/// 取顶层 section，不存在则在 `<root>` 末尾创建。
+fn ensure_section<'a>(doc: &'a mut NetworkDoc, name: &str) -> Result<&'a mut XmlElement, String> {
+    if doc.section(name).is_none() {
+        doc.root_mut()
+            .children
+            .push(XmlNode::Element(XmlElement::new(name)));
+    }
+    doc.section_mut(name)
+        .ok_or_else(|| format!("无法创建 <{name}> 段"))
+}
+
+/// 在 section 的直接子元素里按顺序取第 `index` 个 `tag` 元素（可变）。
+fn nth_child_element_mut<'a>(
+    section: &'a mut XmlElement,
+    tag: &str,
+    index: usize,
+) -> Option<&'a mut XmlElement> {
+    section
+        .children
+        .iter_mut()
+        .filter_map(|node| match node {
+            XmlNode::Element(element) if element.name == tag => Some(element),
+            _ => None,
+        })
+        .nth(index)
+}
+
+/// 在顶层 section 内删除第 `index` 个 `tag` 子元素；删空后移除该空段。返回是否删除成功。
+fn remove_section_child(doc: &mut NetworkDoc, section_name: &str, tag: &str, index: usize) -> bool {
+    let mut removed = false;
+    let mut remove_section = false;
+    if let Some(section) = doc.section_mut(section_name) {
+        let mut seen = 0usize;
+        let mut target = None;
+        for (pos, node) in section.children.iter().enumerate() {
+            if matches!(node, XmlNode::Element(element) if element.name == tag) {
+                if seen == index {
+                    target = Some(pos);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        if let Some(pos) = target {
+            section.children.remove(pos);
+            removed = true;
+            remove_section = !section
+                .children
+                .iter()
+                .any(|node| matches!(node, XmlNode::Element(element) if element.name == tag));
+        }
+    }
+    if remove_section {
+        doc.root_mut().children.retain(|node| {
+            !matches!(node, XmlNode::Element(element) if element.name == section_name)
+        });
+    }
+    removed
+}
+
+fn car_input_element(input: &CarInputEdit) -> XmlElement {
+    let mut element = XmlElement::new("carInput");
+    apply_car_input_attrs(&mut element, input);
+    element
+}
+
+fn apply_car_input_attrs(element: &mut XmlElement, input: &CarInputEdit) {
+    element.set_attr("startTime", input.start_time.to_string());
+    element.set_attr("endTime", input.end_time.to_string());
+    element.set_attr("roadNo", input.road_no.to_string());
+    element.set_attr("cino", input.cino.to_string());
+    element.set_attr("ciName", input.ci_name.clone());
+    element.set_attr("volume", input.volume.to_string());
+    element.set_attr("nodeId", input.node_id.to_string());
+    element.set_attr("bigCarRatio", input.big_car_ratio.clone());
+    element.set_attr("midCarRatio", input.mid_car_ratio.clone());
+    element.set_attr("smallCarRatio", input.small_car_ratio.clone());
+}
+
+fn capture_point_element(point: &CapturePointEdit) -> XmlElement {
+    let mut element = XmlElement::new("capturePoint");
+    apply_capture_point_attrs(&mut element, point);
+    element
+}
+
+fn apply_capture_point_attrs(element: &mut XmlElement, point: &CapturePointEdit) {
+    element.set_attr("dcNo", point.dc_no.to_string());
+    element.set_attr("dcName", point.dc_name.clone());
+    element.set_attr("location", point.location.to_string());
+    element.set_attr("nodeId", point.node_id.to_string());
+    element.set_attr("roadNo", point.road_no.to_string());
+    element.set_attr("laneNo", point.lane_no.to_string());
+}
+
+fn signal_timing_element(timing: &SignalTimingEdit) -> XmlElement {
+    let mut element = XmlElement::new("signalTiming");
+    apply_signal_timing_attrs(&mut element, timing);
+    element
+}
+
+fn apply_signal_timing_attrs(element: &mut XmlElement, timing: &SignalTimingEdit) {
+    element.set_attr("nodeId", timing.node_id.to_string());
+    element.set_attr("phaseNo", timing.phase_no.to_string());
+    element.set_attr("phaseName", timing.phase_name.clone());
+    element.set_attr("phaseState", timing.phase_state.clone());
+    element.set_attr("pedPhaseState", timing.ped_phase_state.clone());
+    element.set_attr("nxtPhaseState", timing.next_phase.to_string());
+    element.set_attr("phaseDuration", timing.phase_duration.to_string());
+    element.set_attr("offset", timing.offset.to_string());
 }
 
 fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
@@ -2920,5 +3443,192 @@ mod tests {
         assert!(again.doc().wrapped());
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&path2);
+    }
+
+    const EXTRA_SAMPLE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" capacity="1000" name="主路" desp="" laneNum="2" length="100.0" width="7.0" roadLevel="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="30.0" width="3.5" nodeId="10"/>
+    <lane roadsegId="1" laneNo="2" speed="30.0" width="3.5" nodeId="10"/>
+  </lanes>
+  <carInputs>
+    <carInput startTime="0" endTime="900" roadNo="1" cino="1" ciName="车辆输入1" volume="438" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%" extra="keep"><vehicleProperties><vehicleProperty id="3" className="家用小轿车" ratio="100.0%" loadOBU="true"/></vehicleProperties></carInput>
+  </carInputs>
+  <signalTimings>
+    <signalTiming nodeId="10" phaseNo="1" phaseName="东西" phaseState="GGG" pedPhaseState="" nxtPhaseState="2" phaseDuration="20" offset="0"/>
+    <signalTiming nodeId="10" phaseNo="2" phaseName="南北" phaseState="rGG" pedPhaseState="r" nxtPhaseState="1" phaseDuration="30" offset="2"/>
+  </signalTimings>
+  <dataCapturePoints>
+    <capturePoint roadNo="1" laneNo="1" dcNo="7" dcName="测试采集点7" location="50.0" nodeId="1"/>
+  </dataCapturePoints>
+</root>"#;
+
+    fn extra_model() -> NetworkEditModel {
+        NetworkEditModel::from_text(EXTRA_SAMPLE).expect("解析扩展样本")
+    }
+
+    #[test]
+    fn reads_car_input_capture_point_and_signal_timing_views() {
+        let model = extra_model();
+        assert!(!model.dirty());
+        assert_eq!(model.car_inputs().len(), 1);
+        let ci = &model.car_inputs()[0];
+        assert_eq!((ci.cino, ci.ci_name.as_str(), ci.road_no), (1, "车辆输入1", 1));
+        assert_eq!((ci.start_time, ci.end_time, ci.volume), (0.0, 900.0, 438.0));
+        assert_eq!(ci.small_car_ratio, "100%");
+        assert_eq!(model.capture_points().len(), 1);
+        assert_eq!(model.capture_points()[0].dc_no, 7);
+        assert_eq!(model.capture_points()[0].location, 50.0);
+        assert_eq!(model.signal_timings().len(), 2);
+        assert_eq!(model.signal_timings()[1].phase_duration, 30);
+        assert_eq!(model.signal_timings()[1].next_phase, 1);
+        assert_eq!(model.signal_timings()[1].ped_phase_state, "r");
+    }
+
+    #[test]
+    fn updates_new_tables_preserving_nested_vehicle_properties_and_unknown_attrs() {
+        let mut model = extra_model();
+        let mut ci = model.car_inputs()[0].clone();
+        ci.volume = 600.0;
+        ci.end_time = 1200.0;
+        model.update_car_input(0, ci).expect("更新车辆输入");
+        let mut cp = model.capture_points()[0].clone();
+        cp.location = 80.0;
+        cp.dc_name = "改名".to_string();
+        model.update_capture_point(0, cp).expect("更新采集点");
+        let mut st = model.signal_timings()[0].clone();
+        st.phase_duration = 25;
+        st.offset = 3;
+        model.update_signal_timing(0, st).expect("更新配时");
+        assert!(model.dirty());
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("volume=\"600\""), "{xml}");
+        assert!(xml.contains("endTime=\"1200\""), "{xml}");
+        assert!(xml.contains("<vehicleProperty") && xml.contains("extra=\"keep\""), "嵌套车型与未知属性必须保留: {xml}");
+        assert!(xml.contains("location=\"80\"") && xml.contains("dcName=\"改名\""), "{xml}");
+        assert!(xml.contains("phaseDuration=\"25\"") && xml.contains("offset=\"3\""), "{xml}");
+    }
+
+    #[test]
+    fn adds_and_removes_new_tables_creating_and_dropping_sections() {
+        let mut model = model(); // SAMPLE 没有 carInputs / dataCapturePoints / signalTimings
+        assert!(model.car_inputs().is_empty());
+        assert!(model.doc().section("carInputs").is_none());
+
+        model
+            .add_car_input(CarInputEdit {
+                cino: 2,
+                ci_name: "新增输入".to_string(),
+                road_no: 2,
+                node_id: 1,
+                start_time: 0.0,
+                end_time: 300.0,
+                volume: 120.0,
+                big_car_ratio: "0%".to_string(),
+                mid_car_ratio: "0%".to_string(),
+                small_car_ratio: "100%".to_string(),
+            })
+            .expect("新增车辆输入");
+        model
+            .add_capture_point(CapturePointEdit {
+                dc_no: 9,
+                dc_name: "采集9".to_string(),
+                location: 30.0,
+                node_id: 0,
+                road_no: 1,
+                lane_no: 2,
+            })
+            .expect("新增采集点");
+        model
+            .add_signal_timing(SignalTimingEdit {
+                node_id: 10,
+                phase_no: 1,
+                phase_name: "东西".to_string(),
+                phase_state: "GGG".to_string(),
+                ped_phase_state: String::new(),
+                next_phase: 1,
+                phase_duration: 15,
+                offset: 0,
+            })
+            .expect("新增配时");
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("<carInputs>") && xml.contains("cino=\"2\""), "{xml}");
+        assert!(xml.contains("<dataCapturePoints>") && xml.contains("dcNo=\"9\""), "{xml}");
+        assert!(xml.contains("<signalTimings>") && xml.contains("phaseDuration=\"15\""), "{xml}");
+
+        model.remove_car_input(0).expect("删除车辆输入");
+        model.remove_capture_point(0).expect("删除采集点");
+        model.remove_signal_timing(0).expect("删除配时");
+        let xml = model.doc().to_xml();
+        assert!(!xml.contains("carInputs"), "删空后应移除空段: {xml}");
+        assert!(!xml.contains("dataCapturePoints"), "{xml}");
+        assert!(!xml.contains("signalTimings"), "{xml}");
+        assert!(model.car_inputs().is_empty() && model.capture_points().is_empty() && model.signal_timings().is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_values_for_new_tables_without_side_effects() {
+        let mut model = extra_model();
+        let before = model.doc().to_xml();
+        // 车辆输入：重复 cino / end < start / 不存在路段
+        let base = model.car_inputs()[0].clone();
+        assert!(model.add_car_input(base.clone()).is_err(), "cino 重复必须拒绝");
+        let mut bad_time = base.clone();
+        bad_time.cino = 5;
+        bad_time.end_time = 100.0;
+        bad_time.start_time = 200.0;
+        assert!(model.add_car_input(bad_time).is_err());
+        let mut bad_road = base.clone();
+        bad_road.cino = 6;
+        bad_road.road_no = 99;
+        assert!(model.add_car_input(bad_road).is_err());
+        // 采集点：重复 dcNo / 不存在车道 / 负位置
+        let cp = model.capture_points()[0].clone();
+        assert!(model.add_capture_point(cp.clone()).is_err());
+        let mut bad_lane = cp.clone();
+        bad_lane.dc_no = 8;
+        bad_lane.lane_no = 9;
+        assert!(model.add_capture_point(bad_lane).is_err());
+        let mut bad_loc = cp.clone();
+        bad_loc.dc_no = 9;
+        bad_loc.location = -1.0;
+        assert!(model.add_capture_point(bad_loc).is_err());
+        // 信号配时：重复 (nodeId, phaseNo) / 负时长
+        let st = model.signal_timings()[0].clone();
+        assert!(model.add_signal_timing(st.clone()).is_err());
+        let mut bad_dur = st.clone();
+        bad_dur.phase_no = 3;
+        bad_dur.phase_duration = -5;
+        assert!(model.add_signal_timing(bad_dur).is_err());
+        // 失败路径无副作用
+        assert_eq!(model.doc().to_xml(), before);
+        assert_eq!(model.car_inputs().len(), 1);
+        assert_eq!(model.capture_points().len(), 1);
+        assert_eq!(model.signal_timings().len(), 2);
+    }
+
+    #[test]
+    fn saved_new_tables_roundtrip_and_load_network_sees_car_input() {
+        let mut model = extra_model();
+        let mut ci = model.car_inputs()[0].clone();
+        ci.volume = 777.0;
+        model.update_car_input(0, ci).expect("更新");
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("liikesim_network_edit_extra_{}.xml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        model.save_and_validate(&path).expect("写回并验证");
+        let net = crate::network::load_network(&path).expect("主库解析写回文件");
+        assert_eq!(net.car_inputs.len(), 1);
+        assert_eq!(net.car_inputs[0].volume, 777.0);
+        assert_eq!(net.end_time, 900.0);
+        assert_eq!(net.signal_phases.len(), 2);
+        assert_eq!(net.capture_points.len(), 1);
+        let loaded = NetworkEditModel::from_file(&path).expect("读回模型");
+        assert_eq!(loaded.car_inputs()[0].volume, 777.0);
+        assert_eq!(loaded.signal_timings().len(), 2);
+        assert_eq!(loaded.capture_points()[0].dc_no, 7);
+        let _ = std::fs::remove_file(&path);
     }
 }
