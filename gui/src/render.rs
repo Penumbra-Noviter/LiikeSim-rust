@@ -252,6 +252,437 @@ pub fn draw_vehicle_list(
     stats
 }
 
+// ---------------------------------------------------------------------------
+// 叠加层（P0 画布补全）：运行期覆盖层 / 障碍物 / 行人 / RSU / 采集点 / 标注
+// ---------------------------------------------------------------------------
+
+/// 画布叠加层开关（顶栏「图层/标注」菜单驱动；默认叠加层开、编号标注关）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerOptions {
+    /// 车道运行期覆盖层着色（封闭/限行/限速）。
+    pub lane_overlays: bool,
+    /// 障碍物（落石多边形）。
+    pub obstacles: bool,
+    /// 行人。
+    pub people: bool,
+    /// RSU 覆盖圆。
+    pub rsu: bool,
+    /// 数据采集点标记。
+    pub capture_points: bool,
+    /// 路段编号标注。
+    pub route_numbers: bool,
+    /// 连接器灯位号标注。
+    pub connector_numbers: bool,
+    /// 比例尺长度（米）；`None` 不画。
+    pub scale_m: Option<f64>,
+}
+
+impl Default for LayerOptions {
+    fn default() -> Self {
+        Self {
+            lane_overlays: true,
+            obstacles: true,
+            people: true,
+            rsu: true,
+            capture_points: true,
+            route_numbers: false,
+            connector_numbers: false,
+            scale_m: Some(50.0),
+        }
+    }
+}
+
+/// 一次叠加层绘制实际提交的图元计数（供诊断/测试）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverlayStats {
+    /// 已着色的车道覆盖层数。
+    pub overlays_drawn: usize,
+    /// 覆盖层引用的路段/车道在当前静态视图里找不到（跳过）。
+    pub overlays_skipped: usize,
+    /// 已绘制障碍物数。
+    pub obstacles_drawn: usize,
+    /// 坐标非有限/退化被跳过的障碍物数。
+    pub obstacles_skipped: usize,
+    /// 已绘制行人数。
+    pub people_drawn: usize,
+    /// 坐标非有限被跳过的行人数。
+    pub people_skipped: usize,
+    /// 是否绘制了 RSU（0/1）。
+    pub rsu_drawn: usize,
+    /// RSU 存在但缺路段几何/半径非法（跳过）。
+    pub rsu_skipped: usize,
+    /// 已绘制采集点数。
+    pub capture_points_drawn: usize,
+    /// 缺路段/车道几何或位置非法的采集点数。
+    pub capture_points_skipped: usize,
+    /// 已绘制的路段编号标注数。
+    pub route_labels: usize,
+    /// 已绘制的连接器灯位号标注数。
+    pub connector_labels: usize,
+    /// 是否绘制了比例尺。
+    pub scale_drawn: bool,
+}
+
+const OVERLAY_CLOSED: Color32 = Color32::from_rgba_premultiplied(110, 24, 24, 220);
+const OVERLAY_SPEED: Color32 = Color32::from_rgba_premultiplied(96, 76, 20, 200);
+const OVERLAY_BANNED: Color32 = Color32::from_rgba_premultiplied(72, 40, 104, 210);
+const OBSTACLE_FILL: Color32 = Color32::from_rgba_premultiplied(150, 70, 20, 200);
+const OBSTACLE_STROKE: Color32 = Color32::from_rgb(255, 168, 96);
+const PERSON_COLOR: Color32 = Color32::from_rgb(80, 230, 200);
+const RSU_COLOR: Color32 = Color32::from_rgb(120, 200, 255);
+const CAPTURE_COLOR: Color32 = Color32::from_rgb(255, 230, 90);
+const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
+
+/// 沿折线按弧长取点（`dist <= 0` 取首点，超过总长取末点）；空/非有限返回 `None`。
+pub fn polyline_point_at(points: &[[f64; 2]], dist: f64) -> Option<[f64; 2]> {
+    if points.is_empty() || !dist.is_finite() {
+        return None;
+    }
+    if !points.iter().all(|p| finite_point(*p)) {
+        return None;
+    }
+    if points.len() == 1 {
+        return Some(points[0]);
+    }
+    let mut remaining = dist.max(0.0);
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let seg = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        if seg <= 0.0 {
+            continue;
+        }
+        if remaining <= seg {
+            let t = remaining / seg;
+            return Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+        remaining -= seg;
+    }
+    Some(points[points.len() - 1])
+}
+
+/// 折线总长（米）；非有限/单点时返回 0。
+pub fn polyline_length(points: &[[f64; 2]]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            if !finite_point(a) || !finite_point(b) {
+                0.0
+            } else {
+                ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
+            }
+        })
+        .sum()
+}
+
+fn find_lane<'a>(view: &'a StaticView, edge: i32, lane_no: i32) -> Option<&'a LaneView> {
+    view.roads
+        .iter()
+        .find(|road| road.edge == edge)?
+        .lanes
+        .iter()
+        .find(|lane| lane.no == lane_no)
+}
+
+/// 画布上的采集点世界坐标（沿所属车道中心线按 `location` 弧长取点）；缺几何返回 `None`。
+pub fn capture_point_world(view: &StaticView, capture: &liikesim_rs::sim::view::CapturePointView) -> Option<[f64; 2]> {
+    let lane = find_lane(view, capture.road_no, capture.lane_no)?;
+    polyline_point_at(&lane.centerline, capture.location)
+}
+
+/// 车道覆盖层着色：按 `(edge, lane)` 找到车道多边形并半透明填色。
+/// 优先级：封闭（红）> 限行（紫）> 限速（琥珀）。
+pub fn draw_lane_overlays(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &StaticView,
+    frame: &FrameView,
+) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for overlay in &frame.lane_overlays {
+        let Some(lane) = find_lane(view, overlay.edge, overlay.lane) else {
+            skipped += 1;
+            continue;
+        };
+        let Some(points) = lane_polygon_points(cam, rect, lane) else {
+            skipped += 1;
+            continue;
+        };
+        let fill = if overlay.open == Some(false) {
+            Some(OVERLAY_CLOSED)
+        } else if overlay.banned_types.as_ref().is_some_and(|types| !types.is_empty()) {
+            Some(OVERLAY_BANNED)
+        } else if overlay.speed_limit.is_some() {
+            Some(OVERLAY_SPEED)
+        } else {
+            None
+        };
+        let Some(fill) = fill else { continue };
+        painter.add(Shape::convex_polygon(points, fill, Stroke::NONE));
+        drawn += 1;
+    }
+    (drawn, skipped)
+}
+
+/// 障碍物（落石）：优先画轮廓多边形，轮廓不足 3 点退回中心圆点。
+pub fn draw_obstacles(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for obstacle in &frame.obstacles {
+        if obstacle.points.len() >= 3 {
+            if let Some(points) = project(cam, rect, &obstacle.points) {
+                painter.add(Shape::convex_polygon(
+                    points,
+                    OBSTACLE_FILL,
+                    Stroke::new(1.4, OBSTACLE_STROKE),
+                ));
+                drawn += 1;
+                continue;
+            }
+        }
+        if finite_point(obstacle.center) {
+            let screen = cam.world_to_screen(obstacle.center, rect);
+            if screen.x.is_finite() && screen.y.is_finite() {
+                painter.circle_filled(screen, 6.0, OBSTACLE_FILL);
+                painter.circle_stroke(screen, 6.0, Stroke::new(1.2, OBSTACLE_STROKE));
+                drawn += 1;
+                continue;
+            }
+        }
+        skipped += 1;
+    }
+    (drawn, skipped)
+}
+
+/// 行人：圆点 + 朝向速度短线（`vx/vy` 非零时）。
+pub fn draw_people(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for person in &frame.people {
+        if !(person.x.is_finite() && person.y.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        let screen = cam.world_to_screen([person.x, person.y], rect);
+        if !(screen.x.is_finite() && screen.y.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        painter.circle_filled(screen, 4.5, PERSON_COLOR);
+        painter.circle_stroke(screen, 4.5, Stroke::new(1.0, VEHICLE_STROKE));
+        if person.vx.is_finite() && person.vy.is_finite() && (person.vx != 0.0 || person.vy != 0.0) {
+            let tip = cam.world_to_screen([person.x + person.vx * 1.0, person.y + person.vy * 1.0], rect);
+            if tip.x.is_finite() && tip.y.is_finite() && (tip.x - screen.x).abs() + (tip.y - screen.y).abs() > 0.5 {
+                painter.line_segment([screen, tip], Stroke::new(1.2, PERSON_COLOR));
+            }
+        }
+        drawn += 1;
+    }
+    (drawn, skipped)
+}
+
+/// RSU 覆盖圆：以所属路段首条车道中心线中点为圆心、`radius` 按相机比例换算像素半径。
+pub fn draw_rsu(painter: &Painter, cam: &Camera, rect: Rect, view: &StaticView) -> (usize, usize) {
+    let Some(rsu) = &view.rsu else {
+        return (0, 0);
+    };
+    if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
+        return (0, 1);
+    }
+    let Some(road) = view.roads.iter().find(|road| road.edge == rsu.road_no) else {
+        return (0, 1);
+    };
+    let Some(lane) = road.lanes.first() else {
+        return (0, 1);
+    };
+    let half = polyline_length(&lane.centerline) * 0.5;
+    let Some(anchor_world) = polyline_point_at(&lane.centerline, half) else {
+        return (0, 1);
+    };
+    let center = cam.world_to_screen(anchor_world, rect);
+    let radius_px = (rsu.radius * cam.effective_scale()) as f32;
+    if !(center.x.is_finite() && center.y.is_finite() && radius_px.is_finite() && radius_px > 0.0) {
+        return (0, 1);
+    }
+    painter.circle_stroke(center, radius_px, Stroke::new(1.5, RSU_COLOR));
+    painter.circle_filled(center, 4.5, RSU_COLOR);
+    painter.text(
+        center + eframe::egui::vec2(6.0, -6.0),
+        eframe::egui::Align2::LEFT_BOTTOM,
+        &rsu.name,
+        eframe::egui::FontId::proportional(11.0),
+        RSU_COLOR,
+    );
+    (1, 0)
+}
+
+/// 数据采集点：在所属车道中心线的 `location` 处画菱形（旋转方块）标记。
+pub fn draw_capture_points(painter: &Painter, cam: &Camera, rect: Rect, view: &StaticView) -> (usize, usize) {
+    let (mut drawn, mut skipped) = (0usize, 0usize);
+    for capture in &view.capture_points {
+        let Some(world) = capture_point_world(view, capture) else {
+            skipped += 1;
+            continue;
+        };
+        let screen = cam.world_to_screen(world, rect);
+        if !(screen.x.is_finite() && screen.y.is_finite()) {
+            skipped += 1;
+            continue;
+        }
+        let r = 4.5_f32;
+        let diamond = vec![
+            screen + eframe::egui::vec2(0.0, -r * 1.4),
+            screen + eframe::egui::vec2(r, 0.0),
+            screen + eframe::egui::vec2(0.0, r * 1.4),
+            screen + eframe::egui::vec2(-r, 0.0),
+        ];
+        painter.add(Shape::convex_polygon(
+            diamond,
+            CAPTURE_COLOR,
+            Stroke::new(1.0, VEHICLE_STROKE),
+        ));
+        painter.text(
+            screen + eframe::egui::vec2(7.0, 0.0),
+            eframe::egui::Align2::LEFT_CENTER,
+            format!("{}", capture.id),
+            eframe::egui::FontId::proportional(11.0),
+            CAPTURE_COLOR,
+        );
+        drawn += 1;
+    }
+    (drawn, skipped)
+}
+
+/// 标注：路段编号（车道中心线中点）与连接器灯位号（连接器末端旁）。
+pub fn draw_labels(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &StaticView,
+    options: &LayerOptions,
+) -> (usize, usize) {
+    let (mut route_labels, mut connector_labels) = (0usize, 0usize);
+    let font = eframe::egui::FontId::proportional(11.0);
+    if options.route_numbers {
+        for road in &view.roads {
+            let Some(lane) = road.lanes.first() else { continue };
+            let mid = polyline_length(&lane.centerline) * 0.5;
+            let Some(world) = polyline_point_at(&lane.centerline, mid) else { continue };
+            let screen = cam.world_to_screen(world, rect);
+            if !(screen.x.is_finite() && screen.y.is_finite()) {
+                continue;
+            }
+            painter.text(
+                screen,
+                eframe::egui::Align2::CENTER_CENTER,
+                format!("{}", road.edge),
+                font.clone(),
+                LABEL_COLOR,
+            );
+            route_labels += 1;
+        }
+    }
+    if options.connector_numbers {
+        for connector in &view.connectors {
+            if connector.link_index <= 0 || connector.path.len() < 2 {
+                continue;
+            }
+            let Some(end) = connector.path.last().copied() else { continue };
+            if !finite_point(end) {
+                continue;
+            }
+            let screen = cam.world_to_screen(end, rect);
+            if !(screen.x.is_finite() && screen.y.is_finite()) {
+                continue;
+            }
+            painter.text(
+                screen + eframe::egui::vec2(7.0, -7.0),
+                eframe::egui::Align2::LEFT_BOTTOM,
+                format!("{}", connector.link_index),
+                font.clone(),
+                CONNECTOR_COLOR,
+            );
+            connector_labels += 1;
+        }
+    }
+    (route_labels, connector_labels)
+}
+
+/// 比例尺：左下角画 `scale_m` 米长的标尺（屏幕像素 = 米 × 缩放）。
+/// 长度超过画布宽度 60% 时返回 `false`（不画，避免退化成一条横贯的线）。
+pub fn draw_scale_bar(painter: &Painter, cam: &Camera, rect: Rect, scale_m: f64) -> bool {
+    if !scale_m.is_finite() || scale_m <= 0.0 {
+        return false;
+    }
+    let length_px = (scale_m * cam.effective_scale()) as f32;
+    if !length_px.is_finite() || length_px < 8.0 || length_px > rect.width() * 0.6 {
+        return false;
+    }
+    let x0 = rect.left() + 16.0;
+    let y = rect.bottom() - 18.0;
+    let a = eframe::egui::pos2(x0, y);
+    let b = eframe::egui::pos2(x0 + length_px, y);
+    let stroke = Stroke::new(1.6, LABEL_COLOR);
+    painter.line_segment([a, b], stroke);
+    painter.line_segment([a, a + eframe::egui::vec2(0.0, -4.0)], stroke);
+    painter.line_segment([b, b + eframe::egui::vec2(0.0, -4.0)], stroke);
+    painter.text(
+        a + eframe::egui::vec2(0.0, -6.0),
+        eframe::egui::Align2::LEFT_BOTTOM,
+        format!("{scale_m:.0} m"),
+        eframe::egui::FontId::proportional(11.0),
+        LABEL_COLOR,
+    );
+    true
+}
+
+/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人 → 标注 → 比例尺）。
+pub fn draw_overlays(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    view: &StaticView,
+    frame: Option<&FrameView>,
+    options: &LayerOptions,
+) -> OverlayStats {
+    let mut stats = OverlayStats::default();
+    if let Some(frame) = frame {
+        if options.lane_overlays {
+            let (drawn, skipped) = draw_lane_overlays(painter, cam, rect, view, frame);
+            stats.overlays_drawn = drawn;
+            stats.overlays_skipped = skipped;
+        }
+    }
+    if options.capture_points {
+        let (drawn, skipped) = draw_capture_points(painter, cam, rect, view);
+        stats.capture_points_drawn = drawn;
+        stats.capture_points_skipped = skipped;
+    }
+    if options.rsu {
+        let (drawn, skipped) = draw_rsu(painter, cam, rect, view);
+        stats.rsu_drawn = drawn;
+        stats.rsu_skipped = skipped;
+    }
+    if let Some(frame) = frame {
+        if options.obstacles {
+            let (drawn, skipped) = draw_obstacles(painter, cam, rect, frame);
+            stats.obstacles_drawn = drawn;
+            stats.obstacles_skipped = skipped;
+        }
+        if options.people {
+            let (drawn, skipped) = draw_people(painter, cam, rect, frame);
+            stats.people_drawn = drawn;
+            stats.people_skipped = skipped;
+        }
+    }
+    let (route_labels, connector_labels) = draw_labels(painter, cam, rect, view, options);
+    stats.route_labels = route_labels;
+    stats.connector_labels = connector_labels;
+    if let Some(scale_m) = options.scale_m {
+        stats.scale_drawn = draw_scale_bar(painter, cam, rect, scale_m);
+    }
+    stats
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +971,179 @@ mod tests {
             assert_eq!(stats.vehicles_selected, 0);
             let stats = draw_vehicles_selected(painter, &cam, rect(), &frame, None);
             assert_eq!(stats.vehicles_selected, 0);
+        });
+    }
+
+    fn overlay_static() -> StaticView {
+        use liikesim_rs::sim::view::{
+            CapturePointView, LaneView, RoadView, RsuView, StaticView,
+        };
+        let lane = LaneView {
+            no: 1,
+            width: 3.5,
+            speed: 30.0,
+            acceleration: false,
+            node_id: 0,
+            centerline: vec![[0.0, 0.0], [100.0, 0.0]],
+            left_edge: vec![[0.0, 1.75], [100.0, 1.75]],
+            right_edge: vec![[0.0, -1.75], [100.0, -1.75]],
+            solid_left: Vec::new(),
+            solid_right: Vec::new(),
+        };
+        StaticView {
+            schema_version: 3,
+            dt: 0.1,
+            end_time: 0.0,
+            bounds: liikesim_rs::sim::view::Bounds {
+                min_x: 0.0,
+                min_y: -50.0,
+                max_x: 100.0,
+                max_y: 50.0,
+            },
+            roads: vec![RoadView {
+                edge: 1,
+                name: "R1".to_string(),
+                length: 100.0,
+                width: 3.5,
+                speed_limit: 30.0,
+                lanes: vec![lane],
+            }],
+            connectors: vec![{
+                let mut c = connector(vec![[0.0, 0.0], [10.0, 0.0]]);
+                c.node_id = 1;
+                c.link_index = 2;
+                c
+            }],
+            nodes: Vec::new(),
+            signals: Vec::new(),
+            rsu: Some(RsuView {
+                name: "RSU_1".to_string(),
+                radius: 20.0,
+                road_no: 1,
+                enabled: true,
+                has_vsl_zone: false,
+            }),
+            vehicle_types: Vec::new(),
+            capture_points: vec![CapturePointView {
+                id: 7,
+                name: "P7".to_string(),
+                road_no: 1,
+                lane_no: 1,
+                location: 50.0,
+            }],
+        }
+    }
+
+    #[test]
+    fn polyline_point_at_interpolates_edges_and_rejects_bad_input() {
+        let line = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
+        let p = polyline_point_at(&line, 150.0).expect("折线内点");
+        assert!((p[0] - 100.0).abs() < 1e-9 && (p[1] - 50.0).abs() < 1e-9, "{p:?}");
+        assert_eq!(polyline_point_at(&line, -5.0), Some([0.0, 0.0]));
+        assert_eq!(polyline_point_at(&line, 999.0), Some([100.0, 100.0]));
+        assert!(polyline_point_at(&[], 1.0).is_none());
+        assert!(polyline_point_at(&line, f64::NAN).is_none());
+        assert!(polyline_point_at(&[[0.0, 0.0], [f64::NAN, 1.0]], 1.0).is_none());
+        assert_eq!(polyline_length(&line), 200.0);
+    }
+
+    #[test]
+    fn draw_overlays_counts_points_obstacles_people_rsu_labels_and_scale() {
+        use liikesim_rs::sim::view::{
+            FrameEvents, FrameView, LaneOverlayView, ObstacleView, PersonView,
+        };
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput::default();
+        let _ = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            let mut cam = Camera::default();
+            let view = overlay_static();
+            cam.fit(&view.bounds, rect(), 10.0);
+            let frame = FrameView {
+                schema_version: 3,
+                seq: 0,
+                sim_time: 0.0,
+                vehicles: Vec::new(),
+                events: FrameEvents { departed: Vec::new(), arrived: Vec::new() },
+                signals: Vec::new(),
+                lane_overlays: vec![
+                    LaneOverlayView {
+                        edge: 1,
+                        lane: 1,
+                        speed_limit: None,
+                        open: Some(false),
+                        banned_types: None,
+                    },
+                    // 不存在的车道 → skipped。
+                    LaneOverlayView {
+                        edge: 9,
+                        lane: 1,
+                        speed_limit: Some(10.0),
+                        open: None,
+                        banned_types: None,
+                    },
+                ],
+                rsu: None,
+                obstacles: vec![
+                    ObstacleView {
+                        id: "rock".to_string(),
+                        obstacle_type: "落石".to_string(),
+                        center: [30.0, 0.0],
+                        points: vec![[29.0, 0.0], [31.0, 0.0], [30.0, 1.5]],
+                    },
+                    ObstacleView {
+                        id: "bad".to_string(),
+                        obstacle_type: "落石".to_string(),
+                        center: [f64::NAN, 0.0],
+                        points: Vec::new(),
+                    },
+                ],
+                people: vec![
+                    PersonView { id: 1, x: 20.0, y: 5.0, speed: 1.0, vx: 1.0, vy: 0.0 },
+                    PersonView { id: 2, x: f64::INFINITY, y: 0.0, speed: 0.0, vx: 0.0, vy: 0.0 },
+                ],
+                detectors: Vec::new(),
+            };
+            let options = LayerOptions {
+                route_numbers: true,
+                connector_numbers: true,
+                scale_m: Some(20.0),
+                ..LayerOptions::default()
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &options);
+            assert_eq!(stats.overlays_drawn, 1);
+            assert_eq!(stats.overlays_skipped, 1);
+            assert_eq!(stats.capture_points_drawn, 1);
+            assert_eq!(stats.capture_points_skipped, 0);
+            assert_eq!(stats.rsu_drawn, 1);
+            assert_eq!(stats.obstacles_drawn, 1);
+            assert_eq!(stats.obstacles_skipped, 1);
+            assert_eq!(stats.people_drawn, 1);
+            assert_eq!(stats.people_skipped, 1);
+            assert_eq!(stats.route_labels, 1);
+            assert_eq!(stats.connector_labels, 1);
+            assert!(stats.scale_drawn, "20 m 比例尺在默认缩放下应绘制");
+
+            // 全部关闭时不提交任何图元。
+            let off = LayerOptions {
+                lane_overlays: false,
+                obstacles: false,
+                people: false,
+                rsu: false,
+                capture_points: false,
+                route_numbers: false,
+                connector_numbers: false,
+                scale_m: None,
+            };
+            let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
+            assert_eq!(stats, OverlayStats::default());
+            // 无帧时静态侧（采集点/RSU/标注/比例尺）仍绘制，帧侧计数为 0。
+            let stats = draw_overlays(painter, &cam, rect(), &view, None, &LayerOptions::default());
+            assert_eq!(stats.capture_points_drawn, 1);
+            assert_eq!(stats.rsu_drawn, 1);
+            assert_eq!(stats.obstacles_drawn, 0);
+            assert_eq!(stats.overlays_drawn, 0);
+            assert!(stats.scale_drawn);
         });
     }
 }
