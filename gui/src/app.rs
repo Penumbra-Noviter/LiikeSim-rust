@@ -1503,4 +1503,90 @@ mod tests {
         let _ = std::fs::remove_file(path_b);
         let _ = std::fs::remove_file(bad);
     }
+
+    const CANVAS_APP_XML: &str = r#"<root><routes>
+      <route roadNo="1" laneNum="1" length="100.0" width="10.0" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;100,0,0]"/>
+      <route roadNo="2" laneNum="1" length="100.0" width="10.0" typeId="10" upNodeId="11" downNodeId="22" geom="[100,0,0;200,0,0]"/>
+    </routes><lanes>
+      <lane roadsegId="1" laneNo="1" nodeId="11" speed="30.0" width="10.0"/>
+      <lane roadsegId="2" laneNo="1" nodeId="22" speed="30.0" width="10.0"/>
+    </lanes></root>"#;
+
+    #[test]
+    fn canvas_right_click_creates_car_route_and_static_in_editor() {
+        let path = temp_network("car_route_canvas", CANVAS_APP_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view
+                    .static_view
+                    .as_ref()
+                    .is_some_and(|v| v.roads.len() == 2)
+            }),
+            "画布选线测试路网加载超时"
+        );
+        app.editor.visible = true;
+        app.editor.open_path(&path).unwrap();
+        app.editor.set_car_route_picking(true);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        app.camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        let center = rect.center();
+
+        // 右键路段中心：起点态创建父（世界 50 m，路段 1）。
+        app.canvas_car_route_click(center, rect);
+        let state = app.editor.canvas_car_route_state().unwrap();
+        assert_eq!(state.car_routes.len(), 1);
+        assert_eq!(state.car_routes[0].road_no, 1);
+        assert!((state.car_routes[0].location - 50.0).abs() < 1e-6);
+        assert_eq!(state.active_parent, Some(1));
+
+        // 再次右键：终点态给父追加静态路径。
+        app.canvas_car_route_click(center, rect);
+        let state = app.editor.canvas_car_route_state().unwrap();
+        assert_eq!(state.static_routes[0].len(), 1);
+        assert_eq!(state.static_routes[0][0].des_road_no, 1);
+        assert!((state.static_routes[0][0].location - 50.0).abs() < 1e-6);
+
+        // 右键空白：报未命中且不改模型。
+        app.canvas_car_route_click(egui::Pos2::new(0.0, 0.0), rect);
+        assert!(app
+            .editor
+            .error
+            .as_deref()
+            .is_some_and(|err| err.contains("未命中路段")));
+        assert_eq!(
+            app.editor
+                .canvas_car_route_state()
+                .unwrap()
+                .static_routes[0]
+                .len(),
+            1
+        );
+
+        // 关闭画布选线后右键不再创建。
+        app.editor.set_car_route_picking(false);
+        app.canvas_car_route_click(center, rect);
+        assert_eq!(
+            app.editor
+                .canvas_car_route_state()
+                .unwrap()
+                .car_routes
+                .len(),
+            1
+        );
+        assert_eq!(
+            app.editor
+                .canvas_car_route_state()
+                .unwrap()
+                .static_routes[0]
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_file(path);
+    }
 }

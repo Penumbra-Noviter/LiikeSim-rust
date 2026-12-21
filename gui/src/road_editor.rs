@@ -5282,6 +5282,7 @@ mod tests {
         let p = temp_file_with("car_route_ui", &xml);
         let mut ed = RoadEditor::default();
         ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().car_route_pick = true;
         let ctx = egui::Context::default();
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(egui::Rect::from_min_size(
@@ -5342,5 +5343,410 @@ mod tests {
             "删父后剩余子表不应被误报修改: {diff:?}"
         );
         let _ = std::fs::remove_file(p);
+    }
+
+    fn canvas_xml() -> String {
+        r#"<?xml version="1.0" encoding="UTF-8"?><root><routes>
+          <route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;100,0,0]"/>
+          <route roadNo="2" capacity="10" name="B" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="11" downNodeId="22" geom="[100,0,0;200,0,0]"/>
+          <route roadNo="3" capacity="10" name="C" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="6" upNodeId="22" downNodeId="33" geom="[0,100,0;100,100,0]"/>
+        </routes><lanes>
+          <lane roadsegId="1" laneNo="1" nodeId="11" speed="20.0" width="10.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+          <lane roadsegId="2" laneNo="1" nodeId="22" speed="20.0" width="10.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+          <lane roadsegId="3" laneNo="1" nodeId="33" speed="20.0" width="10.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+        </lanes></root>"#.to_string()
+    }
+
+    fn canvas_static_view() -> StaticView {
+        use liikesim_rs::sim::view::{Bounds, LaneView, RoadView, VIEW_SCHEMA_VERSION};
+        let lane = |line: Vec<[f64; 2]>| LaneView {
+            no: 1,
+            width: 10.0,
+            speed: 20.0,
+            acceleration: false,
+            node_id: 0,
+            centerline: line.clone(),
+            left_edge: line.clone(),
+            right_edge: line,
+            solid_left: Vec::new(),
+            solid_right: Vec::new(),
+        };
+        StaticView {
+            schema_version: VIEW_SCHEMA_VERSION,
+            dt: 0.1,
+            end_time: 100.0,
+            bounds: Bounds {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 200.0,
+                max_y: 100.0,
+            },
+            roads: vec![
+                RoadView {
+                    edge: 1,
+                    name: "A".into(),
+                    length: 100.0,
+                    width: 10.0,
+                    speed_limit: 20.0,
+                    lanes: vec![lane(vec![[0.0, 0.0], [100.0, 0.0]])],
+                },
+                RoadView {
+                    edge: 2,
+                    name: "B".into(),
+                    length: 100.0,
+                    width: 10.0,
+                    speed_limit: 20.0,
+                    lanes: vec![lane(vec![[100.0, 0.0], [200.0, 0.0]])],
+                },
+                RoadView {
+                    edge: 3,
+                    name: "C".into(),
+                    length: 100.0,
+                    width: 10.0,
+                    speed_limit: 20.0,
+                    lanes: vec![lane(vec![[0.0, 100.0], [100.0, 100.0]])],
+                },
+            ],
+            connectors: Vec::new(),
+            nodes: Vec::new(),
+            signals: Vec::new(),
+            rsu: None,
+            vehicle_types: Vec::new(),
+            capture_points: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pick_road_location_uses_nearest_lane_arc_length_and_radius() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        let view = canvas_static_view();
+        let at = |x: f64, y: f64| camera.world_to_screen([x, y], rect);
+        let (road, location) =
+            pick_road_location(&camera, rect, &view, at(25.0, 0.0), 12.0).expect("命中路段 1");
+        assert_eq!(road, 1);
+        assert!((location - 25.0).abs() < 1e-6, "location={location}");
+        let (road, location) =
+            pick_road_location(&camera, rect, &view, at(125.0, 0.0), 12.0).expect("命中路段 2");
+        assert_eq!(road, 2);
+        assert!((location - 25.0).abs() < 1e-6);
+        assert!(pick_road_location(&camera, rect, &view, at(25.0, 10.0), 12.0).is_none());
+        let (road, location) =
+            pick_road_location(&camera, rect, &view, at(25.0, 10.0), 24.0).expect("24px 内命中");
+        assert_eq!(road, 1);
+        assert!((location - 25.0).abs() < 1e-6);
+        assert!(pick_road_location(&camera, rect, &view, at(25.0, 30.0), 24.0).is_none());
+        let empty = StaticView {
+            roads: Vec::new(),
+            ..canvas_static_view()
+        };
+        assert!(pick_road_location(&camera, rect, &empty, at(25.0, 0.0), 12.0).is_none());
+    }
+
+    #[test]
+    fn car_route_canvas_pick_creates_parent_then_static_and_redistributes_volumes() {
+        let p = temp_file_with("canvas_pick", &canvas_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(!ed.car_route_picking_enabled());
+        assert_eq!(
+            ed.canvas_pick_car_route(1, 12.5),
+            Err("车辆路径画布选线未启用".to_string())
+        );
+        ed.session.as_mut().unwrap().car_route_pick = true;
+        assert!(ed.car_route_picking_enabled());
+
+        let out = ed.canvas_pick_car_route(1, 12.5).expect("起点创建父");
+        assert_eq!(
+            out,
+            CarRoutePickOutcome::Started { car_route_no: 1 },
+            "起点应创建编号 1"
+        );
+        {
+            let s = ed.session.as_ref().unwrap();
+            let parent = &s.model.car_routes()[0];
+            assert_eq!(parent.car_route_no, 1);
+            assert_eq!(parent.cr_name, "车辆路径1");
+            assert_eq!(parent.road_no, 1);
+            assert_eq!(parent.location, 12.5);
+            assert_eq!(parent.node_id, 11, "nodeId 取路段 downNodeId");
+            assert!(!parent.all_car_type);
+            assert_eq!(parent.car_class, "");
+            assert_eq!(s.car_routes.len(), 1);
+            assert_eq!(s.car_routes[0].cr_name, "车辆路径1");
+            assert_eq!(s.car_route_pick_parent, Some(1));
+        }
+        let undo_after_parent = ed.session.as_ref().unwrap().undo_stack.len();
+        assert_eq!(undo_after_parent, 1);
+
+        assert_eq!(
+            ed.canvas_pick_car_route(2, 30.0).expect("新增静态 1"),
+            CarRoutePickOutcome::AddedStatic {
+                car_route_no: 1,
+                static_car_route_no: 1
+            }
+        );
+        {
+            let s = ed.session.as_ref().unwrap();
+            let statics = s.model.static_car_routes(0).unwrap();
+            assert_eq!(statics.len(), 1);
+            assert_eq!(statics[0].scr_name, "静态车辆路径1");
+            assert_eq!(statics[0].des_road_no, 2);
+            assert_eq!(statics[0].location, 30.0);
+            assert_eq!(statics[0].volume, 100);
+            assert_eq!(statics[0].node_id, 11);
+            assert_eq!(s.car_routes[0].statics.len(), 1);
+        }
+        assert_eq!(
+            ed.canvas_pick_car_route(2, 40.0).expect("新增静态 2"),
+            CarRoutePickOutcome::AddedStatic {
+                car_route_no: 1,
+                static_car_route_no: 2
+            }
+        );
+        {
+            let s = ed.session.as_ref().unwrap();
+            let statics = s.model.static_car_routes(0).unwrap();
+            let volumes: Vec<i32> = statics.iter().map(|route| route.volume).collect();
+            assert_eq!(volumes, vec![50, 50]);
+            let draft: Vec<&str> = s.car_routes[0]
+                .statics
+                .iter()
+                .map(|row| row.volume.as_str())
+                .collect();
+            assert_eq!(draft, vec!["50", "50"]);
+        }
+        assert_eq!(
+            ed.canvas_pick_car_route(1, 5.0).expect("新增静态 3"),
+            CarRoutePickOutcome::AddedStatic {
+                car_route_no: 1,
+                static_car_route_no: 3
+            }
+        );
+        {
+            let s = ed.session.as_ref().unwrap();
+            let volumes: Vec<i32> = s
+                .model
+                .static_car_routes(0)
+                .unwrap()
+                .iter()
+                .map(|route| route.volume)
+                .collect();
+            assert_eq!(volumes, vec![33, 33, 34], "原版整数平均分配");
+        }
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 4);
+
+        // 撤销一步：回到 2 条静态（50/50）且活动父保持；重做恢复 3 条（33/33/34）。
+        let out = ed.apply_command(EditorCommand::Undo);
+        assert!(out.history_barrier);
+        {
+            let s = ed.session.as_ref().unwrap();
+            let statics = s.model.static_car_routes(0).unwrap();
+            assert_eq!(statics.len(), 2);
+            assert_eq!(
+                statics.iter().map(|route| route.volume).collect::<Vec<_>>(),
+                vec![50, 50]
+            );
+            assert_eq!(s.car_routes[0].statics.len(), 2);
+            assert_eq!(s.car_route_pick_parent, Some(1));
+        }
+        let out = ed.apply_command(EditorCommand::Redo);
+        assert!(out.history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().model.static_car_routes(0).unwrap().len(), 3);
+
+        // 保存后读回持久化。
+        ed.save().unwrap();
+        let loaded = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(loaded.car_routes().len(), 1);
+        assert_eq!(loaded.car_routes()[0].car_route_no, 1);
+        let statics = loaded.static_car_routes(0).unwrap();
+        assert_eq!(statics.len(), 3);
+        assert_eq!(statics.iter().map(|route| route.volume).collect::<Vec<_>>(), vec![33, 33, 34]);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn car_route_canvas_pick_rolls_back_when_redistribution_fails() {
+        let xml = canvas_xml().replace(
+            "</root>",
+            r#"<carRoutes><carRoute carRouteNo="1" crName="旧路径" roadNo="1" location="1.0" carClass="" allCarType="false" nodeId="11"><staticCarRoutes staticCarRouteNo="1" scrName="旧静态" carRouteNo="2" desRoadNo="1" location="5.0" volume="100" nodeId="11"/></carRoute></carRoutes></root>"#,
+        );
+        let p = temp_file_with("canvas_rollback", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_route_pick = true;
+            s.car_route_pick_parent = Some(1);
+        }
+        let before_xml = ed.session.as_ref().unwrap().model.doc().to_xml();
+        let err = ed
+            .canvas_pick_car_route(2, 30.0)
+            .expect_err("旧静态 carRouteNo 不匹配父，重分配应失败并回滚");
+        assert!(err.contains("静态车辆路径"), "{err}");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.doc().to_xml(), before_xml, "失败后文档必须还原");
+            let statics = s.model.static_car_routes(0).unwrap();
+            assert_eq!(statics.len(), 1, "新增的静态路径必须回滚");
+            assert_eq!(statics[0].scr_name, "旧静态");
+            assert_eq!(statics[0].volume, 100);
+            assert_eq!(s.car_routes[0].statics.len(), 1);
+            assert_eq!(s.car_routes[0].statics[0].volume, "100");
+            assert!(!s.dirty());
+            assert!(s.undo_stack.is_empty());
+            assert_eq!(s.car_route_pick_parent, Some(1));
+        }
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn car_route_canvas_pick_rejects_typeid_bad_input_and_keeps_state() {
+        let p = temp_file_with("canvas_reject", &canvas_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().car_route_pick = true;
+        let before_xml = ed.session.as_ref().unwrap().model.doc().to_xml();
+
+        let err = ed.canvas_pick_car_route(3, 10.0).expect_err("typeId=6 应拒绝起点");
+        assert!(err.contains("起点"), "{err}");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.model.car_routes().is_empty());
+            assert_eq!(s.model.doc().to_xml(), before_xml);
+            assert!(!s.dirty());
+            assert!(s.undo_stack.is_empty());
+            assert_eq!(s.car_route_pick_parent, None);
+        }
+        assert!(ed.error.is_some());
+        assert!(ed.canvas_pick_car_route(99, 10.0).is_err());
+        assert!(ed.canvas_pick_car_route(1, f64::NAN).is_err());
+        assert!(ed.canvas_pick_car_route(1, -1.0).is_err());
+        assert!(ed.session.as_ref().unwrap().model.car_routes().is_empty());
+
+        // 有效起点后，终点点击 typeId=6 应拒绝且不动静态子表/撤销栈。
+        ed.canvas_pick_car_route(1, 12.5).expect("起点");
+        let after_start_xml = ed.session.as_ref().unwrap().model.doc().to_xml();
+        let undo_len = ed.session.as_ref().unwrap().undo_stack.len();
+        let err = ed.canvas_pick_car_route(3, 20.0).expect_err("typeId=6 应拒绝终点");
+        assert!(err.contains("终点"), "{err}");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.model.static_car_routes(0).unwrap().is_empty());
+            assert_eq!(s.model.doc().to_xml(), after_start_xml);
+            assert_eq!(s.undo_stack.len(), undo_len);
+            assert_eq!(s.car_route_pick_parent, Some(1));
+        }
+        ed.canvas_pick_miss();
+        assert!(ed.error.as_ref().is_some_and(|e| e.contains("未命中路段")));
+        ed.reset_car_route_pick_start();
+        assert_eq!(ed.session.as_ref().unwrap().car_route_pick_parent, None);
+        assert!(ed.session.as_ref().unwrap().car_route_pick);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn car_route_pick_parent_tracks_table_renumber_delete_and_state() {
+        let p = temp_file_with("canvas_parent_sync", &canvas_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().car_route_pick = true;
+        ed.canvas_pick_car_route(1, 12.5).expect("起点");
+        ed.canvas_pick_car_route(2, 20.0).expect("静态");
+        {
+            let s = ed.session.as_ref().unwrap();
+            let state = ed.canvas_car_route_state().unwrap();
+            assert!(state.picking);
+            assert_eq!(state.active_parent, Some(1));
+            assert_eq!(state.car_routes.len(), 1);
+            assert_eq!(state.static_routes[0].len(), 1);
+            assert_eq!(s.undo_stack.len(), 2);
+        }
+
+        // 表格改父编号 1→5：活动父跟随；新起点用 max+1=6。
+        ed.session.as_mut().unwrap().car_routes[0].car_route_no = "5".into();
+        let out = ed.apply_command(EditorCommand::UpdateCarRoute(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        assert_eq!(ed.session.as_ref().unwrap().car_route_pick_parent, Some(5));
+        assert_eq!(
+            ed.canvas_car_route_state().unwrap().active_parent,
+            Some(5)
+        );
+        ed.reset_car_route_pick_start();
+        let out = ed.canvas_pick_car_route(2, 30.0).expect("新起点");
+        assert_eq!(out, CarRoutePickOutcome::Started { car_route_no: 6 });
+
+        // 删除活动父（索引 1 是 #6）：活动父清空为起点态。
+        let out = ed.apply_command(EditorCommand::RemoveCarRoute(1));
+        assert!(out.mutated, "{:?}", ed.error);
+        assert_eq!(ed.session.as_ref().unwrap().car_route_pick_parent, None);
+        assert_eq!(ed.canvas_car_route_state().unwrap().active_parent, None);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn car_route_overlay_draws_parent_static_and_counts_skips() {
+        use liikesim_rs::network_edit::StaticCarRouteEdit;
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        let view = canvas_static_view();
+        let state = CanvasCarRouteState {
+            car_routes: vec![CarRouteEdit {
+                car_route_no: 1,
+                cr_name: "路径".into(),
+                road_no: 1,
+                location: 25.0,
+                car_class: String::new(),
+                all_car_type: false,
+                node_id: 11,
+            }],
+            static_routes: vec![vec![
+                StaticCarRouteEdit {
+                    static_car_route_no: 1,
+                    scr_name: "静态1".into(),
+                    car_route_no: 1,
+                    des_road_no: 2,
+                    location: 50.0,
+                    volume: 100,
+                    node_id: 11,
+                },
+                StaticCarRouteEdit {
+                    static_car_route_no: 2,
+                    scr_name: "坏路段".into(),
+                    car_route_no: 1,
+                    des_road_no: 99,
+                    location: 10.0,
+                    volume: 0,
+                    node_id: 11,
+                },
+            ]],
+            picking: true,
+            active_parent: Some(1),
+        };
+        let empty = CanvasCarRouteState {
+            car_routes: Vec::new(),
+            static_routes: Vec::new(),
+            picking: false,
+            active_parent: None,
+        };
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(rect);
+        let mut stats = ((0usize, 0usize), (0usize, 0usize));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            let (_response, painter) = ui.allocate_painter(rect.size(), egui::Sense::hover());
+            stats.0 = draw_car_route_overlay(&painter, &camera, rect, &view, &state);
+            stats.1 = draw_car_route_overlay(&painter, &camera, rect, &view, &empty);
+        });
+        assert_eq!(stats.0, (2, 1), "父+静态绘制 2，缺路段跳过 1");
+        assert_eq!(stats.1, (0, 0), "空表/未启用不画");
     }
 }
