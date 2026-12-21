@@ -344,6 +344,26 @@ pub struct GreenbeltEdit {
     pub greenbelt_width: f64,
 }
 
+/// 断面（`<transects><transect>`）编辑视图（六属性，字段名照 XML）。
+///
+/// 原版依据：`TransectService.java:234-245`（读）、`:247-266`（写 `roadNo`/`transectNo`/`transectName`/
+/// `location`/`coordinates`/`sectionIndex`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransectEdit {
+    /// `roadNo`（引用存在的路段）。
+    pub road_no: i32,
+    /// `transectNo`（正整数且唯一）。
+    pub transect_no: i32,
+    /// `transectName`（原串，可为空）。
+    pub transect_name: String,
+    /// `location`（沿路段位置，有限非负数）。
+    pub location: f64,
+    /// `coordinates`（原串，可为空）。
+    pub coordinates: String,
+    /// `sectionIndex`（段索引，非负整数）。
+    pub section_index: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -365,6 +385,8 @@ pub struct NetworkEditModel {
     rsu_index: usize,
     /// 绿化带视图（`<greenbelts><greenbelt>` 文档顺序）。
     greenbelts: Vec<GreenbeltEdit>,
+    /// 断面视图（`<transects><transect>` 文档顺序）。
+    transects: Vec<TransectEdit>,
     dirty: bool,
 }
 
@@ -416,6 +438,7 @@ impl NetworkEditModel {
         let (car_routes, static_car_routes) = read_car_routes(&doc)?;
         let (rsu, rsu_index) = read_rsu(&doc);
         let greenbelts = read_greenbelts(&doc)?;
+        let transects = read_transects(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -431,6 +454,7 @@ impl NetworkEditModel {
             rsu,
             rsu_index,
             greenbelts,
+            transects,
             dirty: false,
         })
     }
@@ -490,6 +514,11 @@ impl NetworkEditModel {
     /// 绿化带视图（`<greenbelts><greenbelt>` 文档顺序）。
     pub fn greenbelts(&self) -> &[GreenbeltEdit] {
         &self.greenbelts
+    }
+
+    /// 断面视图（`<transects><transect>` 文档顺序）。
+    pub fn transects(&self) -> &[TransectEdit] {
+        &self.transects
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2128,6 +2157,73 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增断面（写到 `<transects>` 末尾；段不存在则创建）。
+    pub fn add_transect(&mut self, transect: TransectEdit) -> Result<(), String> {
+        self.validate_transect(&transect, None)?;
+        let element = transect_element(&transect);
+        let section = ensure_section(&mut self.doc, "transects")?;
+        section.children.push(XmlNode::Element(element));
+        self.transects.push(transect);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新断面（只改六个已知属性，未知属性/子元素原样保留）。
+    pub fn update_transect(&mut self, index: usize, transect: TransectEdit) -> Result<(), String> {
+        if index >= self.transects.len() {
+            return Err(format!("断面索引越界: {index}"));
+        }
+        self.validate_transect(&transect, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("transects")
+            .and_then(|section| nth_child_element_mut(section, "transect", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 transect"))?;
+        apply_transect_attrs(element, &transect);
+        self.transects[index] = transect;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除断面；段内无剩余 `<transect>` 且无未知子节点时移除 `<transects>` 段。
+    pub fn remove_transect(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.transects.len() {
+            return Err(format!("断面索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(&mut self.doc, "transects", "transect", index) {
+            return Err(format!("文档中找不到第 {index} 条 transect"));
+        }
+        self.transects.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_transect(&self, transect: &TransectEdit, skip_index: Option<usize>) -> Result<(), String> {
+        validate_xml_text(&transect.transect_name, "断面名称")?;
+        validate_xml_text(&transect.coordinates, "断面坐标")?;
+        if transect.transect_no <= 0 {
+            return Err(format!("断面 transectNo 必须为正整数: {}", transect.transect_no));
+        }
+        if self
+            .transects
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.transect_no == transect.transect_no)
+        {
+            return Err(format!("断面编号 transectNo 重复: {}", transect.transect_no));
+        }
+        if !self.routes.iter().any(|route| route.road_no == transect.road_no) {
+            return Err(format!("断面引用不存在的路段: {}", transect.road_no));
+        }
+        if !transect.location.is_finite() || transect.location < 0.0 {
+            return Err(format!("断面 location 必须为有限非负数: {}", transect.location));
+        }
+        if transect.section_index < 0 {
+            return Err(format!("断面 sectionIndex 不能为负: {}", transect.section_index));
+        }
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3103,6 +3199,49 @@ fn apply_greenbelt_attrs(element: &mut XmlElement, greenbelt: &GreenbeltEdit) {
     element.set_attr("num", greenbelt.num.to_string());
     element.set_attr("geom", format_geom(&greenbelt.geom));
     element.set_attr("greenbeltWidth", greenbelt.greenbelt_width.to_string());
+}
+
+/// 读 `<transects>` 下的 `<transect>`（文档顺序）。
+///
+/// 读取口径：`roadNo`/`transectNo`/`sectionIndex` 必填整数、`location` 有限数缺省 0、
+/// `transectName`/`coordinates` 原串缺省空；重复/非正编号等由 `validate_transect` 在写路径把关。
+fn read_transects(doc: &NetworkDoc) -> Result<Vec<TransectEdit>, String> {
+    let Some(section) = doc.section("transects") else {
+        return Ok(Vec::new());
+    };
+    let mut transects = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "transect" {
+            continue;
+        }
+        transects.push(TransectEdit {
+            road_no: required_i32(element, "roadNo")?,
+            transect_no: required_i32(element, "transectNo")?,
+            transect_name: element.attr("transectName").unwrap_or_default().to_string(),
+            location: optional_f64(element, "location")?.unwrap_or(0.0),
+            coordinates: element.attr("coordinates").unwrap_or_default().to_string(),
+            section_index: required_i32(element, "sectionIndex")?,
+        });
+    }
+    Ok(transects)
+}
+
+fn transect_element(transect: &TransectEdit) -> XmlElement {
+    let mut element = XmlElement::new("transect");
+    apply_transect_attrs(&mut element, transect);
+    element
+}
+
+fn apply_transect_attrs(element: &mut XmlElement, transect: &TransectEdit) {
+    element.set_attr("roadNo", transect.road_no.to_string());
+    element.set_attr("transectNo", transect.transect_no.to_string());
+    element.set_attr("transectName", transect.transect_name.clone());
+    element.set_attr("location", transect.location.to_string());
+    element.set_attr("coordinates", transect.coordinates.clone());
+    element.set_attr("sectionIndex", transect.section_index.to_string());
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -5629,6 +5768,133 @@ mod tests {
         single.remove_greenbelt(0).expect("删除");
         assert!(
             !single.doc().to_xml().contains("<greenbelts>"),
+            "空段且无未知子节点应移除: {}",
+            single.doc().to_xml()
+        );
+    }
+
+    #[test]
+    fn transect_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <transects>
+    <transect roadNo="1" transectNo="1" transectName="T1" location="30" coordinates="1,0;1,3" sectionIndex="2" keep="x"/>
+    <y b="2"/>
+  </transects>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let t = model.transects();
+        assert_eq!(t.len(), 1);
+        assert_eq!(
+            (t[0].road_no, t[0].transect_no, t[0].section_index),
+            (1, 1, 2)
+        );
+        assert_eq!(t[0].transect_name, "T1");
+        assert_eq!(t[0].location, 30.0);
+        assert_eq!(t[0].coordinates, "1,0;1,3");
+        assert!(!model.dirty());
+        // 更新（同编号改位置）：未知属性 keep 与未知子节点 <y> 保留。
+        model
+            .update_transect(
+                0,
+                TransectEdit {
+                    location: 42.5,
+                    transect_name: "T1b".into(),
+                    ..t[0].clone()
+                },
+            )
+            .expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"transectName="T1b""#), "{out}");
+        assert!(out.contains(r#"location="42.5""#), "{out}");
+        assert!(out.contains(r#"coordinates="1,0;1,3""#), "{out}");
+        assert!(out.contains(r#"sectionIndex="2""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<y b=\"2\"/>"), "未知子节点保留: {out}");
+        // 校验失败不改模型。
+        let before = model.transects()[0].clone();
+        for bad in [
+            TransectEdit { transect_no: 0, ..before.clone() },
+            TransectEdit { road_no: 99, ..before.clone() },
+            TransectEdit { location: -1.0, ..before.clone() },
+            TransectEdit { location: f64::NAN, ..before.clone() },
+            TransectEdit { section_index: -1, ..before.clone() },
+            TransectEdit { transect_name: "T\u{1}".into(), ..before.clone() },
+            TransectEdit { coordinates: "1,0\u{2}".into(), ..before.clone() },
+        ] {
+            assert!(model.update_transect(0, bad).is_err());
+        }
+        assert_eq!(model.transects()[0], before, "校验失败不改模型");
+        // 越界 update/remove 报错。
+        assert!(model.update_transect(99, before.clone()).is_err());
+        assert!(model.remove_transect(99).is_err());
+        // 新增：重复编号拒绝；唯一编号成功（段存在则追加）。
+        assert!(model
+            .add_transect(TransectEdit { transect_no: 1, ..before.clone() })
+            .is_err());
+        model
+            .add_transect(TransectEdit {
+                transect_no: 3,
+                location: 10.0,
+                ..before.clone()
+            })
+            .expect("新增");
+        assert_eq!(model.transects().len(), 2);
+        // 改成与另一条重复的编号拒绝。
+        assert!(model
+            .update_transect(0, TransectEdit { transect_no: 3, ..before.clone() })
+            .is_err());
+        // 删除第 0 条：未知子节点保留段。
+        model.remove_transect(0).expect("删除");
+        assert_eq!(model.transects().len(), 1);
+        assert_eq!(model.transects()[0].transect_no, 3);
+        assert!(model.doc().to_xml().contains("<y b=\"2\"/>"));
+        // 写盘 + 回读。
+        let dir = std::env::temp_dir().join(format!("liikesim_transect_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transect.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.transects().len(), 1);
+        assert_eq!(reloaded.transects()[0].transect_no, 3);
+        assert_eq!(reloaded.transects()[0].transect_name, "T1b");
+        assert_eq!(reloaded.transects()[0].location, 10.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transect_reads_missing_section_defaults_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无断面");
+        assert!(model.transects().is_empty());
+        // 缺省：location=0、name/coordinates 空串。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><transects><transect roadNo="1" transectNo="2" sectionIndex="0"/></transects></root>"#,
+        )
+        .expect("缺省属性");
+        assert_eq!(model.transects()[0].location, 0.0);
+        assert_eq!(model.transects()[0].transect_name, "");
+        assert_eq!(model.transects()[0].coordinates, "");
+        // 必填整数缺失/非法 ⇒ Err。
+        for bad in [
+            r#"<root><transects><transect transectNo="1" sectionIndex="0"/></transects></root>"#,
+            r#"<root><transects><transect roadNo="1" transectNo="x" sectionIndex="0"/></transects></root>"#,
+            r#"<root><transects><transect roadNo="1" transectNo="1"/></transects></root>"#,
+            r#"<root><transects><transect roadNo="1" transectNo="1" location="abc" sectionIndex="0"/></transects></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏断面属性应拒绝: {bad}"
+            );
+        }
+        // 单条且段内无未知子节点：删除后整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes><transects><transect roadNo="1" transectNo="1" sectionIndex="0"/></transects></root>"#,
+        )
+        .expect("单条");
+        single.remove_transect(0).expect("删除");
+        assert!(
+            !single.doc().to_xml().contains("<transects>"),
             "空段且无未知子节点应移除: {}",
             single.doc().to_xml()
         );
