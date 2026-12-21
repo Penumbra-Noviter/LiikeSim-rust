@@ -309,7 +309,9 @@ pub struct StaticCarRouteEdit {
 
 /// RSU 静态配置（`<rsus><rsu>`）编辑视图（七字段，坐标取自 `location="[x,y]"`）。
 ///
-/// 只暴露文档中**第一条** `<rsu>` 元素（主 RSU；其余 `<rsu>` 与未知属性原样保留）。
+/// 暴露文档中**最后一条有效** `<rsu>`（与 `Network::handle_rsu` 的「后者覆盖前者」一致；
+/// 有效 = `location` 至少两个可解析数、`radius > 0`、`rsuName` 非空）；其余 `<rsu>` 与未知属性原样保留。
+/// 读取口径与 `Network::handle_rsu` 一致：坏属性回落默认值，不因坏 RSU 阻断整网打开（写回时由校验拒绝）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RsuEdit {
     /// `rsuName`（非空文本）。
@@ -343,8 +345,10 @@ pub struct NetworkEditModel {
     car_routes: Vec<CarRouteEdit>,
     /// 与 `car_routes` 平行的嵌套静态路径视图（每个父的 `<staticCarRoutes>` 文档顺序）。
     static_car_routes: Vec<Vec<StaticCarRouteEdit>>,
-    /// 主 RSU（文档中第一条 `<rsu>`；无则 `None`）。
+    /// 主 RSU（文档中最后一条**有效** `<rsu>`，与 `Network::handle_rsu` 的后者覆盖前者一致；无则 `None`）。
     rsu: Option<RsuEdit>,
+    /// `rsu` 在 `<rsus>` 直接子元素 `<rsu>` 中的序号（`rsu` 为 `None` 时无意义）。
+    rsu_index: usize,
     dirty: bool,
 }
 
@@ -394,7 +398,7 @@ impl NetworkEditModel {
         let capture_points = read_capture_points(&doc)?;
         let signal_timings = read_signal_timings(&doc)?;
         let (car_routes, static_car_routes) = read_car_routes(&doc)?;
-        let rsu = read_rsu(&doc)?;
+        let (rsu, rsu_index) = read_rsu(&doc);
         Ok(Self {
             doc,
             routes,
@@ -408,6 +412,7 @@ impl NetworkEditModel {
             car_routes,
             static_car_routes,
             rsu,
+            rsu_index,
             dirty: false,
         })
     }
@@ -459,7 +464,7 @@ impl NetworkEditModel {
             .map(Vec::as_slice)
     }
 
-    /// 主 RSU 视图（文档中第一条 `<rsu>`；无则 `None`）。
+    /// 主 RSU 视图（`<rsus>` 下最后一条**有效** `<rsu>`，与 `Network::handle_rsu` 一致；无则 `None`）。
     pub fn rsu(&self) -> Option<&RsuEdit> {
         self.rsu.as_ref()
     }
@@ -1971,7 +1976,9 @@ impl NetworkEditModel {
         let element = rsu_element(&rsu);
         let section = ensure_section(&mut self.doc, "rsus")?;
         section.children.push(XmlNode::Element(element));
-        self.rsu = Some(rsu);
+        let (main, index) = read_rsu(&self.doc);
+        self.rsu = main.or(Some(rsu));
+        self.rsu_index = index;
         self.dirty = true;
         Ok(())
     }
@@ -1982,26 +1989,32 @@ impl NetworkEditModel {
             return Err("当前路网没有 RSU".into());
         }
         self.validate_rsu(&rsu)?;
+        let index = self.rsu_index;
         let element = self
             .doc
             .section_mut("rsus")
-            .and_then(|section| nth_child_element_mut(section, "rsu", 0))
-            .ok_or_else(|| "文档中找不到第一条 rsu".to_string())?;
+            .and_then(|section| nth_child_element_mut(section, "rsu", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 rsu"))?;
         apply_rsu_attrs(element, &rsu);
         self.rsu = Some(rsu);
         self.dirty = true;
         Ok(())
     }
 
-    /// 删除主 RSU（文档第一条 `<rsu>`）；删空后移除 `<rsus>` 段。
+    /// 删除主 RSU（`<rsus>` 下最后一条有效 `<rsu>`）；删空且无未知子节点后移除 `<rsus>` 段。
+    ///
+    /// 删除后按文档重读主 RSU（若前面还有有效 `<rsu>`，它会成为新的主 RSU，与 `Network` 一致）。
     pub fn remove_rsu(&mut self) -> Result<(), String> {
         if self.rsu.is_none() {
             return Err("当前路网没有 RSU".into());
         }
-        if !remove_section_child(&mut self.doc, "rsus", "rsu", 0) {
-            return Err("文档中找不到第一条 rsu".into());
+        let index = self.rsu_index;
+        if !remove_section_child_preserving_unknown(&mut self.doc, "rsus", "rsu", index) {
+            return Err(format!("文档中找不到第 {index} 条 rsu"));
         }
-        self.rsu = None;
+        let (main, new_index) = read_rsu(&self.doc);
+        self.rsu = main;
+        self.rsu_index = new_index;
         self.dirty = true;
         Ok(())
     }
@@ -2897,54 +2910,66 @@ fn apply_car_input_attrs(element: &mut XmlElement, input: &CarInputEdit) {
     element.set_attr("smallCarRatio", input.small_car_ratio.clone());
 }
 
-fn read_rsu(doc: &NetworkDoc) -> Result<Option<RsuEdit>, String> {
+/// 读取 `<rsus>` 下的主 RSU（最后一条有效 `<rsu>`）及其在 `<rsu>` 子元素中的序号。
+///
+/// 口径逐项对齐 `Network::handle_rsu`（`src/network.rs`）：
+/// - `location`：去 `[` `]` 后按 `,` 分割，`filter_map(parse::<f64>)`；不足 2 个 ⇒ 该条无效；
+/// - `radius`：解析失败回落 0.0（⇒ 无效）；`rsuName` 为空 ⇒ 无效；
+/// - `rsuNo` 缺省/坏值回落 1，`roadNo` 缺省/坏值回落 0，`status` 缺省/非 `"true"` ⇒ false
+///   （`Network::handle_rsu` 的 `attr_bool` 是 `s.to_lowercase() == "true"`，缺省才为 true）；
+/// - 多条有效时后者覆盖前者。
+fn read_rsu(doc: &NetworkDoc) -> (Option<RsuEdit>, usize) {
     let Some(section) = doc.section("rsus") else {
-        return Ok(None);
+        return (None, 0);
     };
-    let Some(element) = section.children.iter().find_map(|node| match node {
-        XmlNode::Element(element) if element.name == "rsu" => Some(element),
-        _ => None,
-    }) else {
-        return Ok(None);
-    };
-    let (x, y) = parse_rsu_location(element)?;
-    Ok(Some(RsuEdit {
-        name: element.attr("rsuName").unwrap_or_default().to_string(),
-        rsu_no: optional_i32(element, "rsuNo")?.unwrap_or(1),
-        x,
-        y,
-        radius: optional_f64(element, "radius")?.unwrap_or(0.0),
-        road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
-        enabled: element
-            .attr("status")
-            .map(|value| value.eq_ignore_ascii_case("true"))
-            .unwrap_or(true),
-    }))
-}
-
-/// 解析 `<rsu location="[x,y]">`（与 `Network::handle_rsu` 的 `[x,y]` 文本同形）。
-fn parse_rsu_location(element: &XmlElement) -> Result<(f64, f64), String> {
-    let Some(raw) = element.attr("location") else {
-        return Ok((0.0, 0.0));
-    };
-    let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
-    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-    if parts.len() < 2 {
-        return Err(format!("<{}> location 格式错误: {raw:?}", element.name));
-    }
-    let parse = |text: &str| -> Result<f64, String> {
-        let value = text
-            .parse::<f64>()
-            .map_err(|_| format!("<{}> location 分量不是数值: {text:?}", element.name))?;
-        if !value.is_finite() {
-            return Err(format!(
-                "<{}> location 分量不是有限数值: {text:?}",
-                element.name
-            ));
+    let mut main = (None, 0);
+    for (index, node) in section.children.iter().enumerate() {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "rsu" {
+            continue;
         }
-        Ok(value)
-    };
-    Ok((parse(parts[0])?, parse(parts[1])?))
+        let name = element.attr("rsuName").unwrap_or_default().to_string();
+        let loc = element.attr("location").unwrap_or_default();
+        let xy: Vec<f64> = loc
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split(',')
+            .map(str::trim)
+            .filter_map(|v| v.parse::<f64>().ok())
+            .collect();
+        let radius = element
+            .attr("radius")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        if xy.len() < 2 || radius <= 0.0 || name.is_empty() {
+            continue;
+        }
+        main = (
+            Some(RsuEdit {
+                name,
+                rsu_no: element
+                    .attr("rsuNo")
+                    .and_then(|v| v.trim().parse::<i32>().ok())
+                    .unwrap_or(1),
+                x: xy[0],
+                y: xy[1],
+                radius,
+                road_no: element
+                    .attr("roadNo")
+                    .and_then(|v| v.trim().parse::<i32>().ok())
+                    .unwrap_or(0),
+                enabled: element
+                    .attr("status")
+                    .map(|v| v.to_lowercase() == "true")
+                    .unwrap_or(true),
+            }),
+            index,
+        );
+    }
+    main
 }
 
 fn rsu_element(rsu: &RsuEdit) -> XmlElement {
@@ -5210,7 +5235,7 @@ mod tests {
     }
 
     #[test]
-    fn rsu_reads_absent_and_rejects_malformed_location() {
+    fn rsu_reads_absent_and_falls_back_like_the_network_parser() {
         let mut model = NetworkEditModel::from_text("<root><routes/></root>").expect("无 RSU");
         assert!(model.rsu().is_none());
         assert!(model
@@ -5224,9 +5249,68 @@ mod tests {
                 enabled: true,
             })
             .is_err());
-        let bad = NetworkEditModel::from_text(
-            r#"<root><rsus><rsu rsuName="R" rsuNo="1" location="[1]" radius="10" roadNo="1"/></rsus></root>"#,
-        );
-        assert!(bad.is_err(), "location 少分量应拒绝");
+        // 坏/缺属性不阻断打开（与 Network::handle_rsu 一致，不报错）。
+        // location="[1]" 不足两个数 ⇒ 无效 ⇒ 无主 RSU。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><rsus><rsu rsuName="R" rsuNo="1" location="[1]" radius="10" roadNo="1"/></rsus></root>"#,
+        )
+        .expect("坏 RSU 不阻断打开");
+        assert!(model.rsu().is_none(), "location 不足两个数按无效 RSU 忽略");
+        // `[1,abc,2]`：filter_map 后 [1,2] ⇒ (1,2)（与 handle_rsu 同口径）。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><rsus><rsu rsuName="R" rsuNo="x" location="[1,abc,2]" radius="10" roadNo="abc" status="yes"/></rsus></root>"#,
+        )
+        .expect("坏可选属性回落");
+        let rsu = model.rsu().expect("有效 RSU（radius>0 且名字非空）");
+        assert_eq!((rsu.x, rsu.y), (1.0, 2.0), "filter_map 跳过坏分量");
+        assert_eq!(rsu.rsu_no, 1, "rsuNo 坏值回落 1");
+        assert_eq!(rsu.road_no, 0, "roadNo 坏值回落 0");
+        assert!(!rsu.enabled, "status 非 true ⇒ false");
+        // 缺 status 默认启用；缺 rsuNo 默认 1。
+        let model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><rsus><rsu rsuName="R" location="[3,4]" radius="50" roadNo="1"/></rsus></root>"#,
+        )
+        .expect("缺省属性");
+        let rsu = model.rsu().expect("有效 RSU");
+        assert_eq!(rsu.rsu_no, 1);
+        assert!(rsu.enabled, "缺 status 默认启用");
+    }
+
+    #[test]
+    fn rsu_multiple_elements_edit_last_valid_and_preserve_unknown_children() {
+        let xml = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <rsus>
+    <rsu rsuName="RSU_1" rsuNo="1" location="[1,1]" radius="100" roadNo="1" status="true"/>
+    <rsu rsuName="RSU_2" rsuNo="2" location="[2,2]" radius="200" roadNo="1" status="true" keep="x"/>
+    <x a="1"/>
+  </rsus>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        // 与 Network::handle_rsu 一致：后者覆盖前者 ⇒ 主 RSU = RSU_2（第二条有效）。
+        assert_eq!(model.rsu().unwrap().name, "RSU_2");
+        model
+            .update_rsu(RsuEdit {
+                name: "RSU_2改".into(),
+                ..model.rsu().unwrap().clone()
+            })
+            .expect("更新主 RSU");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"rsuName="RSU_1""#), "第一条 RSU 原样保留: {out}");
+        assert!(out.contains(r#"rsuName="RSU_2改""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        // 删除主 RSU（RSU_2）：前面的有效 RSU_1 成为新的主 RSU（与 Network 重读一致）。
+        model.remove_rsu().expect("删除主 RSU");
+        assert_eq!(model.rsu().expect("仍有 RSU_1").name, "RSU_1");
+        let out = model.doc().to_xml();
+        assert!(!out.contains("RSU_2"), "{out}");
+        // 删除 RSU_1：段内仍有未知子节点 `<x>` ⇒ 保留 `<rsus>` 段与 `<x>`。
+        model.remove_rsu().expect("删除 RSU_1");
+        assert!(model.rsu().is_none());
+        let out = model.doc().to_xml();
+        assert!(out.contains("<x a=\"1\"/>"), "未知子节点不得被连带删除: {out}");
+        assert!(out.contains("<rsus>"), "段内有未知子节点时保留段: {out}");
     }
 }

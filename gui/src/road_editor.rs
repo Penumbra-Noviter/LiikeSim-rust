@@ -5408,6 +5408,51 @@ mod tests {
     }
 
     #[test]
+    fn rsu_new_form_draft_marks_dirty_and_undo_restores_text() {
+        // 无 RSU 的路网：新增表单草稿标脏、关闭确认、撤销恢复表单文本。
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("rsu_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.session.as_ref().unwrap().rsu.is_none());
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_rsu_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_rsu.name.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("X".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_rsu.name.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_rsu.name,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
     fn ui_headless_renders_and_handles_clicks() {
         let p = temp_file("ui");
         let mut ed = RoadEditor::default();
