@@ -6,17 +6,16 @@
 //! - 断面流量/速度：调 `detector_api::dispatch("getSingleDataCaptureInfo", …)`（1 s 窗口），
 //!   不在 GUI 侧重算窗口聚合。
 //!
-//! 主库的相位通行能力/延误、exitTime/delayIndex、stopTimeList 由
-//! `result_stats::ResultStats` 只读观察者提供（批次 157 / TD-230），GUI 只做展示与桶聚合。
+//! 主库的相位通行能力/延误、exitTime/delayIndex、stopTimeList 与周期桶由
+//! `result_stats::ResultStats` 只读观察者提供（批次 157 / TD-230；批次 159 / T-915 起
+//! 周期分桶与 CSV 文本归主库 `CycleAnalytics`，GUI 只做图数据映射与文件导出）。
 
 use std::collections::BTreeMap;
 
 use liikesim_rs::detector_api;
-use liikesim_rs::java_number::float_text as java_float_text;
 use liikesim_rs::result::QUEUE_HEADER;
 use liikesim_rs::result_stats::{
-    ExitRecord, PhaseCapacityRow, PhaseDelayRow, ResultStats, StopRecord, CRLF, DELAY_HEADER,
-    STOP_TIMES_HEADER,
+    CycleAnalytics, PhaseCapacityRow, PhaseDelayRow, ResultStats,
 };
 use liikesim_rs::sim::Simulator;
 use serde_json::{json, Value};
@@ -100,12 +99,8 @@ pub struct ResultSnapshot {
     pub phase_delays: Vec<PhaseDelayRow>,
     /// 路口总延误（节点 → 相位均值之和）。
     pub intersection_delays: Vec<(i32, f32)>,
-    /// 退出记录（`exitTime` + `delayIndex`，供周期图与 CSV）。
-    pub exit_records: Vec<ExitRecord>,
-    /// 停车事件（`stopTimeList`，供周期图与 CSV）。
-    pub stop_records: Vec<StopRecord>,
-    /// 路段 → 信号周期（秒）。
-    pub signal_cycles: BTreeMap<i32, i32>,
+    /// 周期分析（主库 `ResultStats::cycle_analytics` 产出的分桶/聚合，GUI 只负责画图与导出）。
+    pub cycle_analytics: CycleAnalytics,
 }
 
 /// 一条图表曲线。
@@ -276,9 +271,7 @@ pub fn build_snapshot(
         phase_capacity: stats.phase_capacity_rows(),
         phase_delays: stats.phase_delay_rows(),
         intersection_delays: stats.intersection_delay_rows(),
-        exit_records: stats.exit_records(),
-        stop_records: stats.stop_records(),
-        signal_cycles: stats.signal_cycles(),
+        cycle_analytics: stats.cycle_analytics(sim_time.floor() as i32),
     }
 }
 
@@ -542,35 +535,14 @@ fn group_by_node<I: Iterator<Item = (i32, f64, f64)>>(items: I) -> Vec<ChartSeri
         .collect()
 }
 
-/// 周期参数门：`road > 0` 且该路段有信号周期，`time = floor(sim_time) > 0`。
-fn cycle_time(snapshot: &ResultSnapshot, road: i32) -> Option<(i32, i32)> {
-    if road <= 0 {
-        return None;
-    }
-    let cycle = *snapshot.signal_cycles.get(&road)?;
-    let time = snapshot.sim_time.floor() as i32;
-    (cycle > 0 && time > 0).then_some((cycle, time))
-}
-
-fn cycle_buckets(cycle: i32, time: i32) -> Vec<(i32, i32)> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < time {
-        out.push((i, i + cycle));
-        i += cycle;
-    }
-    out
-}
-
 /// 三类周期图（原版 `showAll` 门 `roadNo > 0 && laneNo > 0`）：无有效选择/信号周期 ⇒ 空。
 pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<ChartData> {
     if road <= 0 || lane <= 0 {
         return Vec::new();
     }
-    let Some((cycle, time)) = cycle_time(snapshot, road) else {
+    let Some(buckets) = snapshot.cycle_analytics.buckets(road, lane) else {
         return Vec::new();
     };
-    let buckets = cycle_buckets(cycle, time);
     let name = format!("{road}号路段{lane}号车道");
     let queue = ChartData {
         title: CYCLE_CHART_TITLES[0].to_string(),
@@ -580,7 +552,7 @@ pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<Char
             name: name.clone(),
             points: buckets
                 .iter()
-                .map(|&(lo, hi)| {
+                .map(|bucket| {
                     let mut max_q = 0.0f64;
                     if let Some(series) = snapshot
                         .queue_series
@@ -588,15 +560,15 @@ pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<Char
                         .find(|s| s.edge == road && s.lane == lane)
                     {
                         for point in &series.points {
-                            if point[0] >= f64::from(lo)
-                                && point[0] < f64::from(hi)
+                            if point[0] >= f64::from(bucket.start_time)
+                                && point[0] < f64::from(bucket.end_time)
                                 && point[1] > max_q
                             {
                                 max_q = point[1];
                             }
                         }
                     }
-                    [f64::from(hi), max_q]
+                    [f64::from(bucket.end_time), max_q]
                 })
                 .collect(),
         }],
@@ -609,19 +581,7 @@ pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<Char
             name: name.clone(),
             points: buckets
                 .iter()
-                .map(|&(lo, hi)| {
-                    let mut sum = 0.0f64;
-                    for record in &snapshot.exit_records {
-                        if record.edge == road
-                            && record.lane == lane
-                            && record.exit_time >= f64::from(lo)
-                            && record.exit_time < f64::from(hi)
-                        {
-                            sum += record.delay_index;
-                        }
-                    }
-                    [f64::from(hi), f64::from(sum as f32)]
-                })
+                .map(|bucket| [f64::from(bucket.end_time), bucket.delay_index])
                 .collect(),
         }],
     };
@@ -633,90 +593,30 @@ pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<Char
             name,
             points: buckets
                 .iter()
-                .map(|&(lo, hi)| {
-                    let count = snapshot
-                        .stop_records
-                        .iter()
-                        .filter(|record| {
-                            record.edge == road
-                                && record.lane == lane
-                                && f64::from(record.time) >= f64::from(lo)
-                                && f64::from(record.time) < f64::from(hi)
-                        })
-                        .count();
-                    [f64::from(hi), count as f64]
-                })
+                .map(|bucket| [f64::from(bucket.end_time), bucket.stop_count as f64])
                 .collect(),
         }],
     };
     vec![queue, delay, stops]
 }
 
-/// 两份周期 CSV 文本（表头逐字 + CRLF；值走 `java_float_text`），供面板「导出周期 CSV」使用。
-/// 无效选择/无信号周期/时刻不足 1 s ⇒ `None`。
+/// 两份周期 CSV 文本，委托主库 [`CycleAnalytics::csv_texts`]；无效选择/无周期 ⇒ `None`。
 pub fn cycle_csv_texts(
     snapshot: &ResultSnapshot,
     road: i32,
     lane: i32,
 ) -> Option<(String, String)> {
-    if road <= 0 || lane <= 0 {
-        return None;
-    }
-    let (cycle, time) = cycle_time(snapshot, road)?;
-    let buckets = cycle_buckets(cycle, time);
-    let mut delay_csv = String::from(DELAY_HEADER);
-    delay_csv.push_str(CRLF);
-    let mut stop_csv = String::from(STOP_TIMES_HEADER);
-    stop_csv.push_str(CRLF);
-    for (lo, hi) in buckets {
-        let mut delay_sum = 0.0f64;
-        for record in &snapshot.exit_records {
-            if record.edge == road
-                && record.lane == lane
-                && record.exit_time >= f64::from(lo)
-                && record.exit_time < f64::from(hi)
-            {
-                delay_sum += record.delay_index;
-            }
-        }
-        let stop_count = snapshot
-            .stop_records
-            .iter()
-            .filter(|record| {
-                record.edge == road
-                    && record.lane == lane
-                    && f64::from(record.time) >= f64::from(lo)
-                    && f64::from(record.time) < f64::from(hi)
-            })
-            .count();
-        let label = format!("{hi}s");
-        delay_csv.push_str(&format!(
-            "{},{},{},{}{}",
-            road,
-            lane,
-            label,
-            java_float_text(delay_sum as f32),
-            CRLF
-        ));
-        stop_csv.push_str(&format!(
-            "{},{},{},{}{}",
-            road,
-            lane,
-            label,
-            java_float_text(stop_count as f32),
-            CRLF
-        ));
-    }
-    Some((delay_csv, stop_csv))
+    snapshot.cycle_analytics.csv_texts(road, lane)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use liikesim_rs::network::{
-        CapturePointSpec, LaneInfo, Network, Road,
+        CapturePointSpec, ConnKind, Connector, LaneInfo, Network, Node, Road, SignalPhase,
     };
     use liikesim_rs::result::{ResultRecorder, CRLF};
+    use liikesim_rs::result_stats::CycleBucket;
     use liikesim_rs::sim::{Landing, Simulator, VehicleParams};
 
     fn net_with_everything() -> Network {
@@ -754,6 +654,83 @@ mod tests {
             lane_no: 1,
         }];
         net
+    }
+
+    #[test]
+    fn build_snapshot_wires_cycle_analytics_from_result_stats() {
+        let mut net = net_with_everything();
+        net.roads.insert(
+            2,
+            Road {
+                edge: 2,
+                length: 100.0,
+                lane_num: 1,
+                width: 3.5,
+                points: vec![(100.0, 0.0), (200.0, 0.0)],
+                lane_widths: vec![3.5],
+                lane_numbers: vec![1],
+                lanes: vec![LaneInfo {
+                    no: 1,
+                    width: 3.5,
+                    speed: 30.0,
+                    acceleration: false,
+                    solid_left: Vec::new(),
+                    solid_right: Vec::new(),
+                    node_id: 7,
+                }],
+                speed_limit: 30.0,
+                name: String::new(),
+            },
+        );
+        net.edge_order = vec![1, 2];
+        net.nodes.insert(7, Node {
+            num: 7,
+            tl: 1,
+            node_type: "signal".into(),
+        });
+        net.signal_phases = vec![SignalPhase {
+            node_id: 7,
+            phase_no: 1,
+            phase_name: "东西直行".into(),
+            phase_state: "G".into(),
+            next_phase: 1,
+            duration: 10,
+            offset: 0,
+        }];
+        net.connectors = vec![Connector {
+            from_edge: 1,
+            from_lane: 1,
+            to_edge: 2,
+            to_lane: 1,
+            node_id: 7,
+            speed: 10.0,
+            length: 10.0,
+            link_index: 1,
+            kind: ConnKind::Connection,
+        }];
+        let mut sim = Simulator::new(net, 0.1);
+        for _ in 0..250 {
+            sim.step();
+        }
+        let mut recorder = ResultRecorder::default();
+        recorder.record_step(&sim);
+        let snap = build_snapshot(
+            0,
+            1,
+            &mut sim,
+            &recorder.queue_csv_text(),
+            recorder.queue_row_count(),
+            recorder.trajectory_row_count(),
+            recorder.stats(),
+        );
+        assert_eq!(snap.cycle_analytics.time, 25);
+        let buckets = snap
+            .cycle_analytics
+            .buckets(1, 1)
+            .expect("有信号周期的路段应产出周期桶");
+        assert_eq!(buckets.len(), 3);
+        assert_eq!(buckets.last().unwrap().end_time, 30);
+        assert!(snap.cycle_analytics.csv_texts(1, 1).is_some());
     }
 
     #[test]
@@ -958,38 +935,33 @@ mod tests {
                 lane: 2,
                 points: vec![[1.0, 3.0], [12.0, 5.0], [21.0, 2.0]],
             }],
-            exit_records: vec![
-                ExitRecord {
-                    edge: 1,
-                    lane: 2,
-                    link_index: 1,
-                    vehicle_id: "a".into(),
-                    exit_time: 4.0,
-                    delay_index: 1.5,
-                },
-                ExitRecord {
-                    edge: 1,
-                    lane: 2,
-                    link_index: 1,
-                    vehicle_id: "b".into(),
-                    exit_time: 10.0,
-                    delay_index: 2.25,
-                },
-                ExitRecord {
-                    edge: 2,
-                    lane: 1,
-                    link_index: 1,
-                    vehicle_id: "c".into(),
-                    exit_time: 4.0,
-                    delay_index: 9.0,
-                },
-            ],
-            stop_records: vec![
-                StopRecord { edge: 1, lane: 2, time: 4.0 },
-                StopRecord { edge: 1, lane: 2, time: 10.0 },
-                StopRecord { edge: 1, lane: 2, time: 10.5 },
-            ],
-            signal_cycles: BTreeMap::from([(1, 10)]),
+            cycle_analytics: CycleAnalytics {
+                time: 25,
+                cycles: BTreeMap::from([(1, 10)]),
+                lanes: BTreeMap::from([(
+                    (1, 2),
+                    vec![
+                        CycleBucket {
+                            start_time: 0,
+                            end_time: 10,
+                            delay_index: 1.5,
+                            stop_count: 1,
+                        },
+                        CycleBucket {
+                            start_time: 10,
+                            end_time: 20,
+                            delay_index: 2.25,
+                            stop_count: 2,
+                        },
+                        CycleBucket {
+                            start_time: 20,
+                            end_time: 30,
+                            delay_index: 0.0,
+                            stop_count: 0,
+                        },
+                    ],
+                )]),
+            },
             ..Default::default()
         };
         let history = DetectorHistory::default();
