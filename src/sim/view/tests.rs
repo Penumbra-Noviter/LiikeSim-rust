@@ -918,6 +918,21 @@
         assert_eq!(d10.vehicle_num, 0, "无样本秒车辆数 0");
         assert_eq!(d10.average_speed, None, "无样本秒均速为 None（不是 -1.0）");
 
+        // `time_step != 0` 时仍取 `self.time` 的整秒桶，**不是** `current_time() = time + time_step`：
+        // 5 步后 time_step=0.5、current_time()=3.5（round 得 4），若投影误用 current_time 会读到第 4 秒空桶。
+        for _ in 0..5 {
+            sim.step();
+        }
+        assert!(
+            (sim.current_time() - 3.5).abs() < 1e-9,
+            "前提：current_time()=3.5，实得 {}",
+            sim.current_time()
+        );
+        let f_step = sim.view_frame(1);
+        let d30_step = f_step.detectors.iter().find(|d| d.id == 30).expect("采集点 30");
+        assert_eq!(d30_step.vehicle_num, 2, "time_step≠0 仍读第 3 秒桶（不是 current_time 的 3.5→4）");
+        assert_eq!(d30_step.average_speed, Some(15.0), "time_step≠0 仍读第 3 秒均速");
+
         // 换到第 4 秒：旧秒值不再出现。
         sim.set_test_time(4.0);
         let f4 = sim.view_frame(1);

@@ -739,7 +739,7 @@ pub fn draw_scale_bar(painter: &Painter, cam: &Camera, rect: Rect, scale_m: f64)
     true
 }
 
-/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人/NMV → 标注 → 比例尺）。
+/// 一次性绘制全部叠加层与标注（按图层顺序：覆盖层 → 采集点/RSU → 障碍物/行人/NMV → 采集点实时值 → 标注 → 比例尺）。
 pub fn draw_overlays(
     painter: &Painter,
     cam: &Camera,
@@ -750,11 +750,6 @@ pub fn draw_overlays(
 ) -> OverlayStats {
     let mut stats = OverlayStats::default();
     if let Some(frame) = frame {
-        if options.capture_points {
-            let (drawn, skipped) = draw_detector_values(painter, cam, rect, view, frame);
-            stats.detector_values_drawn = drawn;
-            stats.detector_values_skipped = skipped;
-        }
         if options.lane_overlays {
             let (drawn, skipped) = draw_lane_overlays(painter, cam, rect, view, frame);
             stats.overlays_drawn = drawn;
@@ -786,6 +781,11 @@ pub fn draw_overlays(
             let (drawn, skipped) = draw_nmv(painter, cam, rect, frame);
             stats.nmv_drawn = drawn;
             stats.nmv_skipped = skipped;
+        }
+        if options.capture_points {
+            let (drawn, skipped) = draw_detector_values(painter, cam, rect, view, frame);
+            stats.detector_values_drawn = drawn;
+            stats.detector_values_skipped = skipped;
         }
     }
     let (route_labels, connector_labels) = draw_labels(painter, cam, rect, view, options);
@@ -1385,64 +1385,93 @@ mod tests {
     #[test]
     fn draw_detector_values_renders_labels_and_respects_capture_layer() {
         use liikesim_rs::sim::view::{DetectorView, FrameEvents, FrameView};
+        fn texts_of(shape: &eframe::egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                eframe::egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                eframe::egui::Shape::Vec(v) => {
+                    for s in v {
+                        texts_of(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mk = |detectors: Vec<DetectorView>| FrameView {
+            schema_version: VIEW_SCHEMA_VERSION,
+            seq: 0,
+            sim_time: 0.0,
+            vehicles: Vec::new(),
+            events: FrameEvents { departed: Vec::new(), arrived: Vec::new() },
+            signals: Vec::new(),
+            lane_overlays: Vec::new(),
+            rsu: None,
+            obstacles: Vec::new(),
+            people: Vec::new(),
+            detectors,
+            nmv: Vec::new(),
+        };
+        let det = |id: i32, vehicle_num: i32, average_speed: Option<f64>| DetectorView {
+            id,
+            road_no: 1,
+            lane_no: 1,
+            vehicle_num,
+            average_speed,
+        };
         let ctx = eframe::egui::Context::default();
-        let raw = eframe::egui::RawInput::default();
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            let painter = ui.painter();
-            let mut cam = Camera::default();
+        let run = |frame: FrameView, options: LayerOptions| -> (OverlayStats, Vec<String>) {
+            let mut raw = eframe::egui::RawInput::default();
+            raw.screen_rect = Some(rect());
             let view = overlay_static();
+            let mut cam = Camera::default();
             cam.fit(&view.bounds, rect(), 10.0);
-            let mk = |detectors: Vec<DetectorView>| FrameView {
-                schema_version: VIEW_SCHEMA_VERSION,
-                seq: 0,
-                sim_time: 0.0,
-                vehicles: Vec::new(),
-                events: FrameEvents { departed: Vec::new(), arrived: Vec::new() },
-                signals: Vec::new(),
-                lane_overlays: Vec::new(),
-                rsu: None,
-                obstacles: Vec::new(),
-                people: Vec::new(),
-                detectors,
-                nmv: Vec::new(),
-            };
-            let frame = mk(vec![
-                DetectorView {
-                    id: 7,
-                    road_no: 1,
-                    lane_no: 1,
-                    vehicle_num: 3,
-                    average_speed: Some(8.25),
-                },
-                // 帧侧多出的检测器不参与静态采集点绘制。
-                DetectorView {
-                    id: 99,
-                    road_no: 1,
-                    lane_no: 1,
-                    vehicle_num: 1,
-                    average_speed: None,
-                },
-            ]);
-            assert_eq!(
-                draw_detector_values(painter, &cam, rect(), &view, &frame),
-                (1, 0),
-                "静态采集点 7 命中帧侧检测器 7 绘制标签"
-            );
-            let no_match = mk(Vec::new());
-            assert_eq!(
-                draw_detector_values(painter, &cam, rect(), &view, &no_match),
-                (0, 1),
-                "帧侧无对应检测器计 skipped"
-            );
-            // 随 capture_points 图层开关；关闭时计数归零。
-            let on = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &LayerOptions::default());
-            assert_eq!((on.detector_values_drawn, on.detector_values_skipped), (1, 0));
-            let off = LayerOptions {
-                capture_points: false,
-                ..LayerOptions::default()
-            };
-            let stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &off);
-            assert_eq!((stats.detector_values_drawn, stats.detector_values_skipped), (0, 0));
-        });
+            let mut stats = OverlayStats::default();
+            let out = crate::run_ui_headless(&ctx, raw, |ui| {
+                let painter = ui.painter();
+                stats = draw_overlays(painter, &cam, rect(), &view, Some(&frame), &options);
+            });
+            let mut texts = Vec::new();
+            for clipped in &out.shapes {
+                texts_of(&clipped.shape, &mut texts);
+            }
+            (stats, texts)
+        };
+        // 命中：静态采集点 7 ↔ 帧侧检测器 7（多出的 99 不参与），标签文本逐字断言。
+        let frame = mk(vec![det(7, 3, Some(8.26)), det(99, 1, None)]);
+        let (stats, texts) = run(frame.clone(), LayerOptions::default());
+        assert_eq!(
+            (stats.detector_values_drawn, stats.detector_values_skipped),
+            (1, 0)
+        );
+        assert!(
+            texts.iter().any(|t| t == "3辆 8.3m/s"),
+            "标签应为 `3辆 8.3m/s`，实得 {texts:?}"
+        );
+        // 均速 None → `—`（不是 -1.0 哨兵）。
+        let none_frame = mk(vec![det(7, 4, None)]);
+        let (_, texts) = run(none_frame, LayerOptions::default());
+        assert!(texts.iter().any(|t| t == "4辆 —"), "实得 {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("-1.0")),
+            "不得用 -1.0 哨兵，实得 {texts:?}"
+        );
+        // id 不匹配（帧侧 8 ≠ 静态 7）→ skipped 且不画标签（钉住按 id 匹配而非取首个）。
+        let mismatch = mk(vec![det(8, 9, Some(1.0))]);
+        let (stats, texts) = run(mismatch, LayerOptions::default());
+        assert_eq!(
+            (stats.detector_values_drawn, stats.detector_values_skipped),
+            (0, 1)
+        );
+        assert!(!texts.iter().any(|t| t.contains("9辆")), "实得 {texts:?}");
+        // 关闭 capture_points 图层：计数归零且不画标签。
+        let off = LayerOptions {
+            capture_points: false,
+            ..LayerOptions::default()
+        };
+        let (stats, texts) = run(frame, off);
+        assert_eq!(
+            (stats.detector_values_drawn, stats.detector_values_skipped),
+            (0, 0)
+        );
+        assert!(!texts.iter().any(|t| t.contains("辆")), "实得 {texts:?}");
     }
 }

@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 167 已消费 TD-238：四张既有编辑表未应用草稿编辑标脏并触发关闭确认；批次 166 已完成 NMV 上屏：`FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影）、`VIEW_SCHEMA_VERSION` 3→4 + ADR-16、GUI 图层 `LayerOptions.nmv`/`draw_nmv`/菜单「非机动车（NMV）」；批次 165 已完成车辆路径画布选线：右键路段新建 `carRoute`/追加 `staticCarRoutes`、原版整数平均流量分配、`typeId` 6/8/9 拒绝、双击复位起点、画布品红/蓝标记；批次 164 已完成车辆路径编辑 `carRoutes`/`staticCarRoutes` 三件套与 GUI 折叠表；批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；TD-232 NMV 完整复刻已随批次 161 落地；剩余候选见 `TECH_DEBT.md` TD-233），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 168 已完成检测器实时值上屏：`DetectorView` 增当前秒 `vehicle_num`/`average_speed`、`VIEW_SCHEMA_VERSION` 4→5 + ADR-17、GUI 采集点旁实时标签，同批 TD-233 按原版不落盘复核关闭；批次 167 已消费 TD-238：四张既有编辑表未应用草稿编辑标脏并触发关闭确认；批次 166 已完成 NMV 上屏：`FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影）、`VIEW_SCHEMA_VERSION` 3→4 + ADR-16、GUI 图层 `LayerOptions.nmv`/`draw_nmv`/菜单「非机动车（NMV）」；批次 165 已完成车辆路径画布选线：右键路段新建 `carRoute`/追加 `staticCarRoutes`、原版整数平均流量分配、`typeId` 6/8/9 拒绝、双击复位起点、画布品红/蓝标记；批次 164 已完成车辆路径编辑 `carRoutes`/`staticCarRoutes` 三件套与 GUI 折叠表；批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；TD-232 NMV 完整复刻已随批次 161 落地；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
@@ -70,6 +70,10 @@ python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --se
 批次 165（T-921A–C，车辆路径画布选线）：主库 `RouteEdit` 增只读 `type_id`（`typeId`，缺省 0）；GUI 车辆路径折叠区新增「画布选线（右键路段：起点/终点；双击复位起点）」复选框与状态提示。右键点击路段中心线 12 px 内：起点态创建父 `carRoute`（编号 max+1、`车辆路径{n}`、`nodeId` = 路段 `downNodeId`、`location` = 点击点沿车道中心线弧长），终点态给活动父追加 `staticCarRoutes`（编号 max+1、`静态车辆路径{n}`、`nodeId` = 父、`location` 弧长、同父 `volume` 按原版整数平均分配 `ratio=100/n`/末条取余：1→100、2→50/50、3→33/33/34）；`typeId∈{6,8,9}`（进口道/隧道/收费站）起点/终点均拒绝并提示；失败经 `EditorSnapshot` 回滚模型/草稿/dirty，一次成功落一步撤销；画布绘制品红起点/蓝色静态路径跨路短线 + 圆点 + `CR`/`SR` 标签（缺路段/车道/超里程计 skipped）；表格改父编号/删父/撤销后活动父自动同步或回退起点态；不改 `FrameView`/`VIEW_SCHEMA_VERSION`/默认仿真路径。原版起点 `typeId` 分支漏 `return`（弹提示后仍创建）与编号取「最后一条+1」的差异已在代码/路线笔记记录并修正。
 
 批次 166（T-922A–B，NMV 上屏 P1-5）：主库 `FrameView` 新增 `nmv: Vec<NmvView>`（`id`/`x`/`y`/`angle`（度）/`speed`/`type_id`/`external_controlled`，按 id 升序，只读投影 `NmvRuntime::agents()`；无运行时/无个体为空表），`VIEW_SCHEMA_VERSION` 3→4 且旧 schema 1/2/3 被拒（ADR-16）；`SOURCE_FIELD_BINDINGS` 增 `NmvAgent → NmvView`（`physics` ignored）18 条/17 DTO；GUI 新增 `LayerOptions.nmv`（默认开）、`OverlayStats.nmv_drawn/nmv_skipped`、`draw_nmv`（圆点 + 朝向短线、外部控制个体外圈、非有限坐标/角度计 skipped）与「图层/标注 → 非机动车（NMV）」复选框；不改 `src/sim.rs`/`Cargo.*`/`LS_*`，G1 逐字节不变。
+
+批次 167（T-923A–B，TD-238）：四张既有编辑表（NMV / 车辆输入 / 数据采集点 / 信号配时）的未应用草稿编辑（已有行与新增行）经 `.changed()` 置 `draft_table_changed` → `session.draft_dirty = true; mutated = true`（推撤销快照），关闭面板/退出触发未保存确认；`EditorSnapshot` 纳入 `new_*` 表单草稿与 `new_connector`；新增 headless egui 测试 `table_draft_edits_mark_dirty_and_guard_close`（`Event::Text` 覆四表 8 case + Cancel/撤销重做）。
+
+批次 168（T-924A–B，路线 A4 检测器实时值上屏）：`DetectorView` 增 `vehicle_num: i32`（当前秒 `num_at(self.time.round())`）与 `average_speed: Option<f64>`（`avg_at`，无样本 `None`；与 socket 1 s 窗口加权聚合口径区分），`VIEW_SCHEMA_VERSION` 4→5（ADR-17，旧 1/2/3/4 被拒）；GUI 新增 `render::draw_detector_values`（采集点菱形下方 `"{n}辆 {v:.1}m/s"` / `"{n}辆 —"`，随 `capture_points` 图层开关，`OverlayStats.detector_values_drawn/skipped`）；同批 TD-233 按原版不落盘复核关闭（候选区清零）。
 
 ## 验证
 

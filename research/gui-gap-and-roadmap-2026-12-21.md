@@ -14,7 +14,7 @@
 ## 一、结论摘要
 
 1. **主链已通，编辑覆盖仍窄**：Rust GUI 已有查看器（G0/G1）、运行期控制（G2）、结果分析（G3）与路网编辑（G4）。批次 162 已新增车辆输入、数据采集点、静态信号配时三张编辑表；批次 164 新增车辆路径与静态路径表；对原版 13 个左栏模块，按严格模块口径约 **7/13 有至少部分入口**（路段、节点坐标、信号配时、车辆输入、数据采集点、车辆路径、非机动车输入）；普通连接器是右键菜单能力，不计入左栏 13 项。已覆盖的 7 项中，路段和节点仍不完整，信号配时只编辑静态 XML，未覆盖独立信号灯头实体；车辆路径画布选线已补（批次 165：右键起点/终点、typeId 限制、流量平均分配、双击复位、画布标记），无画布删除/拖拽已有标记。路段类型、冲突区域、车型模板、绿化带、行人输入、断面仍无完整编辑能力。
-2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关；批次 166 已补 NMV 上屏（`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4 + ADR-16、`LayerOptions.nmv`/`draw_nmv`/菜单）。还未绘制 `FrameView.detectors` 的实时数值；RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做；NMV 未按类型分色/轨迹/检查器。
+2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关；批次 166 已补 NMV 上屏（`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4 + ADR-16、`LayerOptions.nmv`/`draw_nmv`/菜单）；批次 168 已补检测器实时值上屏（`DetectorView.vehicle_num/average_speed`、schema 5 + ADR-17、`draw_detector_values`）。剩余：RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做；NMV 未按类型分色/轨迹/检查器。
 3. **主库已解析、编辑层未开放的首批三项已完成**：车辆输入、数据采集点、静态信号配时均已由 T-918A/C 增加 DTO、校验、字段级写回与编辑表。静态信号配时目前只改 XML，不改变运行期当前信号；导入/导出独立配时 XML 尚未接线。下一批宜转向「能直接交付用户的发布包」和「具备模型/数据前置的编辑能力」，而不是重复立项这三张表。
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes` 文档表与画布选线已补（批次 164 T-920A/B + 批次 165 T-921A–C；无画布删除/拖拽标记）、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
@@ -91,7 +91,7 @@
 | A1 | 障碍物（落石多边形）不上屏 | ✅ 已完成（T-918B） | 落石多边形/圆点按可用几何绘制 | — |
 | A2 | 行人不上屏 | ✅ 已完成（T-918B） | 绘制行人点与速度方向 | — |
 | A3 | RSU 圆/控制区不上屏 | ✅ 已完成（T-918B） | 按所属路段首条车道中点近似定位覆盖圆；不是精确 RSU 坐标 | — |
-| A4 | 数据采集点/实时检测器值 | 部分：`StaticView.capture_points` 已在批次 162 上屏；`FrameView.detectors` 尚未绘制 | 采集点位置与编号可见；实时检测器值/状态仍只在结果面板 | S |
+| A4 | 数据采集点/实时检测器值 | ✅ 已完成（批次 162 静态采集点；批次 168 / T-924A 实时值） | `FrameView.detectors` 增当前秒 `vehicle_num`/`average_speed`（`VIEW_SCHEMA_VERSION` 4→5 + ADR-17），GUI `draw_detector_values` 在采集点旁显示 `"{n}辆 {v:.1}m/s"`（随 `capture_points` 图层）；历史曲线仍在结果面板 | — |
 | A5 | 车道运行期覆盖层无高亮 | ✅ 已完成（T-918B） | 封闭/限行/限速覆盖层按状态着色 | — |
 | A6 | NMV 智能体不上屏 | ✅ 已完成（批次 166 / T-922A，`7459736`） | `FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）、`VIEW_SCHEMA_VERSION` 3→4（ADR-16，旧 1/2/3 被拒）、GUI `LayerOptions.nmv`（默认开）/`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）/菜单「非机动车（NMV）」；未做类型分色/轨迹/检查器 | — |
 | A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 部分：路段/连接器编号开关与比例尺已完成；路口编号受 `NodeView` 无坐标限制 | 原版 `RootController.java:244-316,629-669`；节点编号需先补充可验证的位置来源 | S |
