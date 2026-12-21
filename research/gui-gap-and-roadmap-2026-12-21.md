@@ -1,6 +1,7 @@
 # GUI 板块缺口盘点与后续开展方向（调研笔记）
 
-- 初版日期：2026-12-21；本次复核：2026-12-21，仓库基线 `049f4ed`（批次 162 的 P0 已交付，后续 CI 修复已合入）。
+- 初版日期：2026-12-21；本次复核：2026-12-21，仓库基线 `049f4ed`（批次 162 的 P0 已交付，后续 CI 修复已合入）；
+  2026-12-22 补记：批次 166（T-922A–B）已交付 NMV 上屏（P1-5），基线 `7459736`。
 - 性质：研究笔记（非规范、非工单）。本次按当前工作区重排候选；任何开发项仍须从 `TO-TICKETS.md` 显式立项。
 - 一手来源：
   1. 本仓源码：`gui/src/*.rs`、`src/network.rs`、`src/network_edit.rs`、`src/sim/view.rs`、`README.md`、`DEV_LOG.md`、`TECH_DEBT.md`；
@@ -13,7 +14,7 @@
 ## 一、结论摘要
 
 1. **主链已通，编辑覆盖仍窄**：Rust GUI 已有查看器（G0/G1）、运行期控制（G2）、结果分析（G3）与路网编辑（G4）。批次 162 已新增车辆输入、数据采集点、静态信号配时三张编辑表；批次 164 新增车辆路径与静态路径表；对原版 13 个左栏模块，按严格模块口径约 **7/13 有至少部分入口**（路段、节点坐标、信号配时、车辆输入、数据采集点、车辆路径、非机动车输入）；普通连接器是右键菜单能力，不计入左栏 13 项。已覆盖的 7 项中，路段和节点仍不完整，信号配时只编辑静态 XML，未覆盖独立信号灯头实体；车辆路径画布选线已补（批次 165：右键起点/终点、typeId 限制、流量平均分配、双击复位、画布标记），无画布删除/拖拽已有标记。路段类型、冲突区域、车型模板、绿化带、行人输入、断面仍无完整编辑能力。
-2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关。还未绘制 `FrameView.detectors` 的实时数值；RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做。NMV 仍不在 `FrameView`，若需显示要增投影字段、升级 `VIEW_SCHEMA_VERSION` 并记录 ADR。
+2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关；批次 166 已补 NMV 上屏（`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4 + ADR-16、`LayerOptions.nmv`/`draw_nmv`/菜单）。还未绘制 `FrameView.detectors` 的实时数值；RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做；NMV 未按类型分色/轨迹/检查器。
 3. **主库已解析、编辑层未开放的首批三项已完成**：车辆输入、数据采集点、静态信号配时均已由 T-918A/C 增加 DTO、校验、字段级写回与编辑表。静态信号配时目前只改 XML，不改变运行期当前信号；导入/导出独立配时 XML 尚未接线。下一批宜转向「能直接交付用户的发布包」和「具备模型/数据前置的编辑能力」，而不是重复立项这三张表。
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes` 文档表与画布选线已补（批次 164 T-920A/B + 批次 165 T-921A–C；无画布删除/拖拽标记）、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
@@ -92,7 +93,7 @@
 | A3 | RSU 圆/控制区不上屏 | ✅ 已完成（T-918B） | 按所属路段首条车道中点近似定位覆盖圆；不是精确 RSU 坐标 | — |
 | A4 | 数据采集点/实时检测器值 | 部分：`StaticView.capture_points` 已在批次 162 上屏；`FrameView.detectors` 尚未绘制 | 采集点位置与编号可见；实时检测器值/状态仍只在结果面板 | S |
 | A5 | 车道运行期覆盖层无高亮 | ✅ 已完成（T-918B） | 封闭/限行/限速覆盖层按状态着色 | — |
-| A6 | NMV 智能体不上屏 | ❌ `src/sim/view.rs` 无 `nmv` 字段 | 需给 `FrameView` 加 NMV 投影、`VIEW_SCHEMA_VERSION` 3→4、ADR（参照 TD-219/TD-223 先例）；主库 `Simulator` 已持有 `NmvRuntime` | M |
+| A6 | NMV 智能体不上屏 | ✅ 已完成（批次 166 / T-922A，`7459736`） | `FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）、`VIEW_SCHEMA_VERSION` 3→4（ADR-16，旧 1/2/3 被拒）、GUI `LayerOptions.nmv`（默认开）/`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）/菜单「非机动车（NMV）」；未做类型分色/轨迹/检查器 | — |
 | A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 部分：路段/连接器编号开关与比例尺已完成；路口编号受 `NodeView` 无坐标限制 | 原版 `RootController.java:244-316,629-669`；节点编号需先补充可验证的位置来源 | S |
 | A8 | 倍速档位 8/10/20/30/60x | controller `MAX_SPEED=16` 且一步一帧 | 需要 worker「按 deadline 批量 step，每渲染帧只发 1 帧」的改造（原版 `SimulationScene$Refresh` 即累计阈值驱动，`F:\rs\docs\01 §5`） | M |
 | A9 | 检查器字段与选中对象类型 | `inspector_report` 只覆盖车辆+连接器（`gui/src/inspect.rs:125-135`） | 可扩到路段/信号/RSU 点击选中 | S–M |
@@ -114,7 +115,7 @@
 | 数据采集点 `dataCapturePoints` | ✅ 批次 162 | DTO/CRUD/写回/GUI 表与画布位置标记已做；仍可改善画布选点交互 | — |
 | 行人输入 / 行人区 / 斑马线 / 行人信号 | ❌ | 默认路网已有 `pedInfos/pedAreas/zebraCrossings/pedInputs`，但 `src/network.rs` 解析命中 0；`ZebraLineService` 34.8 KB（含画布框选、行人仿真开关） | L |
 | 断面 `transects` | ❌ | 主库无解析；`TransectService` 14.1 KB（含画布 marker 位置） | M |
-| 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；但 NMV 不上画布（见 A6） | — | — |
+| 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | 运行期目标限速可设；**静态放置/新增 RSU（右键「新增RSU」）/RSU 属性编辑**无 | 主库 `Network.rsu: Option<Rsu>` 已解析；需 `network_edit` 增 RSU 编辑 | S–M |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
 | （附加）其他 XML 段 | `expectedSpeeds`/`queueCounters`/`trunklines`/`droneRoutes` 等无编辑入口 | 原版多已在 FXML 中被注释（未启用），优先级低 | — |
@@ -144,7 +145,7 @@
 |---|---|
 | GUI 未进 `dist/` 发布包 | ✅ 已完成（批次 163 / T-919B）：`scripts/package_gui_dist.ps1` 产出 `dist\liikesim-gui-0.1.0-win64.zip`（exe/使用说明/OFL/样例路网/BUILD_INFO/SHA256SUMS），不改 headless `package_dist.ps1` 产物与说明 |
 | CI 无真实窗口/GPU 上屏 job；当前有 Windows GUI debug+release build/test 与无窗 egui 基准 | `.github/workflows/ci.yml`（批次 163 增 debug test）；`research/gui-g0-3-decision.md`；真实窗口/归档冒烟由本地 `tools/gui_smoke_check.py [--archive]` 运行（批次 163 新增归档模式） |
-| GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 166 绿，CI 双档覆盖 |
+| GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 180 绿（批次 166 后），CI 双档覆盖 |
 | 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
 | 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233（候选区唯一 GUI 项，待产品裁决） |
@@ -173,7 +174,7 @@
 2. **完成 GUI 验证闭环**（✅ 批次 163 / T-919A `a94eb6d`）：18 条 debug `TexturesDelta` 失败根因 = 无头 `ctx.run_ui` 的 `FullOutput.textures_delta` 未清空触发 epaint debug Drop 断言；已修（测试 helper + bench 生产输出清空 + 回归测试），CI `gui` job 同时跑 debug 与 release 测试；`gui_smoke_check.py` 增 `--archive` 对发布包干净解压目录做窗口冒烟。**剩余边界**：CI 真实窗口/GPU job 仍不做（runner 桌面能力未证），真实窗口由本地复验。
 3. **信号配时 XML 导入/导出**（✅ 批次 163 / T-919C `c1ac97d`）：真实原版格式已核对（`example_timing_zl.decoded.xml` 入库为 `tools/golden/timing_xml/example_timing_zl.xml`）；主库 `NetworkEditModel::export_signal_timing_xml`/`import_signal_timings_xml`（明文/Base64/整份路网、6 必填 + `pedPhaseState`/`offset` 缺省、失败原子、真实样例 8 条往返）；GUI 信号配时区导入/导出入口与撤销接线。**剩余边界**：导入空 `<signalTimings/>` 拒绝（不清空）；只改静态 XML、不改运行期当前信号；原版控制机/配时计算仍属产品裁决。
 4. **车辆路径编辑**（✅ 批次 164 / T-920A `7d5c540`+评审修复 `9a2bc1d` + T-920B `0825961`+评审修复 `92bc03e`）：主库 `CarRouteEdit`/`StaticCarRouteEdit` DTO、`car_routes()/static_car_routes()` 视图与 CRUD/校验（`carRouteNo` 唯一、同父 `staticCarRouteNo` 唯一、`static.carRouteNo==parent`、`roadNo`/`desRoadNo` 必须存在、`volume` 非负整数、父编号变更级联、失败原子不改文档/表/dirty）；GUI 车辆路径折叠表 + 按父展开静态路径表（新增/应用/删除、撤销/差异/保存、草稿关闭确认、差异按编号匹配）；真实默认路网 2 父各 1 子 + `example_net_zl.decoded.xml` 4 父各 3 子片段往返通过。**画布选线**（✅ 批次 165 / T-921A `bc56409` + T-921B `038f0c7` + T-921C `ad016f5`）：`RouteEdit.type_id` 只读；右键路段创建起点/追加静态终点（`location` 沿车道中心线弧长、`nodeId` 取路段 `downNodeId`/父节点、编号 max+1、同父 `volume` 整数平均分配、`typeId∈{6,8,9}` 起点/终点拒绝、双击复位起点、品红/蓝跨路标记、失败回滚/一步撤销）；`car_route_pick_parent` 不入撤销快照，表格改号/删父/撤销后按有效父回退起点态。**剩余边界**：画布删除/拖拽已有标记未做（表格删除已支持）；原版起点 `typeId` 分支漏 `return` 与编号取「最后一条+1」按修正处理（文档记录）；`volume` 允许 >100（真实样例 raw 值，原版读取按同父累计截断，本编辑器保序不截断），相对流量合计≠100% 仅 GUI 提示、不阻断编辑。
-5. **NMV 上屏**（依赖：产品确认是否需要显示；需新增只读视图字段）。若纳入，先 ADR 定义 schema 与生命周期，再增 `FrameView` 投影/版本和 GUI 图元。验收：启用 NMV 路网可观察到稳定身份与位置；旧 schema 被拒；无 NMV 路网 G1 不变。需产品裁决后立项。
+5. **NMV 上屏**（✅ 批次 166 / T-922A–B，`7459736`）：`FrameView` 新增 `nmv: Vec<NmvView>`（`id`/`x`/`y`/`angle`（度）/`speed`/`type_id`/`external_controlled`，按 id 升序；无运行时/无个体为空表），`VIEW_SCHEMA_VERSION` 3→4 + ADR-16，旧 schema 1/2/3 被拒；`SOURCE_FIELD_BINDINGS` 增 `NmvAgent → NmvView`（18 条/17 DTO）；GUI 新增 `LayerOptions.nmv`（默认开）、`OverlayStats.nmv_drawn/nmv_skipped`、`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）与「图层/标注 → 非机动车（NMV）」复选框；不改 `src/sim.rs`/`Cargo.*`/`LS_*`，G1 逐字节不变。剩余边界：类型分色/图例/轨迹/选中检查器未做。
 
 ### P2（依赖领域数据、交互设计或产品裁决）
 
@@ -187,7 +188,7 @@
 
 1. ~~先做 **GUI 发布包与验证闭环**~~ ✅ 批次 163（T-919A/B，`a94eb6d`/`51cdc57`）已完成；剩余仅 CI 真实窗口 job（未证 runner 桌面能力，本地复验）。
 2. ~~再做 **信号配时 XML 导入/导出**~~ ✅ 批次 163（T-919C，`c1ac97d`）已完成。
-3. 下一步候选：**NMV 上屏（P1-5）**（尚未立项；需先产品确认 + ADR 定义 `FrameView` schema 与生命周期，旧 schema 被拒；车辆路径编辑 P1-4 已由批次 164 完成文档表、批次 165 完成画布选线，剩余仅画布删除/拖拽已有标记等增强）。大型编辑模块随后按真实样例和引用复杂度逐项拆分。
+3. ~~下一步候选：**NMV 上屏（P1-5）**~~ ✅ 批次 166（T-922A–B，`7459736`）已交付：`FrameView.nmv`、schema 4 + ADR-16、GUI 图层与测试；车辆路径编辑 P1-4 已由批次 164 完成文档表、批次 165 完成画布选线，剩余仅画布删除/拖拽已有标记等增强。大型编辑模块随后按真实样例和引用复杂度逐项拆分。
 
 上述是研究建议，不代表已立项。当前 GUI 技术债候选：TD-233 应急车道跨 reload 持久化属于偏离原版的 XML 扩展，需单独产品裁决；TD-238 既有编辑表（NMV/车辆输入/采集点/信号配时）未应用草稿不触发关闭确认（批次 164 评审发现，车辆路径表已补守卫），均不并入默认顺序。
 
@@ -216,6 +217,6 @@ print(txt)
 
 - 原版菜单/右键/倍速/加密解密：`F:\rs\decompiled\com\nj\simapp\layout\RootLayout.java:283-553,752-1050,1234-1251`、`jfxcontroller\RootController.java:244-316,467-512,629-669`。
 - 当前 GUI 顶栏/速度/绘制入口：`gui/src/app.rs:38,504-513,601-645`；`gui/src/controller.rs:26-28,158-161,553-595`；`gui/src/render.rs:115-223`。
-- 当前编辑模型：`src/network_edit.rs:18-222`；主库路网字段：`src/network.rs` `pub struct Network`；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 3`，`view.rs:59`）。
+- 当前编辑模型：`src/network_edit.rs:18-222`；主库路网字段：`src/network.rs` `pub struct Network`；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 4`，批次 166 / ADR-16 起；`FrameView.nmv` 为 NMV 投影）。
 - 默认路网 XML 段计数（`runs/highM_decoded.xml`，base64 解包后）：`lane 11, connector 6, carInput 6, vehicleProperties 6, obu 6, route 5, signalTiming 4, rdConnector 3, node 2, carRoute 2, staticCarRoutes 2, rsu 1, trunkLine 1, pedInfos 1, pedAreas 1, zebraCrossings 1, pedInputs 1`。
 - 既有决策/矩阵：`research/gui-g0-3-decision.md`、`research/gui-g3-results-matrix.md`、`research/gui-g4-road-editor-matrix.md`、`TECH_DEBT.md`（候选区仅剩 TD-233）。
