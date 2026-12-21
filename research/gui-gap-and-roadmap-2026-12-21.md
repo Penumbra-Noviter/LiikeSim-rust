@@ -74,10 +74,10 @@
 
 | 块 | 现状 | 证据 |
 |---|---|---|
-| 查看器 | 默认/打开路网；播放/暂停/单步/复位；0.5/1/2/4x；画布及批次 162 的障碍物/行人/RSU/采集点/车道覆盖层/编号/比例尺；车辆检查器、信号面板、事件面板、实时曲线；最近路网记录已落盘 | `README.md`；`gui/src/{app,render,interp,inspect,signals,events,plot,fonts,net_picker,prefs}.rs` |
+| 查看器 | 默认/打开路网；播放/暂停/单步/复位；0.5–60x；画布及批次 162 的障碍物/行人/RSU/采集点/车道覆盖层/编号/比例尺（批次 166 NMV、168 检测器实时值）；车辆检查器、信号面板、事件面板、实时曲线；最近路网记录已落盘 | `README.md`；`gui/src/{app,render,interp,inspect,signals,events,plot,fonts,net_picker,prefs}.rs` |
 | 运行期控制 | 信号相位切换/状态/时长、车道限速/开闭/限行、RSU 目标限速、障碍物（仅落石，主库 `ROCK_TYPE` 硬编码「落石」）、行人添加/移动/移除（待落地语义）；控制结果日志（50 条） | `gui/src/{control,control_panel}.rs`；`src/obstacle.rs:30-44` |
 | 结果分析 | 9 张全局图（6 原 + 相位通行能力/相位延误/路口总延误）＋输入路段/车道后的 3 张周期图；CSV 导出（queue/trajectory；周期 simdelay/simStopTimes）；单图 SVG/PNG | `research/gui-g3-results-matrix.md`；`gui/src/{results,results_panel,chart_export}.rs` |
-| 路网编辑（G4） | 路段/车道/几何/节点坐标/普通连接器/NMV/车辆输入/采集点/静态信号配时表；撤销重做（100 步）、差异预览、保存/另存为/重载与校验写回；最近编辑文件列表已落盘，撤销栈不落盘 | `gui/src/road_editor.rs`；`src/network_edit.rs`；`research/gui-g4-road-editor-matrix.md` |
+| 路网编辑（G4） | 路段/车道/几何/节点坐标/普通连接器/NMV/车辆输入/采集点/静态信号配时表/RSU 表；撤销重做（100 步）、差异预览、保存/另存为/重载与校验写回；最近编辑文件列表已落盘，撤销栈不落盘 | `gui/src/road_editor.rs`；`src/network_edit.rs`；`research/gui-g4-road-editor-matrix.md` |
 | 文件与验证 | 加密/解密对话框；最近路网/最近编辑文件列表写入配置；CI GUI release 构建/测试/无窗布局基准；本地窗口冒烟与 WorkingSet 检查 | `gui/src/{netfile,prefs}.rs`；`.github/workflows/ci.yml`；`research/gui-g0-3-decision.md` |
 
 ---
@@ -116,7 +116,7 @@
 | 行人输入 / 行人区 / 斑马线 / 行人信号 | ❌ | 默认路网已有 `pedInfos/pedAreas/zebraCrossings/pedInputs`，但 `src/network.rs` 解析命中 0；`ZebraLineService` 34.8 KB（含画布框选、行人仿真开关） | L |
 | 断面 `transects` | ❌ | 主库无解析；`TransectService` 14.1 KB（含画布 marker 位置） | M |
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
-| （附加）RSU 静态 | 运行期目标限速可设；**静态放置/新增 RSU（右键「新增RSU」）/RSU 属性编辑**无 | 主库 `Network.rsu: Option<Rsu>` 已解析；需 `network_edit` 增 RSU 编辑 | S–M |
+| （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
 | （附加）其他 XML 段 | `expectedSpeeds`/`queueCounters`/`trunklines`/`droneRoutes` 等无编辑入口 | 原版多已在 FXML 中被注释（未启用），优先级低 | — |
 
@@ -148,7 +148,7 @@
 | GUI debug 全量测试 18 条既有 egui `TexturesDelta` 断言失败 | ✅ 已修（批次 163 / T-919A）：无头 `run_ui` 输出显式清空 `textures_delta`；debug/release 各 180 绿（批次 166 后），CI 双档覆盖 |
 | 无吸附/搜索/撤销历史持久化 | 最近编辑文件列表已落盘；撤销/重做栈仍不持久化；吸附/搜索未做 |
 | `gui/src/road_editor.rs` 2,953 行、`app.rs` 1,272 行、`control.rs` 1,064 行；编辑面板仍集中在一个模块 | 行数统计（`Get-Content | Measure-Object -Line`） |
-| 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233（候选区唯一 GUI 项，待产品裁决） |
+| 应急车道 `emergency` 不落盘（原版行为；产品要求跨 reload 保留需扩 XML 属性） | `TECH_DEBT.md` TD-233 已按原版不落盘复核关闭（批次 168） |
 | 右侧「结果分析」需手动「刷新」；无原版「仿真结束自动弹结果」 | `reference/known-differences.md #42`；`gui/src/results_panel.rs` |
 
 ---
@@ -161,10 +161,10 @@
 
 | 原 P0 项 | 当前结果 | 未覆盖边界 |
 |---|---|---|
-| 画布叠加层、标注与比例尺 | ✅ T-918B | 未画实时 detector 数值；RSU 坐标近似；NodeView 无坐标所以没有路口编号 |
+| 画布叠加层、标注与比例尺 | ✅ T-918B | 检测器实时值（批次 168）与 NMV（批次 166）已补；RSU 坐标近似；NodeView 无坐标所以没有路口编号 |
 | 车辆输入/采集点/静态信号配时编辑 | ✅ T-918A/C | 信号配时只改 XML；独立 XML 导入/导出未接线 |
 | 加密/解密、最近文件与编辑历史落盘 | ✅ T-918D | 最近文件列表已持久化；撤销栈与全局历史记录未持久化 |
-| GUI 发布与测试卫生 | ⏳ 未做 | GUI 未进 dist；CI 无真实窗口/GPU job；18 条 debug `TexturesDelta` 失败仍待调查 |
+| GUI 发布与测试卫生 | ✅ 已完成（批次 163 / T-919A–B） | GUI 已进 dist；CI 双档测试 + 无窗基准；真实窗口由本地 `gui_smoke_check.py` 复验 |
 
 验收证据：GUI release 163/163、`gate --full` 13/13、窗口冒烟 PASS、G1 不变；详见 `DEV_LOG.md`〈批次 162〉和 `TO-TICKETS.md`。
 
@@ -190,7 +190,7 @@
 2. ~~再做 **信号配时 XML 导入/导出**~~ ✅ 批次 163（T-919C，`c1ac97d`）已完成。
 3. ~~下一步候选：**NMV 上屏（P1-5）**~~ ✅ 批次 166（T-922A–B，`7459736`）已交付：`FrameView.nmv`、schema 4 + ADR-16、GUI 图层与测试；车辆路径编辑 P1-4 已由批次 164 完成文档表、批次 165 完成画布选线，剩余仅画布删除/拖拽已有标记等增强。大型编辑模块随后按真实样例和引用复杂度逐项拆分。
 
-上述是研究建议，不代表已立项。当前 GUI 技术债候选：TD-233 应急车道跨 reload 持久化属于偏离原版的 XML 扩展，需单独产品裁决；TD-238 既有编辑表（NMV/车辆输入/采集点/信号配时）未应用草稿不触发关闭确认（批次 164 评审发现，车辆路径表已补守卫），均不并入默认顺序。
+上述是研究建议，不代表已立项。技术债候选区已清零（TD-233 应急车道按原版不落盘、TD-238 既有编辑表草稿守卫均已在批次 168 / 167 复核关闭）。
 
 ---
 
@@ -198,7 +198,7 @@
 
 - **G1 护栏**：编辑层只能经 `NetworkDoc` 字段级写回（`research/gui-g4-road-editor-matrix.md §4`）；默认构建轨迹 89,437,420 B 的 SHA256 是最终判据，不调用新编辑路径即逐字节不变。
 - **视图 schema 升级**：任何 `FrameView/StaticView` 新字段（NMV 上屏）都要 `VIEW_SCHEMA_VERSION` +1、ADR、`API-SURFACE:` 声明、旧版本拒绝测试（TD-219/TD-223 的先例）。
-- **原版语义边界**：`<node x/y/z>` 只是元数据；`emergency` 按原版不落盘（TD-233 待产品裁决）；行人/非机动车运行期约束见 `known-differences.md #35/#37/#38`。
+- **原版语义边界**：`<node x/y/z>` 只是元数据；`emergency` 按原版不落盘（TD-233 已复核关闭）；行人/非机动车运行期约束见 `known-differences.md #35/#37/#38`。
 - **不伪造**：`SimulationSettings` 的模型选择在原版是跟驰/换道模型切换，本仓内核只有一套 Krauss+LC2013，不能只做界面下拉而不生效。
 
 ---
@@ -217,6 +217,6 @@ print(txt)
 
 - 原版菜单/右键/倍速/加密解密：`F:\rs\decompiled\com\nj\simapp\layout\RootLayout.java:283-553,752-1050,1234-1251`、`jfxcontroller\RootController.java:244-316,467-512,629-669`。
 - 当前 GUI 顶栏/速度/绘制入口：`gui/src/app.rs:38,504-513,601-645`；`gui/src/controller.rs:26-28,158-161,553-595`；`gui/src/render.rs:115-223`。
-- 当前编辑模型：`src/network_edit.rs:18-222`；主库路网字段：`src/network.rs` `pub struct Network`；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 4`，批次 166 / ADR-16 起；`FrameView.nmv` 为 NMV 投影）。
+- 当前编辑模型：`src/network_edit.rs` `NetworkEditModel`；主库路网字段：`src/network.rs` `pub struct Network`；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 5`，批次 168 / ADR-17 起；`FrameView.nmv` 为 NMV 投影、`FrameView.detectors[].vehicle_num/average_speed` 为当前秒检测器值）。
 - 默认路网 XML 段计数（`runs/highM_decoded.xml`，base64 解包后）：`lane 11, connector 6, carInput 6, vehicleProperties 6, obu 6, route 5, signalTiming 4, rdConnector 3, node 2, carRoute 2, staticCarRoutes 2, rsu 1, trunkLine 1, pedInfos 1, pedAreas 1, zebraCrossings 1, pedInputs 1`。
-- 既有决策/矩阵：`research/gui-g0-3-decision.md`、`research/gui-g3-results-matrix.md`、`research/gui-g4-road-editor-matrix.md`、`TECH_DEBT.md`（候选区仅剩 TD-233）。
+- 既有决策/矩阵：`research/gui-g0-3-decision.md`、`research/gui-g3-results-matrix.md`、`research/gui-g4-road-editor-matrix.md`、`TECH_DEBT.md`（候选区已清零）。

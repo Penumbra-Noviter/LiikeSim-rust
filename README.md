@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 169 已完成高倍速：速度档位扩到 0.5–60x（含原版 1/2/4/8/10/20/30/60），worker 改为批量步进 + 16 ms 帧节流，`step_batch` 连推 N 步只构建一帧；批次 168 已完成检测器实时值上屏：`DetectorView` 增当前秒 `vehicle_num`/`average_speed`、`VIEW_SCHEMA_VERSION` 4→5 + ADR-17、GUI 采集点旁实时标签，同批 TD-233 按原版不落盘复核关闭；批次 167 已消费 TD-238：四张既有编辑表未应用草稿编辑标脏并触发关闭确认；批次 166 已完成 NMV 上屏：`FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影）、`VIEW_SCHEMA_VERSION` 3→4 + ADR-16、GUI 图层 `LayerOptions.nmv`/`draw_nmv`/菜单「非机动车（NMV）」；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包、debug/CI 验证闭环与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 170 已完成 RSU 静态编辑：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `Network::handle_rsu`、未知属性/未知子节点保留）+ GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认）；批次 169 已完成高倍速：速度档位扩到 0.5–60x（含原版 1/2/4/8/10/20/30/60），worker 改为批量步进 + 16 ms 帧节流；批次 168 已完成检测器实时值上屏：`DetectorView` 增当前秒 `vehicle_num`/`average_speed`、`VIEW_SCHEMA_VERSION` 4→5 + ADR-17、GUI 采集点旁实时标签，同批 TD-233 按原版不落盘复核关闭；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
@@ -76,6 +76,8 @@ python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --se
 批次 168（T-924A–B，路线 A4 检测器实时值上屏）：`DetectorView` 增 `vehicle_num: i32`（当前秒 `num_at(self.time.round())`）与 `average_speed: Option<f64>`（`avg_at`，无样本 `None`；与 socket 1 s 窗口加权聚合口径区分），`VIEW_SCHEMA_VERSION` 4→5（ADR-17，旧 1/2/3/4 被拒）；GUI 新增 `render::draw_detector_values`（采集点菱形下方 `"{n}辆 {v:.1}m/s"` / `"{n}辆 —"`，随 `capture_points` 图层开关，`OverlayStats.detector_values_drawn/skipped`）；同批 TD-233 按原版不落盘复核关闭（候选区清零）。
 
 批次 169（T-925A–B，路线 A8 高倍速）：`MAX_SPEED` 16→60，速度档位 `[0.5, 1, 2, 4, 8, 10, 20, 30, 60]`；worker 调度改为 `next_step` 截止 + `steps_due` 批量补步（上限 64/次）+ `next_frame` 帧节流（16 ms ≈60 fps）；新增 `WorkerCore::step_batch(n)`（连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停）；`seq` 仍为物理步计数。
+
+批次 170（T-926A–B，RSU 静态编辑）：主库 `RsuEdit`（`name/rsu_no/x/y/radius/road_no/enabled`，XML `rsuName/rsuNo/location="[x,y]"/radius/roadNo/status`）+ `NetworkEditModel::rsu()/add_rsu/update_rsu/remove_rsu`（取最后一条有效 `<rsu>`、读取口径对齐 `Network::handle_rsu`，未知属性与其他 `<rsu>` 原样保留，校验失败不改模型）；GUI `road_editor` 新增 `RsuRow` 草稿、「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
 
 ## 验证
 
