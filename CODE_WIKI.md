@@ -33,7 +33,7 @@ src/
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
                  （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`/`CarInputEdit`/
-                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`/`GreenbeltEdit`/`TransectEdit`/`QueueCounterEdit`/`ExpectedSpeedEdit`；
+                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`/`GreenbeltEdit`/`TransectEdit`/`QueueCounterEdit`/`ExpectedSpeedEdit`/`PedAreaEdit`/`PedInputEdit`；
                  `RsuEdit` 批次 170 / T-926A：取 `<rsus>` 最后一条有效 `<rsu>`（读取口径对齐 `Network::handle_rsu`），
                  `rsuName/rsuNo/location="[x,y]"/radius/roadNo/status`，未知属性与其他 `<rsu>` 保留，
                  `rsu()/add_rsu/update_rsu/remove_rsu`；`GreenbeltEdit` 批次 175 / T-931A：`<greenbelts><greenbelt>`
@@ -46,6 +46,9 @@ src/
                  `ExpectedSpeedEdit` 批次 178 / T-934A：`<expectedSpeeds><expectedSpeed>` 15 属性
                  `id/startTime/endTime/roadNo/laneNo/esNo/esName/location/esDistribution1..6/nodeId` 增删改查
                  （未知属性/子节点保留）；
+                 `PedAreaEdit`/`PedInputEdit` 批次 181 / T-937A：`<pedInfos>/<pedAreas>/<area>`（`id/length/x/y`）与
+                 `<pedInfos>/<pedInputs>/<pedInput>`（`areaId/nodeId/startTime/endTime/volume`）增删改查（嵌套段
+                 helper；未知属性/子节点保留；空子段/空 `<pedInfos>` 按层移除）；
                  `RouteEdit.type_id` 只读
                  `typeId`（批次 165 / T-921A，车辆路径画布选线拒绝 6/8/9））、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
@@ -228,7 +231,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 7142 |
+| `src/network_edit.rs` | 7181 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -282,7 +285,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **62679** |
+| **合计** | **62718** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

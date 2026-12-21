@@ -2578,10 +2578,22 @@ impl NetworkEditModel {
         Ok(())
     }
 
-    /// 按索引删除行人区；删空子段移除 `<pedAreas>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
+    /// 按索引删除行人区；被行人输入引用时拒绝（先删除/改绑引用方）。
+    /// 删空子段移除 `<pedAreas>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
     pub fn remove_ped_area(&mut self, index: usize) -> Result<(), String> {
         if index >= self.ped_areas.len() {
             return Err(format!("行人区索引越界: {index}"));
+        }
+        let area_id = self.ped_areas[index].id;
+        let refs = self
+            .ped_inputs
+            .iter()
+            .filter(|input| input.area_id == area_id)
+            .count();
+        if refs > 0 {
+            return Err(format!(
+                "行人区 {area_id} 仍被 {refs} 条行人输入引用，先删除/改绑行人输入"
+            ));
         }
         if !remove_nested_child_preserving_unknown(
             &mut self.doc,
@@ -7074,10 +7086,15 @@ mod tests {
         assert_eq!(model.ped_areas().len(), 3);
         assert_eq!(model.ped_inputs().len(), 2);
         assert!(model.dirty());
-        // 删除一条行人区（未知子节点保留 <pedInfos>）。
+        // 删除一条行人区（id=1，无输入引用；未知子节点保留 <pedInfos>）。
         model.remove_ped_area(0).expect("删除行人区");
         assert_eq!(model.ped_areas().len(), 2);
         assert!(model.doc().to_xml().contains("<zebraCrossing"));
+        // 被行人输入引用的行人区（id=2，input[0].area_id=2）删除必须拒绝且不改模型。
+        let before_reject = model.ped_areas().to_vec();
+        let err = model.remove_ped_area(1).expect_err("被引用行人区应拒绝删除");
+        assert!(err.contains("引用"), "{err}");
+        assert_eq!(model.ped_areas(), before_reject);
         // 写盘 + 回读。
         let dir = std::env::temp_dir().join(format!("liikesim_ped_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -7133,10 +7150,32 @@ mod tests {
             r#"<root><routes/><pedInfos><pedAreas><area id="1" length="1" x="0" y="0"/></pedAreas><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="2"/></pedInputs></pedInfos></root>"#,
         )
         .expect("仅 pedInputs");
-        only_inputs.remove_ped_area(0).expect("删 area");
-        assert!(only_inputs.doc().to_xml().contains("<pedInfos>"), "还有 pedInputs 保留外层");
         only_inputs.remove_ped_input(0).expect("删 input");
+        assert!(only_inputs.doc().to_xml().contains("<pedInfos>"), "还有 pedAreas 保留外层");
+        only_inputs.remove_ped_area(0).expect("删 area");
         let out = only_inputs.doc().to_xml();
         assert!(!out.contains("<pedInfos>"), "删空应移除外层段: {out}");
+        // 失败不改 dirty（干净模型）。
+        let mut clean = NetworkEditModel::from_text("<root><routes/></root>").expect("空");
+        assert!(clean
+            .add_ped_area(PedAreaEdit {
+                id: 0,
+                length: 1.0,
+                x: 0.0,
+                y: 0.0,
+            })
+            .is_err());
+        assert!(!clean.dirty(), "校验失败不得标脏");
+        // <pedAreas> 内未知子节点保留：删最后一条 area 后子段与未知子节点仍在。
+        let mut nested_unknown = NetworkEditModel::from_text(
+            r#"<root><routes/><pedInfos><pedAreas><area id="1" length="1" x="0" y="0"/><foo a="1"/></pedAreas></pedInfos></root>"#,
+        )
+        .expect("嵌套未知子节点");
+        nested_unknown.remove_ped_area(0).expect("删除 area");
+        let out = nested_unknown.doc().to_xml();
+        assert!(
+            out.contains("<pedAreas>") && out.contains("<foo a=\"1\"/>"),
+            "子段有未知子节点时不得整段删除: {out}"
+        );
     }
 }

@@ -6802,6 +6802,7 @@ mod tests {
             (egui::Id::unique(("road_editor_expected_speed", 0usize, 0usize)), "期望速度"),
             (egui::Id::unique(("road_editor_ped_area", 0usize, 0usize)), "行人区"),
             (egui::Id::unique(("road_editor_ped_input", 0usize, 0usize)), "行人输入"),
+            (egui::Id::unique(("road_editor_ped_input_new", 0usize)), "行人输入新增表单"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -7872,9 +7873,14 @@ mod tests {
         assert_eq!(ed.session.as_ref().unwrap().ped_inputs.len(), 2);
         assert!(ed.undo());
         assert_eq!(ed.session.as_ref().unwrap().ped_areas.len(), 2);
-        // 删除行人区（未删输入引用）→ 撤销
+        assert_eq!(
+            ed.session.as_ref().unwrap().ped_inputs.len(),
+            1,
+            "撤销恢复行人输入草稿数组"
+        );
+        // 删除行人区（id=1，无输入引用）→ 撤销
         let before_remove = ed.session.as_ref().unwrap().snapshot();
-        assert!(ed.apply_command(EditorCommand::RemovePedArea(1)).mutated);
+        assert!(ed.apply_command(EditorCommand::RemovePedArea(0)).mutated);
         ed.session.as_mut().unwrap().push_undo(before_remove);
         assert!(ed.diff_lines().iter().any(|l| l.contains("行人区 删除")));
         assert!(ed.undo());
