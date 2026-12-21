@@ -222,6 +222,41 @@ pub fn install_system_cjk_font(ctx: &Context) -> bool {
     true
 }
 
+/// 单次 `LoadNetwork` 的 UI 侧握手状态：发出请求时登记目标路径，新 `Static` 到达确认成功，
+/// `Error` / 取消 / 复位负责清理。`GuiApp` 不直接改写待定路径。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LoadTransaction {
+    pending: Option<PathBuf>,
+}
+
+impl LoadTransaction {
+    /// 发起一次加载：登记等待 `Static` 确认的路径（覆盖尚未确认的旧请求）。
+    fn begin(&mut self, path: PathBuf) {
+        self.pending = Some(path);
+    }
+
+    /// 当前等待确认的路径（测试用）。
+    #[cfg(test)]
+    fn pending_path(&self) -> Option<&std::path::Path> {
+        self.pending.as_deref()
+    }
+
+    /// 新 `Static` 到达：取走待确认路径；无待定请求时返回 `None`。
+    fn confirm_on_static(&mut self) -> Option<PathBuf> {
+        self.pending.take()
+    }
+
+    /// worker 报错：失败请求不再等待确认。
+    fn fail(&mut self) {
+        self.pending = None;
+    }
+
+    /// 用户取消/复位：放弃等待确认（不改变 worker 已收到的命令）。
+    fn cancel(&mut self) {
+        self.pending = None;
+    }
+}
+
 /// GUI 应用。
 pub struct GuiApp {
     handle: WorkerHandle,
@@ -244,8 +279,8 @@ pub struct GuiApp {
     net_path: PathBuf,
     /// 路网文件选择器状态（界面内对话框）。
     picker: NetworkPicker,
-    /// 已发出 `LoadNetwork`、等待新 epoch 的 `Static` 确认成功的路径。
-    pending_load: Option<PathBuf>,
+    /// 已发出 `LoadNetwork`、等待新 epoch 的 `Static` 确认成功的加载事务。
+    load_tx: LoadTransaction,
     /// 运行期控制面板（浮窗开关 + 输入 + 结果日志）。
     controls: ControlPanel,
     /// 结果分析面板（右侧停靠；快照、六类图与导出）。
@@ -304,7 +339,7 @@ impl GuiApp {
             history: SeriesHistory::default(),
             net_path,
             picker: NetworkPicker::default(),
-            pending_load: None,
+            load_tx: LoadTransaction::default(),
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
             editor: RoadEditor::default(),
@@ -334,14 +369,54 @@ impl GuiApp {
         self.draw_stats
     }
 
+    /// 发起一次路网加载请求并登记事务（外部统一入口：编辑器/关闭保存/picker 都走这里）。
+    fn request_load(&mut self, path: PathBuf) {
+        self.load_tx.begin(path.clone());
+        let _ = self.handle.send(SimCommand::LoadNetwork(path));
+    }
+
+    /// 文件选择器确认加载：清旧错误后发起加载。
+    fn request_picker_load(&mut self, path: PathBuf) {
+        self.picker.last_error = None;
+        self.request_load(path);
+    }
+
+    /// 新 `Static` 到达时定案：若有待确认加载则切换当前路径并关闭选择器。
+    fn complete_pending_load(&mut self) -> bool {
+        let Some(path) = self.load_tx.confirm_on_static() else {
+            return false;
+        };
+        self.net_path = path.clone();
+        self.picker.record_loaded(&path);
+        self.picker.last_error = None;
+        self.picker.close();
+        true
+    }
+
+    /// 加载失败：错误进选择器对话框，并取消待确认切换。
+    fn fail_pending_load(&mut self, message: String) {
+        self.load_tx.fail();
+        self.picker.report_error(message);
+    }
+
+    /// 用户取消：只清理 UI 侧待确认状态（不向 worker 回滚已发出的命令）。
+    fn abort_pending_load(&mut self) {
+        self.load_tx.cancel();
+    }
+
+    /// 复位仿真：放弃待确认加载，再向 worker 发 `Reset`。
+    fn reset_simulation(&mut self) {
+        self.load_tx.cancel();
+        let _ = self.handle.send(SimCommand::Reset);
+    }
+
     fn drain_events(&mut self) {
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
             match &event {
                 WorkerEvent::Error(message) => {
                     // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
-                    self.picker.report_error(message.clone());
-                    self.pending_load = None;
+                    self.fail_pending_load(message.clone());
                 }
                 WorkerEvent::ControlResult {
                     epoch,
@@ -386,12 +461,7 @@ impl GuiApp {
         if self.view.take_static_changed() {
             self.fit_pending = true;
             // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
-            if let Some(path) = self.pending_load.take() {
-                self.net_path = path.clone();
-                self.picker.record_loaded(&path);
-                self.picker.last_error = None;
-                self.picker.close();
-            }
+            let _ = self.complete_pending_load();
         }
     }
 
@@ -428,8 +498,7 @@ impl GuiApp {
                 let _ = self.handle.send(SimCommand::Step);
             }
             if ui.button("复位").clicked() {
-                self.pending_load = None;
-                let _ = self.handle.send(SimCommand::Reset);
+                self.reset_simulation();
             }
             ui.separator();
             if ui.button("打开路网…").clicked() {
@@ -742,8 +811,7 @@ impl GuiApp {
         match editor_action {
             Some(RoadEditorAction::Reload(path)) => {
                 self.geo_drag = None;
-                self.pending_load = Some(path.clone());
-                let _ = self.handle.send(SimCommand::LoadNetwork(path));
+                self.request_load(path);
             }
             Some(RoadEditorAction::SetLaneEmergency {
                 edge,
@@ -786,12 +854,10 @@ impl GuiApp {
         // 模态对话框画在所有面板之后（浮在上层）。
         match net_picker::network_picker_ui(ui, &mut self.picker) {
             Some(PickerAction::Load(path)) => {
-                self.picker.last_error = None;
-                self.pending_load = Some(path.clone());
-                let _ = self.handle.send(SimCommand::LoadNetwork(path));
+                self.request_picker_load(path);
             }
             Some(PickerAction::Cancel) => {
-                self.pending_load = None;
+                self.abort_pending_load();
                 self.picker.close();
             }
             None => {}
@@ -810,8 +876,7 @@ impl GuiApp {
                 EditorCloseOutcome::HidePanel { reload } => {
                     self.geo_drag = None;
                     if let Some(path) = reload {
-                        self.pending_load = Some(path.clone());
-                        let _ = self.handle.send(SimCommand::LoadNetwork(path));
+                        self.request_load(path);
                     }
                     self.editor.visible = false;
                 }
@@ -1147,5 +1212,143 @@ mod tests {
             42.0,
             "seq 不匹配 refresh 被忽略"
         );
+    }
+
+    const TWO_ROAD_XML: &str = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" length="100.0" width="3.5" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" laneNum="1" length="100.0" width="3.5" geom="[100,0,0;200,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="30.0" width="3.5"/>
+    <lane roadsegId="2" laneNo="1" speed="30.0" width="3.5"/>
+  </lanes>
+</root>"#;
+
+    fn temp_network(tag: &str, xml: &str) -> PathBuf {
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "liikesim_gui_load_tx_{tag}_{}_{}.xml",
+            std::process::id(),
+            id
+        ));
+        std::fs::write(&path, xml).expect("写临时路网");
+        path
+    }
+
+    fn wait_until(
+        app: &mut GuiApp,
+        timeout: Duration,
+        mut done: impl FnMut(&GuiApp) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            app.drain_events();
+            if done(app) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn load_transaction_state_machine_handles_confirm_fail_and_cancel() {
+        let a = PathBuf::from("a.xml");
+        let b = PathBuf::from("b.xml");
+        let mut tx = LoadTransaction::default();
+        assert_eq!(tx.pending_path(), None);
+        assert_eq!(tx.confirm_on_static(), None);
+
+        tx.begin(a.clone());
+        assert_eq!(tx.pending_path(), Some(a.as_path()));
+        tx.begin(b.clone());
+        assert_eq!(tx.pending_path(), Some(b.as_path()), "新请求覆盖未确认旧请求");
+        assert_eq!(tx.confirm_on_static(), Some(b));
+        assert_eq!(tx.pending_path(), None);
+        assert_eq!(tx.confirm_on_static(), None, "一次 Static 只确认一次");
+
+        tx.begin(a.clone());
+        tx.fail();
+        assert_eq!(tx.pending_path(), None);
+        tx.begin(a.clone());
+        tx.cancel();
+        assert_eq!(tx.pending_path(), None);
+    }
+
+    #[test]
+    fn app_load_transaction_confirms_on_static_and_recovers_on_error() {
+        let path_a = temp_network("a", MINIMAL_XML);
+        let path_b = temp_network("b", TWO_ROAD_XML);
+        let bad = temp_network("bad", "<root><broken");
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path_a.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view
+                    .static_view
+                    .as_ref()
+                    .is_some_and(|v| v.roads.len() == 1)
+            }),
+            "初始路网加载超时"
+        );
+        assert_eq!(app.load_tx.pending_path(), None, "初始加载不走切换事务");
+        assert_eq!(app.net_path(), path_a.as_path());
+
+        // 成功切换：发出请求后待定；新 Static 到达即确认路径、记最近并关闭 picker。
+        app.picker.open = true;
+        app.picker.last_error = Some("旧错误".into());
+        app.request_load(path_b.clone());
+        assert_eq!(app.load_tx.pending_path(), Some(path_b.as_path()));
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view
+                    .static_view
+                    .as_ref()
+                    .is_some_and(|v| v.roads.len() == 2)
+                    && a.load_tx.pending_path().is_none()
+            }),
+            "切换到两路段路网超时"
+        );
+        assert_eq!(app.net_path(), path_b.as_path());
+        assert!(!app.picker.open);
+        assert_eq!(app.picker.last_error, None);
+        assert_eq!(app.picker.recent.first(), Some(&path_b.display().to_string()));
+
+        // 加载失败：取消待确认事务、错误进 picker，当前路径与静态视图保持不变。
+        app.picker.open = true;
+        app.request_load(bad.clone());
+        assert_eq!(app.load_tx.pending_path(), Some(bad.as_path()));
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.load_tx.pending_path().is_none() && a.picker.last_error.is_some()
+            }),
+            "加载失败事件超时"
+        );
+        assert_eq!(app.net_path(), path_b.as_path());
+        assert_eq!(app.view.static_view.as_ref().unwrap().roads.len(), 2);
+        assert!(app.picker.open, "失败后选择器保持打开展示错误");
+
+        // 取消/复位只清理事务；Reset 仍向 worker 发命令并抬 epoch。
+        app.load_tx.begin(path_a.clone());
+        app.abort_pending_load();
+        assert_eq!(app.load_tx.pending_path(), None);
+        app.load_tx.begin(path_a.clone());
+        let before_epoch = app.view.epoch;
+        app.reset_simulation();
+        assert_eq!(app.load_tx.pending_path(), None);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.view.epoch > before_epoch
+            }),
+            "Reset 后 epoch 未前进"
+        );
+        assert_eq!(app.net_path(), path_b.as_path());
+        assert_eq!(app.view.static_view.as_ref().unwrap().roads.len(), 2);
+        let _ = std::fs::remove_file(path_a);
+        let _ = std::fs::remove_file(path_b);
+        let _ = std::fs::remove_file(bad);
     }
 }
