@@ -32,11 +32,14 @@ src/
                  base64 明文自动识别与原包装写回、属性/元素可变查找、临时文件+重命名原子写回 `save_to`；
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
-                 （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`）、路段/车道/节点标量更新、
+                 （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`/`CarInputEdit`/
+                 `CapturePointEdit`/`SignalTimingEdit`）、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
                  `apply_lane_change` 引擎与 `LaneConnectorPolicy`；外侧裁减删普通连接器、
                  内侧模式平移或删除普通连接器车道号，`rdConnector`/`rampConnector` 引用时拒绝）、普通连接器增删与 `rebuild_connectors`、
-                 NMV 增删改（空段移除）、字段校验失败不污染文档（先在文档副本上构造再替换）、
+                 NMV 增删改（空段移除）、车辆输入 `<carInput>` 十属性增删改（嵌套 `<vehicleProperties>` 原样保留）、
+                 数据采集点 `<capturePoint>` 与信号配时 `<signalTiming>` 八属性增删改（段不存在时创建、删空移除）、
+                 字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
@@ -202,7 +205,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2215 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit.rs` | 2924 |
+| `src/network_edit.rs` | 3634 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -256,7 +259,7 @@ runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 | `src/sim.rs` | 1164 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **58054** |
+| **合计** | **58764** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
