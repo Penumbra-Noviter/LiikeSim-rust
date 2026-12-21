@@ -5,12 +5,15 @@
 //! [`crate::chart_export::write_chart`] 写入导出目录（不经过 worker）。
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32};
 use egui_plot::{Line, Plot};
 
 use crate::chart_export::{write_chart, ChartFormat};
-use crate::results::{chart_data, ChartData, DetectorHistory, ResultSnapshot};
+use crate::results::{
+    chart_data, cycle_charts, cycle_csv_texts, ChartData, DetectorHistory, ResultSnapshot,
+};
 
 /// 面板按钮触发的 worker 动作。
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +39,12 @@ pub struct ResultsPanel {
     pub last_export: Option<(u64, String)>,
     /// 最近一次单图导出的回执文本。
     pub last_chart_export: Option<String>,
+    /// 周期图选择：路段编号输入文本（空串 = 不显示周期图）。
+    pub cycle_road: String,
+    /// 周期图选择：车道编号输入文本。
+    pub cycle_lane: String,
+    /// 最近一次周期 CSV 导出回执。
+    pub last_cycle_export: Option<String>,
 }
 
 impl Default for ResultsPanel {
@@ -47,6 +56,9 @@ impl Default for ResultsPanel {
             history: DetectorHistory::default(),
             last_export: None,
             last_chart_export: None,
+            cycle_road: String::new(),
+            cycle_lane: String::new(),
+            last_cycle_export: None,
         }
     }
 }
@@ -77,6 +89,17 @@ impl ResultsPanel {
         if self.last_export.as_ref().is_some_and(|(e, _)| *e != epoch) {
             self.last_export = None;
         }
+        self.last_cycle_export = None;
+    }
+
+    /// 周期图选择的路段编号（正整数；空/非法 ⇒ `None`）。
+    pub fn cycle_road_no(&self) -> Option<i32> {
+        parse_positive(&self.cycle_road)
+    }
+
+    /// 周期图选择的车道编号（正整数；空/非法 ⇒ `None`）。
+    pub fn cycle_lane_no(&self) -> Option<i32> {
+        parse_positive(&self.cycle_lane)
     }
 
     /// 当前导出目录（去首尾空白；空串回落到默认目录）。
@@ -143,9 +166,47 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
             );
         }
         ui.separator();
+        let mut export_cycle_clicked = false;
+        ui.horizontal(|ui| {
+            ui.label("周期图 路段编号");
+            ui.add(
+                egui::TextEdit::singleline(&mut panel.cycle_road)
+                    .desired_width(48.0)
+                    .hint_text("路段"),
+            );
+            ui.label("车道编号");
+            ui.add(
+                egui::TextEdit::singleline(&mut panel.cycle_lane)
+                    .desired_width(48.0)
+                    .hint_text("车道"),
+            );
+            export_cycle_clicked = ui.button("导出周期 CSV").clicked();
+        });
+        if export_cycle_clicked {
+            let result = match (panel.cycle_road_no(), panel.cycle_lane_no()) {
+                (Some(road), Some(lane)) => match cycle_csv_texts(snapshot, road, lane) {
+                    Some((delay_csv, stop_csv)) => {
+                        let dir = panel.export_dir_path();
+                        write_cycle_csvs(&dir, &delay_csv, &stop_csv)
+                            .map(|(a, b)| format!("已写入 {}，{}", a.display(), b.display()))
+                            .unwrap_or_else(|e| format!("失败：{e}"))
+                    }
+                    None => "未生成：请确认该路段有信号周期且仿真时刻 ≥ 1 s".to_string(),
+                },
+                _ => "失败：请填写正整数的路段编号与车道编号".to_string(),
+            };
+            panel.last_cycle_export = Some(result);
+        }
+        if let Some(text) = &panel.last_cycle_export {
+            ui.label(format!("周期 CSV 导出：{text}"));
+        }
+        ui.separator();
 
-        let charts = chart_data(snapshot, &panel.history);
         let export_dir = panel.export_dir_path();
+        let mut charts = chart_data(snapshot, &panel.history);
+        if let (Some(road), Some(lane)) = (panel.cycle_road_no(), panel.cycle_lane_no()) {
+            charts.extend(cycle_charts(snapshot, road, lane));
+        }
         for (index, chart) in charts.iter().enumerate() {
             chart_ui(ui, index, chart);
             ui.horizontal(|ui| {
@@ -162,6 +223,30 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
         }
     });
     action
+}
+
+fn parse_positive(text: &str) -> Option<i32> {
+    text.trim().parse::<i32>().ok().filter(|v| *v > 0)
+}
+
+/// 写两份周期 CSV（13 位毫秒戳前缀，文件名与原版同后缀）。
+fn write_cycle_csvs(
+    dir: &Path,
+    delay_csv: &str,
+    stop_csv: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建导出目录失败 {}：{e}", dir.display()))?;
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("系统时间异常：{e}"))?
+        .as_millis();
+    let delay_path = dir.join(format!("{ms}-simdelay.csv"));
+    let stop_path = dir.join(format!("{ms}-simStopTimes.csv"));
+    std::fs::write(&delay_path, delay_csv)
+        .map_err(|e| format!("写 {} 失败：{e}", delay_path.display()))?;
+    std::fs::write(&stop_path, stop_csv)
+        .map_err(|e| format!("写 {} 失败：{e}", stop_path.display()))?;
+    Ok((delay_path, stop_path))
 }
 
 fn format_chart_result(result: Result<PathBuf, String>) -> String {
@@ -283,6 +368,7 @@ mod tests {
                 }),
                 error: None,
             }],
+            ..Default::default()
         }
     }
 
@@ -329,6 +415,32 @@ mod tests {
         assert_eq!(svg.file_name().unwrap(), "chart_01_断面_流量_测试.svg");
         assert_eq!(png.file_name().unwrap(), "chart_01_断面_流量_测试.png");
         assert!(svg.is_file() && png.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cycle_inputs_parse_positive_and_csv_writer_uses_millis_names() {
+        let mut panel = ResultsPanel::default();
+        assert_eq!(panel.cycle_road_no(), None);
+        panel.cycle_road = " 12 ".into();
+        panel.cycle_lane = "3".into();
+        assert_eq!((panel.cycle_road_no(), panel.cycle_lane_no()), (Some(12), Some(3)));
+        panel.cycle_lane = "0".into();
+        assert_eq!(panel.cycle_lane_no(), None);
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim-gui-cycle-csv-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = write_cycle_csvs(&dir, "D\r\n", "S\r\n").unwrap();
+        let a_name = a.file_name().unwrap().to_string_lossy().to_string();
+        let b_name = b.file_name().unwrap().to_string_lossy().to_string();
+        let a_prefix = a_name.strip_suffix("-simdelay.csv").expect("后缀");
+        let b_prefix = b_name.strip_suffix("-simStopTimes.csv").expect("后缀");
+        assert_eq!(a_prefix.len(), 13, "13 位毫秒戳前缀：{a_name}");
+        assert_eq!(b_prefix.len(), 13, "13 位毫秒戳前缀：{b_name}");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "D\r\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "S\r\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

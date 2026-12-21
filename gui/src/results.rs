@@ -6,12 +6,18 @@
 //! - 断面流量/速度：调 `detector_api::dispatch("getSingleDataCaptureInfo", …)`（1 s 窗口），
 //!   不在 GUI 侧重算窗口聚合。
 //!
-//! 主库没有的相位容量/延误/exitTime/delayIndex/stopTimeList **不在这里伪造**。
+//! 主库的相位通行能力/延误、exitTime/delayIndex、stopTimeList 由
+//! `result_stats::ResultStats` 只读观察者提供（批次 157 / TD-230），GUI 只做展示与桶聚合。
 
 use std::collections::BTreeMap;
 
 use liikesim_rs::detector_api;
+use liikesim_rs::java_number::float_text as java_float_text;
 use liikesim_rs::result::QUEUE_HEADER;
+use liikesim_rs::result_stats::{
+    ExitRecord, PhaseCapacityRow, PhaseDelayRow, ResultStats, StopRecord, CRLF, DELAY_HEADER,
+    STOP_TIMES_HEADER,
+};
 use liikesim_rs::sim::Simulator;
 use serde_json::{json, Value};
 
@@ -68,7 +74,7 @@ pub struct EdgeSeries {
 }
 
 /// 一次 `RefreshResults` 的结果快照（epoch/seq 与请求时 worker 状态一致）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ResultSnapshot {
     /// 复位代数。
     pub epoch: u64,
@@ -88,6 +94,18 @@ pub struct ResultSnapshot {
     pub edge_series: Vec<EdgeSeries>,
     /// 按采集点编号升序的断面快照。
     pub detectors: Vec<DetectorSnapshot>,
+    /// 相位通行能力（主库 `ResultStats::phase_capacity_rows`，含 `chart_visible` 筛选位）。
+    pub phase_capacity: Vec<PhaseCapacityRow>,
+    /// 相位延误均值（主库 `ResultStats::phase_delay_rows`）。
+    pub phase_delays: Vec<PhaseDelayRow>,
+    /// 路口总延误（节点 → 相位均值之和）。
+    pub intersection_delays: Vec<(i32, f32)>,
+    /// 退出记录（`exitTime` + `delayIndex`，供周期图与 CSV）。
+    pub exit_records: Vec<ExitRecord>,
+    /// 停车事件（`stopTimeList`，供周期图与 CSV）。
+    pub stop_records: Vec<StopRecord>,
+    /// 路段 → 信号周期（秒）。
+    pub signal_cycles: BTreeMap<i32, i32>,
 }
 
 /// 一条图表曲线。
@@ -112,14 +130,24 @@ pub struct ChartData {
     pub series: Vec<ChartSeries>,
 }
 
-/// 六类图的固定标题（面板与导出共用；顺序即面板顺序）。
-pub const CHART_TITLES: [&str; 6] = [
+/// 九类全局图的固定标题（面板与导出共用；顺序即面板顺序）。
+pub const CHART_TITLES: [&str; 9] = [
     "排队长度统计",
     "路段平均速度统计",
     "路段投放车辆数统计",
     "路段平均行程时间统计",
     "断面流量统计",
     "断面平均速度统计",
+    "通行能力统计",
+    "相位延误统计",
+    "路口总延误时间统计",
+];
+
+/// 三类周期图标题（面板输入路段/车道号且该路段有信号周期时追加在全局图后）。
+pub const CYCLE_CHART_TITLES: [&str; 3] = [
+    "周期-最大排队长度统计",
+    "周期-延误指数统计",
+    "周期-停车次数统计",
 ];
 
 /// 检测器历史（GUI 每次 `RefreshResults` 追加一点；epoch 变化清空）。
@@ -182,6 +210,7 @@ pub fn build_snapshot(
     queue_csv: &str,
     queue_rows: usize,
     trajectory_rows: usize,
+    stats: &ResultStats,
 ) -> ResultSnapshot {
     let sim_time = sim.current_time();
     let vehicle_count = sim.vehicles().len();
@@ -244,6 +273,12 @@ pub fn build_snapshot(
         queue_series,
         edge_series,
         detectors,
+        phase_capacity: stats.phase_capacity_rows(),
+        phase_delays: stats.phase_delay_rows(),
+        intersection_delays: stats.intersection_delay_rows(),
+        exit_records: stats.exit_records(),
+        stop_records: stats.stop_records(),
+        signal_cycles: stats.signal_cycles(),
     }
 }
 
@@ -444,6 +479,42 @@ pub fn chart_data(snapshot: &ResultSnapshot, history: &DetectorHistory) -> Vec<C
             .filter(|series| !series.points.is_empty())
             .collect(),
     };
+    let phase_capacity = ChartData {
+        title: CHART_TITLES[6].to_string(),
+        x_label: "相位号".to_string(),
+        y_label: "通行能力 (veh/h)".to_string(),
+        series: group_by_node(
+            snapshot
+                .phase_capacity
+                .iter()
+                .filter(|row| row.chart_visible)
+                .map(|row| (row.node, f64::from(row.phase), f64::from(row.capacity))),
+        ),
+    };
+    let phase_delay = ChartData {
+        title: CHART_TITLES[7].to_string(),
+        x_label: "相位号".to_string(),
+        y_label: "平均延误 (s)".to_string(),
+        series: group_by_node(
+            snapshot
+                .phase_delays
+                .iter()
+                .map(|row| (row.node, f64::from(row.phase), f64::from(row.mean_delay))),
+        ),
+    };
+    let intersection_delay = ChartData {
+        title: CHART_TITLES[8].to_string(),
+        x_label: "路口编号".to_string(),
+        y_label: "总延误 (s)".to_string(),
+        series: vec![ChartSeries {
+            name: "路口总延误".to_string(),
+            points: snapshot
+                .intersection_delays
+                .iter()
+                .map(|&(node, total)| [f64::from(node), f64::from(total)])
+                .collect(),
+        }],
+    };
     vec![
         queue,
         edge_chart(CHART_TITLES[1], "平均速度 (m/s)", |e| &e.speed),
@@ -451,7 +522,192 @@ pub fn chart_data(snapshot: &ResultSnapshot, history: &DetectorHistory) -> Vec<C
         edge_chart(CHART_TITLES[3], "平均行程时间 (s)", |e| &e.travel_time),
         flow,
         speed,
+        phase_capacity,
+        phase_delay,
+        intersection_delay,
     ]
+}
+
+fn group_by_node<I: Iterator<Item = (i32, f64, f64)>>(items: I) -> Vec<ChartSeries> {
+    let mut grouped: BTreeMap<i32, Vec<[f64; 2]>> = BTreeMap::new();
+    for (node, x, y) in items {
+        grouped.entry(node).or_default().push([x, y]);
+    }
+    grouped
+        .into_iter()
+        .map(|(node, points)| ChartSeries {
+            name: format!("{node}号路口"),
+            points,
+        })
+        .collect()
+}
+
+/// 周期参数门：`road > 0` 且该路段有信号周期，`time = floor(sim_time) > 0`。
+fn cycle_time(snapshot: &ResultSnapshot, road: i32) -> Option<(i32, i32)> {
+    if road <= 0 {
+        return None;
+    }
+    let cycle = *snapshot.signal_cycles.get(&road)?;
+    let time = snapshot.sim_time.floor() as i32;
+    (cycle > 0 && time > 0).then_some((cycle, time))
+}
+
+fn cycle_buckets(cycle: i32, time: i32) -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < time {
+        out.push((i, i + cycle));
+        i += cycle;
+    }
+    out
+}
+
+/// 三类周期图（原版 `showAll` 门 `roadNo > 0 && laneNo > 0`）：无有效选择/信号周期 ⇒ 空。
+pub fn cycle_charts(snapshot: &ResultSnapshot, road: i32, lane: i32) -> Vec<ChartData> {
+    if road <= 0 || lane <= 0 {
+        return Vec::new();
+    }
+    let Some((cycle, time)) = cycle_time(snapshot, road) else {
+        return Vec::new();
+    };
+    let buckets = cycle_buckets(cycle, time);
+    let name = format!("{road}号路段{lane}号车道");
+    let queue = ChartData {
+        title: CYCLE_CHART_TITLES[0].to_string(),
+        x_label: "周期末时刻 (s)".to_string(),
+        y_label: "最大排队长度 (m)".to_string(),
+        series: vec![ChartSeries {
+            name: name.clone(),
+            points: buckets
+                .iter()
+                .map(|&(lo, hi)| {
+                    let mut max_q = 0.0f64;
+                    if let Some(series) = snapshot
+                        .queue_series
+                        .iter()
+                        .find(|s| s.edge == road && s.lane == lane)
+                    {
+                        for point in &series.points {
+                            if point[0] >= f64::from(lo)
+                                && point[0] < f64::from(hi)
+                                && point[1] > max_q
+                            {
+                                max_q = point[1];
+                            }
+                        }
+                    }
+                    [f64::from(hi), max_q]
+                })
+                .collect(),
+        }],
+    };
+    let delay = ChartData {
+        title: CYCLE_CHART_TITLES[1].to_string(),
+        x_label: "周期末时刻 (s)".to_string(),
+        y_label: "延误指数".to_string(),
+        series: vec![ChartSeries {
+            name: name.clone(),
+            points: buckets
+                .iter()
+                .map(|&(lo, hi)| {
+                    let mut sum = 0.0f64;
+                    for record in &snapshot.exit_records {
+                        if record.edge == road
+                            && record.lane == lane
+                            && record.exit_time >= f64::from(lo)
+                            && record.exit_time < f64::from(hi)
+                        {
+                            sum += record.delay_index;
+                        }
+                    }
+                    [f64::from(hi), f64::from(sum as f32)]
+                })
+                .collect(),
+        }],
+    };
+    let stops = ChartData {
+        title: CYCLE_CHART_TITLES[2].to_string(),
+        x_label: "周期末时刻 (s)".to_string(),
+        y_label: "停车次数".to_string(),
+        series: vec![ChartSeries {
+            name,
+            points: buckets
+                .iter()
+                .map(|&(lo, hi)| {
+                    let count = snapshot
+                        .stop_records
+                        .iter()
+                        .filter(|record| {
+                            record.edge == road
+                                && record.lane == lane
+                                && f64::from(record.time) >= f64::from(lo)
+                                && f64::from(record.time) < f64::from(hi)
+                        })
+                        .count();
+                    [f64::from(hi), count as f64]
+                })
+                .collect(),
+        }],
+    };
+    vec![queue, delay, stops]
+}
+
+/// 两份周期 CSV 文本（表头逐字 + CRLF；值走 `java_float_text`），供面板「导出周期 CSV」使用。
+/// 无效选择/无信号周期/时刻不足 1 s ⇒ `None`。
+pub fn cycle_csv_texts(
+    snapshot: &ResultSnapshot,
+    road: i32,
+    lane: i32,
+) -> Option<(String, String)> {
+    if road <= 0 || lane <= 0 {
+        return None;
+    }
+    let (cycle, time) = cycle_time(snapshot, road)?;
+    let buckets = cycle_buckets(cycle, time);
+    let mut delay_csv = String::from(DELAY_HEADER);
+    delay_csv.push_str(CRLF);
+    let mut stop_csv = String::from(STOP_TIMES_HEADER);
+    stop_csv.push_str(CRLF);
+    for (lo, hi) in buckets {
+        let mut delay_sum = 0.0f64;
+        for record in &snapshot.exit_records {
+            if record.edge == road
+                && record.lane == lane
+                && record.exit_time >= f64::from(lo)
+                && record.exit_time < f64::from(hi)
+            {
+                delay_sum += record.delay_index;
+            }
+        }
+        let stop_count = snapshot
+            .stop_records
+            .iter()
+            .filter(|record| {
+                record.edge == road
+                    && record.lane == lane
+                    && f64::from(record.time) >= f64::from(lo)
+                    && f64::from(record.time) < f64::from(hi)
+            })
+            .count();
+        let label = format!("{hi}s");
+        delay_csv.push_str(&format!(
+            "{},{},{},{}{}",
+            road,
+            lane,
+            label,
+            java_float_text(delay_sum as f32),
+            CRLF
+        ));
+        stop_csv.push_str(&format!(
+            "{},{},{},{}{}",
+            road,
+            lane,
+            label,
+            java_float_text(stop_count as f32),
+            CRLF
+        ));
+    }
+    Some((delay_csv, stop_csv))
 }
 
 #[cfg(test)]
@@ -533,6 +789,7 @@ mod tests {
             &recorder.queue_csv_text(),
             recorder.queue_row_count(),
             recorder.trajectory_row_count(),
+            recorder.stats(),
         );
         assert_eq!((snap.epoch, snap.seq), (3, 9));
         assert_eq!(snap.vehicle_count, 1);
@@ -567,6 +824,7 @@ mod tests {
             &recorder.queue_csv_text(),
             0,
             0,
+            recorder.stats(),
         );
         let detector = &snap.detectors[0];
         assert_eq!(
@@ -609,6 +867,7 @@ mod tests {
                 }),
                 error: None,
             }],
+            ..Default::default()
         };
         history.push_snapshot(&snapshot);
         history.push_snapshot(&snapshot);
@@ -620,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn chart_data_always_returns_six_charts_with_expected_titles() {
+    fn chart_data_always_returns_nine_charts_with_expected_titles() {
         let snapshot = ResultSnapshot {
             epoch: 1,
             seq: 1,
@@ -651,11 +910,12 @@ mod tests {
                 }),
                 error: None,
             }],
+            ..Default::default()
         };
         let mut history = DetectorHistory::default();
         history.push_snapshot(&snapshot);
         let charts = chart_data(&snapshot, &history);
-        assert_eq!(charts.len(), 6);
+        assert_eq!(charts.len(), 9);
         let titles: Vec<&str> = charts.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, CHART_TITLES.to_vec());
         assert_eq!(charts[0].series[0].name, "1号路段2号车道");
@@ -664,5 +924,116 @@ mod tests {
         assert_eq!(charts[3].series[0].points, vec![[0.1, 4.0]]);
         assert_eq!(charts[4].series[0].points, vec![[1.0, 10800.0]]);
         assert_eq!(charts[5].series[0].points, vec![[1.0, 12.0]]);
+    }
+
+    #[test]
+    fn phase_cycle_charts_and_csv_follow_snapshot_stats() {
+        let snapshot = ResultSnapshot {
+            sim_time: 25.0,
+            phase_capacity: vec![
+                PhaseCapacityRow {
+                    node: 7,
+                    phase: 1,
+                    name: "东西直行".into(),
+                    duration: 30,
+                    capacity: 1600.0 * 30.0 / 41.0,
+                    chart_visible: true,
+                },
+                PhaseCapacityRow {
+                    node: 7,
+                    phase: 3,
+                    name: "全红".into(),
+                    duration: 3,
+                    capacity: 100.0,
+                    chart_visible: false,
+                },
+            ],
+            phase_delays: vec![
+                PhaseDelayRow { node: 7, phase: 1, mean_delay: 1.5 },
+                PhaseDelayRow { node: 7, phase: 2, mean_delay: 0.5 },
+            ],
+            intersection_delays: vec![(7, 2.0)],
+            queue_series: vec![QueueSeries {
+                edge: 1,
+                lane: 2,
+                points: vec![[1.0, 3.0], [12.0, 5.0], [21.0, 2.0]],
+            }],
+            exit_records: vec![
+                ExitRecord {
+                    edge: 1,
+                    lane: 2,
+                    link_index: 1,
+                    vehicle_id: "a".into(),
+                    exit_time: 4.0,
+                    delay_index: 1.5,
+                },
+                ExitRecord {
+                    edge: 1,
+                    lane: 2,
+                    link_index: 1,
+                    vehicle_id: "b".into(),
+                    exit_time: 10.0,
+                    delay_index: 2.25,
+                },
+                ExitRecord {
+                    edge: 2,
+                    lane: 1,
+                    link_index: 1,
+                    vehicle_id: "c".into(),
+                    exit_time: 4.0,
+                    delay_index: 9.0,
+                },
+            ],
+            stop_records: vec![
+                StopRecord { edge: 1, lane: 2, time: 4.0 },
+                StopRecord { edge: 1, lane: 2, time: 10.0 },
+                StopRecord { edge: 1, lane: 2, time: 10.5 },
+            ],
+            signal_cycles: BTreeMap::from([(1, 10)]),
+            ..Default::default()
+        };
+        let history = DetectorHistory::default();
+        let charts = chart_data(&snapshot, &history);
+        // 图 7：通行能力只收 chart_visible（相位 3 被剔除），按路口成系列。
+        assert_eq!(charts[6].title, "通行能力统计");
+        assert_eq!(charts[6].series.len(), 1);
+        assert_eq!(charts[6].series[0].name, "7号路口");
+        assert_eq!(charts[6].series[0].points.len(), 1);
+        assert_eq!(charts[6].series[0].points[0][0], 1.0);
+        // 图 8：相位延误按相位号。
+        assert_eq!(charts[7].series[0].points, vec![[1.0, 1.5], [2.0, 0.5]]);
+        // 图 9：路口总延误按路口编号。
+        assert_eq!(charts[8].series[0].points, vec![[7.0, 2.0]]);
+
+        let cycle = cycle_charts(&snapshot, 1, 2);
+        assert_eq!(cycle.len(), 3);
+        let titles: Vec<&str> = cycle.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, CYCLE_CHART_TITLES.to_vec());
+        assert_eq!(
+            cycle[0].series[0].points,
+            vec![[10.0, 3.0], [20.0, 5.0], [30.0, 2.0]]
+        );
+        assert_eq!(
+            cycle[1].series[0].points,
+            vec![[10.0, 1.5], [20.0, 2.25], [30.0, 0.0]]
+        );
+        assert_eq!(
+            cycle[2].series[0].points,
+            vec![[10.0, 1.0], [20.0, 2.0], [30.0, 0.0]]
+        );
+        assert!(cycle_charts(&snapshot, 0, 2).is_empty(), "路段号 0 不生成周期图");
+        assert!(cycle_charts(&snapshot, 1, 0).is_empty(), "车道号 0 不生成周期图");
+        assert!(cycle_charts(&snapshot, 9, 1).is_empty(), "无信号周期的路段不生成周期图");
+
+        let (delay_csv, stop_csv) = cycle_csv_texts(&snapshot, 1, 2).expect("应生成两份 CSV");
+        assert_eq!(
+            delay_csv,
+            "路段编号,车道编号,时间(s),延迟指数\r\n1,2,10s,1.5\r\n1,2,20s,2.25\r\n1,2,30s,0.0\r\n"
+        );
+        assert_eq!(
+            stop_csv,
+            "路段编号,车道编号,时间(s),停车次数\r\n1,2,10s,1.0\r\n1,2,20s,2.0\r\n1,2,30s,0.0\r\n"
+        );
+        assert!(cycle_csv_texts(&snapshot, 1, 0).is_none());
     }
 }

@@ -388,6 +388,7 @@ impl WorkerCore {
             &self.recorder.queue_csv_text(),
             self.recorder.queue_row_count(),
             self.recorder.trajectory_row_count(),
+            self.recorder.stats(),
         );
         WorkerEvent::ResultSnapshot(snapshot)
     }

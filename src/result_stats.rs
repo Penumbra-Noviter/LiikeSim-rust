@@ -268,6 +268,14 @@ impl ResultStats {
             .and_then(|t| t.signal_cycle.get(&edge).copied())
     }
 
+    /// 全部 `路段 → 周期` 表（按路段升序；GUI 快照用）。
+    pub fn signal_cycles(&self) -> BTreeMap<i32, i32> {
+        self.tables
+            .as_ref()
+            .map(|t| t.signal_cycle.clone())
+            .unwrap_or_default()
+    }
+
     /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`；
     /// 返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
     pub fn cycle_delay_index_rows(
@@ -434,7 +442,7 @@ pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
             if !was_on_road {
                 // 进入路段相位（首次见到 / 从连接器驶入 / 非法负里程回正）。
                 if let Some(pc) = prev_conn {
-                    if prev_conn_kind == Some(ConnKind::Connection) && prev_conn_link != 0 {
+                    if prev_conn_kind == Some(ConnKind::Connection) {
                         let key = (pc.from_edge, pc.from_lane, prev_conn_link);
                         if let Some(&t0) = tr.edge_entry_time.get(&pc.from_edge) {
                             let from_road_len = net
@@ -604,57 +612,50 @@ pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
 
     // 每步每相位延误：遍历有相位表的节点（每相位恒追加一行，无车为 0）。
     let lane_nodes = lane_node_map(net);
-    let phase_snapshot: Vec<(i32, Vec<i32>, BTreeMap<(i32, i32), BTreeMap<i32, Light>>)> = stats
-        .tables
-        .as_ref()
-        .map(|t| {
-            t.phases_by_node
-                .iter()
-                .map(|(&node, phases)| (node, phases.clone(), t.phase_lights.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    for (node, phases, lights_map) in phase_snapshot {
-        let mut sums: BTreeMap<i32, f64> = phases.iter().map(|&p| (p, 0.0)).collect();
-        for (id, tr) in &stats.tracks {
-            if !tr.on_road || tr.pos < 0.0 {
-                continue;
-            }
-            if lane_nodes.get(&(tr.edge, tr.lane)).copied() != Some(node) {
-                continue;
-            }
-            let Some(&(kind, link)) = next_conns.get(id) else {
-                continue;
-            };
-            if kind != ConnKind::Connection {
-                continue;
-            }
-            let Some(road) = net.roads.get(&tr.edge) else {
-                continue;
-            };
-            if road.length <= 0.0 {
-                continue;
-            }
-            let contrib = tr.pos / road.length * f64::from(tr.current_delay);
-            for &phase in &phases {
-                if lights_map
-                    .get(&(node, phase))
-                    .and_then(|m| m.get(&link))
-                    == Some(&Light::Green)
-                {
-                    if let Some(slot) = sums.get_mut(&phase) {
-                        *slot += contrib;
+    let mut phase_updates: Vec<((i32, i32), f32)> = Vec::new();
+    if let Some(tables) = &stats.tables {
+        for (&node, phases) in &tables.phases_by_node {
+            let mut sums: BTreeMap<i32, f64> = phases.iter().map(|&p| (p, 0.0)).collect();
+            for (id, tr) in &stats.tracks {
+                if !tr.on_road || tr.pos < 0.0 {
+                    continue;
+                }
+                if lane_nodes.get(&(tr.edge, tr.lane)).copied() != Some(node) {
+                    continue;
+                }
+                let Some(&(kind, link)) = next_conns.get(id) else {
+                    continue;
+                };
+                if kind != ConnKind::Connection {
+                    continue;
+                }
+                let Some(road) = net.roads.get(&tr.edge) else {
+                    continue;
+                };
+                if road.length <= 0.0 {
+                    continue;
+                }
+                let contrib = tr.pos / road.length * f64::from(tr.current_delay);
+                for &phase in phases {
+                    if tables
+                        .phase_lights
+                        .get(&(node, phase))
+                        .and_then(|m| m.get(&link))
+                        == Some(&Light::Green)
+                    {
+                        if let Some(slot) = sums.get_mut(&phase) {
+                            *slot += contrib;
+                        }
                     }
                 }
             }
+            for (phase, sum) in sums {
+                phase_updates.push(((node, phase), sum as f32));
+            }
         }
-        for (phase, sum) in sums {
-            stats
-                .phase_delay
-                .entry((node, phase))
-                .or_default()
-                .push(sum as f32);
-        }
+    }
+    for (key, sample) in phase_updates {
+        stats.phase_delay.entry(key).or_default().push(sample);
     }
 }
 
