@@ -36,6 +36,69 @@ pub enum RoadEditorAction {
     SyncLaneEmergency(Vec<(i32, i32, bool)>),
 }
 
+/// 编辑器有未保存修改时，关闭/收起的目标（面板内统一管理确认状态）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorCloseIntent {
+    /// 收起左侧路网编辑面板。
+    HidePanel,
+    /// 退出应用窗口。
+    ExitApp,
+}
+
+/// 脏关闭确认窗的用户选择。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorCloseChoice {
+    /// 先保存再继续关闭。
+    Save,
+    /// 放弃修改并关闭。
+    Discard,
+    /// 取消关闭，留在编辑器。
+    Cancel,
+}
+
+/// 关闭确认完成后的动作；由 `GuiApp` 执行窗口/面板与 worker 侧效果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditorCloseOutcome {
+    /// 收起面板；`reload` 为保存成功后需要发给 worker 重载的路径。
+    HidePanel {
+        /// 保存成功后要 `LoadNetwork` 的路径；放弃修改时为 `None`。
+        reload: Option<PathBuf>,
+    },
+    /// 保存/放弃后退出应用窗口。
+    ExitApp,
+}
+
+/// 编辑器 UI 产生的状态机命令（与绘制分离，可在无窗口测试中直接驱动）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EditorCommand {
+    Undo,
+    Redo,
+    ChangeLaneNum { road_no: i32, delta: i32 },
+    SelectConnector(usize),
+    AddConnector,
+    RemoveConnector,
+    RebuildConnectors,
+    ToggleEmergency(usize),
+    AddNmv,
+    UpdateNmv(usize),
+    RemoveNmv(usize),
+    RequestSavePreview,
+    RequestSaveAsPreview(String),
+    ConfirmSavePreview,
+    RequestReload,
+    RequestOpenRecent(PathBuf),
+    ConfirmDiscard,
+    CancelDiscard,
+}
+
+/// 单条命令执行后的副作用汇总。
+#[derive(Debug, Default)]
+struct CommandOutcome {
+    action: Option<RoadEditorAction>,
+    history_barrier: bool,
+    mutated: bool,
+}
+
 #[derive(Clone)]
 struct RouteRow {
     road_no: i32,
@@ -954,6 +1017,8 @@ pub struct RoadEditor {
     drag_snapshot: Option<EditorSnapshot>,
     /// 本次画布拖拽是否实际移动过控制点。
     drag_changed: bool,
+    /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
+    close_intent: Option<EditorCloseIntent>,
 }
 
 impl Default for RoadEditor {
@@ -969,6 +1034,7 @@ impl Default for RoadEditor {
             pending_discard: None,
             drag_snapshot: None,
             drag_changed: false,
+            close_intent: None,
         }
     }
 }
@@ -986,6 +1052,7 @@ impl RoadEditor {
                 self.pending_discard = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.close_intent = None;
                 self.record_recent(path);
                 Ok(())
             }
@@ -1047,6 +1114,320 @@ impl RoadEditor {
             self.save_preview = None;
         }
         redone
+    }
+
+    /// 在编辑器会话上执行一次原子编辑：成功压入撤销快照并刷新提示，失败回滚快照并记录错误。
+    fn transact<T>(
+        &mut self,
+        op: impl FnOnce(&mut EditorSession) -> Result<T, String>,
+        message: impl FnOnce(&T) -> Option<String>,
+    ) -> Result<T, String> {
+        let Some(before) = self.session.as_ref().map(EditorSession::snapshot) else {
+            return Err("尚未打开路网".into());
+        };
+        let result = op(self.session.as_mut().expect("checked above"));
+        match result {
+            Ok(value) => {
+                self.session
+                    .as_mut()
+                    .expect("checked above")
+                    .push_undo(before);
+                self.error = None;
+                if let Some(message) = message(&value) {
+                    self.message = Some(message);
+                }
+                Ok(value)
+            }
+            Err(err) => {
+                self.session
+                    .as_mut()
+                    .expect("checked above")
+                    .restore(before);
+                self.error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    /// 执行 NMV 增删改并记录错误；成功只标 `mutated`（由 UI 帧末合并为一步撤销）。
+    fn apply_nmv_command(
+        &mut self,
+        op: impl FnOnce(&mut EditorSession) -> Result<(), String>,
+    ) -> CommandOutcome {
+        let result = self
+            .session
+            .as_mut()
+            .map(op)
+            .unwrap_or_else(|| Err("尚未打开路网".into()));
+        match result {
+            Ok(()) => {
+                self.error = None;
+                CommandOutcome {
+                    mutated: true,
+                    ..Default::default()
+                }
+            }
+            Err(err) => {
+                self.error = Some(err);
+                CommandOutcome::default()
+            }
+        }
+    }
+
+    /// 执行一条 UI 命令：把绘制层与撤销/消息/错误状态机分离，便于无窗口测试直接驱动。
+    fn apply_command(&mut self, command: EditorCommand) -> CommandOutcome {
+        match command {
+            EditorCommand::Undo => {
+                if self.undo() {
+                    CommandOutcome {
+                        action: Some(RoadEditorAction::SyncLaneEmergency(
+                            self.emergency_states(),
+                        )),
+                        history_barrier: true,
+                        mutated: false,
+                    }
+                } else {
+                    CommandOutcome::default()
+                }
+            }
+            EditorCommand::Redo => {
+                if self.redo() {
+                    CommandOutcome {
+                        action: Some(RoadEditorAction::SyncLaneEmergency(
+                            self.emergency_states(),
+                        )),
+                        history_barrier: true,
+                        mutated: false,
+                    }
+                } else {
+                    CommandOutcome::default()
+                }
+            }
+            EditorCommand::ChangeLaneNum { road_no, delta } => CommandOutcome {
+                history_barrier: self.change_lane_num(road_no, delta).is_ok(),
+                ..Default::default()
+            },
+            EditorCommand::SelectConnector(index) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.selected_connector = Some(index);
+                }
+                CommandOutcome::default()
+            }
+            EditorCommand::AddConnector => CommandOutcome {
+                history_barrier: self
+                    .transact(|s| s.add_connector(), |_| Some("已新增连接器".into()))
+                    .is_ok(),
+                ..Default::default()
+            },
+            EditorCommand::RemoveConnector => CommandOutcome {
+                history_barrier: self
+                    .transact(
+                        |s| s.remove_selected_connector(),
+                        |_| Some("已删除连接器（linkIndex 已重排）".into()),
+                    )
+                    .is_ok(),
+                ..Default::default()
+            },
+            EditorCommand::RebuildConnectors => CommandOutcome {
+                history_barrier: self
+                    .transact(
+                        |s| s.rebuild_connectors(),
+                        |_| Some("已重建全部连接器 shape/length".into()),
+                    )
+                    .is_ok(),
+                ..Default::default()
+            },
+            EditorCommand::ToggleEmergency(index) => {
+                let result = self
+                    .session
+                    .as_mut()
+                    .map(|s| s.toggle_emergency(index))
+                    .unwrap_or_else(|| Err("尚未打开路网".into()));
+                match result {
+                    Ok((edge, lane, emergency)) => {
+                        self.error = None;
+                        CommandOutcome {
+                            action: Some(RoadEditorAction::SetLaneEmergency {
+                                edge,
+                                lane,
+                                emergency,
+                            }),
+                            history_barrier: false,
+                            mutated: true,
+                        }
+                    }
+                    Err(err) => {
+                        self.error = Some(err);
+                        CommandOutcome::default()
+                    }
+                }
+            }
+            EditorCommand::AddNmv => self.apply_nmv_command(|s| s.add_nmv()),
+            EditorCommand::UpdateNmv(index) => {
+                self.apply_nmv_command(|s| s.update_nmv(index))
+            }
+            EditorCommand::RemoveNmv(index) => {
+                self.apply_nmv_command(|s| s.remove_nmv(index))
+            }
+            EditorCommand::RequestSavePreview => {
+                self.save_preview = Some(SavePreview {
+                    lines: self.diff_lines(),
+                    save_as_target: None,
+                });
+                self.message = None;
+                self.error = None;
+                CommandOutcome::default()
+            }
+            EditorCommand::RequestSaveAsPreview(target) => {
+                if target.trim().is_empty() {
+                    let _ = self.save_as_to(&target);
+                } else {
+                    self.save_preview = Some(SavePreview {
+                        lines: self.diff_lines(),
+                        save_as_target: Some(target),
+                    });
+                    self.message = None;
+                    self.error = None;
+                }
+                CommandOutcome::default()
+            }
+            EditorCommand::ConfirmSavePreview => {
+                let Some(preview) = self.save_preview.take() else {
+                    return CommandOutcome::default();
+                };
+                let result = match preview.save_as_target.as_deref() {
+                    Some(target) => self.save_as_to(target),
+                    None => self.save(),
+                };
+                match result {
+                    Ok(path) => {
+                        self.drag_snapshot = None;
+                        self.drag_changed = false;
+                        CommandOutcome {
+                            action: Some(RoadEditorAction::Reload(path)),
+                            history_barrier: true,
+                            mutated: false,
+                        }
+                    }
+                    Err(_) => CommandOutcome {
+                        mutated: true,
+                        ..Default::default()
+                    },
+                }
+            }
+            EditorCommand::RequestReload => CommandOutcome {
+                history_barrier: self.request_reload(),
+                ..Default::default()
+            },
+            EditorCommand::RequestOpenRecent(path) => CommandOutcome {
+                action: self
+                    .request_open_recent(path)
+                    .map(RoadEditorAction::Reload),
+                ..Default::default()
+            },
+            EditorCommand::ConfirmDiscard => {
+                let opened = match &self.pending_discard {
+                    Some(DiscardAction::Open(path)) => Some(path.clone()),
+                    _ => None,
+                };
+                if self.confirm_discard() {
+                    self.drag_snapshot = None;
+                    self.drag_changed = false;
+                    CommandOutcome {
+                        action: opened.map(RoadEditorAction::Reload),
+                        history_barrier: true,
+                        mutated: false,
+                    }
+                } else {
+                    CommandOutcome::default()
+                }
+            }
+            EditorCommand::CancelDiscard => {
+                self.cancel_discard();
+                CommandOutcome::default()
+            }
+        }
+    }
+
+    /// 请求收起面板/退出窗口：干净时返回 `true`（可立即执行）；脏时记录待确认意图并返回 `false`。
+    pub fn request_close(&mut self, intent: EditorCloseIntent) -> bool {
+        if self.dirty() {
+            self.close_intent = Some(intent);
+            false
+        } else {
+            true
+        }
+    }
+
+    /// 当前待确认关闭意图（诊断/测试用）。
+    pub fn close_intent(&self) -> Option<EditorCloseIntent> {
+        self.close_intent
+    }
+
+    /// 定案脏关闭确认：返回需要 `GuiApp` 执行的面板/窗口结果；保存失败时留在面板并返回 `None`。
+    pub fn resolve_close(&mut self, choice: EditorCloseChoice) -> Option<EditorCloseOutcome> {
+        let intent = self.close_intent?;
+        match choice {
+            EditorCloseChoice::Cancel => {
+                self.close_intent = None;
+                None
+            }
+            EditorCloseChoice::Save => match self.save() {
+                Ok(path) => {
+                    self.close_intent = None;
+                    Some(match intent {
+                        EditorCloseIntent::HidePanel => {
+                            EditorCloseOutcome::HidePanel { reload: Some(path) }
+                        }
+                        EditorCloseIntent::ExitApp => EditorCloseOutcome::ExitApp,
+                    })
+                }
+                Err(_) => {
+                    self.close_intent = None; // 保存失败：错误留在面板，不关闭
+                    None
+                }
+            },
+            EditorCloseChoice::Discard => {
+                self.close_intent = None;
+                if intent == EditorCloseIntent::HidePanel {
+                    let _ = self.reload();
+                }
+                Some(match intent {
+                    EditorCloseIntent::HidePanel => EditorCloseOutcome::HidePanel { reload: None },
+                    EditorCloseIntent::ExitApp => EditorCloseOutcome::ExitApp,
+                })
+            }
+        }
+    }
+
+    /// 绘制脏关闭确认窗并定案；只返回窗口/面板结果，worker 重载由外层执行。
+    pub fn close_modal_ui(&mut self, ctx: &egui::Context) -> Option<EditorCloseOutcome> {
+        let intent = self.close_intent?;
+        let (mut save_then, mut discard, mut cancel) = (false, false, false);
+        egui::Window::new("未保存的路网编辑")
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(match intent {
+                    EditorCloseIntent::HidePanel => "路网编辑有未保存的修改，收起面板前要保存吗？",
+                    EditorCloseIntent::ExitApp => "路网编辑有未保存的修改，退出前要保存吗？",
+                });
+                ui.horizontal(|ui| {
+                    save_then |= ui.button("保存并继续").clicked();
+                    discard |= ui.button("放弃修改").clicked();
+                    cancel |= ui.button("取消").clicked();
+                });
+            });
+        if cancel {
+            self.resolve_close(EditorCloseChoice::Cancel);
+            None
+        } else if save_then {
+            self.resolve_close(EditorCloseChoice::Save)
+        } else if discard {
+            self.resolve_close(EditorCloseChoice::Discard)
+        } else {
+            None
+        }
     }
 
     /// 当前差异行（相对最近一次保存/打开基线）；无会话/无改动为空。
@@ -1238,56 +1619,53 @@ impl RoadEditor {
 
     /// 删除当前选中路段的第 `index` 个控制点（至少保留 2 个点）。
     pub fn remove_geometry_point(&mut self, index: usize) -> Result<(), String> {
-        let Some(session) = self.session.as_mut() else {
-            return Err("尚未打开路网".into());
-        };
-        let before = session.snapshot();
-        match session.remove_geometry_at(index) {
-            Ok(()) => {
-                session.push_undo(before);
-                self.error = None;
-                Ok(())
-            }
-            Err(e) => {
-                self.error = Some(e.clone());
-                Err(e)
-            }
-        }
+        self.transact(|s| s.remove_geometry_at(index), |_| None)
+            .map(|_| ())
     }
 
     /// 外侧调整路段车道数（`delta` 为 +1 / −1，或面板直接给的绝对目标值）。
     /// 成功压入一步撤销；失败保留旧草稿并在 `error` 记录原因。
     pub fn change_lane_num(&mut self, road_no: i32, delta: i32) -> Result<(), String> {
-        let Some(session) = self.session.as_mut() else {
-            return Err("尚未打开路网".into());
-        };
-        let current = session
-            .model
-            .lanes()
-            .iter()
-            .filter(|lane| lane.road_no == road_no)
-            .count() as i32;
+        let current = self
+            .session
+            .as_ref()
+            .map(|s| {
+                s.model
+                    .lanes()
+                    .iter()
+                    .filter(|lane| lane.road_no == road_no)
+                    .count() as i32
+            })
+            .ok_or_else(|| "尚未打开路网".to_string())?;
         let target = current + delta;
-        let before = session.snapshot();
-        match session.set_lane_num(road_no, target) {
-            Ok(dropped) => {
-                session.push_undo(before);
-                self.error = None;
-                self.message = Some(if dropped.is_empty() {
+        self.transact(
+            |s| s.set_lane_num(road_no, target).map(|dropped| (current, target, dropped)),
+            |(current, target, dropped)| {
+                Some(if dropped.is_empty() {
                     format!("路段 {road_no} 车道数：{current} → {target}")
                 } else {
                     format!(
                         "路段 {road_no} 车道数：{current} → {target}；同时删除 {} 条引用连接器",
                         dropped.len()
                     )
-                });
-                Ok(())
-            }
-            Err(e) => {
-                self.error = Some(e.clone());
-                Err(e)
-            }
+                })
+            },
+        )
+        .map(|_| ())
+    }
+
+    /// 把单条命令的副作用并入当前 UI 帧的结果。
+    fn merge_outcome(
+        outcome: CommandOutcome,
+        action: &mut Option<RoadEditorAction>,
+        history_barrier: &mut bool,
+        mutated: &mut bool,
+    ) {
+        if let Some(next) = outcome.action {
+            *action = Some(next);
         }
+        *history_barrier |= outcome.history_barrier;
+        *mutated |= outcome.mutated;
     }
 
     /// 绘制面板；返回需由外层执行的动作。
@@ -1321,20 +1699,11 @@ impl RoadEditor {
             };
         let mut action = None;
         if shortcut_undo {
-            if self.undo() {
-                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
-            }
+            action = self.apply_command(EditorCommand::Undo).action;
         } else if shortcut_redo {
-            if self.redo() {
-                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
-            }
+            action = self.apply_command(EditorCommand::Redo).action;
         } else if shortcut_save {
-            self.save_preview = Some(SavePreview {
-                lines: self.diff_lines(),
-                save_as_target: None,
-            });
-            self.message = None;
-            self.error = None;
+            let _ = self.apply_command(EditorCommand::RequestSavePreview);
         }
 
         ui.horizontal(|ui| {
@@ -1420,8 +1789,9 @@ impl RoadEditor {
             });
         }
         if let Some(path) = recent_click {
-            if let Some(opened) = self.request_open_recent(path) {
-                action = Some(RoadEditorAction::Reload(opened));
+            let outcome = self.apply_command(EditorCommand::RequestOpenRecent(path));
+            if let Some(next) = outcome.action {
+                action = Some(next);
             }
         }
 
@@ -1793,149 +2163,104 @@ impl RoadEditor {
             });
         }
 
-        // 按钮动作在借用结束后统一执行。
+        // 按钮动作在借用结束后统一经命令状态机执行。
         if let Some(e) = geometry_error {
             self.error = Some(e);
         }
         if want_undo {
-            history_barrier = true;
-            if self.undo() {
-                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::Undo),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_redo {
-            history_barrier = true;
-            if self.redo() {
-                action = Some(RoadEditorAction::SyncLaneEmergency(self.emergency_states()));
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::Redo),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if let Some((road_no, delta)) = lane_num_action {
-            // 成功/失败都在模型内定案：成功已压入撤销快照，失败已记录错误。
-            if self.change_lane_num(road_no, delta).is_ok() {
-                history_barrier = true;
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::ChangeLaneNum { road_no, delta }),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if let Some(index) = connector_select {
-            let session = self.session.as_mut().expect("checked above");
-            session.selected_connector = Some(index);
+            let _ = self.apply_command(EditorCommand::SelectConnector(index));
         }
         if want_add_connector {
-            let before = self.session.as_ref().map(EditorSession::snapshot);
-            let result = self.session.as_mut().expect("checked above").add_connector();
-            match result {
-                Ok(()) => {
-                    self.error = None;
-                    self.message = Some("已新增连接器".into());
-                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
-                        session.push_undo(before);
-                    }
-                    history_barrier = true;
-                }
-                Err(e) => self.error = Some(e),
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddConnector),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_remove_connector {
-            let before = self.session.as_ref().map(EditorSession::snapshot);
-            let result = self
-                .session
-                .as_mut()
-                .expect("checked above")
-                .remove_selected_connector();
-            match result {
-                Ok(()) => {
-                    self.error = None;
-                    self.message = Some("已删除连接器（linkIndex 已重排）".into());
-                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
-                        session.push_undo(before);
-                    }
-                    history_barrier = true;
-                }
-                Err(e) => self.error = Some(e),
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RemoveConnector),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_rebuild_connectors {
-            let before = self.session.as_ref().map(EditorSession::snapshot);
-            let result = self
-                .session
-                .as_mut()
-                .expect("checked above")
-                .rebuild_connectors();
-            match result {
-                Ok(()) => {
-                    self.error = None;
-                    self.message = Some("已重建全部连接器 shape/length".into());
-                    if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
-                        session.push_undo(before);
-                    }
-                    history_barrier = true;
-                }
-                Err(e) => self.error = Some(e),
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RebuildConnectors),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if let Some(idx) = emergency_toggle {
-            let session = self.session.as_mut().expect("checked above");
-            match session.toggle_emergency(idx) {
-                Ok((edge, lane, emergency)) => {
-                    self.error = None;
-                    action = Some(RoadEditorAction::SetLaneEmergency {
-                        edge,
-                        lane,
-                        emergency,
-                    });
-                    mutated = true;
-                }
-                Err(e) => self.error = Some(e),
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::ToggleEmergency(idx)),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_save {
-            self.save_preview = Some(SavePreview {
-                lines: self.diff_lines(),
-                save_as_target: None,
-            });
-            self.message = None;
-            self.error = None;
+            let _ = self.apply_command(EditorCommand::RequestSavePreview);
         }
         if want_save_as {
             let target = self.save_as.clone();
-            if target.trim().is_empty() {
-                let _ = self.save_as_to(&target);
-            } else {
-                self.save_preview = Some(SavePreview {
-                    lines: self.diff_lines(),
-                    save_as_target: Some(target),
-                });
-                self.message = None;
-                self.error = None;
-            }
+            let _ = self.apply_command(EditorCommand::RequestSaveAsPreview(target));
         }
         if want_reload {
-            if self.request_reload() {
-                history_barrier = true;
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RequestReload),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_add_nmv {
-            let result = self.session.as_mut().expect("checked above").add_nmv();
-            if let Err(e) = result {
-                self.error = Some(e);
-            } else {
-                self.error = None;
-                mutated = true;
-            }
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddNmv),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if let Some((idx, remove)) = nmv_action {
-            let session = self.session.as_mut().expect("checked above");
-            let result = if remove {
-                session.remove_nmv(idx)
+            let command = if remove {
+                EditorCommand::RemoveNmv(idx)
             } else {
-                session.update_nmv(idx)
+                EditorCommand::UpdateNmv(idx)
             };
-            match result {
-                Ok(()) => {
-                    self.error = None;
-                    mutated = true;
-                }
-                Err(e) => self.error = Some(e),
-            }
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
 
         // 保存前差异预览窗（模态意图：确认才写盘）。
@@ -1957,20 +2282,12 @@ impl RoadEditor {
                 });
             });
             if confirm {
-                self.save_preview = None;
-                let result = match preview.save_as_target.as_deref() {
-                    Some(target) => self.save_as_to(target),
-                    None => self.save(),
-                };
-                match result {
-                    Ok(path) => {
-                        history_barrier = true;
-                        self.drag_snapshot = None;
-                        self.drag_changed = false;
-                        action = Some(RoadEditorAction::Reload(path));
-                    }
-                    Err(_) => mutated = true,
-                }
+                Self::merge_outcome(
+                    self.apply_command(EditorCommand::ConfirmSavePreview),
+                    &mut action,
+                    &mut history_barrier,
+                    &mut mutated,
+                );
             } else if cancel {
                 self.save_preview = None;
             }
@@ -1990,18 +2307,14 @@ impl RoadEditor {
                 });
             });
             if confirm {
-                let opened = match &pending {
-                    DiscardAction::Open(path) => Some(path.clone()),
-                    DiscardAction::Reload => None,
-                };
-                if self.confirm_discard() {
-                    history_barrier = true;
-                    self.drag_snapshot = None;
-                    self.drag_changed = false;
-                    if let Some(path) = opened { action = Some(RoadEditorAction::Reload(path)); }
-                }
+                Self::merge_outcome(
+                    self.apply_command(EditorCommand::ConfirmDiscard),
+                    &mut action,
+                    &mut history_barrier,
+                    &mut mutated,
+                );
             } else if cancel {
-                self.cancel_discard();
+                let _ = self.apply_command(EditorCommand::CancelDiscard);
             }
         }
 
@@ -2688,6 +3001,112 @@ mod tests {
             });
         });
         assert!(ed.session.is_some());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn command_seam_handles_edit_undo_errors_and_save_preview() {
+        let p = temp_file_with("cmd_seam", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+
+        // 车道数编辑 + 撤销：命令自己压入撤销并返回历史屏障。
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 });
+        assert!(out.history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, "4");
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+
+        // 非法命令：报错、草稿与撤销栈都不变。
+        let before_lane = ed.session.as_ref().unwrap().routes[0].lane_num.clone();
+        let before_undo = ed.session.as_ref().unwrap().undo_stack.len();
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: -10 });
+        assert!(!out.history_barrier && !out.mutated);
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, before_lane);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), before_undo);
+        assert!(ed.error.is_some());
+
+        let out = ed.apply_command(EditorCommand::Undo);
+        assert!(out.history_barrier);
+        assert!(matches!(out.action, Some(RoadEditorAction::SyncLaneEmergency(_))));
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].lane_num, "3");
+        assert!(ed.error.is_none());
+
+        // 保存预览 → 确认：只经命令写盘，成功后返回 Reload(path)。
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        assert!(ed.save_preview.is_some());
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(out.history_barrier);
+        assert!(matches!(out.action, Some(RoadEditorAction::Reload(ref path)) if *path == p));
+        assert_eq!(NetworkEditModel::from_file(&p).unwrap().routes()[0].lane_num, 3);
+        assert!(!ed.dirty());
+
+        // 保存预览 → 确认失败：mutated=true 保留旧草稿，错误留在面板，磁盘不变。
+        ed.session.as_mut().unwrap().lanes[0].speed = "not-a-number".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+        let disk = std::fs::read(&p).unwrap();
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(out.mutated && out.action.is_none());
+        assert!(ed.error.is_some() && ed.dirty());
+        assert_eq!(std::fs::read(&p).unwrap(), disk);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn close_seam_handles_clean_cancel_save_discard_and_save_failure() {
+        let p = temp_file_with("close_seam", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+
+        // 干净：直接放行，不弹确认。
+        assert!(ed.request_close(EditorCloseIntent::HidePanel));
+        assert!(ed.close_intent().is_none());
+
+        // 脏：收起/退出都进入待确认，取消只清意图。
+        ed.session.as_mut().unwrap().routes[0].name = "dirty".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        assert_eq!(ed.close_intent(), Some(EditorCloseIntent::HidePanel));
+        assert!(ed.resolve_close(EditorCloseChoice::Cancel).is_none());
+        assert!(ed.close_intent().is_none() && ed.dirty());
+
+        // 保存失败：留在面板，意图清除，错误保留，磁盘不变。
+        ed.session.as_mut().unwrap().lanes[0].speed = "bad".into();
+        let disk = std::fs::read(&p).unwrap();
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        assert!(ed.resolve_close(EditorCloseChoice::Save).is_none());
+        assert!(ed.close_intent().is_none() && ed.dirty());
+        assert!(ed.error.is_some());
+        assert_eq!(std::fs::read(&p).unwrap(), disk);
+
+        // 保存成功：收起面板并返回需由外层 worker 重载的新路径。
+        ed.session.as_mut().unwrap().lanes[0].speed = "20.0".into();
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        match ed.resolve_close(EditorCloseChoice::Save) {
+            Some(EditorCloseOutcome::HidePanel { reload }) => assert_eq!(reload, Some(p.clone())),
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+        assert!(!ed.dirty() && ed.close_intent().is_none());
+
+        // 放弃修改：收起时内存草稿重载为磁盘版本；退出时不重载但放行。
+        ed.session.as_mut().unwrap().routes[0].name = "dirty2".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        match ed.resolve_close(EditorCloseChoice::Discard) {
+            Some(EditorCloseOutcome::HidePanel { reload }) => assert!(reload.is_none()),
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+        assert!(!ed.dirty());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "dirty");
+
+        ed.session.as_mut().unwrap().routes[0].name = "dirty3".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+        assert!(!ed.request_close(EditorCloseIntent::ExitApp));
+        assert!(matches!(
+            ed.resolve_close(EditorCloseChoice::Discard),
+            Some(EditorCloseOutcome::ExitApp)
+        ));
+        assert!(ed.close_intent().is_none());
         let _ = std::fs::remove_file(p);
     }
 }

@@ -28,7 +28,9 @@ use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
-use crate::road_editor::{self, RoadEditor, RoadEditorAction};
+use crate::road_editor::{
+    self, EditorCloseIntent, EditorCloseOutcome, RoadEditor, RoadEditorAction,
+};
 use crate::signals;
 use crate::smoke::{SmokeConfig, SmokeTracker};
 
@@ -220,15 +222,6 @@ pub fn install_system_cjk_font(ctx: &Context) -> bool {
     true
 }
 
-/// 编辑器存在未保存修改时，用户请求关闭/收起的目标。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EditorCloseIntent {
-    /// 收起左侧路网编辑面板。
-    HidePanel,
-    /// 退出应用窗口。
-    ExitApp,
-}
-
 /// GUI 应用。
 pub struct GuiApp {
     handle: WorkerHandle,
@@ -263,8 +256,6 @@ pub struct GuiApp {
     smoke: Option<SmokeTracker>,
     /// 本次冒烟已接受的仿真帧数。
     smoke_accepted_frames: u64,
-    /// 编辑器脏关闭确认的待确认意图。
-    editor_close_intent: Option<EditorCloseIntent>,
     /// 用户已确认退出（允许窗口关闭请求通过）。
     allow_close: bool,
 }
@@ -319,7 +310,6 @@ impl GuiApp {
             editor: RoadEditor::default(),
             smoke: smoke.map(SmokeTracker::new),
             smoke_accepted_frames: 0,
-            editor_close_intent: None,
             allow_close: false,
         }
     }
@@ -453,9 +443,7 @@ impl GuiApp {
             }
             if ui.button("路网编辑").clicked() {
                 if self.editor.visible {
-                    if self.editor.dirty() {
-                        self.editor_close_intent = Some(EditorCloseIntent::HidePanel);
-                    } else {
+                    if self.editor.request_close(EditorCloseIntent::HidePanel) {
                         self.editor.visible = false;
                     }
                 } else {
@@ -696,61 +684,6 @@ impl GuiApp {
         });
     }
 
-    /// 执行已确认的关闭/收起意图（窗口退出需放行 eframe 的 Close 请求）。
-    fn finish_editor_close_intent(
-        &mut self,
-        ctx: &egui::Context,
-        intent: EditorCloseIntent,
-    ) {
-        self.editor_close_intent = None;
-        match intent {
-            EditorCloseIntent::HidePanel => self.editor.visible = false,
-            EditorCloseIntent::ExitApp => {
-                self.allow_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-    }
-
-    /// 脏编辑器关闭确认窗：保存并继续 / 放弃修改 / 取消。
-    fn editor_close_modal_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(intent) = self.editor_close_intent else { return; };
-        let (mut save_then, mut discard, mut cancel) = (false, false, false);
-        egui::Window::new("未保存的路网编辑").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
-            ui.label(match intent {
-                EditorCloseIntent::HidePanel => "路网编辑有未保存的修改，收起面板前要保存吗？",
-                EditorCloseIntent::ExitApp => "路网编辑有未保存的修改，退出前要保存吗？",
-            });
-            ui.horizontal(|ui| {
-                save_then |= ui.button("保存并继续").clicked();
-                discard |= ui.button("放弃修改").clicked();
-                cancel |= ui.button("取消").clicked();
-            });
-        });
-        if cancel {
-            self.editor_close_intent = None;
-            return;
-        }
-        if save_then {
-            match self.editor.save() {
-                Ok(path) => {
-                    if intent == EditorCloseIntent::HidePanel {
-                        self.geo_drag = None;
-                        self.pending_load = Some(path.clone());
-                        let _ = self.handle.send(SimCommand::LoadNetwork(path));
-                    }
-                    self.finish_editor_close_intent(ui.ctx(), intent);
-                }
-                Err(_) => self.editor_close_intent = None, // 保存失败：错误留在面板，不关闭
-            }
-        } else if discard {
-            if intent == EditorCloseIntent::HidePanel {
-                let _ = self.editor.reload();
-            }
-            self.finish_editor_close_intent(ui.ctx(), intent);
-        }
-    }
-
     fn events_panel_ui(&mut self, ui: &mut egui::Ui) {
         events::events_ui(ui, &self.events);
     }
@@ -770,10 +703,11 @@ impl eframe::App for GuiApp {
 impl GuiApp {
     /// 应用根界面（eframe `App::ui` 与无窗口 `bench_frame` 共用同一份布局代码）。
     fn ui_content(&mut self, ui: &mut egui::Ui) {
-        // 窗口退出请求先经过编辑器脏状态检查；确认退出时 allow_close 放行。
-        if !self.allow_close && self.editor.dirty() && ui.ctx().input(|i| i.viewport().close_requested()) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.editor_close_intent.get_or_insert(EditorCloseIntent::ExitApp);
+        // 窗口退出请求先经过编辑器脏状态检查（关闭确认由 RoadEditor 统一管理）。
+        if !self.allow_close && ui.ctx().input(|i| i.viewport().close_requested()) {
+            if !self.editor.request_close(EditorCloseIntent::ExitApp) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
         egui::Panel::top("controls").show(ui, |ui| self.controls_ui(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_ui(ui));
@@ -871,7 +805,22 @@ impl GuiApp {
             self.controls.last_error = None;
             let _ = self.handle.send(SimCommand::Control(op));
         }
-        self.editor_close_modal_ui(ui);
+        if let Some(outcome) = self.editor.close_modal_ui(ui.ctx()) {
+            match outcome {
+                EditorCloseOutcome::HidePanel { reload } => {
+                    self.geo_drag = None;
+                    if let Some(path) = reload {
+                        self.pending_load = Some(path.clone());
+                        let _ = self.handle.send(SimCommand::LoadNetwork(path));
+                    }
+                    self.editor.visible = false;
+                }
+                EditorCloseOutcome::ExitApp => {
+                    self.allow_close = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
         if let Some(smoke) = &mut self.smoke {
             let sim_time = self
                 .view
