@@ -25,6 +25,8 @@ use crate::fonts;
 use crate::inspect::{self, InspectorReport, Selection};
 use crate::interp::{self, FrameInterpolator};
 use crate::net_picker::{self, NetworkPicker, PickerAction};
+use crate::netfile::{self, CipherDialog};
+use crate::prefs::Prefs;
 use crate::plot::{self, SeriesHistory};
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
@@ -265,8 +267,12 @@ pub struct GuiApp {
     fit_pending: bool,
     fps: FpsCounter,
     draw_stats: DrawStats,
-    /// 当前选中的车辆（点击画布拾取；epoch 变化时清除）。
+    /// 当前选中车辆（点击画布拾取；epoch 变化时清除）。
     selection: Selection,
+    /// 叠加层开关（顶栏「图层/标注」；默认叠加层开、编号标注关、比例尺 50 m）。
+    layers: render::LayerOptions,
+    /// 最近一帧叠加层绘制计数（诊断用）。
+    overlay_stats: render::OverlayStats,
     /// 正在拖拽的路段几何控制点下标（画布几何编辑模式）。
     geo_drag: Option<usize>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
@@ -285,8 +291,16 @@ pub struct GuiApp {
     controls: ControlPanel,
     /// 结果分析面板（右侧停靠；快照、六类图与导出）。
     results: ResultsPanel,
-    /// 路网编辑面板（左侧停靠；路由/车道/NMV 三表 + 保存/另存为）。
+    /// 路网编辑面板（左侧停靠；路由/车道/NMV/车辆输入/采集点/信号配时 + 保存/另存为）。
     editor: RoadEditor,
+    /// 加密/解密路网文件对话框状态。
+    cipher: CipherDialog,
+    /// 最近打开/最近编辑持久化快照（与当前列表不一致时防抖写盘）。
+    prefs_saved: Prefs,
+    /// 偏好列表首次发现变化的时间（用于防抖写盘）。
+    prefs_dirty_since: Option<f64>,
+    /// 偏好写盘失败等提示（不阻塞界面）。
+    prefs_note: Option<String>,
     /// G0-3 可复现窗口冒烟跟踪器（`--smoke-seconds` 时启用）。
     smoke: Option<SmokeTracker>,
     /// 本次冒烟已接受的仿真帧数。
@@ -325,6 +339,11 @@ impl GuiApp {
             let _ = handle.send(SimCommand::SetSpeed(cfg.speed));
             let _ = handle.send(SimCommand::Play);
         }
+        let loaded_prefs = Prefs::load();
+        let mut picker = NetworkPicker::default();
+        picker.recent = loaded_prefs.recent_networks.clone();
+        let mut editor = RoadEditor::default();
+        editor.seed_recent(&loaded_prefs.recent_editor);
         Self {
             handle,
             view: ViewState::default(),
@@ -333,20 +352,59 @@ impl GuiApp {
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
             selection: Selection::default(),
+            layers: render::LayerOptions::default(),
+            overlay_stats: render::OverlayStats::default(),
             geo_drag: None,
             events: EventLog::default(),
             interp: FrameInterpolator::default(),
             history: SeriesHistory::default(),
             net_path,
-            picker: NetworkPicker::default(),
+            picker,
             load_tx: LoadTransaction::default(),
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
-            editor: RoadEditor::default(),
+            editor,
+            cipher: CipherDialog::default(),
+            prefs_saved: loaded_prefs,
+            prefs_dirty_since: None,
+            prefs_note: None,
             smoke: smoke.map(SmokeTracker::new),
             smoke_accepted_frames: 0,
             allow_close: false,
         }
+    }
+
+    /// 当前偏好（最近打开/最近编辑），已按上限与去重规范化。
+    fn current_prefs(&self) -> Prefs {
+        Prefs {
+            recent_networks: self.picker.recent.clone(),
+            recent_editor: self.editor.recent_files().to_vec(),
+        }
+        .normalized()
+    }
+
+    /// 防抖保存最近文件偏好：列表变化后静置约 0.8 s 再写盘一次；写盘失败只记提示。
+    fn persist_prefs_if_due(&mut self, now: f64) {
+        let current = self.current_prefs();
+        if current == self.prefs_saved {
+            self.prefs_dirty_since = None;
+            return;
+        }
+        let since = *self.prefs_dirty_since.get_or_insert(now);
+        if now - since < 0.8 {
+            return;
+        }
+        match current.save() {
+            Ok(()) => {
+                self.prefs_saved = current;
+                self.prefs_note = None;
+            }
+            Err(err) => {
+                self.prefs_saved = current;
+                self.prefs_note = Some(format!("最近文件保存失败：{err}"));
+            }
+        }
+        self.prefs_dirty_since = None;
     }
 
     /// 当前路网路径（诊断用）。
@@ -367,6 +425,11 @@ impl GuiApp {
     /// 最近一帧的绘制计数（诊断用）。
     pub fn draw_stats(&self) -> DrawStats {
         self.draw_stats
+    }
+
+    /// 最近一帧叠加层绘制计数（诊断用）。
+    pub fn overlay_stats(&self) -> render::OverlayStats {
+        self.overlay_stats
     }
 
     /// 发起一次路网加载请求并登记事务（外部统一入口：编辑器/关闭保存/picker 都走这里）。
@@ -504,6 +567,12 @@ impl GuiApp {
             if ui.button("打开路网…").clicked() {
                 self.picker.open_with_current(&self.net_path);
             }
+            ui.menu_button("文件工具", |ui| {
+                if ui.button("加密/解密…").clicked() {
+                    self.cipher.open_with_current(&self.net_path);
+                    ui.close();
+                }
+            });
             if ui.button("运行期控制").clicked() {
                 self.controls.visible = !self.controls.visible;
             }
@@ -528,6 +597,31 @@ impl GuiApp {
                     }
                 }
             }
+            ui.separator();
+            ui.menu_button("图层/标注", |ui| {
+                ui.checkbox(&mut self.layers.lane_overlays, "车道覆盖层（封闭/限行/限速）");
+                ui.checkbox(&mut self.layers.obstacles, "障碍物（落石）");
+                ui.checkbox(&mut self.layers.people, "行人");
+                ui.checkbox(&mut self.layers.rsu, "RSU 覆盖圆");
+                ui.checkbox(&mut self.layers.capture_points, "数据采集点");
+                ui.separator();
+                ui.checkbox(&mut self.layers.route_numbers, "显示路段编号");
+                ui.checkbox(&mut self.layers.connector_numbers, "显示连接器灯位号");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("比例尺");
+                    let current = self.layers.scale_m;
+                    if ui.selectable_label(current.is_none(), "关").clicked() {
+                        self.layers.scale_m = None;
+                    }
+                    for m in [10.0, 20.0, 50.0, 100.0] {
+                        let selected = current.is_some_and(|v| (v - m).abs() < 1e-9);
+                        if ui.selectable_label(selected, format!("{m:.0} m")).clicked() {
+                            self.layers.scale_m = Some(m);
+                        }
+                    }
+                });
+            });
             ui.separator();
             ui.label("速度");
             let speed = self.view.status.map(|s| s.speed).unwrap_or(DEFAULT_SPEED);
@@ -591,6 +685,10 @@ impl GuiApp {
             });
             ui.separator();
             ui.label(format!("epoch {}", self.view.epoch));
+            if let Some(note) = &self.prefs_note {
+                ui.separator();
+                ui.colored_label(Color32::from_rgb(255, 160, 80), note);
+            }
         });
     }
 
@@ -613,6 +711,16 @@ impl GuiApp {
             self.draw_stats.lane_edges = stats.lane_edges;
             self.draw_stats.connectors_drawn = stats.connectors_drawn;
             self.draw_stats.connectors_skipped = stats.connectors_skipped;
+            // 叠加层（覆盖层/采集点/RSU/障碍物/行人/标注/比例尺）画在路网之上、车辆与信号之下。
+            let frame_view = self.view.frame.as_ref().map(|f| f.view.as_ref());
+            self.overlay_stats = render::draw_overlays(
+                &painter,
+                &self.camera,
+                rect,
+                static_view,
+                frame_view,
+                &self.layers,
+            );
         }
         if let (Some(static_view), Some(frame)) = (&self.view.static_view, &self.view.frame) {
             let stats = render::draw_signals(&painter, &self.camera, rect, static_view, &frame.view);
@@ -862,6 +970,11 @@ impl GuiApp {
             }
             None => {}
         }
+        // 加密/解密路网文件对话框（浮在上层）。
+        netfile::cipher_dialog_ui(ui.ctx(), &mut self.cipher);
+        // 最近打开/最近编辑：列表变化后防抖写盘到应用配置目录。
+        let now = ui.ctx().input(|i| i.time);
+        self.persist_prefs_if_due(now);
         // 运行期控制浮窗（同样浮在面板之上）。
         let info = ControlContext {
             static_view: self.view.static_view.as_deref(),
