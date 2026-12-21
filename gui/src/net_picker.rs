@@ -243,12 +243,12 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw.clone(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
             assert_eq!(network_picker_ui(ui, &mut picker), None);
         });
         // 未打开时不返回动作。
         let mut closed = NetworkPicker::default();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             assert_eq!(network_picker_ui(ui, &mut closed), None);
         });
         let _ = std::fs::remove_file(&file);

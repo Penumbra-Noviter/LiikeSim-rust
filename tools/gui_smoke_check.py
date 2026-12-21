@@ -9,7 +9,10 @@ psapi 的 `GetProcessMemoryInfo` 周期采样 WorkingSet。判定：
     内存样本跳过启动预热（--warmup-seconds，默认 2 s）后判定，避免把首次分配窗口/字体纹理算作增长。
 非 Windows 或采样全失败时内存检查显式记为 skipped（不伪造通过数）。
 
-只使用 Python 标准库；`--self-check` 用合成数据自检解析与判定逻辑，不启动 GUI。
+`--archive <zip>`（批次 163 / T-919A）：把 GUI 发布包解压到临时干净目录（拒绝路径穿越条目），
+定位包内 `liikesim-gui.exe` 与 `sample/*.xml` 后以解压目录为 CWD 跑同一条窗口冒烟判定。
+
+只使用 Python 标准库；`--self-check` 用合成数据自检解析、判定与归档路径解析逻辑，不启动 GUI。
 """
 
 from __future__ import annotations
@@ -19,10 +22,13 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -221,6 +227,46 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
         proc.kill()
 
 
+def safe_extract_zip(archive: Path, dest: Path) -> str | None:
+    """把发布包 zip 安全解压到 dest；拒绝路径穿越/绝对路径/坏 zip。成功返回 None，否则错误串。"""
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            infos = zf.infolist()
+            root = dest.resolve()
+            for info in infos:
+                name = info.filename.replace("\\", "/")
+                parts = [p for p in name.split("/") if p]
+                if (
+                    not parts
+                    or name.startswith("/")
+                    or ":" in parts[0]
+                    or any(p == ".." for p in parts)
+                ):
+                    return f"归档条目路径不安全: {info.filename!r}"
+                target = (root / name).resolve()
+                if target != root and not target.is_relative_to(root):
+                    return f"归档条目越出解压目录: {info.filename!r}"
+            zf.extractall(root)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return f"归档无法解压: {exc}"
+    return None
+
+
+def resolve_archive_targets(root: Path, net: Path | None = None) -> tuple[Path, Path]:
+    """定位解压后的 GUI 可执行文件与样例路网；缺失/多个候选均报 ValueError。"""
+    exes = sorted(p for p in root.rglob("liikesim-gui.exe") if p.is_file())
+    if len(exes) != 1:
+        raise ValueError(f"归档内应恰有一个 liikesim-gui.exe，实际 {len(exes)} 个")
+    if net is not None:
+        return exes[0], net
+    samples = sorted(
+        p for p in root.rglob("*.xml") if p.is_file() and p.parent.name == "sample"
+    )
+    if len(samples) != 1:
+        raise ValueError(f"归档内应恰有一个 sample/*.xml 样例路网，实际 {len(samples)} 个")
+    return exes[0], samples[0]
+
+
 def run_gui(
     exe: Path,
     net: Path,
@@ -235,6 +281,7 @@ def run_gui(
     warmup_seconds: float,
     timeout_s: float,
     echo: bool,
+    cwd: Path | None = None,
 ) -> dict[str, Any]:
     cmd = [str(exe), "--net", str(net), "--smoke-seconds", f"{seconds:g}", "--smoke-speed", f"{speed:g}"]
     if dt is not None:
@@ -249,6 +296,7 @@ def run_gui(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        cwd=str(cwd) if cwd is not None else None,
         **no_window(),
     )
 
@@ -317,6 +365,10 @@ def run_gui(
 
 def print_human(result: dict[str, Any]) -> None:
     print("== GUI 窗口冒烟检查 ==")
+    if result.get("archive"):
+        print("archive:", result["archive"])
+        print("extracted_exe:", result.get("extracted_exe"))
+        print("extracted_net:", result.get("extracted_net"))
     if result.get("command"):
         print("command:", " ".join(result["command"]))
     print(
@@ -374,6 +426,48 @@ def self_check() -> int:
     bad_parse = parse_smoke_line("[smoke] frames=abc")
     checks.append(("bad_int_rejected", bad_parse is None))
 
+    with tempfile.TemporaryDirectory(prefix="gui-smoke-selfcheck-") as tmp:
+        tmp_path = Path(tmp)
+        good_zip = tmp_path / "good.zip"
+        with zipfile.ZipFile(good_zip, "w") as zf:
+            zf.writestr("pkg/liikesim-gui.exe", b"MZ")
+            zf.writestr("pkg/sample/net.xml", b"<root/>")
+        good_dir = tmp_path / "good"
+        good_dir.mkdir()
+        extracted = safe_extract_zip(good_zip, good_dir)
+        checks.append(("archive_extract_ok", extracted is None))
+        try:
+            exe, net = resolve_archive_targets(good_dir)
+            checks.append(
+                (
+                    "archive_targets_resolved",
+                    exe.name == "liikesim-gui.exe" and net.name == "net.xml" and net.parent.name == "sample",
+                )
+            )
+        except ValueError:
+            checks.append(("archive_targets_resolved", False))
+
+        traversal_zip = tmp_path / "traversal.zip"
+        with zipfile.ZipFile(traversal_zip, "w") as zf:
+            zf.writestr("../escape.txt", "x")
+        traversal_dir = tmp_path / "traversal"
+        traversal_dir.mkdir()
+        checks.append(("archive_traversal_rejected", safe_extract_zip(traversal_zip, traversal_dir) is not None))
+
+        missing_zip = tmp_path / "missing.zip"
+        with zipfile.ZipFile(missing_zip, "w") as zf:
+            zf.writestr("pkg/sample/net.xml", b"<root/>")
+        missing_dir = tmp_path / "missing"
+        missing_dir.mkdir()
+        missing_err = safe_extract_zip(missing_zip, missing_dir)
+        missing_rejected = False
+        if missing_err is None:
+            try:
+                resolve_archive_targets(missing_dir)
+            except ValueError:
+                missing_rejected = True
+        checks.append(("archive_missing_exe_rejected", missing_rejected))
+
     passed = sum(1 for _, ok_ in checks if ok_)
     for name, ok_ in checks:
         print(f"[{'OK' if ok_ else 'FAIL'}] {name}")
@@ -384,7 +478,12 @@ def self_check() -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="GUI 窗口冒烟自动检查（[smoke] + WorkingSet）")
     ap.add_argument("--exe", type=Path, help="liikesim-gui 可执行文件路径")
-    ap.add_argument("--net", type=Path, help="路网 XML 路径")
+    ap.add_argument("--net", type=Path, help="路网 XML 路径（--archive 时可选：覆盖包内样例）")
+    ap.add_argument(
+        "--archive",
+        type=Path,
+        help="GUI 发布包 zip：解压到临时干净目录后定位包内 exe 与 sample/*.xml 跑窗口冒烟",
+    )
     ap.add_argument("--seconds", type=float, default=8.0, help="冒烟秒数（默认 8）")
     ap.add_argument("--speed", type=float, default=4.0, help="冒烟速度倍率（默认 4）")
     ap.add_argument("--dt", type=float, default=None, help="可选仿真步长")
@@ -401,31 +500,78 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.self_check:
         return self_check()
-    if not args.exe or not args.net:
-        ap.error("--exe 与 --net 必填（或使用 --self-check）")
-    if not args.exe.is_file():
-        print(f"错误：找不到可执行文件 {args.exe}", file=sys.stderr)
-        return 2
-    if not args.net.is_file():
+    if args.archive:
+        if args.exe:
+            ap.error("--archive 与 --exe 不能同时使用（包内 exe 自动定位）")
+        if not args.archive.is_file():
+            print(f"错误：找不到发布包 {args.archive}", file=sys.stderr)
+            return 2
+    else:
+        if not args.exe or not args.net:
+            ap.error("--exe 与 --net 必填（或使用 --archive / --self-check）")
+        if not args.exe.is_file():
+            print(f"错误：找不到可执行文件 {args.exe}", file=sys.stderr)
+            return 2
+        if not args.net.is_file():
+            print(f"错误：找不到路网文件 {args.net}", file=sys.stderr)
+            return 2
+    if args.net is not None and not args.net.is_file():
         print(f"错误：找不到路网文件 {args.net}", file=sys.stderr)
         return 2
     if not (args.seconds > 0 and args.speed > 0 and args.min_fps >= 0):
         ap.error("--seconds/--speed 须 > 0，--min-fps 须 >= 0")
     timeout_s = args.timeout if args.timeout is not None else args.seconds + 60.0
-    result = run_gui(
-        args.exe,
-        args.net,
-        seconds=args.seconds,
-        speed=args.speed,
-        dt=args.dt,
-        min_fps=args.min_fps,
-        max_working_set_mb=args.max_working_set_mb,
-        max_growth_mb=args.max_growth_mb,
-        sample_ms=args.sample_ms,
-        warmup_seconds=args.warmup_seconds,
-        timeout_s=timeout_s,
-        echo=(args.verbose and not args.json),
-    )
+    if args.archive:
+        with tempfile.TemporaryDirectory(prefix="liikesim-gui-archive-") as tmp:
+            root = Path(tmp) / "unpacked"
+            root.mkdir()
+            extract_err = safe_extract_zip(args.archive, root)
+            if extract_err is not None:
+                print(f"错误：{extract_err}", file=sys.stderr)
+                return 2
+            try:
+                override_net = args.net.resolve() if args.net is not None else None
+                exe, net = resolve_archive_targets(root, override_net)
+            except ValueError as exc:
+                print(f"错误：{exc}", file=sys.stderr)
+                return 2
+            result = run_gui(
+                exe,
+                net,
+                seconds=args.seconds,
+                speed=args.speed,
+                dt=args.dt,
+                min_fps=args.min_fps,
+                max_working_set_mb=args.max_working_set_mb,
+                max_growth_mb=args.max_growth_mb,
+                sample_ms=args.sample_ms,
+                warmup_seconds=args.warmup_seconds,
+                timeout_s=timeout_s,
+                echo=(args.verbose and not args.json),
+                cwd=exe.parent,
+            )
+            result.update(
+                {
+                    "archive": str(args.archive),
+                    "extracted_exe": str(exe),
+                    "extracted_net": str(net),
+                }
+            )
+    else:
+        result = run_gui(
+            args.exe,
+            args.net,
+            seconds=args.seconds,
+            speed=args.speed,
+            dt=args.dt,
+            min_fps=args.min_fps,
+            max_working_set_mb=args.max_working_set_mb,
+            max_growth_mb=args.max_growth_mb,
+            sample_ms=args.sample_ms,
+            warmup_seconds=args.warmup_seconds,
+            timeout_s=timeout_s,
+            echo=(args.verbose and not args.json),
+        )
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

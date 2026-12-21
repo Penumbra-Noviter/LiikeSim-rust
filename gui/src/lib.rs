@@ -26,6 +26,22 @@ pub mod road_editor;
 pub mod signals;
 pub mod smoke;
 
+/// 无头运行一帧 egui，并显式清空输出里的纹理增量。
+///
+/// 无渲染器消费 `FullOutput.textures_delta`；epaint 0.38.1 在 debug 构建下会在 Drop
+/// 仍含未应用增量时 panic（`Dropped TexturesDelta with N unapplied deltas`），
+/// 故按上游契约显式 `clear()`（`TexturesDelta::clear`）后再返回。
+#[cfg(test)]
+pub(crate) fn run_ui_headless(
+    ctx: &eframe::egui::Context,
+    raw: eframe::egui::RawInput,
+    run_ui: impl FnMut(&mut eframe::egui::Ui),
+) -> eframe::egui::FullOutput {
+    let mut output = ctx.run_ui(raw, run_ui);
+    output.textures_delta.clear();
+    output
+}
+
 /// 返回 GUI crate 的版本号（用于状态栏与 `--help`）。
 pub fn crate_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -47,4 +63,24 @@ pub fn default_network_path() -> std::path::PathBuf {
         }
     }
     candidates[2].clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headless_run_ui_clears_texture_deltas_before_output_drops() {
+        // 回归守卫：真实 egui 首帧会产生字体纹理增量；若丢弃输出前未清空，
+        // debug 构建下 epaint 的 Drop 断言会 panic（批次 163 修复的 18 条失败根因）。
+        let ctx = eframe::egui::Context::default();
+        let output = run_ui_headless(
+            &ctx,
+            eframe::egui::RawInput::default(),
+            |ui| {
+                ui.label("纹理增量清理检查");
+            },
+        );
+        assert!(output.textures_delta.is_empty());
+    }
 }

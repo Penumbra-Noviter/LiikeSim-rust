@@ -511,7 +511,7 @@ mod tests {
         let frame = frame_with(vec![v]);
         let present = inspector_report("v1", Some(&static_view), Some(&frame));
         let absent = inspector_report("ghost", Some(&static_view), Some(&frame));
-        let _ = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             inspector_ui(ui, None);
             inspector_ui(ui, Some(&absent));
             inspector_ui(ui, Some(&present));

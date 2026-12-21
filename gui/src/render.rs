@@ -811,7 +811,7 @@ mod tests {
         // egui 可在无窗口环境运行：用默认 Context 跑一帧拿到 Painter，验证计数与不 panic。
         let ctx = eframe::egui::Context::default();
         let raw = eframe::egui::RawInput::default();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             let painter = ui.painter();
             let rect = rect();
             let cam = Camera::default();
@@ -852,7 +852,7 @@ mod tests {
         use liikesim_rs::sim::view::{LinkLightView, SignalStateView};
         let ctx = eframe::egui::Context::default();
         let raw = eframe::egui::RawInput::default();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             let painter = ui.painter();
             let cam = Camera::default();
             let mk_conn = |from_lane: i32, node_id: i32, link_index: i32, path: Vec<[f64; 2]>| {
@@ -939,7 +939,7 @@ mod tests {
     fn draw_vehicles_highlights_only_the_selected_id() {
         let ctx = eframe::egui::Context::default();
         let raw = eframe::egui::RawInput::default();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             let painter = ui.painter();
             let cam = Camera::default();
             let frame = FrameView {
@@ -1054,7 +1054,7 @@ mod tests {
         };
         let ctx = eframe::egui::Context::default();
         let raw = eframe::egui::RawInput::default();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             let painter = ui.painter();
             let mut cam = Camera::default();
             let view = overlay_static();

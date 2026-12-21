@@ -240,7 +240,7 @@ mod tests {
         let ids: Vec<String> = (0..250).map(|i| format!("veh-{i}")).collect();
         let id_refs: Vec<&str> = ids.iter().map(|s| s.as_str()).collect();
         log.push_frame(1, &frame(5, 9.5, &id_refs[..200], &id_refs[200..]));
-        let _ = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             events_ui(ui, &EventLog::default());
             events_ui(ui, &log);
         });

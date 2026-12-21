@@ -456,7 +456,7 @@ mod tests {
         };
         let mut panel = ResultsPanel::default();
         panel.visible = true;
-        let _ = ctx.run_ui(raw.clone(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
                 let action = results_panel_ui(ui, &mut panel);
                 assert!(action.is_none(), "无点击时不应有动作");
@@ -464,7 +464,7 @@ mod tests {
         });
         let mut panel = ResultsPanel::default();
         panel.push_snapshot(&snapshot(1));
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
                 let _ = results_panel_ui(ui, &mut panel);
             });

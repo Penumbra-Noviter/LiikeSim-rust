@@ -74,7 +74,7 @@ mod tests {
             ..Default::default()
         };
         // 跑一帧让 headless 上下文解析字体（字体在首次布局时载入）。
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             ui.label("检查器 信号灯 事件 实时曲线 打开路网");
         });
         let font_id = FontId::proportional(16.0);

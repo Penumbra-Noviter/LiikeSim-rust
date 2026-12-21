@@ -90,6 +90,11 @@ jobs:
       - name: Build GUI release binary
         run: cargo build --manifest-path gui/Cargo.toml --release --locked
 
+      # debug 构建暴露 egui/epaint 的 debug 断言（例如未消费 TexturesDelta 的 Drop 断言）；
+      # 与 release 一起跑，避免「只测 release 漏掉 debug 契约回归」。
+      - name: Run GUI debug tests
+        run: cargo test --manifest-path gui/Cargo.toml --locked
+
       - name: Run GUI release tests
         run: cargo test --manifest-path gui/Cargo.toml --release --locked
 

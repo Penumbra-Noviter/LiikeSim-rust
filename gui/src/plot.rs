@@ -253,7 +253,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             plot_ui(ui, &SeriesHistory::default());
             plot_ui(ui, &history);
         });

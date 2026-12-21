@@ -630,7 +630,7 @@ mod tests {
             frame: None,
         };
         let mut closed = ControlPanel::default();
-        let _ = ctx.run_ui(raw.clone(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
             assert_eq!(control_panel_ui(ui, &mut closed, &info), None);
         });
 
@@ -640,7 +640,7 @@ mod tests {
         let op = open.request_set_phase();
         open.push_result(0, &op, true, "设置信号灯相位成功");
         open.push_result(0, &op, false, "设置信号灯相位失败：交叉口99不存在");
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             assert_eq!(control_panel_ui(ui, &mut open, &info), None);
         });
         assert!(open.visible, "未点 × 时保持打开");
@@ -708,7 +708,7 @@ mod tests {
         let mut panel = ControlPanel::default();
         panel.visible = true;
         panel.lane_banned = "1,2".to_string();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
         });
     }
@@ -761,7 +761,7 @@ mod tests {
         let mut panel = ControlPanel::default();
         panel.visible = true;
         panel.rsu_id.clear();
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
         });
         assert_eq!(panel.rsu_id, "RSU_1", "渲染时完成空值预填");
@@ -872,7 +872,7 @@ mod tests {
         };
         let mut panel = ControlPanel::default();
         panel.visible = true;
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             assert_eq!(control_panel_ui(ui, &mut panel, &info), None);
         });
     }

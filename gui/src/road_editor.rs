@@ -3301,7 +3301,7 @@ mod tests {
             raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
             raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             let mut action = None;
-            let _ = ctx.run_ui(raw, |ui| {
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     if let Some(a) = ed.ui(ui) { action = Some(a); }
                 });
@@ -3613,7 +3613,7 @@ mod tests {
             egui::Pos2::ZERO,
             egui::vec2(1280.0, 800.0),
         ));
-        let _ = ctx.run_ui(raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = ed.ui(ui);
             });

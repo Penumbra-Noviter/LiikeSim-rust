@@ -386,7 +386,7 @@ mod tests {
         ]);
         let rows = build_signal_rows(Some(&stat), Some(&frm));
         let only_static = build_signal_rows(Some(&stat), None);
-        let _ = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+        let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             signals_ui(ui, &[]);
             signals_ui(ui, &rows);
             signals_ui(ui, &only_static);
