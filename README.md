@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- 活跃工单 0（批次 170 已完成 RSU 静态编辑：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `Network::handle_rsu`、未知属性/未知子节点保留）+ GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认）；批次 169 已完成高倍速：速度档位扩到 0.5–60x（含原版 1/2/4/8/10/20/30/60），worker 改为批量步进 + 16 ms 帧节流；批次 168 已完成检测器实时值上屏：`DetectorView` 增当前秒 `vehicle_num`/`average_speed`、`VIEW_SCHEMA_VERSION` 4→5 + ADR-17、GUI 采集点旁实时标签，同批 TD-233 按原版不落盘复核关闭；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
+- 活跃工单 0（批次 171 已完成路口编号：`Network.road_nodes` 增量解析 `upNodeId/downNodeId`、`NodeView.position` 按原版 `NodeUI.showNo` 端点平均（rdConnector 端点路段排除）、`VIEW_SCHEMA_VERSION` 5→6 + ADR-18、GUI 图层「显示路口编号」；批次 170 已完成 RSU 静态编辑：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `Network::handle_rsu`、未知属性/未知子节点保留）+ GUI「RSU（rsus）」折叠表；批次 169 已完成高倍速 0.5–60x + 批量步进/帧节流；批次 168 已完成检测器实时值上屏 + ADR-17；批次 167 已消费 TD-238；批次 166 已完成 NMV 上屏；批次 165 已完成车辆路径画布选线；批次 164 已完成车辆路径编辑表；批次 163 已完成 GUI 独立发布包与信号配时 XML 导入/导出；技术债候选区已清零），技术债候选见 `TECH_DEBT.md`；详见 `TO-TICKETS.md` / `TECH_DEBT.md`。
 
 ## 范围与边界
 
@@ -78,6 +78,8 @@ python tools\gui_smoke_check.py --archive dist\liikesim-gui-0.1.0-win64.zip --se
 批次 169（T-925A–B，路线 A8 高倍速）：`MAX_SPEED` 16→60，速度档位 `[0.5, 1, 2, 4, 8, 10, 20, 30, 60]`；worker 调度改为 `next_step` 截止 + `steps_due` 批量补步（上限 64/次）+ `next_frame` 帧节流（16 ms ≈60 fps）；新增 `WorkerCore::step_batch(n)`（连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停）；`seq` 仍为物理步计数。
 
 批次 170（T-926A–B，RSU 静态编辑）：主库 `RsuEdit`（`name/rsu_no/x/y/radius/road_no/enabled`，XML `rsuName/rsuNo/location="[x,y]"/radius/roadNo/status`）+ `NetworkEditModel::rsu()/add_rsu/update_rsu/remove_rsu`（取最后一条有效 `<rsu>`、读取口径对齐 `Network::handle_rsu`，未知属性与其他 `<rsu>` 原样保留，校验失败不改模型）；GUI `road_editor` 新增 `RsuRow` 草稿、「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、差异预览、未应用草稿标脏与关闭确认）。
+
+批次 171（T-927A–B，路线 A7 路口编号）：`Network` 增 `road_nodes: HashMap<edge,(upNodeId,downNodeId)>`（`handle_route` 增量解析，`Road` 结构未动）；`NodeView` 增 `position: Option<[f64;2]>`（按原版 `NodeUI.showNo`：`ConnKind::RdConnector` 的 `from_edge`/`to_edge` 端点路段排除，其余 `downNodeId == num` 取末点、否则 `upNodeId == num` 取首点，平均；无命中/非有限 ⇒ `None`，不用 XML `<node x/y>`）；`VIEW_SCHEMA_VERSION` 5→6（ADR-18，旧 1..=5 被拒）；GUI `LayerOptions.node_numbers`（默认 false）、`draw_labels` 返回三元组、`OverlayStats.node_labels`、菜单「显示路口编号」。
 
 ## 验证
 

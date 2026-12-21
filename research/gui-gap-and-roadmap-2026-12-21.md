@@ -14,7 +14,7 @@
 ## 一、结论摘要
 
 1. **主链已通，编辑覆盖仍窄**：Rust GUI 已有查看器（G0/G1）、运行期控制（G2）、结果分析（G3）与路网编辑（G4）。批次 162 已新增车辆输入、数据采集点、静态信号配时三张编辑表；批次 164 新增车辆路径与静态路径表；对原版 13 个左栏模块，按严格模块口径约 **7/13 有至少部分入口**（路段、节点坐标、信号配时、车辆输入、数据采集点、车辆路径、非机动车输入）；普通连接器是右键菜单能力，不计入左栏 13 项。已覆盖的 7 项中，路段和节点仍不完整，信号配时只编辑静态 XML，未覆盖独立信号灯头实体；车辆路径画布选线已补（批次 165：右键起点/终点、typeId 限制、流量平均分配、双击复位、画布标记），无画布删除/拖拽已有标记。路段类型、冲突区域、车型模板、绿化带、行人输入、断面仍无完整编辑能力。
-2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关；批次 166 已补 NMV 上屏（`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4 + ADR-16、`LayerOptions.nmv`/`draw_nmv`/菜单）；批次 168 已补检测器实时值上屏（`DetectorView.vehicle_num/average_speed`、schema 5 + ADR-17、`draw_detector_values`）。剩余：RSU 位置仍按所属路段首条车道中点近似；路口编号因 `NodeView` 无坐标未做；NMV 未按类型分色/轨迹/检查器。
+2. **已有数据上屏的首批工作已完成，剩余边界明确**：批次 162 已绘制障碍物、行人、RSU 覆盖圆、静态采集点、车道覆盖层、路段/连接器标注与比例尺，并提供图层开关；批次 166 已补 NMV 上屏（`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4 + ADR-16、`LayerOptions.nmv`/`draw_nmv`/菜单）；批次 168 已补检测器实时值上屏（`DetectorView.vehicle_num/average_speed`、schema 5 + ADR-17、`draw_detector_values`）；批次 171 已补路口编号（`NodeView.position`、schema 6 + ADR-18、`LayerOptions.node_numbers`）。剩余：RSU 位置仍按所属路段首条车道中点近似；NMV 未按类型分色/轨迹/检查器。
 3. **主库已解析、编辑层未开放的首批三项已完成**：车辆输入、数据采集点、静态信号配时均已由 T-918A/C 增加 DTO、校验、字段级写回与编辑表。静态信号配时目前只改 XML，不改变运行期当前信号；导入/导出独立配时 XML 尚未接线。下一批宜转向「能直接交付用户的发布包」和「具备模型/数据前置的编辑能力」，而不是重复立项这三张表。
 4. **深水区（需主库补解析/动内核）**：车辆路径 `carRoutes/staticCarRoutes` 文档表与画布选线已补（批次 164 T-920A/B + 批次 165 T-921A–C；无画布删除/拖拽标记）、行人输入 `pedInfos/pedAreas/zebraCrossings/pedInputs`（默认路网已有这些段，但 `src/network.rs` 对 ped/zebra/transect/greenbelt/expectedSpeed/queueCounter/trunk/drone 的解析命中为 0）、断面、绿化带、路段类型、冲突区域；`rdConnector`/`rampConnector` 重建；画布建路（添加路段）与节点拖拽联动端点。
 5. **原版「插件/工具」类菜单不建议逐个复刻**：信号控制机（`TrafficControllerEdit.fxml`）、配时计算/时段划分（`TimeDivision.fxml`）、双向绿波工具（`FXML/greenwave/*`）、转为 SUMO 路网（依赖外部 SUMO bin）、测试碰撞、浏览器预览、软件激活——要么是原版专有工具链，要么与当前「Rust 重放 + socket 兼容」定位无关；建议列为产品裁决项（默认不立项）。
@@ -94,7 +94,7 @@
 | A4 | 数据采集点/实时检测器值 | ✅ 已完成（批次 162 静态采集点；批次 168 / T-924A 实时值） | `FrameView.detectors` 增当前秒 `vehicle_num`/`average_speed`（`VIEW_SCHEMA_VERSION` 4→5 + ADR-17），GUI `draw_detector_values` 在采集点旁显示 `"{n}辆 {v:.1}m/s"`（随 `capture_points` 图层）；历史曲线仍在结果面板 | — |
 | A5 | 车道运行期覆盖层无高亮 | ✅ 已完成（T-918B） | 封闭/限行/限速覆盖层按状态着色 | — |
 | A6 | NMV 智能体不上屏 | ✅ 已完成（批次 166 / T-922A，`7459736`） | `FrameView.nmv: Vec<NmvView>`（按 id 升序、`angle` 度口径、只读投影 `NmvRuntime::agents()`）、`VIEW_SCHEMA_VERSION` 3→4（ADR-16，旧 1/2/3 被拒）、GUI `LayerOptions.nmv`（默认开）/`draw_nmv`（圆点+朝向短线、外部个体外圈、非有限 skipped）/菜单「非机动车（NMV）」；未做类型分色/轨迹/检查器 | — |
-| A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | 部分：路段/连接器编号开关与比例尺已完成；路口编号受 `NodeView` 无坐标限制 | 原版 `RootController.java:244-316,629-669`；节点编号需先补充可验证的位置来源 | S |
+| A7 | 路段/连接器/路口编号显示开关、比例尺（10/20/50/100 m） | ✅ 已完成（批次 162 路段/连接器编号与比例尺；批次 171 / T-927A 路口编号） | `NodeView.position: Option<[f64;2]>` 按原版 `NodeUI.showNo` 端点平均（`Network.road_nodes` 增量解析 up/downNodeId，rdConnector 端点路段排除；`VIEW_SCHEMA_VERSION` 5→6 + ADR-18）；GUI `LayerOptions.node_numbers`/`draw_labels` 三元组/`OverlayStats.node_labels`/菜单「显示路口编号」；`rampConnector` 未解析（排除集只含 rdConnector）、无 up/downNodeId 的旧路网 `position=None` | — |
 | A8 | 倍速档位 8/10/20/30/60x | ✅ 已完成（批次 169 / T-925A） | `MAX_SPEED` 16→60、`SPEED_CHOICES` 9 档；worker `next_step` 截止 + `steps_due` 批量补步（≤64/次）+ `next_frame` 帧节流（16 ms）；`WorkerCore::step_batch(n)` 连推 n 步只构建一帧，seq 每步 +1、recorder 每步记账、到 `end_time` 即停 | — |
 | A9 | 检查器字段与选中对象类型 | `inspector_report` 只覆盖车辆+连接器（`gui/src/inspect.rs:125-135`） | 可扩到路段/信号/RSU 点击选中 | S–M |
 | A10 | 背景图片（原版 `imageviews`、添加/锁定/删除） | `NetworkDoc` 可保留未知段；`Network` 不解析 | 原版右键「添加背景图片」+ 锁定/删除；画布绘制需读 `NetworkDoc` | M |
@@ -161,7 +161,7 @@
 
 | 原 P0 项 | 当前结果 | 未覆盖边界 |
 |---|---|---|
-| 画布叠加层、标注与比例尺 | ✅ T-918B | 检测器实时值（批次 168）与 NMV（批次 166）已补；RSU 坐标近似；NodeView 无坐标所以没有路口编号 |
+| 画布叠加层、标注与比例尺 | ✅ T-918B + 批次 166/168/171 | 检测器实时值、NMV、路口编号已补；RSU 坐标仍近似；节点位置用端点平均（原版口径） |
 | 车辆输入/采集点/静态信号配时编辑 | ✅ T-918A/C | 信号配时只改 XML；独立 XML 导入/导出未接线 |
 | 加密/解密、最近文件与编辑历史落盘 | ✅ T-918D | 最近文件列表已持久化；撤销栈与全局历史记录未持久化 |
 | GUI 发布与测试卫生 | ✅ 已完成（批次 163 / T-919A–B） | GUI 已进 dist；CI 双档测试 + 无窗基准；真实窗口由本地 `gui_smoke_check.py` 复验 |
@@ -217,6 +217,6 @@ print(txt)
 
 - 原版菜单/右键/倍速/加密解密：`F:\rs\decompiled\com\nj\simapp\layout\RootLayout.java:283-553,752-1050,1234-1251`、`jfxcontroller\RootController.java:244-316,467-512,629-669`。
 - 当前 GUI 顶栏/速度/绘制入口：`gui/src/app.rs:38,504-513,601-645`；`gui/src/controller.rs:26-28,158-161,553-595`；`gui/src/render.rs:115-223`。
-- 当前编辑模型：`src/network_edit.rs` `NetworkEditModel`；主库路网字段：`src/network.rs` `pub struct Network`；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 5`，批次 168 / ADR-17 起；`FrameView.nmv` 为 NMV 投影、`FrameView.detectors[].vehicle_num/average_speed` 为当前秒检测器值）。
+- 当前编辑模型：`src/network_edit.rs` `NetworkEditModel`；主库路网字段：`src/network.rs` `pub struct Network`（含 `road_nodes`）；视图字段：`src/sim/view.rs` `StaticView`/`FrameView`（`VIEW_SCHEMA_VERSION = 6`，批次 171 / ADR-18 起；`FrameView.nmv` 为 NMV 投影、`FrameView.detectors[].vehicle_num/average_speed` 为当前秒检测器值、`NodeView.position` 为路口编号位置）。
 - 默认路网 XML 段计数（`runs/highM_decoded.xml`，base64 解包后）：`lane 11, connector 6, carInput 6, vehicleProperties 6, obu 6, route 5, signalTiming 4, rdConnector 3, node 2, carRoute 2, staticCarRoutes 2, rsu 1, trunkLine 1, pedInfos 1, pedAreas 1, zebraCrossings 1, pedInputs 1`。
 - 既有决策/矩阵：`research/gui-g0-3-decision.md`、`research/gui-g3-results-matrix.md`、`research/gui-g4-road-editor-matrix.md`、`TECH_DEBT.md`（候选区已清零）。
