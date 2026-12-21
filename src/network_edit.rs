@@ -264,6 +264,46 @@ pub struct SignalTimingEdit {
     pub offset: i32,
 }
 
+/// 车辆路径（`<carRoutes><carRoute>`）编辑视图（七属性，字段名照 XML）。
+///
+/// 原版依据：`CarRouteService.java#createCarRoutes/readCarRoute`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CarRouteEdit {
+    /// `carRouteNo`（车辆路径编号，正整数且全局唯一）。
+    pub car_route_no: i32,
+    /// `crName`。
+    pub cr_name: String,
+    /// `roadNo`（起点路段，必须存在）。
+    pub road_no: i32,
+    /// `location`（沿起点路段里程，米，有限非负数）。
+    pub location: f64,
+    /// `carClass`（车辆类别文本，原样保留）。
+    pub car_class: String,
+    /// `allCarType`（布尔，XML 写 `true`/`false`）。
+    pub all_car_type: bool,
+    /// `nodeId`（非负整数）。
+    pub node_id: i32,
+}
+
+/// 静态车辆路径（`<carRoute>/<staticCarRoutes>`）编辑视图（七属性）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaticCarRouteEdit {
+    /// `staticCarRouteNo`（同一父 `carRoute` 内正整数且唯一）。
+    pub static_car_route_no: i32,
+    /// `scrName`。
+    pub scr_name: String,
+    /// `carRouteNo`（必须等于父车辆路径编号）。
+    pub car_route_no: i32,
+    /// `desRoadNo`（目的路段，必须存在）。
+    pub des_road_no: i32,
+    /// `location`（沿目的路段里程，米，有限非负数）。
+    pub location: f64,
+    /// `volume`（相对流量整数百分比，0..=100）。
+    pub volume: i32,
+    /// `nodeId`（非负整数）。
+    pub node_id: i32,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -276,6 +316,9 @@ pub struct NetworkEditModel {
     car_inputs: Vec<CarInputEdit>,
     capture_points: Vec<CapturePointEdit>,
     signal_timings: Vec<SignalTimingEdit>,
+    car_routes: Vec<CarRouteEdit>,
+    /// 与 `car_routes` 平行的嵌套静态路径视图（每个父的 `<staticCarRoutes>` 文档顺序）。
+    static_car_routes: Vec<Vec<StaticCarRouteEdit>>,
     dirty: bool,
 }
 
@@ -324,6 +367,7 @@ impl NetworkEditModel {
         let car_inputs = read_car_inputs(&doc)?;
         let capture_points = read_capture_points(&doc)?;
         let signal_timings = read_signal_timings(&doc)?;
+        let (car_routes, static_car_routes) = read_car_routes(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -334,6 +378,8 @@ impl NetworkEditModel {
             car_inputs,
             capture_points,
             signal_timings,
+            car_routes,
+            static_car_routes,
             dirty: false,
         })
     }
@@ -371,6 +417,18 @@ impl NetworkEditModel {
     /// 信号配时视图（`<signalTimings>` 文档顺序）。
     pub fn signal_timings(&self) -> &[SignalTimingEdit] {
         &self.signal_timings
+    }
+
+    /// 车辆路径视图（`<carRoutes><carRoute>` 文档顺序）。
+    pub fn car_routes(&self) -> &[CarRouteEdit] {
+        &self.car_routes
+    }
+
+    /// 指定父车辆路径下的静态车辆路径视图（`<staticCarRoutes>` 文档顺序）。
+    pub fn static_car_routes(&self, car_route_index: usize) -> Option<&[StaticCarRouteEdit]> {
+        self.static_car_routes
+            .get(car_route_index)
+            .map(Vec::as_slice)
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -1732,6 +1790,234 @@ impl NetworkEditModel {
         validate_signal_timing_fields(timing, &self.signal_timings, skip_index)
     }
 
+    // ---- 车辆路径（carRoutes / staticCarRoutes） ----
+
+    /// 新增一条车辆路径（写到 `<carRoutes>` 末尾；段不存在则创建）。
+    pub fn add_car_route(&mut self, route: CarRouteEdit) -> Result<(), String> {
+        self.validate_car_route(&route, None)?;
+        let element = car_route_element(&route);
+        let section = ensure_section(&mut self.doc, "carRoutes")?;
+        section.children.push(XmlNode::Element(element));
+        self.car_routes.push(route);
+        self.static_car_routes.push(Vec::new());
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新车辆路径父属性（不动其子 `<staticCarRoutes>`；父编号变化时级联更新子 `carRouteNo`）。
+    pub fn update_car_route(&mut self, index: usize, route: CarRouteEdit) -> Result<(), String> {
+        if index >= self.car_routes.len() {
+            return Err(format!("车辆路径索引越界: {index}"));
+        }
+        self.validate_car_route(&route, Some(index))?;
+        let old_no = self.car_routes[index].car_route_no;
+        let element = self
+            .doc
+            .section_mut("carRoutes")
+            .and_then(|section| nth_child_element_mut(section, "carRoute", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 carRoute"))?;
+        apply_car_route_attrs(element, &route);
+        if route.car_route_no != old_no {
+            for node in &mut element.children {
+                if let XmlNode::Element(child) = node {
+                    if child.name == "staticCarRoutes" {
+                        child.set_attr("carRouteNo", route.car_route_no.to_string());
+                    }
+                }
+            }
+        }
+        let new_no = route.car_route_no;
+        self.car_routes[index] = route;
+        for static_route in &mut self.static_car_routes[index] {
+            static_route.car_route_no = new_no;
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除车辆路径（连同其子静态路径）；删空后移除空 `<carRoutes>` 段（保留段内未知子元素）。
+    pub fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.car_routes.len() {
+            return Err(format!("车辆路径索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(&mut self.doc, "carRoutes", "carRoute", index) {
+            return Err(format!("文档中找不到第 {index} 条 carRoute"));
+        }
+        self.car_routes.remove(index);
+        if index < self.static_car_routes.len() {
+            self.static_car_routes.remove(index);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 在指定父车辆路径下新增一条静态路径（写到父元素末尾；不创建父）。
+    pub fn add_static_car_route(
+        &mut self,
+        car_route_index: usize,
+        static_route: StaticCarRouteEdit,
+    ) -> Result<(), String> {
+        if car_route_index >= self.car_routes.len() {
+            return Err(format!("车辆路径索引越界: {car_route_index}"));
+        }
+        self.validate_static_car_route(car_route_index, &static_route, None)?;
+        let element = static_car_route_element(&static_route);
+        let parent = self
+            .doc
+            .section_mut("carRoutes")
+            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
+            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
+        parent.children.push(XmlNode::Element(element));
+        self.static_car_routes[car_route_index].push(static_route);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 更新父车辆路径下第 `static_index` 条静态路径（只改已知属性）。
+    pub fn update_static_car_route(
+        &mut self,
+        car_route_index: usize,
+        static_index: usize,
+        static_route: StaticCarRouteEdit,
+    ) -> Result<(), String> {
+        if car_route_index >= self.car_routes.len() {
+            return Err(format!("车辆路径索引越界: {car_route_index}"));
+        }
+        if static_index >= self.static_car_routes[car_route_index].len() {
+            return Err(format!(
+                "静态车辆路径索引越界: 父 {car_route_index} 下第 {static_index} 条"
+            ));
+        }
+        self.validate_static_car_route(car_route_index, &static_route, Some(static_index))?;
+        let parent = self
+            .doc
+            .section_mut("carRoutes")
+            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
+            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
+        let element = nth_child_element_mut(parent, "staticCarRoutes", static_index)
+            .ok_or_else(|| format!("文档中找不到第 {static_index} 条 staticCarRoutes"))?;
+        apply_static_car_route_attrs(element, &static_route);
+        self.static_car_routes[car_route_index][static_index] = static_route;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 删除父车辆路径下第 `static_index` 条静态路径（不删除父元素）。
+    pub fn remove_static_car_route(
+        &mut self,
+        car_route_index: usize,
+        static_index: usize,
+    ) -> Result<(), String> {
+        if car_route_index >= self.car_routes.len() {
+            return Err(format!("车辆路径索引越界: {car_route_index}"));
+        }
+        if static_index >= self.static_car_routes[car_route_index].len() {
+            return Err(format!(
+                "静态车辆路径索引越界: 父 {car_route_index} 下第 {static_index} 条"
+            ));
+        }
+        let parent = self
+            .doc
+            .section_mut("carRoutes")
+            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
+            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
+        if !remove_child_element(parent, "staticCarRoutes", static_index) {
+            return Err(format!("文档中找不到第 {static_index} 条 staticCarRoutes"));
+        }
+        self.static_car_routes[car_route_index].remove(static_index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_car_route(
+        &self,
+        route: &CarRouteEdit,
+        skip_index: Option<usize>,
+    ) -> Result<(), String> {
+        validate_xml_text(&route.cr_name, "车辆路径名称")?;
+        validate_xml_text(&route.car_class, "车辆类别")?;
+        if route.car_route_no <= 0 {
+            return Err(format!(
+                "车辆路径 carRouteNo 必须为正整数: {}",
+                route.car_route_no
+            ));
+        }
+        if self.car_routes.iter().enumerate().any(|(i, other)| {
+            Some(i) != skip_index && other.car_route_no == route.car_route_no
+        }) {
+            return Err(format!("车辆路径 carRouteNo 重复: {}", route.car_route_no));
+        }
+        if !self.routes.iter().any(|r| r.road_no == route.road_no) {
+            return Err(format!("车辆路径引用不存在的路段: {}", route.road_no));
+        }
+        if !route.location.is_finite() || route.location < 0.0 {
+            return Err(format!(
+                "车辆路径 location 必须为有限非负数: {}",
+                route.location
+            ));
+        }
+        if route.node_id < 0 {
+            return Err(format!("车辆路径 nodeId 不能为负: {}", route.node_id));
+        }
+        Ok(())
+    }
+
+    fn validate_static_car_route(
+        &self,
+        car_route_index: usize,
+        route: &StaticCarRouteEdit,
+        skip_index: Option<usize>,
+    ) -> Result<(), String> {
+        let parent = self
+            .car_routes
+            .get(car_route_index)
+            .ok_or_else(|| format!("车辆路径索引越界: {car_route_index}"))?;
+        validate_xml_text(&route.scr_name, "静态车辆路径名称")?;
+        if route.static_car_route_no <= 0 {
+            return Err(format!(
+                "静态车辆路径 staticCarRouteNo 必须为正整数: {}",
+                route.static_car_route_no
+            ));
+        }
+        let siblings = &self.static_car_routes[car_route_index];
+        if siblings.iter().enumerate().any(|(i, other)| {
+            Some(i) != skip_index && other.static_car_route_no == route.static_car_route_no
+        }) {
+            return Err(format!(
+                "车辆路径 {} 下静态路径 staticCarRouteNo 重复: {}",
+                parent.car_route_no, route.static_car_route_no
+            ));
+        }
+        if route.car_route_no != parent.car_route_no {
+            return Err(format!(
+                "静态车辆路径 carRouteNo({}) 必须等于父车辆路径编号({})",
+                route.car_route_no, parent.car_route_no
+            ));
+        }
+        if !self.routes.iter().any(|r| r.road_no == route.des_road_no) {
+            return Err(format!(
+                "静态车辆路径引用不存在的路段: {}",
+                route.des_road_no
+            ));
+        }
+        if !route.location.is_finite() || route.location < 0.0 {
+            return Err(format!(
+                "静态车辆路径 location 必须为有限非负数: {}",
+                route.location
+            ));
+        }
+        if !(0..=100).contains(&route.volume) {
+            return Err(format!(
+                "静态车辆路径 volume 必须在 0..=100: {}",
+                route.volume
+            ));
+        }
+        if route.node_id < 0 {
+            return Err(format!("静态车辆路径 nodeId 不能为负: {}", route.node_id));
+        }
+        Ok(())
+    }
+
     /// 原子写回文件；成功清除脏标记。写回后调用方应再用 [`validate_saved_network`] 验证可被仿真解析。
     pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
         self.doc.save_to(path)?;
@@ -2090,6 +2376,60 @@ fn validate_signal_timing_fields(
     Ok(())
 }
 
+/// 读取 `<carRoutes>` 下每个 `<carRoute>` 及其直接子 `<staticCarRoutes>`（宽容缺省，非法数字串报错）。
+///
+/// 原版依据：`CarRouteService.java#readCarRoute`；字段名照 XML。未知属性/子元素/注释保留在文档中。
+fn read_car_routes(
+    doc: &NetworkDoc,
+) -> Result<(Vec<CarRouteEdit>, Vec<Vec<StaticCarRouteEdit>>), String> {
+    let Some(section) = doc.section("carRoutes") else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut parents = Vec::new();
+    let mut static_routes = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "carRoute" {
+            continue;
+        }
+        let parent = CarRouteEdit {
+            car_route_no: optional_i32(element, "carRouteNo")?.unwrap_or(0),
+            cr_name: element.attr("crName").unwrap_or_default().to_string(),
+            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
+            location: optional_f64(element, "location")?.unwrap_or(0.0),
+            car_class: element.attr("carClass").unwrap_or_default().to_string(),
+            all_car_type: element
+                .attr("allCarType")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
+        };
+        let mut children = Vec::new();
+        for child in &element.children {
+            let XmlNode::Element(child_element) = child else {
+                continue;
+            };
+            if child_element.name != "staticCarRoutes" {
+                continue;
+            }
+            children.push(StaticCarRouteEdit {
+                static_car_route_no: optional_i32(child_element, "staticCarRouteNo")?.unwrap_or(0),
+                scr_name: child_element.attr("scrName").unwrap_or_default().to_string(),
+                car_route_no: optional_i32(child_element, "carRouteNo")?
+                    .unwrap_or(parent.car_route_no),
+                des_road_no: optional_i32(child_element, "desRoadNo")?.unwrap_or(0),
+                location: optional_f64(child_element, "location")?.unwrap_or(0.0),
+                volume: optional_i32(child_element, "volume")?.unwrap_or(0),
+                node_id: optional_i32(child_element, "nodeId")?.unwrap_or(0),
+            });
+        }
+        parents.push(parent);
+        static_routes.push(children);
+    }
+    Ok((parents, static_routes))
+}
+
 fn required_i32(element: &XmlElement, name: &str) -> Result<i32, String> {
     let value = element
         .attr(name)
@@ -2357,6 +2697,63 @@ fn nth_child_element_mut<'a>(
 }
 
 /// 在顶层 section 内删除第 `index` 个 `tag` 子元素；删空后移除该空段。返回是否删除成功。
+/// 在父元素直接子元素里删除第 `index` 个 `tag` 元素；不改父元素本身（车路由静态子表用）。
+fn remove_child_element(parent: &mut XmlElement, tag: &str, index: usize) -> bool {
+    let mut seen = 0usize;
+    let mut target = None;
+    for (pos, node) in parent.children.iter().enumerate() {
+        if matches!(node, XmlNode::Element(element) if element.name == tag) {
+            if seen == index {
+                target = Some(pos);
+                break;
+            }
+            seen += 1;
+        }
+    }
+    if let Some(pos) = target {
+        parent.children.remove(pos);
+        true
+    } else {
+        false
+    }
+}
+
+/// 与 [`remove_section_child`] 相同地删除第 `index` 个 `tag` 子元素，但只在段内**完全无子节点**
+/// （元素/注释/文本/CDATA 皆无）时移除空段——段内仍有未知子元素时保留该段，避免误删未知 XML。
+fn remove_section_child_preserving_unknown(
+    doc: &mut NetworkDoc,
+    section_name: &str,
+    tag: &str,
+    index: usize,
+) -> bool {
+    let mut removed = false;
+    let mut remove_section = false;
+    if let Some(section) = doc.section_mut(section_name) {
+        let mut seen = 0usize;
+        let mut target = None;
+        for (pos, node) in section.children.iter().enumerate() {
+            if matches!(node, XmlNode::Element(element) if element.name == tag) {
+                if seen == index {
+                    target = Some(pos);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        if let Some(pos) = target {
+            section.children.remove(pos);
+            removed = true;
+            remove_section = section.children.is_empty();
+        }
+    }
+    if remove_section {
+        doc.root_mut().children.retain(|node| {
+            !matches!(node, XmlNode::Element(element) if element.name == section_name)
+        });
+    }
+    removed
+}
+
 fn remove_section_child(doc: &mut NetworkDoc, section_name: &str, tag: &str, index: usize) -> bool {
     let mut removed = false;
     let mut remove_section = false;
@@ -2445,6 +2842,38 @@ fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
         return Err(format!("{label} 必须为有限正数: {value}"));
     }
     Ok(())
+}
+
+fn car_route_element(route: &CarRouteEdit) -> XmlElement {
+    let mut element = XmlElement::new("carRoute");
+    apply_car_route_attrs(&mut element, route);
+    element
+}
+
+fn apply_car_route_attrs(element: &mut XmlElement, route: &CarRouteEdit) {
+    element.set_attr("carRouteNo", route.car_route_no.to_string());
+    element.set_attr("crName", route.cr_name.clone());
+    element.set_attr("roadNo", route.road_no.to_string());
+    element.set_attr("location", route.location.to_string());
+    element.set_attr("carClass", route.car_class.clone());
+    element.set_attr("allCarType", route.all_car_type.to_string());
+    element.set_attr("nodeId", route.node_id.to_string());
+}
+
+fn static_car_route_element(route: &StaticCarRouteEdit) -> XmlElement {
+    let mut element = XmlElement::new("staticCarRoutes");
+    apply_static_car_route_attrs(&mut element, route);
+    element
+}
+
+fn apply_static_car_route_attrs(element: &mut XmlElement, route: &StaticCarRouteEdit) {
+    element.set_attr("staticCarRouteNo", route.static_car_route_no.to_string());
+    element.set_attr("scrName", route.scr_name.clone());
+    element.set_attr("carRouteNo", route.car_route_no.to_string());
+    element.set_attr("desRoadNo", route.des_road_no.to_string());
+    element.set_attr("location", route.location.to_string());
+    element.set_attr("volume", route.volume.to_string());
+    element.set_attr("nodeId", route.node_id.to_string());
 }
 
 fn validate_xml_text(value: &str, label: &str) -> Result<(), String> {
@@ -3983,5 +4412,403 @@ mod tests {
             );
             assert_eq!(model.dirty(), before_dirty, "{label} 不得改 dirty");
         }
+    }
+
+    const CAR_ROUTE_SAMPLE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="30.0" width="3.5" nodeId="1"/>
+    <lane roadsegId="2" laneNo="1" speed="30.0" width="3.5" nodeId="2"/>
+    <lane roadsegId="3" laneNo="1" speed="30.0" width="3.5" nodeId="0"/>
+  </lanes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="静态2" carRouteNo="1" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection><x/></unknownSection>
+</root>"#;
+
+    fn car_route_model() -> NetworkEditModel {
+        NetworkEditModel::from_text(CAR_ROUTE_SAMPLE).expect("解析车辆路径样本")
+    }
+
+    fn assert_car_route_state(
+        model: &NetworkEditModel,
+        doc_xml: &str,
+        parents: &[CarRouteEdit],
+        statics: &[Vec<StaticCarRouteEdit>],
+        dirty: bool,
+        label: &str,
+    ) {
+        assert_eq!(model.doc().to_xml(), doc_xml, "{label} 不得改文档");
+        assert_eq!(model.car_routes(), parents, "{label} 不得改车辆路径表");
+        let got_statics: Vec<Vec<StaticCarRouteEdit>> = (0..parents.len())
+            .map(|i| model.static_car_routes(i).unwrap_or(&[]).to_vec())
+            .collect();
+        assert_eq!(got_statics, statics, "{label} 不得改静态路径表");
+        assert_eq!(model.dirty(), dirty, "{label} 不得改 dirty");
+    }
+
+    #[test]
+    fn reads_car_routes_and_static_car_routes_and_preserves_unknowns_on_update() {
+        let mut model = car_route_model();
+        assert!(!model.dirty());
+        assert_eq!(model.car_routes().len(), 2);
+        let parent = &model.car_routes()[0];
+        assert_eq!(parent.car_route_no, 1);
+        assert_eq!(parent.cr_name, "路径1");
+        assert_eq!(parent.road_no, 1);
+        assert_eq!(parent.location, 7.25);
+        assert_eq!(parent.car_class, "小客车");
+        assert!(!parent.all_car_type);
+        assert_eq!(parent.node_id, 1);
+        assert!(model.car_routes()[1].all_car_type);
+        let statics = model.static_car_routes(0).expect("父 0 的静态路径");
+        assert_eq!(statics.len(), 2);
+        assert_eq!(statics[0].static_car_route_no, 1);
+        assert_eq!(statics[0].scr_name, "静态1");
+        assert_eq!(statics[0].car_route_no, 1);
+        assert_eq!(statics[0].des_road_no, 3);
+        assert_eq!(statics[0].location, 70.5);
+        assert_eq!(statics[0].volume, 60);
+        assert_eq!(statics[0].node_id, 1);
+        assert_eq!(statics[1].volume, 40);
+        assert_eq!(model.static_car_routes(1).expect("父 1 的静态路径").len(), 1);
+        assert_eq!(model.static_car_routes(2), None);
+
+        // 更新父属性：只改已知属性，未知属性/未知子元素/静态子元素保持。
+        let mut updated_parent = model.car_routes()[0].clone();
+        updated_parent.cr_name = "路径1改".into();
+        updated_parent.road_no = 2;
+        updated_parent.location = 8.5;
+        updated_parent.car_class = "货车".into();
+        updated_parent.all_car_type = true;
+        updated_parent.node_id = 3;
+        model.update_car_route(0, updated_parent.clone()).expect("更新父");
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("crName=\"路径1改\""), "{xml}");
+        assert!(xml.contains("extraKeep=\"yes\""), "未知属性必须保留: {xml}");
+        assert!(xml.contains("<unknownCarRouteChild keep=\"yes\"/>"), "未知子元素必须保留: {xml}");
+        assert!(xml.contains("<staticCarRoutes staticCarRouteNo=\"1\""), "{xml}");
+        assert!(xml.contains("extra=\"keep\""), "{xml}");
+        assert_eq!(model.car_routes()[0], updated_parent);
+
+        // 更新静态属性：保留其未知属性与兄弟未知子元素。
+        let mut updated_static = model.static_car_routes(0).unwrap()[0].clone();
+        updated_static.scr_name = "静态1改".into();
+        updated_static.des_road_no = 1;
+        updated_static.location = 12.5;
+        updated_static.volume = 70;
+        updated_static.node_id = 0;
+        model
+            .update_static_car_route(0, 0, updated_static.clone())
+            .expect("更新静态");
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("scrName=\"静态1改\""), "{xml}");
+        assert!(xml.contains("volume=\"70\""), "{xml}");
+        assert!(xml.contains("extra=\"keep\""), "静态未知属性保留: {xml}");
+        assert!(xml.contains("<unknownCarRouteChild keep=\"yes\"/>"), "{xml}");
+        assert_eq!(model.static_car_routes(0).unwrap()[0], updated_static);
+        assert!(model.dirty());
+
+        // 往返再解析一致
+        let reparsed = NetworkEditModel::from_text(&xml).expect("往返解析");
+        assert_eq!(reparsed.car_routes(), model.car_routes());
+        assert_eq!(reparsed.static_car_routes(0), model.static_car_routes(0));
+        assert_eq!(reparsed.static_car_routes(1), model.static_car_routes(1));
+    }
+
+    #[test]
+    fn car_route_crud_roundtrip_cascades_parent_number_and_preserves_unknown_section() {
+        let mut model = car_route_model();
+        // 新增父与静态子
+        model
+            .add_car_route(CarRouteEdit {
+                car_route_no: 3,
+                cr_name: "新路径".into(),
+                road_no: 3,
+                location: 1.0,
+                car_class: "".into(),
+                all_car_type: false,
+                node_id: 0,
+            })
+            .expect("新增父");
+        assert_eq!(model.car_routes().len(), 3);
+        assert!(model.static_car_routes(2).unwrap().is_empty());
+        model
+            .add_static_car_route(
+                2,
+                StaticCarRouteEdit {
+                    static_car_route_no: 1,
+                    scr_name: "新静态".into(),
+                    car_route_no: 3,
+                    des_road_no: 2,
+                    location: 5.0,
+                    volume: 100,
+                    node_id: 0,
+                },
+            )
+            .expect("新增静态");
+        assert_eq!(model.static_car_routes(2).unwrap().len(), 1);
+
+        // 父编号变更级联到子 XML 与内存 DTO
+        let mut renamed = model.car_routes()[2].clone();
+        renamed.car_route_no = 9;
+        model.update_car_route(2, renamed).expect("改父编号");
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("carRouteNo=\"9\""), "{xml}");
+        assert!(
+            xml.contains("<staticCarRoutes staticCarRouteNo=\"1\" scrName=\"新静态\" carRouteNo=\"9\""),
+            "{xml}"
+        );
+        assert_eq!(model.static_car_routes(2).unwrap()[0].car_route_no, 9);
+        // 旧编号 3 已释放，可新建
+        model
+            .add_car_route(CarRouteEdit {
+                car_route_no: 3,
+                cr_name: "复用编号".into(),
+                road_no: 1,
+                location: 0.0,
+                car_class: "".into(),
+                all_car_type: false,
+                node_id: 0,
+            })
+            .expect("旧编号释放后可新增");
+        model
+            .add_static_car_route(
+                3,
+                StaticCarRouteEdit {
+                    static_car_route_no: 1,
+                    scr_name: "静态3".into(),
+                    car_route_no: 3,
+                    des_road_no: 2,
+                    location: 8.0,
+                    volume: 100,
+                    node_id: 0,
+                },
+            )
+            .expect("复用父新增静态");
+
+        // 删除静态子与父：只删 parent9（索引 2）
+        model.remove_static_car_route(2, 0).expect("删除静态");
+        assert!(model.static_car_routes(2).unwrap().is_empty());
+        model.remove_car_route(2).expect("删除父");
+        assert_eq!(model.car_routes().len(), 3);
+
+        // 保存后 load_network 能看到静态路径；再解析模型一致
+        let dir = std::env::temp_dir();
+        let out = dir.join(format!("liikesim_car_route_save_{}.xml", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存并通过主库解析");
+        let net = crate::network::load_network(&out).expect("主库解析写回");
+        assert_eq!(net.static_routes.len(), 4);
+        assert!(net.static_routes.iter().any(|r| r.car_route_no == 3));
+        assert!(!net.static_routes.iter().any(|r| r.car_route_no == 9));
+        let reloaded = NetworkEditModel::from_file(&out).expect("读回");
+        assert_eq!(reloaded.car_routes(), model.car_routes());
+        assert_eq!(reloaded.static_car_routes(0), model.static_car_routes(0));
+        let _ = std::fs::remove_file(&out);
+
+        // 段内还有未知子元素时删除全部 carRoute 保留该段与未知内容
+        let with_unknown =
+            CAR_ROUTE_SAMPLE.replace("</carRoutes>", "    <keepMe keep=\"yes\"/>\n  </carRoutes>");
+        let mut m2 = NetworkEditModel::from_text(&with_unknown).expect("解析含未知子元素");
+        assert_eq!(m2.car_routes().len(), 2);
+        m2.remove_car_route(0).expect("删除父 0");
+        m2.remove_car_route(0).expect("删除父 1");
+        assert!(m2.car_routes().is_empty());
+        let xml = m2.doc().to_xml();
+        assert!(xml.contains("<keepMe keep=\"yes\"/>"), "未知子元素段必须保留: {xml}");
+        assert!(xml.contains("<carRoutes>"), "有未知子元素的空段应保留: {xml}");
+    }
+
+    #[test]
+    fn invalid_car_route_and_static_route_updates_leave_state_unchanged() {
+        let mut model = car_route_model();
+        let before_doc = model.doc().to_xml();
+        let before_parents = model.car_routes().to_vec();
+        let before_statics: Vec<Vec<StaticCarRouteEdit>> = (0..before_parents.len())
+            .map(|i| model.static_car_routes(i).unwrap_or(&[]).to_vec())
+            .collect();
+        let before_dirty = model.dirty();
+
+        let cases: Vec<(&str, Box<dyn FnOnce(&mut NetworkEditModel) -> Result<(), String>>)> = vec![
+            (
+                "重复 carRouteNo",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut p = m.car_routes()[0].clone();
+                    p.car_route_no = 2;
+                    m.update_car_route(0, p)
+                }),
+            ),
+            (
+                "carRouteNo 为 0",
+                Box::new(|m: &mut NetworkEditModel| {
+                    m.add_car_route(CarRouteEdit {
+                        car_route_no: 0,
+                        cr_name: "x".into(),
+                        road_no: 1,
+                        location: 0.0,
+                        car_class: "".into(),
+                        all_car_type: false,
+                        node_id: 0,
+                    })
+                }),
+            ),
+            (
+                "引用不存在路段",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut p = m.car_routes()[0].clone();
+                    p.road_no = 9;
+                    m.update_car_route(0, p)
+                }),
+            ),
+            (
+                "location 非有限/负",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut p = m.car_routes()[0].clone();
+                    p.location = f64::NAN;
+                    m.update_car_route(0, p)
+                }),
+            ),
+            (
+                "nodeId 为负",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut p = m.car_routes()[0].clone();
+                    p.node_id = -1;
+                    m.update_car_route(0, p)
+                }),
+            ),
+            (
+                "名称含控制字符",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut p = m.car_routes()[0].clone();
+                    p.cr_name = "坏\u{0001}".into();
+                    m.update_car_route(0, p)
+                }),
+            ),
+            (
+                "同父 staticCarRouteNo 重复",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.static_car_route_no = 2;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "static.carRouteNo 不等于父",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.car_route_no = 2;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "静态路径 desRoadNo 不存在",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.des_road_no = 9;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "静态路径 volume 超界",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.volume = 101;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "静态路径 volume 为负",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.volume = -1;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "静态路径 location 为负",
+                Box::new(|m: &mut NetworkEditModel| {
+                    let mut s = m.static_car_routes(0).unwrap()[0].clone();
+                    s.location = -0.5;
+                    m.update_static_car_route(0, 0, s)
+                }),
+            ),
+            (
+                "父索引越界",
+                Box::new(|m: &mut NetworkEditModel| m.remove_car_route(2)),
+            ),
+            (
+                "静态索引越界",
+                Box::new(|m: &mut NetworkEditModel| m.remove_static_car_route(0, 2)),
+            ),
+        ];
+        for (label, op) in cases {
+            assert!(op(&mut model).is_err(), "{label} 应被拒绝");
+            assert_car_route_state(
+                &model,
+                &before_doc,
+                &before_parents,
+                &before_statics,
+                before_dirty,
+                label,
+            );
+        }
+    }
+
+    #[test]
+    fn default_network_car_routes_if_present_load_and_save_roundtrip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runs/highM_decoded.xml");
+        if !path.is_file() {
+            return;
+        }
+        let mut model = NetworkEditModel::from_file(&path).expect("读取默认路网车辆路径");
+        assert_eq!(model.car_routes().len(), 2);
+        assert_eq!(model.car_routes()[0].car_route_no, 1);
+        assert_eq!(model.car_routes()[0].road_no, 1);
+        assert_eq!(model.car_routes()[1].car_route_no, 2);
+        assert_eq!(model.car_routes()[1].road_no, 5);
+        assert_eq!(model.static_car_routes(0).unwrap().len(), 1);
+        assert_eq!(model.static_car_routes(0).unwrap()[0].des_road_no, 4);
+        assert_eq!(model.static_car_routes(0).unwrap()[0].volume, 100);
+        assert_eq!(model.static_car_routes(1).unwrap().len(), 1);
+
+        model
+            .add_static_car_route(
+                0,
+                StaticCarRouteEdit {
+                    static_car_route_no: 2,
+                    scr_name: "新增静态".into(),
+                    car_route_no: 1,
+                    des_road_no: 2,
+                    location: 12.0,
+                    volume: 0,
+                    node_id: 1,
+                },
+            )
+            .expect("默认路网新增静态路径");
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_network_edit_car_routes_default_{}.xml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存并验证默认路网");
+        let net = crate::network::load_network(&out).expect("主库解析");
+        assert_eq!(net.static_routes.len(), 3);
+        let reloaded = NetworkEditModel::from_file(&out).expect("读回");
+        assert_eq!(reloaded.car_routes(), model.car_routes());
+        assert_eq!(reloaded.static_car_routes(0), model.static_car_routes(0));
+        let _ = std::fs::remove_file(&out);
     }
 }
