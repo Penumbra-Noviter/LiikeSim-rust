@@ -532,15 +532,8 @@ fn connector_views(net: &Network) -> Vec<ConnectorView> {
 fn node_views(net: &Network) -> Vec<NodeView> {
     // 原版 NodeUI.showNo（`NodeUI.java:43-119`）：rdConnector/rampConnector 引用的路段端点
     // 不参与节点中心平均。核心只解析 connector/rdConnector（无 rampConnector）⇒ 排除集只来自
-    // RdConnector（`r2upnode` 加 to_edge、`r2downnode` 加 from_edge）。
-    let mut r2upnode = std::collections::HashSet::new();
-    let mut r2downnode = std::collections::HashSet::new();
-    for connector in &net.connectors {
-        if connector.kind == ConnKind::RdConnector {
-            r2upnode.insert(connector.to_edge);
-            r2downnode.insert(connector.from_edge);
-        }
-    }
+    // RdConnector，且**逐条复刻原版的三分支守卫**（重叠 rdConnector 时不是无条件并集）。
+    let (r2upnode, r2downnode) = rd_endpoint_exclusions(net);
     let mut nums: Vec<i32> = net.nodes.keys().copied().collect();
     nums.sort_unstable();
     nums.into_iter()
@@ -552,6 +545,43 @@ fn node_views(net: &Network) -> Vec<NodeView> {
             position: node_position(net, n.num, &r2upnode, &r2downnode),
         })
         .collect()
+}
+
+/// 原版 `NodeUI.showNo` 的 rdConnector 端点排除集（`NodeUI.java:49-67`）：
+/// `r2upnode`（endRoute 集合）与 `r2downnode`（startRoute 集合）。
+///
+/// 逐条复刻原版守卫：首条（两端都未出现）加入两端；否则 `start` 已在 `r2downnode` 且 `end`
+/// 未在 `r2upnode` 时补 `end`；`!r2upnode.contains(end) || r2downnode.contains(start)` 则跳过；
+/// 否则补 `start`。遍历顺序 = `Network.connectors` 的 XML 文档顺序。
+fn rd_endpoint_exclusions(
+    net: &Network,
+) -> (std::collections::HashSet<i32>, std::collections::HashSet<i32>) {
+    let mut r2upnode = std::collections::HashSet::new();
+    let mut r2downnode = std::collections::HashSet::new();
+    for connector in &net.connectors {
+        if connector.kind != ConnKind::RdConnector {
+            continue;
+        }
+        let start = connector.from_edge;
+        let end = connector.to_edge;
+        if !(r2upnode.contains(&start)
+            || r2downnode.contains(&start)
+            || r2upnode.contains(&end)
+            || r2downnode.contains(&end))
+        {
+            r2upnode.insert(end);
+            r2downnode.insert(start);
+            continue;
+        }
+        if r2downnode.contains(&start) && !r2upnode.contains(&end) {
+            r2upnode.insert(end);
+        }
+        if !r2upnode.contains(&end) || r2downnode.contains(&start) {
+            continue;
+        }
+        r2downnode.insert(start);
+    }
+    (r2upnode, r2downnode)
 }
 
 /// 按原版 `NodeUI.showNo` 口径求节点位置：相邻路段端点平均（rdConnector 端点路段排除）。

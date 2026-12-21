@@ -483,9 +483,11 @@
 - **实现要点**：
   - `Network.road_nodes` 由 `handle_route` 解析 `<route upNodeId/downNodeId>`（缺省/坏值 0）；
     **不改** `Road` 字段（避免 40+ 测试字面量）与 `src/sim.rs`。
-  - `node_position`（`src/sim/view.rs`）：`r2upnode` = `ConnKind::RdConnector` 的 `to_edge` 集合、
-    `r2downnode` = 其 `from_edge` 集合；按 `edge` 升序遍历路段：`down_node_id == num && !r2downnode`
-    → 取折线**末点**；否则 `up_node_id == num && !r2upnode` → 取折线**首点**；无命中或平均非有限 ⇒ `None`。
+  - `node_position`（`src/sim/view.rs`）：`rd_endpoint_exclusions` 逐条复刻原版 `NodeUI.showNo`
+    的三分支守卫（`r2upnode` 收 `to_edge`、`r2downnode` 收 `from_edge`；重叠 rdConnector 时**不是**
+    无条件并集；遍历顺序 = `Network.connectors` 的 XML 文档顺序）；按 `edge` 升序遍历路段：
+    `down_node_id == num && !r2downnode` → 取折线**末点**；否则 `up_node_id == num && !r2upnode`
+    → 取折线**首点**；无命中或平均非有限 ⇒ `None`。
   - **边界**：核心只解析 `connector`/`rdConnector`，未解析 `rampConnector` ⇒ 原版 ramp 排除集缺失；
     未写 `upNodeId/downNodeId` 的旧路网 `position = None`（不画假编号）。
   - GUI：`LayerOptions.node_numbers`（默认 false，与路段/连接器编号一致）、`draw_labels` 返回

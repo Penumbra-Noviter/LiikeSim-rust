@@ -1161,8 +1161,9 @@
     /// 批次 171 / ADR-18：`NodeView.position` 按原版 `NodeUI.showNo` 口径（相邻路段端点平均，
     /// rdConnector 引用的端点路段排除）；无命中/非有限 → `None`。
     ///
-    /// 可失败性：改成读 XML `<node x/y>`（恒 0）、不排除 rdConnector（节点 2 会变 (350,0)）、
-    /// 用首点代替末点（节点 1 会变 (50,0)）⇒ 必红。
+    /// 可失败性：改成读 XML `<node x/y>`（恒 0）、不排除 rdConnector（节点 2 会变 (466.67, 0)）、
+    /// 用首点代替末点（节点 1 会变 (100, 0)）、把 rd 排除集改成无条件并集（节点 2 的 road4 也被排除
+    /// ⇒ 变 None）⇒ 必红。
     #[test]
     fn node_views_carry_positions_from_route_endpoints_excluding_rd_connectors() {
         let xml = r#"<root>
@@ -1179,6 +1180,7 @@
           </nodes>
           <rdConnectors>
             <rdConnector nodeId="2" fromEdge="2" fromLane="1" toEdge="3" toLane="1" length="10" speed="20" linkIndex="1"/>
+            <rdConnector nodeId="2" fromEdge="4" fromLane="1" toEdge="2" toLane="1" length="10" speed="20" linkIndex="2"/>
           </rdConnectors>
         </root>"#;
         let net = crate::network::parse_network_text(xml).expect("路网可解析");
@@ -1187,8 +1189,9 @@
         let pos = |num: i32| v.nodes.iter().find(|n| n.num == num).expect("节点存在").position;
         // 节点 1：road1 down 末点 (100,0) + road2 up 首点 (200,0) ⇒ (150,0)。
         assert_eq!(pos(1), Some([150.0, 0.0]));
-        // 节点 2：road2 down 被 rdConnector 排除、road3 up 被排除，只剩 road4 末点 (700,0)。
-        assert_eq!(pos(2), Some([700.0, 0.0]), "rdConnector 引用的端点路段不参与平均");
+        // 节点 2：road2 down 被 rdConnector(2→3) 排除、road3 up 被排除；rdConnector(4→2) 因原版
+        // 冲突守卫不把 road4 加入排除集（无条件并集会排除它 ⇒ None）⇒ 只剩 road4 末点 (700,0)。
+        assert_eq!(pos(2), Some([700.0, 0.0]), "rdConnector 端点路段排除 + 原版冲突守卫");
         // 节点 9：无相邻路段 ⇒ None（不回落 XML `<node x/y>` 的 (5,5)）。
         assert_eq!(pos(9), None, "无相邻路段 ⇒ None，不用 <node x/y>");
         // 非有限端点 ⇒ 平均非有限 ⇒ None。
