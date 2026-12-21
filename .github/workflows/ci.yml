@@ -121,7 +121,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     env:
-      CI_TMP: ${{ runner.temp }}\liikesim-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      # `runner` context 在 job 级 env 不可用（GitHub 报 Unrecognized named-value: 'runner'）；
+      # 用允许的 `github.workspace` 派生每个 run 独立的临时目录（失败日志由 artifact 上传）。
+      CI_TMP: ${{ github.workspace }}\liikesim-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
