@@ -25,7 +25,7 @@
 | GUI 界面 | 只读地图/车辆、G2 运行期控制、G3 结果分析、G4 左侧「路网编辑」面板（三表、路段几何控制点表、脏标记、保存前差异预览、撤销/重做、快捷键、脏关闭确认、最近编辑、保存/另存为、重载）；勾选「地图拖拽控制点」后画布金色折线/圆点覆盖层预览、12 px 拾取拖拽；批次 156 补齐车道数四模式增减（外侧/内侧 × 增/减）、节点 `x/y/z` 坐标表、连接器表（新增/删除/重建 shape+length） | 无（G4 第二段已闭合；`rdConnector`/`rampConnector` 重建、画布节点拖拽联动路段端点仍为未立项候选，见 §5） |
 | NMV 仿真绑定 | 主库 `src/nmv_runtime.rs`：输入表→生成计划/推进/查询，确定性简化模型；GUI worker 非空输入绑定、空表不绑定（`WorkerCore::nmv`）；socket `nmv_api` 5 条仍保持未绑定退化契约 #38 | 物理/避让模型简化；socket 面是否切换成功路径见 TD-232 |
 | 应急车道 | `LaneState.emergency` 覆盖 + `lane_open` 闸门（拒绝出发/换出，目标选择按原版只看限行）；GUI 车道表「应急」复选框写线属性并即时下发 `SetLaneEmergency`；`emergency` 不落盘（known-differences #64） | 若产品需要跨 reload 保留须扩展 XML 属性并获批（TD-233） |
-| 复现窗口性能门 | ✅ `--smoke-seconds` / `--smoke-speed`（86c289f）；4x 20 s ≈ 67.6 fps，工作集约 114 MB | 无自动化 CI 窗口 job（TD-228 仍在） |
+| 复现窗口性能门 | ✅ `--smoke-seconds` / `--smoke-speed`（86c289f）；批次 158 补齐：`--bench` 增加无窗 egui 布局/细分（T-914A）、`tools/gui_smoke_check.py` 自动解析 `[smoke]` + WorkingSet 采样（T-914B）、CI `gui` job 构建/测试/无窗基准（T-914C） | 无（TD-228/TD-229 已关闭；GPU 上屏耗时与 CI 真实窗口 job 为已记录边界，后者依赖可显示桌面 runner） |
 
 ## 3. 分阶段计划（G4 第一段：文档与标量编辑）
 | 票 | 范围 | 验收硬指标 | 依赖 |

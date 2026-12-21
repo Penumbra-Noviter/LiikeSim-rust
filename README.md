@@ -52,9 +52,12 @@ cargo test --release --locked
 
 # 可复现窗口冒烟（G0-3 决策门）：自动播放 N 秒，打印 [smoke] 帧数/接受帧/时刻/车辆后关窗
 .\gui\target\release\liikesim-gui.exe --net runs\highM_decoded.xml --smoke-seconds 20 --smoke-speed 4
+
+# 自动检查窗口冒烟 + WorkingSet 阈值（批次 158）：
+python tools\gui_smoke_check.py --exe .\gui\target\release\liikesim-gui.exe --net runs\highM_decoded.xml --seconds 8 --speed 4
 ```
 
-窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-21，默认路网）：`--bench 1000` 的 `view_frame` p50 ≈ 5.9 µs / p99 ≈ 11.1 µs、16,761 steps/s；窗口 4x 播放 20 s 真实 UI 平均 67.6 fps、接受 646 帧、sim_time 64.5 s、工作集 113.1→113.6 MB（G0-3 决策记录见 `research/gui-g0-3-decision.md`）。
+窗口操作：拖拽平移、滚轮以指针为锚缩放、双击适配路网；关闭窗口后进程干净退出。实测（2026-12-21，默认路网）：`--bench 1000` 的 `view_frame` p50 ≈ 5.9 µs / p99 ≈ 11.1 µs、16,761 steps/s；窗口 4x 播放 20 s 真实 UI 平均 67.6 fps、接受 646 帧、sim_time 64.5 s、工作集 113.1→113.6 MB（G0-3 决策记录见 `research/gui-g0-3-decision.md`）。GUI 验证自动化（批次 158，T-914 / TD-228+TD-229）：`--bench` 追加无窗 egui 布局 + tessellation 实测（`ui_egui_us` / `ui_egui_shapes_mean` / `ui_egui_vertices_mean`，不打开窗口）；`tools/gui_smoke_check.py` 启动真实窗口冒烟并解析 `[smoke]`、周期采样 WorkingSet、按阈值判定（exit 0/1/2，`--self-check` 10 条）；CI 新增 `gui` job（windows-latest）执行 GUI release build/test 与无窗布局基准（GPU 上屏耗时与 CI 真实窗口仍由本地/人工复验）。
 
 ## 验证
 
