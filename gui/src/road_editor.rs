@@ -3964,8 +3964,8 @@ pub fn pick_car_route_marker(
     if !radius_px.is_finite() || radius_px <= 0.0 {
         return None;
     }
-    let mut best: Option<(f32, CarRouteMarkerRef)> = None;
-    let mut consider = |road_no: i32, location: f64, marker: CarRouteMarkerRef| {
+    let mut best: Option<(f32, u8, CarRouteMarkerRef)> = None;
+    let mut consider = |road_no: i32, location: f64, priority: u8, marker: CarRouteMarkerRef| {
         let Some((point, _, _)) = car_route_marker_world(view, road_no, location) else {
             return;
         };
@@ -3973,15 +3973,19 @@ pub fn pick_car_route_marker(
         if !distance.is_finite() || distance > radius_px {
             return;
         }
-        // 严格小于才替换 ⇒ 先被考虑的标记（父先于其静态）在距离相同时胜出。
-        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
-            best = Some((distance, marker));
+        // 距离相同取父标记（priority 0 = 父、1 = 静态），全局比较——不是「同父内父优先」
+        // （review-185 F2：跨父同距时静态不得压过后一个父标记）。
+        if best.is_none_or(|(best_distance, best_priority, _)| {
+            distance < best_distance || (distance == best_distance && priority < best_priority)
+        }) {
+            best = Some((distance, priority, marker));
         }
     };
     for (parent_index, parent) in state.car_routes.iter().enumerate() {
         consider(
             parent.road_no,
             parent.location,
+            0,
             CarRouteMarkerRef {
                 parent_index,
                 static_index: None,
@@ -3998,6 +4002,7 @@ pub fn pick_car_route_marker(
             consider(
                 static_route.des_road_no,
                 static_route.location,
+                1,
                 CarRouteMarkerRef {
                     parent_index,
                     static_index: Some(static_index),
@@ -4005,7 +4010,7 @@ pub fn pick_car_route_marker(
             );
         }
     }
-    best.map(|(_, marker)| marker)
+    best.map(|(_, _, marker)| marker)
 }
 
 /// 在路段首条车道中心线上按弧长 `location` 取世界点、切向单位向量与路段宽度；越界/缺失返回 `None`。
@@ -5206,18 +5211,23 @@ impl RoadEditor {
             return Err(err);
         };
         let before = session.snapshot();
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<bool, String> {
             if !location.is_finite() || location < 0.0 {
                 return Err(format!("画布标记位置非法: {location}"));
             }
             match marker.static_index {
                 None => {
-                    let mut edit = session
+                    let current = session
                         .model
                         .car_routes()
                         .get(marker.parent_index)
                         .cloned()
                         .ok_or_else(|| format!("车辆路径索引越界: {}", marker.parent_index))?;
+                    // review-185 F1：值未变不得置脏/压撤销（拖回原位或垂直轻移不应污染撤销栈）。
+                    if current.road_no == road_no && current.location == location {
+                        return Ok(false);
+                    }
+                    let mut edit = current;
                     edit.road_no = road_no;
                     edit.location = location;
                     session.model.update_car_route(marker.parent_index, edit)?;
@@ -5229,7 +5239,7 @@ impl RoadEditor {
                     row.location = location.to_string();
                 }
                 Some(static_index) => {
-                    let mut edit = session
+                    let current = session
                         .model
                         .static_car_routes(marker.parent_index)
                         .and_then(|routes| routes.get(static_index))
@@ -5240,6 +5250,10 @@ impl RoadEditor {
                                 marker.parent_index
                             )
                         })?;
+                    if current.des_road_no == road_no && current.location == location {
+                        return Ok(false);
+                    }
+                    let mut edit = current;
                     edit.des_road_no = road_no;
                     edit.location = location;
                     session
@@ -5259,10 +5273,10 @@ impl RoadEditor {
                     row.location = location.to_string();
                 }
             }
-            Ok(())
+            Ok(true)
         })();
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 session.draft_dirty = true;
                 if self.car_route_drag_snapshot.is_some() {
                     self.car_route_drag_changed = true;
@@ -5271,6 +5285,11 @@ impl RoadEditor {
                 }
                 self.error = None;
                 self.mark_persist_pending();
+                Ok(())
+            }
+            Ok(false) => {
+                // 值未变：不改脏、不压撤销、不标待持久化（回滚掉快照等价，无需 restore）。
+                self.error = None;
                 Ok(())
             }
             Err(err) => {
@@ -11428,6 +11447,21 @@ mod tests {
                 static_index: None,
             })
         );
+        // 跨父同距：父 1 与其同点静态；父 0 在别处 —— 全局「同距父优先」应选父 1（review-185 F2）。
+        let cross_parent_tie = CanvasCarRouteState {
+            car_routes: vec![parent_edit(1, 10.0), parent_edit(1, 25.0)],
+            static_routes: vec![vec![static_edit(1, 25.0)], Vec::new()],
+            picking: false,
+            active_parent: None,
+        };
+        assert_eq!(
+            pick_car_route_marker(&camera, rect, &view, &cross_parent_tie, at(25.0, 0.0), 12.0),
+            Some(CarRouteMarkerRef {
+                parent_index: 1,
+                static_index: None,
+            }),
+            "同距父优先必须跨父生效"
+        );
         // 非法标记（无此路段 / 非有限里程）跳过而不是 panic。
         let invalid = CanvasCarRouteState {
             car_routes: vec![parent_edit(99, 25.0), parent_edit(1, f64::NAN)],
@@ -11599,6 +11633,45 @@ mod tests {
         assert!(empty.error.is_some());
         empty.end_car_route_marker_drag();
         assert!(!empty.can_undo(), "无会话不应压撤销");
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// review-185 F1：移动到与原值相同的位置不得置脏、压撤销或标待持久化。
+    #[test]
+    fn move_car_route_marker_unchanged_value_is_noop() {
+        let p = temp_file_with("car_route_marker_noop", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let s = ed.session.as_ref().unwrap();
+        let parent_road = s.model.car_routes()[0].road_no;
+        let parent_loc = s.model.car_routes()[0].location;
+        let static_road = s.model.static_car_routes(0).unwrap()[0].des_road_no;
+        let static_loc = s.model.static_car_routes(0).unwrap()[0].location;
+        let parent = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        };
+        let static_marker = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(0),
+        };
+        // 拖拽路径：begin → 同值 move → end 不得产生撤销步/脏标记。
+        ed.begin_car_route_marker_drag();
+        ed.move_car_route_marker(parent, parent_road, parent_loc)
+            .expect("同值移动应成功");
+        ed.move_car_route_marker(static_marker, static_road, static_loc)
+            .expect("同值移动应成功");
+        ed.end_car_route_marker_drag();
+        assert!(!ed.can_undo(), "同值拖拽不得压撤销");
+        assert!(!ed.dirty(), "同值拖拽不得置脏");
+        assert!(!ed.persist_pending(), "同值拖拽不得标待持久化");
+        assert!(ed.diff_lines().is_empty(), "同值拖拽不得产生差异");
+        // 非拖拽直调同值同样不得压撤销。
+        ed.move_car_route_marker(parent, parent_road, parent_loc)
+            .expect("同值直调应成功");
+        assert!(!ed.can_undo(), "同值直调不得压撤销");
+        assert!(!ed.dirty());
         let _ = std::fs::remove_file(p);
     }
 

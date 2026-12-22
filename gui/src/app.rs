@@ -805,6 +805,7 @@ impl GuiApp {
     /// 画布几何来自仿真视图 `view.static_view`，写入目标却是编辑器模型；两者必须是同一路网文件，
     /// 否则按同号路段写入会静默得到错误里程（F2/A1）——不同源时拒绝并提示。
     fn canvas_car_route_click(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
+        // 优先级即语义（review-185）：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
         if !self.editor.visible {
             return;
         }
