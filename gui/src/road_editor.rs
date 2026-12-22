@@ -1195,10 +1195,8 @@ struct EditorSnapshot {
 
 /// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 18 类行生成实现）。
 ///
-/// `#[cfg_attr(not(test), allow(dead_code))]`：本模块的生产消费者是 T-940B 的
-/// `RoadEditor::persist_*` / `restore_*`；接线前只有测试用它，不挂这条属性会触发
-/// `dead_code` 并破「零新警告」出口门（同 `src/people.rs` 的方法级写法）。
-#[cfg_attr(not(test), allow(dead_code))]
+/// 生产消费者是 [`RoadEditor::persist_to`] / [`RoadEditor::restore_from`]（T-940B 接线后
+/// 已真实调用，不再需要 `allow(dead_code)`；review-184 实测去掉后 `^warning:` 仍为 0）。
 trait RowJson: Sized {
     /// 逐字段编码为 JSON 对象。
     fn to_json(&self) -> serde_json::Value;
@@ -1339,7 +1337,6 @@ fn decode_optional_row<T: RowJson>(
 /// 由往返测试 `editor_snapshot_json_roundtrip_is_lossless` 兜底（该字段会缺键）。
 macro_rules! row_json {
     ($row:ident { $($key:literal : $field:ident : $kind:ident),+ $(,)? }) => {
-        #[cfg_attr(not(test), allow(dead_code))]
         impl RowJson for $row {
             fn to_json(&self) -> serde_json::Value {
                 let mut map = serde_json::Map::new();
@@ -1584,7 +1581,6 @@ impl EditorSnapshot {
     /// （跨进程稳定，便于 diff）。`model` 只存 `{"xml": NetworkDoc::encode()}`：
     /// `encode()` 按来源包装写回（base64 来源仍是 base64），解码用
     /// [`NetworkEditModel::from_text`] 自动识别，`wrapped()` 因此往返保真。
-    #[cfg_attr(not(test), allow(dead_code))]
     fn to_json(&self) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         map.insert(
@@ -1674,7 +1670,6 @@ impl EditorSnapshot {
     ///
     /// 未知键忽略（前向兼容）。`draft_dirty` 之外不含 `NetworkEditModel` 的 `dirty`
     /// 标志：后者在 `from_text` 重建后恒为 `false`（T-940B 的 `dirty()` 语义待其自测覆盖）。
-    #[cfg_attr(not(test), allow(dead_code))]
     fn from_json(value: &serde_json::Value) -> Result<Self, String> {
         let obj = value
             .as_object()
@@ -4157,6 +4152,9 @@ pub struct RoadEditor {
     persist_pending: bool,
     /// 待写变更首次被 `flush_persistence` 观察到的时刻（秒）；`None` 表示尚未起计时。
     persist_due_since: Option<f64>,
+    /// 连续编辑期间「首次进入待写」的时刻（秒），用于 max-wait 上限：连续键入时
+    /// `persist_due_since` 每帧被复位，若只靠防抖会永不落盘（review-184）。
+    persist_first_pending: Option<f64>,
     /// 会话快照文件路径覆盖（测试注入用）；`None` ⇒ 走
     /// [`crate::editor_persist::session_path`]。
     session_file_override: Option<PathBuf>,
@@ -4167,6 +4165,10 @@ const HISTORY_LIMIT: usize = 200;
 
 /// 会话持久化防抖窗口（秒）：待写变更静置这么久后由 `flush_persistence` 写盘。
 const PERSIST_DEBOUNCE_SECS: f64 = 0.5;
+
+/// 会话持久化最长等待（秒）：连续编辑时每帧复位防抖计时，累计到这么久仍未静置
+/// 也必须落盘一次（review-184：否则不停手就永不写盘，强杀会丢整段撤销栈）。
+const PERSIST_MAX_WAIT_SECS: f64 = 2.0;
 
 impl Default for RoadEditor {
     fn default() -> Self {
@@ -4185,6 +4187,7 @@ impl Default for RoadEditor {
             history: Vec::new(),
             persist_pending: false,
             persist_due_since: None,
+            persist_first_pending: None,
             session_file_override: None,
         }
     }
@@ -4207,6 +4210,8 @@ impl RoadEditor {
     }
 
     /// 标记「会话有变更待写盘」：置待写标记并复位防抖计时（ADR-19 何时写）。
+    /// `persist_first_pending` 保留：连续编辑时由 `flush_persistence` 记录首次待写时刻，
+    /// 用于 [`PERSIST_MAX_WAIT_SECS`] 上限。
     fn mark_persist_pending(&mut self) {
         self.persist_pending = true;
         self.persist_due_since = None;
@@ -4216,6 +4221,7 @@ impl RoadEditor {
     fn clear_persist_pending(&mut self) {
         self.persist_pending = false;
         self.persist_due_since = None;
+        self.persist_first_pending = None;
     }
 
     /// 是否有待写盘的会话变更（诊断/测试用）。
@@ -4301,10 +4307,7 @@ impl RoadEditor {
         let payload = match crate::editor_persist::read_session(file) {
             Ok(Some(payload)) => payload,
             Ok(None) => return RestoreOutcome::None,
-            Err(err) => {
-                let _ = crate::editor_persist::remove_session(file);
-                return RestoreOutcome::Discarded(err);
-            }
+            Err(err) => return Self::discarded_with_cleanup(file, err),
         };
         match decode_session_payload(&payload) {
             Ok((session, undo, redo)) => {
@@ -4322,9 +4325,17 @@ impl RoadEditor {
                 self.clear_persist_pending();
                 RestoreOutcome::Restored { undo, redo }
             }
-            Err(reason) => {
-                let _ = crate::editor_persist::remove_session(file);
-                RestoreOutcome::Discarded(reason)
+            Err(reason) => Self::discarded_with_cleanup(file, reason),
+        }
+    }
+
+    /// 丢弃持久化文件并把「删除失败」并入原因（review-184：`let _ =` 吞掉失败会让
+    /// 被占位的文件每次启动都重复报「已丢弃」而用户无从得知）。
+    fn discarded_with_cleanup(file: &Path, reason: String) -> RestoreOutcome {
+        match crate::editor_persist::remove_session(file) {
+            Ok(()) => RestoreOutcome::Discarded(reason),
+            Err(err) => {
+                RestoreOutcome::Discarded(format!("{reason}（清理持久化文件失败：{err}）"))
             }
         }
     }
@@ -4380,10 +4391,14 @@ impl RoadEditor {
     ) -> Option<Result<(), String>> {
         if !self.persist_pending {
             self.persist_due_since = None;
+            self.persist_first_pending = None;
             return None;
         }
+        let first = *self.persist_first_pending.get_or_insert(now);
         let since = *self.persist_due_since.get_or_insert(now);
-        if now - since < PERSIST_DEBOUNCE_SECS {
+        let debounce_elapsed = now - since >= PERSIST_DEBOUNCE_SECS;
+        let max_wait_elapsed = now - first >= PERSIST_MAX_WAIT_SECS;
+        if !debounce_elapsed && !max_wait_elapsed {
             return None;
         }
         Some(self.flush_now(file))
@@ -11729,6 +11744,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net_a);
         let _ = std::fs::remove_file(net_b);
+    }
+
+    /// review-184：连续编辑时每帧复位防抖计时，但累计到 `PERSIST_MAX_WAIT_SECS`
+    /// 必须落盘一次（否则不停手就永不写盘，强杀会丢整段撤销栈）。
+    #[test]
+    fn continuous_edits_flush_at_max_wait_deadline() {
+        let net = temp_file_with("persist_maxwait_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("maxwait");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated
+        );
+        assert_eq!(ed.flush_persistence_with(0.0, &file), None, "首次观察：起计时");
+        // 连续编辑：每次变更复位防抖计时，但首次待写时刻保留。
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert_eq!(ed.flush_persistence_with(0.4, &file), None, "防抖未满且未到上限");
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert_eq!(ed.flush_persistence_with(1.0, &file), None, "仍持续编辑");
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert_eq!(ed.flush_persistence_with(1.9, &file), None, "1.9 < 2.0 未到上限");
+        assert!(!file.exists(), "未到上限不得写盘");
+        let flushed = ed
+            .flush_persistence_with(2.0, &file)
+            .expect("到达 max-wait 上限必须尝试写盘");
+        assert!(flushed.is_ok(), "{flushed:?}");
+        assert!(file.is_file(), "max-wait 到期应写出会话文件");
+        assert!(!ed.persist_pending());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// review-184：丢弃持久化文件失败时不得静默吞掉——原因里必须带上清理失败信息。
+    #[test]
+    fn restore_reports_cleanup_failure_in_reason() {
+        let dir = temp_dir("cleanup_fail");
+        // 用同名目录占位：读取失败（Is a directory）且 remove_file 也删不掉。
+        let file = dir.join("editor_session.json");
+        std::fs::create_dir_all(&file).unwrap();
+        let mut ed = RoadEditor::default();
+        match ed.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("清理持久化文件失败"), "{reason}");
+            }
+            other => panic!("目录占位应 Discarded：{other:?}"),
+        }
+        assert!(ed.path().is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ADR-19 / spec A3：保存不丢撤销栈的持久化语义——保存后仍有可撤销步骤，
