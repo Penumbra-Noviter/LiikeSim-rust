@@ -1052,7 +1052,8 @@ impl GuiApp {
             );
         }
 
-        if response.dragged() && self.geo_drag.is_none() && self.car_route_drag.is_none() {
+        // TD-244：拖拽互斥改由编辑器单点判定（几何 / 车辆路径标记两套拖拽统一在 `DragSession`）。
+        if response.dragged() && !self.editor.canvas_drag_active() {
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
         if !self.canvas_click_action(

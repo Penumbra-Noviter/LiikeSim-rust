@@ -4204,6 +4204,53 @@ fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
     Ok(v)
 }
 
+/// 一次画布拖拽的会话状态：拖拽前快照 + 是否实际改动。
+///
+/// TD-244：几何拖拽与车辆路径标记拖拽原本各持一对同构字段（`*_snapshot` / `*_changed`），
+/// 两套 `begin_*`/`end_*` 逐字复制；统一到这里后「开始/标脏/取快照并复位」只有一份实现。
+/// `before` 为 `Some` 表示拖拽进行中（未 `begin` 就 `take` 返回 `None`，不会误压撤销）。
+#[derive(Default)]
+struct DragSession {
+    before: Option<EditorSnapshot>,
+    changed: bool,
+}
+
+impl DragSession {
+    /// 开始一次拖拽：记录拖拽前快照（无会话时保持空闲）。
+    fn begin(&mut self, session: &EditorSession) {
+        self.before = Some(session.snapshot());
+        self.changed = false;
+    }
+
+    /// 拖拽中确实改动过：只有进行中的会话才接受标脏。
+    fn mark_changed(&mut self) {
+        if self.before.is_some() {
+            self.changed = true;
+        }
+    }
+
+    /// 拖拽是否进行中。
+    fn is_active(&self) -> bool {
+        self.before.is_some()
+    }
+
+    /// 结束拖拽：实际改动过时返回拖拽前快照（供压一步撤销），并复位；未改动/未开始返回 `None`。
+    fn take(&mut self) -> Option<EditorSnapshot> {
+        let before = self.before.take();
+        let changed = std::mem::take(&mut self.changed);
+        if changed {
+            before
+        } else {
+            None
+        }
+    }
+
+    /// 丢弃拖拽状态（重载/恢复/复位等路径）。
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// 路网编辑面板状态（由 `GuiApp` 持有）。
 pub struct RoadEditor {
     /// 面板是否可见。
@@ -4222,14 +4269,10 @@ pub struct RoadEditor {
     save_preview: Option<SavePreview>,
     /// 未保存修改丢弃前待确认的动作。
     pending_discard: Option<DiscardAction>,
-    /// 画布几何拖拽开始前的快照（整次拖拽合并为一步撤销）。
-    drag_snapshot: Option<EditorSnapshot>,
-    /// 本次画布拖拽是否实际移动过控制点。
-    drag_changed: bool,
-    /// 车辆路径标记拖拽开始前的快照（整次拖拽合并为一步撤销）。
-    car_route_drag_snapshot: Option<EditorSnapshot>,
-    /// 本次车辆路径标记拖拽是否实际移动过标记。
-    car_route_drag_changed: bool,
+    /// 画布几何拖拽会话（整次拖拽合并为一步撤销）。
+    geometry_drag: DragSession,
+    /// 车辆路径标记拖拽会话（整次拖拽合并为一步撤销）。
+    car_route_drag: DragSession,
     /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
@@ -4267,10 +4310,8 @@ impl Default for RoadEditor {
             recent: Vec::new(),
             save_preview: None,
             pending_discard: None,
-            drag_snapshot: None,
-            drag_changed: false,
-            car_route_drag_snapshot: None,
-            car_route_drag_changed: false,
+            geometry_drag: DragSession::default(),
+            car_route_drag: DragSession::default(),
             close_intent: None,
             history: Vec::new(),
             persist_pending: false,
@@ -4403,10 +4444,8 @@ impl RoadEditor {
                 self.session = Some(session);
                 self.save_preview = None;
                 self.pending_discard = None;
-                self.drag_snapshot = None;
-                self.drag_changed = false;
-                self.car_route_drag_snapshot = None;
-                self.car_route_drag_changed = false;
+                self.geometry_drag.reset();
+                self.car_route_drag.reset();
                 self.close_intent = None;
                 self.error = None;
                 self.message = Some(format!(
@@ -4535,10 +4574,8 @@ impl RoadEditor {
                 self.session = Some(session);
                 self.save_preview = None;
                 self.pending_discard = None;
-                self.drag_snapshot = None;
-                self.drag_changed = false;
-                self.car_route_drag_snapshot = None;
-                self.car_route_drag_changed = false;
+                self.geometry_drag.reset();
+                self.car_route_drag.reset();
                 self.close_intent = None;
                 self.record_recent(path);
                 self.mark_persist_pending();
@@ -4966,10 +5003,8 @@ impl RoadEditor {
                 };
                 match result {
                     Ok(path) => {
-                        self.drag_snapshot = None;
-                        self.drag_changed = false;
-                        self.car_route_drag_snapshot = None;
-                        self.car_route_drag_changed = false;
+                        self.geometry_drag.reset();
+                        self.car_route_drag.reset();
                         CommandOutcome {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
@@ -4995,8 +5030,7 @@ impl RoadEditor {
                     _ => None,
                 };
                 if self.confirm_discard() {
-                    self.drag_snapshot = None;
-                    self.drag_changed = false;
+                    self.geometry_drag.reset();
                     CommandOutcome {
                         action: opened.map(RoadEditorAction::Reload),
                         history_barrier: true,
@@ -5130,45 +5164,45 @@ impl RoadEditor {
     /// 画布开始拖拽控制点时调用：记录拖拽前快照，整次拖拽合并为一步撤销。
     pub fn begin_geometry_drag(&mut self) {
         if let Some(session) = &self.session {
-            self.drag_snapshot = Some(session.snapshot());
-            self.drag_changed = false;
+            self.geometry_drag.begin(session);
         }
     }
 
     /// 画布结束拖拽控制点时调用：若实际移动过则压入一步撤销。
     pub fn end_geometry_drag(&mut self) {
-        let Some(before) = self.drag_snapshot.take() else {
+        let Some(before) = self.geometry_drag.take() else {
             return;
         };
-        if self.drag_changed {
-            if let Some(session) = self.session.as_mut() {
-                session.push_undo(before);
-            }
-            self.mark_persist_pending();
+        if let Some(session) = self.session.as_mut() {
+            session.push_undo(before);
         }
-        self.drag_changed = false;
+        self.mark_persist_pending();
     }
 
     /// 开始一次车辆路径标记的画布拖拽：记录快照，整次拖拽合并为一步撤销（仿 [`Self::begin_geometry_drag`]）。
     pub fn begin_car_route_marker_drag(&mut self) {
         if let Some(session) = &self.session {
-            self.car_route_drag_snapshot = Some(session.snapshot());
-            self.car_route_drag_changed = false;
+            self.car_route_drag.begin(session);
         }
     }
 
     /// 结束车辆路径标记拖拽：若实际移动过标记则压入一步撤销；复位拖拽状态。
     pub fn end_car_route_marker_drag(&mut self) {
-        let Some(before) = self.car_route_drag_snapshot.take() else {
+        let Some(before) = self.car_route_drag.take() else {
             return;
         };
-        if self.car_route_drag_changed {
-            if let Some(session) = self.session.as_mut() {
-                session.push_undo(before);
-            }
-            self.mark_persist_pending();
+        if let Some(session) = self.session.as_mut() {
+            session.push_undo(before);
         }
-        self.car_route_drag_changed = false;
+        self.mark_persist_pending();
+    }
+
+    /// 是否有画布拖拽正在进行（几何拖拽或车辆路径标记拖拽）。
+    ///
+    /// TD-244：两套拖拽互斥原本由 `app.rs` 用两个字段的 `is_none()` 约定维持；
+    /// 统一收在这里后，调用方只需问「是否有拖拽」。
+    pub fn canvas_drag_active(&self) -> bool {
+        self.geometry_drag.is_active() || self.car_route_drag.is_active()
     }
 
     /// 画布右键删除标记：父标记删整条车辆路径（`RemoveCarRoute`），静态标记删该静态路径
@@ -5214,6 +5248,20 @@ impl RoadEditor {
         let result = (|| -> Result<bool, String> {
             if !location.is_finite() || location < 0.0 {
                 return Err(format!("画布标记位置非法: {location}"));
+            }
+            // TD-245：按目标路段折线长做上界校验——超里程值会让 `car_route_marker_world`
+            // 返 `None`（标记不可见不可拾取），必须在写模型前拒绝，与读侧判据同源（`RouteEdit::length`）。
+            let road_len = session
+                .model
+                .routes()
+                .iter()
+                .find(|route| route.road_no == road_no)
+                .map(|route| route.length)
+                .ok_or_else(|| format!("画布标记目标路段不存在: {road_no}"))?;
+            if location > road_len {
+                return Err(format!(
+                    "画布标记位置超出路段 {road_no} 的里程上界 {road_len}: {location}"
+                ));
             }
             match marker.static_index {
                 None => {
@@ -5278,8 +5326,8 @@ impl RoadEditor {
         match result {
             Ok(true) => {
                 session.draft_dirty = true;
-                if self.car_route_drag_snapshot.is_some() {
-                    self.car_route_drag_changed = true;
+                if self.car_route_drag.is_active() {
+                    self.car_route_drag.mark_changed();
                 } else {
                     session.push_undo(before);
                 }
@@ -5360,10 +5408,8 @@ impl RoadEditor {
                 self.error = None;
                 self.record_recent(&path);
                 self.save_preview = None;
-                self.drag_snapshot = None;
-                self.drag_changed = false;
-                self.car_route_drag_snapshot = None;
-                self.car_route_drag_changed = false;
+                self.geometry_drag.reset();
+                self.car_route_drag.reset();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -5386,10 +5432,8 @@ impl RoadEditor {
                 self.error = None;
                 self.record_recent(&path);
                 self.save_preview = None;
-                self.drag_snapshot = None;
-                self.drag_changed = false;
-                self.car_route_drag_snapshot = None;
-                self.car_route_drag_changed = false;
+                self.geometry_drag.reset();
+                self.car_route_drag.reset();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -5436,7 +5480,7 @@ impl RoadEditor {
 
     /// 画布拖拽：移动当前选中路段的第 `index` 个控制点到世界坐标 `(x, y)`。
     pub fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
-        let dragging = self.drag_snapshot.is_some();
+        let dragging = self.geometry_drag.is_active();
         let Some(session) = self.session.as_mut() else {
             return false;
         };
@@ -5445,7 +5489,7 @@ impl RoadEditor {
             if let Some(before) = before {
                 session.push_undo(before);
             } else {
-                self.drag_changed = true;
+                self.geometry_drag.mark_changed();
             }
             self.mark_persist_pending();
             true
@@ -11633,6 +11677,61 @@ mod tests {
         assert!(empty.error.is_some());
         empty.end_car_route_marker_drag();
         assert!(!empty.can_undo(), "无会话不应压撤销");
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-245：里程超过目标路段折线长 ⇒ 拒绝且不留副作用（否则标记不可见不可拾取）。
+    #[test]
+    fn move_car_route_marker_rejects_location_beyond_road_length() {
+        let p = temp_file_with("car_route_marker_over", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let parent = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        };
+        let before = ed.session.as_ref().unwrap().snapshot();
+        // 路段 1 折线长 100.0：100.0001 超界。
+        let err = ed
+            .move_car_route_marker(parent, 1, 100.0001)
+            .expect_err("超里程必须拒绝");
+        assert!(err.contains("里程上界"), "错误应说明上界: {err}");
+        let after = ed.session.as_ref().unwrap().snapshot();
+        assert_snapshot_equal(&before, &after, "拒绝后应回滚快照");
+        assert!(
+            ed.session.as_ref().unwrap().undo_stack.is_empty(),
+            "失败不压撤销"
+        );
+        assert!(!ed.persist_pending(), "失败不标待持久化");
+        // 边界包含：恰好等于折线长允许。
+        ed.move_car_route_marker(parent, 1, 100.0)
+            .expect("等于上界应允许");
+        assert_eq!(
+            ed.session.as_ref().unwrap().model.car_routes()[0].location,
+            100.0
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-244：两套拖拽会话互相独立，`canvas_drag_active` 反映「任一进行中」。
+    #[test]
+    fn canvas_drag_sessions_are_independent_and_active_flag_tracks_both() {
+        let p = temp_file_with("canvas_drag_sessions", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(!ed.canvas_drag_active(), "初始无拖拽");
+        ed.begin_geometry_drag();
+        assert!(ed.canvas_drag_active());
+        ed.begin_car_route_marker_drag();
+        assert!(ed.canvas_drag_active());
+        // 结束几何拖拽（未改动 ⇒ 不压撤销），标记拖拽仍在进行。
+        ed.end_geometry_drag();
+        assert!(ed.canvas_drag_active(), "标记拖拽仍进行中");
+        assert!(!ed.can_undo(), "未改动的拖拽不得压撤销");
+        ed.end_car_route_marker_drag();
+        assert!(!ed.canvas_drag_active(), "两者都结束后复位");
+        assert!(!ed.can_undo());
         let _ = std::fs::remove_file(p);
     }
 
