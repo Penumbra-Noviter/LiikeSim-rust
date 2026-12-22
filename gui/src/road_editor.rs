@@ -259,7 +259,7 @@ struct CommandOutcome {
     mutated: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct RouteRow {
     road_no: i32,
     name: String,
@@ -277,7 +277,7 @@ struct RouteRow {
     geom_dirty: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct LaneRow {
     road_no: i32,
     lane_no: i32,
@@ -292,7 +292,7 @@ struct LaneRow {
     emergency: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct NmvRow {
     start_time: String,
     end_time: String,
@@ -303,7 +303,7 @@ struct NmvRow {
 }
 
 /// 节点坐标草稿行（只承载 `<node x/y/z>` 元数据，不联动路段几何）。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct NodeRow {
     num: i32,
     x: String,
@@ -358,7 +358,7 @@ impl NmvRow {
 }
 
 /// 车辆输入（`<carInput>`）草稿行：字段 string 化，应用时解析并交由模型校验。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct CarInputRow {
     cino: String,
     ci_name: String,
@@ -420,7 +420,7 @@ impl CarInputRow {
 }
 
 /// 数据采集点（`<capturePoint>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct CapturePointRow {
     dc_no: String,
     dc_name: String,
@@ -466,7 +466,7 @@ impl CapturePointRow {
 }
 
 /// 斑马线（`<pedInfos>/<zebraCrossings>/<zebraCrossing>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct ZebraRow {
     id: String,
     node_id: String,
@@ -524,7 +524,7 @@ impl ZebraRow {
 }
 
 /// 行人区（`<pedInfos>/<pedAreas>/<area>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct PedAreaRow {
     id: String,
     length: String,
@@ -562,7 +562,7 @@ impl PedAreaRow {
 }
 
 /// 行人输入（`<pedInfos>/<pedInputs>/<pedInput>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct PedInputRow {
     area_id: String,
     node_id: String,
@@ -604,7 +604,7 @@ impl PedInputRow {
 }
 
 /// 期望速度（`<expectedSpeeds><expectedSpeed>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct ExpectedSpeedRow {
     id: String,
     start_time: String,
@@ -686,7 +686,7 @@ impl ExpectedSpeedRow {
 }
 
 /// 排队计数器（`<queueCounters><queueCounter>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct QueueCounterRow {
     id: String,
     road_no: String,
@@ -732,7 +732,7 @@ impl QueueCounterRow {
 }
 
 /// 断面（`<transects><transect>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct TransectRow {
     road_no: String,
     transect_no: String,
@@ -778,7 +778,7 @@ impl TransectRow {
 }
 
 /// 绿化带（`<greenbelts><greenbelt>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct GreenbeltRow {
     num: String,
     width: String,
@@ -812,7 +812,7 @@ impl GreenbeltRow {
 }
 
 /// RSU（`<rsus><rsu>`）草稿行（只编辑第一条 `<rsu>`）。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct RsuRow {
     name: String,
     rsu_no: String,
@@ -862,7 +862,7 @@ impl RsuRow {
 }
 
 /// 干线（`<root>` 直接子元素 `<trunkLine>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct TrunkLineRow {
     trunk_no: String,
     trunk_name: String,
@@ -908,7 +908,7 @@ impl TrunkLineRow {
 }
 
 /// 无人机航线（`<droneRoutes><droneRoute>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct DroneRouteRow {
     start_time: String,
     end_time: String,
@@ -962,7 +962,7 @@ impl DroneRouteRow {
 }
 
 /// 信号配时（`<signalTiming>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct SignalTimingRow {
     node_id: String,
     phase_no: String,
@@ -1016,7 +1016,7 @@ impl SignalTimingRow {
 }
 
 /// 静态车辆路径（`<staticCarRoutes>`）草稿行。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct StaticCarRouteRow {
     static_car_route_no: String,
     scr_name: String,
@@ -1066,7 +1066,7 @@ impl StaticCarRouteRow {
 }
 
 /// 车辆路径（`<carRoute>`）草稿行，含嵌套静态路径草稿与新增表单。
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct CarRouteRow {
     car_route_no: String,
     cr_name: String,
@@ -1172,6 +1172,569 @@ struct EditorSnapshot {
     new_drone_route: DroneRouteRow,
     new_connector: [String; 4],
     draft_dirty: bool,
+}
+
+/// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 18 类行生成实现）。
+///
+/// `#[cfg_attr(not(test), allow(dead_code))]`：本模块的生产消费者是 T-940B 的
+/// `RoadEditor::persist_*` / `restore_*`；接线前只有测试用它，不挂这条属性会触发
+/// `dead_code` 并破「零新警告」出口门（同 `src/people.rs` 的方法级写法）。
+#[cfg_attr(not(test), allow(dead_code))]
+trait RowJson: Sized {
+    /// 逐字段编码为 JSON 对象。
+    fn to_json(&self) -> serde_json::Value;
+    /// 逐字段解码；缺键/类型错/几何文本非法都返回带键名的中文 `Err`。
+    fn from_json(value: &serde_json::Value) -> Result<Self, String>;
+}
+
+/// 字段路径标签：顶层行传 `""`（得 `routes`），嵌套行传父行名（得 `CarRouteRow.statics`）。
+fn json_label(row: &str, key: &str) -> String {
+    if row.is_empty() {
+        key.to_string()
+    } else {
+        format!("{row}.{key}")
+    }
+}
+
+/// 取 JSON 对象的键；缺失 ⇒ 带路径的 `Err`。
+fn json_field<'a>(
+    obj: &'a serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<&'a serde_json::Value, String> {
+    obj.get(key)
+        .ok_or_else(|| format!("会话快照缺少字段 {}", json_label(row, key)))
+}
+
+/// 取字符串字段。
+fn json_str<'a>(
+    obj: &'a serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<&'a str, String> {
+    json_field(obj, row, key)?
+        .as_str()
+        .ok_or_else(|| format!("会话快照字段 {} 必须是字符串", json_label(row, key)))
+}
+
+/// 取 32 位整数字段。
+fn json_i32(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<i32, String> {
+    json_field(obj, row, key)?
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or_else(|| format!("会话快照字段 {} 必须是 32 位整数", json_label(row, key)))
+}
+
+/// 取浮点数字段（JSON 无法表达 NaN/Inf：此类值编码为 `null`，解码报错）。
+fn json_f64(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<f64, String> {
+    json_field(obj, row, key)?
+        .as_f64()
+        .ok_or_else(|| format!("会话快照字段 {} 必须是数值", json_label(row, key)))
+}
+
+/// 取布尔字段。
+fn json_bool(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<bool, String> {
+    json_field(obj, row, key)?
+        .as_bool()
+        .ok_or_else(|| format!("会话快照字段 {} 必须是布尔", json_label(row, key)))
+}
+
+/// 行列表编码为 JSON 数组。
+fn rows_to_json<T: RowJson>(rows: &[T]) -> serde_json::Value {
+    serde_json::Value::Array(rows.iter().map(RowJson::to_json).collect())
+}
+
+/// 可选单行编码：`None` ⇒ `null`。
+fn optional_row_to_json<T: RowJson>(row: &Option<T>) -> serde_json::Value {
+    match row {
+        Some(row) => row.to_json(),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// 解码 JSON 数组为行列表；错误消息带 `键[下标]` 前缀便于定位。
+fn decode_rows<T: RowJson>(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<Vec<T>, String> {
+    let label = json_label(row, key);
+    let array = json_field(obj, row, key)?
+        .as_array()
+        .ok_or_else(|| format!("会话快照字段 {label} 必须是数组"))?;
+    array
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            T::from_json(item).map_err(|err| format!("{label}[{index}]：{err}"))
+        })
+        .collect()
+}
+
+/// 解码必填单行。
+fn decode_row<T: RowJson>(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<T, String> {
+    let label = json_label(row, key);
+    T::from_json(json_field(obj, row, key)?).map_err(|err| format!("{label}：{err}"))
+}
+
+/// 解码可空单行（`null` ⇒ `None`）。
+fn decode_optional_row<T: RowJson>(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    row: &str,
+    key: &str,
+) -> Result<Option<T>, String> {
+    let label = json_label(row, key);
+    match json_field(obj, row, key)? {
+        serde_json::Value::Null => Ok(None),
+        value => Ok(Some(
+            T::from_json(value).map_err(|err| format!("{label}：{err}"))?,
+        )),
+    }
+}
+
+/// 18 类行草稿的逐字段 JSON 编解码生成器（只在本文件内使用）。
+///
+/// 用法：`row_json!(RouteRow { "road_no": road_no: i32, "geom": geom: geom });`
+/// `kind` 取值：`str`（字符串）/ `i32` / `f64` / `bool` / `geom`
+/// （`Vec<RoutePoint>` ⇄ `format_geom` / `parse_geom_text` 文本）/
+/// `statics`（嵌套 `Vec<StaticCarRouteRow>` 数组）/ `static_row`（嵌套单行）。
+///
+/// **字段增删时两处必须同步**：结构体字段与这里的 `(JSON 键, 字段名, kind)` 列表。
+/// 少写一个 decode 侧字段会在编译期被结构体字面量报错挡住；少写一个 encode 侧字段
+/// 由往返测试 `editor_snapshot_json_roundtrip_is_lossless` 兜底（该字段会缺键）。
+macro_rules! row_json {
+    ($row:ident { $($key:literal : $field:ident : $kind:ident),+ $(,)? }) => {
+        #[cfg_attr(not(test), allow(dead_code))]
+        impl RowJson for $row {
+            fn to_json(&self) -> serde_json::Value {
+                let mut map = serde_json::Map::new();
+                $( map.insert($key.to_string(), row_json!(@enc &self.$field, $kind)); )+
+                serde_json::Value::Object(map)
+            }
+
+            fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+                let obj = value.as_object().ok_or_else(|| {
+                    format!("会话快照行 {} 必须是 JSON 对象", stringify!($row))
+                })?;
+                Ok(Self {
+                    $( $field: row_json!(@dec obj, stringify!($row), $key, $kind), )+
+                })
+            }
+        }
+    };
+    // ---- 编码分支 ----
+    (@enc $value:expr, str) => { serde_json::Value::String($value.clone()) };
+    (@enc $value:expr, i32) => { serde_json::Value::from(*$value) };
+    (@enc $value:expr, f64) => { serde_json::Value::from(*$value) };
+    (@enc $value:expr, bool) => { serde_json::Value::Bool(*$value) };
+    (@enc $value:expr, geom) => { serde_json::Value::String(format_geom($value)) };
+    (@enc $value:expr, statics) => { rows_to_json($value) };
+    (@enc $value:expr, static_row) => { $value.to_json() };
+    // ---- 解码分支（`?` 在 `from_json` 函数体内生效）----
+    (@dec $obj:expr, $row:expr, $key:expr, str) => { json_str($obj, $row, $key)?.to_string() };
+    (@dec $obj:expr, $row:expr, $key:expr, i32) => { json_i32($obj, $row, $key)? };
+    (@dec $obj:expr, $row:expr, $key:expr, f64) => { json_f64($obj, $row, $key)? };
+    (@dec $obj:expr, $row:expr, $key:expr, bool) => { json_bool($obj, $row, $key)? };
+    (@dec $obj:expr, $row:expr, $key:expr, geom) => {{
+        let label = json_label($row, $key);
+        let raw = json_str($obj, $row, $key)?;
+        parse_geom_text(raw, &label)
+            .map_err(|err| format!("会话快照字段 {label} 不是合法几何文本：{err}"))?
+    }};
+    (@dec $obj:expr, $row:expr, $key:expr, statics) => { decode_rows($obj, $row, $key)? };
+    (@dec $obj:expr, $row:expr, $key:expr, static_row) => { decode_row($obj, $row, $key)? };
+}
+
+row_json!(RouteRow {
+    "road_no": road_no: i32,
+    "name": name: str,
+    "desp": desp: str,
+    "capacity": capacity: str,
+    "width": width: str,
+    "road_level": road_level: str,
+    "lane_num": lane_num: str,
+    "length": length: f64,
+    "geom": geom: geom,
+    "geom_dirty": geom_dirty: bool,
+});
+
+row_json!(LaneRow {
+    "road_no": road_no: i32,
+    "lane_no": lane_no: i32,
+    "speed": speed: str,
+    "width": width: str,
+    "acceleration": acceleration: bool,
+    "allow": allow: str,
+    "disallow": disallow: str,
+    "change_left": change_left: str,
+    "change_right": change_right: str,
+    "node_id": node_id: str,
+    "emergency": emergency: bool,
+});
+
+row_json!(NmvRow {
+    "start_time": start_time: str,
+    "end_time": end_time: str,
+    "road_no": road_no: str,
+    "fino": fino: str,
+    "fi_name": fi_name: str,
+    "volume": volume: str,
+});
+
+row_json!(NodeRow {
+    "num": num: i32,
+    "x": x: str,
+    "y": y: str,
+    "z": z: str,
+});
+
+row_json!(CarInputRow {
+    "cino": cino: str,
+    "ci_name": ci_name: str,
+    "road_no": road_no: str,
+    "node_id": node_id: str,
+    "start_time": start_time: str,
+    "end_time": end_time: str,
+    "volume": volume: str,
+    "big_car_ratio": big_car_ratio: str,
+    "mid_car_ratio": mid_car_ratio: str,
+    "small_car_ratio": small_car_ratio: str,
+});
+
+row_json!(CapturePointRow {
+    "dc_no": dc_no: str,
+    "dc_name": dc_name: str,
+    "location": location: str,
+    "node_id": node_id: str,
+    "road_no": road_no: str,
+    "lane_no": lane_no: str,
+});
+
+row_json!(SignalTimingRow {
+    "node_id": node_id: str,
+    "phase_no": phase_no: str,
+    "phase_name": phase_name: str,
+    "phase_state": phase_state: str,
+    "ped_phase_state": ped_phase_state: str,
+    "next_phase": next_phase: str,
+    "phase_duration": phase_duration: str,
+    "offset": offset: str,
+});
+
+row_json!(ZebraRow {
+    "id": id: str,
+    "node_id": node_id: str,
+    "road_no": road_no: str,
+    "upper": upper: str,
+    "lower": lower: str,
+    "light_color": light_color: str,
+    "connected_areas": connected_areas: str,
+    "area1_id": area1_id: str,
+    "area2_id": area2_id: str,
+});
+
+row_json!(PedAreaRow {
+    "id": id: str,
+    "length": length: str,
+    "x": x: str,
+    "y": y: str,
+});
+
+row_json!(PedInputRow {
+    "area_id": area_id: str,
+    "node_id": node_id: str,
+    "start_time": start_time: str,
+    "end_time": end_time: str,
+    "volume": volume: str,
+});
+
+row_json!(ExpectedSpeedRow {
+    "id": id: str,
+    "start_time": start_time: str,
+    "end_time": end_time: str,
+    "road_no": road_no: str,
+    "lane_no": lane_no: str,
+    "es_no": es_no: str,
+    "name": name: str,
+    "location": location: str,
+    "d1": d1: str,
+    "d2": d2: str,
+    "d3": d3: str,
+    "d4": d4: str,
+    "d5": d5: str,
+    "d6": d6: str,
+    "node_id": node_id: str,
+});
+
+row_json!(QueueCounterRow {
+    "id": id: str,
+    "road_no": road_no: str,
+    "qc_no": qc_no: str,
+    "name": name: str,
+    "location": location: str,
+    "node_id": node_id: str,
+});
+
+row_json!(TransectRow {
+    "road_no": road_no: str,
+    "transect_no": transect_no: str,
+    "name": name: str,
+    "location": location: str,
+    "coordinates": coordinates: str,
+    "section_index": section_index: str,
+});
+
+row_json!(GreenbeltRow {
+    "num": num: str,
+    "width": width: str,
+    "geom": geom: str,
+});
+
+row_json!(RsuRow {
+    "name": name: str,
+    "rsu_no": rsu_no: str,
+    "x": x: str,
+    "y": y: str,
+    "radius": radius: str,
+    "road_no": road_no: str,
+    "enabled": enabled: bool,
+});
+
+row_json!(TrunkLineRow {
+    "trunk_no": trunk_no: str,
+    "trunk_name": trunk_name: str,
+    "max_edge_clo": max_edge_clo: str,
+    "min_edge_clo": min_edge_clo: str,
+    "max_edge_id": max_edge_id: str,
+    "min_edge_id": min_edge_id: str,
+});
+
+row_json!(DroneRouteRow {
+    "start_time": start_time: str,
+    "end_time": end_time: str,
+    "dno": dno: str,
+    "d_name": d_name: str,
+    "start": start: str,
+    "end": end: str,
+    "speed": speed: str,
+    "height": height: str,
+});
+
+row_json!(StaticCarRouteRow {
+    "static_car_route_no": static_car_route_no: str,
+    "scr_name": scr_name: str,
+    "car_route_no": car_route_no: str,
+    "des_road_no": des_road_no: str,
+    "location": location: str,
+    "volume": volume: str,
+    "node_id": node_id: str,
+});
+
+row_json!(CarRouteRow {
+    "car_route_no": car_route_no: str,
+    "cr_name": cr_name: str,
+    "road_no": road_no: str,
+    "location": location: str,
+    "car_class": car_class: str,
+    "all_car_type": all_car_type: bool,
+    "node_id": node_id: str,
+    "statics": statics: statics,
+    "new_static": new_static: static_row,
+});
+
+impl EditorSnapshot {
+    /// 编码为 JSON（ADR-19 会话快照）。
+    ///
+    /// 顶层键为固定集合；`serde_json::Map` 未开 `preserve_order`，落盘键序是字典序
+    /// （跨进程稳定，便于 diff）。`model` 只存 `{"xml": NetworkDoc::encode()}`：
+    /// `encode()` 按来源包装写回（base64 来源仍是 base64），解码用
+    /// [`NetworkEditModel::from_text`] 自动识别，`wrapped()` 因此往返保真。
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn to_json(&self) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        map.insert(
+            "model".to_string(),
+            serde_json::json!({ "xml": self.model.doc().encode() }),
+        );
+        map.insert("routes".to_string(), rows_to_json(&self.routes));
+        map.insert("lanes".to_string(), rows_to_json(&self.lanes));
+        map.insert("nodes".to_string(), rows_to_json(&self.nodes));
+        map.insert("nmv".to_string(), rows_to_json(&self.nmv));
+        map.insert("car_inputs".to_string(), rows_to_json(&self.car_inputs));
+        map.insert(
+            "capture_points".to_string(),
+            rows_to_json(&self.capture_points),
+        );
+        map.insert(
+            "signal_timings".to_string(),
+            rows_to_json(&self.signal_timings),
+        );
+        map.insert("car_routes".to_string(), rows_to_json(&self.car_routes));
+        map.insert("rsu".to_string(), optional_row_to_json(&self.rsu));
+        map.insert("greenbelts".to_string(), rows_to_json(&self.greenbelts));
+        map.insert("transects".to_string(), rows_to_json(&self.transects));
+        map.insert(
+            "queue_counters".to_string(),
+            rows_to_json(&self.queue_counters),
+        );
+        map.insert(
+            "expected_speeds".to_string(),
+            rows_to_json(&self.expected_speeds),
+        );
+        map.insert("ped_areas".to_string(), rows_to_json(&self.ped_areas));
+        map.insert("ped_inputs".to_string(), rows_to_json(&self.ped_inputs));
+        map.insert(
+            "zebra_crossings".to_string(),
+            rows_to_json(&self.zebra_crossings),
+        );
+        map.insert("trunk_line".to_string(), optional_row_to_json(&self.trunk_line));
+        map.insert("drone_routes".to_string(), rows_to_json(&self.drone_routes));
+        map.insert("new_nmv".to_string(), self.new_nmv.to_json());
+        map.insert("new_car_input".to_string(), self.new_car_input.to_json());
+        map.insert(
+            "new_capture_point".to_string(),
+            self.new_capture_point.to_json(),
+        );
+        map.insert(
+            "new_signal_timing".to_string(),
+            self.new_signal_timing.to_json(),
+        );
+        map.insert("new_car_route".to_string(), self.new_car_route.to_json());
+        map.insert("new_rsu".to_string(), self.new_rsu.to_json());
+        map.insert("new_greenbelt".to_string(), self.new_greenbelt.to_json());
+        map.insert("new_transect".to_string(), self.new_transect.to_json());
+        map.insert(
+            "new_queue_counter".to_string(),
+            self.new_queue_counter.to_json(),
+        );
+        map.insert(
+            "new_expected_speed".to_string(),
+            self.new_expected_speed.to_json(),
+        );
+        map.insert("new_ped_area".to_string(), self.new_ped_area.to_json());
+        map.insert("new_ped_input".to_string(), self.new_ped_input.to_json());
+        map.insert("new_zebra".to_string(), self.new_zebra.to_json());
+        map.insert(
+            "new_trunk_line".to_string(),
+            self.new_trunk_line.to_json(),
+        );
+        map.insert("new_drone_route".to_string(), self.new_drone_route.to_json());
+        map.insert(
+            "new_connector".to_string(),
+            serde_json::Value::Array(
+                self.new_connector
+                    .iter()
+                    .map(|item| serde_json::Value::String(item.clone()))
+                    .collect(),
+            ),
+        );
+        map.insert(
+            "draft_dirty".to_string(),
+            serde_json::Value::Bool(self.draft_dirty),
+        );
+        serde_json::Value::Object(map)
+    }
+
+    /// 从 JSON 解码会话快照；缺键 / 类型错 / `model.xml` 不是合法路网 XML ⇒ 中文 `Err`。
+    ///
+    /// 未知键忽略（前向兼容）。`draft_dirty` 之外不含 `NetworkEditModel` 的 `dirty`
+    /// 标志：后者在 `from_text` 重建后恒为 `false`（T-940B 的 `dirty()` 语义待其自测覆盖）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| "会话快照必须是 JSON 对象".to_string())?;
+        Ok(Self {
+            model: decode_model(obj)?,
+            routes: decode_rows(obj, "", "routes")?,
+            lanes: decode_rows(obj, "", "lanes")?,
+            nodes: decode_rows(obj, "", "nodes")?,
+            nmv: decode_rows(obj, "", "nmv")?,
+            car_inputs: decode_rows(obj, "", "car_inputs")?,
+            capture_points: decode_rows(obj, "", "capture_points")?,
+            signal_timings: decode_rows(obj, "", "signal_timings")?,
+            car_routes: decode_rows(obj, "", "car_routes")?,
+            rsu: decode_optional_row(obj, "", "rsu")?,
+            greenbelts: decode_rows(obj, "", "greenbelts")?,
+            transects: decode_rows(obj, "", "transects")?,
+            queue_counters: decode_rows(obj, "", "queue_counters")?,
+            expected_speeds: decode_rows(obj, "", "expected_speeds")?,
+            ped_areas: decode_rows(obj, "", "ped_areas")?,
+            ped_inputs: decode_rows(obj, "", "ped_inputs")?,
+            zebra_crossings: decode_rows(obj, "", "zebra_crossings")?,
+            trunk_line: decode_optional_row(obj, "", "trunk_line")?,
+            drone_routes: decode_rows(obj, "", "drone_routes")?,
+            new_nmv: decode_row(obj, "", "new_nmv")?,
+            new_car_input: decode_row(obj, "", "new_car_input")?,
+            new_capture_point: decode_row(obj, "", "new_capture_point")?,
+            new_signal_timing: decode_row(obj, "", "new_signal_timing")?,
+            new_car_route: decode_row(obj, "", "new_car_route")?,
+            new_rsu: decode_row(obj, "", "new_rsu")?,
+            new_greenbelt: decode_row(obj, "", "new_greenbelt")?,
+            new_transect: decode_row(obj, "", "new_transect")?,
+            new_queue_counter: decode_row(obj, "", "new_queue_counter")?,
+            new_expected_speed: decode_row(obj, "", "new_expected_speed")?,
+            new_ped_area: decode_row(obj, "", "new_ped_area")?,
+            new_ped_input: decode_row(obj, "", "new_ped_input")?,
+            new_zebra: decode_row(obj, "", "new_zebra")?,
+            new_trunk_line: decode_row(obj, "", "new_trunk_line")?,
+            new_drone_route: decode_row(obj, "", "new_drone_route")?,
+            new_connector: decode_connector(obj)?,
+            draft_dirty: json_bool(obj, "", "draft_dirty")?,
+        })
+    }
+}
+
+/// 解码 `model` 段（`{"xml": ...}`）并重建 [`NetworkEditModel`]。
+fn decode_model(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Result<NetworkEditModel, String> {
+    let model_value = json_field(obj, "", "model")?;
+    let model_obj = model_value
+        .as_object()
+        .ok_or_else(|| "会话快照字段 model 必须是 JSON 对象".to_string())?;
+    let xml = json_str(model_obj, "model", "xml")?;
+    NetworkEditModel::from_text(xml).map_err(|err| format!("会话快照字段 model.xml 不是合法路网 XML：{err}"))
+}
+
+/// 解码 `new_connector`（固定 4 个字符串：`fromEdge/fromLane/toEdge/toLane` 草稿）。
+fn decode_connector(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Result<[String; 4], String> {
+    let label = "new_connector";
+    let array = json_field(obj, "", label)?
+        .as_array()
+        .ok_or_else(|| format!("会话快照字段 {label} 必须是数组"))?;
+    if array.len() != 4 {
+        return Err(format!(
+            "会话快照字段 {label} 必须是 4 个字符串，实际 {} 个",
+            array.len()
+        ));
+    }
+    let mut out: [String; 4] = Default::default();
+    for (index, item) in array.iter().enumerate() {
+        out[index] = item
+            .as_str()
+            .ok_or_else(|| format!("会话快照字段 {label}[{index}] 必须是字符串"))?
+            .to_string();
+    }
+    Ok(out)
 }
 
 /// 撤销历史上限（步）。
@@ -10160,5 +10723,339 @@ mod tests {
             stats.2, (2, 1),
             "picking=false 但已有车辆路径时仍按模型绘制（spec A5 已裁定）"
         );
+    }
+
+    /// 会话快照 JSON 往返用的全表夹具（属性名逐个照 `src/network_edit.rs` 的 `read_*` 函数写）。
+    ///
+    /// 覆盖 18 类行草稿对应的全部 XML 段：routes / lanes / nodes / connectors /
+    /// nonMotorizedVehicles / carInputs / dataCapturePoints / signalTimings /
+    /// carRoutes(含 staticCarRoutes) / rsus / greenbelts / transects / queueCounters /
+    /// expectedSpeeds / pedInfos(pedAreas+pedInputs+zebraCrossings) / trunkLine / droneRoutes。
+    fn snapshot_all_tables_xml() -> String {
+        r#"<?xml version="1.0" encoding="UTF-8"?><root>
+  <routes><route roadNo="1" capacity="120" name="主路" desp="东向" laneNum="2" length="100.0" width="7.0" roadLevel="1" geom="[0,0,0;100,0,0]"/><route roadNo="2" capacity="80" name="辅路" desp="北向" laneNum="1" length="50.0" width="3.5" roadLevel="2" geom="[100,0,0;100,50,0]"/></routes>
+  <lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="16.5" width="3.5" acceleration="true" allow="car" disallow="truck" changeLeft="yes" changeRight="no"/><lane roadsegId="1" laneNo="2" nodeId="2" speed="17.5" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/><lane roadsegId="2" laneNo="1" nodeId="3" speed="18.5" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes>
+  <nodes><node num="1" x="0.0" y="0.0" z="0.0"/><node num="2" x="100.0" y="0.0" z="1.5"/><node num="3" x="100.0" y="50.0" z="0.0"/></nodes>
+  <connectors><connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="0" speed="10.0" length="5.0" shape="[100,0;100,5]"/></connectors>
+  <nonMotorizedVehicles><nonMotorizedVehInput startTime="0" endTime="3600" roadNo="1" fino="7" fiName="非机动车输入7" volume="42"/></nonMotorizedVehicles>
+  <carInputs><carInput cino="5" ciName="车辆输入5" roadNo="2" nodeId="3" startTime="10.0" endTime="600.0" volume="88.0" bigCarRatio="10%" midCarRatio="30%" smallCarRatio="60%"/></carInputs>
+  <dataCapturePoints><capturePoint dcNo="9" dcName="采集点9" location="12.5" nodeId="2" roadNo="1" laneNo="2"/></dataCapturePoints>
+  <signalTimings><signalTiming nodeId="2" phaseNo="3" phaseName="相位3" phaseState="GGR" pedPhaseState="RRG" nxtPhaseState="1" phaseDuration="35" offset="7"/></signalTimings>
+  <carRoutes><carRoute carRouteNo="4" crName="车辆路径4" roadNo="1" location="8.5" carClass="car" allCarType="true" nodeId="2"><staticCarRoutes staticCarRouteNo="6" scrName="静态6" carRouteNo="4" desRoadNo="2" location="40.5" volume="66" nodeId="3"/></carRoute></carRoutes>
+  <rsus><rsu rsuName="RSU_9" location="[12.5,30.5]" radius="150.5" rsuNo="9" roadNo="2" status="false"/></rsus>
+  <greenbelts><greenbelt num="3" geom="[0,0,0;20,0,0]" greenbeltWidth="3.25"/></greenbelts>
+  <transects><transect roadNo="2" transectNo="4" transectName="断面4" location="22.5" coordinates="1,2;3,4" sectionIndex="1"/></transects>
+  <queueCounters><queueCounter id="2" roadNo="1" qcNo="5" qcName="排队5" location="33.5" nodeId="2"/></queueCounters>
+  <expectedSpeeds><expectedSpeed id="3" startTime="0" endTime="900" roadNo="1" laneNo="2" esNo="8" esName="期望8" location="44.5" esDistribution1="10" esDistribution2="20" esDistribution3="30" esDistribution4="40" esDistribution5="50" esDistribution6="60" nodeId="2"/></expectedSpeeds>
+  <pedInfos><pedAreas><area id="2" length="12.5" x="1.5" y="-2.5"/></pedAreas><pedInputs><pedInput areaId="2" nodeId="3" startTime="100" endTime="200" volume="300"/></pedInputs><zebraCrossings><zebraCrossing id="5" nodeId="2" roadNo="1" lightDurationsUpper="10,20" lightDurationsLower="30,40" lightColor="R,G" connectedAreas="1,2" area1Id="2" area2Id="0"/></zebraCrossings></pedInfos>
+  <trunkLine trunkNo="6" trunkName="干线6" maxEdgeClo="7" minEdgeClo="8" maxEdgeId="9" minEdgeId="10"/>
+  <droneRoutes><droneRoute startTime="0" endTime="1200" dno="2" dName="无人机2" start="1,2" end="3,4" speed="12.5" height="55.5"/></droneRoutes>
+</root>"#
+            .to_string()
+    }
+
+    /// 把快照里每一类草稿行与每个 `new_*` 表单改成夹具默认值之外的取值。
+    ///
+    /// 目的：让「往返保真」断言对**每个字段**都有区分力——夹具里与 `*Row::empty()`
+    /// 默认值巧合相同的字段（如 `"1"` / `"0"` / `false`）在这里被改成别的值。
+    fn mutate_every_draft(snapshot: &mut EditorSnapshot) {
+        snapshot.routes[0].name = "主路改".into();
+        snapshot.routes[0].geom_dirty = true;
+        snapshot.routes[0].geom = vec![
+            RoutePoint {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            RoutePoint {
+                x: 0.1 + 0.2,
+                y: -3.5,
+                z: 1.0,
+            },
+        ];
+        // 1/3 与 0.1+0.2 都是最短往返无法用十进制短写表达的 f64：证明 JSON 数字编码不丢精度
+        // （`format_geom` 与 `serde_json` 都走最短往返表示）。
+        snapshot.routes[0].length = 1.0 / 3.0;
+        snapshot.lanes[0].emergency = true;
+        snapshot.lanes[0].speed = "19.25".into();
+        snapshot.nodes[0].z = "-4.75".into();
+        snapshot.nmv[0].volume = "43".into();
+        snapshot.car_inputs[0].small_car_ratio = "59%".into();
+        snapshot.capture_points[0].lane_no = "3".into();
+        snapshot.signal_timings[0].offset = "11".into();
+        snapshot.car_routes[0].statics[0].volume = "67".into();
+        snapshot.car_routes[0].new_static.scr_name = "新增静态草稿".into();
+        if let Some(rsu) = snapshot.rsu.as_mut() {
+            rsu.enabled = true;
+            rsu.radius = "151.25".into();
+        }
+        snapshot.greenbelts[0].geom = "[0,0,0;21,0,0]".into();
+        snapshot.transects[0].section_index = "2".into();
+        snapshot.queue_counters[0].name = "排队5改".into();
+        snapshot.expected_speeds[0].d6 = "61".into();
+        snapshot.ped_areas[0].y = "-3.75".into();
+        snapshot.ped_inputs[0].volume = "301".into();
+        snapshot.zebra_crossings[0].light_color = "R,Y".into();
+        if let Some(trunk) = snapshot.trunk_line.as_mut() {
+            trunk.trunk_name = "干线6改".into();
+        }
+        snapshot.drone_routes[0].height = "56.25".into();
+        snapshot.new_nmv.fi_name = "新增非机动车草稿".into();
+        snapshot.new_car_input.ci_name = "新增车辆输入草稿".into();
+        snapshot.new_capture_point.dc_name = "新增采集点草稿".into();
+        snapshot.new_signal_timing.phase_name = "新增相位草稿".into();
+        snapshot.new_car_route.cr_name = "新增车辆路径草稿".into();
+        snapshot.new_rsu.name = "新增RSU草稿".into();
+        snapshot.new_greenbelt.geom = "[0,0,0;30,0,0]".into();
+        snapshot.new_transect.name = "新增断面草稿".into();
+        snapshot.new_queue_counter.name = "新增排队草稿".into();
+        snapshot.new_expected_speed.name = "新增期望速度草稿".into();
+        snapshot.new_ped_area.x = "9.5".into();
+        snapshot.new_ped_input.volume = "77".into();
+        snapshot.new_zebra.connected_areas = "3,4".into();
+        snapshot.new_trunk_line.trunk_name = "新增干线草稿".into();
+        snapshot.new_drone_route.d_name = "新增航线草稿".into();
+        snapshot.new_connector = ["7".into(), "8".into(), "9".into(), "10".into()];
+        snapshot.draft_dirty = true;
+    }
+
+    /// 逐字段比较两份快照。
+    ///
+    /// `EditorSnapshot` 不派生 `PartialEq`（`NetworkEditModel` 只有 `Clone`），模型侧改用
+    /// `doc().to_xml()` 逐字节比 + `wrapped()`；其余 18 类行与 15 个 `new_*` 表单逐行比。
+    fn assert_snapshot_equal(left: &EditorSnapshot, right: &EditorSnapshot, context: &str) {
+        assert_eq!(
+            left.model.doc().to_xml(),
+            right.model.doc().to_xml(),
+            "{context}：model XML 不一致"
+        );
+        assert_eq!(
+            left.model.doc().wrapped(),
+            right.model.doc().wrapped(),
+            "{context}：包装不一致"
+        );
+        assert_eq!(left.routes, right.routes, "{context}：routes");
+        assert_eq!(left.lanes, right.lanes, "{context}：lanes");
+        assert_eq!(left.nodes, right.nodes, "{context}：nodes");
+        assert_eq!(left.nmv, right.nmv, "{context}：nmv");
+        assert_eq!(left.car_inputs, right.car_inputs, "{context}：car_inputs");
+        assert_eq!(
+            left.capture_points, right.capture_points,
+            "{context}：capture_points"
+        );
+        assert_eq!(
+            left.signal_timings, right.signal_timings,
+            "{context}：signal_timings"
+        );
+        assert_eq!(left.car_routes, right.car_routes, "{context}：car_routes");
+        assert_eq!(left.rsu, right.rsu, "{context}：rsu");
+        assert_eq!(left.greenbelts, right.greenbelts, "{context}：greenbelts");
+        assert_eq!(left.transects, right.transects, "{context}：transects");
+        assert_eq!(
+            left.queue_counters, right.queue_counters,
+            "{context}：queue_counters"
+        );
+        assert_eq!(
+            left.expected_speeds, right.expected_speeds,
+            "{context}：expected_speeds"
+        );
+        assert_eq!(left.ped_areas, right.ped_areas, "{context}：ped_areas");
+        assert_eq!(left.ped_inputs, right.ped_inputs, "{context}：ped_inputs");
+        assert_eq!(
+            left.zebra_crossings, right.zebra_crossings,
+            "{context}：zebra_crossings"
+        );
+        assert_eq!(left.trunk_line, right.trunk_line, "{context}：trunk_line");
+        assert_eq!(
+            left.drone_routes, right.drone_routes,
+            "{context}：drone_routes"
+        );
+        assert_eq!(left.new_nmv, right.new_nmv, "{context}：new_nmv");
+        assert_eq!(
+            left.new_car_input, right.new_car_input,
+            "{context}：new_car_input"
+        );
+        assert_eq!(
+            left.new_capture_point, right.new_capture_point,
+            "{context}：new_capture_point"
+        );
+        assert_eq!(
+            left.new_signal_timing, right.new_signal_timing,
+            "{context}：new_signal_timing"
+        );
+        assert_eq!(
+            left.new_car_route, right.new_car_route,
+            "{context}：new_car_route"
+        );
+        assert_eq!(left.new_rsu, right.new_rsu, "{context}：new_rsu");
+        assert_eq!(
+            left.new_greenbelt, right.new_greenbelt,
+            "{context}：new_greenbelt"
+        );
+        assert_eq!(left.new_transect, right.new_transect, "{context}：new_transect");
+        assert_eq!(
+            left.new_queue_counter, right.new_queue_counter,
+            "{context}：new_queue_counter"
+        );
+        assert_eq!(
+            left.new_expected_speed, right.new_expected_speed,
+            "{context}：new_expected_speed"
+        );
+        assert_eq!(left.new_ped_area, right.new_ped_area, "{context}：new_ped_area");
+        assert_eq!(
+            left.new_ped_input, right.new_ped_input,
+            "{context}：new_ped_input"
+        );
+        assert_eq!(left.new_zebra, right.new_zebra, "{context}：new_zebra");
+        assert_eq!(
+            left.new_trunk_line, right.new_trunk_line,
+            "{context}：new_trunk_line"
+        );
+        assert_eq!(
+            left.new_drone_route, right.new_drone_route,
+            "{context}：new_drone_route"
+        );
+        assert_eq!(
+            left.new_connector, right.new_connector,
+            "{context}：new_connector"
+        );
+        assert_eq!(left.draft_dirty, right.draft_dirty, "{context}：draft_dirty");
+    }
+
+    /// ADR-19 / spec A2：快照 JSON 往返逐字段保真，且 `model` 的 base64/明文包装保持原样。
+    #[test]
+    fn editor_snapshot_json_roundtrip_is_lossless() {
+        let plain = snapshot_all_tables_xml();
+        let wrapped = crate::netfile::base64_encode(plain.as_bytes());
+        for (tag, xml) in [("plain", plain), ("wrapped", wrapped)] {
+            let p = temp_file_with(&format!("snapshot_json_{tag}"), &xml);
+            let mut ed = RoadEditor::default();
+            ed.open_path(&p).unwrap();
+            let mut original = ed.session.as_ref().unwrap().snapshot();
+            mutate_every_draft(&mut original);
+            let json = original.to_json();
+            // 顶层键集合固定为 36 个；键序：`serde_json` 未开 `preserve_order` ⇒ `Map` 是 `BTreeMap`
+            // ⇒ 落盘键序恒为字典序（跨进程稳定 ⇒ diff 稳定）。
+            let mut expected_keys = vec![
+                "capture_points",
+                "car_inputs",
+                "car_routes",
+                "draft_dirty",
+                "drone_routes",
+                "expected_speeds",
+                "greenbelts",
+                "lanes",
+                "model",
+                "new_capture_point",
+                "new_car_input",
+                "new_car_route",
+                "new_connector",
+                "new_drone_route",
+                "new_expected_speed",
+                "new_greenbelt",
+                "new_nmv",
+                "new_ped_area",
+                "new_ped_input",
+                "new_queue_counter",
+                "new_rsu",
+                "new_signal_timing",
+                "new_transect",
+                "new_trunk_line",
+                "new_zebra",
+                "nmv",
+                "nodes",
+                "ped_areas",
+                "ped_inputs",
+                "queue_counters",
+                "routes",
+                "rsu",
+                "signal_timings",
+                "transects",
+                "trunk_line",
+                "zebra_crossings",
+            ];
+            expected_keys.sort_unstable();
+            // 实际键序必须等于排序后的键集合（= 字典序）。
+            let actual_keys: Vec<&str> = json
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(actual_keys, expected_keys, "{tag}：顶层键集合/键序不符");
+            let decoded = EditorSnapshot::from_json(&json).unwrap();
+            assert_snapshot_equal(&original, &decoded, tag);
+            // `model` 只存 `{"xml": NetworkDoc::encode()}`。
+            let model = json.get("model").unwrap();
+            assert_eq!(model.as_object().unwrap().len(), 1, "{tag}：model 只应有 xml");
+            assert_eq!(
+                model.get("xml").unwrap().as_str().unwrap(),
+                original.model.doc().encode(),
+                "{tag}：model.xml 应等于 encode()"
+            );
+            assert_eq!(
+                decoded.model.doc().wrapped(),
+                tag == "wrapped",
+                "{tag}：base64/明文包装必须往返保真"
+            );
+            assert!(decoded.draft_dirty);
+            assert_eq!(decoded.new_connector, ["7", "8", "9", "10"]);
+            // f64 精度：1/3 与 0.1+0.2 走 JSON 数字与 `format_geom` 文本都必须逐位往返。
+            assert_eq!(decoded.routes[0].length.to_bits(), (1.0f64 / 3.0).to_bits());
+            assert_eq!(decoded.routes[0].geom[1].x.to_bits(), (0.1f64 + 0.2).to_bits());
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// ADR-19 / spec A2：解码严格——缺键、类型错、`model.xml` 坏都报错且消息带键名。
+    #[test]
+    fn editor_snapshot_json_decode_rejects_malformed() {
+        let p = temp_file_with("snapshot_json_bad", &snapshot_all_tables_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let good = ed.session.as_ref().unwrap().snapshot().to_json();
+        assert!(EditorSnapshot::from_json(&good).is_ok());
+        // `EditorSnapshot` 不派生 `Debug`（`NetworkEditModel` 无 `Debug`）⇒ 用 `err().expect`。
+        let decode_err = |value: &serde_json::Value| {
+            EditorSnapshot::from_json(value)
+                .err()
+                .expect("畸形快照必须报错")
+        };
+
+        let mut missing = good.clone();
+        missing.as_object_mut().unwrap().remove("zebra_crossings");
+        let err = decode_err(&missing);
+        assert!(err.contains("zebra_crossings"), "缺键应点名：{err}");
+
+        let mut wrong_type = good.clone();
+        wrong_type["routes"] = serde_json::Value::String("oops".into());
+        let err = decode_err(&wrong_type);
+        assert!(err.contains("routes"), "类型错应点名：{err}");
+        assert!(err.contains("数组"), "{err}");
+
+        let mut wrong_field = good.clone();
+        wrong_field["lanes"][0]["lane_no"] = serde_json::Value::String("1".into());
+        let err = decode_err(&wrong_field);
+        assert!(err.contains("lanes[0]") && err.contains("lane_no"), "{err}");
+
+        let mut bad_xml = good.clone();
+        bad_xml["model"]["xml"] = serde_json::Value::String("<root><routes>".into());
+        let err = decode_err(&bad_xml);
+        assert!(err.contains("model.xml"), "坏 XML 应点名：{err}");
+
+        let mut bad_connector = good.clone();
+        bad_connector["new_connector"] = serde_json::json!(["1", "2", "3"]);
+        let err = decode_err(&bad_connector);
+        assert!(err.contains("new_connector"), "{err}");
+
+        // 非对象顶层。
+        let err = decode_err(&serde_json::json!([]));
+        assert!(err.contains("JSON 对象"), "{err}");
+
+        // 未知键忽略（前向兼容）。
+        let mut extra = good.clone();
+        extra["future_field"] = serde_json::json!({"anything": [1, 2, 3]});
+        assert!(EditorSnapshot::from_json(&extra).is_ok());
+        let _ = std::fs::remove_file(p);
     }
 }
