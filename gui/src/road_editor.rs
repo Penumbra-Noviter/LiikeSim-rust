@@ -1888,6 +1888,10 @@ struct EditorSession {
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
     car_route_pick_parent: Option<i32>,
+    /// 车辆路径标记画布编辑（拖拽移动 / 右键删除）：UI 状态（不入撤销快照）。
+    car_route_marker_edit: bool,
+    /// 画布右键新增 RSU：UI 状态（不入撤销快照）。
+    canvas_rsu_add: bool,
     draft_dirty: bool,
     /// 恢复会话时从 payload 读入的「模型已修改未保存」标志（T-940B）。
     ///
@@ -2100,6 +2104,8 @@ impl EditorSession {
             new_drone_route: DroneRouteRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
+            car_route_marker_edit: false,
+            canvas_rsu_add: false,
             draft_dirty: false,
             restored_dirty: false,
             selected_route,
@@ -2168,6 +2174,8 @@ impl EditorSession {
             new_drone_route: current.new_drone_route,
             car_route_pick: false,
             car_route_pick_parent: None,
+            car_route_marker_edit: false,
+            canvas_rsu_add: false,
             draft_dirty: current.draft_dirty,
             restored_dirty: model_dirty,
             selected_route,
@@ -3931,6 +3939,75 @@ pub fn pick_road_location(
     best.map(|(_, road_no, location)| (road_no, location))
 }
 
+/// 画布上命中的车辆路径标记：父标记 `static_index=None`，静态路径标记 `static_index=Some(i)`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CarRouteMarkerRef {
+    /// `CanvasCarRouteState.car_routes` 的下标。
+    pub parent_index: usize,
+    /// 父标记为 `None`；静态路径标记为 `static_routes[parent_index]` 的下标。
+    pub static_index: Option<usize>,
+}
+
+/// 在屏幕坐标 `pointer` 附近（`radius_px` 像素内）找最近的车辆路径标记；取最近者。
+///
+/// 标记世界点走与叠加层同源的 [`car_route_marker_world`]（路段首条车道中心线按弧长定位），
+/// 再经 `camera.world_to_screen` 换算屏幕距离。距离相同取父标记（父是删除整条路径的操作）；
+/// `radius_px` 非有限或 `<= 0` ⇒ `None`；无路段/无车道/里程越界/非有限的标记跳过。
+pub fn pick_car_route_marker(
+    camera: &Camera,
+    rect: egui::Rect,
+    view: &StaticView,
+    state: &CanvasCarRouteState,
+    pointer: egui::Pos2,
+    radius_px: f32,
+) -> Option<CarRouteMarkerRef> {
+    if !radius_px.is_finite() || radius_px <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(f32, CarRouteMarkerRef)> = None;
+    let mut consider = |road_no: i32, location: f64, marker: CarRouteMarkerRef| {
+        let Some((point, _, _)) = car_route_marker_world(view, road_no, location) else {
+            return;
+        };
+        let distance = camera.world_to_screen(point, rect).distance(pointer);
+        if !distance.is_finite() || distance > radius_px {
+            return;
+        }
+        // 严格小于才替换 ⇒ 先被考虑的标记（父先于其静态）在距离相同时胜出。
+        if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+            best = Some((distance, marker));
+        }
+    };
+    for (parent_index, parent) in state.car_routes.iter().enumerate() {
+        consider(
+            parent.road_no,
+            parent.location,
+            CarRouteMarkerRef {
+                parent_index,
+                static_index: None,
+            },
+        );
+        for (static_index, static_route) in state
+            .static_routes
+            .get(parent_index)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            consider(
+                static_route.des_road_no,
+                static_route.location,
+                CarRouteMarkerRef {
+                    parent_index,
+                    static_index: Some(static_index),
+                },
+            );
+        }
+    }
+    best.map(|(_, marker)| marker)
+}
+
 /// 在路段首条车道中心线上按弧长 `location` 取世界点、切向单位向量与路段宽度；越界/缺失返回 `None`。
 fn car_route_marker_world(
     view: &StaticView,
@@ -4144,6 +4221,10 @@ pub struct RoadEditor {
     drag_snapshot: Option<EditorSnapshot>,
     /// 本次画布拖拽是否实际移动过控制点。
     drag_changed: bool,
+    /// 车辆路径标记拖拽开始前的快照（整次拖拽合并为一步撤销）。
+    car_route_drag_snapshot: Option<EditorSnapshot>,
+    /// 本次车辆路径标记拖拽是否实际移动过标记。
+    car_route_drag_changed: bool,
     /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
@@ -4183,6 +4264,8 @@ impl Default for RoadEditor {
             pending_discard: None,
             drag_snapshot: None,
             drag_changed: false,
+            car_route_drag_snapshot: None,
+            car_route_drag_changed: false,
             close_intent: None,
             history: Vec::new(),
             persist_pending: false,
@@ -4317,6 +4400,8 @@ impl RoadEditor {
                 self.pending_discard = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.car_route_drag_snapshot = None;
+                self.car_route_drag_changed = false;
                 self.close_intent = None;
                 self.error = None;
                 self.message = Some(format!(
@@ -4447,6 +4532,8 @@ impl RoadEditor {
                 self.pending_discard = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.car_route_drag_snapshot = None;
+                self.car_route_drag_changed = false;
                 self.close_intent = None;
                 self.record_recent(path);
                 self.mark_persist_pending();
@@ -4876,6 +4963,8 @@ impl RoadEditor {
                     Ok(path) => {
                         self.drag_snapshot = None;
                         self.drag_changed = false;
+                        self.car_route_drag_snapshot = None;
+                        self.car_route_drag_changed = false;
                         CommandOutcome {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
@@ -5055,6 +5144,143 @@ impl RoadEditor {
         self.drag_changed = false;
     }
 
+    /// 开始一次车辆路径标记的画布拖拽：记录快照，整次拖拽合并为一步撤销（仿 [`Self::begin_geometry_drag`]）。
+    pub fn begin_car_route_marker_drag(&mut self) {
+        if let Some(session) = &self.session {
+            self.car_route_drag_snapshot = Some(session.snapshot());
+            self.car_route_drag_changed = false;
+        }
+    }
+
+    /// 结束车辆路径标记拖拽：若实际移动过标记则压入一步撤销；复位拖拽状态。
+    pub fn end_car_route_marker_drag(&mut self) {
+        let Some(before) = self.car_route_drag_snapshot.take() else {
+            return;
+        };
+        if self.car_route_drag_changed {
+            if let Some(session) = self.session.as_mut() {
+                session.push_undo(before);
+            }
+            self.mark_persist_pending();
+        }
+        self.car_route_drag_changed = false;
+    }
+
+    /// 画布右键删除标记：父标记删整条车辆路径（`RemoveCarRoute`），静态标记删该静态路径
+    /// （`RemoveStaticCarRoute`）。
+    ///
+    /// 走 [`Self::apply_command`]（记操作历史、失败记 `error`）；成功时补压一步撤销
+    /// （画布入口不在面板帧内，`apply_command` 自身只把表格类变更标为 `mutated`，
+    /// 撤销由面板帧末合并 ⇒ 这里显式压栈保证「一次右键 = 一步撤销」）。返回是否删除成功。
+    pub fn remove_car_route_marker(&mut self, marker: CarRouteMarkerRef) -> bool {
+        let before = self.session.as_ref().map(EditorSession::snapshot);
+        let command = match marker.static_index {
+            None => EditorCommand::RemoveCarRoute(marker.parent_index),
+            Some(static_index) => EditorCommand::RemoveStaticCarRoute(marker.parent_index, static_index),
+        };
+        let outcome = self.apply_command(command);
+        if outcome.mutated {
+            if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                session.push_undo(before);
+            }
+            self.mark_persist_pending();
+        }
+        outcome.mutated
+    }
+
+    /// 把车辆路径标记移到给定路段与里程：父标记只改 `roadNo`/`location`，静态标记只改
+    /// `desRoadNo`/`location`，其它字段不动；同时同步会话里的草稿行。
+    ///
+    /// 不压撤销：拖拽过程中由 [`Self::end_car_route_marker_drag`] 把整次拖拽合并为一步；
+    /// 未 [`Self::begin_car_route_marker_drag`] 就调用时自行压一步撤销（等价单步操作）。
+    /// 校验失败（路段不存在 / 里程非有限或为负 / 索引越界）回滚整份会话快照并记 `error`。
+    pub fn move_car_route_marker(
+        &mut self,
+        marker: CarRouteMarkerRef,
+        road_no: i32,
+        location: f64,
+    ) -> Result<(), String> {
+        let Some(session) = self.session.as_mut() else {
+            let err = "尚未打开路网".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        };
+        let before = session.snapshot();
+        let result = (|| -> Result<(), String> {
+            if !location.is_finite() || location < 0.0 {
+                return Err(format!("画布标记位置非法: {location}"));
+            }
+            match marker.static_index {
+                None => {
+                    let mut edit = session
+                        .model
+                        .car_routes()
+                        .get(marker.parent_index)
+                        .cloned()
+                        .ok_or_else(|| format!("车辆路径索引越界: {}", marker.parent_index))?;
+                    edit.road_no = road_no;
+                    edit.location = location;
+                    session.model.update_car_route(marker.parent_index, edit)?;
+                    let row = session
+                        .car_routes
+                        .get_mut(marker.parent_index)
+                        .ok_or_else(|| format!("车辆路径草稿行越界: {}", marker.parent_index))?;
+                    row.road_no = road_no.to_string();
+                    row.location = location.to_string();
+                }
+                Some(static_index) => {
+                    let mut edit = session
+                        .model
+                        .static_car_routes(marker.parent_index)
+                        .and_then(|routes| routes.get(static_index))
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!(
+                                "静态车辆路径索引越界: 父 {} 下第 {static_index} 条",
+                                marker.parent_index
+                            )
+                        })?;
+                    edit.des_road_no = road_no;
+                    edit.location = location;
+                    session
+                        .model
+                        .update_static_car_route(marker.parent_index, static_index, edit)?;
+                    let row = session
+                        .car_routes
+                        .get_mut(marker.parent_index)
+                        .and_then(|parent| parent.statics.get_mut(static_index))
+                        .ok_or_else(|| {
+                            format!(
+                                "静态车辆路径草稿行越界: 父 {} 下第 {static_index} 条",
+                                marker.parent_index
+                            )
+                        })?;
+                    row.des_road_no = road_no.to_string();
+                    row.location = location.to_string();
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                session.draft_dirty = true;
+                if self.car_route_drag_snapshot.is_some() {
+                    self.car_route_drag_changed = true;
+                } else {
+                    session.push_undo(before);
+                }
+                self.error = None;
+                self.mark_persist_pending();
+                Ok(())
+            }
+            Err(err) => {
+                session.restore(before);
+                self.error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
     /// 重新载入：脏状态下只记录待确认动作并返回 `false`；干净则直接重载返回 `true`。
     fn request_reload(&mut self) -> bool {
         if self.dirty() {
@@ -5117,6 +5343,8 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.car_route_drag_snapshot = None;
+                self.car_route_drag_changed = false;
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -5141,6 +5369,8 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.car_route_drag_snapshot = None;
+                self.car_route_drag_changed = false;
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -5239,6 +5469,32 @@ impl RoadEditor {
         self.session.as_ref().is_some_and(|s| s.car_route_pick)
     }
 
+    /// 开启/关闭车辆路径标记的画布编辑（拖拽移动 / 右键删除）；无会话时为空操作。
+    pub fn set_car_route_marker_edit(&mut self, enabled: bool) {
+        if let Some(session) = self.session.as_mut() {
+            session.car_route_marker_edit = enabled;
+        }
+    }
+
+    /// 车辆路径标记画布编辑是否启用（默认关闭）。
+    pub fn car_route_marker_edit_enabled(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.car_route_marker_edit)
+    }
+
+    /// 开启/关闭画布右键新增 RSU；无会话时为空操作。
+    pub fn set_canvas_rsu_add(&mut self, enabled: bool) {
+        if let Some(session) = self.session.as_mut() {
+            session.canvas_rsu_add = enabled;
+        }
+    }
+
+    /// 画布右键新增 RSU 是否启用（默认关闭）。
+    pub fn canvas_rsu_add_enabled(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.canvas_rsu_add)
+    }
+
     /// 当前车辆路径画布状态（供画布叠加层与状态提示）。
     pub fn canvas_car_route_state(&self) -> Option<CanvasCarRouteState> {
         let session = self.session.as_ref()?;
@@ -5267,6 +5523,76 @@ impl RoadEditor {
     pub fn canvas_pick_miss(&mut self) {
         self.error = Some("未命中路段：请在画布上右键点击路段中心线附近".into());
         self.message = None;
+    }
+
+    /// 画布右键新增主 RSU：在 `(x, y)` 新增主 RSU。
+    ///
+    /// `road_no` 优先用传入（调用方用 [`pick_road_location`] 的结果），`None` 时回落第一条路段；
+    /// 名称固定 `RSU_1`、编号 1、半径 200、启用。走 [`EditorCommand::AddRsu`]（记历史）并压一步撤销。
+    /// 拒绝：坐标非有限、无会话（「尚未打开路网」）、已存在主 RSU、无路段、`road_no` 不存在。
+    pub fn canvas_add_rsu_at(&mut self, x: f64, y: f64, road_no: Option<i32>) -> Result<(), String> {
+        if !x.is_finite() || !y.is_finite() {
+            let err = "RSU 坐标必须为有限数".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        let Some(session) = self.session.as_mut() else {
+            let err = "尚未打开路网".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        };
+        if session.model.rsu().is_some() {
+            let err = "已存在主 RSU；请修改或先删除".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        let road_no = match road_no {
+            Some(no) => no,
+            None => match session.model.routes().first() {
+                Some(route) => route.road_no,
+                None => {
+                    let err = "当前路网没有路段".to_string();
+                    self.error = Some(err.clone());
+                    return Err(err);
+                }
+            },
+        };
+        if !session
+            .model
+            .routes()
+            .iter()
+            .any(|route| route.road_no == road_no)
+        {
+            let err = format!("RSU 引用不存在的路段: {road_no}");
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        let before = session.snapshot();
+        session.new_rsu = RsuRow {
+            name: "RSU_1".into(),
+            rsu_no: "1".into(),
+            x: x.to_string(),
+            y: y.to_string(),
+            radius: "200".into(),
+            road_no: road_no.to_string(),
+            enabled: true,
+        };
+        let outcome = self.apply_command(EditorCommand::AddRsu);
+        if outcome.mutated {
+            if let Some(session) = self.session.as_mut() {
+                session.push_undo(before);
+            }
+            self.mark_persist_pending();
+            Ok(())
+        } else {
+            if let Some(session) = self.session.as_mut() {
+                session.restore(before);
+            }
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| format!("新增 RSU 失败（路段 {road_no}）")))
+        }
     }
 
     /// 画布右键选线：起点态创建车辆路径，终点态给活动父追加静态路径。
@@ -6225,6 +6551,21 @@ impl RoadEditor {
                 .default_open(false)
                 .show(ui, |ui| {
                     ui.small("字段：名称 / 编号 / x / y / 半径 / 路段 / 启用（只编辑第一条 <rsu>，未知属性保留）");
+                    let mut rsu_add = session.canvas_rsu_add;
+                    let mut rsu_add_changed = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.checkbox(&mut rsu_add, "画布右键新增 RSU").changed() {
+                            rsu_add_changed = true;
+                        }
+                        ui.small(if rsu_add {
+                            "画布右键空白/路段：在落点新增主 RSU（已有主 RSU 时提示）"
+                        } else {
+                            "画布新增 RSU 未启用"
+                        });
+                    });
+                    if rsu_add_changed {
+                        session.canvas_rsu_add = rsu_add;
+                    }
                     if let Some(row) = session.rsu.as_mut() {
                         ui.horizontal_wrapped(|ui| {
                             for (field_idx, (val, w)) in [
@@ -7139,6 +7480,24 @@ impl RoadEditor {
                     });
                     if pick_changed {
                         session.set_car_route_pick(pick);
+                    }
+                    let mut marker_edit = session.car_route_marker_edit;
+                    let mut marker_edit_changed = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .checkbox(&mut marker_edit, "画布编辑标记（拖拽移动 / 右键删除）")
+                            .changed()
+                        {
+                            marker_edit_changed = true;
+                        }
+                        ui.small(if marker_edit {
+                            "拖拽移动标记；标记上右键删除（画布选线开启时右键优先选线）"
+                        } else {
+                            "画布标记编辑未启用"
+                        });
+                    });
+                    if marker_edit_changed {
+                        session.car_route_marker_edit = marker_edit;
                     }
                     for (p_idx, parent) in session.car_routes.iter_mut().enumerate() {
                         let mut remove_parent = false;
@@ -10843,6 +11202,471 @@ mod tests {
             stats = draw_car_route_overlay(&painter, &camera, rect, &view, &state);
         });
         assert_eq!(stats, (1, 0), "多车道命中后 location 投影到首条车道应可绘制");
+    }
+
+    #[test]
+    fn canvas_tool_toggles_default_off_and_are_ui_state_not_in_snapshot() {
+        let p = temp_file_with("canvas_toggles", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        assert!(!ed.car_route_marker_edit_enabled(), "无会话默认关闭");
+        assert!(!ed.canvas_rsu_add_enabled(), "无会话默认关闭");
+        ed.open_path(&p).unwrap();
+        assert!(!ed.car_route_marker_edit_enabled(), "新会话默认关闭标记编辑");
+        assert!(!ed.canvas_rsu_add_enabled(), "新会话默认关闭画布新增 RSU");
+        let before = ed.session.as_ref().unwrap().snapshot().to_json();
+        ed.set_car_route_marker_edit(true);
+        ed.set_canvas_rsu_add(true);
+        assert!(ed.car_route_marker_edit_enabled());
+        assert!(ed.canvas_rsu_add_enabled());
+        let after = ed.session.as_ref().unwrap().snapshot().to_json();
+        assert_eq!(before, after, "UI 开关不进撤销/持久化快照");
+        // 三个画布开关彼此独立：关标记编辑不关画布选线与右键新增 RSU。
+        ed.set_car_route_picking(true);
+        ed.set_car_route_marker_edit(false);
+        assert!(!ed.car_route_marker_edit_enabled());
+        assert!(ed.car_route_picking_enabled());
+        assert!(ed.canvas_rsu_add_enabled());
+        // 无会话时置位是空操作（保持关闭、不 panic）。
+        let mut empty = RoadEditor::default();
+        empty.set_car_route_marker_edit(true);
+        empty.set_canvas_rsu_add(true);
+        assert!(!empty.car_route_marker_edit_enabled());
+        assert!(!empty.canvas_rsu_add_enabled());
+        // 持久化恢复（restored 构造）后两个开关回到默认关闭。
+        ed.set_car_route_marker_edit(true);
+        ed.set_canvas_rsu_add(true);
+        let session_file = temp_file_with("canvas_toggles_session", "");
+        ed.persist_to(&session_file).expect("写会话快照");
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&session_file),
+            RestoreOutcome::Restored { .. }
+        ));
+        assert!(
+            !restored.car_route_marker_edit_enabled(),
+            "恢复会话不保留标记编辑开关"
+        );
+        assert!(
+            !restored.canvas_rsu_add_enabled(),
+            "恢复会话不保留右键新增 RSU 开关"
+        );
+        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(session_file);
+    }
+
+    #[test]
+    fn canvas_add_rsu_at_creates_rsu_with_defaults_and_rejects_duplicate() {
+        let p = temp_file_with("canvas_add_rsu", &canvas_xml());
+        let mut ed = RoadEditor::default();
+        // 无会话：拒绝并记错误。
+        assert!(ed.canvas_add_rsu_at(1.0, 2.0, Some(1)).is_err());
+        assert!(ed.error.is_some());
+        ed.open_path(&p).unwrap();
+        // 坐标非有限：拒绝且不建 RSU。
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ed.canvas_add_rsu_at(bad, 20.0, Some(1)).is_err());
+            assert!(ed.canvas_add_rsu_at(10.0, bad, Some(1)).is_err());
+        }
+        assert!(
+            ed.session.as_ref().unwrap().model.rsu().is_none(),
+            "非法坐标不应创建 RSU"
+        );
+        // 路段不存在：拒绝且不建 RSU。
+        assert!(ed.canvas_add_rsu_at(10.0, 20.0, Some(99)).is_err());
+        assert!(
+            ed.error.as_deref().is_some_and(|err| err.contains("99")),
+            "错误应含路段号: {:?}",
+            ed.error
+        );
+        assert!(ed.session.as_ref().unwrap().model.rsu().is_none());
+
+        // 正常新增：默认名称/编号/半径/启用与传入坐标、路段。
+        ed.canvas_add_rsu_at(10.0, 20.0, Some(1)).expect("新增主 RSU");
+        let rsu = ed
+            .session
+            .as_ref()
+            .unwrap()
+            .model
+            .rsu()
+            .cloned()
+            .expect("模型应有主 RSU");
+        assert_eq!(rsu.name, "RSU_1");
+        assert_eq!(rsu.rsu_no, 1);
+        assert_eq!(rsu.x, 10.0);
+        assert_eq!(rsu.y, 20.0);
+        assert_eq!(rsu.radius, 200.0);
+        assert_eq!(rsu.road_no, 1);
+        assert!(rsu.enabled);
+        assert!(
+            ed.diff_lines().iter().any(|line| line.contains("RSU 新增")),
+            "{:?}",
+            ed.diff_lines()
+        );
+        // 已存在主 RSU：拒绝且不覆盖。
+        let err = ed
+            .canvas_add_rsu_at(15.0, 25.0, Some(1))
+            .expect_err("已存在主 RSU 应拒绝");
+        assert!(err.contains("已存在"), "错误应含「已存在」: {err}");
+        let rsu = ed.session.as_ref().unwrap().model.rsu().cloned().unwrap();
+        assert_eq!(rsu.x, 10.0, "重复拒绝不覆盖已有 RSU");
+        assert_eq!(rsu.y, 20.0);
+        // 撤销后 RSU 消失（模型与草稿行都回到无 RSU）。
+        assert!(ed.undo(), "新增 RSU 应可一步撤销");
+        assert!(ed.session.as_ref().unwrap().model.rsu().is_none());
+        assert!(ed.session.as_ref().unwrap().rsu.is_none());
+        // road_no=None：回落第一条路段。
+        ed.canvas_add_rsu_at(1.0, 2.0, None)
+            .expect("road_no=None 应回落第一条路段");
+        let rsu = ed.session.as_ref().unwrap().model.rsu().cloned().unwrap();
+        assert_eq!(rsu.road_no, 1, "回落第一条路段");
+        assert_eq!(rsu.x, 1.0);
+        assert_eq!(rsu.y, 2.0);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn pick_car_route_marker_hits_parent_and_static_with_nearest() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        let view = canvas_static_view();
+        let at = |x: f64, y: f64| camera.world_to_screen([x, y], rect);
+        let parent_edit = |road_no: i32, location: f64| CarRouteEdit {
+            car_route_no: 5,
+            cr_name: "路径A".into(),
+            road_no,
+            location,
+            car_class: String::new(),
+            all_car_type: false,
+            node_id: 0,
+        };
+        let static_edit = |des_road_no: i32, location: f64| StaticCarRouteEdit {
+            static_car_route_no: 1,
+            scr_name: "静态A".into(),
+            car_route_no: 5,
+            des_road_no,
+            location,
+            volume: 100,
+            node_id: 0,
+        };
+        // 父标记：路段 1 里程 25 ⇒ 世界 (25,0)；静态标记：路段 2 里程 25 ⇒ 世界 (125,0)。
+        let state = CanvasCarRouteState {
+            car_routes: vec![parent_edit(1, 25.0)],
+            static_routes: vec![vec![static_edit(2, 25.0)]],
+            picking: false,
+            active_parent: None,
+        };
+        assert_eq!(
+            pick_car_route_marker(&camera, rect, &view, &state, at(25.0, 0.0), 12.0),
+            Some(CarRouteMarkerRef {
+                parent_index: 0,
+                static_index: None,
+            })
+        );
+        assert_eq!(
+            pick_car_route_marker(&camera, rect, &view, &state, at(125.0, 0.0), 12.0),
+            Some(CarRouteMarkerRef {
+                parent_index: 0,
+                static_index: Some(0),
+            })
+        );
+        // 屏幕偏移 9 px：仍在 12 px 半径内；偏移 20 px：半径外（不命中）。
+        assert_eq!(
+            pick_car_route_marker(
+                &camera,
+                rect,
+                &view,
+                &state,
+                at(25.0, 0.0) + egui::vec2(0.0, 9.0),
+                12.0
+            ),
+            Some(CarRouteMarkerRef {
+                parent_index: 0,
+                static_index: None,
+            })
+        );
+        assert!(
+            pick_car_route_marker(&camera, rect, &view, &state, at(25.0, 10.0), 12.0).is_none(),
+            "20 px 偏移超出 12 px 半径"
+        );
+        // 半径非法 ⇒ 恒不命中。
+        for radius in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(
+                pick_car_route_marker(&camera, rect, &view, &state, at(25.0, 0.0), radius)
+                    .is_none(),
+                "radius={radius} 应返回 None"
+            );
+        }
+        // 静态更近 ⇒ 静态胜（父在里程 25、静态在里程 30，相差 10 px，指针落在静态上）。
+        let nearer_static = CanvasCarRouteState {
+            car_routes: vec![parent_edit(1, 25.0)],
+            static_routes: vec![vec![static_edit(1, 30.0)]],
+            picking: false,
+            active_parent: None,
+        };
+        assert_eq!(
+            pick_car_route_marker(&camera, rect, &view, &nearer_static, at(30.0, 0.0), 12.0),
+            Some(CarRouteMarkerRef {
+                parent_index: 0,
+                static_index: Some(0),
+            })
+        );
+        // 同点重合 ⇒ 父优先（父是删除整条路径的操作）。
+        let coincident = CanvasCarRouteState {
+            car_routes: vec![parent_edit(1, 25.0)],
+            static_routes: vec![vec![static_edit(1, 25.0)]],
+            picking: false,
+            active_parent: None,
+        };
+        assert_eq!(
+            pick_car_route_marker(&camera, rect, &view, &coincident, at(25.0, 0.0), 12.0),
+            Some(CarRouteMarkerRef {
+                parent_index: 0,
+                static_index: None,
+            })
+        );
+        // 非法标记（无此路段 / 非有限里程）跳过而不是 panic。
+        let invalid = CanvasCarRouteState {
+            car_routes: vec![parent_edit(99, 25.0), parent_edit(1, f64::NAN)],
+            static_routes: vec![vec![static_edit(1, -1.0)], Vec::new()],
+            picking: false,
+            active_parent: None,
+        };
+        assert!(pick_car_route_marker(&camera, rect, &view, &invalid, at(25.0, 0.0), 12.0).is_none());
+        // 空状态 + 空视图（函数不依赖会话）。
+        let empty = StaticView {
+            roads: Vec::new(),
+            ..canvas_static_view()
+        };
+        assert!(
+            pick_car_route_marker(&camera, rect, &empty, &coincident, at(25.0, 0.0), 12.0)
+                .is_none()
+        );
+    }
+
+    /// 车辆路径夹具：父 `carRouteNo=5` 起点在路段 1 里程 11，静态 `staticCarRouteNo=1` 终点在路段 1 里程 22。
+    fn canvas_car_route_xml() -> String {
+        canvas_xml().replace(
+            "</root>",
+            r#"<carRoutes>
+              <carRoute carRouteNo="5" crName="路径A" roadNo="1" location="11" carClass="" allCarType="false" nodeId="0">
+                <staticCarRoutes staticCarRouteNo="1" scrName="静态A" carRouteNo="5" desRoadNo="1" location="22" volume="100" nodeId="0"/>
+              </carRoute>
+            </carRoutes></root>"#,
+        )
+    }
+
+    #[test]
+    fn move_car_route_marker_updates_parent_and_static_with_single_undo() {
+        let p = temp_file_with("car_route_marker_move", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let parent = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        };
+        let static_marker = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(0),
+        };
+
+        ed.begin_car_route_marker_drag();
+        ed.move_car_route_marker(parent, 2, 33.5).expect("移动父标记");
+        ed.move_car_route_marker(static_marker, 3, 44.5)
+            .expect("移动静态标记");
+        ed.end_car_route_marker_drag();
+
+        let s = ed.session.as_ref().unwrap();
+        let model_parent = &s.model.car_routes()[0];
+        assert_eq!(model_parent.road_no, 2, "父 roadNo 应更新");
+        assert_eq!(model_parent.location, 33.5, "父 location 应更新");
+        assert_eq!(model_parent.car_route_no, 5, "其余父字段不变");
+        assert_eq!(model_parent.cr_name, "路径A", "其余父字段不变");
+        let model_static = &s.model.static_car_routes(0).unwrap()[0];
+        assert_eq!(model_static.des_road_no, 3, "静态 desRoadNo 应更新");
+        assert_eq!(model_static.location, 44.5, "静态 location 应更新");
+        assert_eq!(model_static.volume, 100, "其余静态字段不变");
+        assert_eq!(model_static.car_route_no, 5, "其余静态字段不变");
+        assert_eq!(s.car_routes[0].road_no, "2", "父草稿行同步");
+        assert_eq!(s.car_routes[0].location, "33.5", "父草稿行同步");
+        assert_eq!(s.car_routes[0].statics[0].des_road_no, "3", "静态草稿行同步");
+        assert_eq!(s.car_routes[0].statics[0].location, "44.5", "静态草稿行同步");
+        assert!(s.draft_dirty, "成功后置 draft_dirty");
+        assert!(ed.persist_pending(), "成功后标待持久化");
+        assert_eq!(s.undo_stack.len(), 1, "整次拖拽只压一步撤销");
+
+        let diff = ed.diff_lines();
+        assert!(
+            diff.iter().any(|line| line.contains("车辆路径 修改")),
+            "差异应含父路径修改: {diff:?}"
+        );
+        assert!(
+            diff.iter().any(|line| line.contains("静态车辆路径 修改")),
+            "差异应含静态路径修改: {diff:?}"
+        );
+
+        // 一步撤销同时回退父与静态。
+        assert!(ed.undo(), "应可撤销一步");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.model.car_routes()[0].road_no, 1);
+        assert_eq!(s.model.car_routes()[0].location, 11.0);
+        assert_eq!(s.model.static_car_routes(0).unwrap()[0].des_road_no, 1);
+        assert_eq!(s.model.static_car_routes(0).unwrap()[0].location, 22.0);
+        assert!(ed.diff_lines().is_empty(), "撤销后应回到基线无差异");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn move_car_route_marker_rejects_bad_input_without_mutation() {
+        let p = temp_file_with("car_route_marker_bad", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let parent = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        };
+        let static_marker = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(0),
+        };
+        // 路段不存在。
+        assert!(ed.move_car_route_marker(parent, 99, 10.0).is_err());
+        assert!(
+            ed.error.as_deref().is_some_and(|err| err.contains("路段")),
+            "错误应说明路段不存在: {:?}",
+            ed.error
+        );
+        // location 非有限 / 负数。
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert!(
+                ed.move_car_route_marker(parent, 2, bad).is_err(),
+                "parent location={bad} 应拒绝"
+            );
+            assert!(
+                ed.move_car_route_marker(static_marker, 2, bad).is_err(),
+                "static location={bad} 应拒绝"
+            );
+        }
+        // 父索引越界 / 静态索引越界。
+        assert!(ed
+            .move_car_route_marker(
+                CarRouteMarkerRef {
+                    parent_index: 7,
+                    static_index: None,
+                },
+                2,
+                10.0,
+            )
+            .is_err());
+        assert!(ed
+            .move_car_route_marker(
+                CarRouteMarkerRef {
+                    parent_index: 0,
+                    static_index: Some(3),
+                },
+                2,
+                10.0,
+            )
+            .is_err());
+        assert!(ed
+            .move_car_route_marker(
+                CarRouteMarkerRef {
+                    parent_index: 9,
+                    static_index: Some(0),
+                },
+                2,
+                10.0,
+            )
+            .is_err());
+
+        let after = ed.session.as_ref().unwrap().snapshot();
+        assert_snapshot_equal(&before, &after, "拒绝后应回滚快照");
+        assert!(
+            ed.session.as_ref().unwrap().undo_stack.is_empty(),
+            "失败不压撤销"
+        );
+        assert!(!ed.persist_pending(), "失败不标待持久化");
+        assert!(ed.diff_lines().is_empty(), "失败不产生差异");
+        // 无会话：begin/end 为空操作不 panic；move 返回 Err 并记错误。
+        let mut empty = RoadEditor::default();
+        empty.begin_car_route_marker_drag();
+        assert!(empty.move_car_route_marker(parent, 1, 1.0).is_err());
+        assert!(empty.error.is_some());
+        empty.end_car_route_marker_drag();
+        assert!(!empty.can_undo(), "无会话不应压撤销");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn remove_car_route_marker_deletes_parent_or_static_with_undo() {
+        let p = temp_file_with("car_route_marker_remove", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        // 静态标记：只删该静态路径，父保留；撤销恢复。
+        assert!(ed.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(0),
+        }));
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.model.car_routes().len(), 1, "父路径保留");
+        assert!(
+            s.model.static_car_routes(0).unwrap().is_empty(),
+            "静态路径应被删除"
+        );
+        assert!(s.car_routes[0].statics.is_empty(), "静态草稿行同步删除");
+        assert!(ed
+            .diff_lines()
+            .iter()
+            .any(|line| line.contains("静态车辆路径 删除")));
+        assert!(ed.undo(), "静态删除应可撤销");
+        assert_eq!(
+            ed.session.as_ref().unwrap().model.static_car_routes(0).unwrap().len(),
+            1
+        );
+        // 父标记：整条车辆路径（含静态）删除；撤销恢复。
+        assert!(ed.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        }));
+        let s = ed.session.as_ref().unwrap();
+        assert!(s.model.car_routes().is_empty(), "父路径应被删除");
+        assert!(s.car_routes.is_empty(), "父草稿行同步删除");
+        assert!(ed
+            .diff_lines()
+            .iter()
+            .any(|line| line.contains("车辆路径 删除")));
+        assert!(ed.error.is_none());
+        assert!(ed.undo(), "父删除应可撤销");
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.model.car_routes().len(), 1);
+        assert_eq!(s.model.static_car_routes(0).unwrap().len(), 1);
+        // 越界索引：返回 false、记 error、模型不变。
+        let before = ed.session.as_ref().unwrap().snapshot();
+        assert!(!ed.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 5,
+            static_index: None,
+        }));
+        assert!(ed.error.is_some(), "越界父删除应记错误");
+        assert!(!ed.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(2),
+        }));
+        assert!(ed.error.is_some(), "越界静态删除应记错误");
+        let after = ed.session.as_ref().unwrap().snapshot();
+        assert_snapshot_equal(&before, &after, "越界删除不应改模型");
+        // 未打开路网：返回 false 并记错误。
+        let mut empty = RoadEditor::default();
+        assert!(!empty.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        }));
+        assert!(empty.error.is_some());
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]
