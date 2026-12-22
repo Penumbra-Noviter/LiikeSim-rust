@@ -4,8 +4,9 @@
 //!
 //! - GUI 不持有 `Simulator`：操作由 worker 线程在 [`crate::controller::WorkerCore`] 内执行，
 //!   本模块只定义「操作是什么」与「怎么执行」，不涉及线程或窗口。
-//! - **协议文本不在此复刻**：除 RSU（主库 `legacy_api` 需要 `ServerState`，见 [`RuntimeOp::SetRsuSpeedLimit`]）
-//!   外，一律委托主库各族 `dispatch`，参数键/成功串/失败串都以主库为唯一权威。
+//! - **协议文本不在此复刻**：一律委托主库各族 `dispatch`；`setRsuSpeedLimit` 走主库
+//!   seam [`liikesim_rs::sim::rsu_set_speed_limit`]（TD-247：校验与文案单一 owner），
+//!   参数键/成功串/失败串都以主库为唯一权威。
 //! - 成功判据：`message.ends_with("成功")`（主库全部协议成功串均以「成功」结尾）。
 
 use liikesim_rs::sim::Simulator;
@@ -74,8 +75,8 @@ pub enum RuntimeOp {
         /// 是否应急车道。
         emergency: bool,
     },
-    /// `setRsuSpeedLimit`：提交 RSU 目标限速（km/h）。主库 `legacy_api` 需要 `ServerState`，
-    /// GUI 侧按 `legacy_api.rs` 同等校验顺序与逐字串实现，成功后调用 `Simulator::set_rsu_speed_limit`。
+    /// `setRsuSpeedLimit`：提交 RSU 目标限速（km/h）。校验与文案由主库 seam
+    /// [`liikesim_rs::sim::rsu_set_speed_limit`] 唯一拥有（TD-247）。
     SetRsuSpeedLimit {
         /// RSU 名称（`rsuId`）。
         rsu_id: String,
@@ -318,34 +319,11 @@ pub fn execute(sim: &mut Simulator, op: &RuntimeOp) -> ControlOutcome {
     }
 }
 
-/// `setRsuSpeedLimit` 的族失败前缀（与主库 `legacy_api.rs` 逐字一致）。
-const RSU_SET_SPEED_FAIL: &str = "设置RSU目标限速失败：";
-
-fn rsu_fail(inner: impl AsRef<str>) -> ControlOutcome {
-    ControlOutcome {
-        ok: false,
-        message: format!("{RSU_SET_SPEED_FAIL}{}", inner.as_ref()),
-    }
-}
-
-/// 与主库 `legacy_api::set_rsu_speed_limit` 同序校验：kmh → RSU 活跃 → VSL 控制区 → 提交目标。
+/// `setRsuSpeedLimit` 的 GUI 适配器（TD-247）：校验顺序、活跃判定与四条文案由主库
+/// seam [`liikesim_rs::sim::rsu_set_speed_limit`] 唯一拥有；这里只把 `RuntimeOp`
+/// 的入参转成 seam 调用，并把协议文本折成 [`ControlOutcome`]。
 fn execute_rsu_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: f64) -> ControlOutcome {
-    if !kmh.is_finite() || kmh < 0.0 {
-        return rsu_fail("speedLimitKmh must be finite and non-negative");
-    }
-    let active = sim
-        .net()
-        .rsu
-        .as_ref()
-        .is_some_and(|rsu| rsu.enabled && rsu.name == rsu_id);
-    if !active {
-        return rsu_fail(format!("RSU does not exist or is inactive: {rsu_id}"));
-    }
-    if !sim.has_vsl_zone() {
-        return rsu_fail(format!("RSU has no VSL control zone: {rsu_id}"));
-    }
-    sim.set_rsu_speed_limit(kmh);
-    outcome_from_protocol("设置RSU目标限速成功".to_string())
+    outcome_from_protocol(liikesim_rs::sim::rsu_set_speed_limit(sim, rsu_id, Some(kmh)))
 }
 
 #[cfg(test)]

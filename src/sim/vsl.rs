@@ -155,6 +155,32 @@ pub(crate) fn has_vsl_zone(net: &Network) -> bool {
     !vsl_zone_edges(net).is_empty()
 }
 
+/// `setRsuSpeedLimit` 的族内失败前缀（`legacy_api` 的失败串与 GUI 适配器共用同一份文本）。
+pub const RSU_SET_SPEED_FAIL_PREFIX: &str = "设置RSU目标限速失败：";
+
+/// `setRsuSpeedLimit` 的校验 + 提交 seam（TD-247）：`legacy_api` 与 GUI 共用的唯一实现。
+///
+/// 校验顺序与失败文案由这里唯一拥有：参数缺失 / 非有限 / 负数 → RSU 存在且启用 →
+/// 有 VSL 控制区 → 提交目标。返回协议文本（成功串或已带族前缀的失败串），
+/// 调用方只做参数取用与传输适配（`legacy_api` 经 `ServerState`、GUI 经 worker）。
+pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) -> String {
+    let fail = |inner: String| format!("{RSU_SET_SPEED_FAIL_PREFIX}{inner}");
+    let Some(kmh) = kmh else {
+        return fail("speedLimitKmh must be finite and non-negative".to_string());
+    };
+    if !kmh.is_finite() || kmh < 0.0 {
+        return fail("speedLimitKmh must be finite and non-negative".to_string());
+    }
+    if !sim.protocol_rsu_active(rsu_id) {
+        return fail(format!("RSU does not exist or is inactive: {rsu_id}"));
+    }
+    if !sim.has_vsl_zone() {
+        return fail(format!("RSU has no VSL control zone: {rsu_id}"));
+    }
+    sim.set_rsu_speed_limit(kmh);
+    "设置RSU目标限速成功".to_string()
+}
+
 impl Simulator {
     /// 推导 VSL 控制区（原版：加速车道所在路段整幅 + 上游 100 m 延伸）。
     pub(super) fn build_vsl_zone(&mut self) {
@@ -456,8 +482,10 @@ impl Simulator {
 /// 那就把不可达状态固化成了契约（`SPEC.md` §3 已定前提 8）。
 #[cfg(test)]
 mod tests {
-    use super::{Simulator, VslControl, BSM_CAP};
-    use crate::network::{CarInput, ConnKind, Connector, LaneInfo, Network, Road, VehicleType};
+    use super::{rsu_set_speed_limit, Simulator, VslControl, BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX};
+    use crate::network::{
+        CarInput, ConnKind, Connector, LaneInfo, Network, Road, Rsu, VehicleType,
+    };
     use crate::sim::{Bsm, Landing, VehicleParams};
 
     fn bsm(sequence: u64) -> Bsm {
@@ -597,6 +625,59 @@ mod tests {
         assert_eq!(buf.len(), BSM_CAP, "超一条 ⇒ 恰好淘汰一条");
         assert_eq!(buf.first().map(|b| b.sequence), Some(2), "淘汰的是最旧的 1 号");
         assert_eq!(sim.first_available_bsm_sequence(), 2, "游标推进到新的最早序号");
+    }
+
+    /// TD-247：`setRsuSpeedLimit` seam 唯一拥有校验顺序与四条文案，且成功时提交目标。
+    ///
+    /// 可失败性：把 seam 里的活跃判定删掉 ⇒ 第一条断言红；把 VSL 判定删掉 ⇒ 第三条红。
+    #[test]
+    fn rsu_set_speed_limit_seam_owns_validation_and_texts() {
+        let prefix = RSU_SET_SPEED_FAIL_PREFIX;
+        // 无 RSU ⇒ 活跃失败。
+        let mut sim = Simulator::new(Network::default(), 0.1);
+        assert_eq!(
+            rsu_set_speed_limit(&mut sim, "RSU_1", Some(30.0)),
+            format!("{prefix}RSU does not exist or is inactive: RSU_1")
+        );
+        // 参数缺失 / 非有限 / 负数 ⇒ 同一条文案（优先于 RSU 判定）。
+        for kmh in [None, Some(f64::NAN), Some(f64::INFINITY), Some(-1.0)] {
+            assert_eq!(
+                rsu_set_speed_limit(&mut sim, "RSU_1", kmh),
+                format!("{prefix}speedLimitKmh must be finite and non-negative")
+            );
+        }
+        // 有 RSU 但无加速车道（无 VSL 控制区）⇒ VSL 失败。
+        let mut plain = Simulator::new(straight_net(1, 100.0, 1, 0.0), 0.1);
+        plain.net.rsu = Some(rsu());
+        assert_eq!(
+            rsu_set_speed_limit(&mut plain, "RSU_1", Some(30.0)),
+            format!("{prefix}RSU has no VSL control zone: RSU_1")
+        );
+        // 有 RSU + 加速车道 ⇒ 成功串且提交目标（只记目标，不置广播记账）。
+        let mut net = vsl_upstream_net();
+        net.rsu = Some(rsu());
+        let mut ok = Simulator::new(net, 0.1);
+        assert_eq!(
+            rsu_set_speed_limit(&mut ok, "RSU_1", Some(60.0)),
+            "设置RSU目标限速成功"
+        );
+        let status = ok.rsu_status();
+        assert!(status.has_target, "成功提交后应记目标");
+        assert_eq!(status.target_kmh, 60.0);
+        assert!(!status.has_broadcast, "提交本身不置广播记账");
+    }
+
+    /// seam 测试用 RSU（`RSU_1` 启用）。
+    fn rsu() -> Rsu {
+        Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+        }
     }
 
     /// **TD-174**：`build_vsl_zone` 的上游延伸是 `tail = 100.0.min(路段长)`（源码语义

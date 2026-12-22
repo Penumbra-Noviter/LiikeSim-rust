@@ -23,8 +23,12 @@ pub(crate) mod prefix {
     /// `people_api` / `obstacle_api` / `detector_api` / `nmv_api` 同处置）。
     pub use crate::proto_util::REQUEST;
 
-    /// `setRsuSpeedLimit` 的族内失败前缀（`legacy_api.rs` 的 `fail` 闭包里内联的文本）。
-    pub const RSU_SET_SPEED: &str = "设置RSU目标限速失败：";
+    /// `setRsuSpeedLimit` 的族内失败前缀 —— **文本 owner 在主库 seam**
+    /// （[`crate::sim::RSU_SET_SPEED_FAIL_PREFIX`]，TD-247），本行只做再导出，
+    /// 避免 GUI 适配器与协议适配器各存一份。生产路径已不再直接使用它（seam 自带前缀），
+    /// 保留给协议层的族前缀契约审计（[`PREFIXES`] / `protocol.rs` 中央清单）。
+    #[cfg(test)]
+    pub const RSU_SET_SPEED: &str = crate::sim::RSU_SET_SPEED_FAIL_PREFIX;
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
     /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
@@ -88,23 +92,8 @@ fn get_simulation_speed(_params: &Value, _state: &ServerState) -> String {
 fn set_rsu_speed_limit(params: &Value, state: &ServerState) -> String {
     let rsu_id = params.get("rsuId").and_then(|v| v.as_str()).unwrap_or("");
     let kmh = params.get("speedLimitKmh").and_then(|v| v.as_f64());
-    let fail = |msg: String| fail_with(prefix::RSU_SET_SPEED, msg);
-    let Some(kmh) = kmh else {
-        return fail("speedLimitKmh must be finite and non-negative".to_string());
-    };
-    if !kmh.is_finite() || kmh < 0.0 {
-        return fail("speedLimitKmh must be finite and non-negative".to_string());
-    }
-    state.with_sim(|sim| {
-        if !sim.protocol_rsu_active(&rsu_id) {
-            return fail(format!("RSU does not exist or is inactive: {rsu_id}"));
-        }
-        if !sim.has_vsl_zone() {
-            return fail(format!("RSU has no VSL control zone: {rsu_id}"));
-        }
-        sim.set_rsu_speed_limit(kmh);
-        "设置RSU目标限速成功".to_string()
-    })
+    // TD-247：校验顺序、活跃判定与四条文案由主库 seam 唯一拥有；本函数只做参数取用与锁内适配。
+    state.with_sim(|sim| crate::sim::rsu_set_speed_limit(sim, rsu_id, kmh))
 }
 
 /// `getVehicleCount`：当前活动车辆数。

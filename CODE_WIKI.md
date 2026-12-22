@@ -241,7 +241,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/java_number.rs` | 668 |
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
-| `src/legacy_api.rs` | 489 |
+| `src/legacy_api.rs` | 478 |
 | `src/lib.rs` | 38 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
@@ -295,12 +295,12 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim/vehicle.rs` | 557 |
 | `src/sim/view/tests.rs` | 2047 |
 | `src/sim/view.rs` | 1196 |
-| `src/sim/vsl.rs` | 884 |
+| `src/sim/vsl.rs` | 965 |
 | `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1164 |
+| `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **63856** |
+| **合计** | **63925** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
