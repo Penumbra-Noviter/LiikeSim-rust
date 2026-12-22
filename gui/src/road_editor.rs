@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, ExpectedSpeedEdit, GreenbeltEdit,
-    LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit, PedAreaEdit,
-    PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
-    StaticCarRouteEdit, TransectEdit, ZebraCrossingEdit, format_geom, parse_geom_text,
+    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, DroneRouteEdit, ExpectedSpeedEdit,
+    GreenbeltEdit, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit,
+    PedAreaEdit, PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
+    StaticCarRouteEdit, TransectEdit, TrunkLineEdit, ZebraCrossingEdit, format_geom,
+    parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -140,6 +141,12 @@ enum EditorCommand {
     AddZebraCrossing,
     UpdateZebraCrossing(usize),
     RemoveZebraCrossing(usize),
+    AddTrunkLine,
+    UpdateTrunkLine,
+    RemoveTrunkLine,
+    AddDroneRoute,
+    UpdateDroneRoute(usize),
+    RemoveDroneRoute(usize),
     AddSignalTiming,
     UpdateSignalTiming(usize),
     RemoveSignalTiming(usize),
@@ -205,6 +212,12 @@ impl EditorCommand {
             EditorCommand::AddZebraCrossing => "新增斑马线",
             EditorCommand::UpdateZebraCrossing(_) => "修改斑马线",
             EditorCommand::RemoveZebraCrossing(_) => "删除斑马线",
+            EditorCommand::AddTrunkLine => "新增干线",
+            EditorCommand::UpdateTrunkLine => "修改干线",
+            EditorCommand::RemoveTrunkLine => "删除干线",
+            EditorCommand::AddDroneRoute => "新增无人机航线",
+            EditorCommand::UpdateDroneRoute(_) => "修改无人机航线",
+            EditorCommand::RemoveDroneRoute(_) => "删除无人机航线",
             EditorCommand::AddSignalTiming => "新增信号配时",
             EditorCommand::UpdateSignalTiming(_) => "修改信号配时",
             EditorCommand::RemoveSignalTiming(_) => "删除信号配时",
@@ -848,6 +861,106 @@ impl RsuRow {
     }
 }
 
+/// 干线（`<root>` 直接子元素 `<trunkLine>`）草稿行。
+#[derive(Clone)]
+struct TrunkLineRow {
+    trunk_no: String,
+    trunk_name: String,
+    max_edge_clo: String,
+    min_edge_clo: String,
+    max_edge_id: String,
+    min_edge_id: String,
+}
+
+impl TrunkLineRow {
+    fn from_edit(e: &TrunkLineEdit) -> Self {
+        Self {
+            trunk_no: e.trunk_no.to_string(),
+            trunk_name: e.trunk_name.clone(),
+            max_edge_clo: e.max_edge_clo.to_string(),
+            min_edge_clo: e.min_edge_clo.to_string(),
+            max_edge_id: e.max_edge_id.to_string(),
+            min_edge_id: e.min_edge_id.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            trunk_no: "1".into(),
+            trunk_name: "干线".into(),
+            max_edge_clo: "0".into(),
+            min_edge_clo: "0".into(),
+            max_edge_id: "0".into(),
+            min_edge_id: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<TrunkLineEdit, String> {
+        Ok(TrunkLineEdit {
+            trunk_no: parse_i32(&self.trunk_no, "干线编号")?,
+            trunk_name: self.trunk_name.clone(),
+            max_edge_clo: parse_i32(&self.max_edge_clo, "干线最大里程桩")?,
+            min_edge_clo: parse_i32(&self.min_edge_clo, "干线最小里程桩")?,
+            max_edge_id: parse_i32(&self.max_edge_id, "干线最大路段号")?,
+            min_edge_id: parse_i32(&self.min_edge_id, "干线最小路段号")?,
+        })
+    }
+}
+
+/// 无人机航线（`<droneRoutes><droneRoute>`）草稿行。
+#[derive(Clone)]
+struct DroneRouteRow {
+    start_time: String,
+    end_time: String,
+    dno: String,
+    d_name: String,
+    start: String,
+    end: String,
+    speed: String,
+    height: String,
+}
+
+impl DroneRouteRow {
+    fn from_edit(e: &DroneRouteEdit) -> Self {
+        Self {
+            start_time: e.start_time.to_string(),
+            end_time: e.end_time.to_string(),
+            dno: e.dno.to_string(),
+            d_name: e.d_name.clone(),
+            start: e.start.clone(),
+            end: e.end.clone(),
+            speed: e.speed.to_string(),
+            height: e.height.to_string(),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            start_time: "0".into(),
+            end_time: "3600".into(),
+            dno: "1".into(),
+            d_name: String::new(),
+            start: String::new(),
+            end: String::new(),
+            speed: "0".into(),
+            height: "0".into(),
+        }
+    }
+
+    fn parse(&self) -> Result<DroneRouteEdit, String> {
+        Ok(DroneRouteEdit {
+            start_time: parse_i32(&self.start_time, "航线开始时间")?,
+            end_time: parse_i32(&self.end_time, "航线结束时间")?,
+            dno: parse_i32(&self.dno, "无人机编号")?,
+            d_name: self.d_name.clone(),
+            start: self.start.clone(),
+            end: self.end.clone(),
+            speed: parse_f64(&self.speed, "航线速度")?,
+            height: parse_f64(&self.height, "航线高度")?,
+        })
+    }
+}
+
 /// 信号配时（`<signalTiming>`）草稿行。
 #[derive(Clone)]
 struct SignalTimingRow {
@@ -1036,6 +1149,10 @@ struct EditorSnapshot {
     ped_inputs: Vec<PedInputRow>,
     /// 斑马线草稿（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
     zebra_crossings: Vec<ZebraRow>,
+    /// 干线草稿（`None` = 当前路网无 `<trunkLine>`）。
+    trunk_line: Option<TrunkLineRow>,
+    /// 无人机航线草稿（`<droneRoutes><droneRoute>` 文档顺序）。
+    drone_routes: Vec<DroneRouteRow>,
     /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
     /// 而表单文本仍留着改动（TD-238 / 批次 167）。
     new_nmv: NmvRow,
@@ -1051,6 +1168,8 @@ struct EditorSnapshot {
     new_ped_area: PedAreaRow,
     new_ped_input: PedInputRow,
     new_zebra: ZebraRow,
+    new_trunk_line: TrunkLineRow,
+    new_drone_route: DroneRouteRow,
     new_connector: [String; 4],
     draft_dirty: bool,
 }
@@ -1117,6 +1236,12 @@ struct EditorSession {
     /// 斑马线草稿。
     zebra_crossings: Vec<ZebraRow>,
     new_zebra: ZebraRow,
+    /// 干线草稿（`None` = 当前路网无 `<trunkLine>`）。
+    trunk_line: Option<TrunkLineRow>,
+    new_trunk_line: TrunkLineRow,
+    /// 无人机航线草稿。
+    drone_routes: Vec<DroneRouteRow>,
+    new_drone_route: DroneRouteRow,
     /// 车辆路径画布选线：UI 状态（不入撤销快照）。
     car_route_pick: bool,
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
@@ -1244,6 +1369,12 @@ impl EditorSession {
             .iter()
             .map(ZebraRow::from_edit)
             .collect();
+        let trunk_line = model.trunk_line().map(TrunkLineRow::from_edit);
+        let drone_routes: Vec<DroneRouteRow> = model
+            .drone_routes()
+            .iter()
+            .map(DroneRouteRow::from_edit)
+            .collect();
         let selected_route = model.routes().first().map(|r| r.road_no);
         let baseline = EditorSnapshot {
             model: model.clone(),
@@ -1263,6 +1394,8 @@ impl EditorSession {
             ped_areas: ped_areas.clone(),
             ped_inputs: ped_inputs.clone(),
             zebra_crossings: zebra_crossings.clone(),
+            trunk_line: trunk_line.clone(),
+            drone_routes: drone_routes.clone(),
             new_nmv: NmvRow::empty(),
             new_car_input: CarInputRow::empty(),
             new_capture_point: CapturePointRow::empty(),
@@ -1276,6 +1409,8 @@ impl EditorSession {
             new_ped_area: PedAreaRow::empty(),
             new_ped_input: PedInputRow::empty(),
             new_zebra: ZebraRow::empty(),
+            new_trunk_line: TrunkLineRow::empty(),
+            new_drone_route: DroneRouteRow::empty(),
             new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
             draft_dirty: false,
         };
@@ -1312,6 +1447,10 @@ impl EditorSession {
             new_ped_input: PedInputRow::empty(),
             zebra_crossings,
             new_zebra: ZebraRow::empty(),
+            trunk_line,
+            new_trunk_line: TrunkLineRow::empty(),
+            drone_routes,
+            new_drone_route: DroneRouteRow::empty(),
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
@@ -1347,6 +1486,8 @@ impl EditorSession {
             ped_areas: self.ped_areas.clone(),
             ped_inputs: self.ped_inputs.clone(),
             zebra_crossings: self.zebra_crossings.clone(),
+            trunk_line: self.trunk_line.clone(),
+            drone_routes: self.drone_routes.clone(),
             new_nmv: self.new_nmv.clone(),
             new_car_input: self.new_car_input.clone(),
             new_capture_point: self.new_capture_point.clone(),
@@ -1360,6 +1501,8 @@ impl EditorSession {
             new_ped_area: self.new_ped_area.clone(),
             new_ped_input: self.new_ped_input.clone(),
             new_zebra: self.new_zebra.clone(),
+            new_trunk_line: self.new_trunk_line.clone(),
+            new_drone_route: self.new_drone_route.clone(),
             new_connector: self.new_connector.clone(),
             draft_dirty: self.draft_dirty,
         }
@@ -1383,6 +1526,8 @@ impl EditorSession {
         self.ped_areas = snapshot.ped_areas;
         self.ped_inputs = snapshot.ped_inputs;
         self.zebra_crossings = snapshot.zebra_crossings;
+        self.trunk_line = snapshot.trunk_line;
+        self.drone_routes = snapshot.drone_routes;
         self.new_nmv = snapshot.new_nmv;
         self.new_car_input = snapshot.new_car_input;
         self.new_capture_point = snapshot.new_capture_point;
@@ -1396,6 +1541,8 @@ impl EditorSession {
         self.new_ped_area = snapshot.new_ped_area;
         self.new_ped_input = snapshot.new_ped_input;
         self.new_zebra = snapshot.new_zebra;
+        self.new_trunk_line = snapshot.new_trunk_line;
+        self.new_drone_route = snapshot.new_drone_route;
         self.new_connector = snapshot.new_connector;
         self.draft_dirty = snapshot.draft_dirty;
     }
@@ -2195,6 +2342,54 @@ impl EditorSession {
                 _ => {}
             }
         }
+        // 干线：单条（新增 / 删除 / 修改）。
+        match (self.baseline.model.trunk_line(), self.model.trunk_line()) {
+            (None, Some(n)) => out.push(format!(
+                "干线 新增: 编号{} 名称{:?} 最小路段{} 最大路段{} 最小里程桩{} 最大里程桩{}",
+                n.trunk_no,
+                n.trunk_name,
+                n.min_edge_id,
+                n.max_edge_id,
+                n.min_edge_clo,
+                n.max_edge_clo
+            )),
+            (Some(o), None) => out.push(format!(
+                "干线 删除: 编号{} 名称{:?}",
+                o.trunk_no, o.trunk_name
+            )),
+            (Some(o), Some(n)) if o != n => out.push(format!("干线 修改: {:?} → {:?}", o, n)),
+            _ => {}
+        }
+        // 无人机航线：按索引对比基线模型。
+        let base_dr = self.baseline.model.drone_routes();
+        let cur_dr = self.model.drone_routes();
+        for i in 0..base_dr.len().max(cur_dr.len()) {
+            match (base_dr.get(i), cur_dr.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "无人机航线 新增 #{}: dno={} 名称{:?} 时间{}..{} 起点{:?} 终点{:?} 速度{} 高度{}",
+                    i + 1,
+                    n.dno,
+                    n.d_name,
+                    n.start_time,
+                    n.end_time,
+                    n.start,
+                    n.end,
+                    n.speed,
+                    n.height
+                )),
+                (Some(o), None) => out.push(format!(
+                    "无人机航线 删除 #{}: dno={} 名称{:?}",
+                    i + 1,
+                    o.dno,
+                    o.d_name
+                )),
+                (Some(o), Some(n)) if o != n => out.push(format!(
+                    "无人机航线 修改 #{}: {:?} → {:?}",
+                    i + 1, o, n
+                )),
+                _ => {}
+            }
+        }
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -2563,6 +2758,53 @@ impl EditorSession {
     fn remove_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
         self.model.remove_zebra_crossing(index)?;
         self.zebra_crossings.remove(index);
+        Ok(())
+    }
+
+    /// 新增干线：模型追加到 `<root>` 子元素末尾，草稿同步为新行（表单原样保留）。
+    fn add_trunk_line(&mut self) -> Result<(), String> {
+        let edit = self.new_trunk_line.parse()?;
+        self.model.add_trunk_line(edit)?;
+        self.trunk_line = Some(self.new_trunk_line.clone());
+        Ok(())
+    }
+
+    /// 更新干线：只改六个已知属性，草稿行即解析来源。
+    fn update_trunk_line(&mut self) -> Result<(), String> {
+        let edit = self
+            .trunk_line
+            .as_ref()
+            .ok_or_else(|| "当前路网没有 trunkLine".to_string())?
+            .parse()?;
+        self.model.update_trunk_line(edit)
+    }
+
+    /// 删除干线；删除后按模型重读草稿（前面还有有效 `<trunkLine>` 时接任）。
+    fn remove_trunk_line(&mut self) -> Result<(), String> {
+        self.model.remove_trunk_line()?;
+        self.trunk_line = self.model.trunk_line().map(TrunkLineRow::from_edit);
+        Ok(())
+    }
+
+    fn add_drone_route(&mut self) -> Result<(), String> {
+        let edit = self.new_drone_route.parse()?;
+        self.model.add_drone_route(edit)?;
+        self.drone_routes.push(self.new_drone_route.clone());
+        Ok(())
+    }
+
+    fn update_drone_route(&mut self, index: usize) -> Result<(), String> {
+        let edit = self
+            .drone_routes
+            .get(index)
+            .ok_or_else(|| format!("无人机航线索引越界: {index}"))?
+            .parse()?;
+        self.model.update_drone_route(index, edit)
+    }
+
+    fn remove_drone_route(&mut self, index: usize) -> Result<(), String> {
+        self.model.remove_drone_route(index)?;
+        self.drone_routes.remove(index);
         Ok(())
     }
 
@@ -3567,6 +3809,16 @@ impl RoadEditor {
             EditorCommand::RemoveZebraCrossing(index) => {
                 self.apply_table_command(|s| s.remove_zebra_crossing(index))
             }
+            EditorCommand::AddTrunkLine => self.apply_table_command(|s| s.add_trunk_line()),
+            EditorCommand::UpdateTrunkLine => self.apply_table_command(|s| s.update_trunk_line()),
+            EditorCommand::RemoveTrunkLine => self.apply_table_command(|s| s.remove_trunk_line()),
+            EditorCommand::AddDroneRoute => self.apply_table_command(|s| s.add_drone_route()),
+            EditorCommand::UpdateDroneRoute(index) => {
+                self.apply_table_command(|s| s.update_drone_route(index))
+            }
+            EditorCommand::RemoveDroneRoute(index) => {
+                self.apply_table_command(|s| s.remove_drone_route(index))
+            }
             EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
             EditorCommand::UpdateSignalTiming(index) => {
                 self.apply_table_command(|s| s.update_signal_timing(index))
@@ -4333,6 +4585,11 @@ impl RoadEditor {
         let mut ped_input_action: Option<(usize, bool)> = None;
         let mut want_add_zebra = false;
         let mut zebra_action: Option<(usize, bool)> = None;
+        let mut want_add_trunk_line = false;
+        let mut want_update_trunk_line = false;
+        let mut want_remove_trunk_line = false;
+        let mut want_add_drone_route = false;
+        let mut drone_route_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -5604,6 +5861,166 @@ impl RoadEditor {
                     });
                 });
 
+            egui::CollapsingHeader::new("干线（trunkLine）")
+                .id_salt("road_editor_trunk_line")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：编号 / 名称 / 最大里程桩 / 最小里程桩 / 最大路段 / 最小路段（直接挂在 <root> 下，只改已知属性，未知 XML 保留）");
+                    if let Some(row) = session.trunk_line.as_mut() {
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.trunk_no, 40.0),
+                                (&mut row.trunk_name, 110.0),
+                                (&mut row.max_edge_clo, 50.0),
+                                (&mut row.min_edge_clo, 50.0),
+                                (&mut row.max_edge_id, 50.0),
+                                (&mut row.min_edge_id, 50.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_trunk_line",
+                                                0usize,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                want_update_trunk_line = true;
+                            }
+                            if ui.button("删除").clicked() {
+                                want_remove_trunk_line = true;
+                            }
+                        });
+                    } else {
+                        ui.label("当前路网没有 trunkLine。");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("新增：");
+                            let row = &mut session.new_trunk_line;
+                            for (field_idx, (val, w)) in [
+                                (&mut row.trunk_no, 40.0),
+                                (&mut row.trunk_name, 110.0),
+                                (&mut row.max_edge_clo, 50.0),
+                                (&mut row.min_edge_clo, 50.0),
+                                (&mut row.max_edge_id, 50.0),
+                                (&mut row.min_edge_id, 50.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_trunk_line_new",
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("新增").clicked() {
+                                want_add_trunk_line = true;
+                            }
+                        });
+                    }
+                });
+
+            egui::CollapsingHeader::new("无人机航线（droneRoutes）")
+                .id_salt("road_editor_drone_routes")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("字段：开始 / 结束 / dno / 名称 / 起点坐标 / 终点坐标 / 速度 / 高度（只改已知属性，未知 XML 保留）");
+                    for (idx, row) in session.drone_routes.iter_mut().enumerate() {
+                        let mut remove = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (field_idx, (val, w)) in [
+                                (&mut row.start_time, 40.0),
+                                (&mut row.end_time, 40.0),
+                                (&mut row.dno, 36.0),
+                                (&mut row.d_name, 90.0),
+                                (&mut row.start, 80.0),
+                                (&mut row.end, 80.0),
+                                (&mut row.speed, 50.0),
+                                (&mut row.height, 50.0),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(val)
+                                            .id(egui::Id::unique((
+                                                "road_editor_drone_route",
+                                                idx,
+                                                field_idx,
+                                            )))
+                                            .desired_width(w),
+                                    )
+                                    .changed()
+                                {
+                                    draft_table_changed = true;
+                                }
+                            }
+                            if ui.button("应用").clicked() {
+                                drone_route_action = Some((idx, false));
+                            }
+                            if ui.button("删除").clicked() {
+                                remove = true;
+                            }
+                        });
+                        if remove {
+                            drone_route_action = Some((idx, true));
+                        }
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("新增：");
+                        let row = &mut session.new_drone_route;
+                        for (field_idx, (val, w)) in [
+                            (&mut row.start_time, 40.0),
+                            (&mut row.end_time, 40.0),
+                            (&mut row.dno, 36.0),
+                            (&mut row.d_name, 90.0),
+                            (&mut row.start, 80.0),
+                            (&mut row.end, 80.0),
+                            (&mut row.speed, 50.0),
+                            (&mut row.height, 50.0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(val)
+                                        .id(egui::Id::unique((
+                                            "road_editor_drone_route_new",
+                                            field_idx,
+                                        )))
+                                        .desired_width(w),
+                                )
+                                .changed()
+                            {
+                                draft_table_changed = true;
+                            }
+                        }
+                        if ui.button("新增").clicked() {
+                            want_add_drone_route = true;
+                        }
+                    });
+                });
+
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
                 .default_open(false)
@@ -6178,6 +6595,51 @@ impl RoadEditor {
                 EditorCommand::RemoveZebraCrossing(idx)
             } else {
                 EditorCommand::UpdateZebraCrossing(idx)
+            };
+            Self::merge_outcome(
+                self.apply_command(command),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_trunk_line {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddTrunkLine),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_update_trunk_line {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::UpdateTrunkLine),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_remove_trunk_line {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RemoveTrunkLine),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_drone_route {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddDroneRoute),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if let Some((idx, remove)) = drone_route_action {
+            let command = if remove {
+                EditorCommand::RemoveDroneRoute(idx)
+            } else {
+                EditorCommand::UpdateDroneRoute(idx)
             };
             Self::merge_outcome(
                 self.apply_command(command),
@@ -7019,6 +7481,8 @@ mod tests {
             EditorCommand::AddPedArea,
             EditorCommand::AddPedInput,
             EditorCommand::AddZebraCrossing,
+            EditorCommand::AddTrunkLine,
+            EditorCommand::AddDroneRoute,
         ] {
             assert!(ed.apply_command(cmd).mutated, "新增应成功: {:?}", ed.error);
         }
@@ -7049,6 +7513,9 @@ mod tests {
             (egui::Id::unique(("road_editor_ped_input", 0usize, 0usize)), "行人输入"),
             (egui::Id::unique(("road_editor_ped_input_new", 0usize)), "行人输入新增表单"),
             (egui::Id::unique(("road_editor_zebra", 0usize, 0usize)), "斑马线"),
+            (egui::Id::unique(("road_editor_trunk_line", 0usize, 0usize)), "干线"),
+            (egui::Id::unique(("road_editor_drone_route", 0usize, 0usize)), "无人机航线"),
+            (egui::Id::unique(("road_editor_drone_route_new", 0usize)), "无人机航线新增表单"),
         ];
         for (id, label) in cases {
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
@@ -8307,6 +8774,218 @@ mod tests {
         assert!(ed.undo(), "撤销应成功");
         assert_eq!(
             ed.session.as_ref().unwrap().new_zebra.id,
+            before,
+            "撤销恢复新增表单草稿"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn trunk_line_and_drone_routes_table_edits_with_undo_diff_and_save() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0" keep="x"/><droneRoutes><droneRoute startTime="0" endTime="100" dno="1" dName="D1" start="1,2" end="3,4" speed="10" height="20" keep="x"/></droneRoutes></root>"#;
+        let p = temp_file_with("trunk_drone_edit", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            let trunk = s.trunk_line.as_ref().expect("打开时读入 trunkLine");
+            assert_eq!(trunk.trunk_no, "1");
+            assert_eq!(trunk.trunk_name, "干线");
+            assert_eq!(trunk.max_edge_clo, "0");
+            assert_eq!(trunk.min_edge_clo, "2");
+            assert_eq!(trunk.max_edge_id, "0");
+            assert_eq!(trunk.min_edge_id, "1");
+            assert_eq!(s.drone_routes.len(), 1);
+            let route = &s.drone_routes[0];
+            assert_eq!(route.start_time, "0");
+            assert_eq!(route.end_time, "100");
+            assert_eq!(route.dno, "1");
+            assert_eq!(route.d_name, "D1");
+            assert_eq!(route.start, "1,2");
+            assert_eq!(route.end, "3,4");
+            assert_eq!(route.speed, "10");
+            assert_eq!(route.height, "20");
+        }
+        // 修改草稿 → 应用（快照在编辑前）
+        let before_trunk = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let trunk = s.trunk_line.as_mut().unwrap();
+            trunk.trunk_no = "2".into();
+            trunk.trunk_name = "干线二".into();
+            trunk.max_edge_clo = "5".into();
+            s.draft_dirty = true;
+        }
+        let out = ed.apply_command(EditorCommand::UpdateTrunkLine);
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before_trunk);
+        let before_drone = ed.session.as_ref().unwrap().snapshot();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let route = &mut s.drone_routes[0];
+            route.end_time = "200".into();
+            route.d_name = "D1b".into();
+            route.speed = "12.5".into();
+            s.draft_dirty = true;
+        }
+        let out = ed.apply_command(EditorCommand::UpdateDroneRoute(0));
+        assert!(out.mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().push_undo(before_drone);
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("干线 修改")), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("无人机航线 修改")),
+            "{lines:?}"
+        );
+        // 撤销两步回到原值（模型与草稿行文本都恢复）
+        assert!(ed.undo(), "撤销无人机航线更新");
+        assert!(ed.undo(), "撤销干线更新");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.trunk_line().expect("trunkLine").trunk_no, 1);
+            let trunk = s.trunk_line.as_ref().expect("草稿干线");
+            assert_eq!(trunk.trunk_no, "1", "撤销恢复干线草稿编号");
+            assert_eq!(trunk.trunk_name, "干线");
+            assert_eq!(s.model.drone_routes()[0].d_name, "D1");
+            assert_eq!(s.drone_routes[0].d_name, "D1", "撤销恢复航线草稿名称");
+            assert_eq!(s.drone_routes[0].end_time, "100");
+        }
+        // 重做两次恢复编辑后的状态
+        assert!(ed.redo());
+        assert!(ed.redo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.trunk_line().expect("trunkLine").trunk_no, 2);
+            assert_eq!(s.trunk_line.as_ref().unwrap().trunk_name, "干线二");
+            assert_eq!(s.model.drone_routes()[0].d_name, "D1b");
+            assert_eq!(s.drone_routes[0].end_time, "200");
+        }
+        // 保存并回读：未知属性 keep 保留。
+        ed.save().unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains(r#"trunkNo="2""#), "{raw}");
+        assert!(raw.contains(r#"trunkName="干线二""#), "{raw}");
+        assert!(raw.contains(r#"maxEdgeClo="5""#), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        assert!(raw.contains(r#"endTime="200""#), "{raw}");
+        assert!(raw.contains(r#"dName="D1b""#), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        let trunk = model.trunk_line().expect("回读 trunkLine");
+        assert_eq!(
+            (
+                trunk.trunk_no,
+                trunk.trunk_name.as_str(),
+                trunk.max_edge_clo,
+                trunk.min_edge_clo,
+                trunk.max_edge_id,
+                trunk.min_edge_id,
+            ),
+            (2, "干线二", 5, 2, 0, 1)
+        );
+        let route = &model.drone_routes()[0];
+        assert_eq!(
+            (route.start_time, route.end_time, route.dno),
+            (0, 200, 1)
+        );
+        assert_eq!(route.d_name, "D1b");
+        assert_eq!(route.speed, 12.5);
+        // 删除干线 → diff 删除 → 撤销恢复
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.apply_command(EditorCommand::RemoveTrunkLine).mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().trunk_line.is_none());
+        assert!(
+            ed.diff_lines().iter().any(|l| l.contains("干线 删除")),
+            "{:?}",
+            ed.diff_lines()
+        );
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().trunk_line.is_some());
+        // 新增无人机航线（未应用前也要能保存）→ diff 新增 → 重复 dno 拒绝 → 撤销
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_drone_route.dno = "2".into();
+            s.new_drone_route.d_name = "D2".into();
+        }
+        let before_add = ed.session.as_ref().unwrap().snapshot();
+        assert!(
+            ed.apply_command(EditorCommand::AddDroneRoute).mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.session.as_mut().unwrap().push_undo(before_add);
+        assert_eq!(ed.session.as_ref().unwrap().drone_routes.len(), 2);
+        assert!(
+            ed.diff_lines()
+                .iter()
+                .any(|l| l.contains("无人机航线 新增")),
+            "{:?}",
+            ed.diff_lines()
+        );
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_drone_route.dno = "1".into();
+        }
+        assert!(
+            !ed.apply_command(EditorCommand::AddDroneRoute).mutated,
+            "重复 dno 应被拒绝"
+        );
+        assert!(ed.error.as_deref().unwrap().contains("重复"));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().drone_routes.len(), 1);
+        // 删除无人机航线 → diff 删除 → 撤销
+        let before_remove = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed
+            .apply_command(EditorCommand::RemoveDroneRoute(0))
+            .mutated);
+        ed.session.as_mut().unwrap().push_undo(before_remove);
+        assert!(ed.session.as_ref().unwrap().drone_routes.is_empty());
+        assert!(ed
+            .diff_lines()
+            .iter()
+            .any(|l| l.contains("无人机航线 删除")));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().drone_routes.len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn drone_route_new_form_draft_marks_dirty_and_undo_restores_text() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+        let p = temp_file_with("drone_new_draft", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+        let id = egui::Id::unique(("road_editor_drone_route_new", 0usize));
+        let before = ed.session.as_ref().unwrap().new_drone_route.start_time.clone();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen);
+        raw.events.push(egui::Event::Text("9".to_string()));
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ed.ui(ui);
+            });
+        });
+        let typed = ed.session.as_ref().unwrap().new_drone_route.start_time.clone();
+        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
+        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
+        assert!(
+            !ed.request_close(EditorCloseIntent::HidePanel),
+            "脏草稿关闭需确认"
+        );
+        assert!(ed.undo(), "撤销应成功");
+        assert_eq!(
+            ed.session.as_ref().unwrap().new_drone_route.start_time,
             before,
             "撤销恢复新增表单草稿"
         );
