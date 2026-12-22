@@ -2986,7 +2986,11 @@ impl NetworkEditModel {
         if index >= self.drone_routes.len() {
             return Err(format!("无人机航线索引越界: {index}"));
         }
-        self.validate_drone_route(&route, Some(index))?;
+        // TD-239：只改用户碰过的字段时，旧行上同样存在的校验错误不阻断编辑。
+        Self::tolerate_preexisting(
+            self.validate_drone_route(&self.drone_routes[index], Some(index)),
+            self.validate_drone_route(&route, Some(index)),
+        )?;
         let element = self
             .doc
             .section_mut("droneRoutes")
@@ -3014,6 +3018,26 @@ impl NetworkEditModel {
         self.drone_routes.remove(index);
         self.dirty = true;
         Ok(())
+    }
+
+    /// TD-239：读侧宽容 + 写侧严格造成的编辑死锁——**本批只解 `droneRoute` 一族**。
+    ///
+    /// 读侧只校验必填整数，所以文件里已存在的语义非法行（`endTime < startTime`、重复 `dno` 等）
+    /// 能进入模型；而写侧校验会拒绝该行的**任何**修改，连用户没碰过的字段也被判错。
+    /// 这里对比「新行校验」与「旧行校验」：两者是**同一个错误串**时放行（既有问题不阻断编辑），
+    /// 否则照旧返回新错误（新引入的问题一律拒绝）。
+    ///
+    /// 边界：其余表族**不套用**本判据——它们的写侧唯一性不豁免是既有刻意决策
+    /// （`expected_speed` 测试「保留重复 id 的更新必须报重复」锁定），全族推广需产品裁决。
+    fn tolerate_preexisting(
+        previous: Result<(), String>,
+        next: Result<(), String>,
+    ) -> Result<(), String> {
+        match (previous, next) {
+            (_, Ok(())) => Ok(()),
+            (Err(previous), Err(next)) if previous == next => Ok(()),
+            (_, Err(next)) => Err(next),
+        }
     }
 
     fn validate_drone_route(
@@ -8082,6 +8106,50 @@ mod tests {
             r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="1"/></droneRoutes></root>"#,
         )
         .expect("单副本正常");
+    }
+
+    /// TD-239：`droneRoute` 的编辑死锁——只改用户碰过的字段时，既有校验错误不阻断；
+    /// 新引入的错误照旧拒绝（其余表族维持既有「写侧唯一性不豁免」决策，见 helper 文档）。
+    #[test]
+    fn update_drone_route_tolerates_preexisting_errors_but_rejects_new_ones() {
+        let xml = r#"<root><droneRoutes>
+  <droneRoute startTime="100" endTime="50" dno="1" dName="A"/>
+  <droneRoute startTime="0" endTime="10" dno="1" dName="B"/>
+</droneRoutes></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("读侧宽容：既有非法行可读入");
+        // 行 0 的既有错误是 `endTime < startTime`；只改名字必须放行。
+        let mut row0 = model.drone_routes()[0].clone();
+        row0.d_name = "A2".into();
+        model.update_drone_route(0, row0).expect("既有错误不得阻断编辑");
+        assert_eq!(model.drone_routes()[0].d_name, "A2");
+        // 行 1 的既有错误是 `dno` 重复；只改名字同样放行。
+        let mut row1 = model.drone_routes()[1].clone();
+        row1.d_name = "B2".into();
+        model
+            .update_drone_route(1, row1)
+            .expect("既有重复编号不得阻断编辑");
+        assert_eq!(model.drone_routes()[1].d_name, "B2");
+        // 行 1 把 dno 改成唯一值：原有重复消失 ⇒ 放行。
+        let mut unique = model.drone_routes()[1].clone();
+        unique.dno = 7;
+        model.update_drone_route(1, unique).expect("改成唯一编号应放行");
+        // 新引入错误：行 1（现在合法）把 endTime 改到 startTime 之前 ⇒ 拒绝且不改模型。
+        let mut broken = model.drone_routes()[1].clone();
+        broken.end_time = 0;
+        broken.start_time = 10;
+        let err = model
+            .update_drone_route(1, broken)
+            .expect_err("新错误必须拒绝");
+        assert!(err.contains("endTime"), "{err}");
+        assert_eq!(model.drone_routes()[1].end_time, 10);
+        // 旧行本来就错、但新错误串不同（把 50 < 100 改成 0 < 10）⇒ 不得因「旧行也错」放行。
+        let mut different = model.drone_routes()[0].clone();
+        different.start_time = 10;
+        different.end_time = 0;
+        let err = model
+            .update_drone_route(0, different)
+            .expect_err("不同的新错误必须拒绝");
+        assert!(err.contains("0 < 10"), "{err}");
     }
 
     #[test]
