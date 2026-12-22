@@ -534,9 +534,14 @@
     （文件缺失 / 被外部改动）⇒ 丢弃 + 删文件 + `Discarded(reason)`。
     同理，JSON 损坏 / 顶层非对象 / `version` 不受支持 / 字段缺失或类型错 / 栈深超
     `MAX_UNDO_STEPS`（100）一律丢弃 + 删文件 + `Discarded`，绝不 panic、绝不安装半个会话。
+    **review-184 补**：`version` 严格按 `u64` 比对，JSON 浮点 `1.0`、字符串 `"1"`、`null` 均拒绝
+    （`SESSION_VERSION` 是整数版本号，不做宽松数值转换）；被丢弃文件的删除若失败，原因串追加
+    「（清理持久化文件失败：…）」，不静默吞掉（否则被目录占位的文件会每次启动重复报「已丢弃」而用户无从得知）。
   - **何时写**：会话发生变化（命令成功 mutated / undo / redo / 几何拖拽结束 / 草稿标脏 / save /
     save_as / open / reload）时置 `persist_pending`；`flush_persistence(now)` 由 `GuiApp` 每帧调用，
-    待写变更静置 **0.5 s** 后写盘（防抖：连续编辑不产生一串写盘）。退出/关闭路径（`close_requested`
+    待写变更静置 **0.5 s** 后写盘（防抖：连续编辑不产生一串写盘）。**review-184 补**：连续编辑会每帧
+    复位防抖计时，故另设 **max-wait 上限 2.0 s**（`PERSIST_MAX_WAIT_SECS`，从首次进入待写起算）——
+    否则不停手就永不写盘，强杀会丢整段撤销栈。退出/关闭路径（`close_requested`
     允许关闭时、`EditorCloseOutcome::ExitApp` 分支）强制 `flush_persistence_now()`。
     **会话干净且 `undo`/`redo` 双栈皆空 ⇒ 删除文件**——未编辑过的会话不落盘，保持「打开编辑器面板
     默认载入仿真路网」的既有行为不被持久化改变。
