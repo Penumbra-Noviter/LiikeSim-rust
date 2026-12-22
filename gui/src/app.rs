@@ -368,6 +368,14 @@ impl GuiApp {
         picker.recent = loaded_prefs.recent_networks.clone();
         let mut editor = RoadEditor::default();
         editor.seed_recent(&loaded_prefs.recent_editor);
+        // ADR-19：启动时自动恢复上次编辑会话；丢弃原因记到 `editor.error`，不阻塞启动。
+        match editor.restore_default() {
+            crate::road_editor::RestoreOutcome::Restored { .. } => {}
+            crate::road_editor::RestoreOutcome::Discarded(reason) => {
+                editor.error = Some(format!("上次编辑会话已丢弃：{reason}"));
+            }
+            crate::road_editor::RestoreOutcome::None => {}
+        }
         Self {
             handle,
             view: ViewState::default(),
@@ -1025,7 +1033,10 @@ impl GuiApp {
     fn ui_content(&mut self, ui: &mut egui::Ui) {
         // 窗口退出请求先经过编辑器脏状态检查（关闭确认由 RoadEditor 统一管理）。
         if !self.allow_close && ui.ctx().input(|i| i.viewport().close_requested()) {
-            if !self.editor.request_close(EditorCloseIntent::ExitApp) {
+            if self.editor.request_close(EditorCloseIntent::ExitApp) {
+                // 允许关闭：强制冲刷待写的编辑会话（失败只记 error，不阻止退出）。
+                self.editor.flush_persistence_now();
+            } else {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
@@ -1149,6 +1160,8 @@ impl GuiApp {
         // 最近打开/最近编辑：列表变化后防抖写盘到应用配置目录。
         let now = ui.ctx().input(|i| i.time);
         self.persist_prefs_if_due(now);
+        // ADR-19：编辑会话防抖写盘（面板隐藏也要调——会话变更不依赖面板可见）。
+        self.editor.flush_persistence(now);
         // 运行期控制浮窗（同样浮在面板之上）。
         let info = ControlContext {
             static_view: self.view.static_view.as_deref(),
@@ -1168,6 +1181,8 @@ impl GuiApp {
                     self.editor.visible = false;
                 }
                 EditorCloseOutcome::ExitApp => {
+                    // 脏关闭确认走完后同样强制冲刷一次（失败只记 error，不阻止退出）。
+                    self.editor.flush_persistence_now();
                     self.allow_close = true;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }

@@ -6,6 +6,9 @@
 //! - NMV 输入表的增删改直接落到模型（操作本身即校验），保存时与路由/车道一起写盘。
 //! - 保存成功后返回 [`RoadEditorAction::Reload`]，由 `GuiApp` 发 `LoadNetwork` 重载，
 //!   不假设运行中 worker 已自动感知磁盘变化。
+//! - 会话持久化（ADR-19）：`persist_to`/`restore_from` 走显式路径，`persist_default`/
+//!   `restore_default` 走 `editor_session::session_path()`；`flush_persistence` 由 `GuiApp`
+//!   每帧防抖调用，退出路径 `flush_persistence_now` 强制写盘。
 
 use std::path::{Path, PathBuf};
 
@@ -95,6 +98,22 @@ pub enum EditorCloseOutcome {
     },
     /// 保存/放弃后退出应用窗口。
     ExitApp,
+}
+
+/// 启动恢复结果（ADR-19：自动恢复 + 失败提示，不做恢复确认对话框）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// 没有持久化文件（静默）。
+    None,
+    /// 已恢复；携带可撤销/可重做步数。
+    Restored {
+        /// 恢复出的撤销栈深度。
+        undo: usize,
+        /// 恢复出的重做栈深度。
+        redo: usize,
+    },
+    /// 文件存在但不可用（损坏/版本不符/路网文件缺失或被外部修改），已删除持久化文件。
+    Discarded(String),
 }
 
 /// 编辑器 UI 产生的状态机命令（与绘制分离，可在无窗口测试中直接驱动）。
@@ -1740,6 +1759,71 @@ fn decode_connector(
 /// 撤销历史上限（步）。
 const MAX_UNDO_STEPS: usize = 100;
 
+/// 解码会话 payload 中的快照数组（栈底 → 栈顶，与内存 `Vec` 同序）。
+fn decode_snapshots(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Vec<EditorSnapshot>, String> {
+    let array = json_field(obj, "", key)?
+        .as_array()
+        .ok_or_else(|| format!("会话文件字段 {key} 必须是数组"))?;
+    array
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            EditorSnapshot::from_json(item).map_err(|err| format!("{key}[{index}]：{err}"))
+        })
+        .collect()
+}
+
+/// 解码会话 payload 并重建 [`EditorSession`]（ADR-19 恢复）；返回会话与撤销/重做步数。
+///
+/// 校验顺序：`path` → 快照段 → 栈深 → 路网文件指纹。任一失败都返回可直接展示的中文原因。
+/// `model_dirty` 落到 `EditorSession::restored_dirty`（见 [`EditorSession::restored`]）。
+fn decode_session_payload(
+    payload: &serde_json::Value,
+) -> Result<(EditorSession, usize, usize), String> {
+    let obj = payload
+        .as_object()
+        .ok_or_else(|| "会话文件顶层必须是 JSON 对象".to_string())?;
+    let path_text = json_str(obj, "", "path")?;
+    if path_text.trim().is_empty() {
+        return Err("会话文件字段 path 不能为空".to_string());
+    }
+    let path = PathBuf::from(path_text);
+    let source_hash = json_str(obj, "", "source_hash")?.to_string();
+    let model_dirty = json_bool(obj, "", "model_dirty")?;
+    let baseline = EditorSnapshot::from_json(json_field(obj, "", "baseline")?)?;
+    let current = EditorSnapshot::from_json(json_field(obj, "", "current")?)?;
+    let undo_stack = decode_snapshots(obj, "undo")?;
+    let redo_stack = decode_snapshots(obj, "redo")?;
+    if undo_stack.len() > MAX_UNDO_STEPS || redo_stack.len() > MAX_UNDO_STEPS {
+        return Err(format!(
+            "会话文件的撤销/重做栈超出上限 {MAX_UNDO_STEPS}：撤销 {} / 重做 {}",
+            undo_stack.len(),
+            redo_stack.len()
+        ));
+    }
+    // 路网文件缺失 / 不可读 / 当前字节与落盘时的指纹不同 ⇒ 会话作废。
+    match crate::editor_persist::file_fingerprint(&path) {
+        Ok(found) if found == source_hash => {}
+        _ => return Err(format!("路网文件已变化或不可用: {path_text}")),
+    }
+    let (undo, redo) = (undo_stack.len(), redo_stack.len());
+    Ok((
+        EditorSession::restored(
+            current,
+            path,
+            baseline,
+            undo_stack,
+            redo_stack,
+            model_dirty,
+        ),
+        undo,
+        redo,
+    ))
+}
+
 /// 编辑器最近文件上限（条）。
 const MAX_RECENT_EDITOR_FILES: usize = 8;
 
@@ -1810,6 +1894,11 @@ struct EditorSession {
     /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
     car_route_pick_parent: Option<i32>,
     draft_dirty: bool,
+    /// 恢复会话时从 payload 读入的「模型已修改未保存」标志（T-940B）。
+    ///
+    /// `NetworkEditModel::dirty()` 在 `from_text` 重建后恒为 `false` 且 `src/` 无 setter，
+    /// 故模型侧脏语义由这一会话级字段承接，`dirty()` 取 `draft_dirty || model.dirty() || restored_dirty`。
+    restored_dirty: bool,
     /// 当前选中的路段（几何编辑目标）。
     selected_route: Option<i32>,
     /// 是否启用画布控制点拖拽。
@@ -2017,6 +2106,7 @@ impl EditorSession {
             car_route_pick: false,
             car_route_pick_parent: None,
             draft_dirty: false,
+            restored_dirty: false,
             selected_route,
             geometry_edit: false,
             geometry_snap: true,
@@ -2028,6 +2118,74 @@ impl EditorSession {
             selected_connector: None,
             lane_mode_inner: false,
         })
+    }
+
+    /// 用持久化的快照重建会话（ADR-19 启动恢复）。
+    ///
+    /// `current` 提供模型/18 类行草稿/`new_*` 表单/`draft_dirty`；`path` 与 `baseline` 来自 payload；
+    /// `undo`/`redo` 与内存 `Vec` 同序（栈底 → 栈顶）；`model_dirty` 落到 [`Self::restored_dirty`]。
+    /// UI 状态字段一律取默认值（面板选中/搜索/画布选线开关不跨进程保留）。
+    fn restored(
+        current: EditorSnapshot,
+        path: PathBuf,
+        baseline: EditorSnapshot,
+        undo_stack: Vec<EditorSnapshot>,
+        redo_stack: Vec<EditorSnapshot>,
+        model_dirty: bool,
+    ) -> Self {
+        let selected_route = current.model.routes().first().map(|route| route.road_no);
+        Self {
+            model: current.model,
+            path,
+            routes: current.routes,
+            lanes: current.lanes,
+            nodes: current.nodes,
+            nmv: current.nmv,
+            new_nmv: current.new_nmv,
+            car_inputs: current.car_inputs,
+            new_car_input: current.new_car_input,
+            capture_points: current.capture_points,
+            new_capture_point: current.new_capture_point,
+            signal_timings: current.signal_timings,
+            new_signal_timing: current.new_signal_timing,
+            signal_timing_io_path: String::new(),
+            car_routes: current.car_routes,
+            new_car_route: current.new_car_route,
+            rsu: current.rsu,
+            new_rsu: current.new_rsu,
+            greenbelts: current.greenbelts,
+            new_greenbelt: current.new_greenbelt,
+            transects: current.transects,
+            new_transect: current.new_transect,
+            queue_counters: current.queue_counters,
+            new_queue_counter: current.new_queue_counter,
+            expected_speeds: current.expected_speeds,
+            new_expected_speed: current.new_expected_speed,
+            ped_areas: current.ped_areas,
+            new_ped_area: current.new_ped_area,
+            ped_inputs: current.ped_inputs,
+            new_ped_input: current.new_ped_input,
+            zebra_crossings: current.zebra_crossings,
+            new_zebra: current.new_zebra,
+            trunk_line: current.trunk_line,
+            new_trunk_line: current.new_trunk_line,
+            drone_routes: current.drone_routes,
+            new_drone_route: current.new_drone_route,
+            car_route_pick: false,
+            car_route_pick_parent: None,
+            draft_dirty: current.draft_dirty,
+            restored_dirty: model_dirty,
+            selected_route,
+            geometry_edit: false,
+            geometry_snap: true,
+            route_search: String::new(),
+            baseline,
+            undo_stack,
+            redo_stack,
+            new_connector: current.new_connector,
+            selected_connector: None,
+            lane_mode_inner: false,
+        }
     }
 
     fn snapshot(&self) -> EditorSnapshot {
@@ -2147,7 +2305,7 @@ impl EditorSession {
     }
 
     fn dirty(&self) -> bool {
-        self.draft_dirty || self.model.dirty()
+        self.draft_dirty || self.model.dirty() || self.restored_dirty
     }
 
     /// 把路由/车道草稿全部应用到模型；任一字段解析失败则不写入任何模型改动
@@ -3064,6 +3222,7 @@ impl EditorSession {
         let path = self.path.clone();
         self.model.save_and_validate(&path)?;
         self.draft_dirty = false;
+        self.restored_dirty = false;
         self.reset_history();
         Ok(path)
     }
@@ -3078,6 +3237,7 @@ impl EditorSession {
         self.model.save_and_validate(&path)?;
         self.path = path.clone();
         self.draft_dirty = false;
+        self.restored_dirty = false;
         self.reset_history();
         Ok(path)
     }
@@ -3993,10 +4153,17 @@ pub struct RoadEditor {
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
     history: Vec<String>,
+    /// 有待写盘的会话变更（ADR-19 防抖持久化）。
+    persist_pending: bool,
+    /// 待写变更首次被 `flush_persistence` 观察到的时刻（秒）；`None` 表示尚未起计时。
+    persist_due_since: Option<f64>,
 }
 
 /// 操作历史上限。
 const HISTORY_LIMIT: usize = 200;
+
+/// 会话持久化防抖窗口（秒）：待写变更静置这么久后由 `flush_persistence` 写盘。
+const PERSIST_DEBOUNCE_SECS: f64 = 0.5;
 
 impl Default for RoadEditor {
     fn default() -> Self {
@@ -4013,6 +4180,8 @@ impl Default for RoadEditor {
             drag_changed: false,
             close_intent: None,
             history: Vec::new(),
+            persist_pending: false,
+            persist_due_since: None,
         }
     }
 }
@@ -4033,6 +4202,200 @@ impl RoadEditor {
         self.history.truncate(HISTORY_LIMIT);
     }
 
+    /// 标记「会话有变更待写盘」：置待写标记并复位防抖计时（ADR-19 何时写）。
+    fn mark_persist_pending(&mut self) {
+        self.persist_pending = true;
+        self.persist_due_since = None;
+    }
+
+    /// 清掉待写标记与防抖计时（写盘/删除成功、或刚恢复完成时）。
+    fn clear_persist_pending(&mut self) {
+        self.persist_pending = false;
+        self.persist_due_since = None;
+    }
+
+    /// 是否有待写盘的会话变更（诊断/测试用）。
+    #[cfg(test)]
+    fn persist_pending(&self) -> bool {
+        self.persist_pending
+    }
+
+    /// 把当前会话序列化写入指定文件（ADR-19 payload）。
+    ///
+    /// payload 顶层键：`version` / `path` / `source_hash` / `model_dirty` / `baseline` / `current` /
+    /// `undo` / `redo`。`source_hash` 是会话路网文件当前字节的 FNV-1a 64 hex：读不到文件、
+    /// 栈深超 [`MAX_UNDO_STEPS`] 都返回中文 `Err`（不写半截文件）。
+    pub fn persist_to(&self, file: &Path) -> Result<(), String> {
+        let Some(session) = self.session.as_ref() else {
+            return Err("尚未打开路网".into());
+        };
+        if session.undo_stack.len() > MAX_UNDO_STEPS || session.redo_stack.len() > MAX_UNDO_STEPS {
+            return Err(format!(
+                "撤销/重做栈超出上限 {MAX_UNDO_STEPS}：撤销 {} / 重做 {}",
+                session.undo_stack.len(),
+                session.redo_stack.len()
+            ));
+        }
+        let source_hash = crate::editor_persist::file_fingerprint(&session.path)?;
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "version".to_string(),
+            serde_json::Value::from(crate::editor_persist::SESSION_VERSION),
+        );
+        payload.insert(
+            "path".to_string(),
+            serde_json::Value::String(session.path.to_string_lossy().into_owned()),
+        );
+        payload.insert(
+            "source_hash".to_string(),
+            serde_json::Value::String(source_hash),
+        );
+        // `NetworkEditModel::dirty()` 在 `from_text` 重建后恒为 `false`（`src/` 无 setter）
+        // ⇒ 模型侧脏语义必须单独落盘，恢复时回填 `EditorSession::restored_dirty`。
+        payload.insert(
+            "model_dirty".to_string(),
+            serde_json::Value::Bool(session.model.dirty() || session.restored_dirty),
+        );
+        payload.insert("baseline".to_string(), session.baseline.to_json());
+        payload.insert("current".to_string(), session.snapshot().to_json());
+        payload.insert(
+            "undo".to_string(),
+            serde_json::Value::Array(session.undo_stack.iter().map(EditorSnapshot::to_json).collect()),
+        );
+        payload.insert(
+            "redo".to_string(),
+            serde_json::Value::Array(session.redo_stack.iter().map(EditorSnapshot::to_json).collect()),
+        );
+        crate::editor_persist::write_session(file, &serde_json::Value::Object(payload))
+    }
+
+    /// 从指定文件恢复会话（ADR-19 何时读）。
+    ///
+    /// 文件缺失 ⇒ [`RestoreOutcome::None`]；任何无效（损坏/版本不符/字段类型错/栈深超限/
+    /// 路网文件缺失或被外部改动）⇒ 删除持久化文件并返回 [`RestoreOutcome::Discarded`]，
+    /// 当前编辑器状态不变。成功时安装会话并把 `message` 设为恢复提示。
+    pub fn restore_from(&mut self, file: &Path) -> RestoreOutcome {
+        let payload = match crate::editor_persist::read_session(file) {
+            Ok(Some(payload)) => payload,
+            Ok(None) => return RestoreOutcome::None,
+            Err(err) => {
+                let _ = crate::editor_persist::remove_session(file);
+                return RestoreOutcome::Discarded(err);
+            }
+        };
+        match decode_session_payload(&payload) {
+            Ok((session, undo, redo)) => {
+                self.save_as = session.path.to_string_lossy().into_owned();
+                self.session = Some(session);
+                self.save_preview = None;
+                self.pending_discard = None;
+                self.drag_snapshot = None;
+                self.drag_changed = false;
+                self.close_intent = None;
+                self.error = None;
+                self.message = Some(format!(
+                    "已恢复上次编辑会话（可撤销 {undo} 步 / 重做 {redo} 步）"
+                ));
+                self.clear_persist_pending();
+                RestoreOutcome::Restored { undo, redo }
+            }
+            Err(reason) => {
+                let _ = crate::editor_persist::remove_session(file);
+                RestoreOutcome::Discarded(reason)
+            }
+        }
+    }
+
+    /// 默认路径持久化（ADR-19）：无会话 / 干净且双栈皆空 ⇒ 删除文件；否则写盘。
+    ///
+    /// 取不到配置目录（`prefs::config_dir()` 为 `None`）⇒ `Err`。
+    pub fn persist_default(&mut self) -> Result<(), String> {
+        let Some(file) = crate::editor_persist::session_path() else {
+            return Err("无法确定配置目录，会话未持久化".into());
+        };
+        self.persist_default_to(&file)
+    }
+
+    /// 把默认路径版本的删除/写盘判据作用到给定文件（`persist_default` 的实现体）。
+    fn persist_default_to(&mut self, file: &Path) -> Result<(), String> {
+        let removable = match self.session.as_ref() {
+            None => true,
+            Some(_) => !self.dirty() && !self.can_undo() && !self.can_redo(),
+        };
+        let result = if removable {
+            crate::editor_persist::remove_session(file)
+        } else {
+            self.persist_to(file)
+        };
+        if result.is_ok() {
+            self.clear_persist_pending();
+        }
+        result
+    }
+
+    /// 默认路径恢复（无配置目录 ⇒ [`RestoreOutcome::None`]）。
+    pub fn restore_default(&mut self) -> RestoreOutcome {
+        match crate::editor_persist::session_path() {
+            Some(file) => self.restore_from(&file),
+            None => RestoreOutcome::None,
+        }
+    }
+
+    /// 防抖冲刷（app 每帧调用）：待写变更静置 ≥ [`PERSIST_DEBOUNCE_SECS`] 时写盘。
+    ///
+    /// 返回 `Some(..)` 表示本帧确实尝试过写盘（失败只记 `error`，绝不 panic）。
+    pub fn flush_persistence(&mut self, now: f64) -> Option<Result<(), String>> {
+        self.flush_persistence_at(now, None)
+    }
+
+    /// [`Self::flush_persistence`] 的实现：`file=None` 走默认路径，`Some` 用于测试注入显式路径。
+    fn flush_persistence_at(
+        &mut self,
+        now: f64,
+        file: Option<&Path>,
+    ) -> Option<Result<(), String>> {
+        if !self.persist_pending {
+            self.persist_due_since = None;
+            return None;
+        }
+        let since = *self.persist_due_since.get_or_insert(now);
+        if now - since < PERSIST_DEBOUNCE_SECS {
+            return None;
+        }
+        Some(self.flush_now(file))
+    }
+
+    /// [`Self::flush_persistence`] 的显式路径版本（测试用：不依赖进程配置目录）。
+    #[cfg(test)]
+    fn flush_persistence_with(&mut self, now: f64, file: &Path) -> Option<Result<(), String>> {
+        self.flush_persistence_at(now, Some(file))
+    }
+
+    /// 立即冲刷（退出/关闭路径用）：有待写变更时强制写盘；失败只记 `error`。
+    pub fn flush_persistence_now(&mut self) -> Option<Result<(), String>> {
+        if !self.persist_pending {
+            return None;
+        }
+        Some(self.flush_now(None))
+    }
+
+    /// 执行一次冲刷：`file=None` 走默认路径；失败只记 `error`（不 panic）并清待写标记，
+    /// 避免每帧重试同一失败。
+    fn flush_now(&mut self, file: Option<&Path>) -> Result<(), String> {
+        let result = match file {
+            Some(file) => self.persist_default_to(file),
+            None => self.persist_default(),
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                self.error = Some(format!("编辑会话保存失败：{err}"));
+                self.clear_persist_pending();
+                Err(err)
+            }
+        }
+    }
+
     /// 打开路径作为当前编辑会话；失败时保留旧会话并记录错误。
     pub fn open_path(&mut self, path: &Path) -> Result<(), String> {
         match EditorSession::open(path) {
@@ -4047,6 +4410,7 @@ impl RoadEditor {
                 self.drag_changed = false;
                 self.close_intent = None;
                 self.record_recent(path);
+                self.mark_persist_pending();
                 Ok(())
             }
             Err(e) => {
@@ -4110,6 +4474,7 @@ impl RoadEditor {
             self.error = None;
             self.message = Some("已撤销一步编辑".into());
             self.save_preview = None;
+            self.mark_persist_pending();
         }
         undone
     }
@@ -4121,6 +4486,7 @@ impl RoadEditor {
             self.error = None;
             self.message = Some("已重做一步编辑".into());
             self.save_preview = None;
+            self.mark_persist_pending();
         }
         redone
     }
@@ -4145,6 +4511,7 @@ impl RoadEditor {
                 if let Some(message) = message(&value) {
                     self.message = Some(message);
                 }
+                self.mark_persist_pending();
                 Ok(value)
             }
             Err(err) => {
@@ -4191,6 +4558,7 @@ impl RoadEditor {
         let outcome = self.apply_command_inner(command);
         if outcome.mutated || (undo_or_redo && outcome.history_barrier) {
             self.record_history(label);
+            self.mark_persist_pending();
         }
         outcome
     }
@@ -4628,6 +4996,7 @@ impl RoadEditor {
             if let Some(session) = self.session.as_mut() {
                 session.push_undo(before);
             }
+            self.mark_persist_pending();
         }
         self.drag_changed = false;
     }
@@ -4694,6 +5063,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.mark_persist_pending();
                 Ok(path)
             }
             Err(e) => {
@@ -4717,6 +5087,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.drag_snapshot = None;
                 self.drag_changed = false;
+                self.mark_persist_pending();
                 Ok(path)
             }
             Err(e) => {
@@ -4773,6 +5144,7 @@ impl RoadEditor {
             } else {
                 self.drag_changed = true;
             }
+            self.mark_persist_pending();
             true
         } else {
             false
@@ -4791,6 +5163,7 @@ impl RoadEditor {
             let before = session.snapshot();
             session.insert_geometry_after(index);
             session.push_undo(before);
+            self.mark_persist_pending();
         }
     }
 
@@ -5006,6 +5379,7 @@ impl RoadEditor {
                 session.draft_dirty = true;
                 session.push_undo(before);
                 self.error = None;
+                self.mark_persist_pending();
                 Ok(outcome)
             }
             Err(err) => {
@@ -7360,6 +7734,8 @@ impl RoadEditor {
             if let (Some(session), Some(before)) = (self.session.as_mut(), before_ui) {
                 session.push_undo(before);
             }
+            // 草稿表/复选框等帧末合并变更不经过 `apply_command` ⇒ 在这里补待写标记。
+            self.mark_persist_pending();
         }
         action
     }
@@ -11057,5 +11433,474 @@ mod tests {
         extra["future_field"] = serde_json::json!({"anything": [1, 2, 3]});
         assert!(EditorSnapshot::from_json(&extra).is_ok());
         let _ = std::fs::remove_file(p);
+    }
+
+    /// 会话文件往返用的临时目录（本票测试专用，避免任何测试写真实配置目录）。
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_road_editor_persist_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// ADR-19 / spec A3：整栈往返——路径、脏标记、差异行、行草稿、撤销/重做栈都保留，
+    /// 且恢复后 undo/redo 逐步回放与原始编辑器一致。
+    #[test]
+    fn persist_and_restore_keeps_undo_redo_and_diff() {
+        let net = temp_file_with("persist_roundtrip_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("roundtrip");
+        let file = dir.join("editor_session.json");
+
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        // 草稿标脏 + 两条命令（各压一步撤销）+ 撤销一步（产生一步重做）。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "主路改".into();
+            s.draft_dirty = true;
+        }
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 2,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert_eq!(ed.session.as_ref().unwrap().redo_stack.len(), 1);
+
+        ed.persist_to(&file).unwrap();
+        assert!(file.is_file(), "persist_to 应写出会话文件");
+
+        let mut restored = RoadEditor::default();
+        assert_eq!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { undo: 1, redo: 1 }
+        );
+        assert_eq!(restored.path(), Some(net.as_path()));
+        assert!(restored.dirty(), "脏状态必须随会话恢复");
+        assert!(!restored.diff_lines().is_empty(), "差异行必须随会话恢复");
+        assert_eq!(restored.session.as_ref().unwrap().routes[0].name, "主路改");
+        assert!(restored.can_undo() && restored.can_redo());
+        assert!(
+            restored
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("已恢复上次编辑会话")),
+            "{:?}",
+            restored.message
+        );
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+
+        // 恢复后 undo / redo 与原始编辑器逐步一致（模型 XML 逐字节 + 差异行）。
+        assert!(ed.undo() && restored.undo());
+        assert_eq!(
+            restored.session.as_ref().unwrap().model.doc().to_xml(),
+            ed.session.as_ref().unwrap().model.doc().to_xml()
+        );
+        assert!(ed.redo() && restored.redo());
+        assert_eq!(
+            restored.session.as_ref().unwrap().model.doc().to_xml(),
+            ed.session.as_ref().unwrap().model.doc().to_xml()
+        );
+        assert_eq!(restored.diff_lines(), ed.diff_lines());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// ADR-19 / spec A3：损坏 / 版本不符 / 快照畸形 / 栈超限 / 路网文件被外部改或删除
+    /// ⇒ `Discarded(reason)` + 会话文件被删 + 编辑器不安装会话。
+    #[test]
+    fn restore_discards_corrupt_wrong_version_and_changed_file() {
+        let net = temp_file_with("persist_discard_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("discard");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.persist_to(&file).unwrap();
+        let good = std::fs::read_to_string(&file).unwrap();
+        let mut fresh = RoadEditor::default();
+
+        // ① 坏 JSON。
+        std::fs::write(&file, "{not json").unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("JSON"), "{reason}"),
+            other => panic!("坏 JSON 应 Discarded：{other:?}"),
+        }
+        assert!(fresh.path().is_none(), "丢弃后不得安装会话");
+        assert!(!file.exists(), "丢弃必须删除会话文件");
+
+        // ② 版本不符（字段齐全，只改 version）。
+        let mut wrong_version: serde_json::Value = serde_json::from_str(&good).unwrap();
+        wrong_version["version"] = serde_json::json!(2);
+        std::fs::write(&file, serde_json::to_string(&wrong_version).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains('2'), "{reason}"),
+            other => panic!("版本不符应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // ③ 快照字段类型错（payload 合法、内层坏）。
+        let mut bad_snapshot: serde_json::Value = serde_json::from_str(&good).unwrap();
+        bad_snapshot["current"]["routes"] = serde_json::json!("oops");
+        std::fs::write(&file, serde_json::to_string(&bad_snapshot).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("routes"), "{reason}"),
+            other => panic!("快照畸形应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // ④ 撤销栈超上限。
+        let mut too_deep: serde_json::Value = serde_json::from_str(&good).unwrap();
+        let one = too_deep["undo"][0].clone();
+        too_deep["undo"] = serde_json::Value::Array(vec![one; MAX_UNDO_STEPS + 1]);
+        std::fs::write(&file, serde_json::to_string(&too_deep).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("撤销"), "{reason}"),
+            other => panic!("超上限应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // ⑤ 路网文件被外部修改（payload 未变）。
+        std::fs::write(&file, &good).unwrap();
+        std::fs::write(&net, format!("{}<!-- 外部改动 -->", snapshot_all_tables_xml())).unwrap();
+        let net_text = net.to_string_lossy().into_owned();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("已变化或不可用"), "{reason}");
+                assert!(reason.contains(&net_text), "{reason}");
+            }
+            other => panic!("路网被改应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // ⑥ 路网文件被删除（同一份 payload，路径指向已不存在的文件）。
+        let _ = std::fs::remove_file(&net);
+        std::fs::write(&file, &good).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("已变化或不可用"), "{reason}")
+            }
+            other => panic!("路网缺失应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+        assert!(fresh.path().is_none());
+        assert!(fresh.error.is_none(), "丢弃只由调用方记 error");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ADR-19 / spec A3：防抖 0.5 s 写盘、干净且双栈空则删除文件、缺失文件恢复静默。
+    #[test]
+    fn clean_empty_session_removes_persisted_file_and_debounce() {
+        let net_a = temp_file_with("persist_debounce_a", &snapshot_all_tables_xml());
+        let net_b = temp_file_with("persist_debounce_b", &snapshot_all_tables_xml());
+        let dir = temp_dir("debounce");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net_a).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+
+        // 用显式路径驱动同一段防抖逻辑（`flush_persistence` 内部走 `persist_default`，
+        // 而默认路径取决于进程配置目录 ⇒ 测试里改走 `flush_with` 的路径参数化入口）。
+        assert!(ed.persist_pending(), "成功变更应置待写标记");
+        assert_eq!(ed.flush_persistence_with(1.0, &file), None, "首帧只起计时");
+        assert_eq!(ed.flush_persistence_with(1.4, &file), None, "未满 0.5 s 不写盘");
+        assert!(!file.exists(), "防抖期内不得写盘");
+        let flushed = ed
+            .flush_persistence_with(1.5, &file)
+            .expect("到期应尝试写盘");
+        assert!(flushed.is_ok(), "{flushed:?}");
+        assert!(file.is_file(), "到期应写出会话文件");
+        assert!(!ed.persist_pending(), "写盘成功应清待写标记");
+
+        // 打开另一个文件：干净且双栈皆空 ⇒ persist_default 删除会话文件。
+        ed.open_path(&net_b).unwrap();
+        assert!(!ed.dirty() && !ed.can_undo() && !ed.can_redo());
+        ed.persist_default_to(&file).unwrap();
+        assert!(!file.exists(), "干净且双栈空应删除会话文件");
+
+        // 缺失文件恢复静默返回 `None`（无错误、无会话）。
+        let mut fresh = RoadEditor::default();
+        assert_eq!(fresh.restore_from(&file), RestoreOutcome::None);
+        assert!(fresh.path().is_none());
+        assert!(fresh.error.is_none());
+
+        // 干净草稿但撤销栈非空 ⇒ **不得**删除（否则重启后丢掉可撤销历史）。
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        assert!(ed.can_undo(), "本用例要求撤销栈非空");
+        // 把草稿/模型侧都清成干净，只留撤销栈：直接恢复会话到基线快照。
+        {
+            let s = ed.session.as_mut().unwrap();
+            let baseline = s.baseline.clone();
+            s.restore(baseline);
+            assert!(!ed.dirty(), "本用例要求干净");
+        }
+        ed.persist_default_to(&file).unwrap();
+        assert!(file.is_file(), "撤销栈非空时不得删除会话文件");
+        let mut still = RoadEditor::default();
+        assert_eq!(
+            still.restore_from(&file),
+            RestoreOutcome::Restored { undo: 1, redo: 0 }
+        );
+        assert!(still.can_undo(), "恢复后仍可撤销");
+
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net_a);
+        let _ = std::fs::remove_file(net_b);
+    }
+
+    /// ADR-19 / spec A3：保存不丢撤销栈的持久化语义——保存后仍有可撤销步骤，
+    /// 落盘再恢复后 `can_undo()` 仍为真且能回放。
+    ///
+    /// `save()` 本身按既有设计清空历史（`EditorSession::reset_history`，基线刷新为无差异），
+    /// 故这里覆盖的是「保存 → 继续编辑（产生新撤销步）→ 落盘 → 恢复 → 仍可回放」这条真实路径。
+    #[test]
+    fn save_keeps_undo_history_restorable() {
+        let net = temp_file_with("persist_save_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("save_roundtrip");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        let saved = ed.save().unwrap();
+        assert_eq!(saved, net);
+        assert!(!ed.can_undo(), "保存按既有设计清空历史");
+        // 保存后继续编辑：产生一步撤销，差异行相对新基线非空。
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert!(ed.can_undo() && !ed.diff_lines().is_empty());
+        let xml_before_undo = ed.session.as_ref().unwrap().model.doc().to_xml();
+
+        ed.persist_to(&file).unwrap();
+        let mut restored = RoadEditor::default();
+        assert_eq!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { undo: 1, redo: 0 }
+        );
+        assert!(restored.can_undo(), "保存后的会话仍可撤销");
+        assert!(restored.undo(), "恢复出的撤销步骤可回放");
+        assert_ne!(
+            restored.session.as_ref().unwrap().model.doc().to_xml(),
+            xml_before_undo
+        );
+        // 回放后与原始编辑器做同样操作的结果一致。
+        assert!(ed.undo());
+        assert_eq!(
+            restored.session.as_ref().unwrap().model.doc().to_xml(),
+            ed.session.as_ref().unwrap().model.doc().to_xml()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// ADR-19 / T-940A §4.1 遗留点：`model_dirty` 顶层键收口——模型侧脏语义跨进程保留，
+    /// `save()` 之后恢复为干净。
+    ///
+    /// 背景：`NetworkEditModel::dirty()` 在 `from_text` 重建后恒为 `false`，且 `src/` 无 setter
+    /// ⇒ 恢复实现落在 `EditorSession::restored_dirty`（`dirty()` 取三者之或）。
+    #[test]
+    fn model_dirty_roundtrip_preserves_dirty_state() {
+        let net = temp_file_with("persist_model_dirty_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("model_dirty");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        // 只动模型（`update_route` 置 `model.dirty()`），草稿与草稿脏标记保持干净。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.model
+                .update_route(
+                    1,
+                    RouteUpdate {
+                        name: Some("模型改名".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(s.model.dirty(), "update_route 应置模型脏标记");
+            assert!(!s.draft_dirty, "本用例要求草稿侧干净");
+        }
+        assert!(ed.dirty(), "模型脏 ⇒ 会话脏");
+        ed.persist_to(&file).unwrap();
+        // payload 顶层必须带 `model_dirty`，且为真。
+        let payload: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(payload["model_dirty"], serde_json::json!(true));
+
+        let mut restored = RoadEditor::default();
+        assert_eq!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { undo: 0, redo: 0 }
+        );
+        assert!(restored.dirty(), "模型脏语义必须跨进程保留");
+        assert!(!restored.session.as_ref().unwrap().draft_dirty);
+        assert_eq!(
+            restored.session.as_ref().unwrap().routes[0].name,
+            "主路",
+            "本用例只改模型，草稿仍是夹具原文"
+        );
+        assert!(
+            restored
+                .session
+                .as_ref()
+                .unwrap()
+                .model
+                .routes()
+                .iter()
+                .any(|r| r.name == "模型改名"),
+            "模型改动本身随 XML 往返"
+        );
+
+        // 保存成功后恢复为干净。
+        restored.save().unwrap();
+        assert!(!restored.dirty(), "保存后不得再报脏");
+        restored.persist_to(&file).unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(payload["model_dirty"], serde_json::json!(false));
+        let mut again = RoadEditor::default();
+        assert_eq!(
+            again.restore_from(&file),
+            RestoreOutcome::Restored { undo: 0, redo: 0 }
+        );
+        assert!(!again.dirty(), "保存后落盘的会话恢复出来必须是干净的");
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// ADR-19 / spec A3 的失败路径边界：无会话写盘、路网文件消失、payload 关键字段缺失或空、
+    /// 无待写变更时冲刷为 no-op。
+    #[test]
+    fn persist_and_restore_reject_edges() {
+        let dir = temp_dir("edges");
+        let file = dir.join("editor_session.json");
+
+        // 无会话 ⇒ `persist_to` 报错且不落盘。
+        let mut empty = RoadEditor::default();
+        let err = empty.persist_to(&file).unwrap_err();
+        assert!(err.contains("尚未打开路网"), "{err}");
+        assert!(!file.exists(), "无会话不得写出会话文件");
+        // 无待写变更时两个冲刷入口都是 no-op（返回 None）。
+        assert_eq!(empty.flush_persistence(1.0), None);
+        assert_eq!(empty.flush_persistence_now(), None);
+
+        // 路网文件在写盘前被删 ⇒ `persist_to` 报错且不落盘（`source_hash` 读不到）。
+        let net = temp_file_with("persist_edges_net", &snapshot_all_tables_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        let _ = std::fs::remove_file(&net);
+        let err = ed.persist_to(&file).unwrap_err();
+        assert!(err.contains("读取路网文件失败"), "{err}");
+        assert!(!file.exists(), "指纹读不到时不得写出会话文件");
+
+        // 合法 payload 改造：`path` 缺失 / 为空 ⇒ Discarded + 文件被删。
+        let net2 = temp_file_with("persist_edges_net2", &snapshot_all_tables_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&net2).unwrap();
+        assert!(
+            ed2.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated
+        );
+        ed2.persist_to(&file).unwrap();
+        let good: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let mut fresh = RoadEditor::default();
+
+        let mut no_path = good.clone();
+        no_path.as_object_mut().unwrap().remove("path");
+        std::fs::write(&file, serde_json::to_string(&no_path).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("path"), "{reason}"),
+            other => panic!("缺 path 应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        let mut blank_path = good.clone();
+        blank_path["path"] = serde_json::json!("   ");
+        std::fs::write(&file, serde_json::to_string(&blank_path).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("path"), "{reason}"),
+            other => panic!("空 path 应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // `undo` 不是数组 ⇒ Discarded。
+        let mut bad_undo = good.clone();
+        bad_undo["undo"] = serde_json::json!("oops");
+        std::fs::write(&file, serde_json::to_string(&bad_undo).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => assert!(reason.contains("undo"), "{reason}"),
+            other => panic!("undo 类型错应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+
+        // 缺 `model_dirty` ⇒ Discarded（本票新增的顶层键是必需项）。
+        let mut no_model_dirty = good.clone();
+        no_model_dirty.as_object_mut().unwrap().remove("model_dirty");
+        std::fs::write(&file, serde_json::to_string(&no_model_dirty).unwrap()).unwrap();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("model_dirty"), "{reason}")
+            }
+            other => panic!("缺 model_dirty 应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
+        assert!(fresh.path().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net2);
     }
 }
