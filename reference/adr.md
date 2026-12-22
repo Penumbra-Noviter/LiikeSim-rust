@@ -584,3 +584,59 @@
      `SESSION_VERSION`，届时本 ADR 的「整栈一次性写入」假设失效；
   ④ 若 `prefs::config_dir()` 的平台回落链变化，`editor_session.json` 与 `prefs.json` 的同目录关系
      须同步复核（当前共用同一函数，不各自实现）。
+
+### ADR-20：表族 module（C1）分期实施——一个族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有
+
+- **背景**：`src/network_edit.rs`（8.3k 行）与 `gui/src/road_editor.rs`（13k 行）里，18 个表族
+  （routes/lanes/nodes/connectors 之外的 greenbelt/transect/queueCounter/expectedSpeed/pedArea/
+  pedInput/zebra/trunkLine/droneRoute/carInput/capturePoint/signalTiming/carRoute/staticCarRoute/rsu）
+  的同一份知识横跨双 crate、散在 12+ 处：主库每族 DTO + `read_*` + `*_element` + `apply_*_attrs` +
+  `validate_*` + `add/update/remove_*`；GUI 每族 `*Row::from_edit/empty/parse` + `row_json!` +
+  `EditorCommand` 三变体 + `history_label` + `apply_command_inner` + `EditorSnapshot` 字段 +
+  `to_json/from_json` + `diff_lines` + UI 折叠区 + 每族测试。期末架构审查实测：新增一族约 **1,300 行**
+  （T-937–939：527+579、596+687）。调用方要逐族知晓接口，是浅的横向接口（shallow）。
+
+- **可选方案**：
+  1. **A. 维持现状，只加测试**：每族新增成本不降；下一族仍要改 12+ 处，漏一处即静默不持久化/不撤销。
+  2. **B. 引入 `serde` derive 统一编解码**：`gui/Cargo.toml` 无 `serde` 依赖，违反本仓「零新增依赖」；
+     且会把 18 族字段类型锁进宏，改动面反而更大（与 ADR-19 方案 B 同因被否）。
+  3. **C. 表族 module + 每族一份声明（选）**：一个 module 拥有 schema（段名/行标签/属性表/必填性）+
+     读写/校验 + 行编解码 + 快照/差异 + 命令/UI 骨架；每族只声明字段差异与例外校验器。
+
+- **决策**：✅ **方案 C，分期实施**（Strong 候选，跨 crate，单批不可完成）。
+  - **seam 落点**：主库新增表族 module（阶段 1 定稿落点：`src/network_edit.rs` 内的 `table_family`
+    子模块，或届时另起的独立文件；本 ADR 不预先钉死文件名，避免文档指向不存在的路径），对 GUI
+    暴露的唯一表面是「按族名取声明 + 通用 CRUD/编解码」；
+    GUI 的 `*Row` 由声明派生，命令变体保留（TD-235 已定 `EditorCommand` 值得保留：无窗口测试、
+    `transact`、历史与错误集中靠它），只把「每族手写三份样板」换成「声明 + 一个通用臂」。
+  - **分期与每期验收**（每期一个 commit，人写逻辑行 ≤ 1000）：
+    - **阶段 0（本批 T-947）**：ADR 落盘 + `TO-TICKETS.md` 立项，不写码。
+    - **阶段 1（试点）**：声明式 `read_*`/`*_element`/`apply_*_attrs` 迁移 **2 族**
+      （`droneRoute` + `trunkLine`，二者语义最简单且已有真实/合成测试）。验收：保存后 XML
+      与迁移前**逐字节相同**；两族既有测试全绿；`validate_saved_network` 对
+      `runs/highM_decoded.xml` 通过。
+    - **阶段 2（主库写路径）**：`add/update/remove` 由声明驱动，迁移剩余 16 族（嵌套族
+      `carRoutes/staticCarRoutes`、`pedInfos/*` 最后做）。验收：每族既有测试全绿 + 真实路网
+      保存-重读 round-trip 逐字节 + G1 逐字节。
+    - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
+      `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
+      `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。
+    - **阶段 4（命令/UI 骨架）**：`EditorCommand` 变体、`history_label`、`apply_command_inner`、
+      `diff_lines`、UI 折叠区按族声明生成骨架。验收：无窗口测试可驱动全部族命令；GUI 测试绿。
+    - **阶段 5（收口）**：删除逐族样板与重复测试，测试面收敛为参数化表族测试。
+  - **不做的**：不改协议面（socket 68 条命令）；不改 `editor_session.json` 的 payload 形状/版本；
+    不引 `serde`；不动默认仿真路径（`src/sim.rs` 零 diff，G1 逐字节）。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若某族的字段差异无法用声明表达（父子嵌套、条件必填、跨行唯一性之外的特殊语义），该族保留
+     手写并在声明旁登记例外；**例外 > 3 族** ⇒ C1 的「一份声明搞定一族」前提被削弱，回到 Grilling
+     重估（可能退化为「只统一读路径」）；
+  ② 若阶段 3 无法在不改 `editor_session.json` 形状的前提下完成（行编解码与快照字段强耦合），
+     则 ADR-19 的格式承诺与 C1 冲突，需用户裁决是升 `version` 还是保留 GUI 手写；
+  ③ 若每阶段真实 churn 持续 > 1.5× 预估且人写行超硬上限，说明「声明 + 通用臂」的抽象税高于样板，
+     应停在已迁移族并回写本 ADR。
+
+- **与其它候选的关系**：C3（TD-248，三份真相的原子编辑）并入阶段 2/3 的 seam——原子编辑是表族
+  module 的职责，不单独立项；C4（TD-249）已在本批单独收口（画布准入与右键优先级进编辑器），
+  不依赖本 ADR。C2（TD-247）已在本批收口（RSU 限速 seam）。
+
