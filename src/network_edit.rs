@@ -482,6 +482,49 @@ pub struct ZebraCrossingEdit {
     pub area2_id: i32,
 }
 
+/// 干线（`<root>` 直接子元素 `<trunkLine>`，全局单条）编辑视图（六属性，字段名照 XML）。
+///
+/// 原版依据：`TrunkLineService.readTrunkLine(Element)`（读）与 `createTrunkInfo`（写，`trunkNo != 0`
+/// 才写属性）；多条 `<trunkLine>` 时后者覆盖前者，本视图暴露最后一条、其余原样保留。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrunkLineEdit {
+    /// `trunkNo`（非 0；原版写侧 `trunkNo != 0` 才写）。
+    pub trunk_no: i32,
+    /// `trunkName`（缺省空串）。
+    pub trunk_name: String,
+    /// `maxEdgeClo`（无范围约束，默认路网 `0` 合法）。
+    pub max_edge_clo: i32,
+    /// `minEdgeClo`。
+    pub min_edge_clo: i32,
+    /// `maxEdgeId`。
+    pub max_edge_id: i32,
+    /// `minEdgeId`。
+    pub min_edge_id: i32,
+}
+
+/// 无人机航线（`<droneRoutes><droneRoute>`）编辑视图（八属性，字段名照 XML）。
+///
+/// 原版依据：`DroneRouteService.readDroneRoutes`（读）与 `createDroneRoutes`（写）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DroneRouteEdit {
+    /// `startTime`（非负整数）。
+    pub start_time: i32,
+    /// `endTime`（>= `startTime`）。
+    pub end_time: i32,
+    /// `dno`（无人机编号，正整数且唯一）。
+    pub dno: i32,
+    /// `dName`（缺省空串）。
+    pub d_name: String,
+    /// `start`（起点坐标串，缺省空串）。
+    pub start: String,
+    /// `end`（终点坐标串，缺省空串）。
+    pub end: String,
+    /// `speed`（缺省 0.0；有限非负数）。
+    pub speed: f64,
+    /// `height`（缺省 0.0；有限非负数）。
+    pub height: f64,
+}
+
 /// 路网编辑会话：DOM + 可编辑 DTO + 脏标记。
 #[derive(Debug, Clone)]
 pub struct NetworkEditModel {
@@ -515,6 +558,12 @@ pub struct NetworkEditModel {
     ped_inputs: Vec<PedInputEdit>,
     /// 斑马线视图（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
     zebra_crossings: Vec<ZebraCrossingEdit>,
+    /// 干线（`<root>` 直接子元素中最后一条 `<trunkLine>`；无则 `None`）。
+    trunk_line: Option<TrunkLineEdit>,
+    /// `trunk_line` 在 `<root>` 直接子元素 `<trunkLine>` 中的序号（`trunk_line` 为 `None` 时无意义）。
+    trunk_line_index: usize,
+    /// 无人机航线视图（`<droneRoutes><droneRoute>` 文档顺序）。
+    drone_routes: Vec<DroneRouteEdit>,
     dirty: bool,
 }
 
@@ -572,6 +621,8 @@ impl NetworkEditModel {
         let ped_areas = read_ped_areas(&doc)?;
         let ped_inputs = read_ped_inputs(&doc)?;
         let zebra_crossings = read_zebra_crossings(&doc)?;
+        let (trunk_line, trunk_line_index) = read_trunk_line(&doc)?;
+        let drone_routes = read_drone_routes(&doc)?;
         Ok(Self {
             doc,
             routes,
@@ -593,6 +644,9 @@ impl NetworkEditModel {
             ped_areas,
             ped_inputs,
             zebra_crossings,
+            trunk_line,
+            trunk_line_index,
+            drone_routes,
             dirty: false,
         })
     }
@@ -682,6 +736,16 @@ impl NetworkEditModel {
     /// 斑马线视图（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
     pub fn zebra_crossings(&self) -> &[ZebraCrossingEdit] {
         &self.zebra_crossings
+    }
+
+    /// 干线视图（`<root>` 直接子元素中最后一条 `<trunkLine>`；无则 `None`）。
+    pub fn trunk_line(&self) -> Option<&TrunkLineEdit> {
+        self.trunk_line.as_ref()
+    }
+
+    /// 无人机航线视图（`<droneRoutes><droneRoute>` 文档顺序）。
+    pub fn drone_routes(&self) -> &[DroneRouteEdit] {
+        &self.drone_routes
     }
 
     /// 导出当前信号配时为原版独立配时 XML 文本（明文 UTF-8）。
@@ -2830,6 +2894,152 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 新增干线（写到 `<root>` 直接子元素末尾；已存在主 `trunkLine` 时拒绝）。
+    ///
+    /// 原版 `TrunkLineService` 的 `rootEle.add(trunkEle)` 语义；成功后 `trunk_line_index` 指向新条。
+    pub fn add_trunk_line(&mut self, trunk: TrunkLineEdit) -> Result<(), String> {
+        if self.trunk_line.is_some() {
+            return Err("已存在 trunkLine；请修改或先删除".into());
+        }
+        self.validate_trunk_line(&trunk)?;
+        let element = trunk_line_element(&trunk);
+        self.doc.root_mut().children.push(XmlNode::Element(element));
+        let index = self
+            .doc
+            .root()
+            .children
+            .iter()
+            .filter(|node| matches!(node, XmlNode::Element(e) if e.name == "trunkLine"))
+            .count()
+            .saturating_sub(1);
+        self.trunk_line = Some(trunk);
+        self.trunk_line_index = index;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 更新干线（只改六个已知属性，未知属性/子节点原样保留；不存在时拒绝）。
+    pub fn update_trunk_line(&mut self, trunk: TrunkLineEdit) -> Result<(), String> {
+        if self.trunk_line.is_none() {
+            return Err("当前路网没有 trunkLine".into());
+        }
+        self.validate_trunk_line(&trunk)?;
+        let index = self.trunk_line_index;
+        let element = nth_child_element_mut(self.doc.root_mut(), "trunkLine", index)
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 trunkLine"))?;
+        apply_trunk_line_attrs(element, &trunk);
+        self.trunk_line = Some(trunk);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 删除主 `trunkLine`（按文档重读，前面还有则接任；删后无 `trunkLine` 返回 `None`）。
+    pub fn remove_trunk_line(&mut self) -> Result<(), String> {
+        if self.trunk_line.is_none() {
+            return Err("当前路网没有 trunkLine".into());
+        }
+        let index = self.trunk_line_index;
+        let pos = nth_child_element_position(self.doc.root(), "trunkLine", index)
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 trunkLine"))?;
+        self.doc.root_mut().children.remove(pos);
+        let (main, new_index) = read_trunk_line(&self.doc)?;
+        self.trunk_line = main;
+        self.trunk_line_index = new_index;
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_trunk_line(&self, trunk: &TrunkLineEdit) -> Result<(), String> {
+        if trunk.trunk_no == 0 {
+            return Err("干线 trunkNo 不能为 0".into());
+        }
+        validate_xml_text(&trunk.trunk_name, "干线名称")?;
+        Ok(())
+    }
+
+    /// 新增无人机航线（写到 `<droneRoutes>` 末尾；段不存在则创建）。
+    pub fn add_drone_route(&mut self, route: DroneRouteEdit) -> Result<(), String> {
+        self.validate_drone_route(&route, None)?;
+        let element = drone_route_element(&route);
+        let section = ensure_section(&mut self.doc, "droneRoutes")?;
+        section.children.push(XmlNode::Element(element));
+        self.drone_routes.push(route);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引更新无人机航线（只改八个已知属性，未知属性/子元素原样保留）。
+    pub fn update_drone_route(&mut self, index: usize, route: DroneRouteEdit) -> Result<(), String> {
+        if index >= self.drone_routes.len() {
+            return Err(format!("无人机航线索引越界: {index}"));
+        }
+        self.validate_drone_route(&route, Some(index))?;
+        let element = self
+            .doc
+            .section_mut("droneRoutes")
+            .and_then(|section| nth_child_element_mut(section, "droneRoute", index))
+            .ok_or_else(|| format!("文档中找不到第 {index} 条 droneRoute"))?;
+        apply_drone_route_attrs(element, &route);
+        self.drone_routes[index] = route;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// 按索引删除无人机航线；段内无剩余 `<droneRoute>` 且无未知子节点时移除 `<droneRoutes>` 段。
+    pub fn remove_drone_route(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.drone_routes.len() {
+            return Err(format!("无人机航线索引越界: {index}"));
+        }
+        if !remove_section_child_preserving_unknown(
+            &mut self.doc,
+            "droneRoutes",
+            "droneRoute",
+            index,
+        ) {
+            return Err(format!("文档中找不到第 {index} 条 droneRoute"));
+        }
+        self.drone_routes.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn validate_drone_route(
+        &self,
+        route: &DroneRouteEdit,
+        skip_index: Option<usize>,
+    ) -> Result<(), String> {
+        if route.start_time < 0 {
+            return Err(format!("无人机航线 startTime 不能为负: {}", route.start_time));
+        }
+        if route.end_time < route.start_time {
+            return Err(format!(
+                "无人机航线 endTime 不能早于 startTime: {} < {}",
+                route.end_time, route.start_time
+            ));
+        }
+        if route.dno <= 0 {
+            return Err(format!("无人机航线 dno 必须为正整数: {}", route.dno));
+        }
+        if self
+            .drone_routes
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != skip_index && other.dno == route.dno)
+        {
+            return Err(format!("无人机航线编号 dno 重复: {}", route.dno));
+        }
+        if !route.speed.is_finite() || route.speed < 0.0 {
+            return Err(format!("无人机航线 speed 必须为有限非负数: {}", route.speed));
+        }
+        if !route.height.is_finite() || route.height < 0.0 {
+            return Err(format!("无人机航线 height 必须为有限非负数: {}", route.height));
+        }
+        validate_xml_text(&route.d_name, "无人机航线名称")?;
+        validate_xml_text(&route.start, "无人机航线起点")?;
+        validate_xml_text(&route.end, "无人机航线终点")?;
+        Ok(())
+    }
+
     fn validate_car_route(
         &self,
         route: &CarRouteEdit,
@@ -3839,6 +4049,97 @@ fn transect_element(transect: &TransectEdit) -> XmlElement {
     let mut element = XmlElement::new("transect");
     apply_transect_attrs(&mut element, transect);
     element
+}
+
+/// 读 `<root>` 直接子元素中的 `<trunkLine>`（多条时取最后一条）及其序号。
+///
+/// 读取口径：`trunkNo`/`maxEdgeClo`/`minEdgeClo`/`maxEdgeId`/`minEdgeId` 用 `required_i32`
+/// （任一条缺失/非法 ⇒ Err，不静默改写）；`trunkName` 缺省空串。
+fn read_trunk_line(doc: &NetworkDoc) -> Result<(Option<TrunkLineEdit>, usize), String> {
+    let mut main = None;
+    let mut index = 0usize;
+    let mut ordinal = 0usize;
+    for node in &doc.root().children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "trunkLine" {
+            continue;
+        }
+        main = Some(TrunkLineEdit {
+            trunk_no: required_i32(element, "trunkNo")?,
+            trunk_name: element.attr("trunkName").unwrap_or_default().to_string(),
+            max_edge_clo: required_i32(element, "maxEdgeClo")?,
+            min_edge_clo: required_i32(element, "minEdgeClo")?,
+            max_edge_id: required_i32(element, "maxEdgeId")?,
+            min_edge_id: required_i32(element, "minEdgeId")?,
+        });
+        index = ordinal;
+        ordinal += 1;
+    }
+    Ok((main, index))
+}
+
+fn trunk_line_element(trunk: &TrunkLineEdit) -> XmlElement {
+    let mut element = XmlElement::new("trunkLine");
+    apply_trunk_line_attrs(&mut element, trunk);
+    element
+}
+
+fn apply_trunk_line_attrs(element: &mut XmlElement, trunk: &TrunkLineEdit) {
+    element.set_attr("trunkNo", trunk.trunk_no.to_string());
+    element.set_attr("trunkName", trunk.trunk_name.clone());
+    element.set_attr("maxEdgeClo", trunk.max_edge_clo.to_string());
+    element.set_attr("minEdgeClo", trunk.min_edge_clo.to_string());
+    element.set_attr("maxEdgeId", trunk.max_edge_id.to_string());
+    element.set_attr("minEdgeId", trunk.min_edge_id.to_string());
+}
+
+/// 读 `<droneRoutes>` 下的 `<droneRoute>`（文档顺序）。
+///
+/// 读取口径：`startTime`/`endTime`/`dno` 必填整数；`speed`/`height` 用 `optional_f64` 缺省 0.0；
+/// `dName`/`start`/`end` 原串缺省空；非法数值 ⇒ Err。段缺失 ⇒ 空表。
+fn read_drone_routes(doc: &NetworkDoc) -> Result<Vec<DroneRouteEdit>, String> {
+    let Some(section) = doc.section("droneRoutes") else {
+        return Ok(Vec::new());
+    };
+    let mut routes = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "droneRoute" {
+            continue;
+        }
+        routes.push(DroneRouteEdit {
+            start_time: required_i32(element, "startTime")?,
+            end_time: required_i32(element, "endTime")?,
+            dno: required_i32(element, "dno")?,
+            d_name: element.attr("dName").unwrap_or_default().to_string(),
+            start: element.attr("start").unwrap_or_default().to_string(),
+            end: element.attr("end").unwrap_or_default().to_string(),
+            speed: optional_f64(element, "speed")?.unwrap_or(0.0),
+            height: optional_f64(element, "height")?.unwrap_or(0.0),
+        });
+    }
+    Ok(routes)
+}
+
+fn drone_route_element(route: &DroneRouteEdit) -> XmlElement {
+    let mut element = XmlElement::new("droneRoute");
+    apply_drone_route_attrs(&mut element, route);
+    element
+}
+
+fn apply_drone_route_attrs(element: &mut XmlElement, route: &DroneRouteEdit) {
+    element.set_attr("startTime", route.start_time.to_string());
+    element.set_attr("endTime", route.end_time.to_string());
+    element.set_attr("dno", route.dno.to_string());
+    element.set_attr("dName", route.d_name.clone());
+    element.set_attr("start", route.start.clone());
+    element.set_attr("end", route.end.clone());
+    element.set_attr("speed", route.speed.to_string());
+    element.set_attr("height", route.height.to_string());
 }
 
 fn apply_transect_attrs(element: &mut XmlElement, transect: &TransectEdit) {
@@ -7540,5 +7841,300 @@ mod tests {
         assert!(out.contains("<pedInfos>") && out.contains("<zebraCrossings>"), "{out}");
         assert!(!out.contains("lightDurationsUpper="), "空白字符串不应写出属性: {out}");
         assert!(!out.contains("connectedAreas="), "空白字符串不应写出属性: {out}");
+    }
+
+    #[test]
+    fn trunk_line_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0" keep="x"><z a="1"/></trunkLine>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let trunk = model.trunk_line().expect("读 trunkLine").clone();
+        assert_eq!(
+            (
+                trunk.trunk_no,
+                trunk.trunk_name.as_str(),
+                trunk.max_edge_clo,
+                trunk.min_edge_clo,
+                trunk.max_edge_id,
+                trunk.min_edge_id,
+            ),
+            (1, "干线", 0, 2, 0, 1)
+        );
+        assert!(!model.dirty());
+        // 校验失败不改模型、不置 dirty。
+        for bad in [
+            TrunkLineEdit { trunk_no: 0, ..trunk.clone() },
+            TrunkLineEdit { trunk_name: "A\u{1}".into(), ..trunk.clone() },
+        ] {
+            assert!(model.update_trunk_line(bad).is_err());
+        }
+        assert!(!model.dirty(), "校验失败不得置 dirty");
+        assert_eq!(model.trunk_line(), Some(&trunk), "校验失败不改模型");
+        // 更新：未知属性 keep 保留，dirty 置位。
+        let updated = TrunkLineEdit {
+            trunk_no: 2,
+            trunk_name: "干线2".into(),
+            max_edge_clo: 5,
+            min_edge_clo: 6,
+            max_edge_id: 7,
+            min_edge_id: 8,
+        };
+        model.update_trunk_line(updated.clone()).expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        assert_eq!(model.trunk_line(), Some(&updated));
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"trunkNo="2""#), "{out}");
+        assert!(out.contains(r#"trunkName="干线2""#), "{out}");
+        assert!(out.contains(r#"maxEdgeClo="5""#), "{out}");
+        assert!(out.contains(r#"minEdgeClo="6""#), "{out}");
+        assert!(out.contains(r#"maxEdgeId="7""#), "{out}");
+        assert!(out.contains(r#"minEdgeId="8""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<z a=\"1\"/>"), "未知子元素保留: {out}");
+        // 已存在再 add ⇒ Err。
+        assert!(model
+            .add_trunk_line(TrunkLineEdit { trunk_no: 3, ..trunk.clone() })
+            .is_err());
+        // remove 后清空；再 update/remove ⇒ Err。
+        model.remove_trunk_line().expect("删除");
+        assert!(model.trunk_line().is_none());
+        assert!(!model.doc().to_xml().contains("<trunkLine"), "元素应删除");
+        assert!(model.update_trunk_line(trunk.clone()).is_err());
+        assert!(model.remove_trunk_line().is_err());
+        // 空文档 add：挂到 <root> 直接子元素末尾，保存并回读一致。
+        let mut fresh = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes></root>"#,
+        )
+        .expect("无 trunkLine");
+        assert!(fresh.trunk_line().is_none());
+        let added = TrunkLineEdit {
+            trunk_no: 9,
+            trunk_name: "新干线".into(),
+            max_edge_clo: 1,
+            min_edge_clo: 2,
+            max_edge_id: 3,
+            min_edge_id: 4,
+        };
+        fresh.add_trunk_line(added.clone()).expect("新增");
+        assert!(fresh.dirty(), "新增成功必须标脏");
+        assert_eq!(fresh.trunk_line(), Some(&added));
+        assert!(
+            matches!(
+                fresh.doc().root().children.last(),
+                Some(XmlNode::Element(element)) if element.name == "trunkLine"
+            ),
+            "新增 trunkLine 应挂到 <root> 子元素末尾: {}",
+            fresh.doc().to_xml()
+        );
+        let dir = std::env::temp_dir().join(format!("liikesim_trunk_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trunk.xml");
+        fresh.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.trunk_line(), Some(&added));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trunk_line_reads_missing_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无 trunkLine");
+        assert!(model.trunk_line().is_none());
+        // trunkName 缺省空串。
+        let model = NetworkEditModel::from_text(
+            r#"<root><trunkLine trunkNo="1" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/></root>"#,
+        )
+        .expect("缺省 trunkName");
+        assert_eq!(model.trunk_line().expect("trunkLine").trunk_name, "");
+        // 缺失/非法 int 属性 ⇒ Err。
+        for bad in [
+            r#"<root><trunkLine trunkNo="1" minEdgeId="1" maxEdgeId="0" minEdgeClo="2"/></root>"#,
+            r#"<root><trunkLine trunkNo="1" minEdgeId="x" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/></root>"#,
+            r#"<root><trunkLine minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏 trunkLine 属性应拒绝: {bad}"
+            );
+        }
+        // 多条 <trunkLine>：最后一条生效；删除后前一条接任。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root>
+  <trunkLine trunkNo="1" trunkName="A" minEdgeId="1" maxEdgeId="2" minEdgeClo="3" maxEdgeClo="4"/>
+  <trunkLine trunkNo="2" trunkName="B" minEdgeId="5" maxEdgeId="6" minEdgeClo="7" maxEdgeClo="8"/>
+</root>"#,
+        )
+        .expect("多条");
+        assert_eq!(model.trunk_line().expect("trunkLine").trunk_no, 2);
+        model.remove_trunk_line().expect("删除最后一条");
+        assert_eq!(model.trunk_line().expect("前一条接任").trunk_no, 1);
+        model.remove_trunk_line().expect("删除前一条");
+        assert!(model.trunk_line().is_none());
+    }
+
+    #[test]
+    fn drone_routes_view_update_add_remove_and_validation() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <droneRoutes>
+    <droneRoute startTime="0" endTime="100" dno="1" dName="D1" start="1,2" end="3,4" speed="10" height="20" keep="x"/>
+    <y b="2"/>
+  </droneRoutes>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let r = model.drone_routes();
+        assert_eq!(r.len(), 1);
+        assert_eq!(
+            (
+                r[0].start_time,
+                r[0].end_time,
+                r[0].dno,
+                r[0].d_name.as_str(),
+                r[0].start.as_str(),
+                r[0].end.as_str(),
+                r[0].speed,
+                r[0].height,
+            ),
+            (0, 100, 1, "D1", "1,2", "3,4", 10.0, 20.0)
+        );
+        assert!(!model.dirty());
+        let before = r[0].clone();
+        // 校验失败不改模型、不置 dirty。
+        for bad in [
+            DroneRouteEdit { start_time: -1, ..before.clone() },
+            DroneRouteEdit { end_time: -1, ..before.clone() },
+            DroneRouteEdit { dno: 0, ..before.clone() },
+            DroneRouteEdit { dno: -3, ..before.clone() },
+            DroneRouteEdit { speed: f64::NAN, ..before.clone() },
+            DroneRouteEdit { speed: -1.0, ..before.clone() },
+            DroneRouteEdit { height: -1.0, ..before.clone() },
+            DroneRouteEdit { height: f64::INFINITY, ..before.clone() },
+            DroneRouteEdit { d_name: "D\u{1}".into(), ..before.clone() },
+            DroneRouteEdit { start: "1,\u{2}".into(), ..before.clone() },
+            DroneRouteEdit { end: "3,4\u{3}".into(), ..before.clone() },
+        ] {
+            assert!(model.update_drone_route(0, bad).is_err());
+        }
+        assert!(!model.dirty(), "校验失败不得置 dirty");
+        assert_eq!(model.drone_routes()[0], before, "校验失败不改模型");
+        // 更新：未知属性 keep 与未知子节点 <y> 保留，dirty 置位。
+        let updated = DroneRouteEdit {
+            start_time: 5,
+            end_time: 50,
+            dno: 1,
+            d_name: "D1b".into(),
+            start: "5,6".into(),
+            end: "7,8".into(),
+            speed: 12.5,
+            height: 30.0,
+        };
+        model.update_drone_route(0, updated.clone()).expect("更新");
+        assert!(model.dirty(), "更新成功必须标脏");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"startTime="5""#), "{out}");
+        assert!(out.contains(r#"endTime="50""#), "{out}");
+        assert!(out.contains(r#"dName="D1b""#), "{out}");
+        assert!(out.contains(r#"start="5,6""#), "{out}");
+        assert!(out.contains(r#"end="7,8""#), "{out}");
+        assert!(out.contains(r#"speed="12.5""#), "{out}");
+        assert!(out.contains(r#"height="30""#), "{out}");
+        assert!(out.contains(r#"keep="x""#), "未知属性保留: {out}");
+        assert!(out.contains("<y b=\"2\"/>"), "未知子节点保留: {out}");
+        // 越界 update/remove 报错。
+        assert!(model.update_drone_route(99, before.clone()).is_err());
+        assert!(model.remove_drone_route(99).is_err());
+        // 新增：重复 dno 拒绝；唯一 dno 成功。
+        assert!(model.add_drone_route(before.clone()).is_err(), "dno 重复应拒绝");
+        let added = DroneRouteEdit { dno: 2, d_name: "D2".into(), ..updated.clone() };
+        model.add_drone_route(added.clone()).expect("新增");
+        assert_eq!(model.drone_routes().len(), 2);
+        // 改成与另一条重复的 dno 拒绝。
+        assert!(model
+            .update_drone_route(0, DroneRouteEdit { dno: 2, ..updated.clone() })
+            .is_err());
+        // 删除第 0 条：未知子节点保留段。
+        model.remove_drone_route(0).expect("删除");
+        assert_eq!(model.drone_routes(), &[added.clone()]);
+        let out = model.doc().to_xml();
+        assert!(out.contains("<droneRoutes>"), "未知子节点应保留段: {out}");
+        assert!(out.contains("<y b=\"2\"/>"), "未知子节点保留: {out}");
+        // 保存 + 回读一致。
+        let dir = std::env::temp_dir().join(format!("liikesim_drone_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("drone.xml");
+        model.save_and_validate(&path).expect("保存并校验");
+        let reloaded = NetworkEditModel::from_file(&path).expect("回读");
+        assert_eq!(reloaded.drone_routes(), &[added]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drone_routes_reads_missing_section_defaults_and_rejects_bad_attrs() {
+        let model = NetworkEditModel::from_text("<root><routes/></root>").expect("无 droneRoutes");
+        assert!(model.drone_routes().is_empty());
+        // 缺省：speed/height=0.0，dName/start/end 空串。
+        let model = NetworkEditModel::from_text(
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="3"/></droneRoutes></root>"#,
+        )
+        .expect("缺省属性");
+        let r = &model.drone_routes()[0];
+        assert_eq!((r.speed, r.height), (0.0, 0.0));
+        assert_eq!((r.d_name.as_str(), r.start.as_str(), r.end.as_str()), ("", "", ""));
+        // 必填整数缺失/非法、数值非法 ⇒ Err。
+        for bad in [
+            r#"<root><droneRoutes><droneRoute endTime="2" dno="3"/></droneRoutes></root>"#,
+            r#"<root><droneRoutes><droneRoute startTime="1" dno="3"/></droneRoutes></root>"#,
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2"/></droneRoutes></root>"#,
+            r#"<root><droneRoutes><droneRoute startTime="x" endTime="2" dno="3"/></droneRoutes></root>"#,
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="3" speed="abc"/></droneRoutes></root>"#,
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="3" height="NaN"/></droneRoutes></root>"#,
+        ] {
+            assert!(
+                NetworkEditModel::from_text(bad).is_err(),
+                "坏 droneRoute 属性应拒绝: {bad}"
+            );
+        }
+        // 单条且段内无未知子节点：删除后 <droneRoutes> 段整段移除。
+        let mut single = NetworkEditModel::from_text(
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="3"/></droneRoutes></root>"#,
+        )
+        .expect("单条");
+        single.remove_drone_route(0).expect("删除");
+        assert!(
+            !single.doc().to_xml().contains("droneRoutes"),
+            "空段且无未知子节点应移除: {}",
+            single.doc().to_xml()
+        );
+        // 段不存在时新增：创建 <droneRoutes> 并追加 <droneRoute>。
+        let mut fresh =
+            NetworkEditModel::from_text("<root><routes/></root>").expect("无 droneRoutes");
+        let route = DroneRouteEdit {
+            start_time: 0,
+            end_time: 60,
+            dno: 7,
+            d_name: "D7".into(),
+            start: "0,0".into(),
+            end: "9,9".into(),
+            speed: 8.0,
+            height: 15.0,
+        };
+        fresh.add_drone_route(route.clone()).expect("新增");
+        assert!(fresh.dirty(), "新增成功必须标脏");
+        assert_eq!(fresh.drone_routes(), &[route.clone()]);
+        let out = fresh.doc().to_xml();
+        assert!(
+            out.contains("<droneRoutes>") && out.contains(r#"dno="7""#),
+            "缺段应创建段: {out}"
+        );
+        assert!(
+            matches!(
+                fresh.doc().root().children.last(),
+                Some(XmlNode::Element(element)) if element.name == "droneRoutes"
+            ),
+            "新建段应挂到 <root> 子元素末尾: {out}"
+        );
+        let reloaded = NetworkEditModel::from_text(&out).expect("回读");
+        assert_eq!(reloaded.drone_routes(), &[route]);
     }
 }
