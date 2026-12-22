@@ -118,7 +118,7 @@
 | 非机动车输入 | ✅ 已编辑（6 属性 CRUD）；NMV 运行时已随批次 161 完整复刻；NMV 已上屏（批次 166，见 A6） | — | — |
 | （附加）RSU 静态 | ✅ 批次 170 / T-926A：主库 `RsuEdit` + `rsu()/add_rsu/update_rsu/remove_rsu`（最后一条有效 `<rsu>`、读取口径对齐 `handle_rsu`、未知属性/未知子节点保留）；GUI「RSU（rsus）」折叠表（编辑/新增/删除、撤销重做、diff、草稿关闭确认） | 画布右键「新增 RSU」未做（折叠表已可新增/编辑/删除）；多 RSU 同时编辑未做 | 画布右键交互（可选） |
 | （附加）连接器 | 普通 connector 增/删/重建 ✅；**`rdConnector`/`rampConnector` 只保留不重建** | 已登记未立项候选 | M |
-| （附加）其他 XML 段 | ✅ 批次 177 / T-933A：`queueCounters`（`QueueCounterEdit` 六属性增删改查 + GUI 折叠表；原版写侧误用 `allExpectedSpeeds` 判空的 bug 不复刻）；✅ 批次 178 / T-934A：`expectedSpeeds`（`ExpectedSpeedEdit` 15 属性增删改查 + GUI 折叠表）；⛔ 产品裁决（2026-12-22）：`trunkLine`（单元素 6 属性）/`droneRoutes` 原版菜单多被注释未启用、优先级低不立项；`imageviews` 需图片解码依赖（见 A10） | `trunkLine`/`droneRoutes` 仍无编辑入口（原样保留） | — |
+| （附加）其他 XML 段 | ✅ 批次 177 / T-933A：`queueCounters`（`QueueCounterEdit` 六属性增删改查 + GUI 折叠表；原版写侧误用 `allExpectedSpeeds` 判空的 bug 不复刻）；✅ 批次 178 / T-934A：`expectedSpeeds`（`ExpectedSpeedEdit` 15 属性增删改查 + GUI 折叠表）；✅ 批次 183 / T-939A：`trunkLine`（`TrunkLineEdit` 六属性，`<root>` 直接子元素）+ `droneRoutes`（`DroneRouteEdit` 八属性）增删改查 + GUI「干线（trunkLine）」「无人机航线（droneRoutes）」折叠表（原版菜单多被注释未启用，但用户点名立项）；`imageviews` 需图片解码依赖（见 A10） | 仅 `imageviews` 未做（图片解码依赖阻塞） | — |
 
 **属性覆盖细化**：
 
@@ -240,6 +240,6 @@ print(txt)
 | 原版插件级功能（信号控制机、配时计算/时段划分、双向绿波、SUMO 导出等） | 不立项（产品裁决） | 依赖原版专有工具链或外部 SUMO；研究建议默认不立项 |
 | 拓扑交互（新增/删除路段、节点拖拽联动端点、`rdConnector`/`rampConnector` 重建） | 未立项（需单独产品/技术决策） | 引用约束与 G1 影响面大；roadmap §五 P2 第 7 条要求先做产品/技术决策 |
 | 撤销/重做栈持久化 | 不做（产品裁决） | 撤销栈保持内存态；最近打开/编辑文件列表已落盘 |
-| `trunkLine` / `droneRoutes` 编辑 | 不立项（低优先级） | 原版菜单多被注释未启用；段原样保留 |
+| `trunkLine` / `droneRoutes` 编辑 | ✅ 批次 183 已交付 | 主库 `TrunkLineEdit`（`<root>` 直接子元素 6 属性）/`DroneRouteEdit`（`<droneRoutes><droneRoute>` 8 属性）增删改查 + GUI 两张折叠表；原版菜单多被注释未启用，用户点名立项后交付。剩余：真实 `droneRoutes` 语料缺口（TD-242） |
 | 画布级交互（画布框选斑马线/绿化带/断面、右键新增 RSU、画布删除/拖拽车辆路径标记、行人仿真独立开关） | 未立项（可选增强） | XML 表已覆盖增删改；画布交互另需交互设计与 G1 影响评估 |
 | 路网编辑器拆分 | 观察项 | roadmap §五 P2 第 10 条：仅具体变更导致定位/测试/维护成本可量化时触发 |

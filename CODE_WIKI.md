@@ -33,7 +33,7 @@ src/
                  不解释字段、不改 `Network` 解析路径（G1 默认路径零影响）
   network_edit.rs G4 编辑 DTO 与校验（依赖 `network_doc`、`connector_geom`）：`NetworkEditModel`
                  （`RouteEdit`/`LaneEdit`/`NodeEdit`/`ConnectorEdit`/`NmvInputEdit`/`CarInputEdit`/
-                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`/`GreenbeltEdit`/`TransectEdit`/`QueueCounterEdit`/`ExpectedSpeedEdit`/`PedAreaEdit`/`PedInputEdit`；
+                 `CapturePointEdit`/`SignalTimingEdit`/`CarRouteEdit`/`StaticCarRouteEdit`/`RsuEdit`/`GreenbeltEdit`/`TransectEdit`/`QueueCounterEdit`/`ExpectedSpeedEdit`/`PedAreaEdit`/`PedInputEdit`/`ZebraCrossingEdit`/`TrunkLineEdit`/`DroneRouteEdit`；
                  `RsuEdit` 批次 170 / T-926A：取 `<rsus>` 最后一条有效 `<rsu>`（读取口径对齐 `Network::handle_rsu`），
                  `rsuName/rsuNo/location="[x,y]"/radius/roadNo/status`，未知属性与其他 `<rsu>` 保留，
                  `rsu()/add_rsu/update_rsu/remove_rsu`；`GreenbeltEdit` 批次 175 / T-931A：`<greenbelts><greenbelt>`
@@ -52,6 +52,13 @@ src/
                  `ZebraCrossingEdit` 批次 182 / T-938A：`<pedInfos>/<zebraCrossings>/<zebraCrossing>`
                  `id/nodeId/roadNo/lightDurationsUpper/lightDurationsLower/lightColor/connectedAreas/area1Id/area2Id`
                  增删改查（空的可选字符串写回移除属性；校验路段/行人区引用；未知属性/子节点保留）；
+                 `TrunkLineEdit` 批次 183 / T-939A：`<root>` **直接子元素** `<trunkLine>`
+                 `trunkNo/trunkName/maxEdgeClo/minEdgeClo/maxEdgeId/minEdgeId` 增删改查（多条时最后一条生效、
+                 删除后前一条接任；`trunkNo == 0` 拒绝；未知属性/子节点保留；原版依据 `TrunkLineService`）；
+                 `DroneRouteEdit` 批次 183 / T-939A：`<droneRoutes><droneRoute>`
+                 `startTime/endTime/dno/dName/start/end/speed/height` 增删改查（`dno` 唯一正整数、
+                 `endTime >= startTime`、`speed`/`height` 有限非负；未知属性/子节点保留、删空且无未知子节点移除段；
+                 原版依据 `DroneRouteService`）；
                  `RouteEdit.type_id` 只读
                  `typeId`（批次 165 / T-921A，车辆路径画布选线拒绝 6/8/9））、路段/车道/节点标量更新、
                  车道数四模式增减（`set_lane_num_mode`：外侧增/外侧减/内侧增/内侧减，四模式共用私有
