@@ -12,6 +12,7 @@ pub mod control;
 pub mod control_panel;
 pub mod controller;
 pub mod data_list;
+pub mod editor_persist;
 pub mod events;
 pub mod fonts;
 pub mod inspect;
