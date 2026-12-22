@@ -664,8 +664,8 @@ impl GuiApp {
                     }
                 } else {
                     self.editor.visible = true;
-                    let stale = self.editor.path() != Some(self.net_path.as_path());
-                    if self.editor.path().is_none() || (stale && !self.editor.dirty()) {
+                    let stale = !self.editor.edits_net(&self.net_path);
+                    if !self.editor.edits_net(&self.net_path) && !self.editor.dirty() {
                         let _ = self.editor.open_path(&self.net_path);
                     }
                     if stale && self.editor.dirty() {
@@ -799,65 +799,70 @@ impl GuiApp {
         }
     }
 
-    /// 画布右键：车辆路径画布选线开启时优先选线；否则按「画布编辑标记」「画布右键新增 RSU」
-    /// 两个开关执行右键删除标记 / 新增 RSU。
+    /// 画布右键：准入与优先级由 [`road_editor::RoadEditor::canvas_right_click`] 单点判定
+    /// （TD-249），本函数只执行拾取与写入。
     ///
     /// 画布几何来自仿真视图 `view.static_view`，写入目标却是编辑器模型；两者必须是同一路网文件，
     /// 否则按同号路段写入会静默得到错误里程（F2/A1）——不同源时拒绝并提示。
     fn canvas_car_route_click(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
-        // 优先级即语义（review-185）：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
-        if !self.editor.visible {
+        use road_editor::CanvasRightClick;
+        let mode = self.editor.canvas_right_click();
+        if mode == CanvasRightClick::None {
             return;
         }
-        if self.editor.car_route_picking_enabled() {
-            if self.editor.path() != Some(self.net_path.as_path()) {
-                self.editor.error = Some(
-                    "编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入".into(),
-                );
-                return;
-            }
-            let picked = self.view.static_view.as_ref().and_then(|view| {
-                road_editor::pick_road_location(&self.camera, rect, view, pointer, 12.0)
-            });
-            match picked {
-                Some((road_no, location)) => {
-                    let _ = self.editor.canvas_pick_car_route(road_no, location);
-                }
-                None => self.editor.canvas_pick_miss(),
-            }
-            return;
-        }
-        let marker_edit = self.editor.car_route_marker_edit_enabled();
-        let rsu_add = self.editor.canvas_rsu_add_enabled();
-        if !marker_edit && !rsu_add {
-            return;
-        }
-        if self.editor.path() != Some(self.net_path.as_path()) {
+        if !self.editor.edits_net(&self.net_path) {
             self.editor.error = Some(
-                "编辑中的路网与当前查看路网不同，无法画布交互；请先保存/另存为并重新载入".into(),
+                match mode {
+                    CanvasRightClick::PickCarRoute => {
+                        "编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入"
+                    }
+                    _ => "编辑中的路网与当前查看路网不同，无法画布交互；请先保存/另存为并重新载入",
+                }
+                .into(),
             );
             return;
         }
-        if marker_edit {
-            let picked = match (&self.view.static_view, self.editor.canvas_car_route_state()) {
-                (Some(view), Some(state)) => road_editor::pick_car_route_marker(
-                    &self.camera, rect, view, &state, pointer, 12.0,
-                ),
-                _ => None,
-            };
-            if let Some(marker) = picked {
-                let _ = self.editor.remove_car_route_marker(marker);
-                return;
+        match mode {
+            CanvasRightClick::PickCarRoute => {
+                let picked = self.view.static_view.as_ref().and_then(|view| {
+                    road_editor::pick_road_location(&self.camera, rect, view, pointer, 12.0)
+                });
+                match picked {
+                    Some((road_no, location)) => {
+                        let _ = self.editor.canvas_pick_car_route(road_no, location);
+                    }
+                    None => self.editor.canvas_pick_miss(),
+                }
             }
+            CanvasRightClick::RemoveMarker => {
+                let picked = match (&self.view.static_view, self.editor.canvas_car_route_state()) {
+                    (Some(view), Some(state)) => road_editor::pick_car_route_marker(
+                        &self.camera, rect, view, &state, pointer, 12.0,
+                    ),
+                    _ => None,
+                };
+                if let Some(marker) = picked {
+                    let _ = self.editor.remove_car_route_marker(marker);
+                    return;
+                }
+                // 标记未命中时按优先级继续尝试「新增 RSU」（与 review-185 的分派语义一致）。
+                if self.editor.canvas_rsu_add_enabled() {
+                    self.canvas_add_rsu_at_pointer(pointer, rect);
+                }
+            }
+            CanvasRightClick::AddRsu => self.canvas_add_rsu_at_pointer(pointer, rect),
+            CanvasRightClick::None => {}
         }
-        if rsu_add {
-            let road_no = self.view.static_view.as_ref().and_then(|view| {
-                road_editor::pick_road_location(&self.camera, rect, view, pointer, 24.0)
-                    .map(|(road_no, _)| road_no)
-            });
-            let world = self.camera.screen_to_world(pointer, rect);
-            let _ = self.editor.canvas_add_rsu_at(world[0], world[1], road_no);
-        }
+    }
+
+    /// 右键新增 RSU：命中路段（24 px 容差）时取该路段，否则回落首路段（由编辑器决定）。
+    fn canvas_add_rsu_at_pointer(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
+        let road_no = self.view.static_view.as_ref().and_then(|view| {
+            road_editor::pick_road_location(&self.camera, rect, view, pointer, 24.0)
+                .map(|(road_no, _)| road_no)
+        });
+        let world = self.camera.screen_to_world(pointer, rect);
+        let _ = self.editor.canvas_add_rsu_at(world[0], world[1], road_no);
     }
 
     fn canvas_ui(&mut self, ui: &mut egui::Ui) {
@@ -977,7 +982,7 @@ impl GuiApp {
 
         // 车辆路径标记拖拽：与几何控制点拖拽互斥，仅在路网同源且勾选「画布编辑标记」时生效。
         let marker_drag_enabled = self.editor.visible
-            && self.editor.path() == Some(self.net_path.as_path())
+            && self.editor.edits_net(&self.net_path)
             && self.editor.car_route_marker_edit_enabled();
         if marker_drag_enabled && self.geo_drag.is_none() {
             let pointer = response.interact_pointer_pos();
@@ -1020,7 +1025,7 @@ impl GuiApp {
             self.car_route_drag = None;
         }
 
-        if self.editor.visible && self.editor.path() == Some(self.net_path.as_path()) {
+        if self.editor.visible && self.editor.edits_net(&self.net_path) {
             if let (Some(static_view), Some(state)) =
                 (&self.view.static_view, self.editor.canvas_car_route_state())
             {

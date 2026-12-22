@@ -4251,6 +4251,24 @@ impl DragSession {
     }
 }
 
+/// 画布右键的动作优先级（TD-249）。
+///
+/// 优先级即语义：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
+/// 判定收在 [`RoadEditor::canvas_right_click`]，`app.rs` 只按返回的动作执行拾取，
+/// 不再自己拼「是否同源 / 哪个开关优先」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanvasRightClick {
+    /// 编辑器不可见或没有可用的右键动作。
+    None,
+    /// 画布选线。
+    PickCarRoute,
+    /// 删除命中的车辆路径标记（未命中时可继续尝试 [`Self::AddRsu`]，由调用方查
+    /// [`RoadEditor::canvas_rsu_add_enabled`] 决定）。
+    RemoveMarker,
+    /// 新增 RSU。
+    AddRsu,
+}
+
 /// 路网编辑面板状态（由 `GuiApp` 持有）。
 pub struct RoadEditor {
     /// 面板是否可见。
@@ -5556,6 +5574,35 @@ impl RoadEditor {
     /// 画布右键新增 RSU 是否启用（默认关闭）。
     pub fn canvas_rsu_add_enabled(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.canvas_rsu_add)
+    }
+
+    /// 画布编辑准入：当前编辑会话是否就是这条正在查看的路网（TD-249）。
+    ///
+    /// 画布几何来自仿真视图、写入目标却是编辑器模型；两者必须同源，否则按同号路段
+    /// 写入会静默得到错误里程。此前 `app.rs` 在五处各写一遍 `path() == Some(net_path)`，
+    /// 新增画布工具时容易漏一处——现在只有一个判据。
+    pub fn edits_net(&self, net_path: &Path) -> bool {
+        self.path() == Some(net_path)
+    }
+
+    /// 画布右键的动作优先级（TD-249）：准入与优先级由编辑器单点判定。
+    ///
+    /// 顺序：画布选线 > 标记删除 > 新增 RSU；编辑器不可见时一律 `None`。
+    pub fn canvas_right_click(&self) -> CanvasRightClick {
+        if !self.visible {
+            return CanvasRightClick::None;
+        }
+        if self.car_route_picking_enabled() {
+            return CanvasRightClick::PickCarRoute;
+        }
+        match (
+            self.car_route_marker_edit_enabled(),
+            self.canvas_rsu_add_enabled(),
+        ) {
+            (true, _) => CanvasRightClick::RemoveMarker,
+            (false, true) => CanvasRightClick::AddRsu,
+            (false, false) => CanvasRightClick::None,
+        }
     }
 
     /// 当前车辆路径画布状态（供画布叠加层与状态提示）。
@@ -11710,6 +11757,39 @@ mod tests {
         assert_eq!(
             ed.session.as_ref().unwrap().model.car_routes()[0].location,
             100.0
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-249：画布准入单点判据 + 右键优先级（选线 > 标记删除 > 新增 RSU）。
+    #[test]
+    fn canvas_right_click_priority_and_net_admission() {
+        let p = temp_file_with("canvas_right_click", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.edits_net(&p), "同一文件应准入");
+        assert!(!ed.edits_net(Path::new("other.xml")), "不同文件必须拒绝");
+        ed.visible = true;
+        assert_eq!(ed.canvas_right_click(), CanvasRightClick::None, "默认无动作");
+        ed.set_canvas_rsu_add(true);
+        assert_eq!(ed.canvas_right_click(), CanvasRightClick::AddRsu);
+        ed.set_car_route_marker_edit(true);
+        assert_eq!(
+            ed.canvas_right_click(),
+            CanvasRightClick::RemoveMarker,
+            "标记删除优先于新增 RSU"
+        );
+        ed.set_car_route_picking(true);
+        assert_eq!(
+            ed.canvas_right_click(),
+            CanvasRightClick::PickCarRoute,
+            "画布选线优先级最高"
+        );
+        ed.visible = false;
+        assert_eq!(
+            ed.canvas_right_click(),
+            CanvasRightClick::None,
+            "编辑器不可见时一律无动作"
         );
         let _ = std::fs::remove_file(p);
     }
