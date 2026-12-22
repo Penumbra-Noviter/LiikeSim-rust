@@ -587,9 +587,10 @@
 
 ### ADR-20：表族 module（C1）分期实施——一个族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有
 
-- **背景**：`src/network_edit.rs`（8.3k 行）与 `gui/src/road_editor.rs`（13k 行）里，18 个表族
-  （routes/lanes/nodes/connectors 之外的 greenbelt/transect/queueCounter/expectedSpeed/pedArea/
-  pedInput/zebra/trunkLine/droneRoute/carInput/capturePoint/signalTiming/carRoute/staticCarRoute/rsu）
+- **背景**：`src/network_edit.rs`（8.3k 行）与 `gui/src/road_editor.rs`（13k 行）里，19 个表段
+  （`routes` / `lanes` / `nodes` / `connectors` + 下列 15 个：`greenbelt` / `transect` / `queueCounter` /
+  `expectedSpeed` / `pedArea` / `pedInput` / `zebra` / `trunkLine` / `droneRoute` / `carInput` /
+  `capturePoint` / `signalTiming` / `carRoute` / `staticCarRoute` / `rsu`）
   的同一份知识横跨双 crate、散在 12+ 处：主库每族 DTO + `read_*` + `*_element` + `apply_*_attrs` +
   `validate_*` + `add/update/remove_*`；GUI 每族 `*Row::from_edit/empty/parse` + `row_json!` +
   `EditorCommand` 三变体 + `history_label` + `apply_command_inner` + `EditorSnapshot` 字段 +
@@ -615,8 +616,8 @@
       （`droneRoute` + `trunkLine`，二者语义最简单且已有真实/合成测试）。验收：保存后 XML
       与迁移前**逐字节相同**；两族既有测试全绿；`validate_saved_network` 对
       `runs/highM_decoded.xml` 通过。
-    - **阶段 2（主库写路径）**：`add/update/remove` 由声明驱动，迁移剩余 16 族（嵌套族
-      `carRoutes/staticCarRoutes`、`pedInfos/*` 最后做）。验收：每族既有测试全绿 + 真实路网
+    - **阶段 2（主库写路径）**：`add/update/remove` 由声明驱动，迁移其余表段（嵌套族
+      `carRoutes`/`staticCarRoutes`、`pedInfos/*` 最后做）。验收：每族既有测试全绿 + 真实路网
       保存-重读 round-trip 逐字节 + G1 逐字节。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
