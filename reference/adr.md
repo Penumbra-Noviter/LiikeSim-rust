@@ -503,3 +503,79 @@
   ① 若将来核心解析 `rampConnector`，须把 ramp 的 `from_edge/to_edge` 加入排除集并重定本 ADR；
   ② 若产品要求用 `<node x/y>` 元数据而不是端点平均，应改语义并再次升 schema（与「忠实复刻」冲突，需裁决）；
   ③ 若节点编号需要显示 z/3D 坐标，应另加字段（`position` 是 2D）。
+
+### ADR-19：编辑器会话整栈持久化（`editor_session.json`）（2026-12-22，批次 184 / T-940A–C）
+
+- **背景**：`RoadEditor` 的撤销/重做栈只活在内存里。窗口一关，「刚编辑到一半的路网 + 可撤销历史」全丢，
+  用户下次只能从头改；而 `prefs.json` 只存「最近打开/最近编辑的路径」，不存会话本身。
+  G4 编辑器已具备快照（`EditorSnapshot`）+ 撤销/重做 + 脏关闭确认（批次 155 / 160 / 167），
+  缺的正是「把这份会话跨进程留住」。
+
+- **可选方案**：
+  1. **A. 只持久化当前草稿 + 路径，撤销栈不跨进程**：不满足目标——重启后能接着改，但改错了退不回去，
+     等于把「撤销/重做栈持久化」只做了一半。
+  2. **B. 用 `serde` derive 全量序列化行结构**：`serde` 未列入 `gui/Cargo.toml` 依赖，新增依赖违反本仓
+     「零新增依赖」约定；且 derive 会把 18 类行草稿的字段类型锁进 `serde` 宏，改动面反而更大。
+  3. **C. 整栈持久化到独立 JSON 文件**（选）：把 `baseline`/`current` 快照 + `undo`/`redo` 栈 +
+     `model_dirty` 整体写进 `<config_dir>/editor_session.json`，恢复时重建会话。
+
+- **决策**：✅ **方案 C**。
+  - **文件与位置**：`<config_dir>/editor_session.json`，与 `prefs.json` 同目录
+    （`prefs::config_dir()`，`LIIKESIM_GUI_CONFIG_DIR` 可覆盖；平台回落链见 `gui/src/prefs.rs`）。
+    独立文件而非塞进 `prefs.json`：两者生命周期不同（偏好长期累积、会话是一次性的），
+    会话损坏/被丢弃时不该连偏好一起陪葬。
+  - **payload**（顶层 `version: 1`）：`version` / `path` / `source_hash` / `model_dirty` /
+    `baseline` / `current` / `undo` / `redo`。`baseline`/`current` 是 `EditorSnapshot` 的 JSON 编码，
+    其中 `model` 走 `NetworkDoc::encode()`（保留 base64 / 明文包装），行草稿与 `new_*` 表单逐字段
+    原生 JSON（String→字符串、i32/f64→数字、bool→布尔、`RouteRow.geom`→`format_geom` 文本）。
+  - **校验（`source_hash`）**：持久化时对**磁盘路网文件字节**算 FNV-1a 64 并写成小写 16 位 hex
+    （`editor_persist::fnv1a64_hex`，自实现，不依赖 `std` 的 `DefaultHasher`——后者是随机种子的
+    SipHash，**跨进程不稳定**，不能用来判断「文件是否被外部改过」）。恢复时重算比对，不符
+    （文件缺失 / 被外部改动）⇒ 丢弃 + 删文件 + `Discarded(reason)`。
+    同理，JSON 损坏 / 顶层非对象 / `version` 不受支持 / 字段缺失或类型错 / 栈深超
+    `MAX_UNDO_STEPS`（100）一律丢弃 + 删文件 + `Discarded`，绝不 panic、绝不安装半个会话。
+  - **何时写**：会话发生变化（命令成功 mutated / undo / redo / 几何拖拽结束 / 草稿标脏 / save /
+    save_as / open / reload）时置 `persist_pending`；`flush_persistence(now)` 由 `GuiApp` 每帧调用，
+    待写变更静置 **0.5 s** 后写盘（防抖：连续编辑不产生一串写盘）。退出/关闭路径（`close_requested`
+    允许关闭时、`EditorCloseOutcome::ExitApp` 分支）强制 `flush_persistence_now()`。
+    **会话干净且 `undo`/`redo` 双栈皆空 ⇒ 删除文件**——未编辑过的会话不落盘，保持「打开编辑器面板
+    默认载入仿真路网」的既有行为不被持久化改变。
+  - **Discard 语义**：`resolve_close(EditorCloseChoice::Discard)` 的语义就是「丢弃未保存修改」，
+    ⇒ 退出后不该再恢复被放弃的内容。`ExitApp` 分支**删除已落盘的会话文件**并清
+    `persist_pending`/`persist_due_since`（`session_path()` 为 `None` 时静默跳过；删除失败只记
+    `self.error`，不 panic、不阻止退出）。`HidePanel` 分支走 `reload()`（会话回到「打开时的磁盘状态」、
+    双栈皆空），随后落盘判据按「干净且双栈空 ⇒ 删除」处理。
+  - **`model_dirty`**：`NetworkEditModel` 在 `from_text` 重建后 `dirty()` 恒为 `false`，且 `src/`
+    无 setter（内核侧不为此开洞）⇒ 模型侧脏语义必须单独落盘。恢复时回填
+    `EditorSession::restored_dirty`，`dirty()` = `draft_dirty || model.dirty() || restored_dirty`；
+    `save()` / `save_as()` 后清零。不这样做的话，「恢复 → 再落盘」会把脏标记洗白成干净。
+  - **不新增依赖**：`serde_json` 已在 `gui/Cargo.toml`（基准模式量测帧字节数用）；未开
+    `preserve_order` ⇒ 落盘键序为字典序，diff 稳定性已满足，不需要额外排序代码。
+  - **触发范围**：只改 `gui/src/`（新建 `editor_persist.rs` + `road_editor.rs` + `app.rs` + `lib.rs`）
+    与文档；`src/`、`Cargo.*`、`LS_*` 零改动，G1 逐字节不变（持久化不在仿真默认路径上）。
+
+- **理由**：Discard 之后会话内容回到「打开时的磁盘状态」；此时若持久化文件还在，下次启动就会恢复一个
+  与磁盘不一致的旧快照，等于把用户主动放弃的修改又塞回来。**无法证明一致就丢弃**——与 ADR-19 自身
+  在恢复侧的失败处置同向（哈希不符即丢弃），也与本仓「宁可丢一次会话，不可静默给出错误状态」的取向一致。
+  同理，删除而非「写一份干净快照」是唯一与 Discard 语义相符的处置：写干净快照会在恢复时制造一次
+  无意义的 `Restored{0,0}` 提示，并让「打开面板默认载入仿真路网」的既有行为发生变化。
+
+- **后果**：
+  - 正面：关闭窗口/退出后重开，会话（含可撤销 N 步 / 可重做 M 步）原样回来；文件损坏、版本不符、
+    栈超限、路网文件被外部改动或删除时一律安全丢弃并提示，不会把半截状态装上屏；
+    默认路径（`cargo test --release` 的 945 条与 G1 轨迹）不受影响。
+  - 代价：多一份磁盘状态需要维护（格式版本号一旦不兼容必须递增 `SESSION_VERSION`）；
+    防抖窗口内的最后一次变更若进程被强杀仍会丢（退出路径有强制 flush 兜底，强杀无法兜）。
+  - 边界：不跨「不同路网文件」保留撤销栈（打开新文件即重写/清空旧会话落盘）；不做多会话历史；
+    不做恢复确认对话框（自动恢复 + 错误提示，用户可继续撤销或重新打开其他文件）。
+  - 已否证的备选：方案 A（不持久化撤销栈）只做一半，不满足目标；方案 B（`serde` derive）需新增依赖。
+
+- **证伪面（本 ADR 可能被什么推翻）**：
+  ① 若产品要求「放弃修改后仍保留可撤销历史」，则 Discard 的删盘处置须重定义（但那与「放弃」的语义冲突，
+     需用户裁决）；
+  ② 若将来 `NetworkEditModel` 长出 dirty setter（`src/` 侧改口径），`restored_dirty` 这条补偿通道应
+     退役并把 `dirty()` 收回单一来源，否则会出现两套脏语义；
+  ③ 若会话规模增长到 `undo` 上限 100 步也撑不住（单快照含整份 XML），须改成分片/增量格式并递增
+     `SESSION_VERSION`，届时本 ADR 的「整栈一次性写入」假设失效；
+  ④ 若 `prefs::config_dir()` 的平台回落链变化，`editor_session.json` 与 `prefs.json` 的同目录关系
+     须同步复核（当前共用同一函数，不各自实现）。

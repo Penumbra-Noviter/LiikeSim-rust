@@ -216,6 +216,11 @@ src/
 tools/         诊断/对照工具，见 §7
 scripts/       doc_sync.py（文档机械防漂移）
 runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
+gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/bench/smoke/inspect/interp/
+               signals/events/plot/fonts/net_picker/control/control_panel/results/results_panel/
+               chart_export/data_list/prefs/road_editor；模块清单与职责见 `README.md` 目录说明）
+  editor_persist.rs 路网编辑器会话持久化（ADR-19，批次 184）：`<config_dir>/editor_session.json`、
+               FNV-1a 64 源文件指纹、临时文件+rename 原子写、损坏/版本不符/源文件变化一律丢弃
 ```
 
 ### 机械标记：源码规模

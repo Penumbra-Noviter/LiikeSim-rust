@@ -777,7 +777,7 @@ merge 10.303→**9.940/9.956/10.229** ⇒ 验收 3/7 → **2/7 / 2/7 / 3/7**；e
 
 ## 6. 决策记录（ADR 摘要）
 
-> **2026-12-18 分卷**：ADR-1–ADR-11 全文已移至 `reference/adr.md`；**2026-12-19 新增 ADR-12**、**2026-12-20 新增 ADR-13 / ADR-14 / ADR-15**、**2026-12-22 新增 ADR-16 / ADR-17 / ADR-18**（全文同在该文件）；编号与标题不变，本文件只留索引。
+> **2026-12-18 分卷**：ADR-1–ADR-11 全文已移至 `reference/adr.md`；**2026-12-19 新增 ADR-12**、**2026-12-20 新增 ADR-13 / ADR-14 / ADR-15**、**2026-12-22 新增 ADR-16 / ADR-17 / ADR-18 / ADR-19**（全文同在该文件）；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -799,6 +799,7 @@ merge 10.303→**9.940/9.956/10.229** ⇒ 验收 3/7 → **2/7 / 2/7 / 3/7**；e
 | ADR-16 | `FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，按 id 升序，`angle` 为度口径）；`VIEW_SCHEMA_VERSION` 3→4（2026-12-22，批次 166 / P1-5，全自动档按推荐假设） |
 | ADR-17 | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
 | ADR-18 | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
+| ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
 
 ---
 
