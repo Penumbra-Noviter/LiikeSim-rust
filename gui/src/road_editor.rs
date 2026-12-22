@@ -16,7 +16,7 @@ use eframe::egui;
 use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, DroneRouteEdit, ExpectedSpeedEdit,
     GreenbeltEdit, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit,
-    PedAreaEdit, PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
+    PedAreaEdit, PedInputEdit, QueueCounterEdit, RouteEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
     StaticCarRouteEdit, TransectEdit, TrunkLineEdit, ZebraCrossingEdit, format_geom,
     parse_geom_text,
 };
@@ -4013,6 +4013,33 @@ pub fn pick_car_route_marker(
     best.map(|(_, _, marker)| marker)
 }
 
+/// 路段折线长（`RouteEdit::geom` 逐段累加）；折线不足两点或非有限 ⇒ `None`。
+///
+/// TD-245 的里程上界必须与**渲染侧**同源：`car_route_marker_world` 取首条车道中心线折线长，
+/// 而中心线就是这里的 `geom`。XML 的 `length` 属性可能与折线长有毫米级差异（实测默认路网
+/// road1 `length=209.24` vs 折线 `209.2325`），用 `length` 当上界会让 (折线长, length] 的
+/// 位置通过校验却渲染不出（原症状仍在）。
+fn route_polyline_len(route: &RouteEdit) -> Option<f64> {
+    if route.geom.len() < 2
+        || !route
+            .geom
+            .iter()
+            .all(|p| p.x.is_finite() && p.y.is_finite())
+    {
+        return None;
+    }
+    let mut total: f64 = 0.0;
+    for pair in route.geom.windows(2) {
+        let seg =
+            ((pair[1].x - pair[0].x).powi(2) + (pair[1].y - pair[0].y).powi(2)).sqrt();
+        if !seg.is_finite() {
+            return None;
+        }
+        total += seg;
+    }
+    (total.is_finite() && total > 0.0).then_some(total)
+}
+
 /// 在路段首条车道中心线上按弧长 `location` 取世界点、切向单位向量与路段宽度；越界/缺失返回 `None`。
 fn car_route_marker_world(
     view: &StaticView,
@@ -4262,9 +4289,10 @@ pub enum CanvasRightClick {
     None,
     /// 画布选线。
     PickCarRoute,
-    /// 删除命中的车辆路径标记（未命中时可继续尝试 [`Self::AddRsu`]，由调用方查
-    /// [`RoadEditor::canvas_rsu_add_enabled`] 决定）。
+    /// 删除命中的车辆路径标记（未命中时不做后续动作）。
     RemoveMarker,
+    /// 删除命中的车辆路径标记；未命中时继续尝试新增 RSU（两个开关同时开启）。
+    RemoveMarkerThenAddRsu,
     /// 新增 RSU。
     AddRsu,
 }
@@ -5267,16 +5295,28 @@ impl RoadEditor {
             if !location.is_finite() || location < 0.0 {
                 return Err(format!("画布标记位置非法: {location}"));
             }
-            // TD-245：按目标路段折线长做上界校验——超里程值会让 `car_route_marker_world`
-            // 返 `None`（标记不可见不可拾取），必须在写模型前拒绝，与读侧判据同源（`RouteEdit::length`）。
-            let road_len = session
+            // TD-245：按目标路段**折线长**做上界校验——超里程值会让 `car_route_marker_world`
+            // 返 `None`（标记不可见不可拾取）。判据与渲染侧同源（`route_polyline_len` = 车道中心线
+            // 折线长），容差 1e-6 与 `car_route_marker_world` 的 `location > total + 1e-6` 一致。
+            let route = session
                 .model
                 .routes()
                 .iter()
                 .find(|route| route.road_no == road_no)
-                .map(|route| route.length)
                 .ok_or_else(|| format!("画布标记目标路段不存在: {road_no}"))?;
-            if location > road_len {
+            let road_len = match route_polyline_len(route) {
+                Some(len) => len,
+                // 折线缺失/退化时渲染侧同样不可见 ⇒ 只有 0 是可达落点；这里仍以 `length` 兜底，
+                // 但要求它可用（否则任何位置都无法判定，直接拒绝而不是放行）。
+                None => {
+                    let fallback = route.length;
+                    if !fallback.is_finite() || fallback < 0.0 {
+                        return Err(format!("画布标记目标路段里程不可用: {road_no}"));
+                    }
+                    fallback
+                }
+            };
+            if location > road_len + 1e-6 {
                 return Err(format!(
                     "画布标记位置超出路段 {road_no} 的里程上界 {road_len}: {location}"
                 ));
@@ -5588,6 +5628,8 @@ impl RoadEditor {
     /// 画布右键的动作优先级（TD-249）：准入与优先级由编辑器单点判定。
     ///
     /// 顺序：画布选线 > 标记删除 > 新增 RSU；编辑器不可见时一律 `None`。
+    /// 两个开关同时开启时返回 [`CanvasRightClick::RemoveMarkerThenAddRsu`]——「标记未命中 ⇒
+    /// 回落新增 RSU」也是优先级的一部分，调用方不再自己查开关（review-187）。
     pub fn canvas_right_click(&self) -> CanvasRightClick {
         if !self.visible {
             return CanvasRightClick::None;
@@ -5599,7 +5641,8 @@ impl RoadEditor {
             self.car_route_marker_edit_enabled(),
             self.canvas_rsu_add_enabled(),
         ) {
-            (true, _) => CanvasRightClick::RemoveMarker,
+            (true, true) => CanvasRightClick::RemoveMarkerThenAddRsu,
+            (true, false) => CanvasRightClick::RemoveMarker,
             (false, true) => CanvasRightClick::AddRsu,
             (false, false) => CanvasRightClick::None,
         }
@@ -11776,9 +11819,12 @@ mod tests {
         ed.set_car_route_marker_edit(true);
         assert_eq!(
             ed.canvas_right_click(),
-            CanvasRightClick::RemoveMarker,
-            "标记删除优先于新增 RSU"
+            CanvasRightClick::RemoveMarkerThenAddRsu,
+            "两个开关同时开启：先删标记、未命中再新增 RSU"
         );
+        ed.set_canvas_rsu_add(false);
+        assert_eq!(ed.canvas_right_click(), CanvasRightClick::RemoveMarker);
+        ed.set_canvas_rsu_add(true);
         ed.set_car_route_picking(true);
         assert_eq!(
             ed.canvas_right_click(),
@@ -11812,6 +11858,33 @@ mod tests {
         ed.end_car_route_marker_drag();
         assert!(!ed.canvas_drag_active(), "两者都结束后复位");
         assert!(!ed.can_undo());
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-245（review-187 F1）：上界取**折线长**而非 XML `length` 属性，与渲染侧同源。
+    #[test]
+    fn move_car_route_marker_bound_follows_polyline_not_xml_length() {
+        // road1：`length="100.0"` 但折线只有 50 m —— 用 length 当上界会放行 (50, 100] 的不可见位置。
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes>
+          <route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;50,0,0]"/>
+        </routes><lanes>
+          <lane roadsegId="1" laneNo="1" nodeId="11" speed="20.0" width="10.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+        </lanes><carRoutes>
+          <carRoute carRouteNo="5" crName="路径A" roadNo="1" location="11" carClass="" allCarType="false" nodeId="0"/>
+        </carRoutes></root>"#;
+        let p = temp_file_with("car_route_marker_polyline", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let parent = CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: None,
+        };
+        let err = ed
+            .move_car_route_marker(parent, 1, 60.0)
+            .expect_err("超过折线长必须拒绝（即便 XML length=100）");
+        assert!(err.contains("里程上界"), "{err}");
+        ed.move_car_route_marker(parent, 1, 50.0)
+            .expect("等于折线长应允许");
         let _ = std::fs::remove_file(p);
     }
 

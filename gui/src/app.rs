@@ -834,7 +834,7 @@ impl GuiApp {
                     None => self.editor.canvas_pick_miss(),
                 }
             }
-            CanvasRightClick::RemoveMarker => {
+            CanvasRightClick::RemoveMarker | CanvasRightClick::RemoveMarkerThenAddRsu => {
                 let picked = match (&self.view.static_view, self.editor.canvas_car_route_state()) {
                     (Some(view), Some(state)) => road_editor::pick_car_route_marker(
                         &self.camera, rect, view, &state, pointer, 12.0,
@@ -845,8 +845,8 @@ impl GuiApp {
                     let _ = self.editor.remove_car_route_marker(marker);
                     return;
                 }
-                // 标记未命中时按优先级继续尝试「新增 RSU」（与 review-185 的分派语义一致）。
-                if self.editor.canvas_rsu_add_enabled() {
+                // 标记未命中：仅当编辑器判定「删除后仍要回落新增 RSU」时才写 RSU。
+                if mode == CanvasRightClick::RemoveMarkerThenAddRsu {
                     self.canvas_add_rsu_at_pointer(pointer, rect);
                 }
             }
@@ -984,7 +984,7 @@ impl GuiApp {
         let marker_drag_enabled = self.editor.visible
             && self.editor.edits_net(&self.net_path)
             && self.editor.car_route_marker_edit_enabled();
-        if marker_drag_enabled && self.geo_drag.is_none() {
+        if marker_drag_enabled && !self.editor.canvas_drag_active() {
             let pointer = response.interact_pointer_pos();
             if response.drag_started() {
                 // 命中判定用「按下点」：`drag_started` 帧的指针已移动出拖拽阈值（≥ 6 px），
