@@ -604,6 +604,7 @@ impl NetworkEditModel {
 
     /// 从已有文档构建编辑模型；字段缺失/非法时返回错误（不静默改写文档）。
     pub fn from_doc(doc: NetworkDoc) -> Result<Self, String> {
+        reject_duplicate_sections(&doc)?;
         let routes = read_routes(&doc)?;
         let lanes = read_lanes(&doc)?;
         let nodes = read_nodes(&doc)?;
@@ -654,6 +655,13 @@ impl NetworkEditModel {
     /// 底层只读文档（测试/序列化用）。
     pub fn doc(&self) -> &NetworkDoc {
         &self.doc
+    }
+
+    /// 底层文档可变引用：**仅供测试**构造「能进入模型、但删除后重读会失败」的不可达状态，
+    /// 用来钉死 TD-240 的「失败不改模型」不变量。
+    #[cfg(test)]
+    pub(crate) fn doc_mut(&mut self) -> &mut NetworkDoc {
+        &mut self.doc
     }
 
     /// 路段视图。
@@ -2934,6 +2942,9 @@ impl NetworkEditModel {
     }
 
     /// 删除主 `trunkLine`（按文档重读，前面还有则接任；删后无 `trunkLine` 返回 `None`）。
+    ///
+    /// TD-240：先在文档副本上删除并重读，成功后才整体替换 `self.doc`——重读失败时
+    /// 文档、`trunk_line`、`trunk_line_index` 与 `dirty` 全部保持调用前状态（失败不改模型）。
     pub fn remove_trunk_line(&mut self) -> Result<(), String> {
         if self.trunk_line.is_none() {
             return Err("当前路网没有 trunkLine".into());
@@ -2941,8 +2952,10 @@ impl NetworkEditModel {
         let index = self.trunk_line_index;
         let pos = nth_child_element_position(self.doc.root(), "trunkLine", index)
             .ok_or_else(|| format!("文档中找不到第 {index} 条 trunkLine"))?;
-        self.doc.root_mut().children.remove(pos);
-        let (main, new_index) = read_trunk_line(&self.doc)?;
+        let mut candidate = self.doc.clone();
+        candidate.root_mut().children.remove(pos);
+        let (main, new_index) = read_trunk_line(&candidate)?;
+        self.doc = candidate;
         self.trunk_line = main;
         self.trunk_line_index = new_index;
         self.dirty = true;
@@ -3155,6 +3168,51 @@ impl NetworkEditModel {
         validation.map_err(|err| format!("路网校验失败（未覆盖目标文件）: {err}"))?;
         self.save_to(path)
     }
+}
+
+/// 编辑器认识的顶层表段名（与各 `read_*` 的查找键一一对应）。
+///
+/// 不含 `trunkLine`：它是单元素表，`read_trunk_line` 按设计支持多条并取最后一条
+/// （删除后前一条接任），多副本不构成索引错位。
+const EDIT_TABLE_SECTIONS: &[&str] = &[
+    "routes",
+    "lanes",
+    "connectors",
+    "nodes",
+    "nonMotorizedVehicles",
+    "carInputs",
+    "dataCapturePoints",
+    "signalTimings",
+    "carRoutes",
+    "rsus",
+    "greenbelts",
+    "transects",
+    "queueCounters",
+    "expectedSpeeds",
+    "pedInfos",
+    "droneRoutes",
+];
+
+/// TD-241：已知表段在 `<root>` 下只允许一个副本。
+///
+/// 读侧一律按「第一个同名段」取值，写侧的索引/删除也按同一假设；出现多副本时模型与文档的
+/// 索引语义会永久错位（删首段后次段成孤儿行）。真实路网全部是单副本，故把多副本判为非法并
+/// 明确报错，而不是猜一种合并语义。未知段名不受影响。
+fn reject_duplicate_sections(doc: &NetworkDoc) -> Result<(), String> {
+    for name in EDIT_TABLE_SECTIONS {
+        let count = doc
+            .root()
+            .children
+            .iter()
+            .filter(|node| matches!(node, XmlNode::Element(element) if element.name == *name))
+            .count();
+        if count > 1 {
+            return Err(format!(
+                "路网中存在 {count} 个 <{name}> 段；同名表段只允许一个副本（请合并后重试）"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
@@ -6598,8 +6656,11 @@ mod tests {
         let _ = std::fs::remove_file(&out);
     }
 
+    /// TD-241 语义变更：同名表段多副本自本批起在**解析期**拒绝（此前是「容忍 + 只删首个空段」，
+    /// 本用例原名 `removing_last_car_route_keeps_later_duplicate_car_routes_section`）。
+    /// 保留本用例是为了钉死「多副本不再静默进入模型」——它替代旧的删除路径守卫。
     #[test]
-    fn removing_last_car_route_keeps_later_duplicate_car_routes_section() {
+    fn duplicate_car_routes_section_is_rejected_at_parse_time() {
         let xml = r#"<root>
   <routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/></routes>
   <carRoutes>
@@ -6609,13 +6670,9 @@ mod tests {
     <carRoute carRouteNo="2" crName="第二段保留" roadNo="1" location="0" carClass="" allCarType="false" nodeId="0"/>
   </carRoutes>
 </root>"#;
-        let mut model = NetworkEditModel::from_text(xml).expect("解析重复段");
-        assert_eq!(model.car_routes().len(), 1);
-        model.remove_car_route(0).expect("删除第一段最后一条父");
-        let out = model.doc().to_xml();
-        assert!(!out.contains("第一段"), "第一段应删除: {out}");
-        assert!(out.contains("第二段保留"), "后续同名 carRoutes 段不得被连带删除: {out}");
-        assert_eq!(out.matches("<carRoutes>").count(), 1, "{out}");
+        let err = NetworkEditModel::from_text(xml).expect_err("重复 carRoutes 段应拒绝");
+        assert!(err.contains("carRoutes"), "错误串应点名段名: {err}");
+        assert!(err.contains('2'), "错误串应给出副本数: {err}");
     }
 
     #[test]
@@ -7971,6 +8028,60 @@ mod tests {
         assert_eq!(model.trunk_line().expect("前一条接任").trunk_no, 1);
         model.remove_trunk_line().expect("删除前一条");
         assert!(model.trunk_line().is_none());
+    }
+
+    /// TD-240：重读失败时文档、模型与 dirty 全部保持调用前状态（不可达分支，用 doc_mut 注入）。
+    #[test]
+    fn remove_trunk_line_keeps_document_when_reread_fails() {
+        let xml = r#"<root>
+  <trunkLine trunkNo="1" trunkName="A" minEdgeId="1" maxEdgeId="2" minEdgeClo="3" maxEdgeClo="4"/>
+  <trunkLine trunkNo="2" trunkName="B" minEdgeId="5" maxEdgeId="6" minEdgeClo="7" maxEdgeClo="8"/>
+</root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("两条合法干线");
+        assert_eq!(model.trunk_line().expect("最后一条").trunk_no, 2);
+        // 注入：把前一条的 maxEdgeClo 删掉 ⇒ 删除末条后重读第 0 条失败。
+        {
+            let root = model.doc_mut().root_mut();
+            let first = root
+                .children
+                .iter_mut()
+                .find_map(|node| match node {
+                    XmlNode::Element(element) if element.name == "trunkLine" => Some(element),
+                    _ => None,
+                })
+                .expect("第一条 trunkLine");
+            first.remove_attr("maxEdgeClo");
+        }
+        let before_xml = model.doc().to_xml();
+        let before_trunk = model.trunk_line().cloned();
+        assert!(
+            model.remove_trunk_line().is_err(),
+            "重读失败必须返回 Err（不可达分支由本用例钉住）"
+        );
+        assert_eq!(model.doc().to_xml(), before_xml, "失败不得改文档");
+        assert_eq!(model.trunk_line(), before_trunk.as_ref(), "失败不得改模型视图");
+        assert!(!model.dirty(), "失败不得置 dirty");
+    }
+
+    /// TD-241：已知表段同名多副本 ⇒ 解析期拒绝并点名段名；未知段名重复不受影响。
+    #[test]
+    fn duplicate_known_table_sections_are_rejected() {
+        let err = NetworkEditModel::from_text(
+            r#"<root><routes/><droneRoutes/><droneRoutes><droneRoute startTime="1" endTime="2" dno="1"/></droneRoutes></root>"#,
+        )
+        .expect_err("两个 droneRoutes 段应拒绝");
+        assert!(err.contains("droneRoutes"), "错误串应点名段名: {err}");
+        assert!(err.contains('2'), "错误串应给出副本数: {err}");
+        // 未知段名重复仍可解析（不误伤未知 XML）。
+        NetworkEditModel::from_text(
+            r#"<root><routes/><unknownThing/><unknownThing/></root>"#,
+        )
+        .expect("未知段名重复不应拒绝");
+        // 单个表段仍正常。
+        NetworkEditModel::from_text(
+            r#"<root><droneRoutes><droneRoute startTime="1" endTime="2" dno="1"/></droneRoutes></root>"#,
+        )
+        .expect("单副本正常");
     }
 
     #[test]
