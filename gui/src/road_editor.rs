@@ -4157,6 +4157,9 @@ pub struct RoadEditor {
     persist_pending: bool,
     /// 待写变更首次被 `flush_persistence` 观察到的时刻（秒）；`None` 表示尚未起计时。
     persist_due_since: Option<f64>,
+    /// 会话快照文件路径覆盖（测试注入用）；`None` ⇒ 走
+    /// [`crate::editor_persist::session_path`]。
+    session_file_override: Option<PathBuf>,
 }
 
 /// 操作历史上限。
@@ -4182,6 +4185,7 @@ impl Default for RoadEditor {
             history: Vec::new(),
             persist_pending: false,
             persist_due_since: None,
+            session_file_override: None,
         }
     }
 }
@@ -4218,6 +4222,25 @@ impl RoadEditor {
     #[cfg(test)]
     fn persist_pending(&self) -> bool {
         self.persist_pending
+    }
+
+    /// 会话快照文件的生效路径：优先用 [`Self::set_session_file`] 注入的显式路径，
+    /// 否则回落到 `<配置目录>/editor_session.json`；取不到配置目录时为 `None`。
+    fn session_file(&self) -> Option<PathBuf> {
+        self.session_file_override
+            .clone()
+            .or_else(crate::editor_persist::session_path)
+    }
+
+    /// 把默认路径（[`Self::persist_default`] / [`Self::restore_default`] / Discard 退出删盘）
+    /// 重定向到显式文件。
+    ///
+    /// 测试专用：默认路径取决于进程配置目录（`LIIKESIM_GUI_CONFIG_DIR` 等环境变量），
+    /// 而 `std::env::set_var` 会污染同进程并行测试（Rust 2024 起为 `unsafe`）⇒ 用注入路径
+    /// 验证「默认路径」这条真实路径的行为。
+    #[cfg(test)]
+    fn set_session_file(&mut self, file: &Path) {
+        self.session_file_override = Some(file.to_path_buf());
     }
 
     /// 把当前会话序列化写入指定文件（ADR-19 payload）。
@@ -4308,9 +4331,10 @@ impl RoadEditor {
 
     /// 默认路径持久化（ADR-19）：无会话 / 干净且双栈皆空 ⇒ 删除文件；否则写盘。
     ///
+    /// 路径取 [`Self::session_file`]（默认 `editor_session.json`，测试可注入显式路径）；
     /// 取不到配置目录（`prefs::config_dir()` 为 `None`）⇒ `Err`。
     pub fn persist_default(&mut self) -> Result<(), String> {
-        let Some(file) = crate::editor_persist::session_path() else {
+        let Some(file) = self.session_file() else {
             return Err("无法确定配置目录，会话未持久化".into());
         };
         self.persist_default_to(&file)
@@ -4335,7 +4359,7 @@ impl RoadEditor {
 
     /// 默认路径恢复（无配置目录 ⇒ [`RestoreOutcome::None`]）。
     pub fn restore_default(&mut self) -> RestoreOutcome {
-        match crate::editor_persist::session_path() {
+        match self.session_file() {
             Some(file) => self.restore_from(&file),
             None => RestoreOutcome::None,
         }
@@ -4920,13 +4944,28 @@ impl RoadEditor {
             },
             EditorCloseChoice::Discard => {
                 self.close_intent = None;
-                if intent == EditorCloseIntent::HidePanel {
-                    let _ = self.reload();
+                match intent {
+                    EditorCloseIntent::HidePanel => {
+                        // 放弃修改 ⇒ 回到「打开时的磁盘状态」：`reload` 重建会话（干净、双栈皆空）
+                        // 并经 `open_path` 置待写标记，随后的落盘判据（干净且双栈空 ⇒ 删除）会把
+                        // 旧快照文件清掉。
+                        let _ = self.reload();
+                        Some(EditorCloseOutcome::HidePanel { reload: None })
+                    }
+                    EditorCloseIntent::ExitApp => {
+                        // ADR-19 失败处置：Discard 的语义是「丢弃未保存修改」⇒ 退出后不该再恢复
+                        // 被放弃的内容。已落盘的旧快照必须删除（否则下次启动会恢复一个与磁盘
+                        // 不一致的会话）；取不到配置目录时静默跳过。删除失败只记 `error`，
+                        // 不 panic、不阻止退出。
+                        self.clear_persist_pending();
+                        if let Some(file) = self.session_file() {
+                            if let Err(err) = crate::editor_persist::remove_session(&file) {
+                                self.error = Some(format!("删除编辑会话快照失败：{err}"));
+                            }
+                        }
+                        Some(EditorCloseOutcome::ExitApp)
+                    }
                 }
-                Some(match intent {
-                    EditorCloseIntent::HidePanel => EditorCloseOutcome::HidePanel { reload: None },
-                    EditorCloseIntent::ExitApp => EditorCloseOutcome::ExitApp,
-                })
             }
         }
     }
@@ -11806,6 +11845,91 @@ mod tests {
             RestoreOutcome::Restored { undo: 0, redo: 0 }
         );
         assert!(!again.dirty(), "保存后落盘的会话恢复出来必须是干净的");
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// ADR-19 失败处置补漏：`resolve_close(Discard)` + `ExitApp` 必须删除已落盘的会话快照，
+    /// 否则「放弃修改后退出」下次启动仍会恢复被放弃的内容。
+    #[test]
+    fn discard_on_exit_removes_persisted_session() {
+        let net = temp_file_with("discard_exit_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("discard_exit");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.set_session_file(&file);
+        ed.open_path(&net).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        assert!(ed.dirty(), "本用例要求会话脏");
+        ed.persist_default().unwrap();
+        assert!(file.is_file(), "前提：会话快照已落盘");
+
+        // 脏 ⇒ 先记待确认意图，再由用户选择「放弃修改」。
+        assert!(!ed.request_close(EditorCloseIntent::ExitApp), "脏关闭须先确认");
+        assert_eq!(ed.close_intent(), Some(EditorCloseIntent::ExitApp));
+        assert_eq!(
+            ed.resolve_close(EditorCloseChoice::Discard),
+            Some(EditorCloseOutcome::ExitApp)
+        );
+        assert!(!file.exists(), "Discard + ExitApp 必须删除已落盘的会话文件");
+        assert!(!ed.persist_pending(), "删除后不得留待写标记（否则退出冲刷会重写快照）");
+        assert!(ed.error.is_none(), "{:?}", ed.error);
+
+        // 下次启动：没有可恢复会话。
+        let mut fresh = RoadEditor::default();
+        fresh.set_session_file(&file);
+        assert_eq!(fresh.restore_default(), RestoreOutcome::None);
+        assert!(fresh.path().is_none());
+        assert!(!fresh.dirty());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// ADR-19 失败处置：`resolve_close(Discard)` + `HidePanel` 走 `reload()`（会话回到磁盘状态、
+    /// 双栈皆空）⇒ 下一次落盘判据删除快照文件，不再留旧快照。
+    #[test]
+    fn discard_on_hide_panel_also_drops_persisted_session() {
+        let net = temp_file_with("discard_hide_net", &snapshot_all_tables_xml());
+        let dir = temp_dir("discard_hide");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.set_session_file(&file);
+        ed.open_path(&net).unwrap();
+        assert!(
+            ed.apply_command(EditorCommand::ChangeLaneNum {
+                road_no: 1,
+                delta: 1
+            })
+            .mutated,
+            "{:?}",
+            ed.error
+        );
+        ed.persist_default().unwrap();
+        assert!(file.is_file(), "前提：会话快照已落盘");
+
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel), "脏关闭须先确认");
+        assert_eq!(
+            ed.resolve_close(EditorCloseChoice::Discard),
+            Some(EditorCloseOutcome::HidePanel { reload: None })
+        );
+        // reload 已把会话重置为「打开时的磁盘状态」：干净、双栈皆空。
+        assert!(!ed.dirty(), "放弃修改后会话必须干净");
+        assert!(!ed.can_undo() && !ed.can_redo(), "放弃修改后双栈必须皆空");
+        // 下一次落盘（app 帧末 flush / 退出冲刷）按删除判据处理。
+        ed.persist_default().unwrap();
+        assert!(!file.exists(), "干净且双栈空的会话不得保留旧快照文件");
+
+        let mut fresh = RoadEditor::default();
+        fresh.set_session_file(&file);
+        assert_eq!(fresh.restore_default(), RestoreOutcome::None);
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net);
     }
