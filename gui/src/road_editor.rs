@@ -7513,11 +7513,38 @@ mod tests {
             (egui::Id::unique(("road_editor_ped_input", 0usize, 0usize)), "行人输入"),
             (egui::Id::unique(("road_editor_ped_input_new", 0usize)), "行人输入新增表单"),
             (egui::Id::unique(("road_editor_zebra", 0usize, 0usize)), "斑马线"),
+            (egui::Id::unique(("road_editor_trunk_line_new", 0usize)), "干线新增表单"),
             (egui::Id::unique(("road_editor_trunk_line", 0usize, 0usize)), "干线"),
             (egui::Id::unique(("road_editor_drone_route", 0usize, 0usize)), "无人机航线"),
             (egui::Id::unique(("road_editor_drone_route_new", 0usize)), "无人机航线新增表单"),
         ];
         for (id, label) in cases {
+            // 干线两条用例互斥：既有行要 `session.trunk_line` 为 `Some`，新增表单要它为 `None`
+            // （只有 `else` 分支渲染 `("road_editor_trunk_line_new", field_idx)`）。
+            // `mini_xml()` 不含 `<trunkLine>`，但「新增应成功」循环已 `AddTrunkLine`，
+            // 故新增表单用例先把干线删掉再保存（基线随之干净），否则该 Id 所在 `.changed()`
+            // 分支不可达。每轮都经命令 + 保存摆状态，保持「编辑前干净、撤销栈为空」的前置。
+            let want_absent = id == egui::Id::unique(("road_editor_trunk_line_new", 0usize));
+            let has_trunk = ed.session.as_ref().unwrap().trunk_line.is_some();
+            if want_absent && has_trunk {
+                assert!(
+                    ed.apply_command(EditorCommand::RemoveTrunkLine).mutated,
+                    "{label}: 删除干线应成功: {:?}",
+                    ed.error
+                );
+                ed.save().expect("保存删除干线后的表");
+                assert!(
+                    ed.session.as_ref().unwrap().trunk_line.is_none(),
+                    "{label}: 删除后应无 trunkLine（新增表单才渲染）"
+                );
+            } else if !want_absent && !has_trunk {
+                assert!(
+                    ed.apply_command(EditorCommand::AddTrunkLine).mutated,
+                    "{label}: 新增干线应成功: {:?}",
+                    ed.error
+                );
+                ed.save().expect("保存新增干线后的表");
+            }
             assert!(!ed.dirty(), "{label}: 编辑前应干净");
             assert!(
                 ed.session.as_ref().unwrap().undo_stack.is_empty(),
@@ -8946,6 +8973,104 @@ mod tests {
             .any(|l| l.contains("无人机航线 删除")));
         assert!(ed.undo());
         assert_eq!(ed.session.as_ref().unwrap().drone_routes.len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// `diff_lines()` 的「干线 新增」分支（`(None, Some(n))`）此前无任何断言。
+    ///
+    /// 场景：基线有 `trunkLine` → 删除 → 保存（新基线无干线）→ 用新增表单默认值
+    /// `TrunkLineRow::empty()` 新增 → 差异必须是「干线 新增」且六字段与默认值一致；
+    /// 保存回读的 `<trunkLine>` 六属性也必须是默认值，且同批保存不动 `<droneRoutes>`。
+    #[test]
+    fn trunk_line_diff_reports_add_after_remove() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/><droneRoutes><droneRoute startTime="0" endTime="100" dno="1" dName="D1" start="1,2" end="3,4" speed="10" height="20" keep="x"/></droneRoutes></root>"#;
+        let p = temp_file_with("trunk_add_after_remove", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        // 删除干线 → diff 报「干线 删除」；保存后基线无干线，差异清空。
+        assert!(
+            ed.apply_command(EditorCommand::RemoveTrunkLine).mutated,
+            "{:?}",
+            ed.error
+        );
+        let lines = ed.diff_lines();
+        assert!(
+            lines.iter().any(|l| l.contains("干线 删除")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("干线 新增")),
+            "删除时不应报新增: {lines:?}"
+        );
+        ed.save().expect("保存删除干线后的表");
+        assert!(ed.session.as_ref().unwrap().trunk_line.is_none());
+        assert!(
+            ed.diff_lines().is_empty(),
+            "保存后无差异: {:?}",
+            ed.diff_lines()
+        );
+        // 新增（新增表单默认值 `TrunkLineRow::empty()`）→ diff 报「干线 新增」。
+        let defaults = (
+            "1".to_string(),
+            "干线".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+        );
+        let new_row = ed.session.as_ref().unwrap().new_trunk_line.clone();
+        assert_eq!(
+            (
+                new_row.trunk_no.clone(),
+                new_row.trunk_name.clone(),
+                new_row.max_edge_clo.clone(),
+                new_row.min_edge_clo.clone(),
+                new_row.max_edge_id.clone(),
+                new_row.min_edge_id.clone(),
+            ),
+            defaults,
+            "新增表单默认值变了：断言需同步（diff 文案依赖这些默认值）"
+        );
+        assert!(
+            ed.apply_command(EditorCommand::AddTrunkLine).mutated,
+            "{:?}",
+            ed.error
+        );
+        let lines = ed.diff_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("干线 新增: 编号1 名称\"干线\" 最小路段0 最大路段0 最小里程桩0 最大里程桩0")),
+            "{lines:?}"
+        );
+        // 保存并回读：`<trunkLine>` 六属性等于默认值；`<droneRoutes>` 与未知属性 keep 保留。
+        ed.save().expect("保存新增干线后的表");
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("<trunkLine"), "{raw}");
+        assert!(raw.contains(r#"trunkNo="1""#), "{raw}");
+        assert!(raw.contains(r#"trunkName="干线""#), "{raw}");
+        assert!(raw.contains("<droneRoutes>"), "{raw}");
+        assert!(raw.contains(r#"keep="x""#), "{raw}");
+        let model = NetworkEditModel::from_file(&p).unwrap();
+        let trunk = model.trunk_line().expect("回读 trunkLine");
+        assert_eq!(
+            (
+                trunk.trunk_no,
+                trunk.trunk_name.as_str(),
+                trunk.max_edge_clo,
+                trunk.min_edge_clo,
+                trunk.max_edge_id,
+                trunk.min_edge_id,
+            ),
+            (1, "干线", 0, 0, 0, 0),
+            "回读的六属性必须是新增表单默认值"
+        );
+        assert_eq!(model.drone_routes().len(), 1, "droneRoutes 应原样保留");
+        assert!(
+            ed.diff_lines().is_empty(),
+            "保存后无差异: {:?}",
+            ed.diff_lines()
+        );
         let _ = std::fs::remove_file(p);
     }
 
