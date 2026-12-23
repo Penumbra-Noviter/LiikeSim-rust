@@ -527,6 +527,44 @@ draft_row! {
     }
 }
 
+/// 表族 UI 区外壳（`[ui <style> ...]` 的样式分发）。
+/// `collapse` = 折叠区 + 字段提示 + `horizontal_wrapped` 行；`plain` = 分隔线 + 标题 + `horizontal` 行；
+/// `body` = 仅表体（调用方自己画折叠区、提示与扩展行）。
+macro_rules! family_ui_section {
+    (collapse $title:literal $salt:literal $small:literal, $ui:ident, |$b:ident| $body:block) => {
+        egui::CollapsingHeader::new($title)
+            .id_salt($salt)
+            .default_open(false)
+            .show($ui, |$b| {
+                $b.small($small);
+                $body
+            });
+    };
+    (plain $title:literal $salt:literal $small:literal, $ui:ident, |$b:ident| $body:block) => {{
+        $ui.separator();
+        $ui.label($title);
+        let $b = $ui;
+        $body
+    }};
+    (body $title:literal $salt:literal $small:literal, $ui:ident, |$b:ident| $body:block) => {{
+        let $b = $ui;
+        $body
+    }};
+}
+
+/// 表族 UI 行容器（`plain` 用 `horizontal`，其余用 `horizontal_wrapped`，与手写版一致）。
+macro_rules! family_ui_row {
+    (plain, $ui:ident, |$b:ident| $body:block) => {
+        $ui.horizontal(|$b| $body);
+    };
+    (collapse, $ui:ident, |$b:ident| $body:block) => {
+        $ui.horizontal_wrapped(|$b| $body);
+    };
+    (body, $ui:ident, |$b:ident| $body:block) => {
+        $ui.horizontal_wrapped(|$b| $body);
+    };
+}
+
 /// 每个顶层表族在这里同时声明表容器、对应的新增表单和行字段。
 /// 声明顺序锁定 v1 解码首错：先查全部表，再查全部表单。子行由父行保存。
 macro_rules! snapshot_families {
@@ -540,6 +578,10 @@ macro_rules! snapshot_families {
             $s_oa:ident $s_ou:ident $s_or:ident $s_absent:literal ])?
         $([ cmd manual $m_add:ident $m_upd:ident $m_rem:ident $m_label:literal
             $m_oa:ident $m_ou:ident $m_or:ident ])?
+        $([ ui $u_style:ident $u_title:literal $u_salt:literal $u_small:literal $u_prefix:literal
+            $u_fn:ident $u_action:ident $u_want:ident
+            $u_cmd_add:ident $u_cmd_upd:ident $u_cmd_rem:ident
+            $( $u_field:ident : $u_width:literal ),+ ])?
         { $($fields:tt)+ }
     )+) => {
         $( draft_row! { $row($edit) $(children $($children)+)? { $($fields)+ } } )+
@@ -613,6 +655,17 @@ macro_rules! snapshot_families {
             }
         }
 
+        /// 表族 UI 区产生的动作标志（`[ui ...]` 声明生成；`want_add_*` / `*_action`）。
+        #[derive(Default)]
+        struct TableUiFlags {
+            $(
+                $(
+                    $u_action: Option<(usize, bool)>,
+                    $u_want: bool,
+                )?
+            )+
+        }
+
         impl RoadEditor {
             /// 表族命令分派：命中返回 `Some`（走 `apply_table_command`，语义与改前逐族臂一致）；
             /// 未命中返回 `None` 交给 `apply_command_inner` 的特殊命令分支。
@@ -645,6 +698,41 @@ macro_rules! snapshot_families {
                     )+
                     _ => return None,
                 })
+            }
+
+            /// 表族 UI 动作分发（`[ui ...]` 声明生成）：新增 / 修改 / 删除三类按钮与状态机命令一一对应。
+            fn apply_table_ui_flags(
+                &mut self,
+                flags: TableUiFlags,
+                action: &mut Option<RoadEditorAction>,
+                history_barrier: &mut bool,
+                mutated: &mut bool,
+            ) {
+                $(
+                    $(
+                        if flags.$u_want {
+                            Self::merge_outcome(
+                                self.apply_command(EditorCommand::$u_cmd_add),
+                                action,
+                                history_barrier,
+                                mutated,
+                            );
+                        }
+                        if let Some((idx, remove)) = flags.$u_action {
+                            let command = if remove {
+                                EditorCommand::$u_cmd_rem(idx)
+                            } else {
+                                EditorCommand::$u_cmd_upd(idx)
+                            };
+                            Self::merge_outcome(
+                                self.apply_command(command),
+                                action,
+                                history_barrier,
+                                mutated,
+                            );
+                        }
+                    )?
+                )+
             }
         }
 
@@ -688,6 +776,80 @@ macro_rules! snapshot_families {
                             .ok_or_else(|| $s_absent.to_string())?
                             .parse()?;
                         self.model.$s_ou(edit)
+                    }
+                )?
+                $(
+                    /// 表族 UI 区（`[ui ...]` 声明生成；标题/提示/字段宽度/egui id 与手写版逐字一致）。
+                    fn $u_fn(
+                        &mut self,
+                        ui: &mut egui::Ui,
+                        flags: &mut TableUiFlags,
+                        draft_table_changed: &mut bool,
+                    ) {
+                        family_ui_section!($u_style $u_title $u_salt $u_small, ui, |sui| {
+                            for (idx, row) in self.$table.iter_mut().enumerate() {
+                                let mut remove = false;
+                                family_ui_row!($u_style, sui, |ui| {
+                                    for (field_idx, (val, w)) in [
+                                        $( (&mut row.$u_field, $u_width), )+
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(val)
+                                                    .id(egui::Id::unique((
+                                                        $u_prefix,
+                                                        idx,
+                                                        field_idx,
+                                                    )))
+                                                    .desired_width(w),
+                                            )
+                                            .changed()
+                                        {
+                                            *draft_table_changed = true;
+                                        }
+                                    }
+                                    if ui.button("应用").clicked() {
+                                        flags.$u_action = Some((idx, false));
+                                    }
+                                    if ui.button("删除").clicked() {
+                                        remove = true;
+                                    }
+                                });
+                                if remove {
+                                    flags.$u_action = Some((idx, true));
+                                }
+                            }
+                            family_ui_row!($u_style, sui, |ui| {
+                                ui.label("新增：");
+                                let row = &mut self.$form;
+                                for (field_idx, (val, w)) in [
+                                    $( (&mut row.$u_field, $u_width), )+
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(val)
+                                                .id(egui::Id::unique((
+                                                    concat!($u_prefix, "_new"),
+                                                    field_idx,
+                                                )))
+                                                .desired_width(w),
+                                        )
+                                        .changed()
+                                    {
+                                        *draft_table_changed = true;
+                                    }
+                                }
+                                if ui.button("新增").clicked() {
+                                    flags.$u_want = true;
+                                }
+                            });
+                        });
                     }
                 )?
             )+
@@ -752,6 +914,9 @@ snapshot_families! {
         [cmd list AddNmv UpdateNmv RemoveNmv "非机动车输入"
             add_nmv update_nmv remove_nmv
             add_nmv_input update_nmv_input remove_nmv_input]
+        [ui plain "非机动车输入（NMV）" "" "" "road_editor_nmv"
+            ui_nmv nmv_action want_add_nmv AddNmv UpdateNmv RemoveNmv
+            start_time:40.0, end_time:40.0, road_no:32.0, fino:32.0, fi_name:90.0, volume:45.0]
     {
         start_time: parse_i32("开始时间") = "0",
         end_time: parse_i32("结束时间") = "3600",
@@ -764,6 +929,11 @@ snapshot_families! {
         [cmd list AddCarInput UpdateCarInput RemoveCarInput "车辆输入"
             add_car_input update_car_input remove_car_input
             add_car_input update_car_input remove_car_input]
+        [ui collapse "车辆输入（carInputs）" "road_editor_car_inputs"
+            "字段：编号 cino / 名称 / 路段 / 节点 / 开始 / 结束 / 流量 / 大车% / 中型% / 小型%" "road_editor_car_input"
+            ui_car_inputs car_input_action want_add_car_input AddCarInput UpdateCarInput RemoveCarInput
+            cino:34.0, ci_name:80.0, road_no:30.0, node_id:30.0, start_time:40.0, end_time:40.0,
+            volume:45.0, big_car_ratio:42.0, mid_car_ratio:42.0, small_car_ratio:42.0]
     {
         cino: parse_i32("车辆输入编号") = "1",
         ci_name: text = "车辆输入1",
@@ -780,6 +950,10 @@ snapshot_families! {
         [cmd list AddCapturePoint UpdateCapturePoint RemoveCapturePoint "采集点"
             add_capture_point update_capture_point remove_capture_point
             add_capture_point update_capture_point remove_capture_point]
+        [ui collapse "数据采集点（dataCapturePoints）" "road_editor_capture_points"
+            "字段：编号 dcNo / 名称 / 位置 / 节点 / 路段 / 车道" "road_editor_capture"
+            ui_capture_points capture_point_action want_add_capture_point AddCapturePoint UpdateCapturePoint RemoveCapturePoint
+            dc_no:34.0, dc_name:110.0, location:55.0, node_id:34.0, road_no:34.0, lane_no:34.0]
     {
         dc_no: parse_i32("采集点编号") = "1",
         dc_name: text = "采集点1",
@@ -831,6 +1005,10 @@ snapshot_families! {
         [cmd list AddGreenbelt UpdateGreenbelt RemoveGreenbelt "绿化带"
             add_greenbelt update_greenbelt remove_greenbelt
             add_greenbelt update_greenbelt remove_greenbelt]
+        [ui collapse "绿化带（greenbelts）" "road_editor_greenbelts"
+            "字段：编号 / 宽度 / 几何（[x,y,z;…]，至少 2 点；只改已知属性，未知 XML 保留）" "road_editor_greenbelt"
+            ui_greenbelts greenbelt_action want_add_greenbelt AddGreenbelt UpdateGreenbelt RemoveGreenbelt
+            num:40.0, width:50.0, geom:280.0]
     {
         num: parse_i32("绿化带编号") = "1",
         width => greenbelt_width: parse_f64("绿化带宽度") = "3.5",
@@ -4852,20 +5030,13 @@ impl RoadEditor {
         let mut want_reload = false;
         let mut want_undo = false;
         let mut want_redo = false;
-        let mut want_add_nmv = false;
+        let mut table_flags = TableUiFlags::default();
         let mut recent_click: Option<PathBuf> = None;
-        let mut nmv_action: Option<(usize, bool)> = None;
-        let mut want_add_car_input = false;
-        let mut car_input_action: Option<(usize, bool)> = None;
-        let mut want_add_capture_point = false;
-        let mut capture_point_action: Option<(usize, bool)> = None;
         let mut want_add_signal_timing = false;
         let mut signal_timing_action: Option<(usize, bool)> = None;
         let mut want_add_rsu = false;
         let mut want_update_rsu = false;
         let mut want_remove_rsu = false;
-        let mut want_add_greenbelt = false;
-        let mut greenbelt_action: Option<(usize, bool)> = None;
         let mut want_add_transect = false;
         let mut transect_action: Option<(usize, bool)> = None;
         let mut want_add_queue_counter = false;
@@ -5288,239 +5459,12 @@ impl RoadEditor {
                 }
             });
 
-            ui.separator();
-            ui.label("非机动车输入（NMV）");
-            for (idx, row) in session.nmv.iter_mut().enumerate() {
-                let mut remove = false;
-                ui.horizontal(|ui| {
-                    for (field_idx, (val, w)) in [
-                        (&mut row.start_time, 40.0),
-                        (&mut row.end_time, 40.0),
-                        (&mut row.road_no, 32.0),
-                        (&mut row.fino, 32.0),
-                        (&mut row.fi_name, 90.0),
-                        (&mut row.volume, 45.0),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(val)
-                                    .id(egui::Id::unique(("road_editor_nmv", idx, field_idx)))
-                                    .desired_width(w),
-                            )
-                            .changed()
-                        {
-                            draft_table_changed = true;
-                        }
-                    }
-                    if ui.button("应用").clicked() {
-                        nmv_action = Some((idx, false));
-                    }
-                    if ui.button("删除").clicked() {
-                        remove = true;
-                    }
-                });
-                if remove {
-                    nmv_action = Some((idx, true));
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.label("新增：");
-                for (field_idx, (val, w)) in [
-                    (&mut session.new_nmv.start_time, 40.0),
-                    (&mut session.new_nmv.end_time, 40.0),
-                    (&mut session.new_nmv.road_no, 32.0),
-                    (&mut session.new_nmv.fino, 32.0),
-                    (&mut session.new_nmv.fi_name, 90.0),
-                    (&mut session.new_nmv.volume, 45.0),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(val)
-                                .id(egui::Id::unique(("road_editor_nmv_new", field_idx)))
-                                .desired_width(w),
-                        )
-                        .changed()
-                    {
-                        draft_table_changed = true;
-                    }
-                }
-                if ui.button("新增").clicked() {
-                    want_add_nmv = true;
-                }
-            });
+            session.ui_nmv(ui, &mut table_flags, &mut draft_table_changed);
 
             ui.separator();
-            egui::CollapsingHeader::new("车辆输入（carInputs）")
-                .id_salt("road_editor_car_inputs")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：编号 cino / 名称 / 路段 / 节点 / 开始 / 结束 / 流量 / 大车% / 中型% / 小型%");
-                    for (idx, row) in session.car_inputs.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.cino, 34.0),
-                                (&mut row.ci_name, 80.0),
-                                (&mut row.road_no, 30.0),
-                                (&mut row.node_id, 30.0),
-                                (&mut row.start_time, 40.0),
-                                (&mut row.end_time, 40.0),
-                                (&mut row.volume, 45.0),
-                                (&mut row.big_car_ratio, 42.0),
-                                (&mut row.mid_car_ratio, 42.0),
-                                (&mut row.small_car_ratio, 42.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_car_input",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                car_input_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            car_input_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_car_input;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.cino, 34.0),
-                            (&mut row.ci_name, 80.0),
-                            (&mut row.road_no, 30.0),
-                            (&mut row.node_id, 30.0),
-                            (&mut row.start_time, 40.0),
-                            (&mut row.end_time, 40.0),
-                            (&mut row.volume, 45.0),
-                            (&mut row.big_car_ratio, 42.0),
-                            (&mut row.mid_car_ratio, 42.0),
-                            (&mut row.small_car_ratio, 42.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_car_input_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_car_input = true;
-                        }
-                    });
-                });
+            session.ui_car_inputs(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("数据采集点（dataCapturePoints）")
-                .id_salt("road_editor_capture_points")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：编号 dcNo / 名称 / 位置 / 节点 / 路段 / 车道");
-                    for (idx, row) in session.capture_points.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.dc_no, 34.0),
-                                (&mut row.dc_name, 110.0),
-                                (&mut row.location, 55.0),
-                                (&mut row.node_id, 34.0),
-                                (&mut row.road_no, 34.0),
-                                (&mut row.lane_no, 34.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_capture",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                capture_point_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            capture_point_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_capture_point;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.dc_no, 34.0),
-                            (&mut row.dc_name, 110.0),
-                            (&mut row.location, 55.0),
-                            (&mut row.node_id, 34.0),
-                            (&mut row.road_no, 34.0),
-                            (&mut row.lane_no, 34.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_capture_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_capture_point = true;
-                        }
-                    });
-                });
+            session.ui_capture_points(ui, &mut table_flags, &mut draft_table_changed);
 
             egui::CollapsingHeader::new("RSU（rsus）")
                 .id_salt("road_editor_rsu")
@@ -5613,78 +5557,7 @@ impl RoadEditor {
                     }
                 });
 
-            egui::CollapsingHeader::new("绿化带（greenbelts）")
-                .id_salt("road_editor_greenbelts")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：编号 / 宽度 / 几何（[x,y,z;…]，至少 2 点；只改已知属性，未知 XML 保留）");
-                    for (idx, row) in session.greenbelts.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.num, 40.0),
-                                (&mut row.width, 50.0),
-                                (&mut row.geom, 280.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_greenbelt",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                greenbelt_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            greenbelt_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_greenbelt;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.num, 40.0),
-                            (&mut row.width, 50.0),
-                            (&mut row.geom, 280.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_greenbelt_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_greenbelt = true;
-                        }
-                    });
-                });
+            session.ui_greenbelts(ui, &mut table_flags, &mut draft_table_changed);
 
             egui::CollapsingHeader::new("断面（transects）")
                 .id_salt("road_editor_transects")
@@ -6695,69 +6568,7 @@ impl RoadEditor {
                 &mut mutated,
             );
         }
-        if want_add_nmv {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddNmv),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = nmv_action {
-            let command = if remove {
-                EditorCommand::RemoveNmv(idx)
-            } else {
-                EditorCommand::UpdateNmv(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_car_input {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddCarInput),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = car_input_action {
-            let command = if remove {
-                EditorCommand::RemoveCarInput(idx)
-            } else {
-                EditorCommand::UpdateCarInput(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_capture_point {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddCapturePoint),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = capture_point_action {
-            let command = if remove {
-                EditorCommand::RemoveCapturePoint(idx)
-            } else {
-                EditorCommand::UpdateCapturePoint(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
+        self.apply_table_ui_flags(table_flags, &mut action, &mut history_barrier, &mut mutated);
         if want_add_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddRsu),
@@ -6777,27 +6588,6 @@ impl RoadEditor {
         if want_remove_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveRsu),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_greenbelt {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddGreenbelt),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = greenbelt_action {
-            let command = if remove {
-                EditorCommand::RemoveGreenbelt(idx)
-            } else {
-                EditorCommand::UpdateGreenbelt(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -8268,6 +8058,63 @@ mod tests {
         assert!(ed.apply_command(EditorCommand::RemoveCarRoute(0)).mutated, "{:?}", ed.error);
         assert!(ed.session.as_ref().unwrap().car_routes.is_empty());
         let _ = std::fs::remove_file(p);
+    }
+
+    /// T-949Q1 验收：生成的分发表把 `[ui ...]` 族的动作标志映射为增/改/删命令（漏分发/交错即报错）。
+    #[test]
+    fn table_ui_flags_dispatch_every_generated_family() {
+        type Count = fn(&EditorSession) -> usize;
+        let cases: Vec<(
+            &str,
+            fn(bool) -> TableUiFlags,
+            fn(usize, bool) -> TableUiFlags,
+            Count,
+        )> = vec![
+            (
+                "非机动车输入",
+                |add| TableUiFlags { want_add_nmv: add, ..Default::default() },
+                |idx, remove| TableUiFlags { nmv_action: Some((idx, remove)), ..Default::default() },
+                |s| s.nmv.len(),
+            ),
+            (
+                "车辆输入",
+                |add| TableUiFlags { want_add_car_input: add, ..Default::default() },
+                |idx, remove| TableUiFlags { car_input_action: Some((idx, remove)), ..Default::default() },
+                |s| s.car_inputs.len(),
+            ),
+            (
+                "采集点",
+                |add| TableUiFlags { want_add_capture_point: add, ..Default::default() },
+                |idx, remove| TableUiFlags { capture_point_action: Some((idx, remove)), ..Default::default() },
+                |s| s.capture_points.len(),
+            ),
+            (
+                "绿化带",
+                |add| TableUiFlags { want_add_greenbelt: add, ..Default::default() },
+                |idx, remove| TableUiFlags { greenbelt_action: Some((idx, remove)), ..Default::default() },
+                |s| s.greenbelts.len(),
+            ),
+        ];
+        let xml = mini_xml();
+        for (label, add_flag, action_flag, count) in cases {
+            let p = temp_file_with("table_ui_flags", &xml);
+            let mut ed = RoadEditor::default();
+            ed.open_path(&p).unwrap();
+            let dispatch = |ed: &mut RoadEditor, flags: TableUiFlags| -> bool {
+                let mut action = None;
+                let mut barrier = false;
+                let mut mutated = false;
+                ed.apply_table_ui_flags(flags, &mut action, &mut barrier, &mut mutated);
+                mutated
+            };
+            assert!(dispatch(&mut ed, add_flag(true)), "{label}: 新增标志应命中分发");
+            assert_eq!(count(ed.session.as_ref().unwrap()), 1, "{label}: 新增后应有一行");
+            assert!(dispatch(&mut ed, action_flag(0, false)), "{label}: 修改标志应命中分发");
+            assert_eq!(count(ed.session.as_ref().unwrap()), 1, "{label}: 修改后仍有一行");
+            assert!(dispatch(&mut ed, action_flag(0, true)), "{label}: 删除标志应命中分发");
+            assert_eq!(count(ed.session.as_ref().unwrap()), 0, "{label}: 删除后应为空");
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]
