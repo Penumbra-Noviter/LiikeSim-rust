@@ -256,6 +256,26 @@
     }
 
     #[test]
+    fn panel_renders_headlessly_with_config_and_empty_result() {
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput {
+            screen_rect: Some(eframe::egui::Rect::from_min_size(
+                eframe::egui::Pos2::ZERO,
+                eframe::egui::vec2(1280.0, 830.0),
+            )),
+            ..Default::default()
+        };
+        let mut panel = ExperimentPanel::default();
+        panel.visible = true;
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            panel.window_ui(ui.ctx());
+        });
+        assert!(panel.visible);
+        assert_eq!(panel.config.task_count(), 54);
+        assert!(panel.result_path().is_none());
+    }
+
+    #[test]
     fn retry_uses_new_attempt_directory_and_keeps_old_attempt() {
         let tmp = scratch("exp-retry");
         let dir1 = tmp.join("attempt-1");

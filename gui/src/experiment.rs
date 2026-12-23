@@ -855,6 +855,7 @@ impl ExperimentPanel {
                     });
                 ui.label(format!("任务数预览：{}", self.config.task_count()));
                 ui.label(format!("只读时序（执行与校验一致）：{TIMING_LABEL}"));
+                ui.label("说明：sweep.py 的逐窗校验与 vsl_observe 重放只支持该标准时序，故此处不可改。");
                 ui.label("预计产物：每个任务 task.json + 日志；汇总 cases.csv / summary.csv / analysis.json / dashboard.html");
                 ui.separator();
                 ui.horizontal(|ui| {
