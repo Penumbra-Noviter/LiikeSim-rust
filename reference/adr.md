@@ -675,6 +675,9 @@
       以 `302528a` 生成的 v1 会话样本核对整栈恢复、再次保存及编辑后的撤销重做。
     - **阶段 4（命令/UI 骨架）**：`EditorCommand` 变体、`history_label`、`apply_command_inner`、
       `diff_lines`、UI 折叠区按族声明生成骨架。验收：无窗口测试可驱动全部族命令；GUI 测试绿。
+      批次 198（T-949O）起 `snapshot_families!` 追加 `[cmd list/single/manual …]` 子句，生成
+      `EditorCommand` 表族变体、`table_history_label` 与 `apply_table_family_command` 分派；
+      连接器/应急/配时导入导出/静态子行/保存预览等特殊命令保持手写。
     - **阶段 5（收口）**：删除逐族样板与重复测试，测试面收敛为参数化表族测试。
   - **不做的**：不改协议面（socket 68 条命令）；不改 `editor_session.json` 的 payload 形状/版本；
     不引 `serde`；不动默认仿真路径（`src/sim.rs` 零 diff，G1 逐字节）。

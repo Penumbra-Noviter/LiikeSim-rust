@@ -116,75 +116,7 @@ pub enum RestoreOutcome {
     Discarded(String),
 }
 
-/// 编辑器 UI 产生的状态机命令（与绘制分离，可在无窗口测试中直接驱动）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum EditorCommand {
-    Undo,
-    Redo,
-    ChangeLaneNum { road_no: i32, delta: i32 },
-    SelectConnector(usize),
-    AddConnector,
-    RemoveConnector,
-    RebuildConnectors,
-    ToggleEmergency(usize),
-    AddNmv,
-    UpdateNmv(usize),
-    RemoveNmv(usize),
-    AddCarInput,
-    UpdateCarInput(usize),
-    RemoveCarInput(usize),
-    AddCapturePoint,
-    UpdateCapturePoint(usize),
-    RemoveCapturePoint(usize),
-    AddRsu,
-    UpdateRsu,
-    RemoveRsu,
-    AddGreenbelt,
-    UpdateGreenbelt(usize),
-    RemoveGreenbelt(usize),
-    AddTransect,
-    UpdateTransect(usize),
-    RemoveTransect(usize),
-    AddQueueCounter,
-    UpdateQueueCounter(usize),
-    RemoveQueueCounter(usize),
-    AddExpectedSpeed,
-    UpdateExpectedSpeed(usize),
-    RemoveExpectedSpeed(usize),
-    AddPedArea,
-    UpdatePedArea(usize),
-    RemovePedArea(usize),
-    AddPedInput,
-    UpdatePedInput(usize),
-    RemovePedInput(usize),
-    AddZebraCrossing,
-    UpdateZebraCrossing(usize),
-    RemoveZebraCrossing(usize),
-    AddTrunkLine,
-    UpdateTrunkLine,
-    RemoveTrunkLine,
-    AddDroneRoute,
-    UpdateDroneRoute(usize),
-    RemoveDroneRoute(usize),
-    AddSignalTiming,
-    UpdateSignalTiming(usize),
-    RemoveSignalTiming(usize),
-    ImportSignalTimingXml(String),
-    ExportSignalTimingXml(String),
-    AddCarRoute,
-    UpdateCarRoute(usize),
-    RemoveCarRoute(usize),
-    AddStaticCarRoute(usize),
-    UpdateStaticCarRoute(usize, usize),
-    RemoveStaticCarRoute(usize, usize),
-    RequestSavePreview,
-    RequestSaveAsPreview(String),
-    ConfirmSavePreview,
-    RequestReload,
-    RequestOpenRecent(PathBuf),
-    ConfirmDiscard,
-    CancelDiscard,
-}
+// `EditorCommand` 枚举（含表族增/改/删变体）由下方 `snapshot_families!` 按族声明生成（ADR-20 阶段 4）。
 
 impl EditorCommand {
     /// 操作历史标签（顶栏「历史记录」显示用）。
@@ -198,53 +130,8 @@ impl EditorCommand {
             EditorCommand::RemoveConnector => "删除连接器",
             EditorCommand::RebuildConnectors => "重建连接器",
             EditorCommand::ToggleEmergency(_) => "切换应急车道",
-            EditorCommand::AddNmv => "新增非机动车输入",
-            EditorCommand::UpdateNmv(_) => "修改非机动车输入",
-            EditorCommand::RemoveNmv(_) => "删除非机动车输入",
-            EditorCommand::AddCarInput => "新增车辆输入",
-            EditorCommand::UpdateCarInput(_) => "修改车辆输入",
-            EditorCommand::RemoveCarInput(_) => "删除车辆输入",
-            EditorCommand::AddCapturePoint => "新增采集点",
-            EditorCommand::UpdateCapturePoint(_) => "修改采集点",
-            EditorCommand::RemoveCapturePoint(_) => "删除采集点",
-            EditorCommand::AddRsu => "新增 RSU",
-            EditorCommand::UpdateRsu => "修改 RSU",
-            EditorCommand::RemoveRsu => "删除 RSU",
-            EditorCommand::AddGreenbelt => "新增绿化带",
-            EditorCommand::UpdateGreenbelt(_) => "修改绿化带",
-            EditorCommand::RemoveGreenbelt(_) => "删除绿化带",
-            EditorCommand::AddTransect => "新增断面",
-            EditorCommand::UpdateTransect(_) => "修改断面",
-            EditorCommand::RemoveTransect(_) => "删除断面",
-            EditorCommand::AddQueueCounter => "新增排队计数器",
-            EditorCommand::UpdateQueueCounter(_) => "修改排队计数器",
-            EditorCommand::RemoveQueueCounter(_) => "删除排队计数器",
-            EditorCommand::AddExpectedSpeed => "新增期望速度",
-            EditorCommand::UpdateExpectedSpeed(_) => "修改期望速度",
-            EditorCommand::RemoveExpectedSpeed(_) => "删除期望速度",
-            EditorCommand::AddPedArea => "新增行人区",
-            EditorCommand::UpdatePedArea(_) => "修改行人区",
-            EditorCommand::RemovePedArea(_) => "删除行人区",
-            EditorCommand::AddPedInput => "新增行人输入",
-            EditorCommand::UpdatePedInput(_) => "修改行人输入",
-            EditorCommand::RemovePedInput(_) => "删除行人输入",
-            EditorCommand::AddZebraCrossing => "新增斑马线",
-            EditorCommand::UpdateZebraCrossing(_) => "修改斑马线",
-            EditorCommand::RemoveZebraCrossing(_) => "删除斑马线",
-            EditorCommand::AddTrunkLine => "新增干线",
-            EditorCommand::UpdateTrunkLine => "修改干线",
-            EditorCommand::RemoveTrunkLine => "删除干线",
-            EditorCommand::AddDroneRoute => "新增无人机航线",
-            EditorCommand::UpdateDroneRoute(_) => "修改无人机航线",
-            EditorCommand::RemoveDroneRoute(_) => "删除无人机航线",
-            EditorCommand::AddSignalTiming => "新增信号配时",
-            EditorCommand::UpdateSignalTiming(_) => "修改信号配时",
-            EditorCommand::RemoveSignalTiming(_) => "删除信号配时",
             EditorCommand::ImportSignalTimingXml(_) => "导入信号配时 XML",
             EditorCommand::ExportSignalTimingXml(_) => "导出信号配时 XML",
-            EditorCommand::AddCarRoute => "新增车辆路径",
-            EditorCommand::UpdateCarRoute(_) => "修改车辆路径",
-            EditorCommand::RemoveCarRoute(_) => "删除车辆路径",
             EditorCommand::AddStaticCarRoute(_) => "新增静态车辆路径",
             EditorCommand::UpdateStaticCarRoute(_, _) => "修改静态车辆路径",
             EditorCommand::RemoveStaticCarRoute(_, _) => "删除静态车辆路径",
@@ -255,6 +142,7 @@ impl EditorCommand {
             EditorCommand::RequestOpenRecent(_) => "打开最近路网",
             EditorCommand::ConfirmDiscard => "放弃修改",
             EditorCommand::CancelDiscard => "取消放弃修改",
+            _ => self.table_history_label(),
         }
     }
 }
@@ -644,9 +532,121 @@ draft_row! {
 macro_rules! snapshot_families {
     ($(
         $table:ident, $form:ident: $container:ident $row:ident($edit:ident)
-        $([ $($children:tt)+ ])? { $($fields:tt)+ }
+        $([ children $($children:tt)+ ])?
+        $([ cmd list $l_add:ident $l_upd:ident $l_rem:ident $l_label:literal
+            $l_oa:ident $l_ou:ident $l_or:ident
+            $l_ma:ident $l_mu:ident $l_mr:ident ])?
+        $([ cmd single $s_add:ident $s_upd:ident $s_rem:ident $s_label:literal
+            $s_oa:ident $s_ou:ident $s_or:ident $s_absent:literal ])?
+        $([ cmd manual $m_add:ident $m_upd:ident $m_rem:ident $m_label:literal
+            $m_oa:ident $m_ou:ident $m_or:ident ])?
+        { $($fields:tt)+ }
     )+) => {
-        $( draft_row! { $row($edit) $($($children)+)? { $($fields)+ } } )+
+        $( draft_row! { $row($edit) $(children $($children)+)? { $($fields)+ } } )+
+
+        /// 编辑器 UI 产生的状态机命令（与绘制分离，可在无窗口测试中直接驱动）。
+        /// 表族变体（增/改/删）由 `snapshot_families!` 的 `[cmd ...]` 声明生成（ADR-20 阶段 4）。
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum EditorCommand {
+            Undo,
+            Redo,
+            ChangeLaneNum { road_no: i32, delta: i32 },
+            SelectConnector(usize),
+            AddConnector,
+            RemoveConnector,
+            RebuildConnectors,
+            ToggleEmergency(usize),
+            $(
+                $(
+                    $l_add,
+                    $l_upd(usize),
+                    $l_rem(usize),
+                )?
+                $(
+                    $s_add,
+                    $s_upd,
+                    $s_rem,
+                )?
+                $(
+                    $m_add,
+                    $m_upd(usize),
+                    $m_rem(usize),
+                )?
+            )+
+            ImportSignalTimingXml(String),
+            ExportSignalTimingXml(String),
+            AddStaticCarRoute(usize),
+            UpdateStaticCarRoute(usize, usize),
+            RemoveStaticCarRoute(usize, usize),
+            RequestSavePreview,
+            RequestSaveAsPreview(String),
+            ConfirmSavePreview,
+            RequestReload,
+            RequestOpenRecent(PathBuf),
+            ConfirmDiscard,
+            CancelDiscard,
+        }
+
+        impl EditorCommand {
+            /// 表族命令的历史标签（`[cmd ...]` 声明生成；与改前逐字一致）。
+            fn table_history_label(&self) -> &'static str {
+                match self {
+                    $(
+                        $(
+                            EditorCommand::$l_add => concat!("新增", $l_label),
+                            EditorCommand::$l_upd(_) => concat!("修改", $l_label),
+                            EditorCommand::$l_rem(_) => concat!("删除", $l_label),
+                        )?
+                        $(
+                            EditorCommand::$s_add => concat!("新增", $s_label),
+                            EditorCommand::$s_upd => concat!("修改", $s_label),
+                            EditorCommand::$s_rem => concat!("删除", $s_label),
+                        )?
+                        $(
+                            EditorCommand::$m_add => concat!("新增", $m_label),
+                            EditorCommand::$m_upd(_) => concat!("修改", $m_label),
+                            EditorCommand::$m_rem(_) => concat!("删除", $m_label),
+                        )?
+                    )+
+                    _ => unreachable!("表族命令的历史标签由 snapshot_families! 声明生成"),
+                }
+            }
+        }
+
+        impl RoadEditor {
+            /// 表族命令分派：命中返回 `Some`（走 `apply_table_command`，语义与改前逐族臂一致）；
+            /// 未命中返回 `None` 交给 `apply_command_inner` 的特殊命令分支。
+            fn apply_table_family_command(&mut self, command: &EditorCommand) -> Option<CommandOutcome> {
+                Some(match command {
+                    $(
+                        $(
+                            EditorCommand::$l_add => self.apply_table_command(|s| s.$l_oa()),
+                            EditorCommand::$l_upd(index) => {
+                                self.apply_table_command(|s| s.$l_ou(*index))
+                            }
+                            EditorCommand::$l_rem(index) => {
+                                self.apply_table_command(|s| s.$l_or(*index))
+                            }
+                        )?
+                        $(
+                            EditorCommand::$s_add => self.apply_table_command(|s| s.$s_oa()),
+                            EditorCommand::$s_upd => self.apply_table_command(|s| s.$s_ou()),
+                            EditorCommand::$s_rem => self.apply_table_command(|s| s.$s_or()),
+                        )?
+                        $(
+                            EditorCommand::$m_add => self.apply_table_command(|s| s.$m_oa()),
+                            EditorCommand::$m_upd(index) => {
+                                self.apply_table_command(|s| s.$m_ou(*index))
+                            }
+                            EditorCommand::$m_rem(index) => {
+                                self.apply_table_command(|s| s.$m_or(*index))
+                            }
+                        )?
+                    )+
+                    _ => return None,
+                })
+            }
+        }
 
         /// 撤销、重做、保存前差异和持久化共用。表单原文也参与撤销（TD-238）。
         #[derive(Clone)]
@@ -703,7 +703,11 @@ macro_rules! snapshot_families {
 }
 
 snapshot_families! {
-    nmv, new_nmv: Vec NmvRow(NmvInputEdit) {
+    nmv, new_nmv: Vec NmvRow(NmvInputEdit)
+        [cmd list AddNmv UpdateNmv RemoveNmv "非机动车输入"
+            add_nmv update_nmv remove_nmv
+            add_nmv_input update_nmv_input remove_nmv_input]
+    {
         start_time: parse_i32("开始时间") = "0",
         end_time: parse_i32("结束时间") = "3600",
         road_no: parse_i32("路段号") = "1",
@@ -711,7 +715,11 @@ snapshot_families! {
         fi_name: text = "非机动车输入1",
         volume: parse_i32("流量") = "100",
     }
-    car_inputs, new_car_input: Vec CarInputRow(CarInputEdit) {
+    car_inputs, new_car_input: Vec CarInputRow(CarInputEdit)
+        [cmd list AddCarInput UpdateCarInput RemoveCarInput "车辆输入"
+            add_car_input update_car_input remove_car_input
+            add_car_input update_car_input remove_car_input]
+    {
         cino: parse_i32("车辆输入编号") = "1",
         ci_name: text = "车辆输入1",
         road_no: parse_i32("路段号") = "1",
@@ -723,7 +731,11 @@ snapshot_families! {
         mid_car_ratio: text = "0%",
         small_car_ratio: text = "100%",
     }
-    capture_points, new_capture_point: Vec CapturePointRow(CapturePointEdit) {
+    capture_points, new_capture_point: Vec CapturePointRow(CapturePointEdit)
+        [cmd list AddCapturePoint UpdateCapturePoint RemoveCapturePoint "采集点"
+            add_capture_point update_capture_point remove_capture_point
+            add_capture_point update_capture_point remove_capture_point]
+    {
         dc_no: parse_i32("采集点编号") = "1",
         dc_name: text = "采集点1",
         location: parse_f64("位置") = "0",
@@ -731,7 +743,11 @@ snapshot_families! {
         road_no: parse_i32("路段号") = "1",
         lane_no: parse_i32("车道号") = "1",
     }
-    signal_timings, new_signal_timing: Vec SignalTimingRow(SignalTimingEdit) {
+    signal_timings, new_signal_timing: Vec SignalTimingRow(SignalTimingEdit)
+        [cmd list AddSignalTiming UpdateSignalTiming RemoveSignalTiming "信号配时"
+            add_signal_timing update_signal_timing remove_signal_timing
+            add_signal_timing update_signal_timing remove_signal_timing]
+    {
         node_id: parse_i32("节点号") = "1",
         phase_no: parse_i32("相位号") = "1",
         phase_name: text = "相位1",
@@ -742,7 +758,10 @@ snapshot_families! {
         offset: parse_i32("相位差") = "0",
     }
     car_routes, new_car_route: Vec CarRouteRow(CarRouteEdit)
-        [children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no] {
+        [children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no]
+        [cmd manual AddCarRoute UpdateCarRoute RemoveCarRoute "车辆路径"
+            add_car_route update_car_route remove_car_route]
+    {
         car_route_no: parse_i32("车辆路径编号") = "1",
         cr_name: text = "车辆路径",
         road_no: parse_i32("起点路段号") = "1",
@@ -751,7 +770,10 @@ snapshot_families! {
         all_car_type: bool = false,
         node_id: parse_i32("节点号") = "0",
     }
-    rsu, new_rsu: Option RsuRow(RsuEdit) {
+    rsu, new_rsu: Option RsuRow(RsuEdit)
+        [cmd single AddRsu UpdateRsu RemoveRsu " RSU"
+            add_rsu update_rsu remove_rsu "当前路网没有 RSU"]
+    {
         name: text = "RSU_1",
         rsu_no: parse_i32("RSU 编号") = "1",
         x: parse_f64("RSU x") = "0",
@@ -760,12 +782,20 @@ snapshot_families! {
         road_no: parse_i32("RSU 路段号") = "1",
         enabled: bool = true,
     }
-    greenbelts, new_greenbelt: Vec GreenbeltRow(GreenbeltEdit) {
+    greenbelts, new_greenbelt: Vec GreenbeltRow(GreenbeltEdit)
+        [cmd list AddGreenbelt UpdateGreenbelt RemoveGreenbelt "绿化带"
+            add_greenbelt update_greenbelt remove_greenbelt
+            add_greenbelt update_greenbelt remove_greenbelt]
+    {
         num: parse_i32("绿化带编号") = "1",
         width => greenbelt_width: parse_f64("绿化带宽度") = "3.5",
         geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
     }
-    transects, new_transect: Vec TransectRow(TransectEdit) {
+    transects, new_transect: Vec TransectRow(TransectEdit)
+        [cmd list AddTransect UpdateTransect RemoveTransect "断面"
+            add_transect update_transect remove_transect
+            add_transect update_transect remove_transect]
+    {
         road_no: parse_i32("断面路段号") = "1",
         transect_no: parse_i32("断面编号") = "1",
         name => transect_name: text = "",
@@ -773,7 +803,11 @@ snapshot_families! {
         coordinates: text = "",
         section_index: parse_i32("断面段索引") = "0",
     }
-    queue_counters, new_queue_counter: Vec QueueCounterRow(QueueCounterEdit) {
+    queue_counters, new_queue_counter: Vec QueueCounterRow(QueueCounterEdit)
+        [cmd list AddQueueCounter UpdateQueueCounter RemoveQueueCounter "排队计数器"
+            add_queue_counter update_queue_counter remove_queue_counter
+            add_queue_counter update_queue_counter remove_queue_counter]
+    {
         id: parse_i32("排队计数器 ID") = "1",
         road_no: parse_i32("排队计数器路段号") = "1",
         qc_no: parse_i32("排队计数器编号") = "1",
@@ -781,7 +815,11 @@ snapshot_families! {
         location: parse_f64("排队计数器位置") = "0",
         node_id: parse_i32("排队计数器路口") = "0",
     }
-    expected_speeds, new_expected_speed: Vec ExpectedSpeedRow(ExpectedSpeedEdit) {
+    expected_speeds, new_expected_speed: Vec ExpectedSpeedRow(ExpectedSpeedEdit)
+        [cmd list AddExpectedSpeed UpdateExpectedSpeed RemoveExpectedSpeed "期望速度"
+            add_expected_speed update_expected_speed remove_expected_speed
+            add_expected_speed update_expected_speed remove_expected_speed]
+    {
         id: parse_i32("期望速度 ID") = "1",
         start_time: parse_i32("期望速度起始时间") = "0",
         end_time: parse_i32("期望速度结束时间") = "0",
@@ -798,20 +836,32 @@ snapshot_families! {
         d6 => es_distribution6: text = "",
         node_id: parse_i32("期望速度路口") = "0",
     }
-    ped_areas, new_ped_area: Vec PedAreaRow(PedAreaEdit) {
+    ped_areas, new_ped_area: Vec PedAreaRow(PedAreaEdit)
+        [cmd list AddPedArea UpdatePedArea RemovePedArea "行人区"
+            add_ped_area update_ped_area remove_ped_area
+            add_ped_area update_ped_area remove_ped_area]
+    {
         id: parse_i32("行人区编号") = "1",
         length: parse_f64("行人区边长") = "10",
         x: parse_f64("行人区 x") = "0",
         y: parse_f64("行人区 y") = "0",
     }
-    ped_inputs, new_ped_input: Vec PedInputRow(PedInputEdit) {
+    ped_inputs, new_ped_input: Vec PedInputRow(PedInputEdit)
+        [cmd list AddPedInput UpdatePedInput RemovePedInput "行人输入"
+            add_ped_input update_ped_input remove_ped_input
+            add_ped_input update_ped_input remove_ped_input]
+    {
         area_id: parse_i32("行人输入行人区") = "1",
         node_id: parse_i32("行人输入路口") = "0",
         start_time: parse_i32("行人输入起始时间") = "0",
         end_time: parse_i32("行人输入结束时间") = "0",
         volume: parse_i32("行人输入人次") = "0",
     }
-    zebra_crossings, new_zebra: Vec ZebraRow(ZebraCrossingEdit) {
+    zebra_crossings, new_zebra: Vec ZebraRow(ZebraCrossingEdit)
+        [cmd list AddZebraCrossing UpdateZebraCrossing RemoveZebraCrossing "斑马线"
+            add_zebra_crossing update_zebra_crossing remove_zebra_crossing
+            add_zebra_crossing update_zebra_crossing remove_zebra_crossing]
+    {
         id: parse_i32("斑马线编号") = "1",
         node_id: parse_i32("斑马线路口") = "0",
         road_no: parse_i32("斑马线路段") = "1",
@@ -822,7 +872,10 @@ snapshot_families! {
         area1_id: parse_i32("斑马线区域1") = "0",
         area2_id: parse_i32("斑马线区域2") = "0",
     }
-    trunk_line, new_trunk_line: Option TrunkLineRow(TrunkLineEdit) {
+    trunk_line, new_trunk_line: Option TrunkLineRow(TrunkLineEdit)
+        [cmd single AddTrunkLine UpdateTrunkLine RemoveTrunkLine "干线"
+            add_trunk_line update_trunk_line remove_trunk_line "当前路网没有 trunkLine"]
+    {
         trunk_no: parse_i32("干线编号") = "1",
         trunk_name: text = "干线",
         max_edge_clo: parse_i32("干线最大里程桩") = "0",
@@ -830,7 +883,11 @@ snapshot_families! {
         max_edge_id: parse_i32("干线最大路段号") = "0",
         min_edge_id: parse_i32("干线最小路段号") = "0",
     }
-    drone_routes, new_drone_route: Vec DroneRouteRow(DroneRouteEdit) {
+    drone_routes, new_drone_route: Vec DroneRouteRow(DroneRouteEdit)
+        [cmd list AddDroneRoute UpdateDroneRoute RemoveDroneRoute "无人机航线"
+            add_drone_route update_drone_route remove_drone_route
+            add_drone_route update_drone_route remove_drone_route]
+    {
         start_time: parse_i32("航线开始时间") = "0",
         end_time: parse_i32("航线结束时间") = "3600",
         dno: parse_i32("无人机编号") = "1",
@@ -3903,6 +3960,9 @@ impl RoadEditor {
 
     /// 执行一条 UI 命令：把绘制层与撤销/消息/错误状态机分离，便于无窗口测试直接驱动。
     fn apply_command_inner(&mut self, command: EditorCommand) -> CommandOutcome {
+        if let Some(outcome) = self.apply_table_family_command(&command) {
+            return outcome;
+        }
         match command {
             EditorCommand::Undo => {
                 if self.undo() {
@@ -4005,96 +4065,6 @@ impl RoadEditor {
                     }
                 }
             }
-            EditorCommand::AddNmv => self.apply_table_command(|s| s.add_nmv()),
-            EditorCommand::UpdateNmv(index) => {
-                self.apply_table_command(|s| s.update_nmv(index))
-            }
-            EditorCommand::RemoveNmv(index) => {
-                self.apply_table_command(|s| s.remove_nmv(index))
-            }
-            EditorCommand::AddCarInput => self.apply_table_command(|s| s.add_car_input()),
-            EditorCommand::UpdateCarInput(index) => {
-                self.apply_table_command(|s| s.update_car_input(index))
-            }
-            EditorCommand::RemoveCarInput(index) => {
-                self.apply_table_command(|s| s.remove_car_input(index))
-            }
-            EditorCommand::AddCapturePoint => self.apply_table_command(|s| s.add_capture_point()),
-            EditorCommand::UpdateCapturePoint(index) => {
-                self.apply_table_command(|s| s.update_capture_point(index))
-            }
-            EditorCommand::RemoveCapturePoint(index) => {
-                self.apply_table_command(|s| s.remove_capture_point(index))
-            }
-            EditorCommand::AddRsu => self.apply_table_command(|s| s.add_rsu()),
-            EditorCommand::UpdateRsu => self.apply_table_command(|s| s.update_rsu()),
-            EditorCommand::RemoveRsu => self.apply_table_command(|s| s.remove_rsu()),
-            EditorCommand::AddGreenbelt => self.apply_table_command(|s| s.add_greenbelt()),
-            EditorCommand::UpdateGreenbelt(index) => {
-                self.apply_table_command(|s| s.update_greenbelt(index))
-            }
-            EditorCommand::RemoveGreenbelt(index) => {
-                self.apply_table_command(|s| s.remove_greenbelt(index))
-            }
-            EditorCommand::AddTransect => self.apply_table_command(|s| s.add_transect()),
-            EditorCommand::UpdateTransect(index) => {
-                self.apply_table_command(|s| s.update_transect(index))
-            }
-            EditorCommand::RemoveTransect(index) => {
-                self.apply_table_command(|s| s.remove_transect(index))
-            }
-            EditorCommand::AddQueueCounter => self.apply_table_command(|s| s.add_queue_counter()),
-            EditorCommand::UpdateQueueCounter(index) => {
-                self.apply_table_command(|s| s.update_queue_counter(index))
-            }
-            EditorCommand::RemoveQueueCounter(index) => {
-                self.apply_table_command(|s| s.remove_queue_counter(index))
-            }
-            EditorCommand::AddExpectedSpeed => self.apply_table_command(|s| s.add_expected_speed()),
-            EditorCommand::UpdateExpectedSpeed(index) => {
-                self.apply_table_command(|s| s.update_expected_speed(index))
-            }
-            EditorCommand::RemoveExpectedSpeed(index) => {
-                self.apply_table_command(|s| s.remove_expected_speed(index))
-            }
-            EditorCommand::AddPedArea => self.apply_table_command(|s| s.add_ped_area()),
-            EditorCommand::UpdatePedArea(index) => {
-                self.apply_table_command(|s| s.update_ped_area(index))
-            }
-            EditorCommand::RemovePedArea(index) => {
-                self.apply_table_command(|s| s.remove_ped_area(index))
-            }
-            EditorCommand::AddPedInput => self.apply_table_command(|s| s.add_ped_input()),
-            EditorCommand::UpdatePedInput(index) => {
-                self.apply_table_command(|s| s.update_ped_input(index))
-            }
-            EditorCommand::RemovePedInput(index) => {
-                self.apply_table_command(|s| s.remove_ped_input(index))
-            }
-            EditorCommand::AddZebraCrossing => self.apply_table_command(|s| s.add_zebra_crossing()),
-            EditorCommand::UpdateZebraCrossing(index) => {
-                self.apply_table_command(|s| s.update_zebra_crossing(index))
-            }
-            EditorCommand::RemoveZebraCrossing(index) => {
-                self.apply_table_command(|s| s.remove_zebra_crossing(index))
-            }
-            EditorCommand::AddTrunkLine => self.apply_table_command(|s| s.add_trunk_line()),
-            EditorCommand::UpdateTrunkLine => self.apply_table_command(|s| s.update_trunk_line()),
-            EditorCommand::RemoveTrunkLine => self.apply_table_command(|s| s.remove_trunk_line()),
-            EditorCommand::AddDroneRoute => self.apply_table_command(|s| s.add_drone_route()),
-            EditorCommand::UpdateDroneRoute(index) => {
-                self.apply_table_command(|s| s.update_drone_route(index))
-            }
-            EditorCommand::RemoveDroneRoute(index) => {
-                self.apply_table_command(|s| s.remove_drone_route(index))
-            }
-            EditorCommand::AddSignalTiming => self.apply_table_command(|s| s.add_signal_timing()),
-            EditorCommand::UpdateSignalTiming(index) => {
-                self.apply_table_command(|s| s.update_signal_timing(index))
-            }
-            EditorCommand::RemoveSignalTiming(index) => {
-                self.apply_table_command(|s| s.remove_signal_timing(index))
-            }
             EditorCommand::ImportSignalTimingXml(path) => {
                 let ok = self
                     .transact(
@@ -4124,13 +4094,6 @@ impl RoadEditor {
                     }
                 }
                 CommandOutcome::default()
-            }
-            EditorCommand::AddCarRoute => self.apply_table_command(|s| s.add_car_route()),
-            EditorCommand::UpdateCarRoute(index) => {
-                self.apply_table_command(|s| s.update_car_route(index))
-            }
-            EditorCommand::RemoveCarRoute(index) => {
-                self.apply_table_command(|s| s.remove_car_route(index))
             }
             EditorCommand::AddStaticCarRoute(parent) => {
                 self.apply_table_command(|s| s.add_static_car_route(parent))
@@ -4214,6 +4177,7 @@ impl RoadEditor {
                 self.cancel_discard();
                 CommandOutcome::default()
             }
+            _ => unreachable!("表族命令应由 apply_table_family_command 分派"),
         }
     }
 
@@ -8472,6 +8436,89 @@ mod tests {
             typed,
             "重做必须恢复新增表单草稿文本"
         );
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// T-949O 验收：无窗口测试可驱动全部族命令（增/改/删，含单值族与车辆路径父子）。
+    /// 生成的分派臂若与声明脱节（例如改/删调用对调），本测试会逐族报错。
+    #[test]
+    fn every_family_command_is_driveable_without_window() {
+        type RowCount = fn(&EditorSession) -> usize;
+        let run = |xml: &str,
+                   cases: Vec<(&str, EditorCommand, EditorCommand, EditorCommand, RowCount)>| {
+            for (label, add, update, remove, count) in cases {
+                let p = temp_file_with("family_cmd", xml);
+                let mut ed = RoadEditor::default();
+                ed.open_path(&p).unwrap();
+                assert!(
+                    ed.apply_command(add).mutated,
+                    "{label}: 新增命令应成功: {:?}",
+                    ed.error
+                );
+                assert_eq!(count(ed.session.as_ref().unwrap()), 1, "{label}: 新增后应有一行");
+                assert!(
+                    ed.apply_command(update).mutated,
+                    "{label}: 修改命令应成功: {:?}",
+                    ed.error
+                );
+                assert_eq!(
+                    count(ed.session.as_ref().unwrap()),
+                    1,
+                    "{label}: 修改后仍只有一行"
+                );
+                assert!(
+                    ed.apply_command(remove).mutated,
+                    "{label}: 删除命令应成功: {:?}",
+                    ed.error
+                );
+                assert_eq!(count(ed.session.as_ref().unwrap()), 0, "{label}: 删除后应为空");
+                let _ = std::fs::remove_file(p);
+            }
+        };
+        let xml = mini_xml();
+        run(
+            &xml,
+            vec![
+                ("非机动车输入", EditorCommand::AddNmv, EditorCommand::UpdateNmv(0), EditorCommand::RemoveNmv(0), |s| s.nmv.len()),
+                ("车辆输入", EditorCommand::AddCarInput, EditorCommand::UpdateCarInput(0), EditorCommand::RemoveCarInput(0), |s| s.car_inputs.len()),
+                ("采集点", EditorCommand::AddCapturePoint, EditorCommand::UpdateCapturePoint(0), EditorCommand::RemoveCapturePoint(0), |s| s.capture_points.len()),
+                ("信号配时", EditorCommand::AddSignalTiming, EditorCommand::UpdateSignalTiming(0), EditorCommand::RemoveSignalTiming(0), |s| s.signal_timings.len()),
+                ("RSU", EditorCommand::AddRsu, EditorCommand::UpdateRsu, EditorCommand::RemoveRsu, |s| usize::from(s.rsu.is_some())),
+                ("绿化带", EditorCommand::AddGreenbelt, EditorCommand::UpdateGreenbelt(0), EditorCommand::RemoveGreenbelt(0), |s| s.greenbelts.len()),
+                ("断面", EditorCommand::AddTransect, EditorCommand::UpdateTransect(0), EditorCommand::RemoveTransect(0), |s| s.transects.len()),
+                ("排队计数器", EditorCommand::AddQueueCounter, EditorCommand::UpdateQueueCounter(0), EditorCommand::RemoveQueueCounter(0), |s| s.queue_counters.len()),
+                ("期望速度", EditorCommand::AddExpectedSpeed, EditorCommand::UpdateExpectedSpeed(0), EditorCommand::RemoveExpectedSpeed(0), |s| s.expected_speeds.len()),
+                ("行人区", EditorCommand::AddPedArea, EditorCommand::UpdatePedArea(0), EditorCommand::RemovePedArea(0), |s| s.ped_areas.len()),
+                ("干线", EditorCommand::AddTrunkLine, EditorCommand::UpdateTrunkLine, EditorCommand::RemoveTrunkLine, |s| usize::from(s.trunk_line.is_some())),
+                ("无人机航线", EditorCommand::AddDroneRoute, EditorCommand::UpdateDroneRoute(0), EditorCommand::RemoveDroneRoute(0), |s| s.drone_routes.len()),
+            ],
+        );
+        // 行人输入/斑马线默认引用已存在的行人区 1。
+        let area_xml = xml.replace(
+            "</lanes></root>",
+            r#"</lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas></pedInfos></root>"#,
+        );
+        run(
+            &area_xml,
+            vec![
+                ("行人输入", EditorCommand::AddPedInput, EditorCommand::UpdatePedInput(0), EditorCommand::RemovePedInput(0), |s| s.ped_inputs.len()),
+                ("斑马线", EditorCommand::AddZebraCrossing, EditorCommand::UpdateZebraCrossing(0), EditorCommand::RemoveZebraCrossing(0), |s| s.zebra_crossings.len()),
+            ],
+        );
+        // 车辆路径父行 + 静态子行命令（手写特例，不随声明生成）。
+        let p = temp_file_with("family_cmd_car_route", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.apply_command(EditorCommand::AddCarRoute).mutated, "{:?}", ed.error);
+        assert_eq!(ed.session.as_ref().unwrap().car_routes.len(), 1);
+        assert!(ed.apply_command(EditorCommand::UpdateCarRoute(0)).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::AddStaticCarRoute(0)).mutated, "{:?}", ed.error);
+        assert_eq!(ed.session.as_ref().unwrap().car_routes[0].statics.len(), 1);
+        assert!(ed.apply_command(EditorCommand::UpdateStaticCarRoute(0, 0)).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::RemoveStaticCarRoute(0, 0)).mutated, "{:?}", ed.error);
+        assert!(ed.session.as_ref().unwrap().car_routes[0].statics.is_empty());
+        assert!(ed.apply_command(EditorCommand::RemoveCarRoute(0)).mutated, "{:?}", ed.error);
+        assert!(ed.session.as_ref().unwrap().car_routes.is_empty());
         let _ = std::fs::remove_file(p);
     }
 
