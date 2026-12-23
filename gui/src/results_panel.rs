@@ -20,8 +20,28 @@ use crate::results::{
 pub enum ResultsAction {
     /// 请求最新结果快照。
     Refresh,
-    /// 导出 result_api 结果 CSV 到目录。
-    ExportResults(PathBuf),
+    /// 导出 result_api 结果 CSV 到目录；`epoch`/`seq` 为快照标识（worker 校验不匹配则拒绝）。
+    ExportResults { dir: PathBuf, epoch: u64, seq: u64 },
+}
+
+/// 快照是否已落后于当前视图（epoch 不同或仿真时刻不同）。
+/// 容差 1e-6 s：暂停后同一 worker 状态应逐位相等；播放中推进 1 步即判过期。
+pub fn snapshot_is_stale(
+    snapshot: &ResultSnapshot,
+    current_epoch: u64,
+    current_sim_time: f64,
+) -> bool {
+    snapshot.epoch != current_epoch || (snapshot.sim_time - current_sim_time).abs() > 1e-6
+}
+
+/// 速度单位换算：m/s → km/h。
+pub fn speed_kmh_from_ms(ms: f64) -> f64 {
+    ms * 3.6
+}
+
+/// 速度单位换算：km/h → m/s。
+pub fn speed_ms_from_kmh(kmh: f64) -> f64 {
+    kmh / 3.6
 }
 
 /// 结果分析面板状态。
@@ -123,10 +143,19 @@ const PALETTE: [Color32; 6] = [
 ];
 
 /// 渲染停靠结果面板；返回需要主程序执行的 worker 动作（未点按钮为 `None`）。
-pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<ResultsAction> {
+///
+/// `result_current_epoch` / `result_current_sim_time` 是当前视图的 epoch 与仿真时刻，
+/// 用于标注快照是否过期并阻止把过期快照导出成当前结果。
+pub fn results_panel_ui(
+    ui: &mut egui::Ui,
+    panel: &mut ResultsPanel,
+    result_current_epoch: u64,
+    result_current_sim_time: f64,
+) -> Option<ResultsAction> {
     let mut action = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("结果分析");
+        ui.label("速度图单位 m/s（1 m/s = 3.6 km/h）；RSU 限速用 km/h");
         ui.horizontal(|ui| {
             if ui.button("刷新").clicked() {
                 action = Some(ResultsAction::Refresh);
@@ -137,9 +166,6 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
                     .desired_width(180.0)
                     .hint_text(r"C:\simfiles\"),
             );
-            if ui.button("导出 CSV").clicked() {
-                action = Some(ResultsAction::ExportResults(panel.export_dir_path()));
-            }
         });
         if let Some((_, text)) = &panel.last_export {
             ui.label(format!("CSV 导出：{text}"));
@@ -151,6 +177,40 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
             ui.label("尚无结果快照：点击「刷新」读取当前仿真结果。");
             return;
         };
+        let stale = snapshot_is_stale(snapshot, result_current_epoch, result_current_sim_time);
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "当前仿真 {:.2} s · epoch {}",
+                result_current_sim_time, result_current_epoch
+            ));
+            if ui
+                .add_enabled(!stale, egui::Button::new("导出 CSV"))
+                .clicked()
+            {
+                action = Some(ResultsAction::ExportResults {
+                    dir: panel.export_dir_path(),
+                    epoch: snapshot.epoch,
+                    seq: snapshot.seq,
+                });
+            }
+        });
+        if stale {
+            ui.colored_label(
+                Color32::from_rgb(255, 150, 60),
+                format!(
+                    "快照已过期：快照 epoch {} / {:.2} s，当前 epoch {} / {:.2} s。请先刷新，导出已禁用。",
+                    snapshot.epoch,
+                    snapshot.sim_time,
+                    result_current_epoch,
+                    result_current_sim_time
+                ),
+            );
+        } else {
+            ui.label(format!(
+                "快照 epoch {} / {:.2} s 与当前仿真一致",
+                snapshot.epoch, snapshot.sim_time
+            ));
+        }
         ui.separator();
         ui.label(format!(
             "时刻 {:.2} s · 车辆 {} · 排队 {} 行 · 轨迹 {} 行",
@@ -180,7 +240,9 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
                     .desired_width(48.0)
                     .hint_text("车道"),
             );
-            export_cycle_clicked = ui.button("导出周期 CSV").clicked();
+            export_cycle_clicked = ui
+                .add_enabled(!stale, egui::Button::new("导出周期 CSV"))
+                .clicked();
         });
         if export_cycle_clicked {
             let result = match (panel.cycle_road_no(), panel.cycle_lane_no()) {
@@ -210,11 +272,17 @@ pub fn results_panel_ui(ui: &mut egui::Ui, panel: &mut ResultsPanel) -> Option<R
         for (index, chart) in charts.iter().enumerate() {
             chart_ui(ui, index, chart);
             ui.horizontal(|ui| {
-                if ui.button("导出 PNG").clicked() {
+                if ui
+                    .add_enabled(!stale, egui::Button::new("导出 PNG"))
+                    .clicked()
+                {
                     let result = export_chart(&export_dir, index, chart, ChartFormat::Png);
                     panel.last_chart_export = Some(format_chart_result(result));
                 }
-                if ui.button("导出 SVG").clicked() {
+                if ui
+                    .add_enabled(!stale, egui::Button::new("导出 SVG"))
+                    .clicked()
+                {
                     let result = export_chart(&export_dir, index, chart, ChartFormat::Svg);
                     panel.last_chart_export = Some(format_chart_result(result));
                 }
@@ -458,17 +526,40 @@ mod tests {
         panel.visible = true;
         let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let action = results_panel_ui(ui, &mut panel);
+                let action = results_panel_ui(ui, &mut panel, 0, 0.0);
                 assert!(action.is_none(), "无点击时不应有动作");
             });
         });
         let mut panel = ResultsPanel::default();
         panel.push_snapshot(&snapshot(1));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+        let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let _ = results_panel_ui(ui, &mut panel);
+                let _ = results_panel_ui(ui, &mut panel, 1, 1.5);
             });
         });
         assert_eq!(panel.history.len_for(5), 1);
+        // 过期状态可无头渲染（区别于匹配状态，不改变面板历史）。
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let _ = results_panel_ui(ui, &mut panel, 2, 9.0);
+            });
+        });
+        assert_eq!(panel.history.len_for(5), 1);
+    }
+
+    #[test]
+    fn snapshot_staleness_checks_epoch_and_time() {
+        let snap = snapshot(1);
+        assert!(!snapshot_is_stale(&snap, 1, snap.sim_time));
+        assert!(snapshot_is_stale(&snap, 2, snap.sim_time));
+        assert!(snapshot_is_stale(&snap, 1, snap.sim_time + 0.1));
+        assert!(snapshot_is_stale(&snap, 1, snap.sim_time - 0.1));
+    }
+
+    #[test]
+    fn speed_unit_conversions_roundtrip() {
+        assert!((speed_kmh_from_ms(10.0) - 36.0).abs() < 1e-9);
+        assert!((speed_ms_from_kmh(108.0) - 30.0).abs() < 1e-9);
+        assert!((speed_kmh_from_ms(speed_ms_from_kmh(60.0)) - 60.0).abs() < 1e-9);
     }
 }

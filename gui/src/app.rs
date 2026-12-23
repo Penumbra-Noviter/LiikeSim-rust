@@ -338,6 +338,16 @@ pub fn should_auto_refresh_results(
     !was_finished && now_finished && results_visible
 }
 
+/// 播放→暂停（同 epoch）时若结果面板可见也自动刷新，避免面板停在旧时刻。
+pub fn should_auto_refresh_on_pause(
+    was_playing: bool,
+    now_playing: bool,
+    results_visible: bool,
+    same_epoch: bool,
+) -> bool {
+    was_playing && !now_playing && results_visible && same_epoch
+}
+
 impl GuiApp {
     /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
     pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
@@ -531,6 +541,8 @@ impl GuiApp {
     fn drain_events(&mut self) {
         self.experiment.poll();
         let was_finished = self.view.status.is_some_and(|s| s.finished);
+        let was_playing = self.view.status.is_some_and(|s| s.playing);
+        let was_epoch = self.view.epoch;
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
             match &event {
@@ -578,11 +590,17 @@ impl GuiApp {
         self.results.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
-        // 到达 end_time 且结果面板打开：自动请求一次结果快照（不推进仿真/不改 seq）。
+        // 到达 end_time 或播放→暂停且结果面板打开：自动请求一次结果快照（不推进仿真/不改 seq）。
+        let now_playing = self.view.status.is_some_and(|s| s.playing);
         if should_auto_refresh_results(
             was_finished,
             self.view.status.is_some_and(|s| s.finished),
             self.results.visible,
+        ) || should_auto_refresh_on_pause(
+            was_playing,
+            now_playing,
+            self.results.visible,
+            was_epoch == self.view.epoch,
         ) {
             let _ = self.handle.send(SimCommand::RefreshResults);
         }
@@ -1206,7 +1224,15 @@ impl GuiApp {
             egui::Panel::right("results")
                 .resizable(true)
                 .default_size(360.0)
-                .show(ui, |ui| results_panel::results_panel_ui(ui, &mut self.results))
+                .show(ui, |ui| {
+                    let current_time = self.view.status.map(|s| s.sim_time).unwrap_or(0.0);
+                    results_panel::results_panel_ui(
+                        ui,
+                        &mut self.results,
+                        self.view.epoch,
+                        current_time,
+                    )
+                })
                 .inner
         } else {
             None
@@ -1251,8 +1277,8 @@ impl GuiApp {
             Some(ResultsAction::Refresh) => {
                 let _ = self.handle.send(SimCommand::RefreshResults);
             }
-            Some(ResultsAction::ExportResults(dir)) => {
-                let _ = self.handle.send(SimCommand::ExportResults(dir));
+            Some(ResultsAction::ExportResults { dir, epoch, seq }) => {
+                let _ = self.handle.send(SimCommand::ExportResults { dir, epoch, seq });
             }
             None => {}
         }
@@ -2169,6 +2195,10 @@ mod tests {
         );
         assert!(!should_auto_refresh_results(false, false, true));
         assert!(!should_auto_refresh_results(true, false, true), "Reset 不触发刷新");
+        assert!(should_auto_refresh_on_pause(true, false, true, true));
+        assert!(!should_auto_refresh_on_pause(true, false, false, true));
+        assert!(!should_auto_refresh_on_pause(false, false, true, true));
+        assert!(!should_auto_refresh_on_pause(true, false, true, false), "换 epoch 不刷新");
     }
 
     #[test]

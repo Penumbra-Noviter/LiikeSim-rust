@@ -60,7 +60,12 @@ pub enum SimCommand {
     Control(RuntimeOp),
     /// 把当前结果记账导出到指定目录（与 socket `showSimulationResult` 共用 `result_api`），
     /// 回一条 `WorkerEvent::ExportResult`；不推进仿真、不改 seq。
-    ExportResults(PathBuf),
+    /// `epoch`/`seq` 是用户所见结果快照的标识：与 worker 当前不一致时拒绝导出（防混用时刻）。
+    ExportResults {
+        dir: PathBuf,
+        epoch: u64,
+        seq: u64,
+    },
     /// 请求结果快照与六类图数据（只读；不推进仿真、不改 seq）。
     RefreshResults,
 }
@@ -398,7 +403,23 @@ impl WorkerCore {
     ///
     /// `files` 只列本次在 `dir` 下新增的 `.csv` 文件（按名字升序）；写盘失败仍回主库成功串
     /// （主库 R1 吞掉 IO 错误），此时 `files` 为空。不推进仿真、不改 seq/epoch。
-    pub fn export_results(&mut self, dir: &Path) -> WorkerEvent {
+    pub fn export_results(
+        &mut self,
+        dir: &Path,
+        expected_epoch: u64,
+        expected_seq: u64,
+    ) -> WorkerEvent {
+        if self.epoch != expected_epoch || self.seq != expected_seq {
+            return WorkerEvent::ExportResult {
+                epoch: self.epoch,
+                seq: self.seq,
+                message: format!(
+                    "结果快照已过期（快照 epoch {} seq {}，当前 epoch {} seq {}），请刷新后再导出",
+                    expected_epoch, expected_seq, self.epoch, self.seq
+                ),
+                files: Vec::new(),
+            };
+        }
         let before = result_file_names(dir);
         let message = result_api::dispatch(
             "showSimulationResult",
@@ -518,7 +539,9 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
         },
         SimCommand::Shutdown => (Vec::new(), true),
         SimCommand::Control(op) => (vec![core.apply_control(op)], false),
-        SimCommand::ExportResults(dir) => (vec![core.export_results(&dir)], false),
+        SimCommand::ExportResults { dir, epoch, seq } => {
+            (vec![core.export_results(&dir, epoch, seq)], false)
+        }
         SimCommand::RefreshResults => (vec![core.result_snapshot()], false),
     }
 }

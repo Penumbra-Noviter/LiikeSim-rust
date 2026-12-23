@@ -1016,7 +1016,14 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 
-    let (events, shutdown) = apply_command(&mut core, SimCommand::ExportResults(dir.clone()));
+    let (events, shutdown) = apply_command(
+        &mut core,
+        SimCommand::ExportResults {
+            dir: dir.clone(),
+            epoch: before.epoch,
+            seq: before.seq,
+        },
+    );
     assert!(!shutdown);
     assert_eq!(events.len(), 1);
     let WorkerEvent::ExportResult {
@@ -1056,12 +1063,27 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     assert_eq!(traj_text, core.recorder_for_test().trajectory_csv_text(), "轨迹文件与 record_step 记账逐字节同源");
 
     // 第二次导出只报新增的两个文件（旧文件不在 files 里）。
-    let second = core.export_results(&dir);
+    let second = core.export_results(&dir, before.epoch, before.seq);
     let WorkerEvent::ExportResult { files: files2, .. } = second else {
         panic!("应为 ExportResult");
     };
     assert_eq!(files2.len(), 2);
     assert!(files2.iter().all(|f| !files.contains(f)));
+
+    // 快照 epoch/seq 与 worker 当前不一致：拒绝导出、不写文件、提示刷新。
+    let stale_dir = dir.join("stale");
+    let stale = core.export_results(&stale_dir, before.epoch, before.seq + 1);
+    let WorkerEvent::ExportResult { message, files, .. } = stale else {
+        panic!("应为 ExportResult");
+    };
+    assert!(message.contains("结果快照已过期"), "{message}");
+    assert!(files.is_empty());
+    assert!(!stale_dir.exists(), "拒绝导出不应创建目录或文件");
+    let stale_epoch = core.export_results(&stale_dir, before.epoch + 1, before.seq);
+    let WorkerEvent::ExportResult { message, .. } = stale_epoch else {
+        panic!("应为 ExportResult");
+    };
+    assert!(message.contains("结果快照已过期"), "{message}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

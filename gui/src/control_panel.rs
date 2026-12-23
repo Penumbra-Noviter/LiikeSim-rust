@@ -367,7 +367,13 @@ pub fn control_panel_ui(
                     ui.add(egui::DragValue::new(&mut panel.lane_lane));
                     ui.end_row();
                     ui.label("限速（m/s）");
-                    ui.add(egui::DragValue::new(&mut panel.lane_speed).speed(0.5));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut panel.lane_speed).speed(0.5));
+                        ui.label(format!(
+                            "≈ {:.1} km/h",
+                            crate::results_panel::speed_kmh_from_ms(panel.lane_speed)
+                        ));
+                    });
                     ui.end_row();
                     ui.label("限行车型（逗号分隔）");
                     ui.add(
@@ -415,12 +421,21 @@ pub fn control_panel_ui(
                     ui.label(format!(
                         "运行期：目标 {} / 广播 {}",
                         if state.has_target {
-                            format!("{:.1} km/h", state.target_kmh)
+                            format!(
+                                "{:.1} km/h（{:.1} m/s）",
+                                state.target_kmh,
+                                crate::results_panel::speed_ms_from_kmh(state.target_kmh)
+                            )
                         } else {
                             "未设置".to_string()
                         },
                         if state.has_broadcast {
-                            format!("{} km/h @ {:.1}s", state.last_broadcast_kmh, state.last_broadcast_time)
+                            format!(
+                                "{} km/h（{:.1} m/s）@ {:.1}s",
+                                state.last_broadcast_kmh,
+                                crate::results_panel::speed_ms_from_kmh(state.last_broadcast_kmh as f64),
+                                state.last_broadcast_time
+                            )
                         } else {
                             "未广播".to_string()
                         }
@@ -437,7 +452,13 @@ pub fn control_panel_ui(
                     ui.add(egui::TextEdit::singleline(&mut panel.rsu_id).desired_width(140.0));
                     ui.end_row();
                     ui.label("目标限速（km/h）");
-                    ui.add(egui::DragValue::new(&mut panel.rsu_kmh).speed(1.0));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut panel.rsu_kmh).speed(1.0));
+                        ui.label(format!(
+                            "≈ {:.1} m/s",
+                            crate::results_panel::speed_ms_from_kmh(panel.rsu_kmh)
+                        ));
+                    });
                     ui.end_row();
                 });
             if ui.button("设置RSU限速").clicked() {
