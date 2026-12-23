@@ -76,7 +76,9 @@ src/
                  父编号变更级联子编号；未知 XML 保留；删父不误删同名后续 `<carRoutes>` 段）、
                  字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
-                 不改几何/拓扑与仿真解析路径（G1 零影响）
+                 不改几何/拓扑与仿真解析路径（G1 零影响）；
+                 私有子模块 `table_family` 表族声明式引擎（ADR-20 阶段 1：`trunkLine`/`droneRoute` 读路径单声明；
+                 `declare_table_family!` + `RootLastRow`/`SectionRow` 双形态，形态错配即编译错误）
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
                  `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
                  （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
@@ -246,8 +248,8 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 626 |
-| `src/network_edit/table_family.rs` | 398 |
-| `src/network_edit.rs` | 8549 |
+| `src/network_edit/table_family.rs` | 450 |
+| `src/network_edit.rs` | 8629 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -301,7 +303,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **64553** |
+| **合计** | **64685** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

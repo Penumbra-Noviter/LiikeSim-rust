@@ -2,7 +2,11 @@
 //!
 //! 每族的 XML 形态、属性表（名字 + 读口径 + 写回顺序）与读写两向 glue 全部由
 //! `declare_table_family!` 的单份声明生成；引擎（本模块的 `read_root_last` / `read_sectioned` /
-//! `row_element` / `apply_row_attrs`）承担遍历、段定位、元素创建与属性写回，族间差异只存在于声明里。
+//! `row_element`）承担遍历、段定位、元素创建与属性写回，族间差异只存在于声明里。
+//!
+//! 形态在**类型层**分流：`RootLastRow`（`<root>` 直接子元素，多条取最后一条）与
+//! `SectionRow`（顶层段内行列表）是两个标记 trait，引擎函数按 trait 取参 ⇒
+//! 「Section 族的行用 `read_root_last` 读」这种错配是**编译错误**，不是静默空表。
 //!
 //! 阶段 1 只迁移**读路径**：`add/update/remove` 的校验语义仍在 `network_edit` 里（阶段 2 才动）。
 //! 本模块是 `network_edit` 的私有子模块，不新增任何 `pub` 项。
@@ -16,6 +20,8 @@ use super::{DroneRouteEdit, TrunkLineEdit, optional_f64, required_i32};
 /// 阶段 1 只迁移读路径：`read_element` / `write_attrs` 由声明直接生成，声明表本身
 /// （`TableRow::ATTRS`）此刻只被 schema 钉死测试读取；阶段 2 的写路径与校验会消费它。
 /// 因此本族三处声明面对非测试构建显式放行 `dead_code`（不是死代码，是「先立 seam、后接线」）。
+///
+/// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttrKind {
@@ -23,11 +29,13 @@ pub(super) enum AttrKind {
     RequiredI32,
     /// 可选数值：缺失 ⇒ `0.0`；非数值或非有限（`NaN`/`inf`）⇒ `Err`（`optional_f64`）。
     OptionalF64,
-    /// 自由文本：缺失 ⇒ 空串；写回原样（不 trim，转义在渲染层）。
+    /// 自由文本：缺失 ⇒ 空串；读入与写回都**原样**（不 trim、不规范化，转义在渲染层）。
     Text,
 }
 
 /// 一条属性声明：XML 属性名 + 读口径/写回格式。
+///
+/// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AttrDecl {
@@ -37,22 +45,13 @@ pub(super) struct AttrDecl {
     pub(super) kind: AttrKind,
 }
 
-/// 表段形态：决定行元素在文档里的位置与「多条时取哪一条」。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FamilyShape {
-    /// `<root>` 直接子元素；同名多条时**最后一条**生效，序号 = 同名元素序号（0 基）。
-    RootLast,
-    /// 顶层段内行列表（`<root><段><行 .../>…</段></root>`）；段缺失 ⇒ 空表。
-    Section(&'static str),
-}
-
 /// 一个表族行的读写契约（由 `declare_table_family!` 从单份声明生成，不在别处手写）。
 pub(super) trait TableRow: Sized {
     /// 行元素标签名（`<tag .../>`）。
     const TAG: &'static str;
-    /// 表段形态。
-    const SHAPE: FamilyShape;
     /// 属性声明序列：**声明顺序 = 写回顺序**，也是读口径的唯一来源。
+    ///
+    /// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
     #[cfg_attr(not(test), allow(dead_code))]
     const ATTRS: &'static [AttrDecl];
 
@@ -66,13 +65,26 @@ pub(super) trait TableRow: Sized {
     fn write_attrs(&self, element: &mut XmlElement);
 }
 
-/// 读 `FamilyShape::RootLast` 族：`<root>` 直接子元素中的同名元素取**最后一条**。
+/// 形态标记：`<root>` 直接子元素，同名多条时**最后一条**生效，序号 = 同名元素序号（0 基）。
+///
+/// 与 [`SectionRow`] 互斥，只由 `declare_table_family!` 的 `shape: root_last` 生成。
+pub(super) trait RootLastRow: TableRow {}
+
+/// 形态标记：顶层段内行列表（`<root><段><行 .../>…</段></root>`）；段缺失 ⇒ 空表。
+///
+/// 与 [`RootLastRow`] 互斥，只由 `declare_table_family!` 的 `shape: section("…")` 生成。
+pub(super) trait SectionRow: TableRow {
+    /// 行所在顶层段名（如 `"droneRoutes"`）。
+    const SECTION: &'static str;
+}
+
+/// 读 [`RootLastRow`] 族：`<root>` 直接子元素中的同名元素取**最后一条**。
 ///
 /// 返回 `(最后一条的视图, 该条在同名元素里的序号（0 基）)`；无同名元素 ⇒ `(None, 0)`。
 ///
 /// # Errors
 /// 任一同名元素读取失败即返回错误（不静默跳过坏行，与迁移前的 `read_trunk_line` 一致）。
-pub(super) fn read_root_last<T: TableRow>(doc: &NetworkDoc) -> Result<(Option<T>, usize), String> {
+pub(super) fn read_root_last<T: RootLastRow>(doc: &NetworkDoc) -> Result<(Option<T>, usize), String> {
     let mut main = None;
     let mut index = 0usize;
     let mut ordinal = 0usize;
@@ -90,15 +102,12 @@ pub(super) fn read_root_last<T: TableRow>(doc: &NetworkDoc) -> Result<(Option<T>
     Ok((main, index))
 }
 
-/// 读 `FamilyShape::Section` 族：段内同名行按文档顺序读取；段缺失 ⇒ 空表。
+/// 读 [`SectionRow`] 族：段内同名行按文档顺序读取；段缺失 ⇒ 空表。
 ///
 /// # Errors
-/// 任一行读取失败即返回错误；非 `Section` 形态的族（`RootLast`）⇒ 空表。
-pub(super) fn read_sectioned<T: TableRow>(doc: &NetworkDoc) -> Result<Vec<T>, String> {
-    let Some(name) = section_name::<T>() else {
-        return Ok(Vec::new());
-    };
-    let Some(section) = doc.section(name) else {
+/// 任一行读取失败即返回错误。
+pub(super) fn read_sectioned<T: SectionRow>(doc: &NetworkDoc) -> Result<Vec<T>, String> {
+    let Some(section) = doc.section(T::SECTION) else {
         return Ok(Vec::new());
     };
     let mut rows = Vec::new();
@@ -117,21 +126,8 @@ pub(super) fn read_sectioned<T: TableRow>(doc: &NetworkDoc) -> Result<Vec<T>, St
 /// 为一行新建元素（属性按声明顺序写出，供 `add_*` 追加到文档）。
 pub(super) fn row_element<T: TableRow>(row: &T) -> XmlElement {
     let mut element = XmlElement::new(T::TAG);
-    apply_row_attrs(&mut element, row);
+    row.write_attrs(&mut element);
     element
-}
-
-/// 把一行写回既有元素：`set_attr` 已存在则原位改值（保持文档内属性顺序），否则追加。
-pub(super) fn apply_row_attrs<T: TableRow>(element: &mut XmlElement, row: &T) {
-    row.write_attrs(element);
-}
-
-/// 取族的段名（仅 `FamilyShape::Section` 有）。
-fn section_name<T: TableRow>() -> Option<&'static str> {
-    match T::SHAPE {
-        FamilyShape::RootLast => None,
-        FamilyShape::Section(name) => Some(name),
-    }
 }
 
 /// 单字段读取表达式：`kind` 决定走哪条既有 helper（口径与迁移前逐字一致）。
@@ -164,21 +160,49 @@ macro_rules! write_field {
     };
 }
 
-/// 一个表族只声明一次：生成 `TableRow` 的 `ATTRS` + 读/写两向 glue。
+/// 一个表族只声明一次：生成 `TableRow` 的 `ATTRS` + 读/写两向 glue，并按形态生成标记 impl。
 ///
-/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: 形态, attrs: [字段: "属性" => 口径, …] });`
-/// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次。
+/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名"), attrs: [字段: "属性" => 口径, …] });`
+/// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次；
+/// `shape` 决定生成 `impl RootLastRow`（无 `SECTION`）还是 `impl SectionRow`（带 `SECTION`）。
 macro_rules! declare_table_family {
     (
         $row:ty {
             tag: $tag:literal,
-            shape: $shape:expr,
+            shape: root_last,
+            attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
+        }
+    ) => {
+        declare_table_family!(@row $row {
+            tag: $tag,
+            attrs: [ $( $field : $attr => $kind ),* ]
+        });
+        impl RootLastRow for $row {}
+    };
+    (
+        $row:ty {
+            tag: $tag:literal,
+            shape: section($section:literal),
+            attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
+        }
+    ) => {
+        declare_table_family!(@row $row {
+            tag: $tag,
+            attrs: [ $( $field : $attr => $kind ),* ]
+        });
+        impl SectionRow for $row {
+            const SECTION: &'static str = $section;
+        }
+    };
+    // 内部臂：只展开 `TableRow`（形态 impl 由上面的公开臂按 `shape` 追加）。
+    (
+        @row $row:ty {
+            tag: $tag:literal,
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
         impl TableRow for $row {
             const TAG: &'static str = $tag;
-            const SHAPE: FamilyShape = $shape;
             const ATTRS: &'static [AttrDecl] = &[
                 $( AttrDecl { attr: $attr, kind: AttrKind::$kind }, )*
             ];
@@ -201,7 +225,7 @@ macro_rules! declare_table_family {
 declare_table_family! {
     TrunkLineEdit {
         tag: "trunkLine",
-        shape: FamilyShape::RootLast,
+        shape: root_last,
         attrs: [
             trunk_no: "trunkNo" => RequiredI32,
             trunk_name: "trunkName" => Text,
@@ -216,7 +240,7 @@ declare_table_family! {
 declare_table_family! {
     DroneRouteEdit {
         tag: "droneRoute",
-        shape: FamilyShape::Section("droneRoutes"),
+        shape: section("droneRoutes"),
         attrs: [
             start_time: "startTime" => RequiredI32,
             end_time: "endTime" => RequiredI32,
@@ -245,7 +269,7 @@ mod tests {
     declare_table_family! {
         ProbeRow {
             tag: "probeRow",
-            shape: FamilyShape::RootLast,
+            shape: root_last,
             attrs: [
                 id: "id" => RequiredI32,
                 label: "label" => Text,
@@ -263,7 +287,7 @@ mod tests {
     declare_table_family! {
         ProbeLine {
             tag: "probeLine",
-            shape: FamilyShape::Section("probeLines"),
+            shape: section("probeLines"),
             attrs: [
                 no: "no" => RequiredI32,
             ]
@@ -335,7 +359,7 @@ mod tests {
 
     /// ⑥ 对既有元素原位改值：不改变文档内属性顺序，未知属性与子节点保留。
     #[test]
-    fn apply_row_attrs_updates_in_place_and_keeps_document_order() {
+    fn write_attrs_updates_in_place_and_keeps_document_order() {
         let mut doc = NetworkDoc::from_text(
             r#"<root><probeRow ratio="9" keep="x" id="1" label="old"><z a="1"/></probeRow></root>"#,
         )
@@ -354,7 +378,7 @@ mod tests {
                 _ => None,
             })
             .expect("找到行元素");
-        apply_row_attrs(element, &row);
+        row.write_attrs(element);
         assert_eq!(
             doc.to_xml(),
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -367,7 +391,42 @@ mod tests {
         );
     }
 
+    /// ⑧ `Text` 口径**不 trim**：读入保留首尾空格，写回也原样（不规范化）。
+    ///
+    /// 守护点：`read_field!` 的 `Text` 臂一旦顺手 `.trim()`，读入即丢空格、回写永久改写磁盘字节。
+    #[test]
+    fn text_kind_preserves_surrounding_whitespace_on_read_and_write() {
+        let mut doc = NetworkDoc::from_text(r#"<root><probeRow id="1" label="  AB  "/></root>"#)
+            .expect("解析");
+        let (row, _) = read_root_last::<ProbeRow>(&doc).expect("可读");
+        let row = row.expect("有一条");
+        assert_eq!(row.label, "  AB  ", "读入不得 trim 首尾空格");
+        let element = doc
+            .root_mut()
+            .children
+            .iter_mut()
+            .find_map(|node| match node {
+                XmlNode::Element(element) if element.name == "probeRow" => Some(element),
+                _ => None,
+            })
+            .expect("找到行元素");
+        row.write_attrs(element);
+        assert_eq!(
+            doc.to_xml(),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <probeRow id="1" label="  AB  " ratio="0"/>
+</root>
+"#,
+            "写回不得 trim / 规范化文本属性（`ratio` 缺失读成 0.0 后按声明顺序追加）"
+        );
+    }
+
     /// ⑦ `RootLast` 取最后一条并给出序号；`Section` 段缺失 ⇒ 空表、段内只取同名行。
+    ///
+    /// 形态错配不再是「不 panic 的约定」，而是编译错误：`read_root_last` 只收 `RootLastRow`、
+    /// `read_sectioned` 只收 `SectionRow`（见 `network_edit::tests::table_family_declarations_pin_attr_schema`
+    /// 的编译期见证）。
     #[test]
     fn root_last_takes_last_row_and_section_missing_is_empty() {
         let doc =
@@ -387,12 +446,5 @@ mod tests {
             .map(|line| line.no)
             .collect();
         assert_eq!(nos, [1, 2]);
-        // 形态错配不 panic：`RootLast` 族走 `read_sectioned` ⇒ 空表；
-        // `Section` 族走 `read_root_last` ⇒ 根下无该标签 ⇒ `(None, 0)`。
-        let doc = NetworkDoc::from_text(r#"<root><probeRow id="1"/></root>"#).expect("解析");
-        assert!(read_sectioned::<ProbeRow>(&doc).expect("可读").is_empty());
-        let doc = NetworkDoc::from_text(r#"<root><probeLines><probeLine no="1"/></probeLines></root>"#)
-            .expect("解析");
-        assert_eq!(read_root_last::<ProbeLine>(&doc).expect("可读"), (None, 0));
     }
 }

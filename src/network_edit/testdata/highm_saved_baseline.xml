@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="___" laneNum="2" length="209.24" width="7.0" roadLevel="___" type="1" upNodeId="0" downNodeId="1" typeId="10" priority="0" geom="[2612.13,1981.81,0;2821.36,1980.78,0]" spreadType="right" endOffset="0.0" distance="0.0" createTime="2023-05-11" updateTime="2023-05-11" bikeLaneWidth="0.0" startHeight="0.0" endHeight="0.0"/>
+    <route roadNo="2" capacity="0" name="" desp="___" laneNum="3" length="112.54" width="10.5" roadLevel="___" type="1" upNodeId="1" downNodeId="2" typeId="10" priority="0" geom="[2841.68,1982.57,0;2954.22,1982.50,0]" spreadType="right" endOffset="0.0" distance="0.0" createTime="2023-05-11" updateTime="2023-05-11" bikeLaneWidth="0.0" startHeight="0.0" endHeight="0.0"/>
+    <route roadNo="3" capacity="0" name="" desp="___" laneNum="3" length="112.34" width="10.5" roadLevel="___" type="1" upNodeId="1" downNodeId="2" typeId="10" priority="0" geom="[2968.22,1982.39,0;3080.56,1982.43,0]" spreadType="right" endOffset="0.0" distance="0.0" createTime="2023-05-11" updateTime="2023-05-11" bikeLaneWidth="0.0" startHeight="0.0" endHeight="0.0"/>
+    <route roadNo="4" capacity="0" name="" desp="___" laneNum="2" length="300.0" width="7.0" roadLevel="___" type="1" upNodeId="2" downNodeId="0" typeId="1" priority="0" geom="[3110.63,1980.58,0;3410.63,1980.58,0]" spreadType="right" endOffset="0.0" distance="0.0" createTime="2023-05-11" updateTime="2023-05-11" bikeLaneWidth="0.0" startHeight="0.0" endHeight="0.0"/>
+    <route roadNo="5" capacity="0" name="" desp="___" laneNum="1" length="150.0" width="3.5" roadLevel="___" type="1" upNodeId="0" downNodeId="1" typeId="1" priority="0" geom="[2666.74,2056.33,0;2803.34,1994.35,0]" spreadType="right" endOffset="0.0" distance="0.0" createTime="2023-05-11" updateTime="2023-05-11" bikeLaneWidth="0.0" startHeight="0.0" endHeight="0.0"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" adjacentNodeId="0" detectorId="0" direction="2" nodeId="1" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="1" laneNo="2" adjacentNodeId="0" detectorId="0" direction="2" nodeId="1" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="2" laneNo="1" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="2" laneNo="2" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="2" laneNo="3" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="100.0,S,WHITE;" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="3" laneNo="1" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="3" laneNo="2" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="3" laneNo="3" adjacentNodeId="1" detectorId="0" direction="2" nodeId="2" inputLeftLine="" inputRightLine="" laFunction="直行" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="true" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="4" laneNo="1" adjacentNodeId="2" detectorId="0" direction="2" nodeId="0" inputLeftLine="" inputRightLine="" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="4" laneNo="2" adjacentNodeId="2" detectorId="0" direction="2" nodeId="0" inputLeftLine="" inputRightLine="" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+    <lane roadsegId="5" laneNo="1" adjacentNodeId="0" detectorId="0" direction="2" nodeId="1" inputLeftLine="" inputRightLine="" laFunction="右转" isLocateLamp="false" isMixedLane="false" isRightSpecial="false" acceleration="false" endOffset="0.0" speed="30.0" width="3.5" leftRealLineLen="0.0" typeNo="0" duration="0"/>
+  </lanes>
+  <connectors>
+    <connector nodeId="2" num="0" contpos="0.0" fromEdge="3" fromLane="1" indirect="false" keepClear="false" length="30.07" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="4" toLane="1" uncontrolled="false" visibility="0.0" linkIndex="1" shape="[3080.562,1977.18][3080.561,1980.68][3110.63,1977.08][3110.63,1980.58]"/>
+    <connector nodeId="2" num="0" contpos="0.0" fromEdge="3" fromLane="2" indirect="false" keepClear="false" length="30.07" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="4" toLane="2" uncontrolled="false" visibility="0.0" linkIndex="2" shape="[3080.561,1980.68][3080.559,1984.18][3110.63,1980.58][3110.63,1984.08]"/>
+    <connector nodeId="2" num="0" contpos="0.0" fromEdge="3" fromLane="3" indirect="false" keepClear="false" length="30.29" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="4" toLane="2" uncontrolled="false" visibility="0.0" linkIndex="3" shape="[3080.559,1984.18][3080.558,1987.68][3110.63,1980.58][3110.63,1984.08]"/>
+    <connector nodeId="1" num="0" contpos="0.0" fromEdge="5" fromLane="1" indirect="false" keepClear="false" length="40.27" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="2" toLane="3" uncontrolled="false" visibility="0.0" linkIndex="1" shape="[2802.617,1992.756][2804.063,1995.944][2841.681,1984.32][2841.683,1987.82]"/>
+    <connector nodeId="1" num="0" contpos="0.0" fromEdge="1" fromLane="1" indirect="false" keepClear="false" length="20.33" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="2" toLane="1" uncontrolled="false" visibility="0.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/>
+    <connector nodeId="1" num="0" contpos="0.0" fromEdge="1" fromLane="2" indirect="false" keepClear="false" length="20.32" isLeft="false" leftlength="0.0" pass="false" speed="30.0" toEdge="2" toLane="2" uncontrolled="false" visibility="0.0" linkIndex="3" shape="[2821.36,1980.78][2821.377,1984.28][2841.679,1980.82][2841.681,1984.32]"/>
+  </connectors>
+  <rdConnectors>
+    <rdConnector nodeId="2" fromEdge="2" fromLane="1" length="14.01" speed="30.0" toEdge="3" toLane="1" linkIndex="1" shape="[2954.217,1977.25][2954.219,1980.75][2968.222,1977.14][2968.221,1980.64]"/>
+    <rdConnector nodeId="2" fromEdge="2" fromLane="2" length="14.0" speed="30.0" toEdge="3" toLane="2" linkIndex="2" shape="[2954.219,1980.75][2954.221,1984.25][2968.221,1980.64][2968.219,1984.14]"/>
+    <rdConnector nodeId="2" fromEdge="2" fromLane="3" length="14.0" speed="30.0" toEdge="3" toLane="3" linkIndex="3" shape="[2954.221,1984.25][2954.223,1987.75][2968.219,1984.14][2968.218,1987.64]"/>
+  </rdConnectors>
+  <nodes>
+    <node num="1" directionNum="4" latitude="0.0" longitude="0.0" keepClear="true" radius="0.0" tl="0" x="0.0" y="0.0" z="0.0" createTime="0000-00-00" updateTime="0000-00-00" fringe="default" rightOfWay="default" tlLayout="opposites" tlType="static" type="priority"/>
+    <node num="2" directionNum="4" latitude="0.0" longitude="0.0" keepClear="true" radius="0.0" tl="0" x="0.0" y="0.0" z="0.0" createTime="0000-00-00" updateTime="0000-00-00" fringe="default" rightOfWay="default" tlLayout="opposites" tlType="static" type="priority"/>
+  </nodes>
+  <carInputs>
+    <carInput startTime="0" endTime="900" roadNo="1" cino="1" ciName="车辆输入1" volume="438" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU1" brand="OBU1" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="900" endTime="2700" roadNo="1" cino="3" ciName="车辆输入3" volume="1650" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU3" brand="OBU3" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="2700" endTime="3610" roadNo="1" cino="5" ciName="车辆输入5" volume="438" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU5" brand="OBU5" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="0" endTime="900" roadNo="5" cino="6" ciName="车辆输入6" volume="150" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU2" brand="OBU2" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="900" endTime="2700" roadNo="5" cino="7" ciName="车辆输入7" volume="500" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU4" brand="OBU4" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="2700" endTime="3610" roadNo="5" cino="8" ciName="车辆输入8" volume="150" nodeId="1" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="家用小轿车" vehWeight="1500.0" coeAdhesion="0.8" maxAccel="7.0" maxDecel="9.0" normAccel="1.47" normDecel="1.47" apparentDecel="9.0" emergencyDecel="8.0" maxSpeed="33.33" normSpeed="16.67" maxSpeedLat="12.12" normSpeedLat="8.3" desiredSpeed="13.9" length="5.0" width="1.8" minGap="2.5" tau="2.0" imageSrc="image/car.png" lengthType="小型" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU6" brand="OBU6" radius="500" status="true" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+  </carInputs>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="车辆路径1" roadNo="1" location="7.227193632139891" carClass="" allCarType="false" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="1" desRoadNo="4" location="77.06568362061535" volume="100" nodeId="1"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="车辆路径2" roadNo="5" location="11.52941273327553" carClass="" allCarType="false" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态车辆路径1" carRouteNo="2" desRoadNo="4" location="79.91880032672498" volume="100" nodeId="1"/>
+    </carRoute>
+  </carRoutes>
+  <rsus>
+    <rsu roadNo="3" rsuNo="1" rsuName="RSU_1" location="[2996.3293626692616,1982.8793742512948]" radius="200" status="true" height="10.0" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>
+  </rsus>
+  <signalTimings>
+    <signalTiming nodeId="1" phaseNo="1" phaseName="东西" phaseState="GGG" pedPhaseState="" nxtPhaseState="2" phaseDuration="20" offset="0"/>
+    <signalTiming nodeId="1" phaseNo="2" phaseName="东西" phaseState="GGG" pedPhaseState="" nxtPhaseState="1" phaseDuration="20" offset="0"/>
+    <signalTiming nodeId="2" phaseNo="1" phaseName="东西" phaseState="GGG" pedPhaseState="" nxtPhaseState="2" phaseDuration="20" offset="0"/>
+    <signalTiming nodeId="2" phaseNo="2" phaseName="东西" phaseState="GGG" pedPhaseState="" nxtPhaseState="1" phaseDuration="20" offset="0"/>
+  </signalTimings>
+  <trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/>
+  <pedInfos>
+    <pedAreas/>
+    <zebraCrossings/>
+    <pedInputs/>
+  </pedInfos>
+</root>

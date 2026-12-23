@@ -17,6 +17,8 @@ use crate::connector_geom;
 use crate::network::load_network;
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode, escape_attr};
 
+use table_family::TableRow;
+
 mod table_family;
 
 /// 路段几何折线控制点（`route.geom` 的一个 `x,y,z` 顶点）。
@@ -2938,7 +2940,7 @@ impl NetworkEditModel {
         let index = self.trunk_line_index;
         let element = nth_child_element_mut(self.doc.root_mut(), "trunkLine", index)
             .ok_or_else(|| format!("文档中找不到第 {index} 条 trunkLine"))?;
-        table_family::apply_row_attrs(element, &trunk);
+        trunk.write_attrs(element);
         self.trunk_line = Some(trunk);
         self.dirty = true;
         Ok(())
@@ -2996,7 +2998,7 @@ impl NetworkEditModel {
             .section_mut("droneRoutes")
             .and_then(|section| nth_child_element_mut(section, "droneRoute", index))
             .ok_or_else(|| format!("文档中找不到第 {index} 条 droneRoute"))?;
-        table_family::apply_row_attrs(element, &route);
+        route.write_attrs(element);
         self.drone_routes[index] = route;
         self.dirty = true;
         Ok(())
@@ -8310,12 +8312,20 @@ mod tests {
         assert_eq!(reloaded.drone_routes(), &[route]);
     }
 
-    /// T-949A：两族声明（属性名 + 读口径 + 声明顺序）钉死，防声明漂移。
+    /// T-949A：两族声明（属性名 + 读口径 + 声明顺序 + 形态）钉死，防声明漂移。
     ///
     /// 声明顺序即写回顺序，所以本用例同时钉住「写回属性顺序」这条对外可观察的行为。
+    /// 形态部分由**编译期见证**钉住：`assert_root_last::<TrunkLineEdit>()` /
+    /// `assert_section::<DroneRouteEdit>()` 在对应 marker impl 被删或错配时直接编译失败
+    /// （运行期已无法构造形态错配——引擎按 marker trait 取参）。
     #[test]
     fn table_family_declarations_pin_attr_schema() {
-        use super::table_family::{AttrDecl, AttrKind, FamilyShape, TableRow};
+        use super::table_family::{AttrDecl, AttrKind, RootLastRow, SectionRow, TableRow};
+        fn assert_root_last<T: RootLastRow>() {}
+        fn assert_section<T: SectionRow>() {}
+        assert_root_last::<TrunkLineEdit>();
+        assert_section::<DroneRouteEdit>();
+
         fn schema(attrs: &'static [AttrDecl]) -> Vec<(&'static str, AttrKind)> {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
         }
@@ -8343,14 +8353,9 @@ mod tests {
                 ("height", AttrKind::OptionalF64),
             ]
         );
-        assert_eq!(
-            (TrunkLineEdit::TAG, TrunkLineEdit::SHAPE),
-            ("trunkLine", FamilyShape::RootLast)
-        );
-        assert_eq!(
-            (DroneRouteEdit::TAG, DroneRouteEdit::SHAPE),
-            ("droneRoute", FamilyShape::Section("droneRoutes"))
-        );
+        assert_eq!(TrunkLineEdit::TAG, "trunkLine");
+        assert_eq!(DroneRouteEdit::TAG, "droneRoute");
+        assert_eq!(DroneRouteEdit::SECTION, "droneRoutes");
     }
 
     /// T-949A 逐字节 golden：表族读路径迁移前后保存出的 XML 必须完全相同。
@@ -8545,5 +8550,80 @@ mod tests {
         let mut model = NetworkEditModel::from_text(FIXTURE).expect("解析夹具");
         model.remove_drone_route(0).expect("删除航线");
         assert_eq!(model.doc().to_xml(), G_REMOVE_DRONE, "场景 g remove_drone");
+    }
+
+    /// ADR-20 阶段 1 验收条 3 的**可重跑**证据：真实路网 `highM` 的保存产物必须与迁移前逐字节相同。
+    ///
+    /// `testdata/highm_decoded.xml` 是 `runs/highM_decoded.xml` 的冻结副本（单行 15,646 B）；
+    /// `testdata/highm_saved_baseline.xml` 是迁移前（`daea302`）`from_file` → `save_to` 产物的冻结副本
+    /// （107 行 / 15,753 B / SHA256 `7CDFF854…`）。两者都**原样复制、不重采、不改期望值**，
+    /// 用 `include_str!` 纳入 ⇒ 本用例 hermetic，不读 `runs/`、不依赖外部路径。
+    ///
+    /// 行尾说明：本仓 `core.autocrlf=true` ⇒ 入库 LF 的文件在 Windows 检出为 CRLF，而 `include_str!`
+    /// 原样纳入文件字节。故两侧先归一化 CRLF → LF 再逐字节比较（比的仍是同一份 XML 内容、
+    /// 属性顺序与末尾换行；检出策略不同不会假红，期望值本身未被放宽）。
+    #[test]
+    fn highm_saved_xml_matches_frozen_pre_migration_baseline() {
+        const INPUT: &str = include_str!("network_edit/testdata/highm_decoded.xml");
+        const BASELINE: &str = include_str!("network_edit/testdata/highm_saved_baseline.xml");
+        fn normalize_newlines(text: &str) -> String {
+            text.replace("\r\n", "\n")
+        }
+        let input = normalize_newlines(INPUT);
+        let baseline = normalize_newlines(BASELINE);
+        assert_eq!(input.len(), 15_646, "冻结输入应为 runs/highM_decoded.xml 的副本");
+        assert_eq!(
+            baseline.len(),
+            15_753,
+            "冻结基线应为迁移前保存产物的副本（15,753 B）"
+        );
+
+        let mut model = NetworkEditModel::from_text(&input).expect("解析 highM 路网");
+        let trunk = model.trunk_line().expect("highM 有 1 条 <trunkLine>").clone();
+        // 真实路网的属性**文档顺序**（`minEdgeId/maxEdgeId/minEdgeClo/maxEdgeClo`）与声明顺序不同，
+        // 所以下面的「同值回写后字节不变」同时钉住「原位改值、不按声明顺序重排/不重建元素」。
+        assert_eq!(
+            (
+                trunk.trunk_no,
+                trunk.trunk_name.as_str(),
+                trunk.max_edge_clo,
+                trunk.min_edge_clo,
+                trunk.max_edge_id,
+                trunk.min_edge_id,
+            ),
+            (1, "干线", 0, 2, 0, 1),
+            "highM 的 <trunkLine> 六属性应读成这些值"
+        );
+        assert!(
+            model.drone_routes().is_empty(),
+            "highM 无 <droneRoutes>，段缺失 ⇒ 空表"
+        );
+        assert_eq!(
+            model.doc().to_xml(),
+            baseline,
+            "highM 保存产物应与迁移前基线逐字节相同"
+        );
+        model
+            .update_trunk_line(trunk)
+            .expect("同值更新 highM 干线");
+        assert_eq!(
+            model.doc().to_xml(),
+            baseline,
+            "同值回写后字节仍应与基线相同（原位改值、不改文档内属性顺序、不丢未知属性）"
+        );
+
+        let dir = std::env::temp_dir().join(format!("liikesim_highm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let path = dir.join("highm_saved.xml");
+        model.save_to(&path).expect("写回临时文件");
+        let on_disk = std::fs::read(&path).expect("读回保存产物");
+        assert_eq!(on_disk.len(), 15_753, "落盘字节数应 = 迁移前保存产物");
+        assert_eq!(
+            String::from_utf8(on_disk).expect("保存产物应为 UTF-8"),
+            baseline,
+            "落盘内容应与冻结基线逐字节相同"
+        );
+        validate_saved_network(&path).expect("落盘产物应可被主库解析器读取");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
