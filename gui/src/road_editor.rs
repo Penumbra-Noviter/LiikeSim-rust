@@ -7093,48 +7093,64 @@ mod tests {
     }
 
     #[test]
-    fn rsu_new_form_draft_marks_dirty_and_undo_restores_text() {
-        // 无 RSU 的路网：新增表单草稿标脏、关闭确认、撤销恢复表单文本。
+    fn new_form_draft_marks_dirty_and_undo_restores_text_for_every_generated_family() {
+        // 无表族条目的最小路网：8 个顶层新增表单（含 Option 族 rsu）共用同一套行为——
+        // 输入草稿 → 标脏 → 关闭需确认 → 撤销恢复原文本。逐族 pin：egui 焦点 id、输入事件文本、字段访问器。
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("rsu_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        assert!(ed.session.as_ref().unwrap().rsu.is_none());
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_rsu_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_rsu.name.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
+        type Field = fn(&EditorSession) -> String;
+        let cases: [(&str, &str, &str, Field); 8] = [
+            ("rsu", "road_editor_rsu_new", "X", |s| s.new_rsu.name.clone()),
+            ("greenbelt", "road_editor_greenbelt_new", "9", |s| s.new_greenbelt.num.clone()),
+            ("transect", "road_editor_transect_new", "2", |s| s.new_transect.road_no.clone()),
+            ("queue_counter", "road_editor_queue_counter_new", "9", |s| s.new_queue_counter.id.clone()),
+            ("expected_speed", "road_editor_expected_speed_new", "9", |s| s.new_expected_speed.id.clone()),
+            ("ped_area", "road_editor_ped_area_new", "9", |s| s.new_ped_area.id.clone()),
+            ("zebra", "road_editor_zebra_new", "9", |s| s.new_zebra.id.clone()),
+            ("drone_route", "road_editor_drone_route_new", "9", |s| s.new_drone_route.start_time.clone()),
+        ];
+        for (name, egui_key, text, field) in cases {
+            let p = temp_file_with(&format!("{name}_new_draft"), xml);
+            let mut ed = RoadEditor::default();
+            ed.open_path(&p).unwrap();
+            if name == "rsu" {
+                assert!(ed.session.as_ref().unwrap().rsu.is_none(), "{name}: 无 RSU 路网");
+            }
+            let ctx = egui::Context::default();
+            ctx.memory_mut(|m| m.set_everything_is_visible(true));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
+            let id = egui::Id::unique((egui_key, 0usize));
+            let before = field(ed.session.as_ref().unwrap());
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen);
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                ctx.memory_mut(|m| m.request_focus(id));
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = ed.ui(ui);
+                });
             });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("X".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen);
+            raw.events.push(egui::Event::Text(text.to_string()));
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = ed.ui(ui);
+                });
             });
-        });
-        let typed = ed.session.as_ref().unwrap().new_rsu.name.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_rsu.name,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
+            let typed = field(ed.session.as_ref().unwrap());
+            assert_ne!(typed, before, "{name}: 新增表单草稿文本应被输入改变");
+            assert!(ed.dirty(), "{name}: 新增表单草稿编辑必须标脏");
+            assert!(
+                !ed.request_close(EditorCloseIntent::HidePanel),
+                "{name}: 脏草稿关闭需确认"
+            );
+            assert!(ed.undo(), "{name}: 撤销应成功");
+            assert_eq!(
+                field(ed.session.as_ref().unwrap()),
+                before,
+                "{name}: 撤销恢复新增表单草稿"
+            );
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]
@@ -7236,49 +7252,6 @@ mod tests {
     }
 
     #[test]
-    fn greenbelt_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("greenbelt_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_greenbelt_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_greenbelt.num.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_greenbelt.num.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_greenbelt.num,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
-    }
-
-    #[test]
     fn transect_table_edits_with_undo_diff_and_save() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><transects><transect roadNo="1" transectNo="1" transectName="T1" location="30" coordinates="1,0;1,3" sectionIndex="2" keep="x"/><y b="2"/></transects></root>"#;
         let p = temp_file_with("transect_edit", xml);
@@ -7372,49 +7345,6 @@ mod tests {
         assert!(ed2.undo());
         assert!(ed2.session.as_ref().unwrap().transects.is_empty());
         let _ = std::fs::remove_file(p2);
-    }
-
-    #[test]
-    fn transect_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("transect_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_transect_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_transect.road_no.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("2".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_transect.road_no.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_transect.road_no,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
     }
 
     #[test]
@@ -7529,49 +7459,6 @@ mod tests {
         assert!(ed2.undo());
         assert!(ed2.session.as_ref().unwrap().queue_counters.is_empty());
         let _ = std::fs::remove_file(p2);
-    }
-
-    #[test]
-    fn queue_counter_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("queue_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_queue_counter_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_queue_counter.id.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_queue_counter.id.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_queue_counter.id,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
     }
 
     #[test]
@@ -7710,49 +7597,6 @@ mod tests {
         assert!(ed2.undo());
         assert!(ed2.session.as_ref().unwrap().expected_speeds.is_empty());
         let _ = std::fs::remove_file(p2);
-    }
-
-    #[test]
-    fn expected_speed_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("expected_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_expected_speed_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_expected_speed.id.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_expected_speed.id.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_expected_speed.id,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
     }
 
     #[test]
@@ -7989,49 +7833,6 @@ mod tests {
     }
 
     #[test]
-    fn ped_area_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("ped_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_ped_area_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_ped_area.id.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_ped_area.id.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_ped_area.id,
-            before,
-            "撤销恢复新增表单草稿"
-        );
-        let _ = std::fs::remove_file(p);
-    }
-
-    #[test]
     fn zebra_crossing_table_edits_with_undo_diff_and_save() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas><zebraCrossings><zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/></zebraCrossings></pedInfos></root>"#;
         let p = temp_file_with("zebra_edit", xml);
@@ -8121,49 +7922,6 @@ mod tests {
         assert!(ed.diff_lines().iter().any(|l| l.contains("斑马线 删除")));
         assert!(ed.undo());
         assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 1);
-        let _ = std::fs::remove_file(p);
-    }
-
-    #[test]
-    fn zebra_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("zebra_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_zebra_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_zebra.id.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_zebra.id.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_zebra.id,
-            before,
-            "撤销恢复新增表单草稿"
-        );
         let _ = std::fs::remove_file(p);
     }
 
@@ -8430,49 +8188,6 @@ mod tests {
             ed.diff_lines().is_empty(),
             "保存后无差异: {:?}",
             ed.diff_lines()
-        );
-        let _ = std::fs::remove_file(p);
-    }
-
-    #[test]
-    fn drone_route_new_form_draft_marks_dirty_and_undo_restores_text() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p = temp_file_with("drone_new_draft", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        let ctx = egui::Context::default();
-        ctx.memory_mut(|m| m.set_everything_is_visible(true));
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 6000.0));
-        let id = egui::Id::unique(("road_editor_drone_route_new", 0usize));
-        let before = ed.session.as_ref().unwrap().new_drone_route.start_time.clone();
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            ctx.memory_mut(|m| m.request_focus(id));
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(screen);
-        raw.events.push(egui::Event::Text("9".to_string()));
-        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = ed.ui(ui);
-            });
-        });
-        let typed = ed.session.as_ref().unwrap().new_drone_route.start_time.clone();
-        assert_ne!(typed, before, "新增表单草稿文本应被输入改变");
-        assert!(ed.dirty(), "新增表单草稿编辑必须标脏");
-        assert!(
-            !ed.request_close(EditorCloseIntent::HidePanel),
-            "脏草稿关闭需确认"
-        );
-        assert!(ed.undo(), "撤销应成功");
-        assert_eq!(
-            ed.session.as_ref().unwrap().new_drone_route.start_time,
-            before,
-            "撤销恢复新增表单草稿"
         );
         let _ = std::fs::remove_file(p);
     }
