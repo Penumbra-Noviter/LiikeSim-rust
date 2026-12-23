@@ -14,10 +14,10 @@ use super::{
     ZebraCrossingEdit, CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32,
     remove_section_child, validate_signal_timing_fields, DroneRouteEdit, ExpectedSpeedEdit,
     LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit, TrunkLineEdit,
-    ensure_nested_section, ensure_section, nested_section, nested_section_mut, optional_f64,
-    remove_nested_child_preserving_unknown, remove_section_child_preserving_unknown,
-    GreenbeltEdit, TransectEdit, format_geom, parse_geom_points, required_i32,
-    validate_geom_points_labeled, validate_xml_text,
+    ensure_nested_section, ensure_section, is_finite_non_negative, nested_section,
+    nested_section_mut, optional_f64, remove_nested_child_preserving_unknown,
+    remove_section_child_preserving_unknown, GreenbeltEdit, TransectEdit, format_geom,
+    parse_geom_points, required_i32, validate_geom_points_labeled, validate_xml_text,
 };
 
 /// 一条属性的读口径与写回格式（全仓唯一的描述处）。
@@ -590,7 +590,7 @@ fn validate_drone_route(
         }
     }
     if previous.is_none_or(|old| route.speed != old.speed)
-        && (!route.speed.is_finite() || route.speed < 0.0)
+        && !is_finite_non_negative(route.speed)
     {
         return Err(format!(
             "无人机航线 speed 必须为有限非负数: {}",
@@ -598,7 +598,7 @@ fn validate_drone_route(
         ));
     }
     if previous.is_none_or(|old| route.height != old.height)
-        && (!route.height.is_finite() || route.height < 0.0)
+        && !is_finite_non_negative(route.height)
     {
         return Err(format!(
             "无人机航线 height 必须为有限非负数: {}",
@@ -701,19 +701,19 @@ fn validate_car_input(
     if input.node_id < 0 {
         return Err(format!("车辆输入 nodeId 不能为负: {}", input.node_id));
     }
-    if !input.start_time.is_finite() || input.start_time < 0.0 {
+    if !is_finite_non_negative(input.start_time) {
         return Err(format!(
             "车辆输入 startTime 必须为有限非负数: {}",
             input.start_time
         ));
     }
-    if !input.end_time.is_finite() || input.end_time < input.start_time {
+    if !is_finite_non_negative(input.end_time) || input.end_time < input.start_time {
         return Err(format!(
             "车辆输入 endTime({}) 必须为有限数且不早于 startTime({})",
             input.end_time, input.start_time
         ));
     }
-    if !input.volume.is_finite() || input.volume < 0.0 {
+    if !is_finite_non_negative(input.volume) {
         return Err(format!("车辆输入 volume 必须为有限非负数: {}", input.volume));
     }
     Ok(())
@@ -751,7 +751,7 @@ fn validate_capture_point(
     if point.node_id < 0 {
         return Err(format!("采集点 nodeId 不能为负: {}", point.node_id));
     }
-    if !point.location.is_finite() || point.location < 0.0 {
+    if !is_finite_non_negative(point.location) {
         return Err(format!(
             "采集点 location 必须为有限非负数: {}",
             point.location
@@ -816,7 +816,7 @@ fn validate_transect(
     if !ctx.routes.iter().any(|route| route.road_no == transect.road_no) {
         return Err(format!("断面引用不存在的路段: {}", transect.road_no));
     }
-    if !transect.location.is_finite() || transect.location < 0.0 {
+    if !is_finite_non_negative(transect.location) {
         return Err(format!("断面 location 必须为有限非负数: {}", transect.location));
     }
     if transect.section_index < 0 {
@@ -863,7 +863,7 @@ fn validate_queue_counter(
     if !ctx.routes.iter().any(|route| route.road_no == counter.road_no) {
         return Err(format!("排队计数器引用不存在的路段: {}", counter.road_no));
     }
-    if !counter.location.is_finite() || counter.location < 0.0 {
+    if !is_finite_non_negative(counter.location) {
         return Err(format!(
             "排队计数器 location 必须为有限非负数: {}",
             counter.location
@@ -941,7 +941,7 @@ fn validate_expected_speed(
             speed.end_time, speed.start_time
         ));
     }
-    if !speed.location.is_finite() || speed.location < 0.0 {
+    if !is_finite_non_negative(speed.location) {
         return Err(format!("期望速度 location 必须为有限非负数: {}", speed.location));
     }
     Ok(())
@@ -1114,7 +1114,7 @@ fn validate_car_route(
     if !ctx.routes.iter().any(|r| r.road_no == route.road_no) {
         return Err(format!("车辆路径引用不存在的路段: {}", route.road_no));
     }
-    if !route.location.is_finite() || route.location < 0.0 {
+    if !is_finite_non_negative(route.location) {
         return Err(format!(
             "车辆路径 location 必须为有限非负数: {}",
             route.location
@@ -1168,7 +1168,7 @@ fn validate_static_car_route(
             route.des_road_no
         ));
     }
-    if !route.location.is_finite() || route.location < 0.0 {
+    if !is_finite_non_negative(route.location) {
         return Err(format!(
             "静态车辆路径 location 必须为有限非负数: {}",
             route.location

@@ -925,7 +925,7 @@ impl NetworkEditModel {
         update: LaneUpdate,
     ) -> Result<(), String> {
         if let Some(speed) = update.speed {
-            if !speed.is_finite() || speed < 0.0 {
+            if !is_finite_non_negative(speed) {
                 return Err(format!(
                     "车道 {road_no}/{lane_no} speed 必须为有限非负数: {speed}"
                 ));
@@ -2804,6 +2804,16 @@ fn remove_nested_child_preserving_unknown(
     removed
 }
 
+/// 有限非负判据的唯一 owner（TD-251）：`is_finite()` 且**符号位不为负**。
+///
+/// `-0.0` 过 `value < 0.0` 为假（旧判据放行），却经 `to_string()` 渲染成 `-0` —— 与输入
+/// `-0.0` 字节不同（review-949a F5）。原版 `DroneRouteService` / `ExpectedSpeedService` /
+/// `QueueCounterService` 对 speed / height / location 没有任何负值校验（`Float.parseFloat` 直收）
+/// ⇒ 本判据是本实现的写侧加固，不是源码事实。
+pub(crate) fn is_finite_non_negative(value: f64) -> bool {
+    value.is_finite() && !value.is_sign_negative()
+}
+
 fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
     if !value.is_finite() || value <= 0.0 {
         return Err(format!("{label} 必须为有限正数: {value}"));
@@ -2991,6 +3001,123 @@ mod tests {
             .is_err());
         assert_eq!(model.doc(), &before);
         assert!(!model.dirty());
+    }
+
+    /// TD-251：`-0.0` 能穿透旧的「有限非负」判据（`-0.0 < 0.0` 为假），回写渲染成 `-0`。
+    /// 统一判据 [`is_finite_non_negative`]（`is_finite() && !is_sign_negative()`）把它拒掉；
+    /// `+0.0` 仍放行；NaN / inf 语义不变。覆盖 11 个「有限非负」判据点 + `carInput.endTime`。
+    #[test]
+    fn negative_zero_is_rejected_by_finite_non_negative_validators() {
+        assert!(is_finite_non_negative(0.0));
+        assert!(is_finite_non_negative(12.5));
+        assert!(!is_finite_non_negative(-0.0));
+        assert!(!is_finite_non_negative(-0.1));
+        assert!(!is_finite_non_negative(f64::NAN));
+        assert!(!is_finite_non_negative(f64::INFINITY));
+
+        // ① 车道 speed（`update_lane`）
+        let mut model = model();
+        let err = model
+            .update_lane(1, 1, LaneUpdate { speed: Some(-0.0), ..Default::default() })
+            .unwrap_err();
+        assert!(err.contains("speed") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_lane(1, 1, LaneUpdate { speed: Some(0.0), ..Default::default() })
+            .expect("+0.0 放行");
+
+        // ② 无人机航线 speed / height
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><droneRoutes><droneRoute startTime="2" endTime="3" dno="1" speed="1" height="2"/></droneRoutes></root>"#,
+        )
+        .expect("解析");
+        let before = model.drone_routes()[0].clone();
+        for (field, bad) in [
+            ("speed", DroneRouteEdit { speed: -0.0, ..before.clone() }),
+            ("height", DroneRouteEdit { height: -0.0, ..before.clone() }),
+        ] {
+            let err = model.update_drone_route(0, bad).unwrap_err();
+            assert!(err.contains(field) && err.contains("必须为有限非负数"), "{err}");
+        }
+        model
+            .update_drone_route(0, DroneRouteEdit { speed: 0.0, height: 0.0, ..before })
+            .expect("+0.0 放行");
+
+        // ③ 车辆输入 startTime / endTime / volume；采集点 location
+        let mut model = extra_model();
+        let before = model.car_inputs()[0].clone();
+        for (field, bad) in [
+            ("startTime", CarInputEdit { start_time: -0.0, ..before.clone() }),
+            ("volume", CarInputEdit { volume: -0.0, ..before.clone() }),
+            (
+                "endTime",
+                CarInputEdit { start_time: 0.0, end_time: -0.0, ..before.clone() },
+            ),
+        ] {
+            let err = model.update_car_input(0, bad).unwrap_err();
+            assert!(err.contains(field) && err.contains("必须为有限"), "{err}");
+        }
+        let before = model.capture_points()[0].clone();
+        let err = model
+            .update_capture_point(0, CapturePointEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_capture_point(0, CapturePointEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
+
+        // ④ 排队计数器 / 期望速度 / 断面 / 车辆路径 / 静态车辆路径 location
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes>
+  <lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes>
+  <queueCounters><queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7"/></queueCounters>
+  <expectedSpeeds><expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30" nodeId="7"/></expectedSpeeds>
+  <transects><transect roadNo="1" transectNo="1" transectName="T1" location="10" coordinates="" sectionIndex="0"/></transects>
+</root>"#,
+        )
+        .expect("解析");
+        let before = model.queue_counters()[0].clone();
+        let err = model
+            .update_queue_counter(0, QueueCounterEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_queue_counter(0, QueueCounterEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
+        let before = model.expected_speeds()[0].clone();
+        let err = model
+            .update_expected_speed(0, ExpectedSpeedEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_expected_speed(0, ExpectedSpeedEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
+        let before = model.transects()[0].clone();
+        let err = model
+            .update_transect(0, TransectEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_transect(0, TransectEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
+
+        // ⑤ 车辆路径 / 静态车辆路径 location（`car_route_model` 夹具）
+        let mut model = car_route_model();
+        let before = model.car_routes()[0].clone();
+        let err = model
+            .update_car_route(0, CarRouteEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_car_route(0, CarRouteEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
+        let before = model.static_car_routes(0).unwrap()[0].clone();
+        let err = model
+            .update_static_car_route(0, 0, StaticCarRouteEdit { location: -0.0, ..before.clone() })
+            .unwrap_err();
+        assert!(err.contains("location") && err.contains("必须为有限非负数"), "{err}");
+        model
+            .update_static_car_route(0, 0, StaticCarRouteEdit { location: 0.0, ..before })
+            .expect("+0.0 放行");
     }
 
     #[test]
