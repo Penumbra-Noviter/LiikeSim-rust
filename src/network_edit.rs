@@ -617,7 +617,9 @@ impl NetworkEditModel {
         let car_inputs = table_family::read_sectioned::<CarInputEdit>(&doc)?;
         let capture_points = table_family::read_sectioned::<CapturePointEdit>(&doc)?;
         let signal_timings = table_family::read_sectioned::<SignalTimingEdit>(&doc)?;
-        let (car_routes, static_car_routes) = read_car_routes(&doc)?;
+        let car_routes = table_family::read_sectioned::<CarRouteEdit>(&doc)?;
+        let static_car_routes =
+            table_family::read_children::<StaticCarRouteEdit>(&doc, &car_routes)?;
         let (rsu, rsu_index) = table_family::read_last_valid::<RsuEdit>(&doc);
         let greenbelts = table_family::read_sectioned::<GreenbeltEdit>(&doc)?;
         let transects = table_family::read_sectioned::<TransectEdit>(&doc)?;
@@ -1852,60 +1854,52 @@ impl NetworkEditModel {
 
     /// 新增一条车辆路径（写到 `<carRoutes>` 末尾；段不存在则创建）。
     pub fn add_car_route(&mut self, route: CarRouteEdit) -> Result<(), String> {
-        self.validate_car_route(&route, None)?;
-        let element = car_route_element(&route);
-        let section = ensure_section(&mut self.doc, "carRoutes")?;
-        section.children.push(XmlNode::Element(element));
-        self.car_routes.push(route);
+        self.car_route_table().add(route)?;
         self.static_car_routes.push(Vec::new());
-        self.dirty = true;
         Ok(())
     }
 
     /// 按索引更新车辆路径父属性（不动其子 `<staticCarRoutes>`；父编号变化时级联更新子 `carRouteNo`）。
     pub fn update_car_route(&mut self, index: usize, route: CarRouteEdit) -> Result<(), String> {
-        if index >= self.car_routes.len() {
+        let Some(old_no) = self.car_routes.get(index).map(|route| route.car_route_no) else {
             return Err(format!("车辆路径索引越界: {index}"));
+        };
+        let new_no = route.car_route_no;
+        self.car_route_table().update(index, route)?;
+        if new_no != old_no {
+            self.cascade_car_route_no(index, new_no);
         }
-        self.validate_car_route(&route, Some(index))?;
-        let old_no = self.car_routes[index].car_route_no;
-        let element = self
+        Ok(())
+    }
+
+    /// 父编号变更后把直接子 `<staticCarRoutes>` 的 `carRouteNo` 与内存子行同步到新编号。
+    fn cascade_car_route_no(&mut self, index: usize, new_no: i32) {
+        if let Some(parent) = self
             .doc
             .section_mut("carRoutes")
             .and_then(|section| nth_child_element_mut(section, "carRoute", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 carRoute"))?;
-        apply_car_route_attrs(element, &route);
-        if route.car_route_no != old_no {
-            for node in &mut element.children {
+        {
+            for node in &mut parent.children {
                 if let XmlNode::Element(child) = node {
                     if child.name == "staticCarRoutes" {
-                        child.set_attr("carRouteNo", route.car_route_no.to_string());
+                        child.set_attr("carRouteNo", new_no.to_string());
                     }
                 }
             }
         }
-        let new_no = route.car_route_no;
-        self.car_routes[index] = route;
-        for static_route in &mut self.static_car_routes[index] {
-            static_route.car_route_no = new_no;
+        if let Some(static_routes) = self.static_car_routes.get_mut(index) {
+            for static_route in static_routes {
+                static_route.car_route_no = new_no;
+            }
         }
-        self.dirty = true;
-        Ok(())
     }
 
     /// 按索引删除车辆路径（连同其子静态路径）；删空后移除空 `<carRoutes>` 段（保留段内未知子元素）。
     pub fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.car_routes.len() {
-            return Err(format!("车辆路径索引越界: {index}"));
-        }
-        if !remove_section_child_preserving_unknown(&mut self.doc, "carRoutes", "carRoute", index) {
-            return Err(format!("文档中找不到第 {index} 条 carRoute"));
-        }
-        self.car_routes.remove(index);
+        self.car_route_table().remove(index)?;
         if index < self.static_car_routes.len() {
             self.static_car_routes.remove(index);
         }
-        self.dirty = true;
         Ok(())
     }
 
@@ -1915,20 +1909,7 @@ impl NetworkEditModel {
         car_route_index: usize,
         static_route: StaticCarRouteEdit,
     ) -> Result<(), String> {
-        if car_route_index >= self.car_routes.len() {
-            return Err(format!("车辆路径索引越界: {car_route_index}"));
-        }
-        self.validate_static_car_route(car_route_index, &static_route, None)?;
-        let element = static_car_route_element(&static_route);
-        let parent = self
-            .doc
-            .section_mut("carRoutes")
-            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
-            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
-        parent.children.push(XmlNode::Element(element));
-        self.static_car_routes[car_route_index].push(static_route);
-        self.dirty = true;
-        Ok(())
+        self.static_car_route_table(car_route_index).add(static_route)
     }
 
     /// 更新父车辆路径下第 `static_index` 条静态路径（只改已知属性）。
@@ -1938,26 +1919,8 @@ impl NetworkEditModel {
         static_index: usize,
         static_route: StaticCarRouteEdit,
     ) -> Result<(), String> {
-        if car_route_index >= self.car_routes.len() {
-            return Err(format!("车辆路径索引越界: {car_route_index}"));
-        }
-        if static_index >= self.static_car_routes[car_route_index].len() {
-            return Err(format!(
-                "静态车辆路径索引越界: 父 {car_route_index} 下第 {static_index} 条"
-            ));
-        }
-        self.validate_static_car_route(car_route_index, &static_route, Some(static_index))?;
-        let parent = self
-            .doc
-            .section_mut("carRoutes")
-            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
-            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
-        let element = nth_child_element_mut(parent, "staticCarRoutes", static_index)
-            .ok_or_else(|| format!("文档中找不到第 {static_index} 条 staticCarRoutes"))?;
-        apply_static_car_route_attrs(element, &static_route);
-        self.static_car_routes[car_route_index][static_index] = static_route;
-        self.dirty = true;
-        Ok(())
+        self.static_car_route_table(car_route_index)
+            .update(static_index, static_route)
     }
 
     /// 删除父车辆路径下第 `static_index` 条静态路径（不删除父元素）。
@@ -1966,25 +1929,7 @@ impl NetworkEditModel {
         car_route_index: usize,
         static_index: usize,
     ) -> Result<(), String> {
-        if car_route_index >= self.car_routes.len() {
-            return Err(format!("车辆路径索引越界: {car_route_index}"));
-        }
-        if static_index >= self.static_car_routes[car_route_index].len() {
-            return Err(format!(
-                "静态车辆路径索引越界: 父 {car_route_index} 下第 {static_index} 条"
-            ));
-        }
-        let parent = self
-            .doc
-            .section_mut("carRoutes")
-            .and_then(|section| nth_child_element_mut(section, "carRoute", car_route_index))
-            .ok_or_else(|| format!("文档中找不到第 {car_route_index} 条 carRoute"))?;
-        if !remove_child_element(parent, "staticCarRoutes", static_index) {
-            return Err(format!("文档中找不到第 {static_index} 条 staticCarRoutes"));
-        }
-        self.static_car_routes[car_route_index].remove(static_index);
-        self.dirty = true;
-        Ok(())
+        self.static_car_route_table(car_route_index).remove(static_index)
     }
 
     /// 新增主 RSU（写到 `<rsus>` 末尾；段不存在则创建；仅当当前无主 RSU 时允许）。
@@ -2145,95 +2090,6 @@ impl NetworkEditModel {
         self.drone_table().remove(index)
     }
 
-    fn validate_car_route(
-        &self,
-        route: &CarRouteEdit,
-        skip_index: Option<usize>,
-    ) -> Result<(), String> {
-        validate_xml_text(&route.cr_name, "车辆路径名称")?;
-        validate_xml_text(&route.car_class, "车辆类别")?;
-        if route.car_route_no <= 0 {
-            return Err(format!(
-                "车辆路径 carRouteNo 必须为正整数: {}",
-                route.car_route_no
-            ));
-        }
-        if self.car_routes.iter().enumerate().any(|(i, other)| {
-            Some(i) != skip_index && other.car_route_no == route.car_route_no
-        }) {
-            return Err(format!("车辆路径 carRouteNo 重复: {}", route.car_route_no));
-        }
-        if !self.routes.iter().any(|r| r.road_no == route.road_no) {
-            return Err(format!("车辆路径引用不存在的路段: {}", route.road_no));
-        }
-        if !route.location.is_finite() || route.location < 0.0 {
-            return Err(format!(
-                "车辆路径 location 必须为有限非负数: {}",
-                route.location
-            ));
-        }
-        if route.node_id < 0 {
-            return Err(format!("车辆路径 nodeId 不能为负: {}", route.node_id));
-        }
-        Ok(())
-    }
-
-    fn validate_static_car_route(
-        &self,
-        car_route_index: usize,
-        route: &StaticCarRouteEdit,
-        skip_index: Option<usize>,
-    ) -> Result<(), String> {
-        let parent = self
-            .car_routes
-            .get(car_route_index)
-            .ok_or_else(|| format!("车辆路径索引越界: {car_route_index}"))?;
-        validate_xml_text(&route.scr_name, "静态车辆路径名称")?;
-        if route.static_car_route_no <= 0 {
-            return Err(format!(
-                "静态车辆路径 staticCarRouteNo 必须为正整数: {}",
-                route.static_car_route_no
-            ));
-        }
-        let siblings = &self.static_car_routes[car_route_index];
-        if siblings.iter().enumerate().any(|(i, other)| {
-            Some(i) != skip_index && other.static_car_route_no == route.static_car_route_no
-        }) {
-            return Err(format!(
-                "车辆路径 {} 下静态路径 staticCarRouteNo 重复: {}",
-                parent.car_route_no, route.static_car_route_no
-            ));
-        }
-        if route.car_route_no != parent.car_route_no {
-            return Err(format!(
-                "静态车辆路径 carRouteNo({}) 必须等于父车辆路径编号({})",
-                route.car_route_no, parent.car_route_no
-            ));
-        }
-        if !self.routes.iter().any(|r| r.road_no == route.des_road_no) {
-            return Err(format!(
-                "静态车辆路径引用不存在的路段: {}",
-                route.des_road_no
-            ));
-        }
-        if !route.location.is_finite() || route.location < 0.0 {
-            return Err(format!(
-                "静态车辆路径 location 必须为有限非负数: {}",
-                route.location
-            ));
-        }
-        if route.volume < 0 {
-            return Err(format!(
-                "静态车辆路径 volume 不能为负: {}",
-                route.volume
-            ));
-        }
-        if route.node_id < 0 {
-            return Err(format!("静态车辆路径 nodeId 不能为负: {}", route.node_id));
-        }
-        Ok(())
-    }
-
     /// 原子写回文件；成功清除脏标记。写回后调用方应再用 [`validate_saved_network`] 验证可被仿真解析。
     pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
         self.doc.save_to(path)?;
@@ -2275,7 +2131,7 @@ const EDIT_TABLE_SECTIONS: &[&str] = &[
     <CarInputEdit as table_family::SectionRow>::SECTION,
     <CapturePointEdit as table_family::SectionRow>::SECTION,
     <SignalTimingEdit as table_family::SectionRow>::SECTION,
-    "carRoutes",
+    <CarRouteEdit as table_family::SectionRow>::SECTION,
     <RsuEdit as table_family::LastValidRow>::SECTION,
     <GreenbeltEdit as table_family::SectionRow>::SECTION,
     <TransectEdit as table_family::SectionRow>::SECTION,
@@ -2559,62 +2415,6 @@ fn validate_signal_timing_fields(
         return Err(format!("信号配时 offset 不能为负: {}", timing.offset));
     }
     Ok(())
-}
-
-/// 读取 `<carRoutes>` 下每个 `<carRoute>` 及其直接子 `<staticCarRoutes>`（宽容缺省，非法数字串报错）。
-///
-/// 原版依据：`CarRouteService.java#readCarRoute`；字段名照 XML。未知属性/子元素/注释保留在文档中。
-/// 与原版读取的刻意差异：`volume` 原样保留（不按同父累计截断到 100%），避免无编辑写回时改写
-/// 真实路网里的原始数值（`example_net_zl.decoded.xml` 存在 178/185/182/187 等 raw 值）。
-fn read_car_routes(
-    doc: &NetworkDoc,
-) -> Result<(Vec<CarRouteEdit>, Vec<Vec<StaticCarRouteEdit>>), String> {
-    let Some(section) = doc.section("carRoutes") else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let mut parents = Vec::new();
-    let mut static_routes = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "carRoute" {
-            continue;
-        }
-        let parent = CarRouteEdit {
-            car_route_no: optional_i32(element, "carRouteNo")?.unwrap_or(0),
-            cr_name: element.attr("crName").unwrap_or_default().to_string(),
-            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
-            location: optional_f64(element, "location")?.unwrap_or(0.0),
-            car_class: element.attr("carClass").unwrap_or_default().to_string(),
-            all_car_type: element
-                .attr("allCarType")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
-            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
-        };
-        let mut children = Vec::new();
-        for child in &element.children {
-            let XmlNode::Element(child_element) = child else {
-                continue;
-            };
-            if child_element.name != "staticCarRoutes" {
-                continue;
-            }
-            children.push(StaticCarRouteEdit {
-                static_car_route_no: optional_i32(child_element, "staticCarRouteNo")?.unwrap_or(0),
-                scr_name: child_element.attr("scrName").unwrap_or_default().to_string(),
-                car_route_no: optional_i32(child_element, "carRouteNo")?
-                    .unwrap_or(parent.car_route_no),
-                des_road_no: optional_i32(child_element, "desRoadNo")?.unwrap_or(0),
-                location: optional_f64(child_element, "location")?.unwrap_or(0.0),
-                volume: optional_i32(child_element, "volume")?.unwrap_or(0),
-                node_id: optional_i32(child_element, "nodeId")?.unwrap_or(0),
-            });
-        }
-        parents.push(parent);
-        static_routes.push(children);
-    }
-    Ok((parents, static_routes))
 }
 
 fn required_i32(element: &XmlElement, name: &str) -> Result<i32, String> {
@@ -3002,38 +2802,6 @@ fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
         return Err(format!("{label} 必须为有限正数: {value}"));
     }
     Ok(())
-}
-
-fn car_route_element(route: &CarRouteEdit) -> XmlElement {
-    let mut element = XmlElement::new("carRoute");
-    apply_car_route_attrs(&mut element, route);
-    element
-}
-
-fn apply_car_route_attrs(element: &mut XmlElement, route: &CarRouteEdit) {
-    element.set_attr("carRouteNo", route.car_route_no.to_string());
-    element.set_attr("crName", route.cr_name.clone());
-    element.set_attr("roadNo", route.road_no.to_string());
-    element.set_attr("location", route.location.to_string());
-    element.set_attr("carClass", route.car_class.clone());
-    element.set_attr("allCarType", route.all_car_type.to_string());
-    element.set_attr("nodeId", route.node_id.to_string());
-}
-
-fn static_car_route_element(route: &StaticCarRouteEdit) -> XmlElement {
-    let mut element = XmlElement::new("staticCarRoutes");
-    apply_static_car_route_attrs(&mut element, route);
-    element
-}
-
-fn apply_static_car_route_attrs(element: &mut XmlElement, route: &StaticCarRouteEdit) {
-    element.set_attr("staticCarRouteNo", route.static_car_route_no.to_string());
-    element.set_attr("scrName", route.scr_name.clone());
-    element.set_attr("carRouteNo", route.car_route_no.to_string());
-    element.set_attr("desRoadNo", route.des_road_no.to_string());
-    element.set_attr("location", route.location.to_string());
-    element.set_attr("volume", route.volume.to_string());
-    element.set_attr("nodeId", route.node_id.to_string());
 }
 
 /// 校验用户输入的文本不含 XML 1.0 不允许的字符（判据与写盘守卫**同一个**：

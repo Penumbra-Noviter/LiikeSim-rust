@@ -652,6 +652,14 @@
       highM 保存 16,056 B 新旧同哈希；四核心文件零 diff、G1 逐字节。实现与引擎扩展记 T-949G，
       18 场景 golden 与 5 条行为测试单列 T-949H（一票一提交，各自人写逻辑行 ≤ 1000）。其余带父子级联的族
       （`carRoutes`/`staticCarRoutes`）留后续票。
+      批次 196（T-949I + T-949J）迁最后两族 `carRoutes`/`staticCarRoutes`（阶段 2 全部表族收官）：
+      引擎第三次扩展——`AttrKind::BoolOrFalse`（缺失 false、忽略大小写 `"true"`，`allCarType` 口径）、
+      `SectionRow::LABEL`（子表复用父索引错误前缀）、`ChildSectionRow` / `ChildSectionTable` / `read_children`
+      与宏 `shape: child_of(父族, 父字段)`（可选 `parent_default: 字段: "属性" <- 父字段`，缺省回落父值）。
+      `staticCarRoutes` 的 `carRouteNo` 缺省回落父 `car_route_no`；父编号变更由 `update_car_route` 在引擎更新后
+      级联到全部直接子 `<staticCarRoutes>` 与内存子视图；删父同步删子视图（`index < len` 保护）；子表校验器
+      收到父行列表、父索引与同父兄弟切片，错误串与顺序逐字保留。实现记 T-949I、golden/行为测试记 T-949J
+      （一票一提交，各自人写逻辑行 ≤ 1000）。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
       `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。

@@ -10,12 +10,12 @@
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
-    NmvInputEdit, PedAreaEdit, PedInputEdit, RsuEdit, ZebraCrossingEdit,
-    CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32, remove_section_child,
-    validate_signal_timing_fields,
-    DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
-    TrunkLineEdit, ensure_nested_section, ensure_section, nested_section, nested_section_mut,
-    optional_f64, remove_nested_child_preserving_unknown, remove_section_child_preserving_unknown,
+    CarRouteEdit, NmvInputEdit, PedAreaEdit, PedInputEdit, RsuEdit, StaticCarRouteEdit,
+    ZebraCrossingEdit, CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32,
+    remove_section_child, validate_signal_timing_fields, DroneRouteEdit, ExpectedSpeedEdit,
+    LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit, TrunkLineEdit,
+    ensure_nested_section, ensure_section, nested_section, nested_section_mut, optional_f64,
+    remove_nested_child_preserving_unknown, remove_section_child_preserving_unknown,
     GreenbeltEdit, TransectEdit, format_geom, parse_geom_points, required_i32,
     validate_geom_points_labeled, validate_xml_text,
 };
@@ -42,6 +42,8 @@ pub(super) enum AttrKind {
     LocationXY,
     /// 缺失启用，显式值忽略大小写匹配 true。
     BoolOrTrue,
+    /// 缺失关闭：只有显式值忽略大小写等于 `"true"` 才是 true（`allCarType` 口径）。
+    BoolOrFalse,
     /// 可选数值：缺失 ⇒ `0.0`；非数值或非有限（`NaN`/`inf`）⇒ `Err`（`optional_f64`）。
     OptionalF64,
     /// 点列缺失读为空，写回时规范化为带 z 坐标的折线。
@@ -119,6 +121,22 @@ pub(super) trait SectionRow: TableRow<Parsed = Result<Self, String>> {
     ///
     /// `SectionTable::remove` 在索引检查之后、改文档之前调用；返回 `Err` 时文档、视图、dirty 均不变。
     const REMOVE_GUARD: Option<fn(&Self, &[Self], &ValidateCtx<'_>) -> Result<(), String>> = None;
+    /// 行视图的中文标签（如 `"车辆路径"`），供子行表拼父索引越界错误串；由宏的 `write:` 子句给出。
+    const LABEL: &'static str = "";
+}
+
+/// 形态标记：作为父段内每个父行元素的直接子元素（`<段><父行><子行/></父行></段>`）。
+///
+/// 与 [`SectionRow`] 的「行在有序段内」不同：本族没有自己的顶层段，行列表与父行平行
+/// （`Vec<Vec<T>>`），文档位置由「父同名序号 + 父元素内子同名序号」两级定位。
+/// 只由 `declare_table_family!` 的 `shape: child_of(父族, 父字段)` 生成。
+pub(super) trait ChildSectionRow: TableRow<Parsed = Result<Self, String>> {
+    /// 父行类型（父段内的段级行）。
+    type Parent: SectionRow;
+    /// 子索引越界的错误前缀（如 `"静态车辆路径"`，格式 `…索引越界: 父 N 下第 M 条`）。
+    const LABEL: &'static str;
+    /// 按父行解码单个子元素（缺省回落父字段的族在这里覆写；默认等同于 `read_element`）。
+    fn read_under(parent: &Self::Parent, element: &XmlElement) -> Result<Self, String>;
 }
 
 /// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道 / 行人区 / 行人输入）。
@@ -416,6 +434,115 @@ impl<T: SectionRow> SectionTable<'_, T> {
             return Err(missing::<T>(index));
         }
         self.rows.remove(index);
+        *self.dirty = true;
+        Ok(())
+    }
+}
+
+/// 定位第 `parent_index` 条父元素（父段内同名序号）；缺失时给出父行错误串。
+fn child_parent_element_mut<'a, P: SectionRow>(
+    doc: &'a mut NetworkDoc,
+    parent_index: usize,
+) -> Result<&'a mut XmlElement, String> {
+    section_mut_for::<P>(doc)
+        .and_then(|section| nth_child_element_mut(section, P::TAG, parent_index))
+        .ok_or_else(|| missing::<P>(parent_index))
+}
+
+/// 父行下的子行列表：文档位置由父同名序号 + 父元素内子同名序号两级定位。
+///
+/// 校验器收到 `(待校验行, 父行列表, 父索引, 同父兄弟切片, 待替换子序号, 上下文)`；
+/// 子行视图 `Vec<Vec<T>>` 与父行视图平行，借用与文档、父行视图、dirty 互斥。
+pub(super) struct ChildSectionTable<'a, T: ChildSectionRow> {
+    doc: &'a mut NetworkDoc,
+    parents: &'a [T::Parent],
+    rows: &'a mut Vec<Vec<T>>,
+    parent_index: usize,
+    dirty: &'a mut bool,
+    ctx: ValidateCtx<'a>,
+    validate: fn(&T, &[T::Parent], usize, &[T], Option<usize>, &ValidateCtx<'_>) -> Result<(), String>,
+}
+
+impl<T: ChildSectionRow> ChildSectionTable<'_, T> {
+    fn check_parent_index(&self) -> Result<(), String> {
+        if self.parent_index >= self.parents.len() {
+            return Err(format!(
+                "{}索引越界: {}",
+                <T::Parent as SectionRow>::LABEL,
+                self.parent_index
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_child_index(&self, index: usize) -> Result<(), String> {
+        let len = self
+            .rows
+            .get(self.parent_index)
+            .map_or(0, Vec::len);
+        if index >= len {
+            return Err(format!(
+                "{}索引越界: 父 {} 下第 {index} 条",
+                T::LABEL, self.parent_index
+            ));
+        }
+        Ok(())
+    }
+
+    /// 父索引检查 → 校验 → 定位父元素并追加子元素 → 视图追加 → 标脏。
+    pub(super) fn add(self, row: T) -> Result<(), String> {
+        self.check_parent_index()?;
+        let siblings = self.rows.get(self.parent_index).map_or(&[][..], Vec::as_slice);
+        (self.validate)(
+            &row,
+            self.parents,
+            self.parent_index,
+            siblings,
+            None,
+            &self.ctx,
+        )?;
+        let parent = child_parent_element_mut::<T::Parent>(&mut *self.doc, self.parent_index)?;
+        parent.children.push(XmlNode::Element(row_element(&row)));
+        self.rows[self.parent_index].push(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 父/子索引检查 → 校验 → 两级定位 → 写回 → 视图替换 → 标脏。
+    pub(super) fn update(self, index: usize, row: T) -> Result<(), String> {
+        self.check_parent_index()?;
+        self.check_child_index(index)?;
+        let siblings = self.rows.get(self.parent_index).map_or(&[][..], Vec::as_slice);
+        (self.validate)(
+            &row,
+            self.parents,
+            self.parent_index,
+            siblings,
+            Some(index),
+            &self.ctx,
+        )?;
+        {
+            let parent = child_parent_element_mut::<T::Parent>(&mut *self.doc, self.parent_index)?;
+            let element = nth_child_element_mut(parent, T::TAG, index)
+                .ok_or_else(|| missing::<T>(index))?;
+            row.write_attrs(element);
+        }
+        self.rows[self.parent_index][index] = row;
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 父/子索引检查 → 两级定位 → 删除子元素 → 视图移除 → 标脏（不跑校验）。
+    pub(super) fn remove(self, index: usize) -> Result<(), String> {
+        self.check_parent_index()?;
+        self.check_child_index(index)?;
+        {
+            let parent = child_parent_element_mut::<T::Parent>(&mut *self.doc, self.parent_index)?;
+            if !remove_child_element(parent, T::TAG, index) {
+                return Err(missing::<T>(index));
+            }
+        }
+        self.rows[self.parent_index].remove(index);
         *self.dirty = true;
         Ok(())
     }
@@ -961,6 +1088,105 @@ fn validate_zebra_crossing(
     Ok(())
 }
 
+/// `carRoute` 校验：文本合法性 → 编号正整数与唯一 → 路段外键 → location/nodeId。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_car_route` 逐字一致。
+fn validate_car_route(
+    route: &CarRouteEdit,
+    rows: &[CarRouteEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&route.cr_name, "车辆路径名称")?;
+    validate_xml_text(&route.car_class, "车辆类别")?;
+    if route.car_route_no <= 0 {
+        return Err(format!(
+            "车辆路径 carRouteNo 必须为正整数: {}",
+            route.car_route_no
+        ));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.car_route_no == route.car_route_no)
+    {
+        return Err(format!("车辆路径 carRouteNo 重复: {}", route.car_route_no));
+    }
+    if !ctx.routes.iter().any(|r| r.road_no == route.road_no) {
+        return Err(format!("车辆路径引用不存在的路段: {}", route.road_no));
+    }
+    if !route.location.is_finite() || route.location < 0.0 {
+        return Err(format!(
+            "车辆路径 location 必须为有限非负数: {}",
+            route.location
+        ));
+    }
+    if route.node_id < 0 {
+        return Err(format!("车辆路径 nodeId 不能为负: {}", route.node_id));
+    }
+    Ok(())
+}
+
+/// `staticCarRoutes` 校验：父存在 → 名称 → 编号正整数与同父唯一 → 编号等于父编号 →
+/// 终点路段外键 → location/volume/nodeId。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_static_car_route` 逐字一致。
+fn validate_static_car_route(
+    route: &StaticCarRouteEdit,
+    parents: &[CarRouteEdit],
+    car_route_index: usize,
+    siblings: &[StaticCarRouteEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    let parent = parents
+        .get(car_route_index)
+        .ok_or_else(|| format!("车辆路径索引越界: {car_route_index}"))?;
+    validate_xml_text(&route.scr_name, "静态车辆路径名称")?;
+    if route.static_car_route_no <= 0 {
+        return Err(format!(
+            "静态车辆路径 staticCarRouteNo 必须为正整数: {}",
+            route.static_car_route_no
+        ));
+    }
+    if siblings.iter().enumerate().any(|(i, other)| {
+        Some(i) != skip_index && other.static_car_route_no == route.static_car_route_no
+    }) {
+        return Err(format!(
+            "车辆路径 {} 下静态路径 staticCarRouteNo 重复: {}",
+            parent.car_route_no, route.static_car_route_no
+        ));
+    }
+    if route.car_route_no != parent.car_route_no {
+        return Err(format!(
+            "静态车辆路径 carRouteNo({}) 必须等于父车辆路径编号({})",
+            route.car_route_no, parent.car_route_no
+        ));
+    }
+    if !ctx.routes.iter().any(|r| r.road_no == route.des_road_no) {
+        return Err(format!(
+            "静态车辆路径引用不存在的路段: {}",
+            route.des_road_no
+        ));
+    }
+    if !route.location.is_finite() || route.location < 0.0 {
+        return Err(format!(
+            "静态车辆路径 location 必须为有限非负数: {}",
+            route.location
+        ));
+    }
+    if route.volume < 0 {
+        return Err(format!(
+            "静态车辆路径 volume 不能为负: {}",
+            route.volume
+        ));
+    }
+    if route.node_id < 0 {
+        return Err(format!("静态车辆路径 nodeId 不能为负: {}", route.node_id));
+    }
+    Ok(())
+}
+
 /// 读 [`RootLastRow`] 族：`<root>` 直接子元素中的同名元素取**最后一条**。
 ///
 /// 返回 `(最后一条的视图, 该条在同名元素里的序号（0 基）)`；无同名元素 ⇒ `(None, 0)`。
@@ -990,6 +1216,33 @@ pub(super) fn read_sectioned<T: SectionRow>(doc: &NetworkDoc) -> Result<Vec<T>, 
     matching_children(section, T::TAG)
         .map(|(_, element)| T::read_element(element))
         .collect()
+}
+
+/// 读 [`ChildSectionRow`] 族：按父段内同名父元素序号遍历每个父元素的直接子 `TAG`；
+/// 父段缺失 ⇒ 空表；子行列表与 `parents` 平行（父行提供缺省回落值）。
+///
+/// # Errors
+/// 任一子行读取失败即返回错误。
+pub(super) fn read_children<T: ChildSectionRow>(
+    doc: &NetworkDoc,
+    parents: &[T::Parent],
+) -> Result<Vec<Vec<T>>, String> {
+    let Some(section) = section_for::<T::Parent>(doc) else {
+        return Ok(Vec::new());
+    };
+    let mut rows = Vec::new();
+    for (ordinal, (_, parent_element)) in
+        matching_children(section, <T::Parent as TableRow>::TAG).enumerate()
+    {
+        let parent = parents
+            .get(ordinal)
+            .ok_or_else(|| missing::<T::Parent>(ordinal))?;
+        let children = matching_children(parent_element, <T as TableRow>::TAG)
+            .map(|(_, element)| T::read_under(parent, element))
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.push(children);
+    }
+    Ok(rows)
 }
 
 /// 为一行新建元素（属性按声明顺序写出，供 `add_*` 追加到文档）。
@@ -1024,6 +1277,9 @@ macro_rules! read_field {
     };
     ($element:expr, $attr:literal, BoolOrTrue) => {
         $element.attr($attr).is_none_or(|v| v.to_lowercase() == "true")
+    };
+    ($element:expr, $attr:literal, BoolOrFalse) => {
+        $element.attr($attr).is_some_and(|v| v.eq_ignore_ascii_case("true"))
     };
     ($element:expr, $attr:literal, OptionalI32) => {
         optional_i32($element, $attr)?.unwrap_or(0)
@@ -1077,7 +1333,7 @@ macro_rules! write_field {
 /// 可选的 `write` 子句绑定模型字段和校验器，省略时只生成行编解码与形态标记；
 /// 与 `write:` 同组的 `ctx: [字段…]` 声明该校验器（及删除前钩子）需要哪些模型上下文切片
 /// （其余切片为空，见 [`ValidateCtx`]）。
-/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名") [under "外层"], [cleanup: …,] [remove_guard: 函数,] [write: 访问器(字段, "标签") => 校验器, ctx: [字段…],] attrs: [字段: "属性" => 口径, …] });`
+/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名") [under "外层"] | child_of(父族, 父字段) [parent_default: 字段: "属性" <- 父字段,], [cleanup: …,] [remove_guard: 函数,] [write: 访问器(字段, "标签") => 校验器, ctx: [字段…],] attrs: [字段: "属性" => 口径, …] });`
 /// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次；
 /// `section_last_valid` 另绑定候选行判据，支持以 `x + y` 表示单属性对应两个字段。
 macro_rules! declare_table_family {
@@ -1179,6 +1435,7 @@ macro_rules! declare_table_family {
             const OUTER: Option<&'static str> = declare_table_family!(@outer $($outer)?);
             $(const CLEANUP: SectionCleanup = SectionCleanup::$cleanup;)?
             $(const REMOVE_GUARD: Option<fn(&Self, &[Self], &ValidateCtx<'_>) -> Result<(), String>> = Some($guard);)?
+            $(const LABEL: &'static str = $label;)?
         }
         $(
             impl NetworkEditModel {
@@ -1195,6 +1452,48 @@ macro_rules! declare_table_family {
                 }
             }
         )?
+    };
+    (
+        $row:ty {
+            tag: $tag:literal,
+            shape: child_of($parent:ty, $parents_field:ident),
+            $(parent_default: $default_field:ident: $default_attr:literal <- $parent_field:ident,)?
+            write: $access:ident($rows:ident, $label:literal) => $validate:ident,
+            ctx: [$($ctx_field:ident),* $(,)?],
+            attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
+        }
+    ) => {
+        declare_table_family!(@row $row {
+            tag: $tag,
+            attrs: [ $( $field : $attr => $kind ),* ]
+        });
+        impl ChildSectionRow for $row {
+            type Parent = $parent;
+            const LABEL: &'static str = $label;
+            fn read_under(parent: &Self::Parent, element: &XmlElement) -> Result<Self, String> {
+                let mut row = Self::read_element(element)?;
+                $(
+                    if element.attr($default_attr).is_none() {
+                        row.$default_field = parent.$parent_field;
+                    }
+                )?
+                Ok(row)
+            }
+        }
+        impl NetworkEditModel {
+            /// 借用指定父行下的子行列表及其父行视图。
+            pub(super) fn $access(&mut self, parent_index: usize) -> ChildSectionTable<'_, $row> {
+                ChildSectionTable {
+                    doc: &mut self.doc,
+                    parents: &self.$parents_field,
+                    rows: &mut self.$rows,
+                    parent_index,
+                    dirty: &mut self.dirty,
+                    ctx: ValidateCtx { $( $ctx_field: &self.$ctx_field, )* ..ValidateCtx::EMPTY },
+                    validate: $validate,
+                }
+            }
+        }
     };
     // 内部臂：`under` 子句缺省 ⇒ 顶层段（`OUTER = None`）。
     (@outer) => { None };
@@ -1512,6 +1811,50 @@ declare_table_family! {
             connected_areas: "connectedAreas" => TrimmedText,
             area1_id: "area1Id" => OptionalI32,
             area2_id: "area2Id" => OptionalI32,
+        ]
+    }
+}
+
+// ---- 批次 196（T-949I）：`carRoutes` / `staticCarRoutes` 父子级联两族 ----
+// 父族是顶层段；子族挂在每个父元素下（`shape: child_of`），`carRouteNo` 缺省时回落父
+// `car_route_no`（`parent_default`），父编号变更级联在模型层 `update_car_route` 里完成。
+// 原版依据：`CarRouteService.java#readCarRoute`。与原版读取的刻意差异：子行 `volume` 原样保留
+// （不按同父累计截断到 100%），避免无编辑写回时改写真实路网里的原始数值
+// （`example_net_zl.decoded.xml` 存在 178/185/182/187 等 raw 值）。
+
+declare_table_family! {
+    CarRouteEdit {
+        tag: "carRoute",
+        shape: section("carRoutes"),
+        write: car_route_table(car_routes, "车辆路径") => validate_car_route,
+        ctx: [routes],
+        attrs: [
+            car_route_no: "carRouteNo" => OptionalI32,
+            cr_name: "crName" => Text,
+            road_no: "roadNo" => OptionalI32,
+            location: "location" => OptionalF64,
+            car_class: "carClass" => Text,
+            all_car_type: "allCarType" => BoolOrFalse,
+            node_id: "nodeId" => OptionalI32,
+        ]
+    }
+}
+
+declare_table_family! {
+    StaticCarRouteEdit {
+        tag: "staticCarRoutes",
+        shape: child_of(CarRouteEdit, car_routes),
+        parent_default: car_route_no: "carRouteNo" <- car_route_no,
+        write: static_car_route_table(static_car_routes, "静态车辆路径") => validate_static_car_route,
+        ctx: [routes],
+        attrs: [
+            static_car_route_no: "staticCarRouteNo" => OptionalI32,
+            scr_name: "scrName" => Text,
+            car_route_no: "carRouteNo" => OptionalI32,
+            des_road_no: "desRoadNo" => OptionalI32,
+            location: "location" => OptionalF64,
+            volume: "volume" => OptionalI32,
+            node_id: "nodeId" => OptionalI32,
         ]
     }
 }
