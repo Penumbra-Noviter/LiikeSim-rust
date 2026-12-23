@@ -7153,312 +7153,377 @@ mod tests {
         }
     }
 
+    /// list 族 roundtrip 参数化用例：共享驱动 + 每例闭包承载族特有断言（T-949T2）。
+    struct ListFamilyRoundtripCase {
+        name: &'static str,
+        edit_fixture: &'static str,
+        add_fixture: &'static str,
+        diff_mod: &'static str,
+        diff_rem: &'static str,
+        diff_add: &'static str,
+        check_loaded: fn(&EditorSession),
+        edit_row: fn(&mut EditorSession),
+        apply_update: fn(&mut RoadEditor) -> bool,
+        assert_undo: fn(&EditorSession),
+        assert_redo: fn(&EditorSession),
+        saved_contains: &'static [&'static str],
+        saved_not_contains: Option<&'static str>,
+        assert_model: fn(&NetworkEditModel),
+        apply_remove: fn(&mut RoadEditor) -> bool,
+        assert_after_remove: fn(&EditorSession),
+        assert_after_undo_remove: fn(&EditorSession),
+        assert_before_add: fn(&EditorSession),
+        edit_new_row: fn(&mut EditorSession),
+        apply_add: fn(&mut RoadEditor) -> bool,
+        assert_after_add: fn(&EditorSession),
+        assert_after_add_undo: fn(&EditorSession),
+    }
+
+    const LIST_ROUNDTRIP_EMPTY_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
+
     #[test]
-    fn greenbelt_table_edits_with_undo_diff_and_save() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><greenbelts><greenbelt num="1" geom="[0,0,0;10,0,0;10,5,0]" greenbeltWidth="3.5" keep="x"/><x a="1"/></greenbelts></root>"#;
-        let p = temp_file_with("greenbelt_edit", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.greenbelts.len(), 1);
-            assert_eq!(s.greenbelts[0].num, "1");
-            assert_eq!(s.greenbelts[0].geom, "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]");
-        }
-        // 修改草稿 → 应用（快照在编辑前：真实 UI 帧首取快照、帧末压栈）
-        let before = ed.session.as_ref().unwrap().snapshot();
-        {
-            let s = ed.session.as_mut().unwrap();
-            let row = &mut s.greenbelts[0];
-            row.num = "2".into();
-            row.width = "4".into();
-            row.geom = "[0,0,0;20,0,0]".into();
-            s.draft_dirty = true;
-        }
-        let out = ed.apply_command(EditorCommand::UpdateGreenbelt(0));
-        assert!(out.mutated, "{:?}", ed.error);
-        ed.session.as_mut().unwrap().push_undo(before);
-        let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("绿化带 修改")), "{lines:?}");
-        // 撤销/重做（模型与草稿行文本都必须恢复，否则再点「应用」会把旧草稿写回）
-        assert!(ed.undo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.greenbelts()[0].num, 1);
-            assert_eq!(s.greenbelts[0].num, "1", "撤销恢复草稿行编号");
-            assert_eq!(
-                s.greenbelts[0].geom,
-                "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]",
-                "撤销恢复草稿行几何文本"
+    fn list_family_table_edits_roundtrip_with_undo_diff_and_save() {
+        // 4 条 list 族 roundtrip 测试收敛为同一驱动：改→diff 修改→撤销/重做→保存回读（未知属性/未知子节点）→
+        // 删除→diff 删除→撤销→新增→diff 新增→重复拒绝→撤销。族特有断言全部由每例闭包承载。
+        let greenbelt_edit_xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><greenbelts><greenbelt num="1" geom="[0,0,0;10,0,0;10,5,0]" greenbeltWidth="3.5" keep="x"/><x a="1"/></greenbelts></root>"#;
+        let transect_edit_xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><transects><transect roadNo="1" transectNo="1" transectName="T1" location="30" coordinates="1,0;1,3" sectionIndex="2" keep="x"/><y b="2"/></transects></root>"#;
+        let queue_edit_xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><queueCounters><queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/><z c="3"/></queueCounters></root>"#;
+        let zebra_edit_xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas><zebraCrossings><zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/></zebraCrossings></pedInfos></root>"#;
+        let cases: [ListFamilyRoundtripCase; 4] = [
+            ListFamilyRoundtripCase {
+                name: "greenbelt",
+                edit_fixture: greenbelt_edit_xml,
+                add_fixture: LIST_ROUNDTRIP_EMPTY_XML,
+                diff_mod: "绿化带 修改",
+                diff_rem: "绿化带 删除",
+                diff_add: "绿化带 新增",
+                check_loaded: |s| {
+                    assert_eq!(s.greenbelts.len(), 1);
+                    assert_eq!(s.greenbelts[0].num, "1");
+                    assert_eq!(s.greenbelts[0].geom, "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]");
+                },
+                edit_row: |s| {
+                    let row = &mut s.greenbelts[0];
+                    row.num = "2".into();
+                    row.width = "4".into();
+                    row.geom = "[0,0,0;20,0,0]".into();
+                    s.draft_dirty = true;
+                },
+                apply_update: |ed| ed.apply_command(EditorCommand::UpdateGreenbelt(0)).mutated,
+                assert_undo: |s| {
+                    assert_eq!(s.model.greenbelts()[0].num, 1);
+                    assert_eq!(s.greenbelts[0].num, "1", "撤销恢复草稿行编号");
+                    assert_eq!(
+                        s.greenbelts[0].geom,
+                        "[0.0,0.0,0.0;10.0,0.0,0.0;10.0,5.0,0.0]",
+                        "撤销恢复草稿行几何文本"
+                    );
+                },
+                assert_redo: |s| {
+                    assert_eq!(s.model.greenbelts()[0].num, 2);
+                    assert_eq!(s.greenbelts[0].num, "2", "重做恢复草稿行编号");
+                    assert_eq!(s.greenbelts[0].geom, "[0,0,0;20,0,0]");
+                },
+                saved_contains: &[
+                    r#"num="2""#,
+                    r#"greenbeltWidth="4""#,
+                    r#"keep="x""#,
+                    r#"<x a="1"/>"#,
+                ],
+                saved_not_contains: None,
+                assert_model: |m| {
+                    assert_eq!(m.greenbelts().len(), 1);
+                    assert_eq!(m.greenbelts()[0].num, 2);
+                    assert_eq!(m.greenbelts()[0].greenbelt_width, 4.0);
+                },
+                apply_remove: |ed| ed.apply_command(EditorCommand::RemoveGreenbelt(0)).mutated,
+                assert_after_remove: |s| assert!(s.model.greenbelts().is_empty()),
+                assert_after_undo_remove: |s| assert_eq!(s.model.greenbelts().len(), 1),
+                assert_before_add: |s| assert!(s.greenbelts.is_empty()),
+                edit_new_row: |s| {
+                    s.new_greenbelt.num = "7".into();
+                    s.new_greenbelt.width = "2.5".into();
+                    s.new_greenbelt.geom = "[0,0,0;5,0,0]".into();
+                },
+                apply_add: |ed| ed.apply_command(EditorCommand::AddGreenbelt).mutated,
+                assert_after_add: |_s| {},
+                assert_after_add_undo: |s| assert!(s.greenbelts.is_empty()),
+            },
+            ListFamilyRoundtripCase {
+                name: "transect",
+                edit_fixture: transect_edit_xml,
+                add_fixture: LIST_ROUNDTRIP_EMPTY_XML,
+                diff_mod: "断面 修改",
+                diff_rem: "断面 删除",
+                diff_add: "断面 新增",
+                check_loaded: |s| {
+                    assert_eq!(s.transects.len(), 1);
+                    assert_eq!(s.transects[0].road_no, "1");
+                    assert_eq!(s.transects[0].transect_no, "1");
+                    assert_eq!(s.transects[0].name, "T1");
+                    assert_eq!(s.transects[0].coordinates, "1,0;1,3");
+                    assert_eq!(s.transects[0].section_index, "2");
+                },
+                edit_row: |s| {
+                    let row = &mut s.transects[0];
+                    row.transect_no = "2".into();
+                    row.name = "T2".into();
+                    row.location = "42.5".into();
+                    s.draft_dirty = true;
+                },
+                apply_update: |ed| ed.apply_command(EditorCommand::UpdateTransect(0)).mutated,
+                assert_undo: |s| {
+                    assert_eq!(s.model.transects()[0].transect_no, 1);
+                    assert_eq!(s.transects[0].transect_no, "1", "撤销恢复草稿行编号");
+                    assert_eq!(s.transects[0].name, "T1");
+                },
+                assert_redo: |s| {
+                    assert_eq!(s.model.transects()[0].transect_no, 2);
+                    assert_eq!(s.transects[0].name, "T2");
+                },
+                saved_contains: &[
+                    r#"transectNo="2""#,
+                    r#"transectName="T2""#,
+                    r#"keep="x""#,
+                    r#"<y b="2"/>"#,
+                ],
+                saved_not_contains: None,
+                assert_model: |m| {
+                    assert_eq!(m.transects().len(), 1);
+                    assert_eq!(m.transects()[0].transect_no, 2);
+                    assert_eq!(m.transects()[0].location, 42.5);
+                },
+                apply_remove: |ed| ed.apply_command(EditorCommand::RemoveTransect(0)).mutated,
+                assert_after_remove: |s| assert!(s.model.transects().is_empty()),
+                assert_after_undo_remove: |s| assert_eq!(s.model.transects().len(), 1),
+                assert_before_add: |s| assert!(s.transects.is_empty()),
+                edit_new_row: |s| {
+                    s.new_transect.transect_no = "7".into();
+                    s.new_transect.name = "T7".into();
+                    s.new_transect.location = "15".into();
+                },
+                apply_add: |ed| ed.apply_command(EditorCommand::AddTransect).mutated,
+                assert_after_add: |_s| {},
+                assert_after_add_undo: |s| assert!(s.transects.is_empty()),
+            },
+            ListFamilyRoundtripCase {
+                name: "queue_counter",
+                edit_fixture: queue_edit_xml,
+                add_fixture: LIST_ROUNDTRIP_EMPTY_XML,
+                diff_mod: "排队计数器 修改",
+                diff_rem: "排队计数器 删除",
+                diff_add: "排队计数器 新增",
+                check_loaded: |s| {
+                    assert_eq!(s.queue_counters.len(), 1);
+                    assert_eq!(s.queue_counters[0].id, "5");
+                    assert_eq!(s.queue_counters[0].qc_no, "1");
+                    assert_eq!(s.queue_counters[0].name, "Q1");
+                    assert_eq!(s.queue_counters[0].node_id, "7");
+                },
+                edit_row: |s| {
+                    let row = &mut s.queue_counters[0];
+                    row.id = "6".into();
+                    row.qc_no = "2".into();
+                    row.name = "Q2".into();
+                    row.location = "42.5".into();
+                    s.draft_dirty = true;
+                },
+                apply_update: |ed| ed.apply_command(EditorCommand::UpdateQueueCounter(0)).mutated,
+                assert_undo: |s| {
+                    assert_eq!(s.model.queue_counters()[0].id, 5);
+                    assert_eq!(s.queue_counters[0].id, "5", "撤销恢复草稿行 ID");
+                    assert_eq!(s.queue_counters[0].qc_no, "1");
+                },
+                assert_redo: |s| {
+                    assert_eq!(s.model.queue_counters()[0].id, 6);
+                    assert_eq!(s.queue_counters[0].name, "Q2");
+                },
+                saved_contains: &[
+                    r#"id="6""#,
+                    r#"qcNo="2""#,
+                    r#"qcName="Q2""#,
+                    r#"keep="x""#,
+                    r#"<z c="3"/>"#,
+                ],
+                saved_not_contains: None,
+                assert_model: |m| {
+                    assert_eq!(m.queue_counters().len(), 1);
+                    let r = &m.queue_counters()[0];
+                    assert_eq!((r.id, r.qc_no, r.node_id), (6, 2, 7));
+                    assert_eq!(r.location, 42.5);
+                },
+                apply_remove: |ed| ed.apply_command(EditorCommand::RemoveQueueCounter(0)).mutated,
+                assert_after_remove: |s| {
+                    assert!(s.model.queue_counters().is_empty());
+                    assert_eq!(
+                        s.queue_counters.len(),
+                        0,
+                        "删除成功必须从表格移除草稿行（否则幽灵行残留）"
+                    );
+                },
+                assert_after_undo_remove: |s| {
+                    assert_eq!(s.model.queue_counters().len(), 1);
+                    assert_eq!(s.queue_counters.len(), 1, "撤销恢复表格草稿行");
+                },
+                assert_before_add: |s| assert!(s.queue_counters.is_empty()),
+                edit_new_row: |s| {
+                    s.new_queue_counter.id = "8".into();
+                    s.new_queue_counter.qc_no = "3".into();
+                    s.new_queue_counter.name = "Q8".into();
+                    s.new_queue_counter.location = "15".into();
+                },
+                apply_add: |ed| ed.apply_command(EditorCommand::AddQueueCounter).mutated,
+                assert_after_add: |s| {
+                    assert_eq!(
+                        s.queue_counters.len(),
+                        1,
+                        "新增成功必须把草稿行加进表格（否则新增行不可见）"
+                    );
+                },
+                assert_after_add_undo: |s| assert!(s.queue_counters.is_empty()),
+            },
+            ListFamilyRoundtripCase {
+                name: "zebra_crossing",
+                edit_fixture: zebra_edit_xml,
+                add_fixture: zebra_edit_xml,
+                diff_mod: "斑马线 修改",
+                diff_rem: "斑马线 删除",
+                diff_add: "斑马线 新增",
+                check_loaded: |s| {
+                    assert_eq!(s.zebra_crossings.len(), 1);
+                    assert_eq!(s.zebra_crossings[0].id, "5");
+                    assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
+                    assert_eq!(s.zebra_crossings[0].connected_areas, "1,2");
+                },
+                edit_row: |s| {
+                    let row = &mut s.zebra_crossings[0];
+                    row.id = "6".into();
+                    row.upper = "R:12,G:22".into();
+                    row.light_color = String::new();
+                    row.connected_areas = "1".into();
+                    row.area2_id = "0".into();
+                    s.draft_dirty = true;
+                },
+                apply_update: |ed| ed.apply_command(EditorCommand::UpdateZebraCrossing(0)).mutated,
+                assert_undo: |s| {
+                    assert_eq!(s.model.zebra_crossings()[0].id, 5);
+                    assert_eq!(s.zebra_crossings[0].id, "5", "撤销恢复草稿行 ID");
+                    assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
+                },
+                assert_redo: |s| {
+                    assert_eq!(s.model.zebra_crossings()[0].id, 6);
+                    assert_eq!(s.zebra_crossings[0].upper, "R:12,G:22");
+                },
+                saved_contains: &[
+                    r#"id="6""#,
+                    r#"lightDurationsUpper="R:12,G:22""#,
+                    r#"keep="x""#,
+                ],
+                saved_not_contains: Some(r#"lightColor="#),
+                assert_model: |m| {
+                    assert_eq!(m.zebra_crossings().len(), 1);
+                    let r = &m.zebra_crossings()[0];
+                    assert_eq!((r.id, r.node_id, r.road_no), (6, 7, 1));
+                    assert_eq!(r.light_durations_upper, "R:12,G:22");
+                    assert_eq!(r.light_color, "");
+                    assert_eq!(r.area2_id, 0);
+                },
+                apply_remove: |ed| ed.apply_command(EditorCommand::RemoveZebraCrossing(0)).mutated,
+                assert_after_remove: |s| assert_eq!(s.zebra_crossings.len(), 0),
+                assert_after_undo_remove: |s| assert_eq!(s.zebra_crossings.len(), 1),
+                assert_before_add: |s| assert_eq!(s.zebra_crossings.len(), 1),
+                edit_new_row: |s| {
+                    s.new_zebra.id = "8".into();
+                    s.new_zebra.node_id = "9".into();
+                    s.new_zebra.connected_areas = "1".into();
+                },
+                apply_add: |ed| ed.apply_command(EditorCommand::AddZebraCrossing).mutated,
+                assert_after_add: |s| assert_eq!(s.zebra_crossings.len(), 2),
+                assert_after_add_undo: |s| assert_eq!(s.zebra_crossings.len(), 1),
+            },
+        ];
+        for case in cases {
+            let name = case.name;
+            // ── 修改 → diff 修改 → 撤销/重做 → 保存并回读（未知属性 keep 与未知子节点保留）──
+            let p = temp_file_with(&format!("{name}_edit"), case.edit_fixture);
+            let mut ed = RoadEditor::default();
+            ed.open_path(&p).unwrap();
+            (case.check_loaded)(ed.session.as_ref().unwrap());
+            let before = ed.session.as_ref().unwrap().snapshot();
+            (case.edit_row)(ed.session.as_mut().unwrap());
+            assert!(
+                (case.apply_update)(&mut ed),
+                "{name}: 修改应用失败: {:?}",
+                ed.error
             );
+            ed.session.as_mut().unwrap().push_undo(before);
+            let lines = ed.diff_lines();
+            assert!(
+                lines.iter().any(|l| l.contains(case.diff_mod)),
+                "{name}: {lines:?}"
+            );
+            assert!(ed.undo(), "{name}: 撤销应成功");
+            (case.assert_undo)(ed.session.as_ref().unwrap());
+            assert!(ed.redo(), "{name}: 重做应成功");
+            (case.assert_redo)(ed.session.as_ref().unwrap());
+            ed.save().unwrap();
+            let raw = std::fs::read_to_string(&p).unwrap();
+            for needle in case.saved_contains {
+                assert!(raw.contains(needle), "{name}: 保存回写缺少 {needle}: {raw}");
+            }
+            if let Some(needle) = case.saved_not_contains {
+                assert!(
+                    !raw.contains(needle),
+                    "{name}: 保存回写应移除 {needle}: {raw}"
+                );
+            }
+            let model = NetworkEditModel::from_file(&p).unwrap();
+            (case.assert_model)(&model);
+            // ── 删除 → diff 删除 → 撤销 ──
+            let before_remove = ed.session.as_ref().unwrap().snapshot();
+            assert!(
+                (case.apply_remove)(&mut ed),
+                "{name}: 删除失败: {:?}",
+                ed.error
+            );
+            ed.session.as_mut().unwrap().push_undo(before_remove);
+            (case.assert_after_remove)(ed.session.as_ref().unwrap());
+            assert!(
+                ed.diff_lines().iter().any(|l| l.contains(case.diff_rem)),
+                "{name}: 缺少删除差异行"
+            );
+            assert!(ed.undo(), "{name}: 删除撤销应成功");
+            (case.assert_after_undo_remove)(ed.session.as_ref().unwrap());
+            let _ = std::fs::remove_file(p);
+            // ── 新增 → diff 新增 → 重复拒绝 → 撤销 ──
+            let p2 = temp_file_with(&format!("{name}_add"), case.add_fixture);
+            let mut ed2 = RoadEditor::default();
+            ed2.open_path(&p2).unwrap();
+            (case.assert_before_add)(ed2.session.as_ref().unwrap());
+            (case.edit_new_row)(ed2.session.as_mut().unwrap());
+            let before_add = ed2.session.as_ref().unwrap().snapshot();
+            assert!(
+                (case.apply_add)(&mut ed2),
+                "{name}: 新增失败: {:?}",
+                ed2.error
+            );
+            ed2.session.as_mut().unwrap().push_undo(before_add);
+            let lines = ed2.diff_lines();
+            assert!(
+                lines.iter().any(|l| l.contains(case.diff_add)),
+                "{name}: {lines:?}"
+            );
+            (case.assert_after_add)(ed2.session.as_ref().unwrap());
+            assert!(!(case.apply_add)(&mut ed2), "{name}: 重复应被拒绝");
+            assert!(
+                ed2.error.as_deref().unwrap().contains("重复"),
+                "{name}: 重复错误应说明原因: {:?}",
+                ed2.error
+            );
+            assert!(ed2.undo(), "{name}: 新增撤销应成功");
+            (case.assert_after_add_undo)(ed2.session.as_ref().unwrap());
+            let _ = std::fs::remove_file(p2);
         }
-        assert!(ed.redo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.greenbelts()[0].num, 2);
-            assert_eq!(s.greenbelts[0].num, "2", "重做恢复草稿行编号");
-            assert_eq!(s.greenbelts[0].geom, "[0,0,0;20,0,0]");
-        }
-        // 保存并回读：未知属性 keep 与未知子节点 <x> 保留
-        ed.save().unwrap();
-        let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(raw.contains(r#"num="2""#), "{raw}");
-        assert!(raw.contains(r#"greenbeltWidth="4""#), "{raw}");
-        assert!(raw.contains(r#"keep="x""#), "{raw}");
-        assert!(raw.contains("<x a=\"1\"/>"), "{raw}");
-        let model = NetworkEditModel::from_file(&p).unwrap();
-        assert_eq!(model.greenbelts().len(), 1);
-        assert_eq!(model.greenbelts()[0].num, 2);
-        assert_eq!(model.greenbelts()[0].greenbelt_width, 4.0);
-        // 删除 → diff → 撤销
-        let before_remove = ed.session.as_ref().unwrap().snapshot();
-        assert!(ed.apply_command(EditorCommand::RemoveGreenbelt(0)).mutated);
-        ed.session.as_mut().unwrap().push_undo(before_remove);
-        assert!(ed.session.as_ref().unwrap().model.greenbelts().is_empty());
-        assert!(ed.diff_lines().iter().any(|l| l.contains("绿化带 删除")));
-        assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().model.greenbelts().len(), 1);
-        let _ = std::fs::remove_file(p);
-
-        // 无绿化带的路网：新增表单 → 新增 → diff → 重复 num 拒绝 → 撤销
-        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p2 = temp_file_with("greenbelt_add", xml2);
-        let mut ed2 = RoadEditor::default();
-        ed2.open_path(&p2).unwrap();
-        assert!(ed2.session.as_ref().unwrap().greenbelts.is_empty());
-        {
-            let s = ed2.session.as_mut().unwrap();
-            s.new_greenbelt.num = "7".into();
-            s.new_greenbelt.width = "2.5".into();
-            s.new_greenbelt.geom = "[0,0,0;5,0,0]".into();
-        }
-        let before_add = ed2.session.as_ref().unwrap().snapshot();
-        assert!(
-            ed2.apply_command(EditorCommand::AddGreenbelt).mutated,
-            "{:?}",
-            ed2.error
-        );
-        ed2.session.as_mut().unwrap().push_undo(before_add);
-        let lines = ed2.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("绿化带 新增")), "{lines:?}");
-        assert!(
-            !ed2.apply_command(EditorCommand::AddGreenbelt).mutated,
-            "重复 num 应被拒绝"
-        );
-        assert!(ed2.error.as_deref().unwrap().contains("重复"));
-        assert!(ed2.undo());
-        assert!(ed2.session.as_ref().unwrap().greenbelts.is_empty());
-        let _ = std::fs::remove_file(p2);
-    }
-
-    #[test]
-    fn transect_table_edits_with_undo_diff_and_save() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><transects><transect roadNo="1" transectNo="1" transectName="T1" location="30" coordinates="1,0;1,3" sectionIndex="2" keep="x"/><y b="2"/></transects></root>"#;
-        let p = temp_file_with("transect_edit", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.transects.len(), 1);
-            assert_eq!(s.transects[0].road_no, "1");
-            assert_eq!(s.transects[0].transect_no, "1");
-            assert_eq!(s.transects[0].name, "T1");
-            assert_eq!(s.transects[0].coordinates, "1,0;1,3");
-            assert_eq!(s.transects[0].section_index, "2");
-        }
-        // 修改草稿 → 应用（快照在编辑前）
-        let before = ed.session.as_ref().unwrap().snapshot();
-        {
-            let s = ed.session.as_mut().unwrap();
-            let row = &mut s.transects[0];
-            row.transect_no = "2".into();
-            row.name = "T2".into();
-            row.location = "42.5".into();
-            s.draft_dirty = true;
-        }
-        let out = ed.apply_command(EditorCommand::UpdateTransect(0));
-        assert!(out.mutated, "{:?}", ed.error);
-        ed.session.as_mut().unwrap().push_undo(before);
-        let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("断面 修改")), "{lines:?}");
-        // 撤销/重做（模型与草稿行文本都恢复）
-        assert!(ed.undo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.transects()[0].transect_no, 1);
-            assert_eq!(s.transects[0].transect_no, "1", "撤销恢复草稿行编号");
-            assert_eq!(s.transects[0].name, "T1");
-        }
-        assert!(ed.redo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.transects()[0].transect_no, 2);
-            assert_eq!(s.transects[0].name, "T2");
-        }
-        // 保存并回读：未知属性 keep 与未知子节点 <y> 保留
-        ed.save().unwrap();
-        let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(raw.contains(r#"transectNo="2""#), "{raw}");
-        assert!(raw.contains(r#"transectName="T2""#), "{raw}");
-        assert!(raw.contains(r#"keep="x""#), "{raw}");
-        assert!(raw.contains("<y b=\"2\"/>"), "{raw}");
-        let model = NetworkEditModel::from_file(&p).unwrap();
-        assert_eq!(model.transects().len(), 1);
-        assert_eq!(model.transects()[0].transect_no, 2);
-        assert_eq!(model.transects()[0].location, 42.5);
-        // 删除 → diff → 撤销
-        let before_remove = ed.session.as_ref().unwrap().snapshot();
-        assert!(ed.apply_command(EditorCommand::RemoveTransect(0)).mutated);
-        ed.session.as_mut().unwrap().push_undo(before_remove);
-        assert!(ed.session.as_ref().unwrap().model.transects().is_empty());
-        assert!(ed.diff_lines().iter().any(|l| l.contains("断面 删除")));
-        assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().model.transects().len(), 1);
-        let _ = std::fs::remove_file(p);
-
-        // 无断面路网：新增表单 → 新增 → diff → 重复编号拒绝 → 撤销
-        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p2 = temp_file_with("transect_add", xml2);
-        let mut ed2 = RoadEditor::default();
-        ed2.open_path(&p2).unwrap();
-        assert!(ed2.session.as_ref().unwrap().transects.is_empty());
-        {
-            let s = ed2.session.as_mut().unwrap();
-            s.new_transect.transect_no = "7".into();
-            s.new_transect.name = "T7".into();
-            s.new_transect.location = "15".into();
-        }
-        let before_add = ed2.session.as_ref().unwrap().snapshot();
-        assert!(
-            ed2.apply_command(EditorCommand::AddTransect).mutated,
-            "{:?}",
-            ed2.error
-        );
-        ed2.session.as_mut().unwrap().push_undo(before_add);
-        let lines = ed2.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("断面 新增")), "{lines:?}");
-        assert!(
-            !ed2.apply_command(EditorCommand::AddTransect).mutated,
-            "重复 transectNo 应被拒绝"
-        );
-        assert!(ed2.error.as_deref().unwrap().contains("重复"));
-        assert!(ed2.undo());
-        assert!(ed2.session.as_ref().unwrap().transects.is_empty());
-        let _ = std::fs::remove_file(p2);
-    }
-
-    #[test]
-    fn queue_counter_table_edits_with_undo_diff_and_save() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><queueCounters><queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/><z c="3"/></queueCounters></root>"#;
-        let p = temp_file_with("queue_edit", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.queue_counters.len(), 1);
-            assert_eq!(s.queue_counters[0].id, "5");
-            assert_eq!(s.queue_counters[0].qc_no, "1");
-            assert_eq!(s.queue_counters[0].name, "Q1");
-            assert_eq!(s.queue_counters[0].node_id, "7");
-        }
-        // 修改草稿 → 应用（快照在编辑前）
-        let before = ed.session.as_ref().unwrap().snapshot();
-        {
-            let s = ed.session.as_mut().unwrap();
-            let row = &mut s.queue_counters[0];
-            row.id = "6".into();
-            row.qc_no = "2".into();
-            row.name = "Q2".into();
-            row.location = "42.5".into();
-            s.draft_dirty = true;
-        }
-        let out = ed.apply_command(EditorCommand::UpdateQueueCounter(0));
-        assert!(out.mutated, "{:?}", ed.error);
-        ed.session.as_mut().unwrap().push_undo(before);
-        let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("排队计数器 修改")), "{lines:?}");
-        // 撤销/重做（模型与草稿行文本都恢复）
-        assert!(ed.undo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.queue_counters()[0].id, 5);
-            assert_eq!(s.queue_counters[0].id, "5", "撤销恢复草稿行 ID");
-            assert_eq!(s.queue_counters[0].qc_no, "1");
-        }
-        assert!(ed.redo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.queue_counters()[0].id, 6);
-            assert_eq!(s.queue_counters[0].name, "Q2");
-        }
-        // 保存并回读：未知属性 keep 与未知子节点 <z> 保留
-        ed.save().unwrap();
-        let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(raw.contains(r#"id="6""#), "{raw}");
-        assert!(raw.contains(r#"qcNo="2""#), "{raw}");
-        assert!(raw.contains(r#"qcName="Q2""#), "{raw}");
-        assert!(raw.contains(r#"keep="x""#), "{raw}");
-        assert!(raw.contains("<z c=\"3\"/>"), "{raw}");
-        let model = NetworkEditModel::from_file(&p).unwrap();
-        assert_eq!(model.queue_counters().len(), 1);
-        let r = &model.queue_counters()[0];
-        assert_eq!((r.id, r.qc_no, r.node_id), (6, 2, 7));
-        assert_eq!(r.location, 42.5);
-        // 删除 → diff → 撤销
-        let before_remove = ed.session.as_ref().unwrap().snapshot();
-        assert!(ed.apply_command(EditorCommand::RemoveQueueCounter(0)).mutated);
-        ed.session.as_mut().unwrap().push_undo(before_remove);
-        assert!(ed.session.as_ref().unwrap().model.queue_counters().is_empty());
-        assert!(ed.diff_lines().iter().any(|l| l.contains("排队计数器 删除")));
-        assert_eq!(
-            ed.session.as_ref().unwrap().queue_counters.len(),
-            0,
-            "删除成功必须从表格移除草稿行（否则幽灵行残留）"
-        );
-        assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().model.queue_counters().len(), 1);
-        assert_eq!(
-            ed.session.as_ref().unwrap().queue_counters.len(),
-            1,
-            "撤销恢复表格草稿行"
-        );
-        let _ = std::fs::remove_file(p);
-
-        // 无排队计数器路网：新增表单 → 新增 → diff → 重复 ID 拒绝 → 撤销
-        let xml2 = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#;
-        let p2 = temp_file_with("queue_add", xml2);
-        let mut ed2 = RoadEditor::default();
-        ed2.open_path(&p2).unwrap();
-        assert!(ed2.session.as_ref().unwrap().queue_counters.is_empty());
-        {
-            let s = ed2.session.as_mut().unwrap();
-            s.new_queue_counter.id = "8".into();
-            s.new_queue_counter.qc_no = "3".into();
-            s.new_queue_counter.name = "Q8".into();
-            s.new_queue_counter.location = "15".into();
-        }
-        let before_add = ed2.session.as_ref().unwrap().snapshot();
-        assert!(
-            ed2.apply_command(EditorCommand::AddQueueCounter).mutated,
-            "{:?}",
-            ed2.error
-        );
-        ed2.session.as_mut().unwrap().push_undo(before_add);
-        let lines = ed2.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("排队计数器 新增")), "{lines:?}");
-        assert_eq!(
-            ed2.session.as_ref().unwrap().queue_counters.len(),
-            1,
-            "新增成功必须把草稿行加进表格（否则新增行不可见）"
-        );
-        assert!(
-            !ed2.apply_command(EditorCommand::AddQueueCounter).mutated,
-            "重复 id/qcNo 应被拒绝"
-        );
-        assert!(ed2.error.as_deref().unwrap().contains("重复"));
-        assert!(ed2.undo());
-        assert!(ed2.session.as_ref().unwrap().queue_counters.is_empty());
-        let _ = std::fs::remove_file(p2);
     }
 
     #[test]
@@ -7829,99 +7894,6 @@ mod tests {
         assert!(ed.diff_lines().iter().any(|l| l.contains("行人区 删除")));
         assert!(ed.undo());
         assert_eq!(ed.session.as_ref().unwrap().ped_areas.len(), 2);
-        let _ = std::fs::remove_file(p);
-    }
-
-    #[test]
-    fn zebra_crossing_table_edits_with_undo_diff_and_save() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="1" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas><zebraCrossings><zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/></zebraCrossings></pedInfos></root>"#;
-        let p = temp_file_with("zebra_edit", xml);
-        let mut ed = RoadEditor::default();
-        ed.open_path(&p).unwrap();
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.zebra_crossings.len(), 1);
-            assert_eq!(s.zebra_crossings[0].id, "5");
-            assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
-            assert_eq!(s.zebra_crossings[0].connected_areas, "1,2");
-        }
-        // 修改草稿 → 应用（快照在编辑前）
-        let before = ed.session.as_ref().unwrap().snapshot();
-        {
-            let s = ed.session.as_mut().unwrap();
-            let row = &mut s.zebra_crossings[0];
-            row.id = "6".into();
-            row.upper = "R:12,G:22".into();
-            row.light_color = String::new();
-            row.connected_areas = "1".into();
-            row.area2_id = "0".into();
-            s.draft_dirty = true;
-        }
-        let out = ed.apply_command(EditorCommand::UpdateZebraCrossing(0));
-        assert!(out.mutated, "{:?}", ed.error);
-        ed.session.as_mut().unwrap().push_undo(before);
-        let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("斑马线 修改")), "{lines:?}");
-        // 撤销/重做（模型与草稿行文本都恢复）
-        assert!(ed.undo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.zebra_crossings()[0].id, 5);
-            assert_eq!(s.zebra_crossings[0].id, "5", "撤销恢复草稿行 ID");
-            assert_eq!(s.zebra_crossings[0].upper, "R:10,G:20");
-        }
-        assert!(ed.redo());
-        {
-            let s = ed.session.as_ref().unwrap();
-            assert_eq!(s.model.zebra_crossings()[0].id, 6);
-            assert_eq!(s.zebra_crossings[0].upper, "R:12,G:22");
-        }
-        // 保存并回读：未知属性 keep 保留；清空的 lightColor 属性被移除。
-        ed.save().unwrap();
-        let raw = std::fs::read_to_string(&p).unwrap();
-        assert!(raw.contains(r#"id="6""#), "{raw}");
-        assert!(raw.contains(r#"lightDurationsUpper="R:12,G:22""#), "{raw}");
-        assert!(raw.contains(r#"keep="x""#), "{raw}");
-        assert!(!raw.contains(r#"lightColor="#), "清空可选属性应移除: {raw}");
-        let model = NetworkEditModel::from_file(&p).unwrap();
-        assert_eq!(model.zebra_crossings().len(), 1);
-        let r = &model.zebra_crossings()[0];
-        assert_eq!((r.id, r.node_id, r.road_no), (6, 7, 1));
-        assert_eq!(r.light_durations_upper, "R:12,G:22");
-        assert_eq!(r.light_color, "");
-        assert_eq!(r.area2_id, 0);
-        // 新增 → diff → 重复 id 拒绝 → 撤销
-        {
-            let s = ed.session.as_mut().unwrap();
-            s.new_zebra.id = "8".into();
-            s.new_zebra.node_id = "9".into();
-            s.new_zebra.connected_areas = "1".into();
-        }
-        let before_add = ed.session.as_ref().unwrap().snapshot();
-        assert!(
-            ed.apply_command(EditorCommand::AddZebraCrossing).mutated,
-            "{:?}",
-            ed.error
-        );
-        ed.session.as_mut().unwrap().push_undo(before_add);
-        let lines = ed.diff_lines();
-        assert!(lines.iter().any(|l| l.contains("斑马线 新增")), "{lines:?}");
-        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 2);
-        assert!(
-            !ed.apply_command(EditorCommand::AddZebraCrossing).mutated,
-            "重复 id 应被拒绝"
-        );
-        assert!(ed.error.as_deref().unwrap().contains("重复"));
-        // 撤销新增回到 1 条，再删除第 0 条 → diff 删除 → 撤销
-        assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 1);
-        let before_remove = ed.session.as_ref().unwrap().snapshot();
-        assert!(ed.apply_command(EditorCommand::RemoveZebraCrossing(0)).mutated);
-        ed.session.as_mut().unwrap().push_undo(before_remove);
-        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 0);
-        assert!(ed.diff_lines().iter().any(|l| l.contains("斑马线 删除")));
-        assert!(ed.undo());
-        assert_eq!(ed.session.as_ref().unwrap().zebra_crossings.len(), 1);
         let _ = std::fs::remove_file(p);
     }
 
