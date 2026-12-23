@@ -86,7 +86,8 @@ src/
                  按声明顺序生成快照表及新增表单的双向映射。静态路径随父行持久化。
                  会话键沿用草稿字段名，跨 crate 映射由 `draft_fields_match_xml_attributes` 逐字段核对。
                  批次 198 起同一声明的 `[cmd list/single/manual …]` 子句生成 `EditorCommand` 表族变体、
-                 `table_history_label` 与 `apply_table_family_command` 分派（特殊命令臂保持手写）。
+                 `table_history_label` 与 `apply_table_family_command` 分派（特殊命令臂保持手写），
+                 并生成 list/single 族的 `EditorSession` 增删改方法（单值族 remove 与车辆路径父子方法保留手写特例）。
                  行形态四选一：`root_last`、段内列表 `section("…")`、嵌套段
                  `section("…") under "外层"`（批次 195 起 `pedInfos/*` 三族用嵌套形态：
                  逐层清理空段、未知子节点保留）、父子行 `child_of(父族, 父字段)`（批次 196 起

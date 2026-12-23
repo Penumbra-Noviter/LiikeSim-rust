@@ -648,6 +648,51 @@ macro_rules! snapshot_families {
             }
         }
 
+        impl EditorSession {
+            $(
+                $(
+                    fn $l_oa(&mut self) -> Result<(), String> {
+                        let edit = self.$form.parse()?;
+                        self.model.$l_ma(edit)?;
+                        self.$table.push(self.$form.clone());
+                        Ok(())
+                    }
+
+                    fn $l_ou(&mut self, index: usize) -> Result<(), String> {
+                        let edit = self
+                            .$table
+                            .get(index)
+                            .ok_or_else(|| format!("{}索引越界: {index}", $l_label))?
+                            .parse()?;
+                        self.model.$l_mu(index, edit)
+                    }
+
+                    fn $l_or(&mut self, index: usize) -> Result<(), String> {
+                        self.model.$l_mr(index)?;
+                        self.$table.remove(index);
+                        Ok(())
+                    }
+                )?
+                $(
+                    fn $s_oa(&mut self) -> Result<(), String> {
+                        let edit = self.$form.parse()?;
+                        self.model.$s_oa(edit)?;
+                        self.$table = Some(self.$form.clone());
+                        Ok(())
+                    }
+
+                    fn $s_ou(&mut self) -> Result<(), String> {
+                        let edit = self
+                            .$table
+                            .as_ref()
+                            .ok_or_else(|| $s_absent.to_string())?
+                            .parse()?;
+                        self.model.$s_ou(edit)
+                    }
+                )?
+            )+
+        }
+
         /// 撤销、重做、保存前差异和持久化共用。表单原文也参与撤销（TD-238）。
         #[derive(Clone)]
         struct EditorSnapshot {
@@ -2430,314 +2475,17 @@ impl EditorSession {
         Ok(path)
     }
 
-    fn add_nmv(&mut self) -> Result<(), String> {
-        let edit = self.new_nmv.parse()?;
-        self.model.add_nmv_input(edit)?;
-        self.nmv.push(self.new_nmv.clone());
-        Ok(())
-    }
-
-    fn update_nmv(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .nmv
-            .get(index)
-            .ok_or_else(|| format!("非机动车输入索引越界: {index}"))?
-            .parse()?;
-        self.model.update_nmv_input(index, edit)
-    }
-
-    fn remove_nmv(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_nmv_input(index)?;
-        self.nmv.remove(index);
-        Ok(())
-    }
-
-    fn add_car_input(&mut self) -> Result<(), String> {
-        let edit = self.new_car_input.parse()?;
-        self.model.add_car_input(edit)?;
-        self.car_inputs.push(self.new_car_input.clone());
-        Ok(())
-    }
-
-    fn update_car_input(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .car_inputs
-            .get(index)
-            .ok_or_else(|| format!("车辆输入索引越界: {index}"))?
-            .parse()?;
-        self.model.update_car_input(index, edit)
-    }
-
-    fn remove_car_input(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_car_input(index)?;
-        self.car_inputs.remove(index);
-        Ok(())
-    }
-
-    fn add_capture_point(&mut self) -> Result<(), String> {
-        let edit = self.new_capture_point.parse()?;
-        self.model.add_capture_point(edit)?;
-        self.capture_points.push(self.new_capture_point.clone());
-        Ok(())
-    }
-
-    fn update_capture_point(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .capture_points
-            .get(index)
-            .ok_or_else(|| format!("采集点索引越界: {index}"))?
-            .parse()?;
-        self.model.update_capture_point(index, edit)
-    }
-
-    fn remove_capture_point(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_capture_point(index)?;
-        self.capture_points.remove(index);
-        Ok(())
-    }
-
-    fn add_rsu(&mut self) -> Result<(), String> {
-        let edit = self.new_rsu.parse()?;
-        self.model.add_rsu(edit)?;
-        self.rsu = Some(self.new_rsu.clone());
-        Ok(())
-    }
-
-    fn update_rsu(&mut self) -> Result<(), String> {
-        let edit = self
-            .rsu
-            .as_ref()
-            .ok_or_else(|| "当前路网没有 RSU".to_string())?
-            .parse()?;
-        self.model.update_rsu(edit)
-    }
-
     fn remove_rsu(&mut self) -> Result<(), String> {
         self.model.remove_rsu()?;
         self.rsu = None;
         Ok(())
     }
 
-    fn add_greenbelt(&mut self) -> Result<(), String> {
-        let edit = self.new_greenbelt.parse()?;
-        self.model.add_greenbelt(edit)?;
-        self.greenbelts.push(self.new_greenbelt.clone());
-        Ok(())
-    }
-
-    fn update_greenbelt(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .greenbelts
-            .get(index)
-            .ok_or_else(|| format!("绿化带索引越界: {index}"))?
-            .parse()?;
-        self.model.update_greenbelt(index, edit)
-    }
-
-    fn remove_greenbelt(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_greenbelt(index)?;
-        self.greenbelts.remove(index);
-        Ok(())
-    }
-
-    fn add_transect(&mut self) -> Result<(), String> {
-        let edit = self.new_transect.parse()?;
-        self.model.add_transect(edit)?;
-        self.transects.push(self.new_transect.clone());
-        Ok(())
-    }
-
-    fn update_transect(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .transects
-            .get(index)
-            .ok_or_else(|| format!("断面索引越界: {index}"))?
-            .parse()?;
-        self.model.update_transect(index, edit)
-    }
-
-    fn remove_transect(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_transect(index)?;
-        self.transects.remove(index);
-        Ok(())
-    }
-
-    fn add_queue_counter(&mut self) -> Result<(), String> {
-        let edit = self.new_queue_counter.parse()?;
-        self.model.add_queue_counter(edit)?;
-        self.queue_counters.push(self.new_queue_counter.clone());
-        Ok(())
-    }
-
-    fn update_queue_counter(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .queue_counters
-            .get(index)
-            .ok_or_else(|| format!("排队计数器索引越界: {index}"))?
-            .parse()?;
-        self.model.update_queue_counter(index, edit)
-    }
-
-    fn remove_queue_counter(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_queue_counter(index)?;
-        self.queue_counters.remove(index);
-        Ok(())
-    }
-
-    fn add_expected_speed(&mut self) -> Result<(), String> {
-        let edit = self.new_expected_speed.parse()?;
-        self.model.add_expected_speed(edit)?;
-        self.expected_speeds.push(self.new_expected_speed.clone());
-        Ok(())
-    }
-
-    fn update_expected_speed(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .expected_speeds
-            .get(index)
-            .ok_or_else(|| format!("期望速度索引越界: {index}"))?
-            .parse()?;
-        self.model.update_expected_speed(index, edit)
-    }
-
-    fn remove_expected_speed(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_expected_speed(index)?;
-        self.expected_speeds.remove(index);
-        Ok(())
-    }
-
-    fn add_ped_area(&mut self) -> Result<(), String> {
-        let edit = self.new_ped_area.parse()?;
-        self.model.add_ped_area(edit)?;
-        self.ped_areas.push(self.new_ped_area.clone());
-        Ok(())
-    }
-
-    fn update_ped_area(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .ped_areas
-            .get(index)
-            .ok_or_else(|| format!("行人区索引越界: {index}"))?
-            .parse()?;
-        self.model.update_ped_area(index, edit)
-    }
-
-    fn remove_ped_area(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_ped_area(index)?;
-        self.ped_areas.remove(index);
-        Ok(())
-    }
-
-    fn add_ped_input(&mut self) -> Result<(), String> {
-        let edit = self.new_ped_input.parse()?;
-        self.model.add_ped_input(edit)?;
-        self.ped_inputs.push(self.new_ped_input.clone());
-        Ok(())
-    }
-
-    fn update_ped_input(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .ped_inputs
-            .get(index)
-            .ok_or_else(|| format!("行人输入索引越界: {index}"))?
-            .parse()?;
-        self.model.update_ped_input(index, edit)
-    }
-
-    fn remove_ped_input(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_ped_input(index)?;
-        self.ped_inputs.remove(index);
-        Ok(())
-    }
-
-    fn add_zebra_crossing(&mut self) -> Result<(), String> {
-        let edit = self.new_zebra.parse()?;
-        self.model.add_zebra_crossing(edit)?;
-        self.zebra_crossings.push(self.new_zebra.clone());
-        Ok(())
-    }
-
-    fn update_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .zebra_crossings
-            .get(index)
-            .ok_or_else(|| format!("斑马线索引越界: {index}"))?
-            .parse()?;
-        self.model.update_zebra_crossing(index, edit)
-    }
-
-    fn remove_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_zebra_crossing(index)?;
-        self.zebra_crossings.remove(index);
-        Ok(())
-    }
-
-    /// 新增干线：模型追加到 `<root>` 子元素末尾，草稿同步为新行（表单原样保留）。
-    fn add_trunk_line(&mut self) -> Result<(), String> {
-        let edit = self.new_trunk_line.parse()?;
-        self.model.add_trunk_line(edit)?;
-        self.trunk_line = Some(self.new_trunk_line.clone());
-        Ok(())
-    }
-
-    /// 更新干线：只改六个已知属性，草稿行即解析来源。
-    fn update_trunk_line(&mut self) -> Result<(), String> {
-        let edit = self
-            .trunk_line
-            .as_ref()
-            .ok_or_else(|| "当前路网没有 trunkLine".to_string())?
-            .parse()?;
-        self.model.update_trunk_line(edit)
-    }
-
+    /// 删除干线；删除后按模型重读草稿（前面还有有效 `<trunkLine>` 时接任）。
     /// 删除干线；删除后按模型重读草稿（前面还有有效 `<trunkLine>` 时接任）。
     fn remove_trunk_line(&mut self) -> Result<(), String> {
         self.model.remove_trunk_line()?;
         self.trunk_line = self.model.trunk_line().map(TrunkLineRow::from_edit);
-        Ok(())
-    }
-
-    fn add_drone_route(&mut self) -> Result<(), String> {
-        let edit = self.new_drone_route.parse()?;
-        self.model.add_drone_route(edit)?;
-        self.drone_routes.push(self.new_drone_route.clone());
-        Ok(())
-    }
-
-    fn update_drone_route(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .drone_routes
-            .get(index)
-            .ok_or_else(|| format!("无人机航线索引越界: {index}"))?
-            .parse()?;
-        self.model.update_drone_route(index, edit)
-    }
-
-    fn remove_drone_route(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_drone_route(index)?;
-        self.drone_routes.remove(index);
-        Ok(())
-    }
-
-    fn add_signal_timing(&mut self) -> Result<(), String> {
-        let edit = self.new_signal_timing.parse()?;
-        self.model.add_signal_timing(edit)?;
-        self.signal_timings.push(self.new_signal_timing.clone());
-        Ok(())
-    }
-
-    fn update_signal_timing(&mut self, index: usize) -> Result<(), String> {
-        let edit = self
-            .signal_timings
-            .get(index)
-            .ok_or_else(|| format!("信号配时索引越界: {index}"))?
-            .parse()?;
-        self.model.update_signal_timing(index, edit)
-    }
-
-    fn remove_signal_timing(&mut self, index: usize) -> Result<(), String> {
-        self.model.remove_signal_timing(index)?;
-        self.signal_timings.remove(index);
         Ok(())
     }
 
