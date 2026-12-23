@@ -601,6 +601,25 @@ macro_rules! snapshot_families {
     )+) => {
         $( draft_row! { $row($edit) $(children $($children)+)? { $($fields)+ } } )+
 
+        // T-956：由 `[ui ...]` 字段表生成只读清单（族名 → 字段名 + 宽度，按声明顺序），
+        // 供测试逐项 pin 全部 12 个带 UI 的表族；漏字段/改宽/改序（批次 198 M-Q2a）必红。
+        // 无 `[ui]` 的族（`car_routes` / `rsu` / `trunk_line`）不产条目。
+        #[cfg(test)]
+        const TABLE_UI_FIELD_SPECS: &[(&str, &[(&str, f32)])] = &[
+            $(
+                $(
+                    (
+                        stringify!($table),
+                        {
+                            const FIELDS: &[(&str, f32)] =
+                                &[ $( (stringify!($u_field), $u_width) ),+ ];
+                            FIELDS
+                        },
+                    ),
+                )?
+            )+
+        ];
+
         /// 编辑器 UI 产生的状态机命令（与绘制分离，可在无窗口测试中直接驱动）。
         /// 表族变体（增/改/删）由 `snapshot_families!` 的 `[cmd ...]` 声明生成（ADR-20 阶段 4）。
         #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10975,6 +10994,37 @@ mod tests {
         assert!(fresh.path().is_none());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net2);
+    }
+
+    /// T-956（批次 198 Q1 变异补漏）：`snapshot_families!` 的 `[ui ...]` 字段表生成
+    /// `TABLE_UI_FIELD_SPECS`，与手写期望逐族、逐字段（名 + 宽 + 顺序）相等。
+    /// 覆盖 12 个带 UI 的表族、共 86 个字段；无 `[ui]` 的族不得出现。
+    #[test]
+    fn generated_table_ui_field_specs_pin_exact_fields_widths_and_order() {
+        let expected: &[(&str, &[(&str, f32)])] = &[
+            ("nmv", &[("start_time", 40.0), ("end_time", 40.0), ("road_no", 32.0), ("fino", 32.0), ("fi_name", 90.0), ("volume", 45.0)]),
+            ("car_inputs", &[("cino", 34.0), ("ci_name", 80.0), ("road_no", 30.0), ("node_id", 30.0), ("start_time", 40.0), ("end_time", 40.0), ("volume", 45.0), ("big_car_ratio", 42.0), ("mid_car_ratio", 42.0), ("small_car_ratio", 42.0)]),
+            ("capture_points", &[("dc_no", 34.0), ("dc_name", 110.0), ("location", 55.0), ("node_id", 34.0), ("road_no", 34.0), ("lane_no", 34.0)]),
+            ("signal_timings", &[("node_id", 34.0), ("phase_no", 34.0), ("phase_name", 70.0), ("phase_state", 60.0), ("ped_phase_state", 50.0), ("next_phase", 40.0), ("phase_duration", 40.0), ("offset", 40.0)]),
+            ("greenbelts", &[("num", 40.0), ("width", 50.0), ("geom", 280.0)]),
+            ("transects", &[("road_no", 36.0), ("transect_no", 36.0), ("name", 90.0), ("location", 50.0), ("coordinates", 110.0), ("section_index", 36.0)]),
+            ("queue_counters", &[("id", 36.0), ("road_no", 36.0), ("qc_no", 36.0), ("name", 90.0), ("location", 50.0), ("node_id", 36.0)]),
+            ("expected_speeds", &[("id", 30.0), ("start_time", 34.0), ("end_time", 34.0), ("road_no", 30.0), ("lane_no", 30.0), ("es_no", 30.0), ("name", 70.0), ("location", 40.0), ("d1", 44.0), ("d2", 44.0), ("d3", 44.0), ("d4", 44.0), ("d5", 44.0), ("d6", 44.0), ("node_id", 30.0)]),
+            ("ped_areas", &[("id", 40.0), ("length", 60.0), ("x", 70.0), ("y", 70.0)]),
+            ("ped_inputs", &[("area_id", 40.0), ("node_id", 40.0), ("start_time", 50.0), ("end_time", 50.0), ("volume", 50.0)]),
+            ("zebra_crossings", &[("id", 36.0), ("node_id", 36.0), ("road_no", 36.0), ("upper", 90.0), ("lower", 90.0), ("light_color", 40.0), ("connected_areas", 60.0), ("area1_id", 36.0), ("area2_id", 36.0)]),
+            ("drone_routes", &[("start_time", 40.0), ("end_time", 40.0), ("dno", 36.0), ("d_name", 90.0), ("start", 80.0), ("end", 80.0), ("speed", 50.0), ("height", 50.0)]),
+        ];
+        assert_eq!(TABLE_UI_FIELD_SPECS, expected, "生成的 [ui] 字段表与手写期望必须逐项相等");
+        assert_eq!(TABLE_UI_FIELD_SPECS.len(), 12, "带 [ui] 的表族数");
+        let total: usize = TABLE_UI_FIELD_SPECS.iter().map(|(_, fields)| fields.len()).sum();
+        assert_eq!(total, 86, "带 [ui] 的表族字段总数");
+        for absent in ["car_routes", "rsu", "trunk_line"] {
+            assert!(
+                TABLE_UI_FIELD_SPECS.iter().all(|(name, _)| *name != absent),
+                "{absent} 没有 [ui] 声明，不得出现在清单里"
+            );
+        }
     }
 
     /// T-949R：`[diff ...]` 声明生成的 `table_diff_lines` 与改前手写版逐字一致。
