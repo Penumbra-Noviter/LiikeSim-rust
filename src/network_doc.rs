@@ -533,16 +533,22 @@ fn is_legal_xml_name(name: &str) -> bool {
 ///
 /// 与 [`illegal_xml_char_location`] 互补：那边管 `Char` 产生式（字符层面），这边管
 /// 拼出去会产出不可解析 XML 的结构面（TD-254）：元素名/属性名不合 `Name` 产生式、
-/// 注释含 `--` 或以 `-` 结尾、CDATA 含 `]]>`。文本/属性值经 `escape_text`/`escape_attr`
+/// 注释含 `--` 或以 `-` 结尾、CDATA 含 `]]>`；以及同一元素内**属性名重复**（TD-259，
+/// XML 规范「唯一属性名」合规项：`attrs` 是公开 `Vec`，直接 `push` 可绕过
+/// [`XmlElement::set_attr`] 的原位改值）。文本/属性值经 `escape_text`/`escape_attr`
 /// 转义（`>` → `&gt;`）不会拼出 `]]>`，故不查。解析路径不可达这几支（quick-xml 先拒），
 /// 仅经公开可变入口 `root_mut` 程序化注入时可达。
 fn illegal_xml_structure_location(element: &XmlElement) -> Option<String> {
     if !is_legal_xml_name(&element.name) {
         return Some(format!("元素名 <{}> 不是合法 XML 名称", element.name));
     }
+    let mut seen_attrs = std::collections::HashSet::new();
     for (name, _) in &element.attrs {
         if !is_legal_xml_name(name) {
             return Some(format!("<{}> 属性名 {name} 不是合法 XML 名称", element.name));
+        }
+        if !seen_attrs.insert(name.as_str()) {
+            return Some(format!("<{}> 属性名 {name} 重复", element.name));
         }
     }
     for node in &element.children {
@@ -877,6 +883,71 @@ mod tests {
         doc.root_mut().children.push(XmlNode::Element(XmlElement::new("ok-name.1")));
         doc.root_mut().children.push(XmlNode::Comment("a - b".into()));
         doc.save_to(&path).expect("合法结构必须可写盘");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TD-259：读侧 quick-xml 先拒重复属性（实测 0.37.5 报 `duplicated attribute`）⇒ 写盘守卫的
+    /// 重复面只对 `root_mut` 程序化注入可达。这里钉住读侧口径，免得升级依赖后静默变成「能读」。
+    #[test]
+    fn from_text_rejects_duplicate_attributes_at_parse_time() {
+        let err = NetworkDoc::from_text(r#"<root><a name="1" note="n" name="2"/></root>"#)
+            .expect_err("重复属性必须读侧被拒");
+        assert!(err.contains("属性解析失败") && err.contains("duplicated attribute"), "{err}");
+    }
+
+    /// TD-259：写盘守卫的重复属性名面——`attrs` 是公开 `Vec`，`push` 同名键能绕过 `set_attr`
+    /// 的原位改值；写出去就是 WFC「唯一属性名」违规、回读时后值盖前值。不相邻的同名对也要抓
+    /// （只比相邻会漏）。`set_attr` 对既有键原位改值不产重复，照常写盘。
+    #[test]
+    fn save_guard_rejects_duplicate_attribute_names() {
+        let dir = std::env::temp_dir().join(format!("liikesim_dup_attr_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+        let fresh = || NetworkDoc::from_text(r#"<root><a name="1" note="n"/></root>"#).expect("解析");
+
+        // 不相邻的同名属性对（name … name）
+        let mut doc = fresh();
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.attrs.push(("extra".into(), "x".into()));
+            a.attrs.push(("name".into(), "2".into()));
+        }
+        let err = doc.save_to(&path).expect_err("重复属性名必须拒绝");
+        assert!(err.contains("属性名") && err.contains("name") && err.contains("重复"), "{err}");
+        assert!(!path.exists() && !dir.join("net.xml.tmp").exists());
+
+        // 相邻的同名属性对同样拒绝
+        let mut doc = fresh();
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.attrs.push(("note".into(), "m".into()));
+        }
+        let err = doc.save_to(&path).expect_err("相邻重复属性名必须拒绝");
+        assert!(err.contains("note") && err.contains("重复"), "{err}");
+
+        // 嵌套子元素里的重复也要抓到，并点名子元素
+        let mut doc = fresh();
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.children.push(XmlNode::Element(XmlElement {
+                name: "b".into(),
+                attrs: vec![("k".into(), "1".into()), ("j".into(), "0".into()), ("k".into(), "2".into())],
+                children: Vec::new(),
+            }));
+        }
+        let err = doc.save_to(&path).expect_err("子元素的重复属性名必须拒绝");
+        assert!(err.contains("<b>") && err.contains("k") && err.contains("重复"), "{err}");
+
+        // 正例：set_attr 既有键原位改值不产重复；不同元素各有 name 不算重复
+        let mut doc = fresh();
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.set_attr("name", "9");
+            a.children.push(XmlNode::Element(XmlElement {
+                name: "b".into(),
+                attrs: vec![("name".into(), "1".into())],
+                children: Vec::new(),
+            }));
+        }
+        doc.save_to(&path).expect("原位改值与跨元素同名属性必须可写盘");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved.matches("name=").count(), 2, "{saved}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

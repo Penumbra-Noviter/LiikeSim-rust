@@ -179,21 +179,23 @@
 | `highm_route_unquoted_lane_num_and_duplicate_road_no_fail_fast` | `src/network.rs:2185` |
 | `highm_connector_unquoted_to_edge_and_duplicate_to_edge_fail_fast` | `src/network.rs:2199` |
 | `bad_numeric_route_attributes_still_fall_back_after_fail_fast` | `src/network.rs:2213` |
-| `save_refuses_document_whose_attribute_has_an_illegal_xml_char` | `src/network_doc.rs:713` |
-| `parse_rejects_illegal_char_in_non_editable_nodes` | `src/network_doc.rs:734` |
-| `is_legal_xml_char_matches_the_xml_1_0_char_production` | `src/network_doc.rs:753` |
-| `save_allows_legal_control_chars_and_non_bmp_text` | `src/network_doc.rs:767` |
-| `save_guard_covers_element_name_attr_name_and_injected_comment` | `src/network_doc.rs:787` |
-| `is_legal_xml_name_matches_the_xml_1_0_name_production` | `src/network_doc.rs:822` |
-| `save_guard_covers_xml_structural_violations` | `src/network_doc.rs:834` |
-| `rendering_stays_infallible_and_only_saving_refuses` | `src/network_doc.rs:885` |
-| `roundtrip_preserves_unknown_elements_attrs_order_comments_and_text` | `src/network_doc.rs:892` |
-| `base64_input_is_decoded_and_reencoded_as_base64` | `src/network_doc.rs:914` |
-| `attr_and_find_helpers_edit_in_place` | `src/network_doc.rs:929` |
-| `malformed_documents_are_rejected` | `src/network_doc.rs:946` |
-| `save_to_roundtrips_and_leaves_no_tmp_file` | `src/network_doc.rs:956` |
-| `default_network_if_present_roundtrips_in_both_encodings` | `src/network_doc.rs:970` |
-| `escapes_special_characters_in_text_and_attrs` | `src/network_doc.rs:991` |
+| `save_refuses_document_whose_attribute_has_an_illegal_xml_char` | `src/network_doc.rs:719` |
+| `parse_rejects_illegal_char_in_non_editable_nodes` | `src/network_doc.rs:740` |
+| `is_legal_xml_char_matches_the_xml_1_0_char_production` | `src/network_doc.rs:759` |
+| `save_allows_legal_control_chars_and_non_bmp_text` | `src/network_doc.rs:773` |
+| `save_guard_covers_element_name_attr_name_and_injected_comment` | `src/network_doc.rs:793` |
+| `is_legal_xml_name_matches_the_xml_1_0_name_production` | `src/network_doc.rs:828` |
+| `save_guard_covers_xml_structural_violations` | `src/network_doc.rs:840` |
+| `from_text_rejects_duplicate_attributes_at_parse_time` | `src/network_doc.rs:891` |
+| `save_guard_rejects_duplicate_attribute_names` | `src/network_doc.rs:901` |
+| `rendering_stays_infallible_and_only_saving_refuses` | `src/network_doc.rs:956` |
+| `roundtrip_preserves_unknown_elements_attrs_order_comments_and_text` | `src/network_doc.rs:963` |
+| `base64_input_is_decoded_and_reencoded_as_base64` | `src/network_doc.rs:985` |
+| `attr_and_find_helpers_edit_in_place` | `src/network_doc.rs:1000` |
+| `malformed_documents_are_rejected` | `src/network_doc.rs:1017` |
+| `save_to_roundtrips_and_leaves_no_tmp_file` | `src/network_doc.rs:1027` |
+| `default_network_if_present_roundtrips_in_both_encodings` | `src/network_doc.rs:1041` |
+| `escapes_special_characters_in_text_and_attrs` | `src/network_doc.rs:1062` |
 | `xml_attribute_resolves_shared_fields_and_rejects_unknown_names` | `src/network_edit/table_family.rs:1869` |
 | `required_i32_missing_or_bad_is_reported_with_tag_and_attr` | `src/network_edit/table_family.rs:1920` |
 | `optional_f64_missing_defaults_to_zero` | `src/network_edit/table_family.rs:1935` |
@@ -1008,5 +1010,5 @@
 | `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
 | `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
 
-共 **997** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/network_edit/table_family.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+共 **999** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/network_edit/table_family.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
 <!-- doc_sync:end -->
