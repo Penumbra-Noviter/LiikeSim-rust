@@ -53,14 +53,15 @@ MARKER_FILES = {
 }
 
 #: 会被扫描到的文档（README 只做导航，但仍校验它的链接）。
-#: 覆盖面 = 根 8 + `devlog/` 24（23 份归档 + INDEX）+ `reference/` 3 + `wiki/` 10 = **45**
+#: 覆盖面 = 根 8 + `devlog/` 24（23 份归档 + INDEX）+ `reference/` 3 + `wiki/` 11 = **46**
 #: （`docgov2` 批次 2026-12-10 扩面；2026-12-15 批次 106 分卷后追加
 #: `devlog/2026-12-batches89-75.md` 与 `wiki/` 6 份新分卷；2026-12-16 批次 112 收口追加
 #: `devlog/2026-12-batches112-108.md`；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md`、
 #: 新增 `devlog/2026-12-batches125-119.md` / `reference/known-differences-1-20.md` / `wiki/constraints.md`；
 #: 2026-12-18 再新增 `reference/adr.md` / `wiki/switches.md`；批次 131 收尾新增
 #: `devlog/2026-12-batches130-128.md`；批次 132 收尾新增 `devlog/2026-12-batches132-131.md`；
-#: 批次 134 收尾新增 `devlog/2026-12-batches134-132.md`；批次 139 收尾新增 `devlog/2026-12-batches138-135.md`）。
+#: 批次 134 收尾新增 `devlog/2026-12-batches134-132.md`；批次 139 收尾新增 `devlog/2026-12-batches138-135.md`；
+#: 批次 203 收尾新增 `wiki/file-tree.md`）。
 #: **显式列举，不用 glob 动态发现**——动态发现会让「新增一份分卷文档」变成
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
 #: 新增分卷文档时必须在此显式追加一行。
@@ -119,11 +120,13 @@ DOCS = (
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
     "reference/adr.md",
-    # wiki/ 10（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷）
+    # wiki/ 11（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
+    # file-tree.md 为 §1 文件树分卷，2026-12-24 批次 203 T-962）
     "wiki/socket-api.md",
     "wiki/switches.md",
     "wiki/test-list.md",
     "wiki/modules.md",
+    "wiki/file-tree.md",
     "wiki/reverse-map.md",
     "wiki/vsl.md",
     "wiki/data-formats.md",
