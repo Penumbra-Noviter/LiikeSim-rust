@@ -16,7 +16,7 @@ use eframe::egui;
 use liikesim_rs::network_edit::{
     CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, DroneRouteEdit, ExpectedSpeedEdit,
     GreenbeltEdit, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit,
-    PedAreaEdit, PedInputEdit, QueueCounterEdit, RouteEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
+    PedAreaEdit, PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
     StaticCarRouteEdit, TransectEdit, TrunkLineEdit, ZebraCrossingEdit, format_geom,
     parse_geom_text,
 };
@@ -331,396 +331,6 @@ impl NodeRow {
     }
 }
 
-/// 断面（`<transects><transect>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct TransectRow {
-    road_no: String,
-    transect_no: String,
-    name: String,
-    location: String,
-    coordinates: String,
-    section_index: String,
-}
-
-impl TransectRow {
-    fn from_edit(e: &TransectEdit) -> Self {
-        Self {
-            road_no: e.road_no.to_string(),
-            transect_no: e.transect_no.to_string(),
-            name: e.transect_name.clone(),
-            location: e.location.to_string(),
-            coordinates: e.coordinates.clone(),
-            section_index: e.section_index.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            road_no: "1".into(),
-            transect_no: "1".into(),
-            name: String::new(),
-            location: "0".into(),
-            coordinates: String::new(),
-            section_index: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<TransectEdit, String> {
-        Ok(TransectEdit {
-            road_no: parse_i32(&self.road_no, "断面路段号")?,
-            transect_no: parse_i32(&self.transect_no, "断面编号")?,
-            transect_name: self.name.clone(),
-            location: parse_f64(&self.location, "断面位置")?,
-            coordinates: self.coordinates.clone(),
-            section_index: parse_i32(&self.section_index, "断面段索引")?,
-        })
-    }
-}
-
-/// 绿化带（`<greenbelts><greenbelt>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct GreenbeltRow {
-    num: String,
-    width: String,
-    geom: String,
-}
-
-impl GreenbeltRow {
-    fn from_edit(e: &GreenbeltEdit) -> Self {
-        Self {
-            num: e.num.to_string(),
-            width: e.greenbelt_width.to_string(),
-            geom: format_geom(&e.geom),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            num: "1".into(),
-            width: "3.5".into(),
-            geom: "[0,0,0;10,0,0]".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<GreenbeltEdit, String> {
-        Ok(GreenbeltEdit {
-            num: parse_i32(&self.num, "绿化带编号")?,
-            greenbelt_width: parse_f64(&self.width, "绿化带宽度")?,
-            geom: parse_geom_text(&self.geom, "绿化带")?,
-        })
-    }
-}
-
-/// RSU（`<rsus><rsu>`）草稿行（只编辑第一条 `<rsu>`）。
-#[derive(Clone, Debug, PartialEq)]
-struct RsuRow {
-    name: String,
-    rsu_no: String,
-    x: String,
-    y: String,
-    radius: String,
-    road_no: String,
-    enabled: bool,
-}
-
-impl RsuRow {
-    fn from_edit(e: &RsuEdit) -> Self {
-        Self {
-            name: e.name.clone(),
-            rsu_no: e.rsu_no.to_string(),
-            x: e.x.to_string(),
-            y: e.y.to_string(),
-            radius: e.radius.to_string(),
-            road_no: e.road_no.to_string(),
-            enabled: e.enabled,
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            name: "RSU_1".into(),
-            rsu_no: "1".into(),
-            x: "0".into(),
-            y: "0".into(),
-            radius: "200".into(),
-            road_no: "1".into(),
-            enabled: true,
-        }
-    }
-
-    fn parse(&self) -> Result<RsuEdit, String> {
-        Ok(RsuEdit {
-            name: self.name.clone(),
-            rsu_no: parse_i32(&self.rsu_no, "RSU 编号")?,
-            x: parse_f64(&self.x, "RSU x")?,
-            y: parse_f64(&self.y, "RSU y")?,
-            radius: parse_f64(&self.radius, "RSU 半径")?,
-            road_no: parse_i32(&self.road_no, "RSU 路段号")?,
-            enabled: self.enabled,
-        })
-    }
-}
-
-/// 干线（`<root>` 直接子元素 `<trunkLine>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct TrunkLineRow {
-    trunk_no: String,
-    trunk_name: String,
-    max_edge_clo: String,
-    min_edge_clo: String,
-    max_edge_id: String,
-    min_edge_id: String,
-}
-
-impl TrunkLineRow {
-    fn from_edit(e: &TrunkLineEdit) -> Self {
-        Self {
-            trunk_no: e.trunk_no.to_string(),
-            trunk_name: e.trunk_name.clone(),
-            max_edge_clo: e.max_edge_clo.to_string(),
-            min_edge_clo: e.min_edge_clo.to_string(),
-            max_edge_id: e.max_edge_id.to_string(),
-            min_edge_id: e.min_edge_id.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            trunk_no: "1".into(),
-            trunk_name: "干线".into(),
-            max_edge_clo: "0".into(),
-            min_edge_clo: "0".into(),
-            max_edge_id: "0".into(),
-            min_edge_id: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<TrunkLineEdit, String> {
-        Ok(TrunkLineEdit {
-            trunk_no: parse_i32(&self.trunk_no, "干线编号")?,
-            trunk_name: self.trunk_name.clone(),
-            max_edge_clo: parse_i32(&self.max_edge_clo, "干线最大里程桩")?,
-            min_edge_clo: parse_i32(&self.min_edge_clo, "干线最小里程桩")?,
-            max_edge_id: parse_i32(&self.max_edge_id, "干线最大路段号")?,
-            min_edge_id: parse_i32(&self.min_edge_id, "干线最小路段号")?,
-        })
-    }
-}
-
-/// 无人机航线（`<droneRoutes><droneRoute>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct DroneRouteRow {
-    start_time: String,
-    end_time: String,
-    dno: String,
-    d_name: String,
-    start: String,
-    end: String,
-    speed: String,
-    height: String,
-}
-
-impl DroneRouteRow {
-    fn from_edit(e: &DroneRouteEdit) -> Self {
-        Self {
-            start_time: e.start_time.to_string(),
-            end_time: e.end_time.to_string(),
-            dno: e.dno.to_string(),
-            d_name: e.d_name.clone(),
-            start: e.start.clone(),
-            end: e.end.clone(),
-            speed: e.speed.to_string(),
-            height: e.height.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            start_time: "0".into(),
-            end_time: "3600".into(),
-            dno: "1".into(),
-            d_name: String::new(),
-            start: String::new(),
-            end: String::new(),
-            speed: "0".into(),
-            height: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<DroneRouteEdit, String> {
-        Ok(DroneRouteEdit {
-            start_time: parse_i32(&self.start_time, "航线开始时间")?,
-            end_time: parse_i32(&self.end_time, "航线结束时间")?,
-            dno: parse_i32(&self.dno, "无人机编号")?,
-            d_name: self.d_name.clone(),
-            start: self.start.clone(),
-            end: self.end.clone(),
-            speed: parse_f64(&self.speed, "航线速度")?,
-            height: parse_f64(&self.height, "航线高度")?,
-        })
-    }
-}
-
-/// 信号配时（`<signalTiming>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct SignalTimingRow {
-    node_id: String,
-    phase_no: String,
-    phase_name: String,
-    phase_state: String,
-    ped_phase_state: String,
-    next_phase: String,
-    phase_duration: String,
-    offset: String,
-}
-
-impl SignalTimingRow {
-    fn from_edit(e: &SignalTimingEdit) -> Self {
-        Self {
-            node_id: e.node_id.to_string(),
-            phase_no: e.phase_no.to_string(),
-            phase_name: e.phase_name.clone(),
-            phase_state: e.phase_state.clone(),
-            ped_phase_state: e.ped_phase_state.clone(),
-            next_phase: e.next_phase.to_string(),
-            phase_duration: e.phase_duration.to_string(),
-            offset: e.offset.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            node_id: "1".into(),
-            phase_no: "1".into(),
-            phase_name: "相位1".into(),
-            phase_state: "GGG".into(),
-            ped_phase_state: String::new(),
-            next_phase: "1".into(),
-            phase_duration: "20".into(),
-            offset: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<SignalTimingEdit, String> {
-        Ok(SignalTimingEdit {
-            node_id: parse_i32(&self.node_id, "节点号")?,
-            phase_no: parse_i32(&self.phase_no, "相位号")?,
-            phase_name: self.phase_name.clone(),
-            phase_state: self.phase_state.clone(),
-            ped_phase_state: self.ped_phase_state.clone(),
-            next_phase: parse_i32(&self.next_phase, "下一相位")?,
-            phase_duration: parse_i32(&self.phase_duration, "相位时长")?,
-            offset: parse_i32(&self.offset, "相位差")?,
-        })
-    }
-}
-
-/// 静态车辆路径（`<staticCarRoutes>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct StaticCarRouteRow {
-    static_car_route_no: String,
-    scr_name: String,
-    car_route_no: String,
-    des_road_no: String,
-    location: String,
-    volume: String,
-    node_id: String,
-}
-
-impl StaticCarRouteRow {
-    fn from_edit(e: &StaticCarRouteEdit) -> Self {
-        Self {
-            static_car_route_no: e.static_car_route_no.to_string(),
-            scr_name: e.scr_name.clone(),
-            car_route_no: e.car_route_no.to_string(),
-            des_road_no: e.des_road_no.to_string(),
-            location: e.location.to_string(),
-            volume: e.volume.to_string(),
-            node_id: e.node_id.to_string(),
-        }
-    }
-
-    fn empty(car_route_no: i32) -> Self {
-        Self {
-            static_car_route_no: "1".into(),
-            scr_name: "静态车辆路径".into(),
-            car_route_no: car_route_no.to_string(),
-            des_road_no: "1".into(),
-            location: "0".into(),
-            volume: "100".into(),
-            node_id: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<StaticCarRouteEdit, String> {
-        Ok(StaticCarRouteEdit {
-            static_car_route_no: parse_i32(&self.static_car_route_no, "静态路径编号")?,
-            scr_name: self.scr_name.clone(),
-            car_route_no: parse_i32(&self.car_route_no, "车辆路径编号")?,
-            des_road_no: parse_i32(&self.des_road_no, "目的路段号")?,
-            location: parse_f64(&self.location, "目的地位置")?,
-            volume: parse_i32(&self.volume, "相对流量")?,
-            node_id: parse_i32(&self.node_id, "节点号")?,
-        })
-    }
-}
-
-/// 车辆路径（`<carRoute>`）草稿行，含嵌套静态路径草稿与新增表单。
-#[derive(Clone, Debug, PartialEq)]
-struct CarRouteRow {
-    car_route_no: String,
-    cr_name: String,
-    road_no: String,
-    location: String,
-    car_class: String,
-    all_car_type: bool,
-    node_id: String,
-    statics: Vec<StaticCarRouteRow>,
-    new_static: StaticCarRouteRow,
-}
-
-impl CarRouteRow {
-    fn from_edit(e: &CarRouteEdit, statics: &[StaticCarRouteEdit]) -> Self {
-        Self {
-            car_route_no: e.car_route_no.to_string(),
-            cr_name: e.cr_name.clone(),
-            road_no: e.road_no.to_string(),
-            location: e.location.to_string(),
-            car_class: e.car_class.clone(),
-            all_car_type: e.all_car_type,
-            node_id: e.node_id.to_string(),
-            statics: statics.iter().map(StaticCarRouteRow::from_edit).collect(),
-            new_static: StaticCarRouteRow::empty(e.car_route_no),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            car_route_no: "1".into(),
-            cr_name: "车辆路径".into(),
-            road_no: "1".into(),
-            location: "0".into(),
-            car_class: String::new(),
-            all_car_type: false,
-            node_id: "0".into(),
-            statics: Vec::new(),
-            new_static: StaticCarRouteRow::empty(1),
-        }
-    }
-
-    fn parse(&self) -> Result<CarRouteEdit, String> {
-        Ok(CarRouteEdit {
-            car_route_no: parse_i32(&self.car_route_no, "车辆路径编号")?,
-            cr_name: self.cr_name.clone(),
-            road_no: parse_i32(&self.road_no, "起点路段号")?,
-            location: parse_f64(&self.location, "起点位置")?,
-            car_class: self.car_class.clone(),
-            all_car_type: self.all_car_type,
-            node_id: parse_i32(&self.node_id, "节点号")?,
-        })
-    }
-}
-
 /// 编辑器状态快照（撤销/重做与保存前差异对比共用）。
 #[derive(Clone)]
 struct EditorSnapshot {
@@ -915,7 +525,7 @@ fn decode_optional_row<T: RowJson>(
 ///
 /// 草稿表族由 `draft_row!` 生成字段和调用。独立手写行仍需同步维护字段与 JSON 键。
 macro_rules! row_json {
-    ($row:ident { $($key:tt : $field:ident : $kind:ident),+ $(,)? }) => {
+    ($row:ident { $($key:tt : $field:ident : $kind:tt),+ $(,)? }) => {
         impl RowJson for $row {
             fn to_json(&self) -> serde_json::Value {
                 let mut map = serde_json::Map::new();
@@ -933,6 +543,12 @@ macro_rules! row_json {
             }
         }
     };
+    // 带括号的是 draft_row! 的解析器名。仅布尔开关以 JSON 布尔值保存，
+    // 其他草稿（包括尚未通过校验的几何）使用原始字符串。
+    (@enc $v:expr, (bool)) => { row_json!(@enc $v, bool) };
+    (@enc $v:expr, ($parser:ident)) => { row_json!(@enc $v, str) };
+    (@dec $obj:expr, $row:expr, $key:expr, (bool)) => { row_json!(@dec $obj, $row, $key, bool) };
+    (@dec $obj:expr, $row:expr, $key:expr, ($parser:ident)) => { row_json!(@dec $obj, $row, $key, str) };
     // ---- 编码分支 ----
     (@enc $value:expr, str) => { serde_json::Value::String($value.clone()) };
     (@enc $value:expr, i32) => { serde_json::Value::from(*$value) };
@@ -985,23 +601,41 @@ row_json!(LaneRow {
 
 /// ADR-20：字段名就是 v1 会话键，`=>` 指定不同名的 DTO 字段。
 /// 声明顺序决定 JSON 缺键和应用时解析的首错。未应用的草稿始终保留原文。
+/// `parent` 为子行新增表单提供父号；`children` 只保存在草稿里，不参与父 DTO 解析。
 macro_rules! draft_row {
-    ($row:ident($edit:ident) {
-        $( $field:ident $(=> $dto:ident)? : $parse:ident $(($label:literal))? = $default:literal, )+
-    }) => {
+    ($row:ident($edit:ident) $(parent $parent:ident)?
+        $(children $items:ident, $new:ident: $child:ident($child_edit:ident) by $key:ident)?
+        { $( $field:ident $(=> $dto:ident)? : $parse:ident $(($label:literal))? = $default:expr, )+ }
+    ) => {
         #[derive(Clone, Debug, PartialEq)]
         struct $row {
-            $( $field: String, )+
+            $( $field: draft_row!(@type $parse), )+
+            $(
+                $items: Vec<$child>,
+                $new: $child,
+            )?
         }
 
         impl $row {
-            fn from_edit(edit: &$edit) -> Self {
+            fn from_edit(edit: &$edit $(, $items: &[$child_edit])?) -> Self {
                 let $edit { $( $($dto:)? $field, )+ } = edit;
-                Self { $( $field: $field.to_string(), )+ }
+                Self {
+                    $( $field: draft_row!(@read $field, $parse), )+
+                    $(
+                        $items: $items.iter().map($child::from_edit).collect(),
+                        $new: $child::empty(edit.$key),
+                    )?
+                }
             }
 
-            fn empty() -> Self {
-                Self { $( $field: $default.into(), )+ }
+            fn empty($($parent: i32)?) -> Self {
+                Self {
+                    $( $field: $default.into(), )+
+                    $(
+                        $items: Vec::new(),
+                        $new: $child::empty(1),
+                    )?
+                }
             }
 
             fn parse(&self) -> Result<$edit, String> {
@@ -1010,8 +644,20 @@ macro_rules! draft_row {
             }
         }
 
-        row_json!($row { $( (stringify!($field)): $field: str, )+ });
+        row_json!($row {
+            $( (stringify!($field)): $field: ($parse), )+
+            $(
+                (stringify!($items)): $items: statics,
+                (stringify!($new)): $new: static_row,
+            )?
+        });
     };
+    (@type bool) => { bool };
+    (@type $other:ident) => { String };
+    (@read $value:expr, bool) => { *$value };
+    (@read $value:expr, parse_geom_text) => { format_geom($value) };
+    (@read $value:expr, $other:ident) => { $value.to_string() };
+    (@parse $value:expr, bool) => { $value };
     (@parse $value:expr, text) => { $value.clone() };
     (@parse $value:expr, $parse:ident, $label:literal) => { $parse(&$value, $label)? };
 }
@@ -1124,83 +770,97 @@ row_json!(NodeRow {
     "z": z: str,
 });
 
-row_json!(SignalTimingRow {
-    "node_id": node_id: str,
-    "phase_no": phase_no: str,
-    "phase_name": phase_name: str,
-    "phase_state": phase_state: str,
-    "ped_phase_state": ped_phase_state: str,
-    "next_phase": next_phase: str,
-    "phase_duration": phase_duration: str,
-    "offset": offset: str,
-});
+draft_row! {
+    SignalTimingRow(SignalTimingEdit) {
+        node_id: parse_i32("节点号") = "1",
+        phase_no: parse_i32("相位号") = "1",
+        phase_name: text = "相位1",
+        phase_state: text = "GGG",
+        ped_phase_state: text = "",
+        next_phase: parse_i32("下一相位") = "1",
+        phase_duration: parse_i32("相位时长") = "20",
+        offset: parse_i32("相位差") = "0",
+    }
+}
 
-row_json!(TransectRow {
-    "road_no": road_no: str,
-    "transect_no": transect_no: str,
-    "name": name: str,
-    "location": location: str,
-    "coordinates": coordinates: str,
-    "section_index": section_index: str,
-});
+draft_row! {
+    RsuRow(RsuEdit) {
+        name: text = "RSU_1",
+        rsu_no: parse_i32("RSU 编号") = "1",
+        x: parse_f64("RSU x") = "0",
+        y: parse_f64("RSU y") = "0",
+        radius: parse_f64("RSU 半径") = "200",
+        road_no: parse_i32("RSU 路段号") = "1",
+        enabled: bool = true,
+    }
+}
 
-row_json!(GreenbeltRow {
-    "num": num: str,
-    "width": width: str,
-    "geom": geom: str,
-});
+draft_row! {
+    GreenbeltRow(GreenbeltEdit) {
+        num: parse_i32("绿化带编号") = "1",
+        width => greenbelt_width: parse_f64("绿化带宽度") = "3.5",
+        geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
+    }
+}
 
-row_json!(RsuRow {
-    "name": name: str,
-    "rsu_no": rsu_no: str,
-    "x": x: str,
-    "y": y: str,
-    "radius": radius: str,
-    "road_no": road_no: str,
-    "enabled": enabled: bool,
-});
+draft_row! {
+    TransectRow(TransectEdit) {
+        road_no: parse_i32("断面路段号") = "1",
+        transect_no: parse_i32("断面编号") = "1",
+        name => transect_name: text = "",
+        location: parse_f64("断面位置") = "0",
+        coordinates: text = "",
+        section_index: parse_i32("断面段索引") = "0",
+    }
+}
 
-row_json!(TrunkLineRow {
-    "trunk_no": trunk_no: str,
-    "trunk_name": trunk_name: str,
-    "max_edge_clo": max_edge_clo: str,
-    "min_edge_clo": min_edge_clo: str,
-    "max_edge_id": max_edge_id: str,
-    "min_edge_id": min_edge_id: str,
-});
+draft_row! {
+    TrunkLineRow(TrunkLineEdit) {
+        trunk_no: parse_i32("干线编号") = "1",
+        trunk_name: text = "干线",
+        max_edge_clo: parse_i32("干线最大里程桩") = "0",
+        min_edge_clo: parse_i32("干线最小里程桩") = "0",
+        max_edge_id: parse_i32("干线最大路段号") = "0",
+        min_edge_id: parse_i32("干线最小路段号") = "0",
+    }
+}
 
-row_json!(DroneRouteRow {
-    "start_time": start_time: str,
-    "end_time": end_time: str,
-    "dno": dno: str,
-    "d_name": d_name: str,
-    "start": start: str,
-    "end": end: str,
-    "speed": speed: str,
-    "height": height: str,
-});
+draft_row! {
+    DroneRouteRow(DroneRouteEdit) {
+        start_time: parse_i32("航线开始时间") = "0",
+        end_time: parse_i32("航线结束时间") = "3600",
+        dno: parse_i32("无人机编号") = "1",
+        d_name: text = "",
+        start: text = "",
+        end: text = "",
+        speed: parse_f64("航线速度") = "0",
+        height: parse_f64("航线高度") = "0",
+    }
+}
 
-row_json!(StaticCarRouteRow {
-    "static_car_route_no": static_car_route_no: str,
-    "scr_name": scr_name: str,
-    "car_route_no": car_route_no: str,
-    "des_road_no": des_road_no: str,
-    "location": location: str,
-    "volume": volume: str,
-    "node_id": node_id: str,
-});
+draft_row! {
+    StaticCarRouteRow(StaticCarRouteEdit) parent car_route_no {
+        static_car_route_no: parse_i32("静态路径编号") = "1",
+        scr_name: text = "静态车辆路径",
+        car_route_no: parse_i32("车辆路径编号") = car_route_no.to_string(),
+        des_road_no: parse_i32("目的路段号") = "1",
+        location: parse_f64("目的地位置") = "0",
+        volume: parse_i32("相对流量") = "100",
+        node_id: parse_i32("节点号") = "0",
+    }
+}
 
-row_json!(CarRouteRow {
-    "car_route_no": car_route_no: str,
-    "cr_name": cr_name: str,
-    "road_no": road_no: str,
-    "location": location: str,
-    "car_class": car_class: str,
-    "all_car_type": all_car_type: bool,
-    "node_id": node_id: str,
-    "statics": statics: statics,
-    "new_static": new_static: static_row,
-});
+draft_row! {
+    CarRouteRow(CarRouteEdit) children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no {
+        car_route_no: parse_i32("车辆路径编号") = "1",
+        cr_name: text = "车辆路径",
+        road_no: parse_i32("起点路段号") = "1",
+        location: parse_f64("起点位置") = "0",
+        car_class: text = "",
+        all_car_type: bool = false,
+        node_id: parse_i32("节点号") = "0",
+    }
+}
 
 impl EditorSnapshot {
     /// 编码为 JSON（ADR-19 会话快照）。
@@ -7955,6 +7615,57 @@ mod tests {
         check_default!(PedInputRow, {"area_id":"1","end_time":"0","node_id":"0","start_time":"0","volume":"0"});
         check_default!(ExpectedSpeedRow, {"d1":"","d2":"","d3":"","d4":"","d5":"","d6":"","end_time":"0","es_no":"1","id":"1","lane_no":"1","location":"0","name":"","node_id":"0","road_no":"1","start_time":"0"});
         check_default!(QueueCounterRow, {"id":"1","location":"0","name":"","node_id":"0","qc_no":"1","road_no":"1"});
+    }
+
+    #[test]
+    fn draft_defaults_match_v1_speed_signal_and_rsu_forms() {
+        check_default!(TransectRow, {"coordinates":"","location":"0","name":"","road_no":"1","section_index":"0","transect_no":"1"});
+        check_default!(DroneRouteRow, {"d_name":"","dno":"1","end":"","end_time":"3600","height":"0","speed":"0","start":"","start_time":"0"});
+        check_default!(TrunkLineRow, {"max_edge_clo":"0","max_edge_id":"0","min_edge_clo":"0","min_edge_id":"0","trunk_name":"干线","trunk_no":"1"});
+        check_default!(SignalTimingRow, {"next_phase":"1","node_id":"1","offset":"0","ped_phase_state":"","phase_duration":"20","phase_name":"相位1","phase_no":"1","phase_state":"GGG"});
+        check_default!(RsuRow, {"enabled":true,"name":"RSU_1","radius":"200","road_no":"1","rsu_no":"1","x":"0","y":"0"});
+        let mut json = RsuRow::empty().to_json();
+        json["enabled"] = "true".into();
+        assert!(RsuRow::from_json(&json).unwrap_err().contains("RsuRow.enabled"));
+        json["enabled"] = false.into();
+        assert!(!RsuRow::from_json(&json).unwrap().parse().unwrap().enabled);
+    }
+
+    #[test]
+    fn greenbelt_draft_formats_only_on_model_read() {
+        let mut row = GreenbeltRow::empty();
+        assert_eq!(row.to_json(), serde_json::json!({"geom":"[0,0,0;10,0,0]","num":"1","width":"3.5"}));
+        let edit = row.parse().unwrap();
+        assert_eq!(edit.greenbelt_width, 3.5);
+        assert_eq!(GreenbeltRow::from_edit(&edit).geom, "[0.0,0.0,0.0;10.0,0.0,0.0]");
+        row.geom = "  [半截".into();
+        assert_eq!(GreenbeltRow::from_json(&row.to_json()).unwrap(), row);
+        assert!(row.parse().unwrap_err().contains("绿化带"));
+    }
+
+    #[test]
+    fn car_route_draft_preserves_nested_parent_and_raw_child_text() {
+        let mut parent = CarRouteRow::empty();
+        assert_eq!(parent.to_json(), serde_json::json!({"all_car_type":false,"car_class":"","car_route_no":"1","cr_name":"车辆路径","location":"0","new_static":{"car_route_no":"1","des_road_no":"1","location":"0","node_id":"0","scr_name":"静态车辆路径","static_car_route_no":"1","volume":"100"},"node_id":"0","road_no":"1","statics":[]}));
+        parent.car_route_no = "42".into();
+        parent.all_car_type = true;
+        let edit = parent.parse().unwrap();
+        let child = StaticCarRouteRow::empty(42);
+        let child_edit = child.parse().unwrap();
+        assert_eq!(child_edit.car_route_no, 42);
+        let mut row = CarRouteRow::from_edit(&edit, &[child_edit]);
+        assert_eq!(row.statics, [child.clone()]);
+        assert_eq!(row.new_static, child);
+        assert!(row.all_car_type);
+        row.new_static.car_route_no = "草稿".into();
+        row.statics[0].location = " NaN ".into();
+        assert_eq!(row.parse().unwrap(), edit);
+        assert_eq!(row.statics[0].parse().unwrap_err(), "目的地位置必须是有限数");
+        let mut json = row.to_json();
+        json["unknown"] = true.into();
+        assert_eq!(CarRouteRow::from_json(&json).unwrap(), row);
+        json["statics"][0].as_object_mut().unwrap().remove("volume");
+        assert!(CarRouteRow::from_json(&json).unwrap_err().contains("StaticCarRouteRow.volume"));
     }
 
     #[test]
