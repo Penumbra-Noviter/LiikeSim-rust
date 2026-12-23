@@ -3072,8 +3072,12 @@ pub struct RoadEditor {
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
     history: Vec<String>,
-    /// 有待写盘的会话变更（ADR-19 防抖持久化）。
-    persist_pending: bool,
+    /// 会话编辑代号：每次 `mark_persist_pending` 自增（ADR-19 防抖持久化）。
+    /// 「有待写盘的会话变更」由 `edit_revision != persisted_revision` 派生，
+    /// 不再维护独立的布尔标记位（TD-243：去掉第二份真相）。
+    edit_revision: u64,
+    /// 最近一次清待写（写盘/删除/恢复成功）时的编辑代号。
+    persisted_revision: u64,
     /// 待写变更首次被 `flush_persistence` 观察到的时刻（秒）；`None` 表示尚未起计时。
     persist_due_since: Option<f64>,
     /// 连续编辑期间「首次进入待写」的时刻（秒），用于 max-wait 上限：连续键入时
@@ -3109,7 +3113,8 @@ impl Default for RoadEditor {
             car_route_drag: DragSession::default(),
             close_intent: None,
             history: Vec::new(),
-            persist_pending: false,
+            edit_revision: 0,
+            persisted_revision: 0,
             persist_due_since: None,
             persist_first_pending: None,
             session_file_override: None,
@@ -3133,25 +3138,25 @@ impl RoadEditor {
         self.history.truncate(HISTORY_LIMIT);
     }
 
-    /// 标记「会话有变更待写盘」：置待写标记并复位防抖计时（ADR-19 何时写）。
+    /// 标记「会话有变更待写盘」：推进编辑代号并复位防抖计时（ADR-19 何时写）。
+    /// 是否待写由 [`Self::persist_pending`] 按代号差派生（TD-243）。
     /// `persist_first_pending` 保留：连续编辑时由 `flush_persistence` 记录首次待写时刻，
     /// 用于 [`PERSIST_MAX_WAIT_SECS`] 上限。
     fn mark_persist_pending(&mut self) {
-        self.persist_pending = true;
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.persist_due_since = None;
     }
 
-    /// 清掉待写标记与防抖计时（写盘/删除成功、或刚恢复完成时）。
+    /// 清掉待写状态与防抖计时（写盘/删除成功、或刚恢复完成时）：持久化代号追上编辑代号。
     fn clear_persist_pending(&mut self) {
-        self.persist_pending = false;
+        self.persisted_revision = self.edit_revision;
         self.persist_due_since = None;
         self.persist_first_pending = None;
     }
 
-    /// 是否有待写盘的会话变更（诊断/测试用）。
-    #[cfg(test)]
+    /// 是否有待写盘的会话变更（诊断/测试用；也供冲刷入口判空）。
     fn persist_pending(&self) -> bool {
-        self.persist_pending
+        self.edit_revision != self.persisted_revision
     }
 
     /// 会话快照文件的生效路径：优先用 [`Self::set_session_file`] 注入的显式路径，
@@ -3313,7 +3318,7 @@ impl RoadEditor {
         now: f64,
         file: Option<&Path>,
     ) -> Option<Result<(), String>> {
-        if !self.persist_pending {
+        if !self.persist_pending() {
             self.persist_due_since = None;
             self.persist_first_pending = None;
             return None;
@@ -3336,7 +3341,7 @@ impl RoadEditor {
 
     /// 立即冲刷（退出/关闭路径用）：有待写变更时强制写盘；失败只记 `error`。
     pub fn flush_persistence_now(&mut self) -> Option<Result<(), String>> {
-        if !self.persist_pending {
+        if !self.persist_pending() {
             return None;
         }
         Some(self.flush_now(None))
@@ -10511,6 +10516,39 @@ mod tests {
         assert!(fresh.path().is_none());
         assert!(fresh.error.is_none(), "丢弃只由调用方记 error");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// TD-243：待写状态由编辑代号差派生（mark 自增 / clear 追平 / 清后再 mark 重新待写），
+    /// 不再有独立的 `persist_pending: bool` 第二份真相。
+    #[test]
+    fn persist_pending_is_derived_from_edit_revision_counter() {
+        let mut ed = RoadEditor::default();
+        assert_eq!(ed.edit_revision, 0);
+        assert_eq!(ed.persisted_revision, 0);
+        assert!(!ed.persist_pending(), "新建编辑器不得有待写变更");
+
+        ed.mark_persist_pending();
+        assert!(ed.persist_pending());
+        assert_eq!(ed.edit_revision, 1);
+        assert_eq!(ed.persisted_revision, 0);
+
+        ed.mark_persist_pending();
+        assert_eq!(ed.edit_revision, 2, "连续标记每次推进代号");
+        assert_eq!(ed.edit_revision - ed.persisted_revision, 2, "待写跨度可计数两次变更");
+
+        ed.clear_persist_pending();
+        assert!(!ed.persist_pending(), "清待写后代号追平");
+        assert_eq!(ed.persisted_revision, ed.edit_revision);
+        assert_eq!(ed.persist_due_since, None);
+        assert_eq!(ed.persist_first_pending, None);
+
+        ed.mark_persist_pending();
+        assert!(ed.persist_pending(), "清后再标必须重新待写");
+        assert_eq!(ed.edit_revision, 3);
+
+        ed.clear_persist_pending();
+        assert!(!ed.persist_pending());
+        assert_eq!(ed.persisted_revision, 3, "clear 幂等：代号不再前进");
     }
 
     /// ADR-19 / spec A3：防抖 0.5 s 写盘、干净且双栈空则删除文件、缺失文件恢复静默。

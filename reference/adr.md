@@ -538,7 +538,9 @@
     （`SESSION_VERSION` 是整数版本号，不做宽松数值转换）；被丢弃文件的删除若失败，原因串追加
     「（清理持久化文件失败：…）」，不静默吞掉（否则被目录占位的文件会每次启动重复报「已丢弃」而用户无从得知）。
   - **何时写**：会话发生变化（命令成功 mutated / undo / redo / 几何拖拽结束 / 草稿标脏 / save /
-    save_as / open / reload）时置 `persist_pending`；`flush_persistence(now)` 由 `GuiApp` 每帧调用，
+    save_as / open / reload）时推进编辑代号 `edit_revision`（待写谓词
+    `persist_pending()` = `edit_revision != persisted_revision`，TD-243 起不再维护独立布尔位）；
+    `flush_persistence(now)` 由 `GuiApp` 每帧调用，
     待写变更静置 **0.5 s** 后写盘（防抖：连续编辑不产生一串写盘）。**review-184 补**：连续编辑会每帧
     复位防抖计时，故另设 **max-wait 上限 2.0 s**（`PERSIST_MAX_WAIT_SECS`，从首次进入待写起算）——
     否则不停手就永不写盘，强杀会丢整段撤销栈。退出/关闭路径（`close_requested`
@@ -546,8 +548,9 @@
     **会话干净且 `undo`/`redo` 双栈皆空 ⇒ 删除文件**——未编辑过的会话不落盘，保持「打开编辑器面板
     默认载入仿真路网」的既有行为不被持久化改变。
   - **Discard 语义**：`resolve_close(EditorCloseChoice::Discard)` 的语义就是「丢弃未保存修改」，
-    ⇒ 退出后不该再恢复被放弃的内容。`ExitApp` 分支**删除已落盘的会话文件**并清
-    `persist_pending`/`persist_due_since`（`session_path()` 为 `None` 时静默跳过；删除失败只记
+    ⇒ 退出后不该再恢复被放弃的内容。`ExitApp` 分支**删除已落盘的会话文件**并清待写状态
+    （`persisted_revision` 追平 `edit_revision`）与 `persist_due_since`/`persist_first_pending`
+    （`session_path()` 为 `None` 时静默跳过；删除失败只记
     `self.error`，不 panic、不阻止退出）。`HidePanel` 分支走 `reload()`（会话回到「打开时的磁盘状态」、
     双栈皆空），随后落盘判据按「干净且双栈空 ⇒ 删除」处理。
   - **`model_dirty`**：`NetworkEditModel` 在 `from_text` 重建后 `dirty()` 恒为 `false`，且 `src/`
