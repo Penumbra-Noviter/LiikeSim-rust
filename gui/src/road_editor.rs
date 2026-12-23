@@ -331,59 +331,6 @@ impl NodeRow {
     }
 }
 
-/// 编辑器状态快照（撤销/重做与保存前差异对比共用）。
-#[derive(Clone)]
-struct EditorSnapshot {
-    model: NetworkEditModel,
-    routes: Vec<RouteRow>,
-    lanes: Vec<LaneRow>,
-    nodes: Vec<NodeRow>,
-    nmv: Vec<NmvRow>,
-    car_inputs: Vec<CarInputRow>,
-    capture_points: Vec<CapturePointRow>,
-    signal_timings: Vec<SignalTimingRow>,
-    car_routes: Vec<CarRouteRow>,
-    /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
-    rsu: Option<RsuRow>,
-    /// 绿化带草稿（`<greenbelts><greenbelt>` 文档顺序）。
-    greenbelts: Vec<GreenbeltRow>,
-    /// 断面草稿（`<transects><transect>` 文档顺序）。
-    transects: Vec<TransectRow>,
-    /// 排队计数器草稿（`<queueCounters><queueCounter>` 文档顺序）。
-    queue_counters: Vec<QueueCounterRow>,
-    /// 期望速度草稿（`<expectedSpeeds><expectedSpeed>` 文档顺序）。
-    expected_speeds: Vec<ExpectedSpeedRow>,
-    /// 行人区草稿（`<pedInfos>/<pedAreas>/<area>` 文档顺序）。
-    ped_areas: Vec<PedAreaRow>,
-    /// 行人输入草稿（`<pedInfos>/<pedInputs>/<pedInput>` 文档顺序）。
-    ped_inputs: Vec<PedInputRow>,
-    /// 斑马线草稿（`<pedInfos>/<zebraCrossings>/<zebraCrossing>` 文档顺序）。
-    zebra_crossings: Vec<ZebraRow>,
-    /// 干线草稿（`None` = 当前路网无 `<trunkLine>`）。
-    trunk_line: Option<TrunkLineRow>,
-    /// 无人机航线草稿（`<droneRoutes><droneRoute>` 文档顺序）。
-    drone_routes: Vec<DroneRouteRow>,
-    /// 「新增」表单草稿：撤销/重做必须恢复它们，否则撤销只回退 `draft_dirty`
-    /// 而表单文本仍留着改动（TD-238 / 批次 167）。
-    new_nmv: NmvRow,
-    new_car_input: CarInputRow,
-    new_capture_point: CapturePointRow,
-    new_signal_timing: SignalTimingRow,
-    new_car_route: CarRouteRow,
-    new_rsu: RsuRow,
-    new_greenbelt: GreenbeltRow,
-    new_transect: TransectRow,
-    new_queue_counter: QueueCounterRow,
-    new_expected_speed: ExpectedSpeedRow,
-    new_ped_area: PedAreaRow,
-    new_ped_input: PedInputRow,
-    new_zebra: ZebraRow,
-    new_trunk_line: TrunkLineRow,
-    new_drone_route: DroneRouteRow,
-    new_connector: [String; 4],
-    draft_dirty: bool,
-}
-
 /// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 19 类行生成实现）。
 ///
 /// 生产消费者是 [`RoadEditor::persist_to`] / [`RoadEditor::restore_from`]（T-940B 接线后
@@ -662,8 +609,90 @@ macro_rules! draft_row {
     (@parse $value:expr, $parse:ident, $label:literal) => { $parse(&$value, $label)? };
 }
 
+row_json!(NodeRow {
+    "num": num: i32,
+    "x": x: str,
+    "y": y: str,
+    "z": z: str,
+});
+
 draft_row! {
-    NmvRow(NmvInputEdit) {
+    StaticCarRouteRow(StaticCarRouteEdit) parent car_route_no {
+        static_car_route_no: parse_i32("静态路径编号") = "1",
+        scr_name: text = "静态车辆路径",
+        car_route_no: parse_i32("车辆路径编号") = car_route_no.to_string(),
+        des_road_no: parse_i32("目的路段号") = "1",
+        location: parse_f64("目的地位置") = "0",
+        volume: parse_i32("相对流量") = "100",
+        node_id: parse_i32("节点号") = "0",
+    }
+}
+
+/// 每个顶层表族在这里同时声明表容器、对应的新增表单和行字段。
+/// 声明顺序锁定 v1 解码首错：先查全部表，再查全部表单。子行由父行保存。
+macro_rules! snapshot_families {
+    ($(
+        $table:ident, $form:ident: $container:ident $row:ident($edit:ident)
+        $([ $($children:tt)+ ])? { $($fields:tt)+ }
+    )+) => {
+        $( draft_row! { $row($edit) $($($children)+)? { $($fields)+ } } )+
+
+        /// 撤销、重做、保存前差异和持久化共用。表单原文也参与撤销（TD-238）。
+        #[derive(Clone)]
+        struct EditorSnapshot {
+            model: NetworkEditModel,
+            routes: Vec<RouteRow>,
+            lanes: Vec<LaneRow>,
+            nodes: Vec<NodeRow>,
+            $( $table: $container<$row>, )+
+            $( $form: $row, )+
+            new_connector: [String; 4],
+            draft_dirty: bool,
+        }
+
+        impl EditorSnapshot {
+            /// 保留模型 XML 的原始包装。serde_json 默认按字典序输出键。
+            fn to_json(&self) -> serde_json::Value {
+                let mut map = serde_json::Map::new();
+                map.insert("model".into(), serde_json::json!({ "xml": self.model.doc().encode() }));
+                map.insert("routes".into(), rows_to_json(&self.routes));
+                map.insert("lanes".into(), rows_to_json(&self.lanes));
+                map.insert("nodes".into(), rows_to_json(&self.nodes));
+                $(
+                    map.insert(stringify!($table).into(), snapshot_families!(@encode $container, &self.$table));
+                    map.insert(stringify!($form).into(), self.$form.to_json());
+                )+
+                map.insert("new_connector".into(), serde_json::json!(self.new_connector));
+                map.insert("draft_dirty".into(), self.draft_dirty.into());
+                serde_json::Value::Object(map)
+            }
+
+            /// 缺键、错型和坏 XML 报错，未知键忽略。模型脏标志由会话层单独保存。
+            fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+                let obj = value
+                    .as_object()
+                    .ok_or_else(|| "会话快照必须是 JSON 对象".to_string())?;
+                Ok(Self {
+                    model: decode_model(obj)?,
+                    routes: decode_rows(obj, "", "routes")?,
+                    lanes: decode_rows(obj, "", "lanes")?,
+                    nodes: decode_rows(obj, "", "nodes")?,
+                    $( $table: snapshot_families!(@decode $container, obj, stringify!($table))?, )+
+                    $( $form: decode_row(obj, "", stringify!($form))?, )+
+                    new_connector: decode_connector(obj)?,
+                    draft_dirty: json_bool(obj, "", "draft_dirty")?,
+                })
+            }
+        }
+    };
+    (@encode Vec, $value:expr) => { rows_to_json($value) };
+    (@encode Option, $value:expr) => { optional_row_to_json($value) };
+    (@decode Vec, $obj:expr, $key:expr) => { decode_rows($obj, "", $key) };
+    (@decode Option, $obj:expr, $key:expr) => { decode_optional_row($obj, "", $key) };
+}
+
+snapshot_families! {
+    nmv, new_nmv: Vec NmvRow(NmvInputEdit) {
         start_time: parse_i32("开始时间") = "0",
         end_time: parse_i32("结束时间") = "3600",
         road_no: parse_i32("路段号") = "1",
@@ -671,10 +700,7 @@ draft_row! {
         fi_name: text = "非机动车输入1",
         volume: parse_i32("流量") = "100",
     }
-}
-
-draft_row! {
-    CarInputRow(CarInputEdit) {
+    car_inputs, new_car_input: Vec CarInputRow(CarInputEdit) {
         cino: parse_i32("车辆输入编号") = "1",
         ci_name: text = "车辆输入1",
         road_no: parse_i32("路段号") = "1",
@@ -686,10 +712,7 @@ draft_row! {
         mid_car_ratio: text = "0%",
         small_car_ratio: text = "100%",
     }
-}
-
-draft_row! {
-    CapturePointRow(CapturePointEdit) {
+    capture_points, new_capture_point: Vec CapturePointRow(CapturePointEdit) {
         dc_no: parse_i32("采集点编号") = "1",
         dc_name: text = "采集点1",
         location: parse_f64("位置") = "0",
@@ -697,10 +720,49 @@ draft_row! {
         road_no: parse_i32("路段号") = "1",
         lane_no: parse_i32("车道号") = "1",
     }
-}
-
-draft_row! {
-    QueueCounterRow(QueueCounterEdit) {
+    signal_timings, new_signal_timing: Vec SignalTimingRow(SignalTimingEdit) {
+        node_id: parse_i32("节点号") = "1",
+        phase_no: parse_i32("相位号") = "1",
+        phase_name: text = "相位1",
+        phase_state: text = "GGG",
+        ped_phase_state: text = "",
+        next_phase: parse_i32("下一相位") = "1",
+        phase_duration: parse_i32("相位时长") = "20",
+        offset: parse_i32("相位差") = "0",
+    }
+    car_routes, new_car_route: Vec CarRouteRow(CarRouteEdit)
+        [children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no] {
+        car_route_no: parse_i32("车辆路径编号") = "1",
+        cr_name: text = "车辆路径",
+        road_no: parse_i32("起点路段号") = "1",
+        location: parse_f64("起点位置") = "0",
+        car_class: text = "",
+        all_car_type: bool = false,
+        node_id: parse_i32("节点号") = "0",
+    }
+    rsu, new_rsu: Option RsuRow(RsuEdit) {
+        name: text = "RSU_1",
+        rsu_no: parse_i32("RSU 编号") = "1",
+        x: parse_f64("RSU x") = "0",
+        y: parse_f64("RSU y") = "0",
+        radius: parse_f64("RSU 半径") = "200",
+        road_no: parse_i32("RSU 路段号") = "1",
+        enabled: bool = true,
+    }
+    greenbelts, new_greenbelt: Vec GreenbeltRow(GreenbeltEdit) {
+        num: parse_i32("绿化带编号") = "1",
+        width => greenbelt_width: parse_f64("绿化带宽度") = "3.5",
+        geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
+    }
+    transects, new_transect: Vec TransectRow(TransectEdit) {
+        road_no: parse_i32("断面路段号") = "1",
+        transect_no: parse_i32("断面编号") = "1",
+        name => transect_name: text = "",
+        location: parse_f64("断面位置") = "0",
+        coordinates: text = "",
+        section_index: parse_i32("断面段索引") = "0",
+    }
+    queue_counters, new_queue_counter: Vec QueueCounterRow(QueueCounterEdit) {
         id: parse_i32("排队计数器 ID") = "1",
         road_no: parse_i32("排队计数器路段号") = "1",
         qc_no: parse_i32("排队计数器编号") = "1",
@@ -708,10 +770,7 @@ draft_row! {
         location: parse_f64("排队计数器位置") = "0",
         node_id: parse_i32("排队计数器路口") = "0",
     }
-}
-
-draft_row! {
-    ExpectedSpeedRow(ExpectedSpeedEdit) {
+    expected_speeds, new_expected_speed: Vec ExpectedSpeedRow(ExpectedSpeedEdit) {
         id: parse_i32("期望速度 ID") = "1",
         start_time: parse_i32("期望速度起始时间") = "0",
         end_time: parse_i32("期望速度结束时间") = "0",
@@ -728,29 +787,20 @@ draft_row! {
         d6 => es_distribution6: text = "",
         node_id: parse_i32("期望速度路口") = "0",
     }
-}
-
-draft_row! {
-    PedAreaRow(PedAreaEdit) {
+    ped_areas, new_ped_area: Vec PedAreaRow(PedAreaEdit) {
         id: parse_i32("行人区编号") = "1",
         length: parse_f64("行人区边长") = "10",
         x: parse_f64("行人区 x") = "0",
         y: parse_f64("行人区 y") = "0",
     }
-}
-
-draft_row! {
-    PedInputRow(PedInputEdit) {
+    ped_inputs, new_ped_input: Vec PedInputRow(PedInputEdit) {
         area_id: parse_i32("行人输入行人区") = "1",
         node_id: parse_i32("行人输入路口") = "0",
         start_time: parse_i32("行人输入起始时间") = "0",
         end_time: parse_i32("行人输入结束时间") = "0",
         volume: parse_i32("行人输入人次") = "0",
     }
-}
-
-draft_row! {
-    ZebraRow(ZebraCrossingEdit) {
+    zebra_crossings, new_zebra: Vec ZebraRow(ZebraCrossingEdit) {
         id: parse_i32("斑马线编号") = "1",
         node_id: parse_i32("斑马线路口") = "0",
         road_no: parse_i32("斑马线路段") = "1",
@@ -761,61 +811,7 @@ draft_row! {
         area1_id: parse_i32("斑马线区域1") = "0",
         area2_id: parse_i32("斑马线区域2") = "0",
     }
-}
-
-row_json!(NodeRow {
-    "num": num: i32,
-    "x": x: str,
-    "y": y: str,
-    "z": z: str,
-});
-
-draft_row! {
-    SignalTimingRow(SignalTimingEdit) {
-        node_id: parse_i32("节点号") = "1",
-        phase_no: parse_i32("相位号") = "1",
-        phase_name: text = "相位1",
-        phase_state: text = "GGG",
-        ped_phase_state: text = "",
-        next_phase: parse_i32("下一相位") = "1",
-        phase_duration: parse_i32("相位时长") = "20",
-        offset: parse_i32("相位差") = "0",
-    }
-}
-
-draft_row! {
-    RsuRow(RsuEdit) {
-        name: text = "RSU_1",
-        rsu_no: parse_i32("RSU 编号") = "1",
-        x: parse_f64("RSU x") = "0",
-        y: parse_f64("RSU y") = "0",
-        radius: parse_f64("RSU 半径") = "200",
-        road_no: parse_i32("RSU 路段号") = "1",
-        enabled: bool = true,
-    }
-}
-
-draft_row! {
-    GreenbeltRow(GreenbeltEdit) {
-        num: parse_i32("绿化带编号") = "1",
-        width => greenbelt_width: parse_f64("绿化带宽度") = "3.5",
-        geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
-    }
-}
-
-draft_row! {
-    TransectRow(TransectEdit) {
-        road_no: parse_i32("断面路段号") = "1",
-        transect_no: parse_i32("断面编号") = "1",
-        name => transect_name: text = "",
-        location: parse_f64("断面位置") = "0",
-        coordinates: text = "",
-        section_index: parse_i32("断面段索引") = "0",
-    }
-}
-
-draft_row! {
-    TrunkLineRow(TrunkLineEdit) {
+    trunk_line, new_trunk_line: Option TrunkLineRow(TrunkLineEdit) {
         trunk_no: parse_i32("干线编号") = "1",
         trunk_name: text = "干线",
         max_edge_clo: parse_i32("干线最大里程桩") = "0",
@@ -823,10 +819,7 @@ draft_row! {
         max_edge_id: parse_i32("干线最大路段号") = "0",
         min_edge_id: parse_i32("干线最小路段号") = "0",
     }
-}
-
-draft_row! {
-    DroneRouteRow(DroneRouteEdit) {
+    drone_routes, new_drone_route: Vec DroneRouteRow(DroneRouteEdit) {
         start_time: parse_i32("航线开始时间") = "0",
         end_time: parse_i32("航线结束时间") = "3600",
         dno: parse_i32("无人机编号") = "1",
@@ -835,171 +828,6 @@ draft_row! {
         end: text = "",
         speed: parse_f64("航线速度") = "0",
         height: parse_f64("航线高度") = "0",
-    }
-}
-
-draft_row! {
-    StaticCarRouteRow(StaticCarRouteEdit) parent car_route_no {
-        static_car_route_no: parse_i32("静态路径编号") = "1",
-        scr_name: text = "静态车辆路径",
-        car_route_no: parse_i32("车辆路径编号") = car_route_no.to_string(),
-        des_road_no: parse_i32("目的路段号") = "1",
-        location: parse_f64("目的地位置") = "0",
-        volume: parse_i32("相对流量") = "100",
-        node_id: parse_i32("节点号") = "0",
-    }
-}
-
-draft_row! {
-    CarRouteRow(CarRouteEdit) children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no {
-        car_route_no: parse_i32("车辆路径编号") = "1",
-        cr_name: text = "车辆路径",
-        road_no: parse_i32("起点路段号") = "1",
-        location: parse_f64("起点位置") = "0",
-        car_class: text = "",
-        all_car_type: bool = false,
-        node_id: parse_i32("节点号") = "0",
-    }
-}
-
-impl EditorSnapshot {
-    /// 编码为 JSON（ADR-19 会话快照）。
-    ///
-    /// 顶层键为固定集合；`serde_json::Map` 未开 `preserve_order`，落盘键序是字典序
-    /// （跨进程稳定，便于 diff）。`model` 只存 `{"xml": NetworkDoc::encode()}`：
-    /// `encode()` 按来源包装写回（base64 来源仍是 base64），解码用
-    /// [`NetworkEditModel::from_text`] 自动识别，`wrapped()` 因此往返保真。
-    fn to_json(&self) -> serde_json::Value {
-        let mut map = serde_json::Map::new();
-        map.insert(
-            "model".to_string(),
-            serde_json::json!({ "xml": self.model.doc().encode() }),
-        );
-        map.insert("routes".to_string(), rows_to_json(&self.routes));
-        map.insert("lanes".to_string(), rows_to_json(&self.lanes));
-        map.insert("nodes".to_string(), rows_to_json(&self.nodes));
-        map.insert("nmv".to_string(), rows_to_json(&self.nmv));
-        map.insert("car_inputs".to_string(), rows_to_json(&self.car_inputs));
-        map.insert(
-            "capture_points".to_string(),
-            rows_to_json(&self.capture_points),
-        );
-        map.insert(
-            "signal_timings".to_string(),
-            rows_to_json(&self.signal_timings),
-        );
-        map.insert("car_routes".to_string(), rows_to_json(&self.car_routes));
-        map.insert("rsu".to_string(), optional_row_to_json(&self.rsu));
-        map.insert("greenbelts".to_string(), rows_to_json(&self.greenbelts));
-        map.insert("transects".to_string(), rows_to_json(&self.transects));
-        map.insert(
-            "queue_counters".to_string(),
-            rows_to_json(&self.queue_counters),
-        );
-        map.insert(
-            "expected_speeds".to_string(),
-            rows_to_json(&self.expected_speeds),
-        );
-        map.insert("ped_areas".to_string(), rows_to_json(&self.ped_areas));
-        map.insert("ped_inputs".to_string(), rows_to_json(&self.ped_inputs));
-        map.insert(
-            "zebra_crossings".to_string(),
-            rows_to_json(&self.zebra_crossings),
-        );
-        map.insert("trunk_line".to_string(), optional_row_to_json(&self.trunk_line));
-        map.insert("drone_routes".to_string(), rows_to_json(&self.drone_routes));
-        map.insert("new_nmv".to_string(), self.new_nmv.to_json());
-        map.insert("new_car_input".to_string(), self.new_car_input.to_json());
-        map.insert(
-            "new_capture_point".to_string(),
-            self.new_capture_point.to_json(),
-        );
-        map.insert(
-            "new_signal_timing".to_string(),
-            self.new_signal_timing.to_json(),
-        );
-        map.insert("new_car_route".to_string(), self.new_car_route.to_json());
-        map.insert("new_rsu".to_string(), self.new_rsu.to_json());
-        map.insert("new_greenbelt".to_string(), self.new_greenbelt.to_json());
-        map.insert("new_transect".to_string(), self.new_transect.to_json());
-        map.insert(
-            "new_queue_counter".to_string(),
-            self.new_queue_counter.to_json(),
-        );
-        map.insert(
-            "new_expected_speed".to_string(),
-            self.new_expected_speed.to_json(),
-        );
-        map.insert("new_ped_area".to_string(), self.new_ped_area.to_json());
-        map.insert("new_ped_input".to_string(), self.new_ped_input.to_json());
-        map.insert("new_zebra".to_string(), self.new_zebra.to_json());
-        map.insert(
-            "new_trunk_line".to_string(),
-            self.new_trunk_line.to_json(),
-        );
-        map.insert("new_drone_route".to_string(), self.new_drone_route.to_json());
-        map.insert(
-            "new_connector".to_string(),
-            serde_json::Value::Array(
-                self.new_connector
-                    .iter()
-                    .map(|item| serde_json::Value::String(item.clone()))
-                    .collect(),
-            ),
-        );
-        map.insert(
-            "draft_dirty".to_string(),
-            serde_json::Value::Bool(self.draft_dirty),
-        );
-        serde_json::Value::Object(map)
-    }
-
-    /// 从 JSON 解码会话快照；缺键 / 类型错 / `model.xml` 不是合法路网 XML ⇒ 中文 `Err`。
-    ///
-    /// 未知键忽略（前向兼容）。`draft_dirty` 之外不含 `NetworkEditModel` 的 `dirty`
-    /// 标志：后者在 `from_text` 重建后恒为 `false`（T-940B 的 `dirty()` 语义待其自测覆盖）。
-    fn from_json(value: &serde_json::Value) -> Result<Self, String> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| "会话快照必须是 JSON 对象".to_string())?;
-        Ok(Self {
-            model: decode_model(obj)?,
-            routes: decode_rows(obj, "", "routes")?,
-            lanes: decode_rows(obj, "", "lanes")?,
-            nodes: decode_rows(obj, "", "nodes")?,
-            nmv: decode_rows(obj, "", "nmv")?,
-            car_inputs: decode_rows(obj, "", "car_inputs")?,
-            capture_points: decode_rows(obj, "", "capture_points")?,
-            signal_timings: decode_rows(obj, "", "signal_timings")?,
-            car_routes: decode_rows(obj, "", "car_routes")?,
-            rsu: decode_optional_row(obj, "", "rsu")?,
-            greenbelts: decode_rows(obj, "", "greenbelts")?,
-            transects: decode_rows(obj, "", "transects")?,
-            queue_counters: decode_rows(obj, "", "queue_counters")?,
-            expected_speeds: decode_rows(obj, "", "expected_speeds")?,
-            ped_areas: decode_rows(obj, "", "ped_areas")?,
-            ped_inputs: decode_rows(obj, "", "ped_inputs")?,
-            zebra_crossings: decode_rows(obj, "", "zebra_crossings")?,
-            trunk_line: decode_optional_row(obj, "", "trunk_line")?,
-            drone_routes: decode_rows(obj, "", "drone_routes")?,
-            new_nmv: decode_row(obj, "", "new_nmv")?,
-            new_car_input: decode_row(obj, "", "new_car_input")?,
-            new_capture_point: decode_row(obj, "", "new_capture_point")?,
-            new_signal_timing: decode_row(obj, "", "new_signal_timing")?,
-            new_car_route: decode_row(obj, "", "new_car_route")?,
-            new_rsu: decode_row(obj, "", "new_rsu")?,
-            new_greenbelt: decode_row(obj, "", "new_greenbelt")?,
-            new_transect: decode_row(obj, "", "new_transect")?,
-            new_queue_counter: decode_row(obj, "", "new_queue_counter")?,
-            new_expected_speed: decode_row(obj, "", "new_expected_speed")?,
-            new_ped_area: decode_row(obj, "", "new_ped_area")?,
-            new_ped_input: decode_row(obj, "", "new_ped_input")?,
-            new_zebra: decode_row(obj, "", "new_zebra")?,
-            new_trunk_line: decode_row(obj, "", "new_trunk_line")?,
-            new_drone_route: decode_row(obj, "", "new_drone_route")?,
-            new_connector: decode_connector(obj)?,
-            draft_dirty: json_bool(obj, "", "draft_dirty")?,
-        })
     }
 }
 
@@ -1411,7 +1239,8 @@ impl EditorSession {
 
     /// 用持久化的快照重建会话（ADR-19 启动恢复）。
     ///
-    /// `current` 提供模型/18 类行草稿/`new_*` 表单/`draft_dirty`；`path` 与 `baseline` 来自 payload；
+    /// `current` 提供模型、18 类顶层行与 1 类嵌套行草稿、`new_*` 表单和 `draft_dirty`。
+    /// `path` 与 `baseline` 来自 payload；
     /// `undo`/`redo` 与内存 `Vec` 同序（栈底 → 栈顶）；`model_dirty` 落到 [`Self::restored_dirty`]。
     /// UI 状态字段一律取默认值（面板选中/搜索/画布选线开关不跨进程保留）。
     fn restored(
@@ -11747,7 +11576,7 @@ mod tests {
 
     /// 会话快照 JSON 往返用的全表夹具（属性名逐个照 `src/network_edit.rs` 的 `read_*` 函数写）。
     ///
-    /// 覆盖 18 类行草稿对应的全部 XML 段：routes / lanes / nodes / connectors /
+    /// 覆盖 18 类顶层行与 1 类嵌套行草稿对应的全部 XML 段：routes / lanes / nodes / connectors /
     /// nonMotorizedVehicles / carInputs / dataCapturePoints / signalTimings /
     /// carRoutes(含 staticCarRoutes) / rsus / greenbelts / transects / queueCounters /
     /// expectedSpeeds / pedInfos(pedAreas+pedInputs+zebraCrossings) / trunkLine / droneRoutes。
@@ -11842,7 +11671,7 @@ mod tests {
     /// 逐字段比较两份快照。
     ///
     /// `EditorSnapshot` 不派生 `PartialEq`（`NetworkEditModel` 只有 `Clone`），模型侧改用
-    /// `doc().to_xml()` 逐字节比 + `wrapped()`；其余 18 类行与 15 个 `new_*` 表单逐行比。
+    /// `doc().to_xml()` 逐字节比 + `wrapped()`；18 类顶层行、1 类嵌套行与 15 个表族新增表单逐行比。
     fn assert_snapshot_equal(left: &EditorSnapshot, right: &EditorSnapshot, context: &str) {
         assert_eq!(
             left.model.doc().to_xml(),
@@ -12077,6 +11906,111 @@ mod tests {
         extra["future_field"] = serde_json::json!({"anything": [1, 2, 3]});
         assert!(EditorSnapshot::from_json(&extra).is_ok());
         let _ = std::fs::remove_file(p);
+    }
+
+    // 302528a 以 snapshot_all_tables_xml、两次车道数编辑、撤销及 mutate_every_draft
+    // 保存的旧文件。仅替换本机路径并压缩空白，保留路网字节指纹。
+    fn legacy_session() -> serde_json::Value {
+        serde_json::from_str(include_str!("road_editor/tests/session_v1.json")).unwrap()
+    }
+
+    #[test]
+    fn restore_v1_session_preserves_stack_and_replays_removals() {
+        let net = temp_file_with("legacy", &snapshot_all_tables_xml());
+        let dir = temp_dir("legacy");
+        let file = dir.join("editor_session.json");
+        let mut old = legacy_session();
+        old["path"] = net.to_string_lossy().into_owned().into();
+        std::fs::write(&file, old.to_string()).unwrap();
+        let mut ed = RoadEditor::default();
+        assert_eq!(ed.restore_from(&file), RestoreOutcome::Restored { undo: 1, redo: 1 });
+        let session = ed.session.as_ref().unwrap();
+        assert_eq!(session.baseline.car_routes[0].statics[0].volume, "66");
+        assert_eq!(session.car_routes[0].statics[0].volume, "67");
+        assert_eq!(session.car_routes[0].new_static.scr_name, "新增静态草稿");
+        assert_eq!(session.new_drone_route.d_name, "新增航线草稿");
+        ed.persist_to(&file).unwrap();
+        assert_eq!(crate::editor_persist::read_session(&file).unwrap().unwrap(), old);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), old["undo"][0]);
+        assert!(ed.redo() && ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), old["redo"][0]);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), old["current"]);
+
+        // 旧快照里 offset 和新增子行名还只是草稿，应用后才出现在模型差异中。
+        let frame = ed.session.as_ref().unwrap().snapshot();
+        let session = ed.session.as_mut().unwrap();
+        session.car_inputs[0].small_car_ratio = "60%".into();
+        session.car_inputs[0].end_time = "620".into();
+        session.car_inputs[0].ci_name = "恢复后编辑".into();
+        session.car_routes[0].new_static.des_road_no = "2".into();
+        for command in [
+            EditorCommand::UpdateSignalTiming(0),
+            EditorCommand::UpdateCarInput(0),
+            EditorCommand::AddStaticCarRoute(0),
+        ] {
+            let result = ed.apply_command(command);
+            assert!(result.mutated && !result.history_barrier, "{:?}", ed.error);
+        }
+        ed.session.as_mut().unwrap().push_undo(frame);
+        let lines = ed.diff_lines();
+        for expected in [
+            "信号配时 修改 #1:",
+            "车辆输入 #1 时间: 10..600 → 10..620",
+            "车辆输入 #1 修改:",
+            "静态车辆路径 新增 父编号4 编号1:",
+        ] {
+            assert!(lines.iter().any(|line| line.starts_with(expected)), "{expected}");
+        }
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), old["current"]);
+
+        for (command, prefix) in [
+            (EditorCommand::RemoveNmv(0), "非机动车输入 删除 #1: 路段1 编号7"),
+            (EditorCommand::RemoveCarInput(0), "车辆输入 删除 #1: cino=5"),
+            (EditorCommand::RemoveCapturePoint(0), "采集点 删除 #1: dcNo=9"),
+            (EditorCommand::RemovePedInput(0), "行人输入 删除 #1: 区域2"),
+            (EditorCommand::RemoveSignalTiming(0), "信号配时 删除 #1: 节点2 相位3"),
+        ] {
+            let before = ed.diff_lines();
+            assert!(!before.iter().any(|line| line.starts_with(prefix)));
+            // 表格命令只返回变更标记，无窗口测试模拟 ui() 帧末压入撤销栈。
+            let frame = ed.session.as_ref().unwrap().snapshot();
+            let outcome = ed.apply_command(command);
+            assert!(outcome.mutated && !outcome.history_barrier, "{:?}", ed.error);
+            ed.session.as_mut().unwrap().push_undo(frame);
+            let after = ed.diff_lines();
+            assert!(after.iter().any(|line| line.starts_with(prefix)), "{prefix}");
+            assert!(ed.undo());
+            assert_eq!(ed.diff_lines(), before);
+            assert!(ed.redo());
+            assert_eq!(ed.diff_lines(), after);
+        }
+        std::fs::remove_file(net).unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn v1_snapshot_distinguishes_missing_optional_and_invalid_draft_fields() {
+        let mut json = legacy_session()["current"].take();
+        json["rsu"] = serde_json::Value::Null;
+        json["trunk_line"] = serde_json::Value::Null;
+        json["new_nmv"]["fino"] = " 非整数 ".into();
+        json["extra"] = true.into();
+        let snapshot = EditorSnapshot::from_json(&json).unwrap();
+        assert!(snapshot.rsu.is_none() && snapshot.trunk_line.is_none());
+        assert_eq!(snapshot.new_nmv.fino, " 非整数 ");
+        assert!(snapshot.new_nmv.parse().is_err());
+        json["new_nmv"]["fino"] = 42.into();
+        json.as_object_mut().unwrap().remove("rsu");
+        json.as_object_mut().unwrap().remove("trunk_line");
+        assert_eq!(EditorSnapshot::from_json(&json).err().unwrap(), "会话快照缺少字段 rsu");
+        json["rsu"] = serde_json::Value::Null;
+        assert_eq!(EditorSnapshot::from_json(&json).err().unwrap(), "会话快照缺少字段 trunk_line");
+        json["trunk_line"] = serde_json::Value::Null;
+        assert!(EditorSnapshot::from_json(&json).err().unwrap().contains("NmvRow.fino"));
     }
 
     /// 会话文件往返用的临时目录（本票测试专用，避免任何测试写真实配置目录）。
