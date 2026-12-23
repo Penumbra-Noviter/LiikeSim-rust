@@ -1,24 +1,25 @@
-//! 声明式表族引擎（ADR-20 阶段 1 试点）：**一个族只声明一次**。
+//! 声明式表族引擎（ADR-20 阶段 2 试点）：**一个族只声明一次**。
 //!
 //! 每族的 XML 形态、属性表（名字 + 读口径 + 写回顺序）与读写两向 glue 全部由
 //! `declare_table_family!` 的单份声明生成；引擎（本模块的 `read_root_last` / `read_sectioned` /
-//! `row_element`）承担遍历、段定位、元素创建与属性写回，族间差异只存在于声明里。
+//! `row_element`）承担遍历、段定位、元素创建与属性写回，族声明绑定模型字段与语义校验器。
 //!
 //! 形态在**类型层**分流：`RootLastRow`（`<root>` 直接子元素，多条取最后一条）与
 //! `SectionRow`（顶层段内行列表）是两个标记 trait，引擎函数按 trait 取参 ⇒
 //! 「Section 族的行用 `read_root_last` 读」这种错配是**编译错误**，不是静默空表。
 //!
-//! 阶段 1 只迁移**读路径**：`add/update/remove` 的校验语义仍在 `network_edit` 里（阶段 2 才动）。
-//! 本模块是 `network_edit` 的私有子模块，不新增任何 `pub` 项。
+//! 两族的写操作由 RootTable / SectionTable 持有文档与视图的独占借用，统一提交。
 
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
-use super::{DroneRouteEdit, TrunkLineEdit, optional_f64, required_i32};
+use super::{
+    DroneRouteEdit, NetworkEditModel, TrunkLineEdit, ensure_section, optional_f64,
+    remove_section_child_preserving_unknown, required_i32, validate_xml_text,
+};
 
 /// 一条属性的读口径与写回格式（全仓唯一的描述处）。
 ///
-/// 阶段 1 只迁移读路径：`read_element` / `write_attrs` 由声明直接生成，声明表本身
-/// （`TableRow::ATTRS`）此刻只被 schema 钉死测试读取；阶段 2 的写路径与校验会消费它。
+/// 阶段 2 校验依赖同表数据，按族绑定。ATTRS 由 schema 测试使用，阶段 3 接入 GUI。
 /// 因此本族三处声明面对非测试构建显式放行 `dead_code`（不是死代码，是「先立 seam、后接线」）。
 ///
 /// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
@@ -78,6 +79,228 @@ pub(super) trait SectionRow: TableRow {
     const SECTION: &'static str;
 }
 
+/// 同名直接子元素的唯一遍历口径。序号用于行视图，物理位置用于修改与删除。
+fn matching_children<'a>(
+    parent: &'a XmlElement,
+    tag: &'a str,
+) -> impl Iterator<Item = (usize, &'a XmlElement)> {
+    parent.children.iter().enumerate().filter_map(move |(pos, node)| {
+        match node {
+            XmlNode::Element(element) if element.name == tag => Some((pos, element)),
+            _ => None,
+        }
+    })
+}
+
+/// 取同名子元素序号对应的物理位置，忽略文本、注释和其他标签。
+pub(super) fn nth_child_element_position(parent: &XmlElement, tag: &str, index: usize) -> Option<usize> {
+    matching_children(parent, tag).nth(index).map(|(pos, _)| pos)
+}
+
+/// 按同名子元素序号定位可变元素，定位期间不修改文档。
+pub(super) fn nth_child_element_mut<'a>(
+    parent: &'a mut XmlElement,
+    tag: &str,
+    index: usize,
+) -> Option<&'a mut XmlElement> {
+    let pos = nth_child_element_position(parent, tag, index)?;
+    match &mut parent.children[pos] {
+        XmlNode::Element(element) => Some(element),
+        _ => unreachable!("matching_children 只返回元素位置"),
+    }
+}
+
+/// 删除指定同名子元素，保留父元素与其他节点。
+pub(super) fn remove_child_element(parent: &mut XmlElement, tag: &str, index: usize) -> bool {
+    if let Some(pos) = nth_child_element_position(parent, tag, index) {
+        parent.children.remove(pos);
+        true
+    } else {
+        false
+    }
+}
+
+fn missing<T: TableRow>(index: usize) -> String {
+    format!("文档中找不到第 {index} 条 {}", T::TAG)
+}
+
+/// 根级末行与文档的单次可变借用。声明负责绑定模型字段和校验器。
+pub(super) struct RootTable<'a, T> {
+    doc: &'a mut NetworkDoc,
+    current: &'a mut Option<T>,
+    index: &'a mut usize,
+    dirty: &'a mut bool,
+    validate: fn(&T) -> Result<(), String>,
+}
+
+impl<T: RootLastRow> RootTable<'_, T> {
+    fn current_index(&self) -> Result<usize, String> {
+        self.current.as_ref().map(|_| *self.index)
+            .ok_or_else(|| format!("当前路网没有 {}", T::TAG))
+    }
+
+    /// 拒绝重复主行，校验通过才追加。
+    pub(super) fn add(self, row: T) -> Result<(), String> {
+        if self.current.is_some() {
+            return Err(format!("已存在 {}；请修改或先删除", T::TAG));
+        }
+        (self.validate)(&row)?;
+        *self.index = matching_children(self.doc.root(), T::TAG).count();
+        self.doc.root_mut().children.push(XmlNode::Element(row_element(&row)));
+        *self.current = Some(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 只更新主行的已知属性。
+    pub(super) fn update(self, row: T) -> Result<(), String> {
+        let index = self.current_index()?;
+        (self.validate)(&row)?;
+        let element = nth_child_element_mut(self.doc.root_mut(), T::TAG, index)
+            .ok_or_else(|| missing::<T>(index))?;
+        row.write_attrs(element);
+        *self.current = Some(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// TD-240：副本重读成功后才提交，前一行可接任。
+    pub(super) fn remove(self) -> Result<(), String> {
+        let index = self.current_index()?;
+        let pos = nth_child_element_position(self.doc.root(), T::TAG, index)
+            .ok_or_else(|| missing::<T>(index))?;
+        let mut candidate = self.doc.clone();
+        candidate.root_mut().children.remove(pos);
+        let (main, ordinal) = read_root_last::<T>(&candidate)?;
+        *self.doc = candidate;
+        *self.current = main;
+        *self.index = ordinal;
+        *self.dirty = true;
+        Ok(())
+    }
+}
+
+/// 段内行列表。校验器收到整个表和待替换序号，新增时序号为空。
+pub(super) struct SectionTable<'a, T> {
+    doc: &'a mut NetworkDoc,
+    rows: &'a mut Vec<T>,
+    dirty: &'a mut bool,
+    label: &'static str,
+    validate: fn(&T, &[T], Option<usize>) -> Result<(), String>,
+}
+
+impl<T: SectionRow> SectionTable<'_, T> {
+    fn check_index(&self, index: usize) -> Result<(), String> {
+        if index >= self.rows.len() {
+            return Err(format!("{}索引越界: {index}", self.label));
+        }
+        Ok(())
+    }
+
+    /// 校验通过后才创建缺失段。
+    pub(super) fn add(self, row: T) -> Result<(), String> {
+        (self.validate)(&row, self.rows, None)?;
+        let section = ensure_section(self.doc, T::SECTION)?;
+        section.children.push(XmlNode::Element(row_element(&row)));
+        self.rows.push(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 先校验与定位，再同步写入 XML 和行视图。
+    pub(super) fn update(self, index: usize, row: T) -> Result<(), String> {
+        self.check_index(index)?;
+        (self.validate)(&row, self.rows, Some(index))?;
+        let element = self.doc.section_mut(T::SECTION)
+            .and_then(|section| nth_child_element_mut(section, T::TAG, index))
+            .ok_or_else(|| missing::<T>(index))?;
+        row.write_attrs(element);
+        self.rows[index] = row;
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 仅当段内没有任何子节点时连段移除。
+    pub(super) fn remove(self, index: usize) -> Result<(), String> {
+        self.check_index(index)?;
+        if !remove_section_child_preserving_unknown(self.doc, T::SECTION, T::TAG, index) {
+            return Err(missing::<T>(index));
+        }
+        self.rows.remove(index);
+        *self.dirty = true;
+        Ok(())
+    }
+}
+
+fn validate_trunk_line(trunk: &TrunkLineEdit) -> Result<(), String> {
+    if trunk.trunk_no == 0 {
+        return Err("干线 trunkNo 不能为 0".into());
+    }
+    validate_xml_text(&trunk.trunk_name, "干线名称")
+}
+
+/// TD-239 只适用于航线。新增检查所有字段，更新只检查变化项及其关联约束。
+/// 旧行可能同时有多处错误，修好其中一处时不能让其余旧错误阻止提交。
+fn validate_drone_route(
+    route: &DroneRouteEdit,
+    rows: &[DroneRouteEdit],
+    index: Option<usize>,
+) -> Result<(), String> {
+    let previous = index.map(|i| &rows[i]);
+    let start_changed = previous.is_none_or(|old| route.start_time != old.start_time);
+    let end_changed = previous.is_none_or(|old| route.end_time != old.end_time);
+    if start_changed && route.start_time < 0 {
+        return Err(format!(
+            "无人机航线 startTime 不能为负: {}",
+            route.start_time
+        ));
+    }
+    if (start_changed || end_changed) && route.end_time < route.start_time {
+        return Err(format!(
+            "无人机航线 endTime 不能早于 startTime: {} < {}",
+            route.end_time, route.start_time
+        ));
+    }
+    if previous.is_none_or(|old| route.dno != old.dno) {
+        if route.dno <= 0 {
+            return Err(format!("无人机航线 dno 必须为正整数: {}", route.dno));
+        }
+        if rows
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != index && other.dno == route.dno)
+        {
+            return Err(format!("无人机航线编号 dno 重复: {}", route.dno));
+        }
+    }
+    if previous.is_none_or(|old| route.speed != old.speed)
+        && (!route.speed.is_finite() || route.speed < 0.0)
+    {
+        return Err(format!(
+            "无人机航线 speed 必须为有限非负数: {}",
+            route.speed
+        ));
+    }
+    if previous.is_none_or(|old| route.height != old.height)
+        && (!route.height.is_finite() || route.height < 0.0)
+    {
+        return Err(format!(
+            "无人机航线 height 必须为有限非负数: {}",
+            route.height
+        ));
+    }
+    if previous.is_none_or(|old| route.d_name != old.d_name) {
+        validate_xml_text(&route.d_name, "无人机航线名称")?;
+    }
+    if previous.is_none_or(|old| route.start != old.start) {
+        validate_xml_text(&route.start, "无人机航线起点")?;
+    }
+    if previous.is_none_or(|old| route.end != old.end) {
+        validate_xml_text(&route.end, "无人机航线终点")?;
+    }
+    Ok(())
+}
+
 /// 读 [`RootLastRow`] 族：`<root>` 直接子元素中的同名元素取**最后一条**。
 ///
 /// 返回 `(最后一条的视图, 该条在同名元素里的序号（0 基）)`；无同名元素 ⇒ `(None, 0)`。
@@ -87,17 +310,9 @@ pub(super) trait SectionRow: TableRow {
 pub(super) fn read_root_last<T: RootLastRow>(doc: &NetworkDoc) -> Result<(Option<T>, usize), String> {
     let mut main = None;
     let mut index = 0usize;
-    let mut ordinal = 0usize;
-    for node in &doc.root().children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != T::TAG {
-            continue;
-        }
+    for (ordinal, (_, element)) in matching_children(doc.root(), T::TAG).enumerate() {
         main = Some(T::read_element(element)?);
         index = ordinal;
-        ordinal += 1;
     }
     Ok((main, index))
 }
@@ -110,17 +325,9 @@ pub(super) fn read_sectioned<T: SectionRow>(doc: &NetworkDoc) -> Result<Vec<T>, 
     let Some(section) = doc.section(T::SECTION) else {
         return Ok(Vec::new());
     };
-    let mut rows = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != T::TAG {
-            continue;
-        }
-        rows.push(T::read_element(element)?);
-    }
-    Ok(rows)
+    matching_children(section, T::TAG)
+        .map(|(_, element)| T::read_element(element))
+        .collect()
 }
 
 /// 为一行新建元素（属性按声明顺序写出，供 `add_*` 追加到文档）。
@@ -162,6 +369,7 @@ macro_rules! write_field {
 
 /// 一个表族只声明一次：生成 `TableRow` 的 `ATTRS` + 读/写两向 glue，并按形态生成标记 impl。
 ///
+/// 可选的 `write` 子句绑定模型字段和校验器，省略时只生成行编解码与形态标记。
 /// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名"), attrs: [字段: "属性" => 口径, …] });`
 /// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次；
 /// `shape` 决定生成 `impl RootLastRow`（无 `SECTION`）还是 `impl SectionRow`（带 `SECTION`）。
@@ -170,6 +378,7 @@ macro_rules! declare_table_family {
         $row:ty {
             tag: $tag:literal,
             shape: root_last,
+            $(write: $access:ident($current:ident, $index:ident) => $validate:ident,)?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
@@ -178,11 +387,26 @@ macro_rules! declare_table_family {
             attrs: [ $( $field : $attr => $kind ),* ]
         });
         impl RootLastRow for $row {}
+        $(
+            impl NetworkEditModel {
+                /// 借用根级主行及其同名序号。
+                pub(super) fn $access(&mut self) -> RootTable<'_, $row> {
+                    RootTable {
+                        doc: &mut self.doc,
+                        current: &mut self.$current,
+                        index: &mut self.$index,
+                        dirty: &mut self.dirty,
+                        validate: $validate,
+                    }
+                }
+            }
+        )?
     };
     (
         $row:ty {
             tag: $tag:literal,
             shape: section($section:literal),
+            $(write: $access:ident($rows:ident, $label:literal) => $validate:ident,)?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
@@ -193,6 +417,20 @@ macro_rules! declare_table_family {
         impl SectionRow for $row {
             const SECTION: &'static str = $section;
         }
+        $(
+            impl NetworkEditModel {
+                /// 借用段内行列表及其文档。
+                pub(super) fn $access(&mut self) -> SectionTable<'_, $row> {
+                    SectionTable {
+                        doc: &mut self.doc,
+                        rows: &mut self.$rows,
+                        dirty: &mut self.dirty,
+                        label: $label,
+                        validate: $validate,
+                    }
+                }
+            }
+        )?
     };
     // 内部臂：只展开 `TableRow`（形态 impl 由上面的公开臂按 `shape` 追加）。
     (
@@ -220,12 +458,13 @@ macro_rules! declare_table_family {
     };
 }
 
-// ---- 阶段 1 试点两族：读路径的单份声明 ----
+// ---- 试点两族：形态、写入口、校验与属性的单份声明 ----
 
 declare_table_family! {
     TrunkLineEdit {
         tag: "trunkLine",
         shape: root_last,
+        write: trunk_table(trunk_line, trunk_line_index) => validate_trunk_line,
         attrs: [
             trunk_no: "trunkNo" => RequiredI32,
             trunk_name: "trunkName" => Text,
@@ -241,6 +480,7 @@ declare_table_family! {
     DroneRouteEdit {
         tag: "droneRoute",
         shape: section("droneRoutes"),
+        write: drone_table(drone_routes, "无人机航线") => validate_drone_route,
         attrs: [
             start_time: "startTime" => RequiredI32,
             end_time: "endTime" => RequiredI32,
