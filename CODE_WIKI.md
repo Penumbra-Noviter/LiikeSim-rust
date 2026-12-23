@@ -93,6 +93,12 @@ src/
                  transects、queue_counters、expected_speeds、ped_areas、ped_inputs；T-949Q3 起：
                  zebra_crossings、drone_routes，以及 signal_timings 的表体 `[ui body ...]`——
                  折叠区/提示/配时 XML 导入导出行仍手写）。
+                 批次 199（T-949 阶段 5 收口）：同一声明新增 `[diff index/id/single/custom …]` 子句生成
+                 `EditorSession::table_diff_lines`（按声明顺序输出逐族差异文案；`car_routes` 父子块留手写、
+                 `car_inputs` 三子行走 `[diff custom]` 手写钩子），新增 `[model <访问器>]` 子句
+                 （`car_routes` 带 `children`）生成 `EditorSession` 的 15 族字段与 `open`/`restored`/
+                 `snapshot`/`restore` 的逐族管道；GUI 测试面把 8 条新增表单草稿测试与 4 条 list 族
+                 roundtrip 测试各收敛为 1 条参数化用例。
                  行形态四选一：`root_last`、段内列表 `section("…")`、嵌套段
                  `section("…") under "外层"`（批次 195 起 `pedInfos/*` 三族用嵌套形态：
                  逐层清理空段、未知子节点保留）、父子行 `child_of(父族, 父字段)`（批次 196 起
