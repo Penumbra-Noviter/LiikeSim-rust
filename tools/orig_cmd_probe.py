@@ -1189,7 +1189,8 @@ def _phase_move(ctx: Ctx) -> None:
             "vehicleIdList": pair, "xList": xs, "yList": ys,
             "zList": [0.0, 0.0], "angleList": [0.0, 0.0],
         }))
-        p_before = {vid: _num(before[vid], "position") for vid in pair}
+        # XY 回投会产生舍入差。沿用单车 A6 落位容差，从落位后开始判冻结。
+        landed = ctx.snap()
         if not ctx.try_step(5):
             for idx in range(len(pair)):
                 mv2.skip(f"frozen_{idx}", "步进触发场景重置")
@@ -1197,9 +1198,12 @@ def _phase_move(ctx: Ctx) -> None:
         after = ctx.snap()
         for idx, vid in enumerate(pair):
             p_after = _num(after.get(vid, {}), "position")
-            pb = p_before[vid]
+            pb = _num(before[vid], "position")
+            p0 = _num(landed.get(vid, {}), "position")
             mv2.check(f"frozen_{idx}", "bool",
-                      p_after is not None and pb is not None and abs(p_after - pb) <= 1e-6)
+                      pb is not None and p0 is not None and p_after is not None
+                      and abs(p0 - pb) <= 0.02 and abs(p_after - p0) <= 1e-6,
+                      note=f"移动前={pb}，落位={p0}，5 步后={p_after}")
         mv2.check("length_mismatch", "text", mv2.call("moveMultipleVehicles", {
             "vehicleIdList": pair, "xList": [0.0], "yList": ys,
             "zList": [0.0, 0.0], "angleList": [0.0, 0.0],

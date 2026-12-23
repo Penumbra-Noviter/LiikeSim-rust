@@ -113,7 +113,7 @@
   api_surface；build+warnings 与 tests 串行以保留早停，其余段并发执行（`--jobs`，默认 4）且按段序汇总；
   票面预估可选，给了只打「超预估」提示、不阻断）。
 - 协议面：`python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` 与
-  `python tools/m2_parity_diff.py`（5 份语料），两者是**独立于被测代码的第三方断言**。
+  `python tools/gate.py --full --only corpora`（7 份语料），两者是**独立于被测代码的第三方断言**。
 
 ## 四、机械门禁
 

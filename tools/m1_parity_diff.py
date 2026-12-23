@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from _proof_harness import clean_env, port_in_use
 from _spawn import no_window
 from orig_cmd_probe import (
     DEFAULT_NET,
@@ -226,9 +227,11 @@ def _launch_ours(exe: str, net: str, port: int, log_path: str, timeout: float = 
     if not os.path.exists(exe):
         raise SceneUnavailable(f"本实现可执行文件不存在：{exe}（先 cargo build --release）")
     os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+    if port_in_use(port):
+        raise SceneUnavailable(f"本实现端口 {port} 被占用，拒绝连接已有服务")
     fh = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen([exe, "serve", "--net", net, "--dt", "0.1", "--port", str(port)],
-                            stdout=fh, stderr=subprocess.STDOUT, **no_window())
+                            stdout=fh, stderr=subprocess.STDOUT, env=clean_env(), **no_window())
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -374,7 +377,6 @@ def _render(rows: Sequence[Row], assumptions: dict[str, list[str]], vendored: tu
     for cat in CATEGORY_ORDER:
         out.append(f"  {cat}: {counts[cat]}")
     out.append(f"  检查项合计: {len(rows)}")
-    out.append(f"  退出码判定：{'失败（存在不一致）' if counts[CAT_MISMATCH] else '通过（无不一致）'}")
     return "\n".join(out) + "\n"
 
 
@@ -382,6 +384,7 @@ def _render(rows: Sequence[Row], assumptions: dict[str, list[str]], vendored: tu
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口：采集本实现侧 → 逐字段 diff → 打印/落盘 → 退出码。"""
     ap = argparse.ArgumentParser(description="原版黄金响应 vs 本实现的逐字段 diff")
+    ap.add_argument("--expect-checks", type=int, help="门禁要求双方完整参与的检查项数（含黄金 skip）")
     ap.add_argument("--orig", default=DEFAULT_OUT, help="原版黄金响应目录")
     ap.add_argument("--ours-dir", default="", help="已采集的本实现响应目录（给了就不再起服务）")
     ap.add_argument("--ours-out", default=DEFAULT_OURS_OUT, help="本实现响应输出目录")
@@ -430,13 +433,27 @@ def main(argv: list[str] | None = None) -> int:
     rows = compare_docs(orig_docs, ours_docs)
     assumptions = (orig_docs.get("_meta", {}) or {}).get("assumptions", {})
     report = _render(rows, assumptions, (args.orig, ours_src))
+    failed = bool(_summary(rows)[CAT_MISMATCH])
+    if args.expect_checks is not None:
+        # 并集行数相同也可能缺一侧的字段。只允许黄金原有的 skip。
+        incomplete = []
+        for row in rows:
+            original = orig_docs.get(row.command, {}).get("checks", {}).get(row.check_id)
+            actual = ours_docs.get(row.command, {}).get("checks", {}).get(row.check_id)
+            if not original or not actual or (
+                    original["kind"] != "skip" and actual.get("kind") != original["kind"]):
+                incomplete.append(row.key)
+        if len(rows) != args.expect_checks or incomplete:
+            failed = True
+            report += (f"[FAIL] 期望 {args.expect_checks} 项，实得 {len(rows)}，"
+                       f"缺失或类型变化：{incomplete}\n")
+    report += f"  退出码判定：{'失败' if failed else '通过'}\n"
     print(report, end="")
     with open(args.log, "w", encoding="utf-8") as fh:
         fh.write(report)
         fh.write("\n运行日志：\n")
         fh.write("\n".join(lines) + "\n")
-    counts = _summary(rows)
-    return 1 if counts[CAT_MISMATCH] else 0
+    return int(failed)
 
 
 if __name__ == "__main__":

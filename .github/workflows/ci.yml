@@ -154,29 +154,11 @@ jobs:
           }
           python tools/proto_smoke.py --exe target/release/liikesim-rs.exe --net "$env:CI_TMP\clean.xml" --port 7033 --port-dcp 7036 --result-dir "$env:CI_TMP\simresult" --log "$env:CI_TMP\proto_smoke.log" --expect-asserts $expected
 
-      - name: Run five golden parity corpora
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = 'target\release\liikesim-rs.exe'
-          $cleanNet = "$env:CI_TMP\clean.xml"
-          $cases = @(
-            @{ name = 'M2 signals';    golden = '';                                              net = $cleanNet; log = "$env:CI_TMP\m2_parity_diff.log" },
-            @{ name = 'M4 with DCP';   golden = 'tools\golden\m4_datacapture\m4_dcp.json';       net = '';        log = "$env:CI_TMP\m4_dcp.log" },
-            @{ name = 'M4 empty DCP';  golden = 'tools\golden\m4_datacapture\m4_empty.json';     net = $cleanNet; log = "$env:CI_TMP\m4_empty.log" },
-            @{ name = 'M5 obstacles';  golden = 'tools\golden\m5_obstacles\m5_obstacles.json';   net = $cleanNet; log = "$env:CI_TMP\m5_obstacles.log" },
-            @{ name = 'M6 people/NMV'; golden = 'tools\golden\m6_people_nmv\m6_people_nmv.json'; net = $cleanNet; log = "$env:CI_TMP\m6_people_nmv.log" }
-          )
-          foreach ($case in $cases) {
-            Write-Host "=== parity: $($case.name) ==="
-            $parityArgs = @('tools\m2_parity_diff.py', '--exe', $exe, '--log', $case.log)
-            if ($case.golden) { $parityArgs += @('--golden', $case.golden) }
-            if ($case.net) { $parityArgs += @('--net', $case.net) }
-            python @parityArgs
-            if ($LASTEXITCODE -ne 0) {
-              Write-Error "parity corpus failed: $($case.name) (exit $LASTEXITCODE)"
-              exit $LASTEXITCODE
-            }
-          }
+      - name: Test parity guards
+        run: python -m unittest discover -s tests -p test_parity.py
+
+      - name: Run golden parity corpora
+        run: python tools/gate.py --full --only corpora --corpora-net "$env:CI_TMP\clean.xml" --log-dir "$env:CI_TMP" --verbose
 
       - name: Upload protocol failure logs
         if: failure()

@@ -1163,7 +1163,7 @@ class ParityRun:
                 if r.kind == "num" and not r.case_id.startswith("getAllLanesInfo")
                 and r.case_id.endswith(".laneLength")]
 
-    def report(self) -> int:
+    def report(self, expect_checks: int | None = None) -> int:
         """打印逐条表与结论、落日志，返回退出码（0 全绿 / 1 有不一致）。"""
         counts = self.summary(self.rows)
         self.note()
@@ -1231,6 +1231,10 @@ class ParityRun:
         self.note(f"一致 {counts[CAT_CONSISTENT]} / 不一致 {counts[CAT_MISMATCH]}"
                   f" / 预期不一致 {counts[CAT_EXPECTED]} / 参考 {counts[CAT_REFERENCE]}"
                   f" / 合计 {len(self.rows)}")
+        if expect_checks is not None and len(self.rows) != expect_checks:
+            self.note(f"[FAIL] 期望 {expect_checks} 项，实得 {len(self.rows)}")
+            self.write_log()
+            return EXIT_FAILED
         self.note("ALL GREEN" if not loud else f"FAILED {len(loud)}")
         self.write_log()
         return EXIT_OK if not loud else EXIT_FAILED
@@ -1263,6 +1267,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="M3 路段/车道族 10 条命令的黄金响应对拍（真 socket，自起自停）。",
         epilog="退出码：0 全一致 / 1 有不一致 / 2 环境或启动失败。",
     )
+    ap.add_argument("--expect-checks", type=int, help="门禁要求的逐字段检查项数")
     ap.add_argument("--orig", default="",
                     help="黄金语料路径（默认 <repo>/tools/golden/m3_roads.json）")
     ap.add_argument("--net", default="",
@@ -1361,7 +1366,7 @@ def main(argv: list[str] | None = None) -> int:
         run = ParityRun(client, golden, log_path)
         run.prepare(golden.warmup_steps)
         run.run_all()
-        exit_code = run.report()
+        exit_code = run.report(args.expect_checks)
     except (RuntimeError, ConnectionError, OSError) as exc:
         print(f"[env] 对拍中止：{exc}", file=sys.stderr)
         if run is not None:

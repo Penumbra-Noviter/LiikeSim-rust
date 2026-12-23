@@ -209,7 +209,7 @@ TEST_MIN_LIB, TEST_MIN_MAIN = 797, 7
 TEST_MIN_PASSED = TEST_MIN_LIB + TEST_MIN_MAIN
 #: `proto_smoke.py` 断言项数 + 对拍语料份数（§4 第 6 条：不得带着少掉的断言通过；清单加一行 + 份数同步
 #: 改，两者必须是同一份清单）。
-PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 5
+PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
 #: §4 第 8 条：人写逻辑行上限（**阻断**）。`ESTIMATE_RATIO` = 超票面预估的**提示**倍数阈值：
 #: **2026-12-18 用户指示：`A > 1.5a` 或 `B > 1.5b` 由阻断门禁降为提示** —— 超过时 churn 段仍 PASS，
 #: 只在 detail 打「提示（不阻断）…」。1.5 这个数保留为提示口径（T-126D 实测：零逻辑的整块左移缩进
@@ -226,9 +226,12 @@ DEP_FILES = ("Cargo.toml", "Cargo.lock")
 #: `doc_sync --write` 派生的机械语料目录（§4 第 8 条：不进人写分母）；`MARKER_FILES` = 带标记块的文档，
 #: 块**内**的重算行按机械计、块外叙述仍按人写计。
 MECHANICAL_ROOTS, MARKER_FILES = ("tools/golden/", "wiki/test-list.md"), ("CODE_WIKI.md",)
-#: 5 份对拍语料，顺序与 `AGENTS.md` §4 第 6 条逐条对应；`None` = 不带 `--golden`（默认 M2）。
-CORPORA: tuple[str | None, ...] = (
-    None, "tools/golden/m4_datacapture/m4_dcp.json", "tools/golden/m4_datacapture/m4_empty.json",
+#: 门禁与 CI 共用。M1 是命令目录，M3 是按命令组织的道路语料，其余走 M2。
+_M1 = "tools/golden/m1_cmds"
+_M3 = "tools/golden/m3_roads.json"
+_DCP = "tools/golden/m4_datacapture/m4_dcp.json"
+CORPORA: tuple[str, ...] = (
+    _M1, "tools/golden/m2_signals.json", _M3, _DCP, "tools/golden/m4_datacapture/m4_empty.json",
     "tools/golden/m5_obstacles/m5_obstacles.json", "tools/golden/m6_people_nmv/m6_people_nmv.json")
 
 SEGMENTS_FAST = ("build", "warnings", "tests", "doc_sync")
@@ -779,26 +782,31 @@ def _proto_smoke(root: Path, tmp: Path, verbose: bool) -> Verdict:
         root, verbose))
 
 
-def _corpora(root: Path, tmp: Path, verbose: bool) -> Verdict:
-    """`corpora` 段：5 份语料各跑一次 `m2_parity_diff.py`，全 exit 0 才 PASS。
-
-    缺任一语料 ⇒ 无法判定。缺文件**不静默跳过**：跳过三份还报「5 份全绿」正是 §4 第 6 条要防的假绿
-    （本票可失败性三态之三）。
-    """
-    missing = [str(rel) for rel in CORPORA if rel is not None and not (root / rel).exists()]
-    if not (root / "tools" / "golden" / "m2_signals.json").exists():
-        missing.insert(0, "tools/golden/m2_signals.json（默认 M2）")
+def _corpora(root: Path, tmp: Path, verbose: bool, clean_net: Path | None = None) -> Verdict:
+    """七份语料全部 exit 0 才通过。CI 可指定从 DCP 路网派生的无检测器路网。"""
+    missing = [rel for rel in CORPORA if not (root / rel).exists()]
     if missing:
         return Verdict("corpora", UNDETERMINED, f"{CORPUS_COUNT} 份语料各 exit 0",
                        f"缺 {len(missing)} 份语料：{', '.join(missing)}",
                        "缺语料 ⇒ 无法判定（既不是 PASS 也不是 FAIL）")
     failed: list[str] = []
     for index, rel in enumerate(CORPORA, start=1):
-        cmd = [sys.executable, str(root / "tools" / "m2_parity_diff.py"),
-               "--log", str(tmp / f"m2_parity_{index}.log")]
-        cmd += ["--golden", str(root / rel)] if rel is not None else []
+        label = Path(rel).name
+        if rel == _M1:
+            script = "m1_parity_diff.py"
+            options = ["--orig", str(root / rel), "--ours-out", str(tmp / "m1_ours"),
+                       "--expect-checks", "177"]
+        elif rel == _M3:
+            script = "m3_parity_diff.py"
+            options = ["--orig", str(root / rel), "--expect-checks", "232"]
+        else:
+            script = "m2_parity_diff.py"
+            options = ["--golden", str(root / rel)]
+        if clean_net is not None and rel != _DCP:
+            options.extend(["--net", str(clean_net)])
+        cmd = [sys.executable, "-X", "utf8", str(root / "tools" / script),
+               "--log", str(tmp / f"{Path(rel).stem}.log"), *options]
         rc, out = _run(cmd, root, verbose)
-        label = "默认 M2" if rel is None else Path(rel).name
         _emit(f"       [{index}/{CORPUS_COUNT}] {label}: exit {rc}")
         if rc != 0:
             failed.append(f"{label}(exit {rc}: "
@@ -1362,7 +1370,7 @@ def _self_check() -> int:
         bad += 1
     if SEGMENTS_FAST != ("build", "warnings", "tests", "doc_sync") \
             or set(SEGMENTS_FULL) != set(SEGMENTS_FAST) | set(SEGMENTS_EXTRA) \
-            or len(CORPORA) != CORPUS_COUNT \
+            or len(set(CORPORA)) != CORPUS_COUNT or len(CORPORA) != CORPUS_COUNT \
             or "api_surface" not in SEGMENTS_EXTRA or "api_surface" in SEGMENTS_FAST:
         print(f"[BROKEN] 段清单/语料常量被改动：--fast {SEGMENTS_FAST} / --full {SEGMENTS_FULL} / "
               f"语料 {len(CORPORA)} 份（api_surface 必须只在 --full）", file=sys.stderr)
@@ -1418,11 +1426,12 @@ def main(argv: list[str] | None = None) -> int:
                       help="提交前：cargo build --release --locked + warning 计数 + "
                            "cargo test --release --locked（全 target）+ doc_sync --check")
     mode.add_argument("--full", action="store_true",
-                      help="收尾：--fast 全部 + G1 + proto_smoke + 5 份语料 + 带自检/指纹 + 判据自检 "
+                      help="收尾：--fast 全部 + G1 + proto_smoke + 7 份语料 + 带自检/指纹 + 判据自检 "
                            "+ 变更量核算 + public API 面守卫（独立段并发执行，--jobs 控制并发度）")
     ap.add_argument("--only", action="append", default=[], metavar="NAME",
                     help=f"只跑指定段（可重复，或逗号分隔 `--only g1,corpora`）；"
                          f"可选：{', '.join(SEGMENTS_FULL)}")
+    ap.add_argument("--corpora-net", type=Path, help="覆盖无检测器语料的路网（CI）")
     ap.add_argument("--jobs", type=int, default=4,
                     help="并发执行的段数上限（默认 4；1 = 串行）。build/warnings 与 tests 总是先串行")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
@@ -1437,7 +1446,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--estimate-deleted", type=int, default=None, help="票面预估 −b（§4 第 8 条）")
     ap.add_argument("--verbose", action="store_true", help="打印每条实际执行的命令")
     ap.add_argument("--log-dir", default=None, metavar="DIR",
-                    help=f"tests 段非 PASS 时原始 cargo test 输出的落盘目录"
+                    help=f"显式指定时保留 corpora 日志。tests 段非 PASS 时原始 cargo test 输出的落盘目录"
                          f"（默认 <仓库根>/.scratch/gate，文件名 {TEST_LOG_NAME}）；"
                          f"PASS 不写；目录不可写只提示、不改判据")
     ap.add_argument("--self-test", action="store_true",
@@ -1466,6 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"--only {only} 与所选模式无交集")
     estimate = None if args.estimate_added is None else (args.estimate_added, args.estimate_deleted)
     tmp = Path(tempfile.mkdtemp(prefix="liikesim-gate-"))
+    corpus_dir = log_dir.resolve() / "corpora" if args.log_dir else tmp
     doc_cmd = [sys.executable, str(root / "scripts" / "doc_sync.py"), "--check"]
     if args.skip_runs_refs:
         doc_cmd.append("--skip-runs-refs")
@@ -1481,7 +1491,7 @@ def main(argv: list[str] | None = None) -> int:
             doc_cmd, root, args.verbose)),
         "g1": lambda: _g1(root, tmp, args.verbose, args.expect_g1, args.expect_g1_bytes),
         "proto_smoke": lambda: _proto_smoke(root, tmp, args.verbose),
-        "corpora": lambda: _corpora(root, tmp, args.verbose),
+        "corpora": lambda: _corpora(root, corpus_dir, args.verbose, args.corpora_net),
         "bands": lambda: _bands(root, args.verbose),
         # TD-148-②（批次 77）：`--self-test` 以前不在任何门禁段 ⇒ 它曾恒 exit 2 也无人察觉。
         # 自检本身很便宜（纯内存判据），挂进 `--full`；`--self-test` 模式不会跑到这里（早退），无递归。
