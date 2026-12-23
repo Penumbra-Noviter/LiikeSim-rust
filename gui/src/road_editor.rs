@@ -311,16 +311,6 @@ struct LaneRow {
     emergency: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct NmvRow {
-    start_time: String,
-    end_time: String,
-    road_no: String,
-    fino: String,
-    fi_name: String,
-    volume: String,
-}
-
 /// 节点坐标草稿行（只承载 `<node x/y/z>` 元数据，不联动路段几何）。
 #[derive(Clone, Debug, PartialEq)]
 struct NodeRow {
@@ -338,415 +328,6 @@ impl NodeRow {
             y: node.y.to_string(),
             z: node.z.to_string(),
         }
-    }
-}
-
-impl NmvRow {
-    fn from_edit(e: &NmvInputEdit) -> Self {
-        Self {
-            start_time: e.start_time.to_string(),
-            end_time: e.end_time.to_string(),
-            road_no: e.road_no.to_string(),
-            fino: e.fino.to_string(),
-            fi_name: e.fi_name.clone(),
-            volume: e.volume.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            start_time: "0".into(),
-            end_time: "3600".into(),
-            road_no: "1".into(),
-            fino: "1".into(),
-            fi_name: "非机动车输入1".into(),
-            volume: "100".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<NmvInputEdit, String> {
-        Ok(NmvInputEdit {
-            start_time: parse_i32(&self.start_time, "开始时间")?,
-            end_time: parse_i32(&self.end_time, "结束时间")?,
-            road_no: parse_i32(&self.road_no, "路段号")?,
-            fino: parse_i32(&self.fino, "编号")?,
-            fi_name: self.fi_name.clone(),
-            volume: parse_i32(&self.volume, "流量")?,
-        })
-    }
-}
-
-/// 车辆输入（`<carInput>`）草稿行：字段 string 化，应用时解析并交由模型校验。
-#[derive(Clone, Debug, PartialEq)]
-struct CarInputRow {
-    cino: String,
-    ci_name: String,
-    road_no: String,
-    node_id: String,
-    start_time: String,
-    end_time: String,
-    volume: String,
-    big_car_ratio: String,
-    mid_car_ratio: String,
-    small_car_ratio: String,
-}
-
-impl CarInputRow {
-    fn from_edit(e: &CarInputEdit) -> Self {
-        Self {
-            cino: e.cino.to_string(),
-            ci_name: e.ci_name.clone(),
-            road_no: e.road_no.to_string(),
-            node_id: e.node_id.to_string(),
-            start_time: e.start_time.to_string(),
-            end_time: e.end_time.to_string(),
-            volume: e.volume.to_string(),
-            big_car_ratio: e.big_car_ratio.clone(),
-            mid_car_ratio: e.mid_car_ratio.clone(),
-            small_car_ratio: e.small_car_ratio.clone(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            cino: "1".into(),
-            ci_name: "车辆输入1".into(),
-            road_no: "1".into(),
-            node_id: "0".into(),
-            start_time: "0".into(),
-            end_time: "3600".into(),
-            volume: "100".into(),
-            big_car_ratio: "0%".into(),
-            mid_car_ratio: "0%".into(),
-            small_car_ratio: "100%".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<CarInputEdit, String> {
-        Ok(CarInputEdit {
-            cino: parse_i32(&self.cino, "车辆输入编号")?,
-            ci_name: self.ci_name.clone(),
-            road_no: parse_i32(&self.road_no, "路段号")?,
-            node_id: parse_i32(&self.node_id, "节点号")?,
-            start_time: parse_f64(&self.start_time, "开始时间")?,
-            end_time: parse_f64(&self.end_time, "结束时间")?,
-            volume: parse_f64(&self.volume, "流量")?,
-            big_car_ratio: self.big_car_ratio.clone(),
-            mid_car_ratio: self.mid_car_ratio.clone(),
-            small_car_ratio: self.small_car_ratio.clone(),
-        })
-    }
-}
-
-/// 数据采集点（`<capturePoint>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct CapturePointRow {
-    dc_no: String,
-    dc_name: String,
-    location: String,
-    node_id: String,
-    road_no: String,
-    lane_no: String,
-}
-
-impl CapturePointRow {
-    fn from_edit(e: &CapturePointEdit) -> Self {
-        Self {
-            dc_no: e.dc_no.to_string(),
-            dc_name: e.dc_name.clone(),
-            location: e.location.to_string(),
-            node_id: e.node_id.to_string(),
-            road_no: e.road_no.to_string(),
-            lane_no: e.lane_no.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            dc_no: "1".into(),
-            dc_name: "采集点1".into(),
-            location: "0".into(),
-            node_id: "0".into(),
-            road_no: "1".into(),
-            lane_no: "1".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<CapturePointEdit, String> {
-        Ok(CapturePointEdit {
-            dc_no: parse_i32(&self.dc_no, "采集点编号")?,
-            dc_name: self.dc_name.clone(),
-            location: parse_f64(&self.location, "位置")?,
-            node_id: parse_i32(&self.node_id, "节点号")?,
-            road_no: parse_i32(&self.road_no, "路段号")?,
-            lane_no: parse_i32(&self.lane_no, "车道号")?,
-        })
-    }
-}
-
-/// 斑马线（`<pedInfos>/<zebraCrossings>/<zebraCrossing>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct ZebraRow {
-    id: String,
-    node_id: String,
-    road_no: String,
-    upper: String,
-    lower: String,
-    light_color: String,
-    connected_areas: String,
-    area1_id: String,
-    area2_id: String,
-}
-
-impl ZebraRow {
-    fn from_edit(e: &ZebraCrossingEdit) -> Self {
-        Self {
-            id: e.id.to_string(),
-            node_id: e.node_id.to_string(),
-            road_no: e.road_no.to_string(),
-            upper: e.light_durations_upper.clone(),
-            lower: e.light_durations_lower.clone(),
-            light_color: e.light_color.clone(),
-            connected_areas: e.connected_areas.clone(),
-            area1_id: e.area1_id.to_string(),
-            area2_id: e.area2_id.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            id: "1".into(),
-            node_id: "0".into(),
-            road_no: "1".into(),
-            upper: String::new(),
-            lower: String::new(),
-            light_color: String::new(),
-            connected_areas: String::new(),
-            area1_id: "0".into(),
-            area2_id: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<ZebraCrossingEdit, String> {
-        Ok(ZebraCrossingEdit {
-            id: parse_i32(&self.id, "斑马线编号")?,
-            node_id: parse_i32(&self.node_id, "斑马线路口")?,
-            road_no: parse_i32(&self.road_no, "斑马线路段")?,
-            light_durations_upper: self.upper.clone(),
-            light_durations_lower: self.lower.clone(),
-            light_color: self.light_color.clone(),
-            connected_areas: self.connected_areas.clone(),
-            area1_id: parse_i32(&self.area1_id, "斑马线区域1")?,
-            area2_id: parse_i32(&self.area2_id, "斑马线区域2")?,
-        })
-    }
-}
-
-/// 行人区（`<pedInfos>/<pedAreas>/<area>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct PedAreaRow {
-    id: String,
-    length: String,
-    x: String,
-    y: String,
-}
-
-impl PedAreaRow {
-    fn from_edit(e: &PedAreaEdit) -> Self {
-        Self {
-            id: e.id.to_string(),
-            length: e.length.to_string(),
-            x: e.x.to_string(),
-            y: e.y.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            id: "1".into(),
-            length: "10".into(),
-            x: "0".into(),
-            y: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<PedAreaEdit, String> {
-        Ok(PedAreaEdit {
-            id: parse_i32(&self.id, "行人区编号")?,
-            length: parse_f64(&self.length, "行人区边长")?,
-            x: parse_f64(&self.x, "行人区 x")?,
-            y: parse_f64(&self.y, "行人区 y")?,
-        })
-    }
-}
-
-/// 行人输入（`<pedInfos>/<pedInputs>/<pedInput>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct PedInputRow {
-    area_id: String,
-    node_id: String,
-    start_time: String,
-    end_time: String,
-    volume: String,
-}
-
-impl PedInputRow {
-    fn from_edit(e: &PedInputEdit) -> Self {
-        Self {
-            area_id: e.area_id.to_string(),
-            node_id: e.node_id.to_string(),
-            start_time: e.start_time.to_string(),
-            end_time: e.end_time.to_string(),
-            volume: e.volume.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            area_id: "1".into(),
-            node_id: "0".into(),
-            start_time: "0".into(),
-            end_time: "0".into(),
-            volume: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<PedInputEdit, String> {
-        Ok(PedInputEdit {
-            area_id: parse_i32(&self.area_id, "行人输入行人区")?,
-            node_id: parse_i32(&self.node_id, "行人输入路口")?,
-            start_time: parse_i32(&self.start_time, "行人输入起始时间")?,
-            end_time: parse_i32(&self.end_time, "行人输入结束时间")?,
-            volume: parse_i32(&self.volume, "行人输入人次")?,
-        })
-    }
-}
-
-/// 期望速度（`<expectedSpeeds><expectedSpeed>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct ExpectedSpeedRow {
-    id: String,
-    start_time: String,
-    end_time: String,
-    road_no: String,
-    lane_no: String,
-    es_no: String,
-    name: String,
-    location: String,
-    d1: String,
-    d2: String,
-    d3: String,
-    d4: String,
-    d5: String,
-    d6: String,
-    node_id: String,
-}
-
-impl ExpectedSpeedRow {
-    fn from_edit(e: &ExpectedSpeedEdit) -> Self {
-        Self {
-            id: e.id.to_string(),
-            start_time: e.start_time.to_string(),
-            end_time: e.end_time.to_string(),
-            road_no: e.road_no.to_string(),
-            lane_no: e.lane_no.to_string(),
-            es_no: e.es_no.to_string(),
-            name: e.es_name.clone(),
-            location: e.location.to_string(),
-            d1: e.es_distribution1.clone(),
-            d2: e.es_distribution2.clone(),
-            d3: e.es_distribution3.clone(),
-            d4: e.es_distribution4.clone(),
-            d5: e.es_distribution5.clone(),
-            d6: e.es_distribution6.clone(),
-            node_id: e.node_id.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            id: "1".into(),
-            start_time: "0".into(),
-            end_time: "0".into(),
-            road_no: "1".into(),
-            lane_no: "1".into(),
-            es_no: "1".into(),
-            name: String::new(),
-            location: "0".into(),
-            d1: String::new(),
-            d2: String::new(),
-            d3: String::new(),
-            d4: String::new(),
-            d5: String::new(),
-            d6: String::new(),
-            node_id: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<ExpectedSpeedEdit, String> {
-        Ok(ExpectedSpeedEdit {
-            id: parse_i32(&self.id, "期望速度 ID")?,
-            start_time: parse_i32(&self.start_time, "期望速度起始时间")?,
-            end_time: parse_i32(&self.end_time, "期望速度结束时间")?,
-            road_no: parse_i32(&self.road_no, "期望速度路段号")?,
-            lane_no: parse_i32(&self.lane_no, "期望速度车道号")?,
-            es_no: parse_i32(&self.es_no, "期望速度编号")?,
-            es_name: self.name.clone(),
-            location: parse_f64(&self.location, "期望速度位置")?,
-            es_distribution1: self.d1.clone(),
-            es_distribution2: self.d2.clone(),
-            es_distribution3: self.d3.clone(),
-            es_distribution4: self.d4.clone(),
-            es_distribution5: self.d5.clone(),
-            es_distribution6: self.d6.clone(),
-            node_id: parse_i32(&self.node_id, "期望速度路口")?,
-        })
-    }
-}
-
-/// 排队计数器（`<queueCounters><queueCounter>`）草稿行。
-#[derive(Clone, Debug, PartialEq)]
-struct QueueCounterRow {
-    id: String,
-    road_no: String,
-    qc_no: String,
-    name: String,
-    location: String,
-    node_id: String,
-}
-
-impl QueueCounterRow {
-    fn from_edit(e: &QueueCounterEdit) -> Self {
-        Self {
-            id: e.id.to_string(),
-            road_no: e.road_no.to_string(),
-            qc_no: e.qc_no.to_string(),
-            name: e.qc_name.clone(),
-            location: e.location.to_string(),
-            node_id: e.node_id.to_string(),
-        }
-    }
-
-    fn empty() -> Self {
-        Self {
-            id: "1".into(),
-            road_no: "1".into(),
-            qc_no: "1".into(),
-            name: String::new(),
-            location: "0".into(),
-            node_id: "0".into(),
-        }
-    }
-
-    fn parse(&self) -> Result<QueueCounterEdit, String> {
-        Ok(QueueCounterEdit {
-            id: parse_i32(&self.id, "排队计数器 ID")?,
-            road_no: parse_i32(&self.road_no, "排队计数器路段号")?,
-            qc_no: parse_i32(&self.qc_no, "排队计数器编号")?,
-            qc_name: self.name.clone(),
-            location: parse_f64(&self.location, "排队计数器位置")?,
-            node_id: parse_i32(&self.node_id, "排队计数器路口")?,
-        })
     }
 }
 
@@ -1193,7 +774,7 @@ struct EditorSnapshot {
     draft_dirty: bool,
 }
 
-/// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 18 类行生成实现）。
+/// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 19 类行生成实现）。
 ///
 /// 生产消费者是 [`RoadEditor::persist_to`] / [`RoadEditor::restore_from`]（T-940B 接线后
 /// 已真实调用，不再需要 `allow(dead_code)`；review-184 实测去掉后 `^warning:` 仍为 0）。
@@ -1325,18 +906,16 @@ fn decode_optional_row<T: RowJson>(
     }
 }
 
-/// 18 类行草稿的逐字段 JSON 编解码生成器（只在本文件内使用）。
+/// 19 类行草稿的逐字段 JSON 编解码生成器（只在本文件内使用）。
 ///
 /// 用法：`row_json!(RouteRow { "road_no": road_no: i32, "geom": geom: geom });`
 /// `kind` 取值：`str`（字符串）/ `i32` / `f64` / `bool` / `geom`
 /// （`Vec<RoutePoint>` ⇄ `format_geom` / `parse_geom_text` 文本）/
 /// `statics`（嵌套 `Vec<StaticCarRouteRow>` 数组）/ `static_row`（嵌套单行）。
 ///
-/// **字段增删时两处必须同步**：结构体字段与这里的 `(JSON 键, 字段名, kind)` 列表。
-/// 少写一个 decode 侧字段会在编译期被结构体字面量报错挡住；少写一个 encode 侧字段
-/// 由往返测试 `editor_snapshot_json_roundtrip_is_lossless` 兜底（该字段会缺键）。
+/// 草稿表族由 `draft_row!` 生成字段和调用。独立手写行仍需同步维护字段与 JSON 键。
 macro_rules! row_json {
-    ($row:ident { $($key:literal : $field:ident : $kind:ident),+ $(,)? }) => {
+    ($row:ident { $($key:tt : $field:ident : $kind:ident),+ $(,)? }) => {
         impl RowJson for $row {
             fn to_json(&self) -> serde_json::Value {
                 let mut map = serde_json::Map::new();
@@ -1404,42 +983,145 @@ row_json!(LaneRow {
     "emergency": emergency: bool,
 });
 
-row_json!(NmvRow {
-    "start_time": start_time: str,
-    "end_time": end_time: str,
-    "road_no": road_no: str,
-    "fino": fino: str,
-    "fi_name": fi_name: str,
-    "volume": volume: str,
-});
+/// ADR-20：字段名就是 v1 会话键，`=>` 指定不同名的 DTO 字段。
+/// 声明顺序决定 JSON 缺键和应用时解析的首错。未应用的草稿始终保留原文。
+macro_rules! draft_row {
+    ($row:ident($edit:ident) {
+        $( $field:ident $(=> $dto:ident)? : $parse:ident $(($label:literal))? = $default:literal, )+
+    }) => {
+        #[derive(Clone, Debug, PartialEq)]
+        struct $row {
+            $( $field: String, )+
+        }
+
+        impl $row {
+            fn from_edit(edit: &$edit) -> Self {
+                let $edit { $( $($dto:)? $field, )+ } = edit;
+                Self { $( $field: $field.to_string(), )+ }
+            }
+
+            fn empty() -> Self {
+                Self { $( $field: $default.into(), )+ }
+            }
+
+            fn parse(&self) -> Result<$edit, String> {
+                $( let $field = draft_row!(@parse self.$field, $parse $(, $label)?); )+
+                Ok($edit { $( $($dto:)? $field, )+ })
+            }
+        }
+
+        row_json!($row { $( (stringify!($field)): $field: str, )+ });
+    };
+    (@parse $value:expr, text) => { $value.clone() };
+    (@parse $value:expr, $parse:ident, $label:literal) => { $parse(&$value, $label)? };
+}
+
+draft_row! {
+    NmvRow(NmvInputEdit) {
+        start_time: parse_i32("开始时间") = "0",
+        end_time: parse_i32("结束时间") = "3600",
+        road_no: parse_i32("路段号") = "1",
+        fino: parse_i32("编号") = "1",
+        fi_name: text = "非机动车输入1",
+        volume: parse_i32("流量") = "100",
+    }
+}
+
+draft_row! {
+    CarInputRow(CarInputEdit) {
+        cino: parse_i32("车辆输入编号") = "1",
+        ci_name: text = "车辆输入1",
+        road_no: parse_i32("路段号") = "1",
+        node_id: parse_i32("节点号") = "0",
+        start_time: parse_f64("开始时间") = "0",
+        end_time: parse_f64("结束时间") = "3600",
+        volume: parse_f64("流量") = "100",
+        big_car_ratio: text = "0%",
+        mid_car_ratio: text = "0%",
+        small_car_ratio: text = "100%",
+    }
+}
+
+draft_row! {
+    CapturePointRow(CapturePointEdit) {
+        dc_no: parse_i32("采集点编号") = "1",
+        dc_name: text = "采集点1",
+        location: parse_f64("位置") = "0",
+        node_id: parse_i32("节点号") = "0",
+        road_no: parse_i32("路段号") = "1",
+        lane_no: parse_i32("车道号") = "1",
+    }
+}
+
+draft_row! {
+    QueueCounterRow(QueueCounterEdit) {
+        id: parse_i32("排队计数器 ID") = "1",
+        road_no: parse_i32("排队计数器路段号") = "1",
+        qc_no: parse_i32("排队计数器编号") = "1",
+        name => qc_name: text = "",
+        location: parse_f64("排队计数器位置") = "0",
+        node_id: parse_i32("排队计数器路口") = "0",
+    }
+}
+
+draft_row! {
+    ExpectedSpeedRow(ExpectedSpeedEdit) {
+        id: parse_i32("期望速度 ID") = "1",
+        start_time: parse_i32("期望速度起始时间") = "0",
+        end_time: parse_i32("期望速度结束时间") = "0",
+        road_no: parse_i32("期望速度路段号") = "1",
+        lane_no: parse_i32("期望速度车道号") = "1",
+        es_no: parse_i32("期望速度编号") = "1",
+        name => es_name: text = "",
+        location: parse_f64("期望速度位置") = "0",
+        d1 => es_distribution1: text = "",
+        d2 => es_distribution2: text = "",
+        d3 => es_distribution3: text = "",
+        d4 => es_distribution4: text = "",
+        d5 => es_distribution5: text = "",
+        d6 => es_distribution6: text = "",
+        node_id: parse_i32("期望速度路口") = "0",
+    }
+}
+
+draft_row! {
+    PedAreaRow(PedAreaEdit) {
+        id: parse_i32("行人区编号") = "1",
+        length: parse_f64("行人区边长") = "10",
+        x: parse_f64("行人区 x") = "0",
+        y: parse_f64("行人区 y") = "0",
+    }
+}
+
+draft_row! {
+    PedInputRow(PedInputEdit) {
+        area_id: parse_i32("行人输入行人区") = "1",
+        node_id: parse_i32("行人输入路口") = "0",
+        start_time: parse_i32("行人输入起始时间") = "0",
+        end_time: parse_i32("行人输入结束时间") = "0",
+        volume: parse_i32("行人输入人次") = "0",
+    }
+}
+
+draft_row! {
+    ZebraRow(ZebraCrossingEdit) {
+        id: parse_i32("斑马线编号") = "1",
+        node_id: parse_i32("斑马线路口") = "0",
+        road_no: parse_i32("斑马线路段") = "1",
+        upper => light_durations_upper: text = "",
+        lower => light_durations_lower: text = "",
+        light_color: text = "",
+        connected_areas: text = "",
+        area1_id: parse_i32("斑马线区域1") = "0",
+        area2_id: parse_i32("斑马线区域2") = "0",
+    }
+}
 
 row_json!(NodeRow {
     "num": num: i32,
     "x": x: str,
     "y": y: str,
     "z": z: str,
-});
-
-row_json!(CarInputRow {
-    "cino": cino: str,
-    "ci_name": ci_name: str,
-    "road_no": road_no: str,
-    "node_id": node_id: str,
-    "start_time": start_time: str,
-    "end_time": end_time: str,
-    "volume": volume: str,
-    "big_car_ratio": big_car_ratio: str,
-    "mid_car_ratio": mid_car_ratio: str,
-    "small_car_ratio": small_car_ratio: str,
-});
-
-row_json!(CapturePointRow {
-    "dc_no": dc_no: str,
-    "dc_name": dc_name: str,
-    "location": location: str,
-    "node_id": node_id: str,
-    "road_no": road_no: str,
-    "lane_no": lane_no: str,
 });
 
 row_json!(SignalTimingRow {
@@ -1451,60 +1133,6 @@ row_json!(SignalTimingRow {
     "next_phase": next_phase: str,
     "phase_duration": phase_duration: str,
     "offset": offset: str,
-});
-
-row_json!(ZebraRow {
-    "id": id: str,
-    "node_id": node_id: str,
-    "road_no": road_no: str,
-    "upper": upper: str,
-    "lower": lower: str,
-    "light_color": light_color: str,
-    "connected_areas": connected_areas: str,
-    "area1_id": area1_id: str,
-    "area2_id": area2_id: str,
-});
-
-row_json!(PedAreaRow {
-    "id": id: str,
-    "length": length: str,
-    "x": x: str,
-    "y": y: str,
-});
-
-row_json!(PedInputRow {
-    "area_id": area_id: str,
-    "node_id": node_id: str,
-    "start_time": start_time: str,
-    "end_time": end_time: str,
-    "volume": volume: str,
-});
-
-row_json!(ExpectedSpeedRow {
-    "id": id: str,
-    "start_time": start_time: str,
-    "end_time": end_time: str,
-    "road_no": road_no: str,
-    "lane_no": lane_no: str,
-    "es_no": es_no: str,
-    "name": name: str,
-    "location": location: str,
-    "d1": d1: str,
-    "d2": d2: str,
-    "d3": d3: str,
-    "d4": d4: str,
-    "d5": d5: str,
-    "d6": d6: str,
-    "node_id": node_id: str,
-});
-
-row_json!(QueueCounterRow {
-    "id": id: str,
-    "road_no": road_no: str,
-    "qc_no": qc_no: str,
-    "name": name: str,
-    "location": location: str,
-    "node_id": node_id: str,
 });
 
 row_json!(TransectRow {
@@ -8293,6 +7921,78 @@ impl RoadEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 302528a 旧会话 baseline.new_*，独立锁定 v1 键、值类型、空串和默认文本。
+    macro_rules! check_default {
+        ($row:ident, $expected:tt) => {{
+            let row = $row::empty();
+            let json = serde_json::json!($expected);
+            assert_eq!(row.to_json(), json);
+            assert_eq!($row::from_json(&json).unwrap(), row);
+            assert_eq!($row::from_edit(&row.parse().unwrap()), row);
+            assert_eq!(
+                $row::from_json(&serde_json::Value::Null).unwrap_err(),
+                format!("会话快照行 {} 必须是 JSON 对象", stringify!($row))
+            );
+            for key in json.as_object().unwrap().keys() {
+                let mut missing = json.clone();
+                missing.as_object_mut().unwrap().remove(key);
+                assert_eq!(
+                    $row::from_json(&missing).unwrap_err(),
+                    format!("会话快照缺少字段 {}.{key}", stringify!($row))
+                );
+            }
+        }};
+    }
+
+    #[test]
+    fn draft_defaults_match_v1_input_and_pedestrian_forms() {
+        check_default!(NmvRow, {"end_time":"3600","fi_name":"非机动车输入1","fino":"1","road_no":"1","start_time":"0","volume":"100"});
+        check_default!(CarInputRow, {"big_car_ratio":"0%","ci_name":"车辆输入1","cino":"1","end_time":"3600","mid_car_ratio":"0%","node_id":"0","road_no":"1","small_car_ratio":"100%","start_time":"0","volume":"100"});
+        check_default!(CapturePointRow, {"dc_name":"采集点1","dc_no":"1","lane_no":"1","location":"0","node_id":"0","road_no":"1"});
+        check_default!(ZebraRow, {"area1_id":"0","area2_id":"0","connected_areas":"","id":"1","light_color":"","lower":"","node_id":"0","road_no":"1","upper":""});
+        check_default!(PedAreaRow, {"id":"1","length":"10","x":"0","y":"0"});
+        check_default!(PedInputRow, {"area_id":"1","end_time":"0","node_id":"0","start_time":"0","volume":"0"});
+        check_default!(ExpectedSpeedRow, {"d1":"","d2":"","d3":"","d4":"","d5":"","d6":"","end_time":"0","es_no":"1","id":"1","lane_no":"1","location":"0","name":"","node_id":"0","road_no":"1","start_time":"0"});
+        check_default!(QueueCounterRow, {"id":"1","location":"0","name":"","node_id":"0","qc_no":"1","road_no":"1"});
+    }
+
+    #[test]
+    fn draft_fields_distinguish_invalid_text_from_malformed_json() {
+        let mut json = CarInputRow::empty().to_json();
+        json["unknown"] = true.into();
+        json["start_time"] = " NaN ".into();
+        json["volume"] = "abc".into();
+        let row = CarInputRow::from_json(&json).unwrap();
+        assert_eq!(row.start_time, " NaN ");
+        assert_eq!(row.parse().unwrap_err(), "开始时间必须是有限数");
+        json["road_no"] = 3.into();
+        json.as_object_mut().unwrap().remove("cino");
+        assert_eq!(CarInputRow::from_json(&json).unwrap_err(), "会话快照缺少字段 CarInputRow.cino");
+        json["cino"] = "1".into();
+        assert_eq!(CarInputRow::from_json(&json).unwrap_err(), "会话快照字段 CarInputRow.road_no 必须是字符串");
+
+        let mut speed = ExpectedSpeedRow::empty();
+        speed.d1 = " 甲 ".into();
+        speed.d6 = "乙".into();
+        speed.name = "名称".into();
+        let edit = speed.parse().unwrap();
+        assert_eq!(edit.es_distribution1, " 甲 ");
+        assert_eq!(edit.es_distribution6, "乙");
+        assert_eq!(edit.es_name, "名称");
+        assert_eq!(ExpectedSpeedRow::from_edit(&edit), speed);
+
+        let mut zebra = ZebraRow::empty();
+        zebra.upper = "上".into();
+        zebra.lower = "下".into();
+        let edit = zebra.parse().unwrap();
+        assert_eq!(edit.light_durations_upper, "上");
+        assert_eq!(edit.light_durations_lower, "下");
+        assert_eq!(ZebraRow::from_edit(&edit), zebra);
+        zebra.id = " 1.5 ".into();
+        zebra.node_id.clear();
+        assert_eq!(zebra.parse().unwrap_err(), r#"斑马线编号不是整数：" 1.5 ""#);
+    }
 
     fn mini_xml() -> String {
         r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes></root>"#.to_string()
