@@ -567,10 +567,24 @@ macro_rules! family_ui_row {
 
 /// 每个顶层表族在这里同时声明表容器、对应的新增表单和行字段。
 /// 声明顺序锁定 v1 解码首错：先查全部表，再查全部表单。子行由父行保存。
+/// `[diff ...]` 子句声明 `diff_lines` 的逐族文案（`index` 索引对齐 / `id` 按键对齐 /
+/// `single` 单值 / `custom` 手写钩子），生成的 `table_diff_lines` 按声明顺序输出（T-949R）。
+/// 子句头紧跟模板里使用的绑定名（`index`: `i o n`；`id`: 键字段 `o n`；`single`: `o n`）：
+/// 模板表达式在调用点解析，循环变量须由声明侧命名（宏卫生）。
 macro_rules! snapshot_families {
     ($(
         $table:ident, $form:ident: $container:ident $row:ident($edit:ident)
         $([ children $($children:tt)+ ])?
+        $([ diff index $di_acc:ident $di_i:ident $di_o:ident $di_n:ident
+            $di_add:literal ($($di_add_arg:expr),+) $di_rem:literal ($($di_rem_arg:expr),+)
+            $di_mod:literal ($($di_mod_arg:expr),+) ])?
+        $([ diff id $dj_acc:ident $dj_key:ident $dj_o:ident $dj_n:ident
+            $dj_add:literal ($($dj_add_arg:expr),+) $dj_rem:literal ($($dj_rem_arg:expr),+)
+            $dj_mod:literal ($($dj_mod_arg:expr),+) ])?
+        $([ diff single $ds_acc:ident $ds_o:ident $ds_n:ident
+            $ds_add:literal ($($ds_add_arg:expr),+) $ds_rem:literal ($($ds_rem_arg:expr),+)
+            $ds_mod:literal ($($ds_mod_arg:expr),+) ])?
+        $([ diff custom $dc_fn:ident ])?
         $([ cmd list $l_add:ident $l_upd:ident $l_rem:ident $l_label:literal
             $l_oa:ident $l_ou:ident $l_or:ident
             $l_ma:ident $l_mu:ident $l_mr:ident ])?
@@ -853,6 +867,63 @@ macro_rules! snapshot_families {
                     }
                 )?
             )+
+
+            /// 表族增删改差异行（`[diff ...]` 声明生成；输出顺序 = 声明顺序，T-949R）。
+            fn table_diff_lines(&self, out: &mut Vec<String>) {
+                $(
+                    $(
+                        {
+                            let base = self.baseline.model.$di_acc();
+                            let cur = self.model.$di_acc();
+                            for $di_i in 0..base.len().max(cur.len()) {
+                                match (base.get($di_i), cur.get($di_i)) {
+                                    (None, Some($di_n)) => out.push(format!($di_add $(, $di_add_arg)*)),
+                                    (Some($di_o), None) => out.push(format!($di_rem $(, $di_rem_arg)*)),
+                                    (Some($di_o), Some($di_n)) if $di_o != $di_n => {
+                                        out.push(format!($di_mod $(, $di_mod_arg)*))
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    )?
+                    $(
+                        {
+                            let base = self.baseline.model.$dj_acc();
+                            let cur = self.model.$dj_acc();
+                            for $dj_n in cur {
+                                match base.iter().find(|base_row| base_row.$dj_key == $dj_n.$dj_key) {
+                                    None => out.push(format!($dj_add $(, $dj_add_arg)*)),
+                                    Some($dj_o) if $dj_o != $dj_n => {
+                                        out.push(format!($dj_mod $(, $dj_mod_arg)*))
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            for $dj_o in base {
+                                if !cur.iter().any(|cur_row| cur_row.$dj_key == $dj_o.$dj_key) {
+                                    out.push(format!($dj_rem $(, $dj_rem_arg)*));
+                                }
+                            }
+                        }
+                    )?
+                    $(
+                        {
+                            match (self.baseline.model.$ds_acc(), self.model.$ds_acc()) {
+                                (None, Some($ds_n)) => out.push(format!($ds_add $(, $ds_add_arg)*)),
+                                (Some($ds_o), None) => out.push(format!($ds_rem $(, $ds_rem_arg)*)),
+                                (Some($ds_o), Some($ds_n)) if $ds_o != $ds_n => {
+                                    out.push(format!($ds_mod $(, $ds_mod_arg)*))
+                                }
+                                _ => {}
+                            }
+                        }
+                    )?
+                    $(
+                        self.$dc_fn(out);
+                    )?
+                )+
+            }
         }
 
         /// 撤销、重做、保存前差异和持久化共用。表单原文也参与撤销（TD-238）。
@@ -911,6 +982,10 @@ macro_rules! snapshot_families {
 
 snapshot_families! {
     nmv, new_nmv: Vec NmvRow(NmvInputEdit)
+        [diff index nmv_inputs i o n
+            "非机动车输入 新增 #{}: 路段{} 编号{} 名称{:?} 时间{}..{} 流量{}" (i + 1, n.road_no, n.fino, n.fi_name, n.start_time, n.end_time, n.volume)
+            "非机动车输入 删除 #{}: 路段{} 编号{} 名称{:?}" (i + 1, o.road_no, o.fino, o.fi_name)
+            "非机动车输入 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddNmv UpdateNmv RemoveNmv "非机动车输入"
             add_nmv update_nmv remove_nmv
             add_nmv_input update_nmv_input remove_nmv_input]
@@ -926,6 +1001,7 @@ snapshot_families! {
         volume: parse_i32("流量") = "100",
     }
     car_inputs, new_car_input: Vec CarInputRow(CarInputEdit)
+        [diff custom car_input_diff_lines]
         [cmd list AddCarInput UpdateCarInput RemoveCarInput "车辆输入"
             add_car_input update_car_input remove_car_input
             add_car_input update_car_input remove_car_input]
@@ -947,6 +1023,10 @@ snapshot_families! {
         small_car_ratio: text = "100%",
     }
     capture_points, new_capture_point: Vec CapturePointRow(CapturePointEdit)
+        [diff index capture_points i o n
+            "采集点 新增 #{}: dcNo={} 名称{:?} 路段{}/车道{} 位置{}" (i + 1, n.dc_no, n.dc_name, n.road_no, n.lane_no, n.location)
+            "采集点 删除 #{}: dcNo={} 名称{:?}" (i + 1, o.dc_no, o.dc_name)
+            "采集点 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddCapturePoint UpdateCapturePoint RemoveCapturePoint "采集点"
             add_capture_point update_capture_point remove_capture_point
             add_capture_point update_capture_point remove_capture_point]
@@ -963,6 +1043,10 @@ snapshot_families! {
         lane_no: parse_i32("车道号") = "1",
     }
     signal_timings, new_signal_timing: Vec SignalTimingRow(SignalTimingEdit)
+        [diff index signal_timings i o n
+            "信号配时 新增 #{}: 节点{} 相位{} 名称{:?} 状态{:?} 时长{} 相位差{}" (i + 1, n.node_id, n.phase_no, n.phase_name, n.phase_state, n.phase_duration, n.offset)
+            "信号配时 删除 #{}: 节点{} 相位{} 名称{:?}" (i + 1, o.node_id, o.phase_no, o.phase_name)
+            "信号配时 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddSignalTiming UpdateSignalTiming RemoveSignalTiming "信号配时"
             add_signal_timing update_signal_timing remove_signal_timing
             add_signal_timing update_signal_timing remove_signal_timing]
@@ -995,6 +1079,10 @@ snapshot_families! {
         node_id: parse_i32("节点号") = "0",
     }
     rsu, new_rsu: Option RsuRow(RsuEdit)
+        [diff single rsu o n
+            "RSU 新增: 名称{:?} 编号{} 位置[{},{}] 半径{} 路段{} 启用{}" (n.name, n.rsu_no, n.x, n.y, n.radius, n.road_no, n.enabled)
+            "RSU 删除: 名称{:?} 编号{}" (o.name, o.rsu_no)
+            "RSU 修改: {:?} → {:?}" (o, n)]
         [cmd single AddRsu UpdateRsu RemoveRsu " RSU"
             add_rsu update_rsu remove_rsu "当前路网没有 RSU"]
     {
@@ -1007,6 +1095,10 @@ snapshot_families! {
         enabled: bool = true,
     }
     greenbelts, new_greenbelt: Vec GreenbeltRow(GreenbeltEdit)
+        [diff index greenbelts i o n
+            "绿化带 新增 #{}: num={} 宽度{} 点数{}" (i + 1, n.num, n.greenbelt_width, n.geom.len())
+            "绿化带 删除 #{}: num={}" (i + 1, o.num)
+            "绿化带 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddGreenbelt UpdateGreenbelt RemoveGreenbelt "绿化带"
             add_greenbelt update_greenbelt remove_greenbelt
             add_greenbelt update_greenbelt remove_greenbelt]
@@ -1020,6 +1112,10 @@ snapshot_families! {
         geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
     }
     transects, new_transect: Vec TransectRow(TransectEdit)
+        [diff index transects i o n
+            "断面 新增 #{}: 路段{} 编号{} 名称{:?} 位置{} 段索引{}" (i + 1, n.road_no, n.transect_no, n.transect_name, n.location, n.section_index)
+            "断面 删除 #{}: 路段{} 编号{}" (i + 1, o.road_no, o.transect_no)
+            "断面 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddTransect UpdateTransect RemoveTransect "断面"
             add_transect update_transect remove_transect
             add_transect update_transect remove_transect]
@@ -1036,6 +1132,10 @@ snapshot_families! {
         section_index: parse_i32("断面段索引") = "0",
     }
     queue_counters, new_queue_counter: Vec QueueCounterRow(QueueCounterEdit)
+        [diff index queue_counters i o n
+            "排队计数器 新增 #{}: id={} 路段{} 编号{} 名称{:?} 位置{} 路口{}" (i + 1, n.id, n.road_no, n.qc_no, n.qc_name, n.location, n.node_id)
+            "排队计数器 删除 #{}: id={} 路段{} 编号{}" (i + 1, o.id, o.road_no, o.qc_no)
+            "排队计数器 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddQueueCounter UpdateQueueCounter RemoveQueueCounter "排队计数器"
             add_queue_counter update_queue_counter remove_queue_counter
             add_queue_counter update_queue_counter remove_queue_counter]
@@ -1052,6 +1152,10 @@ snapshot_families! {
         node_id: parse_i32("排队计数器路口") = "0",
     }
     expected_speeds, new_expected_speed: Vec ExpectedSpeedRow(ExpectedSpeedEdit)
+        [diff id expected_speeds id o n
+            "期望速度 新增 #{}: id={} 路段{}/车道{} 编号{} 名称{:?} 时间{}..{} 位置{}" (n.id, n.id, n.road_no, n.lane_no, n.es_no, n.es_name, n.start_time, n.end_time, n.location)
+            "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}" (o.id, o.id, o.road_no, o.lane_no, o.es_no)
+            "期望速度 修改 #{}: {:?} → {:?}" (n.id, o, n)]
         [cmd list AddExpectedSpeed UpdateExpectedSpeed RemoveExpectedSpeed "期望速度"
             add_expected_speed update_expected_speed remove_expected_speed
             add_expected_speed update_expected_speed remove_expected_speed]
@@ -1078,6 +1182,10 @@ snapshot_families! {
         node_id: parse_i32("期望速度路口") = "0",
     }
     ped_areas, new_ped_area: Vec PedAreaRow(PedAreaEdit)
+        [diff index ped_areas i o n
+            "行人区 新增 #{}: id={} 边长{} 位置({},{})" (i + 1, n.id, n.length, n.x, n.y)
+            "行人区 删除 #{}: id={}" (i + 1, o.id)
+            "行人区 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddPedArea UpdatePedArea RemovePedArea "行人区"
             add_ped_area update_ped_area remove_ped_area
             add_ped_area update_ped_area remove_ped_area]
@@ -1092,6 +1200,10 @@ snapshot_families! {
         y: parse_f64("行人区 y") = "0",
     }
     ped_inputs, new_ped_input: Vec PedInputRow(PedInputEdit)
+        [diff index ped_inputs i o n
+            "行人输入 新增 #{}: 区域{} 路口{} 时间{}..{} 人次{}" (i + 1, n.area_id, n.node_id, n.start_time, n.end_time, n.volume)
+            "行人输入 删除 #{}: 区域{} 时间{}..{}" (i + 1, o.area_id, o.start_time, o.end_time)
+            "行人输入 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddPedInput UpdatePedInput RemovePedInput "行人输入"
             add_ped_input update_ped_input remove_ped_input
             add_ped_input update_ped_input remove_ped_input]
@@ -1107,6 +1219,10 @@ snapshot_families! {
         volume: parse_i32("行人输入人次") = "0",
     }
     zebra_crossings, new_zebra: Vec ZebraRow(ZebraCrossingEdit)
+        [diff index zebra_crossings i o n
+            "斑马线 新增 #{}: id={} 路口{} 路段{} 连接区域{:?}" (i + 1, n.id, n.node_id, n.road_no, n.connected_areas)
+            "斑马线 删除 #{}: id={} 路口{} 路段{}" (i + 1, o.id, o.node_id, o.road_no)
+            "斑马线 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddZebraCrossing UpdateZebraCrossing RemoveZebraCrossing "斑马线"
             add_zebra_crossing update_zebra_crossing remove_zebra_crossing
             add_zebra_crossing update_zebra_crossing remove_zebra_crossing]
@@ -1127,6 +1243,10 @@ snapshot_families! {
         area2_id: parse_i32("斑马线区域2") = "0",
     }
     trunk_line, new_trunk_line: Option TrunkLineRow(TrunkLineEdit)
+        [diff single trunk_line o n
+            "干线 新增: 编号{} 名称{:?} 最小路段{} 最大路段{} 最小里程桩{} 最大里程桩{}" (n.trunk_no, n.trunk_name, n.min_edge_id, n.max_edge_id, n.min_edge_clo, n.max_edge_clo)
+            "干线 删除: 编号{} 名称{:?}" (o.trunk_no, o.trunk_name)
+            "干线 修改: {:?} → {:?}" (o, n)]
         [cmd single AddTrunkLine UpdateTrunkLine RemoveTrunkLine "干线"
             add_trunk_line update_trunk_line remove_trunk_line "当前路网没有 trunkLine"]
     {
@@ -1138,6 +1258,10 @@ snapshot_families! {
         min_edge_id: parse_i32("干线最小路段号") = "0",
     }
     drone_routes, new_drone_route: Vec DroneRouteRow(DroneRouteEdit)
+        [diff index drone_routes i o n
+            "无人机航线 新增 #{}: dno={} 名称{:?} 时间{}..{} 起点{:?} 终点{:?} 速度{} 高度{}" (i + 1, n.dno, n.d_name, n.start_time, n.end_time, n.start, n.end, n.speed, n.height)
+            "无人机航线 删除 #{}: dno={} 名称{:?}" (i + 1, o.dno, o.d_name)
+            "无人机航线 修改 #{}: {:?} → {:?}" (i + 1, o, n)]
         [cmd list AddDroneRoute UpdateDroneRoute RemoveDroneRoute "无人机航线"
             add_drone_route update_drone_route remove_drone_route
             add_drone_route update_drone_route remove_drone_route]
@@ -2100,6 +2224,49 @@ impl EditorSession {
     }
 
     /// 当前草稿/模型相对最近一次保存基线的可读差异行；无差异返回空。
+    /// 车辆输入差异的修改分支拆成「时间 / 流量 / 其它」三类子行（`[diff custom]` 手写钩子，T-949R）。
+    fn car_input_diff_lines(&self, out: &mut Vec<String>) {
+        let base_ci = self.baseline.model.car_inputs();
+        let cur_ci = self.model.car_inputs();
+        for i in 0..base_ci.len().max(cur_ci.len()) {
+            match (base_ci.get(i), cur_ci.get(i)) {
+                (None, Some(n)) => out.push(format!(
+                    "车辆输入 新增 #{}: cino={} 路段{} 名称{:?} 时间{}..{} 流量{}",
+                    i + 1, n.cino, n.road_no, n.ci_name, n.start_time, n.end_time, n.volume
+                )),
+                (Some(o), None) => out.push(format!(
+                    "车辆输入 删除 #{}: cino={} 路段{} 名称{:?}",
+                    i + 1, o.cino, o.road_no, o.ci_name
+                )),
+                (Some(o), Some(n)) if o != n => {
+                    if (o.start_time, o.end_time) != (n.start_time, n.end_time) {
+                        out.push(format!(
+                            "车辆输入 #{} 时间: {}..{} → {}..{}",
+                            i + 1, o.start_time, o.end_time, n.start_time, n.end_time
+                        ));
+                    }
+                    if o.volume != n.volume {
+                        out.push(format!("车辆输入 #{} 流量: {} → {}", i + 1, o.volume, n.volume));
+                    }
+                    let other_changed = o.cino != n.cino
+                        || o.ci_name != n.ci_name
+                        || o.road_no != n.road_no
+                        || o.node_id != n.node_id
+                        || o.big_car_ratio != n.big_car_ratio
+                        || o.mid_car_ratio != n.mid_car_ratio
+                        || o.small_car_ratio != n.small_car_ratio;
+                    if other_changed {
+                        out.push(format!(
+                            "车辆输入 #{} 修改: {:?} → {:?}",
+                            i + 1, o, n
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn diff_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
         for cur in &self.routes {
@@ -2210,353 +2377,8 @@ impl EditorSession {
                 if old != new { out.push(format!("车道 {}/{} {label}: {old:?} → {new:?}", cur.road_no, cur.lane_no)); }
             }
         }
-        // NMV 输入表增删改已即时落到模型；按索引对比基线。
-        let base_nmv = self.baseline.model.nmv_inputs();
-        let cur_nmv = self.model.nmv_inputs();
-        for i in 0..base_nmv.len().max(cur_nmv.len()) {
-            match (base_nmv.get(i), cur_nmv.get(i)) {
-                (None, Some(n)) => out.push(format!("非机动车输入 新增 #{}: 路段{} 编号{} 名称{:?} 时间{}..{} 流量{}",
-                    i + 1, n.road_no, n.fino, n.fi_name, n.start_time, n.end_time, n.volume)),
-                (Some(o), None) => out.push(format!("非机动车输入 删除 #{}: 路段{} 编号{} 名称{:?}", i + 1, o.road_no, o.fino, o.fi_name)),
-                (Some(o), Some(n)) if o != n => out.push(format!("非机动车输入 修改 #{}: {:?} → {:?}", i + 1, o, n)),
-                _ => {}
-            }
-        }
-        // 车辆输入 / 数据采集点 / 信号配时：同样按索引对比基线模型。
-        let base_ci = self.baseline.model.car_inputs();
-        let cur_ci = self.model.car_inputs();
-        for i in 0..base_ci.len().max(cur_ci.len()) {
-            match (base_ci.get(i), cur_ci.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "车辆输入 新增 #{}: cino={} 路段{} 名称{:?} 时间{}..{} 流量{}",
-                    i + 1, n.cino, n.road_no, n.ci_name, n.start_time, n.end_time, n.volume
-                )),
-                (Some(o), None) => out.push(format!(
-                    "车辆输入 删除 #{}: cino={} 路段{} 名称{:?}",
-                    i + 1, o.cino, o.road_no, o.ci_name
-                )),
-                (Some(o), Some(n)) if o != n => {
-                    if (o.start_time, o.end_time) != (n.start_time, n.end_time) {
-                        out.push(format!(
-                            "车辆输入 #{} 时间: {}..{} → {}..{}",
-                            i + 1, o.start_time, o.end_time, n.start_time, n.end_time
-                        ));
-                    }
-                    if o.volume != n.volume {
-                        out.push(format!("车辆输入 #{} 流量: {} → {}", i + 1, o.volume, n.volume));
-                    }
-                    let other_changed = o.cino != n.cino
-                        || o.ci_name != n.ci_name
-                        || o.road_no != n.road_no
-                        || o.node_id != n.node_id
-                        || o.big_car_ratio != n.big_car_ratio
-                        || o.mid_car_ratio != n.mid_car_ratio
-                        || o.small_car_ratio != n.small_car_ratio;
-                    if other_changed {
-                        out.push(format!(
-                            "车辆输入 #{} 修改: {:?} → {:?}",
-                            i + 1, o, n
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let base_cp = self.baseline.model.capture_points();
-        let cur_cp = self.model.capture_points();
-        for i in 0..base_cp.len().max(cur_cp.len()) {
-            match (base_cp.get(i), cur_cp.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "采集点 新增 #{}: dcNo={} 名称{:?} 路段{}/车道{} 位置{}",
-                    i + 1, n.dc_no, n.dc_name, n.road_no, n.lane_no, n.location
-                )),
-                (Some(o), None) => out.push(format!(
-                    "采集点 删除 #{}: dcNo={} 名称{:?}",
-                    i + 1, o.dc_no, o.dc_name
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "采集点 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        let base_st = self.baseline.model.signal_timings();
-        let cur_st = self.model.signal_timings();
-        for i in 0..base_st.len().max(cur_st.len()) {
-            match (base_st.get(i), cur_st.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "信号配时 新增 #{}: 节点{} 相位{} 名称{:?} 状态{:?} 时长{} 相位差{}",
-                    i + 1, n.node_id, n.phase_no, n.phase_name, n.phase_state, n.phase_duration, n.offset
-                )),
-                (Some(o), None) => out.push(format!(
-                    "信号配时 删除 #{}: 节点{} 相位{} 名称{:?}",
-                    i + 1, o.node_id, o.phase_no, o.phase_name
-                )),
-                (Some(o), Some(n)) if o != n => {
-                    let other_changed = o.node_id != n.node_id
-                        || o.phase_no != n.phase_no
-                        || o.phase_name != n.phase_name
-                        || o.phase_state != n.phase_state
-                        || o.ped_phase_state != n.ped_phase_state
-                        || o.next_phase != n.next_phase
-                        || o.phase_duration != n.phase_duration
-                        || o.offset != n.offset;
-                    if other_changed {
-                        out.push(format!(
-                            "信号配时 修改 #{}: {:?} → {:?}",
-                            i + 1, o, n
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        // RSU：主 RSU 单条（新增 / 删除 / 修改）。
-        match (self.baseline.model.rsu(), self.model.rsu()) {
-            (None, Some(n)) => out.push(format!(
-                "RSU 新增: 名称{:?} 编号{} 位置[{},{}] 半径{} 路段{} 启用{}",
-                n.name, n.rsu_no, n.x, n.y, n.radius, n.road_no, n.enabled
-            )),
-            (Some(o), None) => out.push(format!(
-                "RSU 删除: 名称{:?} 编号{}",
-                o.name, o.rsu_no
-            )),
-            (Some(o), Some(n)) if o != n => out.push(format!("RSU 修改: {:?} → {:?}", o, n)),
-            _ => {}
-        }
-        // 绿化带：按索引对比基线模型。
-        let base_gb = self.baseline.model.greenbelts();
-        let cur_gb = self.model.greenbelts();
-        for i in 0..base_gb.len().max(cur_gb.len()) {
-            match (base_gb.get(i), cur_gb.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "绿化带 新增 #{}: num={} 宽度{} 点数{}",
-                    i + 1,
-                    n.num,
-                    n.greenbelt_width,
-                    n.geom.len()
-                )),
-                (Some(o), None) => out.push(format!("绿化带 删除 #{}: num={}", i + 1, o.num)),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "绿化带 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 断面：按索引对比基线模型。
-        let base_tr = self.baseline.model.transects();
-        let cur_tr = self.model.transects();
-        for i in 0..base_tr.len().max(cur_tr.len()) {
-            match (base_tr.get(i), cur_tr.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "断面 新增 #{}: 路段{} 编号{} 名称{:?} 位置{} 段索引{}",
-                    i + 1,
-                    n.road_no,
-                    n.transect_no,
-                    n.transect_name,
-                    n.location,
-                    n.section_index
-                )),
-                (Some(o), None) => out.push(format!(
-                    "断面 删除 #{}: 路段{} 编号{}",
-                    i + 1,
-                    o.road_no,
-                    o.transect_no
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "断面 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 排队计数器：按索引对比基线模型。
-        let base_qc = self.baseline.model.queue_counters();
-        let cur_qc = self.model.queue_counters();
-        for i in 0..base_qc.len().max(cur_qc.len()) {
-            match (base_qc.get(i), cur_qc.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "排队计数器 新增 #{}: id={} 路段{} 编号{} 名称{:?} 位置{} 路口{}",
-                    i + 1,
-                    n.id,
-                    n.road_no,
-                    n.qc_no,
-                    n.qc_name,
-                    n.location,
-                    n.node_id
-                )),
-                (Some(o), None) => out.push(format!(
-                    "排队计数器 删除 #{}: id={} 路段{} 编号{}",
-                    i + 1,
-                    o.id,
-                    o.road_no,
-                    o.qc_no
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "排队计数器 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 期望速度：按 id 对齐（删非尾行不误报「修改」）。
-        let base_es = self.baseline.model.expected_speeds();
-        let cur_es = self.model.expected_speeds();
-        for n in cur_es {
-            match base_es.iter().find(|o| o.id == n.id) {
-                None => out.push(format!(
-                    "期望速度 新增 #{}: id={} 路段{}/车道{} 编号{} 名称{:?} 时间{}..{} 位置{}",
-                    n.id,
-                    n.id,
-                    n.road_no,
-                    n.lane_no,
-                    n.es_no,
-                    n.es_name,
-                    n.start_time,
-                    n.end_time,
-                    n.location
-                )),
-                Some(o) if o != n => out.push(format!(
-                    "期望速度 修改 #{}: {:?} → {:?}",
-                    n.id, o, n
-                )),
-                _ => {}
-            }
-        }
-        for o in base_es {
-            if !cur_es.iter().any(|n| n.id == o.id) {
-                out.push(format!(
-                    "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}",
-                    o.id, o.id, o.road_no, o.lane_no, o.es_no
-                ));
-            }
-        }
-        // 行人区：按索引对比基线模型。
-        let base_pa = self.baseline.model.ped_areas();
-        let cur_pa = self.model.ped_areas();
-        for i in 0..base_pa.len().max(cur_pa.len()) {
-            match (base_pa.get(i), cur_pa.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "行人区 新增 #{}: id={} 边长{} 位置({},{})",
-                    i + 1,
-                    n.id,
-                    n.length,
-                    n.x,
-                    n.y
-                )),
-                (Some(o), None) => out.push(format!("行人区 删除 #{}: id={}", i + 1, o.id)),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "行人区 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 行人输入：按索引对比基线模型。
-        let base_pi = self.baseline.model.ped_inputs();
-        let cur_pi = self.model.ped_inputs();
-        for i in 0..base_pi.len().max(cur_pi.len()) {
-            match (base_pi.get(i), cur_pi.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "行人输入 新增 #{}: 区域{} 路口{} 时间{}..{} 人次{}",
-                    i + 1,
-                    n.area_id,
-                    n.node_id,
-                    n.start_time,
-                    n.end_time,
-                    n.volume
-                )),
-                (Some(o), None) => out.push(format!(
-                    "行人输入 删除 #{}: 区域{} 时间{}..{}",
-                    i + 1,
-                    o.area_id,
-                    o.start_time,
-                    o.end_time
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "行人输入 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 斑马线：按索引对比基线模型。
-        let base_z = self.baseline.model.zebra_crossings();
-        let cur_z = self.model.zebra_crossings();
-        for i in 0..base_z.len().max(cur_z.len()) {
-            match (base_z.get(i), cur_z.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "斑马线 新增 #{}: id={} 路口{} 路段{} 连接区域{:?}",
-                    i + 1,
-                    n.id,
-                    n.node_id,
-                    n.road_no,
-                    n.connected_areas
-                )),
-                (Some(o), None) => out.push(format!(
-                    "斑马线 删除 #{}: id={} 路口{} 路段{}",
-                    i + 1,
-                    o.id,
-                    o.node_id,
-                    o.road_no
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "斑马线 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
-        // 干线：单条（新增 / 删除 / 修改）。
-        match (self.baseline.model.trunk_line(), self.model.trunk_line()) {
-            (None, Some(n)) => out.push(format!(
-                "干线 新增: 编号{} 名称{:?} 最小路段{} 最大路段{} 最小里程桩{} 最大里程桩{}",
-                n.trunk_no,
-                n.trunk_name,
-                n.min_edge_id,
-                n.max_edge_id,
-                n.min_edge_clo,
-                n.max_edge_clo
-            )),
-            (Some(o), None) => out.push(format!(
-                "干线 删除: 编号{} 名称{:?}",
-                o.trunk_no, o.trunk_name
-            )),
-            (Some(o), Some(n)) if o != n => out.push(format!("干线 修改: {:?} → {:?}", o, n)),
-            _ => {}
-        }
-        // 无人机航线：按索引对比基线模型。
-        let base_dr = self.baseline.model.drone_routes();
-        let cur_dr = self.model.drone_routes();
-        for i in 0..base_dr.len().max(cur_dr.len()) {
-            match (base_dr.get(i), cur_dr.get(i)) {
-                (None, Some(n)) => out.push(format!(
-                    "无人机航线 新增 #{}: dno={} 名称{:?} 时间{}..{} 起点{:?} 终点{:?} 速度{} 高度{}",
-                    i + 1,
-                    n.dno,
-                    n.d_name,
-                    n.start_time,
-                    n.end_time,
-                    n.start,
-                    n.end,
-                    n.speed,
-                    n.height
-                )),
-                (Some(o), None) => out.push(format!(
-                    "无人机航线 删除 #{}: dno={} 名称{:?}",
-                    i + 1,
-                    o.dno,
-                    o.d_name
-                )),
-                (Some(o), Some(n)) if o != n => out.push(format!(
-                    "无人机航线 修改 #{}: {:?} → {:?}",
-                    i + 1, o, n
-                )),
-                _ => {}
-            }
-        }
+        // 表族增删改差异行由 `[diff ...]` 声明生成（顺序 = 声明顺序）；车辆路径父子表仍手写。
+        self.table_diff_lines(&mut out);
         // 车辆路径父表与按父嵌套的静态路径子表：按编号匹配，避免删除父导致后续索引错位、误报子行修改。
         let base_cr = self.baseline.model.car_routes();
         let cur_cr = self.model.car_routes();
@@ -11643,5 +11465,172 @@ mod tests {
         assert!(fresh.path().is_none());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net2);
+    }
+
+    /// T-949R：`[diff ...]` 声明生成的 `table_diff_lines` 与改前手写版逐字一致。
+    ///
+    /// 夹具 = `snapshot_all_tables_xml()`；逐族 pin 确切文案：修改（10 个 index 族 + `car_inputs`
+    /// 三条子行 + 按 id 对齐的 `expected_speeds` + 单值 `rsu`/`trunk_line`）、删除与新增（全部 14 族 + 单值 2 族）。
+    #[test]
+    fn generated_table_diff_lines_pin_exact_text() {
+        let xml = snapshot_all_tables_xml();
+        let p = temp_file_with("table_diff_pin", &xml);
+
+        // —— 修改：改草稿行 0 → Update → 改后的 DTO Debug 打印整行须与模板逐字一致。
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        macro_rules! pin_mod_index {
+            ($mutate:expr, $cmd:expr, $acc:ident, $prefix:literal) => {{
+                let old = ed.session.as_ref().unwrap().model.$acc()[0].clone();
+                ($mutate)(ed.session.as_mut().unwrap());
+                assert!(ed.apply_command($cmd).mutated, "{:?}", ed.error);
+                let new = ed.session.as_ref().unwrap().model.$acc()[0].clone();
+                let want = format!(concat!($prefix, " 修改 #{}: {:?} → {:?}"), 1, old, new);
+                let lines = ed.diff_lines();
+                assert!(lines.contains(&want), "缺少确切差异行 {want:?}\n实际: {lines:?}");
+            }};
+        }
+        pin_mod_index!(|s: &mut EditorSession| s.nmv[0].volume = "43".into(), EditorCommand::UpdateNmv(0), nmv_inputs, "非机动车输入");
+        pin_mod_index!(|s: &mut EditorSession| s.capture_points[0].lane_no = "1".into(), EditorCommand::UpdateCapturePoint(0), capture_points, "采集点");
+        pin_mod_index!(|s: &mut EditorSession| s.signal_timings[0].offset = "11".into(), EditorCommand::UpdateSignalTiming(0), signal_timings, "信号配时");
+        pin_mod_index!(|s: &mut EditorSession| s.greenbelts[0].geom = "[0,0,0;21,0,0]".into(), EditorCommand::UpdateGreenbelt(0), greenbelts, "绿化带");
+        pin_mod_index!(|s: &mut EditorSession| s.transects[0].section_index = "2".into(), EditorCommand::UpdateTransect(0), transects, "断面");
+        pin_mod_index!(|s: &mut EditorSession| s.queue_counters[0].name = "排队5改".into(), EditorCommand::UpdateQueueCounter(0), queue_counters, "排队计数器");
+        pin_mod_index!(|s: &mut EditorSession| s.ped_areas[0].y = "-3.75".into(), EditorCommand::UpdatePedArea(0), ped_areas, "行人区");
+        pin_mod_index!(|s: &mut EditorSession| s.ped_inputs[0].volume = "301".into(), EditorCommand::UpdatePedInput(0), ped_inputs, "行人输入");
+        pin_mod_index!(|s: &mut EditorSession| {
+            s.zebra_crossings[0].light_color = "R,Y".into();
+            s.zebra_crossings[0].connected_areas = "2".into();
+        }, EditorCommand::UpdateZebraCrossing(0), zebra_crossings, "斑马线");
+        pin_mod_index!(|s: &mut EditorSession| s.drone_routes[0].height = "56.25".into(), EditorCommand::UpdateDroneRoute(0), drone_routes, "无人机航线");
+
+        // 车辆输入（`[diff custom]` 手写钩子）：修改拆成「时间 / 流量 / 其它」三条子行。
+        let old = ed.session.as_ref().unwrap().model.car_inputs()[0].clone();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_inputs[0].start_time = "20".into();
+            s.car_inputs[0].volume = "99".into();
+            s.car_inputs[0].ci_name = "车辆输入5改".into();
+        }
+        assert!(ed.apply_command(EditorCommand::UpdateCarInput(0)).mutated, "{:?}", ed.error);
+        let new = ed.session.as_ref().unwrap().model.car_inputs()[0].clone();
+        let lines = ed.diff_lines();
+        for want in [
+            "车辆输入 #1 时间: 10..600 → 20..600".to_string(),
+            "车辆输入 #1 流量: 88 → 99".to_string(),
+            format!("车辆输入 #1 修改: {old:?} → {new:?}"),
+        ] {
+            assert!(lines.contains(&want), "缺少确切差异行 {want:?}\n实际: {lines:?}");
+        }
+
+        // 期望速度（按 id 对齐）：行号取 `id` 字段而不是下标 1。
+        let old = ed.session.as_ref().unwrap().model.expected_speeds()[0].clone();
+        ed.session.as_mut().unwrap().expected_speeds[0].d6 = "61".into();
+        assert!(ed.apply_command(EditorCommand::UpdateExpectedSpeed(0)).mutated, "{:?}", ed.error);
+        let new = ed.session.as_ref().unwrap().model.expected_speeds()[0].clone();
+        let want = format!("期望速度 修改 #{}: {:?} → {:?}", new.id, old, new);
+        assert!(ed.diff_lines().contains(&want), "{:?}", ed.diff_lines());
+
+        // 单值族：RSU / 干线。
+        let old = ed.session.as_ref().unwrap().model.rsu().unwrap().clone();
+        {
+            let row = ed.session.as_mut().unwrap().rsu.as_mut().unwrap();
+            row.name = "RSU_9改".into();
+            row.radius = "151".into();
+        }
+        assert!(ed.apply_command(EditorCommand::UpdateRsu).mutated, "{:?}", ed.error);
+        let new = ed.session.as_ref().unwrap().model.rsu().unwrap().clone();
+        let want = format!("RSU 修改: {old:?} → {new:?}");
+        assert!(ed.diff_lines().contains(&want), "{:?}", ed.diff_lines());
+
+        let old = ed.session.as_ref().unwrap().model.trunk_line().unwrap().clone();
+        ed.session.as_mut().unwrap().trunk_line.as_mut().unwrap().trunk_name = "干线6改".into();
+        assert!(ed.apply_command(EditorCommand::UpdateTrunkLine).mutated, "{:?}", ed.error);
+        let new = ed.session.as_ref().unwrap().model.trunk_line().unwrap().clone();
+        let want = format!("干线 修改: {old:?} → {new:?}");
+        assert!(ed.diff_lines().contains(&want), "{:?}", ed.diff_lines());
+
+        // —— 删除：同一会话里逐族删行 0（行人区须先删引用它的行人输入）→ 断言确切「删除」整行。
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        macro_rules! pin_rem {
+            ($cmd:expr, $want:literal) => {{
+                assert!(ed.apply_command($cmd).mutated, "{:?}", ed.error);
+                let lines = ed.diff_lines();
+                assert!(lines.iter().any(|line| line == $want), "缺少确切差异行 {:?}\n实际: {lines:?}", $want);
+            }};
+        }
+        pin_rem!(EditorCommand::RemoveNmv(0), "非机动车输入 删除 #1: 路段1 编号7 名称\"非机动车输入7\"");
+        pin_rem!(EditorCommand::RemoveCarInput(0), "车辆输入 删除 #1: cino=5 路段2 名称\"车辆输入5\"");
+        pin_rem!(EditorCommand::RemoveCapturePoint(0), "采集点 删除 #1: dcNo=9 名称\"采集点9\"");
+        pin_rem!(EditorCommand::RemoveSignalTiming(0), "信号配时 删除 #1: 节点2 相位3 名称\"相位3\"");
+        pin_rem!(EditorCommand::RemoveRsu, "RSU 删除: 名称\"RSU_9\" 编号9");
+        pin_rem!(EditorCommand::RemoveGreenbelt(0), "绿化带 删除 #1: num=3");
+        pin_rem!(EditorCommand::RemoveTransect(0), "断面 删除 #1: 路段2 编号4");
+        pin_rem!(EditorCommand::RemoveQueueCounter(0), "排队计数器 删除 #1: id=2 路段1 编号5");
+        pin_rem!(EditorCommand::RemoveExpectedSpeed(0), "期望速度 删除 #3: id=3 路段1/车道2 编号8");
+        pin_rem!(EditorCommand::RemovePedInput(0), "行人输入 删除 #1: 区域2 时间100..200");
+        pin_rem!(EditorCommand::RemovePedArea(0), "行人区 删除 #1: id=2");
+        pin_rem!(EditorCommand::RemoveZebraCrossing(0), "斑马线 删除 #1: id=5 路口2 路段1");
+        pin_rem!(EditorCommand::RemoveTrunkLine, "干线 删除: 编号6 名称\"干线6\"");
+        pin_rem!(EditorCommand::RemoveDroneRoute(0), "无人机航线 删除 #1: dno=2 名称\"无人机2\"");
+
+        // —— 新增：同一会话里逐族用默认新增表单加一行 → 断言确切「新增」整行。
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        macro_rules! pin_add {
+            ($cmd:expr, $want:literal) => {{
+                assert!(ed.apply_command($cmd).mutated, "{:?}", ed.error);
+                let lines = ed.diff_lines();
+                assert!(lines.iter().any(|line| line == $want), "缺少确切差异行 {:?}\n实际: {lines:?}", $want);
+            }};
+        }
+        pin_add!(EditorCommand::AddNmv, "非机动车输入 新增 #2: 路段1 编号1 名称\"非机动车输入1\" 时间0..3600 流量100");
+        pin_add!(EditorCommand::AddCarInput, "车辆输入 新增 #2: cino=1 路段1 名称\"车辆输入1\" 时间0..3600 流量100");
+        pin_add!(EditorCommand::AddCapturePoint, "采集点 新增 #2: dcNo=1 名称\"采集点1\" 路段1/车道1 位置0");
+        pin_add!(EditorCommand::AddSignalTiming, "信号配时 新增 #2: 节点1 相位1 名称\"相位1\" 状态\"GGG\" 时长20 相位差0");
+        pin_add!(EditorCommand::AddGreenbelt, "绿化带 新增 #2: num=1 宽度3.5 点数2");
+        pin_add!(EditorCommand::AddTransect, "断面 新增 #2: 路段1 编号1 名称\"\" 位置0 段索引0");
+        pin_add!(EditorCommand::AddQueueCounter, "排队计数器 新增 #2: id=1 路段1 编号1 名称\"\" 位置0 路口0");
+        pin_add!(EditorCommand::AddExpectedSpeed, "期望速度 新增 #1: id=1 路段1/车道1 编号1 名称\"\" 时间0..0 位置0");
+        pin_add!(EditorCommand::AddPedArea, "行人区 新增 #2: id=1 边长10 位置(0,0)");
+        ed.session.as_mut().unwrap().new_ped_input.area_id = "2".into();
+        pin_add!(EditorCommand::AddPedInput, "行人输入 新增 #2: 区域2 路口0 时间0..0 人次0");
+        ed.session.as_mut().unwrap().new_zebra.connected_areas = "1".into();
+        pin_add!(EditorCommand::AddZebraCrossing, "斑马线 新增 #2: id=1 路口0 路段1 连接区域\"1\"");
+        pin_add!(EditorCommand::AddDroneRoute, "无人机航线 新增 #2: dno=1 名称\"\" 时间0..3600 起点\"\" 终点\"\" 速度0 高度0");
+
+        // 单值族新增：去掉 `<rsus>` / `<trunkLine>` 的新会话上用默认新增表单。
+        let no_rsu = xml.replace(
+            r#"<rsus><rsu rsuName="RSU_9" location="[12.5,30.5]" radius="150.5" rsuNo="9" roadNo="2" status="false"/></rsus>"#,
+            "",
+        );
+        let p2 = temp_file_with("table_diff_pin_no_rsu", &no_rsu);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        assert!(ed2.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed2.error);
+        let lines = ed2.diff_lines();
+        assert!(
+            lines.iter().any(|line| line == "RSU 新增: 名称\"RSU_1\" 编号1 位置[0,0] 半径200 路段1 启用true"),
+            "{lines:?}"
+        );
+
+        let no_trunk = xml.replace(
+            r#"<trunkLine trunkNo="6" trunkName="干线6" maxEdgeClo="7" minEdgeClo="8" maxEdgeId="9" minEdgeId="10"/>"#,
+            "",
+        );
+        let p3 = temp_file_with("table_diff_pin_no_trunk", &no_trunk);
+        let mut ed3 = RoadEditor::default();
+        ed3.open_path(&p3).unwrap();
+        assert!(ed3.apply_command(EditorCommand::AddTrunkLine).mutated, "{:?}", ed3.error);
+        let lines = ed3.diff_lines();
+        assert!(
+            lines.iter().any(|line| line == "干线 新增: 编号1 名称\"干线\" 最小路段0 最大路段0 最小里程桩0 最大里程桩0"),
+            "{lines:?}"
+        );
+
+        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(p2);
+        let _ = std::fs::remove_file(p3);
     }
 }
