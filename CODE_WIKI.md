@@ -77,10 +77,14 @@ src/
                  字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）；
-                 私有子模块 `table_family`（ADR-20 阶段 2）：`declare_table_family!` 为
+                 私有子模块 `table_family`（ADR-20 阶段 2–3）：`declare_table_family!` 为
                  `trunkLine` / `droneRoute` / `queueCounter` / `expectedSpeed` / `greenbelt` / `transect` /
                  `rsu` / `nonMotorizedVehInput` / `carInput` / `capturePoint` / `signalTiming` /
                  `pedAreas` / `pedInputs` / `zebraCrossings` / `carRoutes` / `staticCarRoutes` 十六族绑定形态、属性、模型字段与校验器。
+                 批次 197 增加只读查询 `EditXmlField::xml_attribute`，按 DTO 字段名反查 `ATTRS`。
+                 `gui/src/road_editor.rs` 的 `draft_row!` 生成各族草稿与行编解码，`snapshot_families!`
+                 按声明顺序生成快照表及新增表单的双向映射。静态路径随父行持久化。
+                 会话键沿用草稿字段名，跨 crate 映射由 `draft_fields_match_xml_attributes` 逐字段核对。
                  行形态四选一：`root_last`、段内列表 `section("…")`、嵌套段
                  `section("…") under "外层"`（批次 195 起 `pedInfos/*` 三族用嵌套形态：
                  逐层清理空段、未知子节点保留）、父子行 `child_of(父族, 父字段)`（批次 196 起
@@ -270,8 +274,8 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 850 |
-| `src/network_edit/table_family.rs` | 2098 |
-| `src/network_edit.rs` | 9441 |
+| `src/network_edit/table_family.rs` | 2115 |
+| `src/network_edit.rs` | 9448 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -325,7 +329,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **67369** |
+| **合计** | **67393** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

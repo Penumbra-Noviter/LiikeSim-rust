@@ -1,4 +1,4 @@
-//! 声明式表族引擎（ADR-20 阶段 2 试点）：**一个族只声明一次**。
+//! 声明式表族引擎（ADR-20）：每族的 XML 属性与 DTO 字段只声明一次。
 //!
 //! 每族的 XML 形态、属性表（名字 + 读口径 + 写回顺序）与读写两向 glue 全部由
 //! `declare_table_family!` 的单份声明生成；引擎（本模块的 `read_root_last` / `read_sectioned` /
@@ -21,12 +21,6 @@ use super::{
 };
 
 /// 一条属性的读口径与写回格式（全仓唯一的描述处）。
-///
-/// 阶段 2 校验依赖同表数据，按族绑定。ATTRS 由 schema 测试使用，阶段 3 接入 GUI。
-/// 因此本族三处声明面对非测试构建显式放行 `dead_code`（不是死代码，是「先立 seam、后接线」）。
-///
-/// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttrKind {
     /// 必填整数：缺失或非整数 ⇒ `Err`（错误串由 `required_i32` 给出，含 `<tag>` 与属性名）。
@@ -55,12 +49,11 @@ pub(super) enum AttrKind {
     TrimmedText,
 }
 
-/// 一条属性声明：XML 属性名 + 读口径/写回格式。
-///
-/// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
-#[cfg_attr(not(test), allow(dead_code))]
+/// 一条属性声明：XML 属性名、DTO 字段及读写口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AttrDecl {
+    /// 同一个 XML 属性可以解到多个 DTO 字段。
+    fields: &'static [&'static str],
     /// XML 属性名（写回时用的字面量，也是读取时的键）。
     pub(super) attr: &'static str,
     /// 读口径与写回格式。
@@ -72,9 +65,6 @@ pub(super) trait TableRow: Sized {
     /// 行元素标签名（`<tag .../>`）。
     const TAG: &'static str;
     /// 属性声明序列：**声明顺序 = 写回顺序**，也是读口径的唯一来源。
-    ///
-    /// 退役条件：阶段 3 把 `ATTRS` 接进 GUI 行编解码/快照枚举后删除本 attribute，届时 `^warning:` 必须仍为 0。
-    #[cfg_attr(not(test), allow(dead_code))]
     const ATTRS: &'static [AttrDecl];
 
     /// 普通行返回 Result 并传播坏属性错误，容错主行返回 Option 表示是否参与接任。
@@ -85,6 +75,15 @@ pub(super) trait TableRow: Sized {
 
     /// 把本行写回既有元素：只改 `ATTRS` 声明的属性，未知属性与子节点原样保留。
     fn write_attrs(&self, element: &mut XmlElement);
+}
+
+impl<T: TableRow> super::EditXmlField for T {
+    fn xml_attribute(field: &str) -> Option<&'static str> {
+        Self::ATTRS
+            .iter()
+            .find(|decl| decl.fields.contains(&field))
+            .map(|decl| decl.attr)
+    }
 }
 
 /// 形态标记：`<root>` 直接子元素，同名多条时**最后一条**生效，序号 = 同名元素序号（0 基）。
@@ -1518,7 +1517,11 @@ macro_rules! declare_table_family {
     (@attrs $tag:literal, $($field:ident $(+ $second:ident)? : $attr:literal => $kind:ident),*) => {
         const TAG: &'static str = $tag;
         const ATTRS: &'static [AttrDecl] = &[
-            $( AttrDecl { attr: $attr, kind: AttrKind::$kind }, )*
+            $( AttrDecl {
+                fields: &[stringify!($field), $(stringify!($second),)?],
+                attr: $attr,
+                kind: AttrKind::$kind,
+            }, )*
         ];
 
         fn write_attrs(&self, element: &mut XmlElement) {
@@ -1862,6 +1865,20 @@ declare_table_family! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xml_attribute_resolves_shared_fields_and_rejects_unknown_names() {
+        use crate::network_edit::EditXmlField;
+
+        assert_eq!(RsuEdit::xml_attribute("x"), Some("location"));
+        assert_eq!(RsuEdit::xml_attribute("y"), Some("location"));
+        assert_eq!(RsuEdit::xml_attribute("enabled"), Some("status"));
+        assert_eq!(RsuEdit::xml_attribute("location"), None);
+        assert_eq!(RsuEdit::xml_attribute("X"), None);
+        assert_eq!(RsuEdit::xml_attribute(""), None);
+        assert_eq!(StaticCarRouteEdit::xml_attribute("car_route_no"), Some("carRouteNo"));
+        assert_eq!(CarRouteEdit::xml_attribute("static_car_route_no"), None);
+    }
 
     /// 合成族（`RootLast` 形态）：三属性覆盖三种 `AttrKind`。
     #[derive(Debug, Clone, PartialEq)]

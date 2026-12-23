@@ -21,6 +21,13 @@ use table_family::{nth_child_element_mut, nth_child_element_position, remove_chi
 
 mod table_family;
 
+/// 从表族编辑 DTO 的 Rust 字段名查询对应的 XML 属性，不暴露内部读写接口。
+pub trait EditXmlField {
+    /// 返回该字段对应的属性名。字段名区分大小写，未知字段返回 `None`。
+    /// 多个字段可以共享同一属性，例如 `RsuEdit` 的 `x` 和 `y` 均对应 `location`。
+    fn xml_attribute(field: &str) -> Option<&'static str>;
+}
+
 /// 路段几何折线控制点（`route.geom` 的一个 `x,y,z` 顶点）。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RoutePoint {

@@ -664,8 +664,15 @@
       四核心文件零 diff、G1 逐字节。实现记 T-949I、golden/行为测试记 T-949J
       （一票一提交，各自人写逻辑行 ≤ 1000）。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
-      `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
+      `EditorSnapshot` 字段与 `to_json/from_json` 由声明枚举驱动。验收：ADR-19 的
       `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。
+      批次 197（T-949K–N）迁入十六族。GUI 保留本地解析器、错误文案及默认值，声明中的别名
+      绑定主库 DTO 字段。主库从同一份 XML 属性声明派生只读反查 `EditXmlField::xml_attribute`，
+      仅返回属性名，`TableRow` 和属性类型继续私有。代价是增加一个跨 crate 查询契约。
+      反查用于测试，生产会话键仍取草稿字段名，避免 XML 命名变更连带改变旧会话格式。
+      快照先解码十五个顶层表族，再解码各自的新增表单，保留原首错顺序。静态路径和它的
+      新增表单放在车辆路径行内。路段、车道、节点与连接器表单沿用原有独立处理。
+      以 `302528a` 生成的 v1 会话样本核对整栈恢复、再次保存及编辑后的撤销重做。
     - **阶段 4（命令/UI 骨架）**：`EditorCommand` 变体、`history_label`、`apply_command_inner`、
       `diff_lines`、UI 折叠区按族声明生成骨架。验收：无窗口测试可驱动全部族命令；GUI 测试绿。
     - **阶段 5（收口）**：删除逐族样板与重复测试，测试面收敛为参数化表族测试。

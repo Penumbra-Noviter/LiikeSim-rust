@@ -564,6 +564,15 @@ macro_rules! draft_row {
         }
 
         impl $row {
+            /// 用同一份别名声明核对主库属性。嵌套容器由子行单独核对。
+            #[cfg(test)]
+            fn xml_fields() -> Vec<(&'static str, Option<&'static str>)> {
+                use liikesim_rs::network_edit::EditXmlField;
+                vec![$(
+                    (stringify!($field), $edit::xml_attribute(draft_row!(@name $field $(=> $dto)?))),
+                )+]
+            }
+
             fn from_edit(edit: &$edit $(, $items: &[$child_edit])?) -> Self {
                 let $edit { $( $($dto:)? $field, )+ } = edit;
                 Self {
@@ -599,6 +608,8 @@ macro_rules! draft_row {
             )?
         });
     };
+    (@name $field:ident => $dto:ident) => { stringify!($dto) };
+    (@name $field:ident) => { stringify!($field) };
     (@type bool) => { bool };
     (@type $other:ident) => { String };
     (@read $value:expr, bool) => { *$value };
@@ -7410,6 +7421,100 @@ impl RoadEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 跨 crate 契约：v1 草稿键经 DTO 字段反查 XML 名，逐项核对，避免互换字段仍然通过。
+    #[test]
+    fn draft_fields_match_xml_attributes() {
+        use liikesim_rs::network_edit::EditXmlField;
+
+        macro_rules! check {
+            ($row:ident { $($key:ident => $attr:literal,)+ }) => {
+                assert_eq!(
+                    $row::xml_fields(),
+                    [$( (stringify!($key), Some($attr)), )+],
+                    stringify!($row),
+                );
+            };
+        }
+        check!(StaticCarRouteRow {
+            static_car_route_no => "staticCarRouteNo", scr_name => "scrName", car_route_no => "carRouteNo",
+            des_road_no => "desRoadNo", location => "location", volume => "volume",
+            node_id => "nodeId",
+        });
+        check!(NmvRow {
+            start_time => "startTime", end_time => "endTime", road_no => "roadNo",
+            fino => "fino", fi_name => "fiName", volume => "volume",
+        });
+        check!(CarInputRow {
+            cino => "cino", ci_name => "ciName", road_no => "roadNo",
+            node_id => "nodeId", start_time => "startTime", end_time => "endTime",
+            volume => "volume", big_car_ratio => "bigCarRatio", mid_car_ratio => "midCarRatio",
+            small_car_ratio => "smallCarRatio",
+        });
+        check!(CapturePointRow {
+            dc_no => "dcNo", dc_name => "dcName", location => "location",
+            node_id => "nodeId", road_no => "roadNo", lane_no => "laneNo",
+        });
+        check!(SignalTimingRow {
+            node_id => "nodeId", phase_no => "phaseNo", phase_name => "phaseName",
+            phase_state => "phaseState", ped_phase_state => "pedPhaseState", next_phase => "nxtPhaseState",
+            phase_duration => "phaseDuration", offset => "offset",
+        });
+        check!(CarRouteRow {
+            car_route_no => "carRouteNo", cr_name => "crName", road_no => "roadNo",
+            location => "location", car_class => "carClass", all_car_type => "allCarType",
+            node_id => "nodeId",
+        });
+        check!(RsuRow {
+            name => "rsuName", rsu_no => "rsuNo", x => "location",
+            y => "location", radius => "radius", road_no => "roadNo",
+            enabled => "status",
+        });
+        check!(GreenbeltRow {
+            num => "num", width => "greenbeltWidth", geom => "geom",
+        });
+        check!(TransectRow {
+            road_no => "roadNo", transect_no => "transectNo", name => "transectName",
+            location => "location", coordinates => "coordinates", section_index => "sectionIndex",
+        });
+        check!(QueueCounterRow {
+            id => "id", road_no => "roadNo", qc_no => "qcNo",
+            name => "qcName", location => "location", node_id => "nodeId",
+        });
+        check!(ExpectedSpeedRow {
+            id => "id", start_time => "startTime", end_time => "endTime",
+            road_no => "roadNo", lane_no => "laneNo", es_no => "esNo",
+            name => "esName", location => "location", d1 => "esDistribution1",
+            d2 => "esDistribution2", d3 => "esDistribution3", d4 => "esDistribution4",
+            d5 => "esDistribution5", d6 => "esDistribution6", node_id => "nodeId",
+        });
+        check!(PedAreaRow {
+            id => "id", length => "length", x => "x",
+            y => "y",
+        });
+        check!(PedInputRow {
+            area_id => "areaId", node_id => "nodeId", start_time => "startTime",
+            end_time => "endTime", volume => "volume",
+        });
+        check!(ZebraRow {
+            id => "id", node_id => "nodeId", road_no => "roadNo",
+            upper => "lightDurationsUpper", lower => "lightDurationsLower", light_color => "lightColor",
+            connected_areas => "connectedAreas", area1_id => "area1Id", area2_id => "area2Id",
+        });
+        check!(TrunkLineRow {
+            trunk_no => "trunkNo", trunk_name => "trunkName", max_edge_clo => "maxEdgeClo",
+            min_edge_clo => "minEdgeClo", max_edge_id => "maxEdgeId", min_edge_id => "minEdgeId",
+        });
+        check!(DroneRouteRow {
+            start_time => "startTime", end_time => "endTime", dno => "dno",
+            d_name => "dName", start => "start", end => "end",
+            speed => "speed", height => "height",
+        });
+        assert_eq!(GreenbeltEdit::xml_attribute("width"), None);
+        assert_eq!(GreenbeltEdit::xml_attribute("greenbelt_width"), Some("greenbeltWidth"));
+        assert_eq!(CarRouteEdit::xml_attribute("statics"), None);
+        assert_eq!(CarRouteEdit::xml_attribute("new_static"), None);
+    }
 
     // 302528a 旧会话 baseline.new_*，独立锁定 v1 键、值类型、空串和默认文本。
     macro_rules! check_default {
