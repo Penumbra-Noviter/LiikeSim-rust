@@ -57,7 +57,7 @@ MARKER_FILES = {
 }
 
 #: 会被扫描到的文档（README 只做导航，但仍校验它的链接）。
-#: 覆盖面 = 根 8 + `devlog/` 24（23 份归档 + INDEX）+ `reference/` 3 + `wiki/` 11 = **46**
+#: 覆盖面 = 根 8 + `devlog/` 24（23 份归档 + INDEX）+ `reference/` 3 + `wiki/` 12 = **47**
 #: （`docgov2` 批次 2026-12-10 扩面；2026-12-15 批次 106 分卷后追加
 #: `devlog/2026-12-batches89-75.md` 与 `wiki/` 6 份新分卷；2026-12-16 批次 112 收口追加
 #: `devlog/2026-12-batches112-108.md`；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md`、
@@ -124,9 +124,10 @@ DOCS = (
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
     "reference/adr.md",
-    # wiki/ 11（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
+    # wiki/ 12（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
     # file-tree.md 为 §1 文件树分卷，2026-12-24 批次 203 T-962）
     "wiki/socket-api.md",
+    "wiki/tools.md",
     "wiki/switches.md",
     "wiki/test-list.md",
     "wiki/modules.md",
@@ -228,9 +229,13 @@ class DocSync:
         return out
 
     def documented_tools(self) -> set[str]:
-        """文档里以 `tools/<name>` 出现的脚本名（剔除机械标记区）。"""
-        text = self._strip_markers(self.wiki.read_text(encoding="utf-8"))
-        return {Path(m).name for m in re.findall(r"tools/[A-Za-z0-9_.\-]+\.(?:py|ps1)", text)}
+        """合并主文档与 §7 分册的登记，分别排除机械标记。缺册由 check_refs 报错。"""
+        names: set[str] = set()
+        for path in (self.wiki, self.root / "wiki/tools.md"):
+            if path.is_file():
+                text = self._strip_markers(path.read_text(encoding="utf-8"))
+                names.update(re.findall(r"tools/([A-Za-z0-9_.-]+\.(?:py|ps1))", text))
+        return names
 
     # ---------------------------------------------------------------- 渲染
 
@@ -281,7 +286,7 @@ class DocSync:
             actual = {Path(r).name for r in rows}
             missing = sorted(actual - doc)
             stale = sorted(doc - actual)
-            lines = [f"`tools/` 下脚本共 **{len(rows)}** 个，本文件 §7 登记 **{len(actual & doc)}** 个。"]
+            lines = [f"`tools/` 下脚本共 **{len(rows)}** 个，主文档与 §7 分册合计登记 **{len(actual & doc)}** 个。"]
             if missing:
                 lines.append("")
                 lines.append("**未登记**：" + ", ".join(f"`{m}`" for m in missing))

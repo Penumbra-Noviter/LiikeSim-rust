@@ -168,7 +168,7 @@ GUI 包内包含 `liikesim-gui.exe`、`sample/m4_with_dcp.xml`、`licenses/OFL.t
 src/         路网/几何/仿真内核/停驶谓词/各命令族/信号/socket/CLI
 src/bin/     parse_diag / sim_diag / traj_diag
 gui/         独立 GUI crate（liikesim-gui：camera/render/controller/bench/smoke/inspect/interp/signals/events/plot/fonts/net_picker/control/control_panel/results/results_panel/chart_export，查看器 + 运行期控制 + 结果分析 + 窗口冒烟指标）
-tools/       诊断、对照与验收工具（全表见 CODE_WIKI.md §7）
+tools/       诊断、对照与验收工具（全表见 wiki/tools.md）
 scripts/     doc_sync.py、start_sim.vbs / stop_sim.vbs
 benchmarks/  一次性实验报告（2026-12-17 受控配对基准）
 runs/        本地产物（勿提交；orig_*、r5/ 是基准，勿删）

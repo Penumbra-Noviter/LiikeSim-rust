@@ -2,7 +2,7 @@
 
 > 自 `CODE_WIKI.md` §1 分卷（2026-12-24，批次 203 / T-962；为满足文档单体 ≤100 KB 阈值）。
 > 编号不变：文件树代码块没有小节编号，整块原样搬移、未改写；文中「§N」仍指 `CODE_WIKI.md` 的节号
-> （如「见 §7」= `CODE_WIKI.md` §7 诊断工具全表）。索引在 `CODE_WIKI.md` 目录与 §1；
+> （如「见 §7」= `CODE_WIKI.md` §7 与 `wiki/tools.md` 工具全表）。索引在 `CODE_WIKI.md` 目录与 §1；
 > 模块职责边界表在 `wiki/modules.md`。
 
 ---
