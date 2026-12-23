@@ -4013,31 +4013,41 @@ pub fn pick_car_route_marker(
     best.map(|(_, _, marker)| marker)
 }
 
-/// 路段折线长（`RouteEdit::geom` 逐段累加）；折线不足两点或非有限 ⇒ `None`。
+/// 折线弧长（逐段累加）；不足两点或任一点非有限 ⇒ `None`。
 ///
-/// TD-245 的里程上界必须与**渲染侧**同源：`car_route_marker_world` 取首条车道中心线折线长，
-/// 而中心线就是这里的 `geom`。XML 的 `length` 属性可能与折线长有毫米级差异（实测默认路网
-/// road1 `length=209.24` vs 折线 `209.2325`），用 `length` 当上界会让 (折线长, length] 的
-/// 位置通过校验却渲染不出（原症状仍在）。
-fn route_polyline_len(route: &RouteEdit) -> Option<f64> {
-    if route.geom.len() < 2
-        || !route
-            .geom
+/// TD-245：画布标记的里程上界与渲染/拾取**必须用同一份数据**——渲染侧
+/// [`car_route_marker_world`] 取首条车道中心线（`LaneView.centerline`，它按顶点法向做了
+/// 车道横向偏移，`src/geom.rs::lane_vertex_frame`），**不是** `RouteEdit::geom`。多车道路段
+/// 上两者长度不同（两车道各 3.5 m、10 m + 10 m 直角弯：编辑侧 20 m，首车道中心线约 21.8796 m），
+/// 用 `geom` 当上界会拒绝合法末端或放行不可见点（review-187 F1 反例）。
+fn polyline_len(points: &[[f64; 2]]) -> Option<f64> {
+    if points.len() < 2
+        || !points
             .iter()
-            .all(|p| p.x.is_finite() && p.y.is_finite())
+            .all(|p| p[0].is_finite() && p[1].is_finite())
     {
         return None;
     }
     let mut total: f64 = 0.0;
-    for pair in route.geom.windows(2) {
-        let seg =
-            ((pair[1].x - pair[0].x).powi(2) + (pair[1].y - pair[0].y).powi(2)).sqrt();
+    for pair in points.windows(2) {
+        let seg = ((pair[1][0] - pair[0][0]).powi(2) + (pair[1][1] - pair[0][1]).powi(2)).sqrt();
         if !seg.is_finite() {
             return None;
         }
         total += seg;
     }
     (total.is_finite() && total > 0.0).then_some(total)
+}
+
+/// 路段上画布标记的里程上界 = **渲染/拾取用的首车道中心线折线长**（与
+/// [`car_route_marker_world`] 同一份 `LaneView.centerline`）。
+///
+/// `None`：路段不存在、车道缺失或中心线退化——此时渲染侧同样画不出/拾不到该路段上的标记，
+/// 调用方应放弃本次拖拽而不是猜一个上界。
+pub fn marker_bound(view: &StaticView, road_no: i32) -> Option<f64> {
+    let road = view.roads.iter().find(|road| road.edge == road_no)?;
+    let lane = road.lanes.iter().min_by_key(|lane| lane.no)?;
+    polyline_len(&lane.centerline)
 }
 
 /// 在路段首条车道中心线上按弧长 `location` 取世界点、切向单位向量与路段宽度；越界/缺失返回 `None`。
@@ -4052,22 +4062,8 @@ fn car_route_marker_world(
     let road = view.roads.iter().find(|road| road.edge == road_no)?;
     let lane = road.lanes.iter().min_by_key(|lane| lane.no)?;
     let points = &lane.centerline;
-    if points.len() < 2
-        || !points
-            .iter()
-            .all(|p| p[0].is_finite() && p[1].is_finite())
-    {
-        return None;
-    }
-    let mut total = 0.0;
-    for pair in points.windows(2) {
-        let seg = ((pair[1][0] - pair[0][0]).powi(2) + (pair[1][1] - pair[0][1]).powi(2)).sqrt();
-        if !seg.is_finite() {
-            return None;
-        }
-        total += seg;
-    }
-    if !(total.is_finite() && total > 0.0) || location > total + 1e-6 {
+    let total = polyline_len(points)?;
+    if location > total + 1e-6 {
         return None;
     }
     let target = location.min(total);
@@ -5276,14 +5272,20 @@ impl RoadEditor {
     /// 把车辆路径标记移到给定路段与里程：父标记只改 `roadNo`/`location`，静态标记只改
     /// `desRoadNo`/`location`，其它字段不动；同时同步会话里的草稿行。
     ///
+    /// `max_location` 由调用方用 [`marker_bound`]（渲染/拾取同一份首车道中心线折线长）算出：
+    /// 本函数只做「`location` 有限非负且不超过上界」的判定，**不再自己从模型猜上界**——
+    /// `RouteEdit::geom` 是多车道路段中心线，与首车道中心线长度不同（review-187 F1 反例）。
+    /// 无视图可算上界的调用方（例如纯模型测试）必须显式给出上界，不允许跳过校验。
+    ///
     /// 不压撤销：拖拽过程中由 [`Self::end_car_route_marker_drag`] 把整次拖拽合并为一步；
     /// 未 [`Self::begin_car_route_marker_drag`] 就调用时自行压一步撤销（等价单步操作）。
-    /// 校验失败（路段不存在 / 里程非有限或为负 / 索引越界）回滚整份会话快照并记 `error`。
+    /// 校验失败（位置非法 / 超上界 / 索引越界）回滚整份会话快照并记 `error`。
     pub fn move_car_route_marker(
         &mut self,
         marker: CarRouteMarkerRef,
         road_no: i32,
         location: f64,
+        max_location: f64,
     ) -> Result<(), String> {
         let Some(session) = self.session.as_mut() else {
             let err = "尚未打开路网".to_string();
@@ -5295,30 +5297,11 @@ impl RoadEditor {
             if !location.is_finite() || location < 0.0 {
                 return Err(format!("画布标记位置非法: {location}"));
             }
-            // TD-245：按目标路段**折线长**做上界校验——超里程值会让 `car_route_marker_world`
-            // 返 `None`（标记不可见不可拾取）。判据与渲染侧同源（`route_polyline_len` = 车道中心线
-            // 折线长），容差 1e-6 与 `car_route_marker_world` 的 `location > total + 1e-6` 一致。
-            let route = session
-                .model
-                .routes()
-                .iter()
-                .find(|route| route.road_no == road_no)
-                .ok_or_else(|| format!("画布标记目标路段不存在: {road_no}"))?;
-            let road_len = match route_polyline_len(route) {
-                Some(len) => len,
-                // 折线缺失/退化时渲染侧同样不可见 ⇒ 只有 0 是可达落点；这里仍以 `length` 兜底，
-                // 但要求它可用（否则任何位置都无法判定，直接拒绝而不是放行）。
-                None => {
-                    let fallback = route.length;
-                    if !fallback.is_finite() || fallback < 0.0 {
-                        return Err(format!("画布标记目标路段里程不可用: {road_no}"));
-                    }
-                    fallback
-                }
-            };
-            if location > road_len + 1e-6 {
+            // TD-245：上界必须与渲染/拾取同源（首车道中心线折线长，容差 1e-6 与
+            // `car_route_marker_world` 的 `location > total + 1e-6` 一致）。
+            if location > max_location + 1e-6 {
                 return Err(format!(
-                    "画布标记位置超出路段 {road_no} 的里程上界 {road_len}: {location}"
+                    "画布标记位置超出路段 {road_no} 的里程上界 {max_location}: {location}"
                 ));
             }
             match marker.static_index {
@@ -11642,8 +11625,9 @@ mod tests {
         };
 
         ed.begin_car_route_marker_drag();
-        ed.move_car_route_marker(parent, 2, 33.5).expect("移动父标记");
-        ed.move_car_route_marker(static_marker, 3, 44.5)
+        ed.move_car_route_marker(parent, 2, 33.5, 100.0)
+            .expect("移动父标记");
+        ed.move_car_route_marker(static_marker, 3, 44.5, 100.0)
             .expect("移动静态标记");
         ed.end_car_route_marker_drag();
 
@@ -11703,7 +11687,7 @@ mod tests {
             static_index: Some(0),
         };
         // 路段不存在。
-        assert!(ed.move_car_route_marker(parent, 99, 10.0).is_err());
+        assert!(ed.move_car_route_marker(parent, 99, 10.0, 100.0).is_err());
         assert!(
             ed.error.as_deref().is_some_and(|err| err.contains("路段")),
             "错误应说明路段不存在: {:?}",
@@ -11712,11 +11696,11 @@ mod tests {
         // location 非有限 / 负数。
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
             assert!(
-                ed.move_car_route_marker(parent, 2, bad).is_err(),
+                ed.move_car_route_marker(parent, 2, bad, 100.0).is_err(),
                 "parent location={bad} 应拒绝"
             );
             assert!(
-                ed.move_car_route_marker(static_marker, 2, bad).is_err(),
+                ed.move_car_route_marker(static_marker, 2, bad, 100.0).is_err(),
                 "static location={bad} 应拒绝"
             );
         }
@@ -11729,6 +11713,7 @@ mod tests {
                 },
                 2,
                 10.0,
+                100.0,
             )
             .is_err());
         assert!(ed
@@ -11739,6 +11724,7 @@ mod tests {
                 },
                 2,
                 10.0,
+                100.0,
             )
             .is_err());
         assert!(ed
@@ -11749,6 +11735,7 @@ mod tests {
                 },
                 2,
                 10.0,
+                100.0,
             )
             .is_err());
 
@@ -11763,7 +11750,7 @@ mod tests {
         // 无会话：begin/end 为空操作不 panic；move 返回 Err 并记错误。
         let mut empty = RoadEditor::default();
         empty.begin_car_route_marker_drag();
-        assert!(empty.move_car_route_marker(parent, 1, 1.0).is_err());
+        assert!(empty.move_car_route_marker(parent, 1, 1.0, 100.0).is_err());
         assert!(empty.error.is_some());
         empty.end_car_route_marker_drag();
         assert!(!empty.can_undo(), "无会话不应压撤销");
@@ -11784,7 +11771,7 @@ mod tests {
         let before = ed.session.as_ref().unwrap().snapshot();
         // 路段 1 折线长 100.0：100.0001 超界。
         let err = ed
-            .move_car_route_marker(parent, 1, 100.0001)
+            .move_car_route_marker(parent, 1, 100.0001, 100.0)
             .expect_err("超里程必须拒绝");
         assert!(err.contains("里程上界"), "错误应说明上界: {err}");
         let after = ed.session.as_ref().unwrap().snapshot();
@@ -11795,7 +11782,7 @@ mod tests {
         );
         assert!(!ed.persist_pending(), "失败不标待持久化");
         // 边界包含：恰好等于折线长允许。
-        ed.move_car_route_marker(parent, 1, 100.0)
+        ed.move_car_route_marker(parent, 1, 100.0, 100.0)
             .expect("等于上界应允许");
         assert_eq!(
             ed.session.as_ref().unwrap().model.car_routes()[0].location,
@@ -11861,30 +11848,73 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
-    /// TD-245（review-187 F1）：上界取**折线长**而非 XML `length` 属性，与渲染侧同源。
+    /// TD-245（review-187 F1）：上界取**渲染/拾取同一份首车道中心线**，不是 `RouteEdit::geom`。
+    ///
+    /// 反例（review-187 给出）：两车道各 3.5 m、geom 为 10 m + 10 m 直角弯时，`geom` 长 20 m，
+    /// 但首车道中心线按顶点法向偏移后约 21.8796 m。用 `geom` 当上界会拒绝合法末端（或反向误放行）。
     #[test]
-    fn move_car_route_marker_bound_follows_polyline_not_xml_length() {
-        // road1：`length="100.0"` 但折线只有 50 m —— 用 length 当上界会放行 (50, 100] 的不可见位置。
+    fn move_car_route_marker_bound_follows_first_lane_centerline_not_geom() {
+        use liikesim_rs::sim::view::{Bounds, LaneView, RoadView, VIEW_SCHEMA_VERSION};
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes>
-          <route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;50,0,0]"/>
+          <route roadNo="1" capacity="10" name="A" desp="d" laneNum="2" length="20.0" width="7.0" roadLevel="1" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;10,0,0;10,10,0]"/>
         </routes><lanes>
-          <lane roadsegId="1" laneNo="1" nodeId="11" speed="20.0" width="10.0" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+          <lane roadsegId="1" laneNo="1" nodeId="11" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
+          <lane roadsegId="1" laneNo="2" nodeId="11" speed="20.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/>
         </lanes><carRoutes>
-          <carRoute carRouteNo="5" crName="路径A" roadNo="1" location="11" carClass="" allCarType="false" nodeId="0"/>
+          <carRoute carRouteNo="5" crName="路径A" roadNo="1" location="5" carClass="" allCarType="false" nodeId="0"/>
         </carRoutes></root>"#;
-        let p = temp_file_with("car_route_marker_polyline", xml);
+        let p = temp_file_with("car_route_marker_centerline", xml);
         let mut ed = RoadEditor::default();
         ed.open_path(&p).unwrap();
+        // 首车道中心线 = geom 顶点沿法向偏移 -1.75（车道 1 在最左）。
+        let centerline = vec![[0.0, -1.75], [10.0, -1.75], [11.75, 10.0]];
+        let view = StaticView {
+            schema_version: VIEW_SCHEMA_VERSION,
+            dt: 0.1,
+            end_time: 100.0,
+            bounds: Bounds {
+                min_x: 0.0,
+                min_y: -10.0,
+                max_x: 20.0,
+                max_y: 20.0,
+            },
+            roads: vec![RoadView {
+                edge: 1,
+                name: "A".into(),
+                length: 20.0,
+                width: 7.0,
+                speed_limit: 20.0,
+                lanes: vec![LaneView {
+                    no: 1,
+                    width: 3.5,
+                    speed: 20.0,
+                    acceleration: false,
+                    node_id: 0,
+                    centerline: centerline.clone(),
+                    left_edge: centerline.clone(),
+                    right_edge: centerline,
+                    solid_left: Vec::new(),
+                    solid_right: Vec::new(),
+                }],
+            }],
+            ..canvas_static_view()
+        };
+        let bound = marker_bound(&view, 1).expect("首车道中心线可算上界");
+        assert!(
+            (bound - 21.8796).abs() < 1e-3,
+            "上界应为首车道中心线折线长 21.8796，实得 {bound}"
+        );
         let parent = CarRouteMarkerRef {
             parent_index: 0,
             static_index: None,
         };
+        // geom 长只有 20：21.0 在旧实现下会被拒；按中心线上界必须允许。
+        ed.move_car_route_marker(parent, 1, 21.0, bound)
+            .expect("首车道中心线上的 21.0 必须允许");
         let err = ed
-            .move_car_route_marker(parent, 1, 60.0)
-            .expect_err("超过折线长必须拒绝（即便 XML length=100）");
+            .move_car_route_marker(parent, 1, bound + 0.01, bound)
+            .expect_err("超过中心线上界必须拒绝");
         assert!(err.contains("里程上界"), "{err}");
-        ed.move_car_route_marker(parent, 1, 50.0)
-            .expect("等于折线长应允许");
         let _ = std::fs::remove_file(p);
     }
 
@@ -11910,9 +11940,9 @@ mod tests {
         };
         // 拖拽路径：begin → 同值 move → end 不得产生撤销步/脏标记。
         ed.begin_car_route_marker_drag();
-        ed.move_car_route_marker(parent, parent_road, parent_loc)
+        ed.move_car_route_marker(parent, parent_road, parent_loc, 100.0)
             .expect("同值移动应成功");
-        ed.move_car_route_marker(static_marker, static_road, static_loc)
+        ed.move_car_route_marker(static_marker, static_road, static_loc, 100.0)
             .expect("同值移动应成功");
         ed.end_car_route_marker_drag();
         assert!(!ed.can_undo(), "同值拖拽不得压撤销");
@@ -11920,7 +11950,7 @@ mod tests {
         assert!(!ed.persist_pending(), "同值拖拽不得标待持久化");
         assert!(ed.diff_lines().is_empty(), "同值拖拽不得产生差异");
         // 非拖拽直调同值同样不得压撤销。
-        ed.move_car_route_marker(parent, parent_road, parent_loc)
+        ed.move_car_route_marker(parent, parent_road, parent_loc, 100.0)
             .expect("同值直调应成功");
         assert!(!ed.can_undo(), "同值直调不得压撤销");
         assert!(!ed.dirty());

@@ -984,7 +984,12 @@ impl GuiApp {
         let marker_drag_enabled = self.editor.visible
             && self.editor.edits_net(&self.net_path)
             && self.editor.car_route_marker_edit_enabled();
-        if marker_drag_enabled && !self.editor.canvas_drag_active() {
+        if marker_drag_enabled
+            && marker_drag_allowed(
+                self.car_route_drag.is_some(),
+                self.editor.canvas_drag_active(),
+            )
+        {
             let pointer = response.interact_pointer_pos();
             if response.drag_started() {
                 // 命中判定用「按下点」：`drag_started` 帧的指针已移动出拖拽阈值（≥ 6 px），
@@ -1010,7 +1015,17 @@ impl GuiApp {
                         road_editor::pick_road_location(&self.camera, rect, view, p, 24.0)
                     });
                     if let Some((road_no, location)) = picked {
-                        let _ = self.editor.move_car_route_marker(marker, road_no, location);
+                        // TD-245：上界取渲染/拾取同一份首车道中心线折线长。
+                        if let Some(bound) = self
+                            .view
+                            .static_view
+                            .as_ref()
+                            .and_then(|view| road_editor::marker_bound(view, road_no))
+                        {
+                            let _ =
+                                self.editor
+                                    .move_car_route_marker(marker, road_no, location, bound);
+                        }
                     }
                 }
             }
@@ -1335,6 +1350,15 @@ pub fn run_native_with_smoke(
     .map_err(|err| err.to_string())
 }
 
+/// 标记拖拽门（review-187 F4）：**续拖必须放行**——本标记的拖拽已经 active 时，
+/// 不能再被「其它拖拽进行中」挡掉，否则首帧 `begin` 之后次帧就会走 else 提前 `end`
+/// 并清掉 marker，长按拖动最多生效一帧。
+///
+/// 只有**新起**拖拽才要求没有其它拖拽在进行（几何拖拽互斥）。
+fn marker_drag_allowed(marker_drag_active: bool, other_drag_active: bool) -> bool {
+    marker_drag_active || !other_drag_active
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1344,6 +1368,17 @@ mod tests {
     use liikesim_rs::sim::SimConfig;
 
     use crate::controller::{WorkerCore, apply_command};
+
+    /// review-187 F4：续拖必须放行，新起拖拽才要求没有其它拖拽。
+    #[test]
+    fn marker_drag_gate_allows_continuation_but_blocks_new_drag_while_other_is_active() {
+        // 本标记已 active（续拖）：其它拖拽标志即使为真也不得结束本拖拽。
+        assert!(marker_drag_allowed(true, true));
+        assert!(marker_drag_allowed(true, false));
+        // 新起拖拽：没有其它拖拽才允许。
+        assert!(marker_drag_allowed(false, false));
+        assert!(!marker_drag_allowed(false, true));
+    }
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
