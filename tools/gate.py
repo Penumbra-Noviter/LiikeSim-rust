@@ -32,11 +32,18 @@ G1 轨迹（约 84 MB）与冒烟日志/结果目录全写**系统临时目录**
 （基准数据目录，`AGENTS.md` §6）。注入点 `--expect-g1` / `--expect-g1-bytes` / `--root` / `--only`
 只换输入、不改聚合语义；`--self-test` 用手写字面量锁住判据两侧，删掉任一判据体它立刻报红。
 
+**`tests` 段的红日志（TD-262，批次 202 / T-960）**：`tests` 段**非 PASS**（FAIL 或无法判定）时，原始
+`cargo test` 输出写到 `<仓库根>/.scratch/gate/cargo_test.log`（`--log-dir` 可改），并在结论 `detail` 里
+点名失败用例与 `panicked at` 位置。**PASS 不写、也不动已有文件** —— 重跑全绿不得覆盖上一次的红日志
+（批次 201 的红日志正是这样丢的，事后拿不到失败用例名）。目录不可建 / 不可写只提示、不改判据。
+落盘是诊断面：它不参与任何判定，也不能让脚本崩掉。
+
 用法::
 
     python tools/gate.py --fast
     python tools/gate.py --full --estimate-added 330 --estimate-deleted 5
     python tools/gate.py --full --only g1 --expect-g1 0000
+    python tools/gate.py --fast --only tests --log-dir .scratch/gate
     python tools/gate.py --self-test
 """
 from __future__ import annotations
@@ -53,7 +60,8 @@ import tempfile
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -63,7 +71,7 @@ __all__ = [
     "CORPORA", "CORPUS_COUNT", "DEP_BASE_COMMIT", "G1_BYTES", "G1_SHA256", "HUMAN_LINE_MAX",
     "LS_SWITCH_COUNT", "PROTO_SMOKE_ASSERTS", "SELF_CASES", "SEGMENTS_EXTRA", "SEGMENTS_FAST",
     "SEGMENTS_FULL", "TEST_MIN_LIB", "TEST_MIN_MAIN", "TEST_MIN_PASSED", "Verdict", "WARNING_MAX",
-    "aggregate", "count_warnings",
+    "aggregate", "count_warnings", "failed_test_summary",
     "judge_api_surface", "judge_churn", "judge_deps", "judge_exit", "judge_g1", "judge_smoke",
     "judge_switches", "judge_tests", "judge_warnings", "main", "parse_numstat", "render",
 ]
@@ -235,6 +243,14 @@ _TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) fai
 #: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `Running`/`warning:` 判丢）。
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _RUNNING_LINE = re.compile(r"^Running\b(.*)$")
+#: 失败用例点名（`failed_test_summary`，TD-262）：逐条用例行 `test <名> ... FAILED`（结尾 `failures:`
+#: 名单按缩进解析，见函数体）；panic 位置取 `panicked at <位置>` 行（位置形如 `src/x.rs:12:5:`）。
+_TEST_FAILED_LINE = re.compile(r"^test (\S+) \.\.\. FAILED\b")
+_PANIC_SITE = re.compile(r"panicked at (\S+)")
+#: `detail` 里最多点名的 panic 位置数（够定位即可，不让结论行被刷屏）。
+_PANIC_SITES_MAX = 5
+#: `tests` 段红日志的文件名（目录由 `--log-dir` 给，默认 `<仓库根>/.scratch/gate`）。
+TEST_LOG_NAME = "cargo_test.log"
 _SMOKE_PASS, _SMOKE_SUM = re.compile(r"通过 (\d+)/(\d+)"), re.compile(r"分节之和 (\d+) == 总 (\d+)：一致")
 _NUMSTAT = re.compile(r"^(\d+|-)\t(\d+|-)\t(.+)$")
 _MARKER_BEGIN, _MARKER_END = "<!-- doc_sync:begin", "<!-- doc_sync:end -->"
@@ -276,6 +292,48 @@ def judge_warnings(count: int) -> Verdict:
     """`count ≤ WARNING_MAX` 为 PASS（上限降到 15 而实测 16 ⇒ FAIL，即可失败性三态之一）。"""
     return _v("warnings", count <= WARNING_MAX, f"^warning: ≤ {WARNING_MAX}", str(count),
               "警告上升：先查是不是新的真死代码，别先动上限（AGENTS.md §4 第 7 条）")
+
+
+def failed_test_summary(output: str) -> str:
+    """失败用例的点名摘要：`失败用例（N）：a, b；panic 位置：src/x.rs:1:2`；取不到任何失败痕迹返回空串。
+
+    两种来源互为兜底（TD-262，批次 202 / T-960）：① 逐条用例行 `test <名> ... FAILED`；② 每个 target
+    结尾的 `failures:` 缩进名单（逐条用例行被过滤掉时它仍在）。先剥 ANSI —— CI 的
+    `CARGO_TERM_COLOR=always` 会给 `FAILED` 套色。`---- <名> stdout ----` 分隔行与 `failures:` 标题本身
+    不是用例名：名单在第一条**非缩进**行处结束，stdout 块里缩进的 `left: 1` 之类不会被当成名。
+    panic 位置另列（最多 `_PANIC_SITES_MAX` 个），只用于把人引到日志里的那一段。
+    """
+    names: list[str] = []
+    panic_sites: list[str] = []
+    in_list = False
+    for raw in strip_ansi(output).splitlines():
+        line = raw.rstrip()
+        if line.strip() == "failures:":
+            in_list = True
+            continue
+        if in_list:
+            if not line.strip():
+                continue
+            if line.startswith(" "):
+                names.append(line.strip())
+                continue
+            in_list = False
+        m = _TEST_FAILED_LINE.match(line.strip())
+        if m:
+            names.append(m.group(1))
+        p = _PANIC_SITE.search(line)
+        if p:
+            panic_sites.append(p.group(1).rstrip(":"))  # libtest 的位置带尾冒号（`src/x.rs:12:5:`）
+    if not names and not panic_sites:
+        return ""
+    parts = []
+    if names:
+        unique = list(dict.fromkeys(names))
+        parts.append(f"失败用例（{len(unique)}）：{', '.join(unique)}")
+    if panic_sites:
+        unique_sites = list(dict.fromkeys(panic_sites))
+        parts.append(f"panic 位置：{', '.join(unique_sites[:_PANIC_SITES_MAX])}")
+    return "；".join(parts)
 
 
 def judge_tests(returncode: int, output: str) -> Verdict:
@@ -359,9 +417,14 @@ def judge_tests(returncode: int, output: str) -> Verdict:
     if main_passed < TEST_MIN_MAIN:
         shortfalls.append(f"main {main_passed} < {TEST_MIN_MAIN}")
     ok = not shortfalls
-    return _v("tests", ok, expected, actual,
-              f"不达标：{'；'.join(shortfalls)}。测试红或数降 ⇒ 修到全绿；"
-              "测试数怎么变以 CODE_WIKI.md §9 的机械标记为准")
+    # 失败用例点名（TD-262）：取得到失败痕迹（用例名或 panic 位置）时接进 detail —— 此前只留汇总行，
+    # 偶发红时拿不到用例名（批次 201 实测）。地板类 FAIL 的全绿输出没有可点名的，摘要为空串、不加。
+    summary = failed_test_summary(output)
+    detail = f"不达标：{'；'.join(shortfalls)}。测试红或数降 ⇒ 修到全绿；"
+    detail += "测试数怎么变以 CODE_WIKI.md §9 的机械标记为准"
+    if summary:
+        detail += f"。{summary}"
+    return _v("tests", ok, expected, actual, detail)
 
 
 def judge_exit(name: str, expected: str, returncode: int, output: str = "") -> Verdict:
@@ -629,6 +692,46 @@ def _build(root: Path, verbose: bool) -> dict[str, Verdict]:
     rc, out = _run(["cargo", "build", "--release", "--locked"], root, verbose)
     return {"build": judge_exit("build", "exit 0（无 error）", rc, out),
             "warnings": judge_warnings(count_warnings(out))}
+
+
+def _git_head(root: Path) -> str:
+    """红日志文件头用的短 HEAD；取不到（非 git 仓库 / 无 git）就如实写「取不到」，不抛。"""
+    rc, out = _run(["git", "rev-parse", "--short", "HEAD"], root, False)
+    return out.strip() if rc == 0 and out.strip() else "（取不到 HEAD：非 git 仓库或 git 不可用）"
+
+
+def _persist_test_log(root: Path, log_dir: Path, output: str, verdict: Verdict) -> Path | None:
+    """`tests` 段非 PASS 时把原始 `cargo test` 输出写到 `log_dir/cargo_test.log`；返回路径，写不进去返回 `None`。
+
+    **PASS 直接返回 `None`、不碰文件**：重跑全绿不得覆盖上一次的红日志（批次 201 的红日志正是这样丢的）。
+    目录不可建 / 不可写一律吞掉返回 `None` —— 落盘是诊断面，不能反过来改门禁结论，更不能让脚本崩掉
+    （`tests` 段在 `main` 的串行路径上、不经 `_run_segment` 兜底，抛出去就是 exit 1，与「有 FAIL」同码）。
+    文件头写时间与 HEAD：防把上一次的红日志误读成本次的。
+    """
+    if verdict.status == PASS:
+        return None
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / TEST_LOG_NAME
+        stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+        path.write_text(f"# gate.py tests 段原始 cargo test 输出\n# 时间：{stamp}\n"
+                        f"# HEAD：{_git_head(root)}\n# 结论：{verdict.line()}\n\n{output}\n",
+                        encoding="utf-8")
+    except OSError:
+        return None
+    return path
+
+
+def _tests(root: Path, log_dir: Path, verbose: bool) -> Verdict:
+    """`tests` 段：跑 `cargo test --release --locked`；判据不动，非 PASS 时落盘原始输出并把路径写进 `detail`。"""
+    rc, out = _run(["cargo", "test", "--release", "--locked"], root, verbose)
+    verdict = judge_tests(rc, out)
+    if verdict.status == PASS:
+        return verdict
+    path = _persist_test_log(root, log_dir, out, verdict)
+    note = (f"原始输出：{path}" if path
+            else f"原始输出未能落盘到 {log_dir / TEST_LOG_NAME}（目录不可建或不可写）")
+    return replace(verdict, detail=f"{verdict.detail}；{note}" if verdict.detail else note)
 
 
 def _g1(root: Path, tmp: Path, verbose: bool, expect_sha: str, expect_bytes: int) -> Verdict:
@@ -921,6 +1024,112 @@ _TESTS_FLOORS = {
     "TEST_MIN_MAIN": 7,
 }
 
+#: TD-262 的样本：真实 `cargo test` 失败形态（逐条用例行 + 结尾 `failures:` 名单 + stdout 块里的缩进文本）。
+_FAILED_OUTPUT = (
+    "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+    "\n"
+    "running 3 tests\n"
+    "test a::ok ... ok\n"
+    "test a::flaky ... FAILED\n"
+    "test b::slow ... ok\n"
+    "\n"
+    "failures:\n"
+    "\n"
+    "---- a::flaky stdout ----\n"
+    "thread 'a::flaky' panicked at src/a.rs:12:5:\n"
+    "assertion `left == right` failed\n"
+    "  left: 1\n"
+    " right: 2\n"
+    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    "\n"
+    "failures:\n"
+    "    a::flaky\n"
+    "\n"
+    "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+)
+_OK_OUTPUT = (
+    "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+    "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+    "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
+    "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+)
+
+
+def _judge_tests_names() -> Verdict:
+    """TD-262：`judge_tests` 的 detail 只在取得到失败痕迹时点名；地板类 FAIL（failed == 0）不点名。"""
+    red = judge_tests(101, _FAILED_OUTPUT)
+    floor_only = judge_tests(
+        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+           "test result: ok. 666 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n")
+    ok = (red.status == FAIL and "失败用例（1）：a::flaky" in red.detail
+          and "panic 位置：src/a.rs:12:5" in red.detail
+          and floor_only.status == FAIL and "失败用例" not in floor_only.detail
+          and "panic 位置" not in floor_only.detail)
+    return _v("tests_names", ok, "红样本 detail 点名用例 + panic 位置；地板类 FAIL 不点名",
+              f"red={red.status}（点名={'是' if '失败用例（1）：a::flaky' in red.detail else '否'}） / "
+              f"floor={floor_only.status}（点名={'是' if '失败用例' in floor_only.detail else '否'}）",
+              "红样本必须点名、地板类 FAIL 不得点名：两件事任一不成立都是 detail 面的判据失效")
+
+
+def _judge_persist_pass() -> Verdict:
+    """TD-262：`_persist_test_log` 自身对 PASS 必须返回 `None` 且不建目录。
+
+    `_tests` 在调用它之前就已对 PASS 提前返回 ⇒ 这层守卫只能由直接调用触达（变异实测：删掉它，仅靠
+    `_tests` 的 glue 样本杀不死）。留着的意义是让函数自身的契约成立：将来任何调用点传 PASS 都不会写文件。
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="liikesim-gate-selftest-"))
+    try:
+        log_dir = tmp / "gate"
+        got = _persist_test_log(tmp, log_dir, "ignored", Verdict("tests", PASS, "", ""))
+        ok = got is None and not log_dir.exists()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return _v("persist_pass", ok, "PASS ⇒ 返回 None 且不建目录", f"{got!r} / 目录存在={log_dir.exists()}",
+              "`_persist_test_log` 收到 PASS 却写了文件 ⇒ 绿跑会覆盖上一次的红日志（批次 201 的原始事故）")
+
+
+def _judge_tests_glue() -> Verdict:
+    """TD-262：`_tests` 四态 —— 非 PASS 落盘且 detail 给路径 / PASS 不落盘 / 绿跑不覆盖旧红日志 /
+    目录不可写不崩且 detail 注明。用假 `_run` 驱动（不跑 cargo），`finally` 还原并删临时目录。"""
+    real_run = _run
+    tmp = Path(tempfile.mkdtemp(prefix="liikesim-gate-selftest-"))
+    state = {"fail": True}
+
+    def fake_run(cmd: Sequence[str], cwd: Path, verbose: bool) -> tuple[int, str]:
+        if cmd[0] == "git":
+            return 128, "fatal: not a git repository"
+        return (101, _FAILED_OUTPUT) if state["fail"] else (0, _OK_OUTPUT)
+
+    try:
+        globals()["_run"] = fake_run
+        log_dir = tmp / "gate"
+        red = _tests(tmp, log_dir, False)
+        log = log_dir / TEST_LOG_NAME
+        red_ok = (red.status == FAIL and log.exists()
+                  and "a::flaky" in log.read_text(encoding="utf-8")
+                  and str(log) in red.detail and "失败用例（1）：a::flaky" in red.detail)
+        state["fail"] = False
+        green = _tests(tmp, log_dir, False)
+        green_ok = green.status == PASS and green.detail == ""
+        survived = log.exists() and "a::flaky" in log.read_text(encoding="utf-8")
+        state["fail"] = True
+        blocker = tmp / "blocker"
+        blocker.write_text("x", encoding="utf-8")
+        unwritable = _tests(tmp, blocker / "gate", False)
+        unwritable_ok = unwritable.status == FAIL and "未能落盘" in unwritable.detail
+    except Exception as exc:  # noqa: BLE001 —— helper 自己炸了要折成判定的 FAIL，不能让自检以 traceback 收场
+        globals()["_run"] = real_run
+        shutil.rmtree(tmp, ignore_errors=True)
+        return _v("tests_glue", False, "helper 不抛异常", f"helper 抛异常：{exc!r}",
+                  "`_tests` / `_persist_test_log` 抛了不该抛的异常（落盘面不得让脚本崩掉）")
+    finally:
+        globals()["_run"] = real_run
+        shutil.rmtree(tmp, ignore_errors=True)
+    ok = red_ok and green_ok and survived and unwritable_ok
+    return _v("tests_glue", ok, "红：落盘+detail 给路径 / 绿：不落盘 / 绿跑不覆盖旧红日志 / 不可写：不崩+注明",
+              f"红={red_ok} / 绿={green_ok} / 旧红日志存活={survived} / 不可写={unwritable_ok}",
+              "红日志四态任一不成立 ⇒ 要么红时拿不到输出，要么绿跑把红日志覆盖掉（批次 201 的原始事故）")
+
 
 SELF_CASES = [
     ("warning 16 ≤ 18", judge_warnings(16), PASS, {"WARNING_MAX": 18}),
@@ -1003,6 +1212,22 @@ SELF_CASES = [
     ("tests 有汇总行但无目标标题行 ⇒ 无法判定", judge_tests(
         0, "test result: ok. 804 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
      UNDETERMINED, _TESTS_FLOORS),
+    # ---- TD-262（批次 202 / T-960）：`tests` 段失败用例点名 + 红日志落盘（`failed_test_summary` 为纯函数）
+    ("tests 失败用例点名：逐条 FAILED 行 + failures: 名单去重 + panic 位置",
+     failed_test_summary(_FAILED_OUTPUT), "失败用例（1）：a::flaky；panic 位置：src/a.rs:12:5"),
+    ("tests 失败用例点名：ANSI 彩色 FAILED 行仍取到（CI CARGO_TERM_COLOR=always）",
+     failed_test_summary("\x1b[31mtest a::flaky ... FAILED\x1b[0m\n"), "失败用例（1）：a::flaky"),
+    ("tests 失败用例点名：只有 failures: 名单（stdout 块里的缩进行不算用例名）",
+     failed_test_summary("failures:\n\n---- a::flaky stdout ----\n"
+                         "thread 'a::flaky' panicked at src/a.rs:12:5:\n"
+                         "assertion `left == right` failed\n  left: 1\n right: 2\n\n"
+                         "failures:\n    a::flaky\n    b::slow\n\n"
+                         "test result: FAILED. 2 passed; 2 failed; 0 ignored;\n"),
+     "失败用例（2）：a::flaky, b::slow；panic 位置：src/a.rs:12:5"),
+    ("tests 失败用例点名：全绿输出取到空摘要", failed_test_summary(_OK_OUTPUT), ""),
+    ("tests detail 只在有失败痕迹时点名（地板类 FAIL 不点名）", _judge_tests_names(), PASS),
+    ("tests 段红日志：非 PASS 落盘 / PASS 不落盘 / 不覆盖旧红日志 / 不可写不崩", _judge_tests_glue(), PASS),
+    ("tests 段红日志：`_persist_test_log` 自身对 PASS 返回 None 且不建目录", _judge_persist_pass(), PASS),
     ("exit 0", judge_exit("build", "x", 0, ""), PASS),
     ("exit 101", judge_exit("build", "x", 101, "error: could not compile"), FAIL),
     ("g1 一致（大小写不敏感）", judge_g1(G1_SHA256.lower(), G1_BYTES, G1_SHA256, G1_BYTES), PASS),
@@ -1211,6 +1436,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--estimate-added", type=int, default=None, help="票面预估 +a（§4 第 8 条）")
     ap.add_argument("--estimate-deleted", type=int, default=None, help="票面预估 −b（§4 第 8 条）")
     ap.add_argument("--verbose", action="store_true", help="打印每条实际执行的命令")
+    ap.add_argument("--log-dir", default=None, metavar="DIR",
+                    help=f"tests 段非 PASS 时原始 cargo test 输出的落盘目录"
+                         f"（默认 <仓库根>/.scratch/gate，文件名 {TEST_LOG_NAME}）；"
+                         f"PASS 不写；目录不可写只提示、不改判据")
     ap.add_argument("--self-test", action="store_true",
                     help="只跑判据自检（不碰被测仓库）；退出码 0 判据灵敏 / "
                          "1 判据失效 / 2 未判成（无法判定，或样本过期：样本的 assumes 声明值"
@@ -1230,6 +1459,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--estimate-added 与 --estimate-deleted 必须同时给（票面预估是 +a/−b 一对）")
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
+    log_dir = Path(args.log_dir) if args.log_dir else root / ".scratch" / "gate"
     todo = [n for n in (SEGMENTS_FULL if args.full else SEGMENTS_FAST)
             if not only or n in only]
     if not todo:
@@ -1245,8 +1475,8 @@ def main(argv: list[str] | None = None) -> int:
     steps: dict[str, Callable[[], Verdict]] = {
         # **全部 target**（不加 `--lib`）：`src/main.rs` 的 `serve_args_*` 只在 bin target 里，
         # 加 `--lib` 会把它们静默排除在门禁之外（`td-cleanup` 修复轮实测：4 条从未被跑过）。
-        "tests": lambda: judge_tests(*_run(["cargo", "test", "--release", "--locked"],
-                                           root, args.verbose)),
+        # `tests` 实际走下方串行路径（早停语义）；这里保留同一定义，免得两处调用点各写一份。
+        "tests": lambda: _tests(root, log_dir, args.verbose),
         "doc_sync": lambda: judge_exit("doc_sync", "exit 0（机械标记与文件引用一致）", *_run(
             doc_cmd, root, args.verbose)),
         "g1": lambda: _g1(root, tmp, args.verbose, args.expect_g1, args.expect_g1_bytes),
@@ -1278,8 +1508,7 @@ def main(argv: list[str] | None = None) -> int:
         if stopped:
             print("       （build 已 FAIL，后续段跳过 —— 结论已定）")
         if not stopped and "tests" in todo:
-            verdicts_by_name["tests"] = judge_tests(*_run(["cargo", "test", "--release", "--locked"],
-                                                         root, args.verbose))
+            verdicts_by_name["tests"] = _tests(root, log_dir, args.verbose)
             order.append("tests")
             if verdicts_by_name["tests"].status == FAIL:
                 stopped = True
