@@ -79,13 +79,14 @@ src/
                  不改几何/拓扑与仿真解析路径（G1 零影响）；
                  私有子模块 `table_family`（ADR-20 阶段 2）：`declare_table_family!` 为
                  `trunkLine` / `droneRoute` / `queueCounter` / `expectedSpeed` / `greenbelt` / `transect` /
-                 `carInput` / `capturePoint` / `signalTiming` 九族绑定形态、属性、模型字段与校验器。
-                 后三族用 `OptionalI32` 处理缺省整数，按 `LastRow` 在末行删除时移除整段（包括未知子节点）。
+                 `rsu` / `nonMotorizedVehInput` / `carInput` / `capturePoint` / `signalTiming` 十一族绑定形态、属性、模型字段与校验器。
+                 后三族用 `OptionalI32` 处理缺省整数，非机动车输入的整数必填。后四族按 `LastRow` 在末行删除时移除整段（包括未知子节点）。
+                 RSU 用 `LastValidTable` 取段内最后一条有效记录，先按同名直接子元素编号再筛选，删除后重选并保留未知节点。
+                 `LocationXY` 取前两个可解析分量，写回单个 location 属性。
                  `carInput` 的 `read_order` 指定首错顺序，写回遵循属性声明顺序。独立配时导入另走严格解析。
                  绿化带点列使用 `Geom`，断面坐标使用 `Text`。根级主行与段内列表
                  分别由 `RootTable` / `SectionTable` 同步写入文档与视图，读写共用同名直接子元素遍历；
-                 校验器经 `ValidateCtx`（`routes` / `lanes`）做外键检查（`SectionTable`/`RootTable` 的 `validate`
-                 带 `&ValidateCtx<'_>`；既有 trunk/drone 校验器忽略它，语义不动）。
+                 校验器按需使用 `ValidateCtx`（`routes` / `lanes`）做外键检查。
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
                  `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
                  （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
@@ -255,8 +256,8 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 850 |
-| `src/network_edit/table_family.rs` | 1205 |
-| `src/network_edit.rs` | 8400 |
+| `src/network_edit/table_family.rs` | 1445 |
+| `src/network_edit.rs` | 8289 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -310,7 +311,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **65435** |
+| **合计** | **65564** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

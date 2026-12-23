@@ -313,9 +313,9 @@ pub struct StaticCarRouteEdit {
 
 /// RSU 静态配置（`<rsus><rsu>`）编辑视图（七字段，坐标取自 `location="[x,y]"`）。
 ///
-/// 暴露文档中**最后一条有效** `<rsu>`（与 `Network::handle_rsu` 的「后者覆盖前者」一致；
-/// 有效 = `location` 至少两个可解析数、`radius > 0`、`rsuName` 非空）；其余 `<rsu>` 与未知属性原样保留。
-/// 读取口径与 `Network::handle_rsu` 一致：坏属性回落默认值，不因坏 RSU 阻断整网打开（写回时由校验拒绝）。
+/// 编辑器选择最后一条可用记录，保留其余 `<rsu>` 和未知属性。读取时跳过坐标不足两个数、
+/// 名称为空或 `radius <= 0` 的记录。旧编辑器允许读入 NaN 半径，仿真解析器会跳过该记录。
+/// 更新或新增时要求坐标有限、半径为有限正数。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RsuEdit {
     /// `rsuName`（非空文本）。
@@ -613,12 +613,12 @@ impl NetworkEditModel {
         let lanes = read_lanes(&doc)?;
         let nodes = read_nodes(&doc)?;
         let connectors = read_connectors(&doc)?;
-        let nmv_inputs = read_nmv_inputs(&doc)?;
+        let nmv_inputs = table_family::read_sectioned::<NmvInputEdit>(&doc)?;
         let car_inputs = table_family::read_sectioned::<CarInputEdit>(&doc)?;
         let capture_points = table_family::read_sectioned::<CapturePointEdit>(&doc)?;
         let signal_timings = table_family::read_sectioned::<SignalTimingEdit>(&doc)?;
         let (car_routes, static_car_routes) = read_car_routes(&doc)?;
-        let (rsu, rsu_index) = read_rsu(&doc);
+        let (rsu, rsu_index) = table_family::read_last_valid::<RsuEdit>(&doc);
         let greenbelts = table_family::read_sectioned::<GreenbeltEdit>(&doc)?;
         let transects = table_family::read_sectioned::<TransectEdit>(&doc)?;
         let queue_counters = table_family::read_sectioned::<QueueCounterEdit>(&doc)?;
@@ -711,7 +711,7 @@ impl NetworkEditModel {
             .map(Vec::as_slice)
     }
 
-    /// 主 RSU 视图（`<rsus>` 下最后一条**有效** `<rsu>`，与 `Network::handle_rsu` 一致；无则 `None`）。
+    /// 主 RSU 视图（`<rsus>` 下最后一条可用记录，筛选规则见 [`RsuEdit`]；无则 `None`）。
     pub fn rsu(&self) -> Option<&RsuEdit> {
         self.rsu.as_ref()
     }
@@ -1788,122 +1788,17 @@ impl NetworkEditModel {
 
     /// 新增一条非机动车输入；校验失败不修改文档/视图。
     pub fn add_nmv_input(&mut self, input: NmvInputEdit) -> Result<(), String> {
-        self.validate_nmv_input(&input)?;
-        if !self
-            .routes
-            .iter()
-            .any(|route| route.road_no == input.road_no)
-        {
-            return Err(format!("NMV 输入引用不存在的路段: {}", input.road_no));
-        }
-        let section = match self.doc.section_mut("nonMotorizedVehicles") {
-            Some(section) => section,
-            None => {
-                let root = self.doc.root_mut();
-                root.children
-                    .push(XmlNode::Element(XmlElement::new("nonMotorizedVehicles")));
-                self.doc
-                    .section_mut("nonMotorizedVehicles")
-                    .ok_or_else(|| "无法创建 nonMotorizedVehicles 段".to_string())?
-            }
-        };
-        section.children.push(XmlNode::Element(nmv_element(&input)));
-        self.nmv_inputs.push(input);
-        self.dirty = true;
-        Ok(())
+        self.nmv_table().add(input)
     }
 
     /// 按索引更新一条非机动车输入；失败不修改文档/视图。
     pub fn update_nmv_input(&mut self, index: usize, input: NmvInputEdit) -> Result<(), String> {
-        if index >= self.nmv_inputs.len() {
-            return Err(format!("NMV 输入索引越界: {index}"));
-        }
-        self.validate_nmv_input(&input)?;
-        if !self
-            .routes
-            .iter()
-            .any(|route| route.road_no == input.road_no)
-        {
-            return Err(format!("NMV 输入引用不存在的路段: {}", input.road_no));
-        }
-        let element = self
-            .doc
-            .section_mut("nonMotorizedVehicles")
-            .and_then(|section| {
-                section.children.iter_mut().filter_map(|node| match node {
-                    XmlNode::Element(element) if element.name == "nonMotorizedVehInput" => {
-                        Some(element)
-                    }
-                    _ => None,
-                })
-                .nth(index)
-            })
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 nonMotorizedVehInput"))?;
-        apply_nmv_attrs(element, &input);
-        self.nmv_inputs[index] = input;
-        self.dirty = true;
-        Ok(())
+        self.nmv_table().update(index, input)
     }
 
-    /// 按索引删除一条非机动车输入；删空后移除 `<nonMotorizedVehicles>` 空段以贴原版写侧。
+    /// 按索引删除一条非机动车输入；删除末行时移除整个 `<nonMotorizedVehicles>` 段（含未知子节点）。
     pub fn remove_nmv_input(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.nmv_inputs.len() {
-            return Err(format!("NMV 输入索引越界: {index}"));
-        }
-        let mut seen = 0usize;
-        let mut remove_section = false;
-        if let Some(section) = self.doc.section_mut("nonMotorizedVehicles") {
-            let mut target_pos = None;
-            for (pos, node) in section.children.iter().enumerate() {
-                if matches!(node, XmlNode::Element(element) if element.name == "nonMotorizedVehInput")
-                {
-                    if seen == index {
-                        target_pos = Some(pos);
-                        break;
-                    }
-                    seen += 1;
-                }
-            }
-            let pos = target_pos.ok_or_else(|| {
-                format!("文档中找不到第 {index} 条 nonMotorizedVehInput")
-            })?;
-            section.children.remove(pos);
-            remove_section = !section
-                .children
-                .iter()
-                .any(|node| matches!(node, XmlNode::Element(element) if element.name == "nonMotorizedVehInput"));
-        }
-        if remove_section {
-            self.doc.root_mut().children.retain(|node| {
-                !matches!(node, XmlNode::Element(element) if element.name == "nonMotorizedVehicles")
-            });
-        }
-        self.nmv_inputs.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_nmv_input(&self, input: &NmvInputEdit) -> Result<(), String> {
-        validate_xml_text(&input.fi_name, "NMV 名称")?;
-        if input.start_time < 0 {
-            return Err(format!("NMV startTime 不能为负: {}", input.start_time));
-        }
-        if input.end_time < input.start_time {
-            return Err(format!(
-                "NMV endTime({}) 不能早于 startTime({})",
-                input.end_time, input.start_time
-            ));
-        }
-        if input.fino <= 0 {
-            return Err(format!("NMV fino 必须为正整数: {}", input.fino));
-        }
-        if input.volume < 0 {
-            return Err(format!("NMV volume 不能为负: {}", input.volume));
-        }
-        if input.road_no <= 0 {
-            return Err(format!("NMV roadNo 必须为正整数: {}", input.road_no));
-        }
-        Ok(())
+        self.nmv_table().remove(index)
     }
 
     // ---- 车辆输入 / 数据采集点 / 信号配时（三张新增编辑表） ----
@@ -2094,77 +1989,19 @@ impl NetworkEditModel {
 
     /// 新增主 RSU（写到 `<rsus>` 末尾；段不存在则创建；仅当当前无主 RSU 时允许）。
     pub fn add_rsu(&mut self, rsu: RsuEdit) -> Result<(), String> {
-        if self.rsu.is_some() {
-            return Err("已存在主 RSU；请修改或先删除".into());
-        }
-        self.validate_rsu(&rsu)?;
-        let element = rsu_element(&rsu);
-        let section = ensure_section(&mut self.doc, "rsus")?;
-        section.children.push(XmlNode::Element(element));
-        let (main, index) = read_rsu(&self.doc);
-        self.rsu = main.or(Some(rsu));
-        self.rsu_index = index;
-        self.dirty = true;
-        Ok(())
+        self.rsu_table().add(rsu)
     }
 
     /// 更新主 RSU（只改已知属性，未知属性/子元素原样保留）。
     pub fn update_rsu(&mut self, rsu: RsuEdit) -> Result<(), String> {
-        if self.rsu.is_none() {
-            return Err("当前路网没有 RSU".into());
-        }
-        self.validate_rsu(&rsu)?;
-        let index = self.rsu_index;
-        let element = self
-            .doc
-            .section_mut("rsus")
-            .and_then(|section| nth_child_element_mut(section, "rsu", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 rsu"))?;
-        apply_rsu_attrs(element, &rsu);
-        self.rsu = Some(rsu);
-        self.dirty = true;
-        Ok(())
+        self.rsu_table().update(rsu)
     }
 
     /// 删除主 RSU（`<rsus>` 下最后一条有效 `<rsu>`）；删空且无未知子节点后移除 `<rsus>` 段。
     ///
     /// 删除后按文档重读主 RSU（若前面还有有效 `<rsu>`，它会成为新的主 RSU，与 `Network` 一致）。
     pub fn remove_rsu(&mut self) -> Result<(), String> {
-        if self.rsu.is_none() {
-            return Err("当前路网没有 RSU".into());
-        }
-        let index = self.rsu_index;
-        if !remove_section_child_preserving_unknown(&mut self.doc, "rsus", "rsu", index) {
-            return Err(format!("文档中找不到第 {index} 条 rsu"));
-        }
-        let (main, new_index) = read_rsu(&self.doc);
-        self.rsu = main;
-        self.rsu_index = new_index;
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_rsu(&self, rsu: &RsuEdit) -> Result<(), String> {
-        validate_xml_text(&rsu.name, "RSU 名称")?;
-        if rsu.name.trim().is_empty() {
-            return Err("RSU 名称不能为空".into());
-        }
-        if rsu.rsu_no <= 0 {
-            return Err(format!("RSU rsuNo 必须为正整数: {}", rsu.rsu_no));
-        }
-        if !rsu.x.is_finite() || !rsu.y.is_finite() {
-            return Err(format!(
-                "RSU location 必须为有限数: [{}, {}]",
-                rsu.x, rsu.y
-            ));
-        }
-        if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
-            return Err(format!("RSU radius 必须为有限正数: {}", rsu.radius));
-        }
-        if !self.routes.iter().any(|route| route.road_no == rsu.road_no) {
-            return Err(format!("RSU 引用不存在的路段: {}", rsu.road_no));
-        }
-        Ok(())
+        self.rsu_table().remove()
     }
 
     /// 新增绿化带（写到 `<greenbelts>` 末尾；段不存在则创建）。
@@ -2630,12 +2467,12 @@ const EDIT_TABLE_SECTIONS: &[&str] = &[
     "lanes",
     "connectors",
     "nodes",
-    "nonMotorizedVehicles",
+    <NmvInputEdit as table_family::SectionRow>::SECTION,
     <CarInputEdit as table_family::SectionRow>::SECTION,
     <CapturePointEdit as table_family::SectionRow>::SECTION,
     <SignalTimingEdit as table_family::SectionRow>::SECTION,
     "carRoutes",
-    "rsus",
+    <RsuEdit as table_family::LastValidRow>::SECTION,
     <GreenbeltEdit as table_family::SectionRow>::SECTION,
     <TransectEdit as table_family::SectionRow>::SECTION,
     "queueCounters",
@@ -2827,30 +2664,6 @@ fn find_node_element_mut(doc: &mut NetworkDoc, num: i32) -> Option<&mut XmlEleme
         }
         _ => None,
     })
-}
-
-fn read_nmv_inputs(doc: &NetworkDoc) -> Result<Vec<NmvInputEdit>, String> {
-    let Some(section) = doc.section("nonMotorizedVehicles") else {
-        return Ok(Vec::new());
-    };
-    let mut inputs = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "nonMotorizedVehInput" {
-            continue;
-        }
-        inputs.push(NmvInputEdit {
-            start_time: required_i32(element, "startTime")?,
-            end_time: required_i32(element, "endTime")?,
-            road_no: required_i32(element, "roadNo")?,
-            fino: required_i32(element, "fino")?,
-            fi_name: element.attr("fiName").unwrap_or_default().to_string(),
-            volume: required_i32(element, "volume")?,
-        });
-    }
-    Ok(inputs)
 }
 
 /// 严格解析「独立配时 XML」里的信号配时表：先全部读取并校验字段/重复键，不做任何文档改动。
@@ -3230,21 +3043,6 @@ fn new_lane_element(
     element
 }
 
-fn nmv_element(input: &NmvInputEdit) -> XmlElement {
-    let mut element = XmlElement::new("nonMotorizedVehInput");
-    apply_nmv_attrs(&mut element, input);
-    element
-}
-
-fn apply_nmv_attrs(element: &mut XmlElement, input: &NmvInputEdit) {
-    element.set_attr("startTime", input.start_time.to_string());
-    element.set_attr("endTime", input.end_time.to_string());
-    element.set_attr("roadNo", input.road_no.to_string());
-    element.set_attr("fino", input.fino.to_string());
-    element.set_attr("fiName", input.fi_name.clone());
-    element.set_attr("volume", input.volume.to_string());
-}
-
 /// 取顶层 section，不存在则在 `<root>` 末尾创建。
 fn ensure_section<'a>(doc: &'a mut NetworkDoc, name: &str) -> Result<&'a mut XmlElement, String> {
     if doc.section(name).is_none() {
@@ -3306,68 +3104,6 @@ fn remove_section_child(doc: &mut NetworkDoc, section_name: &str, tag: &str, ind
         remove_first_section(doc, section_name);
     }
     removed
-}
-
-/// 读取 `<rsus>` 下的主 RSU（最后一条有效 `<rsu>`）及其在 `<rsu>` 子元素中的序号。
-///
-/// 口径逐项对齐 `Network::handle_rsu`（`src/network.rs`）：
-/// - `location`：去 `[` `]` 后按 `,` 分割，`filter_map(parse::<f64>)`；不足 2 个 ⇒ 该条无效；
-/// - `radius`：解析失败回落 0.0（⇒ 无效）；`rsuName` 为空 ⇒ 无效；
-/// - `rsuNo` 缺省/坏值回落 1，`roadNo` 缺省/坏值回落 0，`status` 缺省/非 `"true"` ⇒ false
-///   （`Network::handle_rsu` 的 `attr_bool` 是 `s.to_lowercase() == "true"`，缺省才为 true）；
-/// - 多条有效时后者覆盖前者。
-fn read_rsu(doc: &NetworkDoc) -> (Option<RsuEdit>, usize) {
-    let Some(section) = doc.section("rsus") else {
-        return (None, 0);
-    };
-    let mut main = (None, 0);
-    for (index, node) in section.children.iter().enumerate() {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "rsu" {
-            continue;
-        }
-        let name = element.attr("rsuName").unwrap_or_default().to_string();
-        let loc = element.attr("location").unwrap_or_default();
-        let xy: Vec<f64> = loc
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .split(',')
-            .map(str::trim)
-            .filter_map(|v| v.parse::<f64>().ok())
-            .collect();
-        let radius = element
-            .attr("radius")
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .unwrap_or(0.0);
-        if xy.len() < 2 || radius <= 0.0 || name.is_empty() {
-            continue;
-        }
-        main = (
-            Some(RsuEdit {
-                name,
-                rsu_no: element
-                    .attr("rsuNo")
-                    .and_then(|v| v.trim().parse::<i32>().ok())
-                    .unwrap_or(1),
-                x: xy[0],
-                y: xy[1],
-                radius,
-                road_no: element
-                    .attr("roadNo")
-                    .and_then(|v| v.trim().parse::<i32>().ok())
-                    .unwrap_or(0),
-                enabled: element
-                    .attr("status")
-                    .map(|v| v.to_lowercase() == "true")
-                    .unwrap_or(true),
-            }),
-            index,
-        );
-    }
-    main
 }
 
 /// 嵌套段 `<outer>/<inner>` 的不可变引用（`outer` 或 `inner` 不存在 ⇒ `None`）。
@@ -3590,24 +3326,6 @@ fn apply_zebra_crossing_attrs(element: &mut XmlElement, crossing: &ZebraCrossing
     }
     element.set_attr("area1Id", crossing.area1_id.to_string());
     element.set_attr("area2Id", crossing.area2_id.to_string());
-}
-
-fn rsu_element(rsu: &RsuEdit) -> XmlElement {
-    let mut element = XmlElement::new("rsu");
-    apply_rsu_attrs(&mut element, rsu);
-    element
-}
-
-fn apply_rsu_attrs(element: &mut XmlElement, rsu: &RsuEdit) {
-    element.set_attr("rsuName", rsu.name.clone());
-    element.set_attr("rsuNo", rsu.rsu_no.to_string());
-    element.set_attr("location", format!("[{},{}]", rsu.x, rsu.y));
-    element.set_attr("radius", rsu.radius.to_string());
-    element.set_attr("roadNo", rsu.road_no.to_string());
-    element.set_attr(
-        "status",
-        if rsu.enabled { "true" } else { "false" },
-    );
 }
 
 fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
@@ -5834,6 +5552,112 @@ mod tests {
         assert!(err.contains('2'), "错误串应给出副本数: {err}");
     }
 
+    /// T-949F：1cd6dae 预采集。更新、删末行、再新增，两个段的未知子节点处理不同。
+    #[test]
+    fn rsu_and_nmv_saved_xml_matches_pre_migration_bytes() {
+        const EXPECTED: [&str; 3] = [
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/>
+  </routes>
+  <rsus>
+    <rsu rsuName="A&amp;B" roadNo="1" location="[1,2]" radius="3" keep="k" rsuNo="1" status="false"/>
+    <x/>
+  </rsus>
+  <nonMotorizedVehicles>
+    <x/>
+    <nonMotorizedVehInput startTime="1" endTime="8" roadNo="1" fino="2" volume="5" keep="v" fiName=" 骑行 "/>
+  </nonMotorizedVehicles>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/>
+  </routes>
+  <rsus>
+    <x/>
+  </rsus>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/>
+  </routes>
+  <rsus>
+    <x/>
+    <rsu rsuName="A&amp;B" rsuNo="1" location="[1,2]" radius="3" roadNo="1" status="false"/>
+  </rsus>
+  <nonMotorizedVehicles>
+    <nonMotorizedVehInput startTime="1" endTime="8" roadNo="1" fino="2" fiName=" 骑行 " volume="5"/>
+  </nonMotorizedVehicles>
+</root>
+"#,
+        ];
+        fn check(m: &NetworkEditModel, index: usize) {
+            let saved = m.doc().to_xml();
+            assert_eq!(saved, EXPECTED[index]);
+            let reopened = NetworkEditModel::from_text(&saved).unwrap();
+            assert_eq!(reopened.rsu(), m.rsu());
+            assert_eq!(reopened.nmv_inputs(), m.nmv_inputs());
+        }
+
+        let xml = concat!(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/></routes>"#,
+            r#"<rsus><rsu rsuName="A" roadNo="1" location="[1,2]" radius="3" keep="k"/><x/></rsus>"#,
+            r#"<nonMotorizedVehicles><x/><nonMotorizedVehInput startTime="1" endTime="8" roadNo="1" fino="2" volume="5" keep="v"/></nonMotorizedVehicles></root>"#,
+        );
+        let mut m = NetworkEditModel::from_text(xml).unwrap();
+        let mut r = m.rsu().unwrap().clone();
+        let mut n = m.nmv_inputs()[0].clone();
+        r.name = "A&B".into();
+        r.enabled = false;
+        n.fi_name = " 骑行 ".into();
+        m.update_rsu(r.clone()).unwrap();
+        m.update_nmv_input(0, n.clone()).unwrap();
+        check(&m, 0);
+        m.remove_rsu().unwrap();
+        m.remove_nmv_input(0).unwrap();
+        check(&m, 1);
+        m.add_rsu(r.clone()).unwrap();
+        m.add_nmv_input(n.clone()).unwrap();
+        check(&m, 2);
+    }
+
+    #[test]
+    fn rsu_add_after_invalid_row_counts_only_same_named_elements() {
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/></routes><rsus><x/><rsu rsuName="bad" location="[1]" radius="3"/></rsus></root>"#;
+        let mut m = NetworkEditModel::from_text(xml).unwrap();
+        let original = m.doc().to_xml();
+        assert!(m.rsu().is_none());
+        let row = RsuEdit {
+            name: "new".into(), rsu_no: 1, x: 1.0, y: 2.0, radius: 3.0, road_no: 1, enabled: true,
+        };
+        m.add_rsu(row.clone()).unwrap();
+        assert_eq!(m.rsu(), Some(&row));
+        m.remove_rsu().unwrap();
+        assert!(m.rsu().is_none());
+        assert_eq!(m.doc().to_xml(), original);
+    }
+
+    #[test]
+    fn nmv_update_checks_route_after_fields_and_preserves_both_views_on_failure() {
+        let mut m = model();
+        let before = m.doc().to_xml();
+        let rows = m.nmv_inputs().to_vec();
+        let mut bad = rows[0].clone();
+        bad.road_no = 99;
+        assert_eq!(m.update_nmv_input(0, bad.clone()).unwrap_err(), "NMV 输入引用不存在的路段: 99");
+        bad.start_time = -1;
+        assert_eq!(m.update_nmv_input(0, bad.clone()).unwrap_err(), "NMV startTime 不能为负: -1");
+        assert_eq!(m.update_nmv_input(1, bad).unwrap_err(), "NMV 输入索引越界: 1");
+        assert_eq!(m.nmv_inputs(), rows);
+        assert_eq!(m.doc().to_xml(), before);
+        assert!(!m.dirty());
+    }
+
     #[test]
     fn rsu_view_update_add_remove_and_unknown_attrs_are_preserved() {
         let xml = r#"<root>
@@ -5996,6 +5820,52 @@ mod tests {
         let rsu = model.rsu().expect("有效 RSU");
         assert_eq!(rsu.rsu_no, 1);
         assert!(rsu.enabled, "缺 status 默认启用");
+    }
+
+    /// TD-256：未知兄弟不占序号，坏 RSU 占序号但不能接任。
+    #[test]
+    fn rsu_mixed_children_update_targets_last_valid_even_before_invalid_tail() {
+        let xml = concat!(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/></routes>"#,
+            r#"<rsus><x/><rsu rsuName="first" location="[1,2]" radius="1"/><rsu/>"#,
+            r#"<rsu rsuName="main" location="[3,4]" radius="2" roadNo="1" keep="yes"><child/></rsu>"#,
+            r#"<rsu rsuName="bad"/></rsus></root>"#,
+        );
+        let mut m = NetworkEditModel::from_text(xml).unwrap();
+        let mut row = m.rsu().unwrap().clone();
+        assert_eq!(row.name, "main");
+        row.name = "changed".into();
+        m.update_rsu(row.clone()).unwrap();
+        let saved = m.doc().to_xml();
+        assert!(!saved.contains(r#"rsuName="main""#), "{saved}");
+        assert!(saved.contains(r#"<rsu rsuName="bad"/>"#));
+        assert!(saved.contains(r#"keep="yes""#) && saved.contains("<child/>"));
+        assert_eq!(NetworkEditModel::from_text(&saved).unwrap().rsu(), Some(&row));
+        m.remove_rsu().unwrap();
+        assert_eq!(m.rsu().unwrap().name, "first");
+        m.remove_rsu().unwrap();
+        assert!(m.rsu().is_none());
+        let saved = m.doc().to_xml();
+        assert!(saved.contains("<x/>") && saved.contains("<rsu/>"));
+        assert!(saved.contains(r#"<rsu rsuName="bad"/>"#));
+    }
+
+    #[test]
+    fn rsu_mixed_children_remove_and_readd_preserve_non_rows() {
+        for sibling in ["<x/>", "<!--before-->", "<x><rsu/></x>"] {
+            let xml = format!(r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;10,0,0]"/></routes><rsus>{sibling}<rsu rsuName="A" location="[1,2]" radius="3" roadNo="1"/></rsus></root>"#);
+            let mut m = NetworkEditModel::from_text(&xml).unwrap();
+            let mut row = m.rsu().unwrap().clone();
+            m.remove_rsu().unwrap();
+            assert!(m.dirty() && m.rsu().is_none());
+            let empty = m.doc().to_xml();
+            m.add_rsu(row.clone()).unwrap();
+            row.name = "B".into();
+            m.update_rsu(row.clone()).unwrap();
+            assert_eq!(NetworkEditModel::from_text(&m.doc().to_xml()).unwrap().rsu(), Some(&row));
+            m.remove_rsu().unwrap();
+            assert_eq!(m.doc().to_xml(), empty);
+        }
     }
 
     #[test]
@@ -7692,6 +7562,9 @@ mod tests {
         use super::table_family::{AttrDecl, AttrKind, RootLastRow, SectionRow, TableRow};
         fn assert_root_last<T: RootLastRow>() {}
         fn assert_section<T: SectionRow>() {}
+        fn assert_last_valid<T: super::table_family::LastValidRow>() {}
+        assert_last_valid::<RsuEdit>();
+        assert_section::<NmvInputEdit>();
         assert_root_last::<TrunkLineEdit>();
         assert_section::<DroneRouteEdit>();
         assert_section::<QueueCounterEdit>();
@@ -7706,6 +7579,22 @@ mod tests {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
         }
         use AttrKind::{OptionalF64, OptionalI32, Text};
+        assert_eq!(
+            schema(RsuEdit::ATTRS),
+            [
+                ("rsuName", Text), ("rsuNo", AttrKind::I32OrOne),
+                ("location", AttrKind::LocationXY), ("radius", AttrKind::F64OrZero),
+                ("roadNo", AttrKind::I32OrZero), ("status", AttrKind::BoolOrTrue),
+            ]
+        );
+        assert_eq!(
+            schema(NmvInputEdit::ATTRS),
+            [
+                ("startTime", AttrKind::RequiredI32), ("endTime", AttrKind::RequiredI32),
+                ("roadNo", AttrKind::RequiredI32), ("fino", AttrKind::RequiredI32),
+                ("fiName", Text), ("volume", AttrKind::RequiredI32),
+            ]
+        );
         assert_eq!(
             schema(CarInputEdit::ATTRS),
             [

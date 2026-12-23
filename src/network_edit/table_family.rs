@@ -4,15 +4,13 @@
 //! `declare_table_family!` 的单份声明生成；引擎（本模块的 `read_root_last` / `read_sectioned` /
 //! `row_element`）承担遍历、段定位、元素创建与属性写回，族声明绑定模型字段与语义校验器。
 //!
-//! 形态在**类型层**分流：`RootLastRow`（`<root>` 直接子元素，多条取最后一条）与
-//! `SectionRow`（顶层段内行列表）是两个标记 trait，引擎函数按 trait 取参 ⇒
-//! 「Section 族的行用 `read_root_last` 读」这种错配是**编译错误**，不是静默空表。
-//!
-//! 各族的写操作由 RootTable / SectionTable 持有文档与视图的独占借用，统一提交。
+//! `RootLastRow` 取根级末行，`SectionRow` 读取段内列表，`LastValidRow` 取段内末条有效行。
+//! 形态约束读取结果类型，各表写入时独占借用文档与视图，统一提交。
 
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
+    NmvInputEdit, RsuEdit,
     CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32, remove_section_child,
     validate_signal_timing_fields,
     DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
@@ -34,6 +32,15 @@ pub(super) enum AttrKind {
     RequiredI32,
     /// 缺失读作 0，存在但不是合法 i32 时保留解析错误。
     OptionalI32,
+    /// 容错整数，缺失或解析失败分别回落到 1 或 0。
+    I32OrOne,
+    I32OrZero,
+    /// 容错浮点数，解析失败回落到 0。
+    F64OrZero,
+    /// location 中前两个可解析的数，不足两个时跳过该行。
+    LocationXY,
+    /// 缺失启用，显式值忽略大小写匹配 true。
+    BoolOrTrue,
     /// 可选数值：缺失 ⇒ `0.0`；非数值或非有限（`NaN`/`inf`）⇒ `Err`（`optional_f64`）。
     OptionalF64,
     /// 点列缺失读为空，写回时规范化为带 z 坐标的折线。
@@ -64,11 +71,11 @@ pub(super) trait TableRow: Sized {
     #[cfg_attr(not(test), allow(dead_code))]
     const ATTRS: &'static [AttrDecl];
 
-    /// 从行元素读出一行；每个属性的口径由 `ATTRS` 里对应的 `kind` 决定。
-    ///
-    /// # Errors
-    /// 必填整数缺失/非法、可选数值非法或非有限时返回错误串（含 `<tag>` 与属性名）。
-    fn read_element(element: &XmlElement) -> Result<Self, String>;
+    /// 普通行返回 Result 并传播坏属性错误，容错主行返回 Option 表示是否参与接任。
+    type Parsed;
+
+    /// 按声明解码单个同名元素。
+    fn read_element(element: &XmlElement) -> Self::Parsed;
 
     /// 把本行写回既有元素：只改 `ATTRS` 声明的属性，未知属性与子节点原样保留。
     fn write_attrs(&self, element: &mut XmlElement);
@@ -77,7 +84,14 @@ pub(super) trait TableRow: Sized {
 /// 形态标记：`<root>` 直接子元素，同名多条时**最后一条**生效，序号 = 同名元素序号（0 基）。
 ///
 /// 与 [`SectionRow`] 互斥，只由 `declare_table_family!` 的 `shape: root_last` 生成。
-pub(super) trait RootLastRow: TableRow {}
+pub(super) trait RootLastRow: TableRow<Parsed = Result<Self, String>> {}
+
+/// 段内主行独立于普通列表。坏行仍占同名序号，不参与主行选择。
+pub(super) trait LastValidRow: TableRow<Parsed = Option<Self>> {
+    const SECTION: &'static str;
+    const ABSENT: &'static str;
+    const DUPLICATE: &'static str;
+}
 
 /// 仅兼容旧表的末行清理规则。新表默认保留未知兄弟节点。
 pub(super) enum SectionCleanup {
@@ -88,7 +102,7 @@ pub(super) enum SectionCleanup {
 /// 形态标记：顶层段内行列表（`<root><段><行 .../>…</段></root>`）；段缺失 ⇒ 空表。
 ///
 /// 与 [`RootLastRow`] 互斥，只由 `declare_table_family!` 的 `shape: section("…")` 生成。
-pub(super) trait SectionRow: TableRow {
+pub(super) trait SectionRow: TableRow<Parsed = Result<Self, String>> {
     /// 行所在顶层段名（如 `"droneRoutes"`）。
     const SECTION: &'static str;
     /// 何时连同根下的段一起删除。
@@ -204,6 +218,74 @@ impl<T: RootLastRow> RootTable<'_, T> {
         *self.doc = candidate;
         *self.current = main;
         *self.index = ordinal;
+        *self.dirty = true;
+        Ok(())
+    }
+}
+
+/// TD-256：先按同名直接子元素编号，再筛有效行。物理位置不能传给按同名序号定位的写路径。
+pub(super) fn read_last_valid<T: LastValidRow>(doc: &NetworkDoc) -> (Option<T>, usize) {
+    let Some(section) = doc.section(T::SECTION) else {
+        return (None, 0);
+    };
+    let mut main = (None, 0);
+    for (ordinal, (_, element)) in matching_children(section, T::TAG).enumerate() {
+        if let Some(row) = T::read_element(element) {
+            main = (Some(row), ordinal);
+        }
+    }
+    main
+}
+
+/// 段内主行。删除后的接任只筛选候选行，不会出现根级末行的重读错误。
+pub(super) struct LastValidTable<'a, T> {
+    doc: &'a mut NetworkDoc,
+    current: &'a mut Option<T>,
+    index: &'a mut usize,
+    dirty: &'a mut bool,
+    ctx: ValidateCtx<'a>,
+    validate: fn(&T, &ValidateCtx<'_>) -> Result<(), String>,
+}
+
+impl<T: LastValidRow> LastValidTable<'_, T> {
+    fn current_index(&self) -> Result<usize, String> {
+        self.current.as_ref().map(|_| *self.index).ok_or_else(|| T::ABSENT.into())
+    }
+
+    /// 仅在没有有效主行时追加，已有的无效同名行也计入序号。
+    pub(super) fn add(self, row: T) -> Result<(), String> {
+        if self.current.is_some() {
+            return Err(T::DUPLICATE.into());
+        }
+        (self.validate)(&row, &self.ctx)?;
+        let section = ensure_section(self.doc, T::SECTION)?;
+        *self.index = matching_children(section, T::TAG).count();
+        section.children.push(XmlNode::Element(row_element(&row)));
+        *self.current = Some(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 更新当前主行，保留未知属性和子节点。
+    pub(super) fn update(self, row: T) -> Result<(), String> {
+        let index = self.current_index()?;
+        (self.validate)(&row, &self.ctx)?;
+        let element = self.doc.section_mut(T::SECTION)
+            .and_then(|section| nth_child_element_mut(section, T::TAG, index))
+            .ok_or_else(|| missing::<T>(index))?;
+        row.write_attrs(element);
+        *self.current = Some(row);
+        *self.dirty = true;
+        Ok(())
+    }
+
+    /// 仅移除主行，保留含未知节点的段，并重新选择接任者。
+    pub(super) fn remove(self) -> Result<(), String> {
+        let index = self.current_index()?;
+        if !remove_section_child_preserving_unknown(self.doc, T::SECTION, T::TAG, index) {
+            return Err(missing::<T>(index));
+        }
+        (*self.current, *self.index) = read_last_valid::<T>(self.doc);
         *self.dirty = true;
         Ok(())
     }
@@ -332,6 +414,60 @@ fn validate_drone_route(
     }
     if previous.is_none_or(|old| route.end != old.end) {
         validate_xml_text(&route.end, "无人机航线终点")?;
+    }
+    Ok(())
+}
+
+fn validate_nmv_input(
+    input: &NmvInputEdit,
+    _rows: &[NmvInputEdit],
+    _index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&input.fi_name, "NMV 名称")?;
+    if input.start_time < 0 {
+        return Err(format!("NMV startTime 不能为负: {}", input.start_time));
+    }
+    if input.end_time < input.start_time {
+        return Err(format!(
+            "NMV endTime({}) 不能早于 startTime({})",
+            input.end_time, input.start_time
+        ));
+    }
+    if input.fino <= 0 {
+        return Err(format!("NMV fino 必须为正整数: {}", input.fino));
+    }
+    if input.volume < 0 {
+        return Err(format!("NMV volume 不能为负: {}", input.volume));
+    }
+    if input.road_no <= 0 {
+        return Err(format!("NMV roadNo 必须为正整数: {}", input.road_no));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == input.road_no) {
+        return Err(format!("NMV 输入引用不存在的路段: {}", input.road_no));
+    }
+    Ok(())
+}
+
+fn validate_rsu(rsu: &RsuEdit, ctx: &ValidateCtx<'_>) -> Result<(), String> {
+    validate_xml_text(&rsu.name, "RSU 名称")?;
+    if rsu.name.trim().is_empty() {
+        return Err("RSU 名称不能为空".into());
+    }
+    if rsu.rsu_no <= 0 {
+        return Err(format!("RSU rsuNo 必须为正整数: {}", rsu.rsu_no));
+    }
+    if !rsu.x.is_finite() || !rsu.y.is_finite() {
+        return Err(format!(
+            "RSU location 必须为有限数: [{}, {}]",
+            rsu.x, rsu.y
+        ));
+    }
+    if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
+        return Err(format!("RSU radius 必须为有限正数: {}", rsu.radius));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == rsu.road_no) {
+        return Err(format!("RSU 引用不存在的路段: {}", rsu.road_no));
     }
     Ok(())
 }
@@ -648,10 +784,32 @@ pub(super) fn row_element<T: TableRow>(row: &T) -> XmlElement {
     element
 }
 
+/// 只取前两个可解析分量，沿用编辑器对坏分量的容忍行为。
+fn location_xy(raw: &str) -> Option<(f64, f64)> {
+    let mut values = raw.trim().trim_start_matches('[').trim_end_matches(']')
+        .split(',').filter_map(|v| v.trim().parse().ok());
+    Some((values.next()?, values.next()?))
+}
+
 /// 单字段读取表达式：`kind` 决定走哪条既有 helper（口径与迁移前逐字一致）。
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! read_field {
+    ($element:expr, $attr:literal, I32OrOne) => {
+        $element.attr($attr).and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(1)
+    };
+    ($element:expr, $attr:literal, I32OrZero) => {
+        $element.attr($attr).and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0)
+    };
+    ($element:expr, $attr:literal, F64OrZero) => {
+        $element.attr($attr).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0)
+    };
+    ($element:expr, $attr:literal, LocationXY) => {
+        location_xy($element.attr($attr)?)?
+    };
+    ($element:expr, $attr:literal, BoolOrTrue) => {
+        $element.attr($attr).is_none_or(|v| v.to_lowercase() == "true")
+    };
     ($element:expr, $attr:literal, OptionalI32) => {
         optional_i32($element, $attr)?.unwrap_or(0)
     };
@@ -673,20 +831,18 @@ macro_rules! read_field {
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! write_field {
-    ($element:expr, $attr:literal, OptionalI32, $value:expr) => {
-        $element.set_attr($attr, $value.to_string())
+    ($element:expr, $attr:literal, LocationXY, $x:expr, $y:expr) => {
+        $element.set_attr($attr, format!("[{},{}]", $x, $y))
     };
     ($element:expr, $attr:literal, Geom, $value:expr) => {
         $element.set_attr($attr, format_geom(&$value))
     };
-    ($element:expr, $attr:literal, RequiredI32, $value:expr) => {
-        $element.set_attr($attr, $value.to_string())
-    };
-    ($element:expr, $attr:literal, OptionalF64, $value:expr) => {
-        $element.set_attr($attr, $value.to_string())
-    };
     ($element:expr, $attr:literal, Text, $value:expr) => {
         $element.set_attr($attr, $value.clone())
+    };
+    // 数值和布尔值只在读侧区分容错策略。
+    ($element:expr, $attr:literal, $scalar:ident, $value:expr) => {
+        $element.set_attr($attr, $value.to_string())
     };
 }
 
@@ -695,8 +851,49 @@ macro_rules! write_field {
 /// 可选的 `write` 子句绑定模型字段和校验器，省略时只生成行编解码与形态标记。
 /// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名"), attrs: [字段: "属性" => 口径, …] });`
 /// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次；
-/// `shape` 决定生成 `impl RootLastRow`（无 `SECTION`）还是 `impl SectionRow`（带 `SECTION`）。
+/// `section_last_valid` 另绑定候选行判据，支持以 `x + y` 表示单属性对应两个字段。
 macro_rules! declare_table_family {
+    (
+        $row:ty {
+            tag: $tag:literal,
+            shape: section_last_valid($section:literal, $eligible:ident),
+            errors: ($absent:literal, $duplicate:literal),
+            write: $access:ident($current:ident, $index:ident) => $validate:ident,
+            attrs: [ $( $field:ident $(+ $second:ident)? : $attr:literal => $kind:ident ),+ $(,)? ]
+        }
+    ) => {
+        impl TableRow for $row {
+            type Parsed = Option<Self>;
+            declare_table_family!(@attrs $tag, $($field $(+ $second)? : $attr => $kind),+);
+
+            fn read_element(element: &XmlElement) -> Option<Self> {
+                $(
+                    let $field = read_field!(element, $attr, $kind);
+                    $(let ($field, $second) = $field;)?
+                )+
+                let row = Self { $($field, $($second,)?)+ };
+                $eligible(&row).then_some(row)
+            }
+        }
+        impl LastValidRow for $row {
+            const SECTION: &'static str = $section;
+            const ABSENT: &'static str = $absent;
+            const DUPLICATE: &'static str = $duplicate;
+        }
+        impl NetworkEditModel {
+            /// 借用段内主行及其文档。
+            pub(super) fn $access(&mut self) -> LastValidTable<'_, $row> {
+                LastValidTable {
+                    doc: &mut self.doc,
+                    current: &mut self.$current,
+                    index: &mut self.$index,
+                    dirty: &mut self.dirty,
+                    ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
+                    validate: $validate,
+                }
+            }
+        }
+    };
     (
         $row:ty {
             tag: $tag:literal,
@@ -770,18 +967,22 @@ macro_rules! declare_table_family {
         }
     ) => {
         impl TableRow for $row {
-            const TAG: &'static str = $tag;
-            const ATTRS: &'static [AttrDecl] = &[
-                $( AttrDecl { attr: $attr, kind: AttrKind::$kind }, )*
-            ];
+            type Parsed = Result<Self, String>;
+            declare_table_family!(@attrs $tag, $($field: $attr => $kind),*);
 
             fn read_element(element: &XmlElement) -> Result<Self, String> {
                 declare_table_family!(@read element, [$($($order),+)?], $($field: $attr => $kind),*)
             }
+        }
+    };
+    (@attrs $tag:literal, $($field:ident $(+ $second:ident)? : $attr:literal => $kind:ident),*) => {
+        const TAG: &'static str = $tag;
+        const ATTRS: &'static [AttrDecl] = &[
+            $( AttrDecl { attr: $attr, kind: AttrKind::$kind }, )*
+        ];
 
-            fn write_attrs(&self, element: &mut XmlElement) {
-                $( write_field!(element, $attr, $kind, self.$field); )*
-            }
+        fn write_attrs(&self, element: &mut XmlElement) {
+            $( write_field!(element, $attr, $kind, self.$field $(, self.$second)?); )*
         }
     };
     (@read $element:ident, [], $($field:ident: $attr:literal => $kind:ident),*) => {
@@ -794,6 +995,45 @@ macro_rules! declare_table_family {
         $(let $order = $order()?;)+
         Ok(Self { $($field),* })
     }};
+}
+
+// 保持读侧的原有排除条件，写侧由 validate_rsu 单独拒绝非有限数及纯空白名称。
+fn rsu_eligible(row: &RsuEdit) -> bool {
+    !(row.radius <= 0.0 || row.name.is_empty())
+}
+
+declare_table_family! {
+    RsuEdit {
+        tag: "rsu",
+        shape: section_last_valid("rsus", rsu_eligible),
+        errors: ("当前路网没有 RSU", "已存在主 RSU；请修改或先删除"),
+        write: rsu_table(rsu, rsu_index) => validate_rsu,
+        attrs: [
+            name: "rsuName" => Text,
+            rsu_no: "rsuNo" => I32OrOne,
+            x + y: "location" => LocationXY,
+            radius: "radius" => F64OrZero,
+            road_no: "roadNo" => I32OrZero,
+            enabled: "status" => BoolOrTrue,
+        ]
+    }
+}
+
+declare_table_family! {
+    NmvInputEdit {
+        tag: "nonMotorizedVehInput",
+        shape: section("nonMotorizedVehicles"),
+        cleanup: LastRow,
+        write: nmv_table(nmv_inputs, "NMV 输入") => validate_nmv_input,
+        attrs: [
+            start_time: "startTime" => RequiredI32,
+            end_time: "endTime" => RequiredI32,
+            road_no: "roadNo" => RequiredI32,
+            fino: "fino" => RequiredI32,
+            fi_name: "fiName" => Text,
+            volume: "volume" => RequiredI32,
+        ]
+    }
 }
 
 declare_table_family! {
