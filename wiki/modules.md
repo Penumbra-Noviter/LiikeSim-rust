@@ -9,6 +9,7 @@
 | 模块 | 只做 | 不做 |
 |---|---|---|
 | `network.rs` | XML → `Network`/`Road`/`LaneInfo`/`Connector`/`CarInput` 数据类；批次 127 / T-127C 起解析期状态收进私有 `NetworkBuilder`，按标签类别分私有方法 | 不做任何仿真推进 |
+| `network_edit.rs`（含私有子模块 `network_edit/table_family.rs`，ADR-20） | G4 路网编辑 DTO 与写侧校验的唯一 owner：`NetworkEditModel` 从 `NetworkDoc` 读可编辑表族/路段/车道/节点/连接器 DTO（20 个 `*Edit` 类型），校验后只改目标 XML 元素的属性再 `save_to` 原子写回；`save_and_validate` 先校验连接器引用 + 临时文件经 `load_network` 可读再替换；`table_family` 用 `declare_table_family!` 为 16 族（`trunkLine` / `droneRoute` / `queueCounter` / `expectedSpeed` / `greenbelt` / `transect` / `rsu` / `nonMotorizedVehInput` / `carInput` / `capturePoint` / `signalTiming` / `pedAreas` / `pedInputs` / `zebraCrossings` / `carRoutes` / `staticCarRoutes`）做形态/属性/模型字段/校验器的单份声明；明细见 `CODE_WIKI.md` §1 | 不重建整份 XML（未知元素/属性/顺序/注释/文本/CDATA 保留归 `network_doc`）、不解析路网拓扑与几何（折线/连接器曲线归 `connector_geom`）、不解释仿真语义、不进默认仿真/`Network` 解析路径（G1 零影响）；无 `LS_*` 开关 |
 | `attr_query.rs`（crate 私有，T-127A） | 协议层 `attributes` 查询契约的唯一实现：形态/全量字符串预检复用 `proto_util::string_list`、eager/lazy 白名单策略、未知属性消息 `未知{实体}参数请求: {attr}` | 不含族内属性投影与错误前缀；不是对外 `pub` 模块 |
 | `command_table.rs`（crate 私有，批次 130 / T-130A） | 协议命令表的**读写效果类型**与统一分派：`CommandHandler::{Read(fn(&Value,&Simulator)), Write(fn(&Value,&mut Simulator))}`、`dispatch(table, func, params, sim)`；8 个实体族 `COMMANDS` 共用；只读 handler 在类型层拿不到 `&mut Simulator`（删除 28 个合成包装） | 不含命令语义、不含 `result_api`/`legacy_api` 的专属签名（各留原表）、不改变命令名/响应文本 |
 | `geom.rs` | 无状态几何：反解、边界垂距、前推点、段方向角 `segment_longitudinal_radian`（`angle` 属性与轨迹/BSM 共用唯一实现）、`java_float`（委托 `java_number::round_float + float_text`，仅保留非有限值可读分支） | 不读仿真状态、不掷骰、不写任何字段、**不做 List/嵌套结构文本**（那在 `proto_util.rs` / `java_number.rs`） |
@@ -68,6 +69,8 @@
 `obstacle.rs` / `detector.rs` / `people.rs` 同层：**内核（`sim`）依赖它们、它们不依赖内核**（`rock_polygon` 只收 `&mut u64` 种子，
 LCG 本身是 `sim::lcg` 的 `pub(crate)` 单份实现）⇒ 无环；`obstacle_api` / `people_api` 才是反向依赖 `sim` 的那一层。
 `network.rs` 与 `geom.rs` **不依赖任何上层模块**（`geom` 只依赖 `network` 的类型）；
+`network_edit` 依赖 `network_doc`（原始 XML 文档模型）、`connector_geom`（折线/连接器几何）与 `network`（仅 `save_and_validate` 经 `load_network` 校验读回）；
+它只被独立 GUI crate 消费（`gui/src/road_editor.rs`），`sim` 不依赖它 ⇒ 与 `network_doc` / `connector_geom` 同属「G4 编辑面，不进默认仿真路径」；
 `vehicle_api` / `road_api` / `lane_api` / `detector_api` / `obstacle_api` / `people_api` / `result` 不反被 `sim` 依赖（方向永远是"协议层调内核"）；
 `nmv_api` 属「协议层调内核」：经 `Simulator::nmv()/nmv_mut()` 读写绑定的 `NmvRuntime`，不直接触达内核字段；
 `nmv_runtime` / `nmv_path` 与 `obstacle.rs` / `people.rs` 同层（内核依赖它们、它们不依赖内核），由 `Simulator` 持有并在 `step` 内推进；
