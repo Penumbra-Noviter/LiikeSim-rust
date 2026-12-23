@@ -47,7 +47,7 @@ MARKER_BEGIN = "<!-- doc_sync:begin {name} -->"
 MARKER_END = "<!-- doc_sync:end -->"
 
 #: 机械标记的**宿主文件**（相对仓库根）。
-#: `test_list` 单独成文件：约 700 行机器表格会把 CODE_WIKI 正文淹没
+#: `test_list` 单独成文件：逐项列出的函数位置会把 CODE_WIKI 正文淹没
 #: （2026-12-10 文档治理分卷，见 `DOCUMENTATION_STANDARDS.md` §二）。
 MARKER_FILES = {
     "src_size": "CODE_WIKI.md",
@@ -72,7 +72,7 @@ MARKER_FILES = {
 #:
 #: **标记区内引用不进入校验面**：本脚本的 `check_refs` 对每份文档先 `_strip_markers`
 #: 剥掉 `<!-- doc_sync:begin … end -->` 区块再取反引号引用。`wiki/test-list.md`
-#: **整份处于 `test_list` 标记区内** ⇒ 它的反引号路径被整块剥离，
+#: 测试条目处于 `test_list` 标记区内 ⇒ 它的反引号路径被整块剥离，
 #: **一条都不进入校验面**。把它列进 `DOCS` 的价值是：它自身作为被引用文件
 #: （`CODE_WIKI.md §9` 等指向它）时仍可校验存在性；以及标记区外若新增叙述引用即被覆盖。
 #: 校验面去重对/出现次数随文档演进，不再在注释里写死手工数字（2026-12-15 清理）。
@@ -253,11 +253,15 @@ class DocSync:
             rows = self.tests()
             if not rows:
                 return "_（当前没有测试）_"
-            lines = ["| 测试 | 位置 |", "|---|---|"]
-            lines += [f"| `{n}` | `{loc}` |" for n, loc in rows]
-            files = sorted({loc.split(":")[0] for _n, loc in rows})
-            lines.append("")
-            lines.append(f"共 **{len(rows)}** 个测试，分布在 {', '.join(f'`{f}`' for f in files)}。")
+            lines = ["行号指向 `#[test]` 标记。"]
+            previous = None
+            for test, location in rows:
+                path, line = location.rsplit(":", 1)
+                if path != previous:
+                    lines.extend(["", f"#### `{path}`", ""])
+                    previous = path
+                lines.append(f"- {line} `{test}`")
+            lines.extend(["", f"共 **{len(rows)}** 个测试。"])
             return "\n".join(lines)
 
         if name == "env_switch_count":

@@ -8,1008 +8,1169 @@
 ### 机械标记：测试清单
 
 <!-- doc_sync:begin test_list -->
-| 测试 | 位置 |
-|---|---|
-| `eager_checks_non_string_before_unknown` | `src/attr_query.rs:71` |
-| `eager_reports_first_unknown_in_request_order_with_entity` | `src/attr_query.rs:82` |
-| `missing_or_non_list_attributes_is_a_shape_error` | `src/attr_query.rs:93` |
-| `lazy_returns_names_preserving_order_and_whitelist_is_checked_by_projection` | `src/attr_query.rs:105` |
-| `check_known_reuses_the_same_message` | `src/attr_query.rs:113` |
-| `fixed_formatter_matches_std` | `src/bin/traj_diag.rs:156` |
-| `dispatch_selects_effect_variant_and_returns_none_for_unknown` | `src/command_table.rs:84` |
-| `rebuild_builds_both_indexes_consistently` | `src/detector.rs:256` |
-| `empty_table_samples_without_effect` | `src/detector.rs:292` |
-| `interval_is_half_open_at_the_end` | `src/detector.rs:314` |
-| `start_and_end_are_narrowed_to_f32_like_the_source` | `src/detector.rs:350` |
-| `average_speed_is_equal_weighted_and_order_independent` | `src/detector.rs:375` |
-| `sample_records_every_point_in_bucket_not_just_the_first` | `src/detector.rs:417` |
-| `inverted_or_zero_width_interval_records_nothing` | `src/detector.rs:437` |
-| `hostile_nan_and_infinite_values_do_not_panic` | `src/detector.rs:460` |
-| `get_data_capture_id_list_returns_java_list_text` | `src/detector_api.rs:499` |
-| `id_list_parses_to_the_expected_id_set` | `src/detector_api.rs:524` |
-| `id_list_output_is_independent_of_xml_insertion_order` | `src/detector_api.rs:535` |
-| `empty_network_returns_empty_list_and_reset_keeps_it_empty` | `src/detector_api.rs:546` |
-| `dispatch_claims_all_four_detector_commands` | `src/detector_api.rs:580` |
-| `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/detector_api.rs:603` |
-| `ac1_validation_order_matches_source` | `src/detector_api.rs:659` |
-| `ac2_statistical_attributes_validate_interval_lazily` | `src/detector_api.rs:788` |
-| `c1_param_parse_errors_use_request_failed_prefix` | `src/detector_api.rs:834` |
-| `c1_domain_errors_keep_the_family_prefix` | `src/detector_api.rs:873` |
-| `ac3_average_speed_sentinel_is_minus_one_float` | `src/detector_api.rs:914` |
-| `ac4_full_attribute_set_has_exact_keys_values_and_types` | `src/detector_api.rs:940` |
-| `ac5_unknown_attribute_reports_with_one_space_after_colon` | `src/detector_api.rs:970` |
-| `ac6_window_average_is_weighted_by_vehicle_count` | `src/detector_api.rs:989` |
-| `ac7_failure_message_echoes_user_content_verbatim` | `src/detector_api.rs:1032` |
-| `mc1_mc2_multiple_reports_missing_but_empty_list_yields_empty_object` | `src/detector_api.rs:1086` |
-| `mc3_multiple_rejects_non_list` | `src/detector_api.rs:1123` |
-| `mc4_multiple_rejects_non_number_elements` | `src/detector_api.rs:1136` |
-| `mc5_multiple_normalises_float_ids_to_int_text` | `src/detector_api.rs:1153` |
-| `ac6_get_all_returns_empty_object` | `src/detector_api.rs:1171` |
-| `ac7_get_all_has_zero_validation_before_the_loop` | `src/detector_api.rs:1198` |
-| `degenerate_commands_share_exactly_one_empty_speed_table` | `src/detector_api.rs:1251` |
-| `forward_path_points_on_single_segment_road` | `src/geom.rs:839` |
-| `forward_path_points_collects_vertices_then_one_crossing_point` | `src/geom.rs:854` |
-| `real_network_lane_midpoints_project_back_to_themselves` | `src/geom.rs:872` |
-| `forward_path_points_rejects_non_positive_distance_and_degenerate_input` | `src/geom.rs:897` |
-| `segment_longitudinal_radian_follows_the_segment_of_the_position` | `src/geom.rs:921` |
-| `segment_longitudinal_radian_handles_negative_and_degenerate_positions` | `src/geom.rs:943` |
-| `lane_polyline_len_is_the_geometric_polyline_length` | `src/geom.rs:971` |
-| `lane_polyline_len_survives_degenerate_geometry` | `src/geom.rs:988` |
-| `lane_boundary_distance_of_own_lane_is_half_width` | `src/geom.rs:1007` |
-| `lane_boundary_distance_uses_vehicle_position_and_side_sign` | `src/geom.rs:1025` |
-| `lane_boundary_distance_picks_segment_by_vehicle_position` | `src/geom.rs:1040` |
-| `lane_boundary_distance_rejects_unknown_lane_and_non_finite` | `src/geom.rs:1063` |
-| `project_to_connector_reports_progress_inside_corridor` | `src/geom.rs:1086` |
-| `project_to_connector_clamps_progress_to_corridor_ends` | `src/geom.rs:1104` |
-| `project_to_connector_skips_unresolvable_connectors` | `src/geom.rs:1116` |
-| `connector_endpoint_len_is_straight_line_between_lane_ends` | `src/geom.rs:1145` |
-| `connector_endpoint_len_uses_third_point_branch_at_turnaround` | `src/geom.rs:1194` |
-| `connector_endpoint_len_uses_axis_intersection_at_mid_angle` | `src/geom.rs:1219` |
-| `connector_endpoint_len_falls_back_to_midpoint_on_degenerate_axes` | `src/geom.rs:1245` |
-| `vector_angle_deg_matches_javafx_point2d_angle` | `src/geom.rs:1268` |
-| `project_to_lane_returns_projection_without_clamping_to_declared_length` | `src/geom.rs:1292` |
-| `project_to_lane_boundary_between_lanes_belongs_to_no_lane` | `src/geom.rs:1308` |
-| `project_to_lane_breaks_cross_edge_overlaps_by_distance_then_ids` | `src/geom.rs:1329` |
-| `project_to_lane_rejects_points_outside_network_and_non_finite` | `src/geom.rs:1352` |
-| `project_to_lane_handles_degenerate_geometry_without_panicking` | `src/geom.rs:1365` |
-| `lane_center_offset_places_lane_centers_symmetrically` | `src/geom.rs:1399` |
-| `lane_center_offset_survives_degenerate_roads` | `src/geom.rs:1413` |
-| `java_float_matches_ticket_literals` | `src/geom.rs:1427` |
-| `java_float_keeps_non_finite_readable` | `src/geom.rs:1443` |
-| `java_float_matches_java_round_float_oracle_cases` | `src/geom.rs:1455` |
-| `threshold_speed_itself_is_not_halted` | `src/halt.rs:82` |
-| `just_below_threshold_is_halted` | `src/halt.rs:88` |
-| `negative_speed_is_halted` | `src/halt.rs:94` |
-| `narrowing_to_f32_keeps_the_original_float_value_comparison` | `src/halt.rs:103` |
-| `nan_speed_is_not_halted` | `src/halt.rs:119` |
-| `round_float_uses_f32_arithmetic_and_f32_text` | `src/java_number.rs:277` |
-| `round_float_saturates_at_java_int_max` | `src/java_number.rs:323` |
-| `round_double_matches_java_math_round_long_saturation` | `src/java_number.rs:361` |
-| `round_double_half_values_go_toward_positive_infinity` | `src/java_number.rs:412` |
-| `round_double_is_not_round_float` | `src/java_number.rs:463` |
-| `round_double_saturation_forms_coincide_across_band` | `src/java_number.rs:528` |
-| `float_text_keeps_java_float_to_string_shape` | `src/java_number.rs:633` |
-| `dispatch_claims_all_six_lane_commands` | `src/lane_api.rs:581` |
-| `dispatch_does_not_claim_road_or_unknown_commands` | `src/lane_api.rs:597` |
-| `lane_id_list_is_java_list_text` | `src/lane_api.rs:618` |
-| `lane_id_list_uses_its_own_prefix` | `src/lane_api.rs:633` |
-| `lane_id_list_handles_empty_table_and_float_edge_id` | `src/lane_api.rs:645` |
-| `lane_id_list_rejects_bad_edge_ids_without_panicking` | `src/lane_api.rs:676` |
-| `fixture_matches_real_lane_counts` | `src/lane_api.rs:698` |
-| `lane_length_rounding_uses_long_saturation` | `src/lane_api.rs:717` |
-| `speed_limit_one_billion_reads_back_as_214748_36` | `src/lane_api.rs:745` |
-| `empty_attributes_yield_empty_object` | `src/lane_api.rs:764` |
-| `lane_length_is_geometry_for_all_eleven_lanes` | `src/lane_api.rs:781` |
-| `lane_length_differs_from_road_length_attribute` | `src/lane_api.rs:828` |
-| `all_seven_lane_attributes_are_present` | `src/lane_api.rs:864` |
-| `is_open_is_integer_not_bool` | `src/lane_api.rs:895` |
-| `vehicle_type_restriction_is_double_array` | `src/lane_api.rs:930` |
-| `vehicle_stats_exclude_transfer_and_use_strict_threshold` | `src/lane_api.rs:985` |
-| `empty_lane_reports_minus_one_average_speed` | `src/lane_api.rs:1017` |
-| `error_strings_match_golden_verbatim` | `src/lane_api.rs:1036` |
-| `validation_order_is_edge_then_lane_then_attributes` | `src/lane_api.rs:1085` |
-| `all_lanes_info_is_two_level_nested` | `src/lane_api.rs:1106` |
-| `all_lanes_info_error_strings` | `src/lane_api.rs:1150` |
-| `all_lanes_info_attributes_error_is_lazy` | `src/lane_api.rs:1179` |
-| `write_success_strings_match_golden` | `src/lane_api.rs:1199` |
-| `write_failure_prefixes_match_golden` | `src/lane_api.rs:1221` |
-| `writes_validate_edge_before_lane` | `src/lane_api.rs:1244` |
-| `set_lane_open_accepts_int_and_float_forms` | `src/lane_api.rs:1263` |
-| `restriction_rejects_non_numeric_elements` | `src/lane_api.rs:1283` |
-| `writes_round_trip_through_the_overlay` | `src/lane_api.rs:1307` |
-| `falsify_speed_limit_hostile_values` | `src/lane_api.rs:1351` |
-| `falsify_is_open_two_means_open` | `src/lane_api.rs:1403` |
-| `falsify_is_open_fractional_is_rejected` | `src/lane_api.rs:1440` |
-| `falsify_non_string_attribute_element` | `src/lane_api.rs:1466` |
-| `falsify_closing_lane_does_not_evict_vehicles` | `src/lane_api.rs:1481` |
-| `falsify_hostile_params_never_panic` | `src/lane_api.rs:1507` |
-| `empty_overlay_returns_caller_defaults` | `src/lane_state.rs:220` |
-| `set_speed_limit_round_trips_and_isolates_lanes` | `src/lane_state.rs:232` |
-| `set_open_round_trips_and_isolates_lanes` | `src/lane_state.rs:244` |
-| `banned_types_and_is_banned_semantics` | `src/lane_state.rs:258` |
-| `speed_limit_stores_hostile_values_verbatim` | `src/lane_state.rs:280` |
-| `emergency_defaults_false_and_round_trips` | `src/lane_state.rs:300` |
-| `partial_write_keeps_other_fields_on_caller_defaults` | `src/lane_state.rs:317` |
-| `hostile_keys_do_not_collide` | `src/lane_state.rs:336` |
-| `simulation_speed_and_time_texts_are_locked` | `src/legacy_api.rs:338` |
-| `get_single_vehicle_info_missing_vehicle_returns_legacy_error` | `src/legacy_api.rs:353` |
-| `set_rsu_speed_limit_success_submits_target` | `src/legacy_api.rs:363` |
-| `get_rsu_received_bsms_projects_messages_attributes_and_status` | `src/legacy_api.rs:377` |
-| `bsm_cursor_is_exclusive_and_next_sequence_holds_when_no_new_messages` | `src/legacy_api.rs:438` |
-| `serve_args_missing_value_is_rejected_for_every_valued_flag` | `src/main.rs:255` |
-| `serve_usage_text_is_the_documented_one` | `src/main.rs:289` |
-| `serve_args_rejects_invalid_port_values` | `src/main.rs:303` |
-| `serve_args_rejects_equals_form_for_every_valued_flag` | `src/main.rs:327` |
-| `serve_args_rejects_flag_like_values_for_every_valued_flag` | `src/main.rs:355` |
-| `serve_args_keeps_single_dash_values_and_equals_inside_values` | `src/main.rs:382` |
-| `serve_args_keeps_defaults_and_accepts_port_zero` | `src/main.rs:410` |
-| `decodes_base64_and_parses_roads` | `src/network.rs:1052` |
-| `parse_network_text_accepts_a_base64_string_with_surrounding_whitespace` | `src/network.rs:1074` |
-| `parse_network_text_accepts_a_plain_xml_string_without_a_file` | `src/network.rs:1089` |
-| `route_name_attribute_is_preserved_per_road` | `src/network.rs:1119` |
-| `route_name_defaults_to_empty_when_attribute_absent` | `src/network.rs:1136` |
-| `pos_within_road_covers_closed_interval_boundaries` | `src/network.rs:1156` |
-| `pos_within_road_treats_nan_as_outside` | `src/network.rs:1169` |
-| `parse_connector_records_link_index_and_kind` | `src/network.rs:1210` |
-| `highm_connectors_expose_link_index_and_kind` | `src/network.rs:1236` |
-| `signal_phase_records_offset_and_int_duration` | `src/network.rs:1269` |
-| `connector_and_signal_timing_fall_back_on_missing_or_malformed_values` | `src/network.rs:1288` |
-| `capture_point_specs_are_parsed_field_by_field` | `src/network.rs:1327` |
-| `absent_data_capture_points_section_leaves_capture_points_empty` | `src/network.rs:1360` |
-| `malformed_capture_point_attributes_fall_back_without_panic` | `src/network.rs:1382` |
-| `capture_point_id_list_is_ascending_and_independent_of_xml_order` | `src/network.rs:1443` |
-| `real_network_connector_signal_facts_match_sample` | `src/network.rs:1477` |
-| `node_id_is_parsed_from_the_lane_attribute` | `src/network.rs:1518` |
-| `every_parsed_lane_has_a_node_id` | `src/network.rs:1550` |
-| `node_id_is_zero_without_lane_elements` | `src/network.rs:1610` |
-| `fallback_lanes_do_not_carry_parsed_node_ids` | `src/network.rs:1647` |
-| `real_network_lane_node_id_set_matches_the_ticket` | `src/network.rs:1683` |
-| `parsed_road_length_is_the_geom_polyline_length` | `src/network.rs:1734` |
-| `zero_length_geometry_falls_back_to_attribute_length_with_warning` | `src/network.rs:1791` |
-| `route_without_polyline_geometry_is_not_admitted` | `src/network.rs:1838` |
-| `parsed_connector_length_is_endpoint_geometry_not_attribute` | `src/network.rs:1872` |
-| `degenerate_connector_endpoints_fall_back_to_attribute_with_warning` | `src/network.rs:1907` |
-| `real_network_connector_lengths_are_geometric` | `src/network.rs:1947` |
-| `malformed_attribute_in_start_element_fails_fast_with_tag_and_reason` | `src/network.rs:2114` |
-| `malformed_attribute_in_empty_element_fails_fast_with_tag_and_reason` | `src/network.rs:2121` |
-| `unclosed_quote_tag_is_still_rejected_as_structural_error` | `src/network.rs:2129` |
-| `duplicate_attribute_fails_fast_for_start_and_empty_elements` | `src/network.rs:2137` |
-| `load_network_fails_fast_on_malformed_attribute_in_plain_xml_file` | `src/network.rs:2146` |
-| `highm_route_and_connector_fragments_parse_and_extract_sampled_fields` | `src/network.rs:2169` |
-| `highm_route_unquoted_lane_num_and_duplicate_road_no_fail_fast` | `src/network.rs:2185` |
-| `highm_connector_unquoted_to_edge_and_duplicate_to_edge_fail_fast` | `src/network.rs:2199` |
-| `bad_numeric_route_attributes_still_fall_back_after_fail_fast` | `src/network.rs:2213` |
-| `save_refuses_document_whose_attribute_has_an_illegal_xml_char` | `src/network_doc.rs:719` |
-| `parse_rejects_illegal_char_in_non_editable_nodes` | `src/network_doc.rs:740` |
-| `is_legal_xml_char_matches_the_xml_1_0_char_production` | `src/network_doc.rs:759` |
-| `save_allows_legal_control_chars_and_non_bmp_text` | `src/network_doc.rs:773` |
-| `save_guard_covers_element_name_attr_name_and_injected_comment` | `src/network_doc.rs:793` |
-| `is_legal_xml_name_matches_the_xml_1_0_name_production` | `src/network_doc.rs:828` |
-| `save_guard_covers_xml_structural_violations` | `src/network_doc.rs:840` |
-| `from_text_rejects_duplicate_attributes_at_parse_time` | `src/network_doc.rs:891` |
-| `save_guard_rejects_duplicate_attribute_names` | `src/network_doc.rs:901` |
-| `rendering_stays_infallible_and_only_saving_refuses` | `src/network_doc.rs:956` |
-| `roundtrip_preserves_unknown_elements_attrs_order_comments_and_text` | `src/network_doc.rs:963` |
-| `base64_input_is_decoded_and_reencoded_as_base64` | `src/network_doc.rs:985` |
-| `attr_and_find_helpers_edit_in_place` | `src/network_doc.rs:1000` |
-| `malformed_documents_are_rejected` | `src/network_doc.rs:1017` |
-| `save_to_roundtrips_and_leaves_no_tmp_file` | `src/network_doc.rs:1027` |
-| `default_network_if_present_roundtrips_in_both_encodings` | `src/network_doc.rs:1041` |
-| `escapes_special_characters_in_text_and_attrs` | `src/network_doc.rs:1062` |
-| `xml_attribute_resolves_shared_fields_and_rejects_unknown_names` | `src/network_edit/table_family.rs:1870` |
-| `required_i32_missing_or_bad_is_reported_with_tag_and_attr` | `src/network_edit/table_family.rs:1921` |
-| `optional_f64_missing_defaults_to_zero` | `src/network_edit/table_family.rs:1936` |
-| `optional_f64_non_finite_is_rejected` | `src/network_edit/table_family.rs:1946` |
-| `text_missing_defaults_to_empty_string` | `src/network_edit/table_family.rs:1957` |
-| `row_element_writes_attrs_in_declaration_order` | `src/network_edit/table_family.rs:1965` |
-| `write_attrs_updates_in_place_and_keeps_document_order` | `src/network_edit/table_family.rs:1984` |
-| `text_kind_preserves_surrounding_whitespace_on_read_and_write` | `src/network_edit/table_family.rs:2020` |
-| `section_table_passes_model_context_to_validator` | `src/network_edit/table_family.rs:2052` |
-| `root_last_takes_last_row_and_section_missing_is_empty` | `src/network_edit/table_family.rs:2096` |
-| `reads_routes_lanes_and_nmv_views` | `src/network_edit.rs:2861` |
-| `reads_route_type_id_with_default_zero` | `src/network_edit.rs:2877` |
-| `updates_only_target_attrs_and_preserves_unknowns` | `src/network_edit.rs:2904` |
-| `invalid_updates_leave_doc_and_dirty_unchanged` | `src/network_edit.rs:2951` |
-| `negative_zero_is_rejected_by_finite_non_negative_validators` | `src/network_edit.rs:3009` |
-| `nmv_add_update_remove_roundtrip_and_empty_section_removal` | `src/network_edit.rs:3123` |
-| `nmv_validation_rejects_bad_values_without_mutation` | `src/network_edit.rs:3173` |
-| `route_geometry_update_rewrites_geom_and_length_only` | `src/network_edit.rs:3201` |
-| `invalid_route_geometry_is_rejected_without_mutation` | `src/network_edit.rs:3256` |
-| `malformed_geom_attribute_is_reported_when_reading_doc` | `src/network_edit.rs:3291` |
-| `lane_num_outer_increase_appends_complete_default_lanes` | `src/network_edit.rs:3301` |
-| `lane_num_outer_decrease_trims_tail_and_restores` | `src/network_edit.rs:3385` |
-| `lane_num_decrease_is_blocked_by_any_connector_kind` | `src/network_edit.rs:3439` |
-| `lane_width_update_syncs_route_width_to_lane_sum` | `src/network_edit.rs:3483` |
-| `node_coords_update_touches_only_xyz_and_preserves_everything_else` | `src/network_edit.rs:3522` |
-| `node_coords_reject_unknown_node_and_non_finite_without_mutation` | `src/network_edit.rs:3583` |
-| `duplicate_node_num_is_rejected_when_reading` | `src/network_edit.rs:3608` |
-| `connector_shape_and_length_match_original_highm_fixture` | `src/network_edit.rs:3668` |
-| `connector_uturn_branch_uses_quadratic_curve` | `src/network_edit.rs:3704` |
-| `add_remove_and_rebuild_connectors` | `src/network_edit.rs:3733` |
-| `rebuild_connectors_updates_shape_after_geometry_change` | `src/network_edit.rs:3789` |
-| `connector_ref_validation_rejects_out_of_range_lane` | `src/network_edit.rs:3824` |
-| `lane_decrease_drops_referencing_connectors_but_blocks_on_rd_ramp` | `src/network_edit.rs:3835` |
-| `inner_lane_modes_remap_connector_lane_numbers` | `src/network_edit.rs:3881` |
-| `unified_lane_engine_reindexes_inner_connectors_and_updates_width` | `src/network_edit.rs:3989` |
-| `default_network_if_present_loads_edits_and_saves` | `src/network_edit.rs:4015` |
-| `save_and_validate_writes_file_under_original_wrapping` | `src/network_edit.rs:4046` |
-| `legacy_sections_preserve_edit_and_last_row_xml_bytes` | `src/network_edit.rs:4107` |
-| `car_input_reports_first_invalid_field_in_read_order` | `src/network_edit.rs:4213` |
-| `reads_car_input_capture_point_and_signal_timing_views` | `src/network_edit.rs:4228` |
-| `updates_new_tables_preserving_nested_vehicle_properties_and_unknown_attrs` | `src/network_edit.rs:4246` |
-| `adds_and_removes_new_tables_creating_and_dropping_sections` | `src/network_edit.rs:4270` |
-| `rejects_invalid_values_for_new_tables_without_side_effects` | `src/network_edit.rs:4332` |
-| `saved_new_tables_roundtrip_and_load_network_sees_car_input` | `src/network_edit.rs:4377` |
-| `imports_real_original_timing_xml_and_round_trips` | `src/network_edit.rs:4405` |
-| `signal_timing_xml_escapes_and_round_trips_special_characters` | `src/network_edit.rs:4460` |
-| `signal_timing_xml_import_accepts_base64_and_full_network_and_preserves_other_sections` | `src/network_edit.rs:4513` |
-| `signal_timing_xml_import_rejects_invalid_inputs_without_side_effects` | `src/network_edit.rs:4553` |
-| `real_four_parent_sample_with_raw_volume_over_100_stays_editable` | `src/network_edit.rs:4705` |
-| `reads_car_routes_and_static_car_routes_and_preserves_unknowns_on_update` | `src/network_edit.rs:4762` |
-| `car_route_crud_roundtrip_cascades_parent_number_and_preserves_unknown_section` | `src/network_edit.rs:4831` |
-| `invalid_car_route_and_static_route_updates_leave_state_unchanged` | `src/network_edit.rs:4935` |
-| `default_network_car_routes_if_present_load_and_save_roundtrip` | `src/network_edit.rs:5062` |
-| `duplicate_car_routes_section_is_rejected_at_parse_time` | `src/network_edit.rs:5110` |
-| `table_family_car_routes_preserve_saved_xml_bytes` | `src/network_edit.rs:5136` |
-| `car_route_missing_static_number_and_allcar_type_parse_and_update_writes_it` | `src/network_edit.rs:5748` |
-| `car_route_parent_renumber_cascade_and_same_number_keeps_missing_attr` | `src/network_edit.rs:5773` |
-| `car_route_bounds_and_missing_document_errors_return_exact_strings_without_side_effects` | `src/network_edit.rs:5802` |
-| `car_route_validator_first_error_order_and_parent_remove_syncs_view` | `src/network_edit.rs:5883` |
-| `rsu_and_nmv_saved_xml_matches_pre_migration_bytes` | `src/network_edit.rs:5954` |
-| `rsu_add_after_invalid_row_counts_only_same_named_elements` | `src/network_edit.rs:6027` |
-| `nmv_update_checks_route_after_fields_and_preserves_both_views_on_failure` | `src/network_edit.rs:6043` |
-| `rsu_view_update_add_remove_and_unknown_attrs_are_preserved` | `src/network_edit.rs:6059` |
-| `rsu_reads_absent_and_falls_back_like_the_network_parser` | `src/network_edit.rs:6181` |
-| `rsu_read_eligibility_matches_simulation_loader` | `src/network_edit.rs:6225` |
-| `rsu_mixed_children_update_targets_last_valid_even_before_invalid_tail` | `src/network_edit.rs:6254` |
-| `rsu_mixed_children_remove_and_readd_preserve_non_rows` | `src/network_edit.rs:6281` |
-| `rsu_multiple_elements_edit_last_valid_and_preserve_unknown_children` | `src/network_edit.rs:6299` |
-| `transect_and_greenbelt_preserve_saved_xml_bytes` | `src/network_edit.rs:6338` |
-| `greenbelt_view_update_add_remove_and_validation` | `src/network_edit.rs:6444` |
-| `greenbelt_reads_missing_section_and_rejects_bad_attrs` | `src/network_edit.rs:6600` |
-| `transect_view_update_add_remove_and_validation` | `src/network_edit.rs:6631` |
-| `transect_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:6724` |
-| `queue_counter_view_update_add_remove_and_validation` | `src/network_edit.rs:6761` |
-| `queue_counter_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:6860` |
-| `expected_speed_view_update_add_remove_and_validation` | `src/network_edit.rs:6905` |
-| `expected_speed_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:7030` |
-| `queue_counter_remove_second_row_keeps_first_and_unknown_children` | `src/network_edit.rs:7092` |
-| `expected_speed_remove_second_row_keeps_first_and_unknown_children` | `src/network_edit.rs:7111` |
-| `queue_and_expected_speed_add_validate_against_model_context` | `src/network_edit.rs:7133` |
-| `ped_area_and_input_view_update_add_remove_and_validation` | `src/network_edit.rs:7170` |
-| `ped_infos_missing_sections_defaults_and_empty_removal` | `src/network_edit.rs:7308` |
-| `zebra_crossing_view_update_add_remove_and_validation` | `src/network_edit.rs:7377` |
-| `zebra_crossing_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:7492` |
-| `trunk_line_view_update_add_remove_and_validation` | `src/network_edit.rs:7548` |
-| `trunk_line_reads_missing_and_rejects_bad_attrs` | `src/network_edit.rs:7642` |
-| `remove_trunk_line_keeps_document_when_reread_fails` | `src/network_edit.rs:7679` |
-| `duplicate_known_table_sections_are_rejected` | `src/network_edit.rs:7712` |
-| `update_drone_route_validates_only_changed_fields` | `src/network_edit.rs:7742` |
-| `drone_routes_view_update_add_remove_and_validation` | `src/network_edit.rs:7785` |
-| `drone_routes_reads_missing_section_defaults_and_rejects_bad_attrs` | `src/network_edit.rs:7881` |
-| `save_refuses_preexisting_illegal_char_until_the_field_is_fixed` | `src/network_edit.rs:7952` |
-| `table_family_declarations_pin_attr_schema` | `src/network_edit.rs:7988` |
-| `table_family_pilot_preserves_saved_xml_bytes` | `src/network_edit.rs:8237` |
-| `table_family_extended_pilot_preserves_saved_xml_bytes` | `src/network_edit.rs:8431` |
-| `drone_route_mixed_children_follow_matching_ordinals` | `src/network_edit.rs:8653` |
-| `drone_route_writes_fail_before_mutating_document_or_view` | `src/network_edit.rs:8681` |
-| `highm_saved_xml_matches_frozen_pre_migration_baseline` | `src/network_edit.rs:8729` |
-| `table_family_nested_families_preserve_saved_xml_bytes` | `src/network_edit.rs:8825` |
-| `ped_area_removal_guard_blocks_referenced_area_without_side_effects` | `src/network_edit.rs:9269` |
-| `nested_sections_keep_unknown_children_and_cleanup_layer_by_layer` | `src/network_edit.rs:9325` |
-| `nested_families_remove_non_first_row_updates_view_doc_and_reread` | `src/network_edit.rs:9386` |
-| `nested_families_index_same_name_ordinal_not_physical_position` | `src/network_edit.rs:9414` |
-| `nested_families_add_validation_uses_declared_context` | `src/network_edit.rs:9499` |
-| `nmv_commands_are_all_claimed` | `src/nmv_api.rs:435` |
-| `dispatch_does_not_claim_other_families_or_unknown_commands` | `src/nmv_api.rs:447` |
-| `nmv_commands_always_report_unbound` | `src/nmv_api.rs:466` |
-| `nmv_get_single_validation_order` | `src/nmv_api.rs:493` |
-| `nmv_add_validation_order` | `src/nmv_api.rs:527` |
-| `nmv_move_and_remove_validation_order` | `src/nmv_api.rs:581` |
-| `nmv_snake_case_aliases` | `src/nmv_api.rs:614` |
-| `all_id_commands_share_one_missing_id_response` | `src/nmv_api.rs:674` |
-| `nmv_id_list_zero_param_validation` | `src/nmv_api.rs:713` |
-| `nmv_bound_commands_success_and_error_paths` | `src/nmv_api.rs:724` |
-| `first_present_falls_back_only_when_primary_null` | `src/nmv_api.rs:883` |
-| `int_value_truncates_and_saturates_like_java` | `src/nmv_api.rs:904` |
-| `helper_shape_strings_are_distinct` | `src/nmv_api.rs:930` |
-| `nmv_attributes_explicit_null_is_missing_at_socket_layer` | `src/nmv_api.rs:974` |
-| `nmv_bound_write_commands_keep_outer_validation_before_id_parse` | `src/nmv_api.rs:1005` |
-| `builds_curve_and_next_straight_for_rd_connector` | `src/nmv_path.rs:1073` |
-| `straight_rd_connector_skips_curve_without_panicking` | `src/nmv_path.rs:1090` |
-| `route_target_tracks_lane_offset_and_curve_tangent` | `src/nmv_path.rs:1102` |
-| `forces_include_self_propulsion_repulsion_and_wall` | `src/nmv_path.rs:1129` |
-| `external_add_move_remove_queue_order_is_in_runtime_tests` | `src/nmv_path.rs:1147` |
-| `empty_inputs_do_not_bind` | `src/nmv_runtime.rs:543` |
-| `schedule_matches_original_formula_and_edge_cases` | `src/nmv_runtime.rs:549` |
-| `update_spawns_with_type_distribution_terminal_and_determinism` | `src/nmv_runtime.rs:564` |
-| `cross_road_path_advances_curve_and_reaches_end` | `src/nmv_runtime.rs:598` |
-| `external_commands_apply_immediately_and_match_socket_contract` | `src/nmv_runtime.rs:650` |
-| `reset_restores_time_agents_and_rng` | `src/nmv_runtime.rs:690` |
-| `xml_parser_reads_nmv_inputs_section` | `src/nmv_runtime.rs:711` |
-| `vertex_count_is_in_6_to_13_and_varies` | `src/obstacle.rs:232` |
-| `vertex_angles_are_exactly_two_pi_over_n` | `src/obstacle.rs:256` |
-| `radius_within_0_7_to_1_3_of_size` | `src/obstacle.rs:280` |
-| `radius_scale_follows_size_linearly` | `src/obstacle.rs:299` |
-| `absolute_points_are_local_plus_center` | `src/obstacle.rs:322` |
-| `same_seed_produces_bit_identical_polygon` | `src/obstacle.rs:349` |
-| `different_draw_index_produces_different_polygon` | `src/obstacle.rs:362` |
-| `first_polygon_matches_the_fixed_seed_reference_sequence` | `src/obstacle.rs:383` |
-| `id_is_always_rock_0` | `src/obstacle.rs:411` |
-| `type_is_always_luoshi` | `src/obstacle.rs:428` |
-| `view_returns_the_latest_rock_for_the_same_id` | `src/obstacle.rs:450` |
-| `add_rock_returns_success_string` | `src/obstacle_api.rs:304` |
-| `missing_size_is_request_failure` | `src/obstacle_api.rs:321` |
-| `non_numeric_size_is_request_failure` | `src/obstacle_api.rs:330` |
-| `missing_x_is_request_failure` | `src/obstacle_api.rs:339` |
-| `missing_y_is_request_failure` | `src/obstacle_api.rs:348` |
-| `string_number_is_rejected_as_type_error` | `src/obstacle_api.rs:361` |
-| `nan_and_infinite_are_rejected_as_type_errors` | `src/obstacle_api.rs:381` |
-| `missing_type_is_request_failure` | `src/obstacle_api.rs:421` |
-| `non_string_type_is_request_failure` | `src/obstacle_api.rs:434` |
-| `collapse_type_reports_not_implemented` | `src/obstacle_api.rs:453` |
-| `unknown_type_reports_type_name_with_space_after_colon` | `src/obstacle_api.rs:469` |
-| `hostile_params_never_panic_and_connection_survives` | `src/obstacle_api.rs:487` |
-| `type_checked_before_size` | `src/obstacle_api.rs:522` |
-| `outer_parses_precede_family_errors` | `src/obstacle_api.rs:538` |
-| `outer_parses_precede_unknown_type_error` | `src/obstacle_api.rs:555` |
-| `f32_narrowing_changes_the_stored_value` | `src/obstacle_api.rs:577` |
-| `center_point_is_stored_verbatim_without_projection` | `src/obstacle_api.rs:605` |
-| `dispatch_claims_add_obstacle_only` | `src/obstacle_api.rs:631` |
-| `reset_clears_obstacles` | `src/obstacle_api.rs:668` |
-| `obstacle_rng_resets_with_simulator` | `src/obstacle_api.rs:687` |
-| `protocol_writes_constant_id_and_type_regardless_of_input` | `src/obstacle_api.rs:720` |
-| `large_coordinate_uses_round_double_not_round_float` | `src/obstacle_api.rs:778` |
-| `center_point_narrows_to_f32_before_readback` | `src/obstacle_api.rs:800` |
-| `two_rocks_grow_list_but_share_one_map_key` | `src/obstacle_api.rs:818` |
-| `second_rock_overwrites_first_in_map` | `src/obstacle_api.rs:834` |
-| `empty_list_skips_unknown_attribute_check` | `src/obstacle_api.rs:855` |
-| `unknown_attribute_errors_when_obstacle_exists` | `src/obstacle_api.rs:869` |
-| `attributes_shape_checked_even_when_list_empty` | `src/obstacle_api.rs:884` |
-| `empty_attributes_with_obstacles_yields_empty_inner_map` | `src/obstacle_api.rs:897` |
-| `read_three_attributes_returns_all_three_keys` | `src/obstacle_api.rs:911` |
-| `obstacle_type_is_luoshi_verbatim` | `src/obstacle_api.rs:939` |
-| `center_point_is_input_unchanged` | `src/obstacle_api.rs:955` |
-| `points_count_matches_vertex_count_and_are_pairs` | `src/obstacle_api.rs:978` |
-| `read_twice_is_bit_identical` | `src/obstacle_api.rs:1007` |
-| `attributes_missing_key_is_not_list` | `src/obstacle_api.rs:1021` |
-| `attributes_non_string_element_rejected` | `src/obstacle_api.rs:1043` |
-| `attributes_non_string_precheck_precedes_unknown_attribute` | `src/obstacle_api.rs:1062` |
-| `reset_makes_the_read_side_return_empty_object` | `src/obstacle_api.rs:1077` |
-| `reset_restores_shape_sequence_on_the_read_side` | `src/obstacle_api.rs:1097` |
-| `dispatch_claims_all_two_obstacle_commands` | `src/obstacle_api.rs:1112` |
-| `obstacle_family_entry_appears_exactly_once_this_file` | `src/obstacle_api.rs:1142` |
-| `duplicate_attributes_are_idempotent` | `src/obstacle_api.rs:1156` |
-| `empty_attribute_name_is_reported_as_unknown` | `src/obstacle_api.rs:1171` |
-| `unknown_attribute_before_known_is_reported_first` | `src/obstacle_api.rs:1187` |
-| `push_add_pends_until_process_pending` | `src/people.rs:287` |
-| `has_id_ignores_pending_and_landing_keeps_duplicates` | `src/people.rs:304` |
-| `landing_preserves_insertion_order` | `src/people.rs:319` |
-| `push_move_pends_until_process_pending` | `src/people.rs:334` |
-| `removals_land_before_moves_so_moves_hit_the_survivor` | `src/people.rs:365` |
-| `adds_land_before_removals_in_same_window` | `src/people.rs:393` |
-| `add_people_xy_returns_success_and_pends` | `src/people_api.rs:557` |
-| `duplicate_after_landing_reports_exists` | `src/people_api.rs:578` |
-| `same_window_double_add_enqueues_both` | `src/people_api.rs:607` |
-| `outer_parse_errors_use_request_failed_prefix` | `src/people_api.rs:625` |
-| `people_type_id_rejects_double_to_string_scientific_notation` | `src/people_api.rs:696` |
-| `parse_order_is_id_then_type_then_coords` | `src/people_api.rs:741` |
-| `non_integer_people_id_is_early_failure` | `src/people_api.rs:792` |
-| `move_returns_success_and_applies_after_step` | `src/people_api.rs:829` |
-| `move_missing_person_reports_spaces_and_raw_id` | `src/people_api.rs:856` |
-| `remove_returns_success_and_string_dedupes` | `src/people_api.rs:893` |
-| `remove_missing_person_reports_cannot_remove` | `src/people_api.rs:932` |
-| `move_then_remove_in_same_window_moves_are_skipped` | `src/people_api.rs:956` |
-| `remove_then_add_in_same_window_add_reports_exists` | `src/people_api.rs:979` |
-| `add_then_move_in_same_window_move_reports_missing` | `src/people_api.rs:999` |
-| `move_sets_velocity_with_java_trig` | `src/people_api.rs:1024` |
-| `reset_clears_table_and_all_pending` | `src/people_api.rs:1076` |
-| `move_and_remove_parse_order` | `src/people_api.rs:1105` |
-| `dispatch_claims_all_three_people_write_commands` | `src/people_api.rs:1156` |
-| `get_people_id_list_returns_java_list_text` | `src/people_api.rs:1225` |
-| `pending_boundary_add_then_list` | `src/people_api.rs:1273` |
-| `four_attributes_use_round_double_and_f32_narrowing` | `src/people_api.rs:1312` |
-| `angle_is_recovered_by_atan2_and_wraps` | `src/people_api.rs:1381` |
-| `segment1_precedes_shape_checks` | `src/people_api.rs:1412` |
-| `attributes_shape_and_precheck` | `src/people_api.rs:1463` |
-| `unknown_attribute_reports_one_space_after_colon` | `src/people_api.rs:1519` |
-| `dispatch_claims_all_five_people_commands` | `src/people_api.rs:1558` |
-| `java_list_matches_java_arraylist_to_string` | `src/proto_util.rs:465` |
-| `int_param_matches_java_parse_int_surface` | `src/proto_util.rs:506` |
-| `int_param_accepts_only_below_1e7_like_java_parse_int` | `src/proto_util.rs:549` |
-| `java_int_value_truncates_and_saturates_like_java` | `src/proto_util.rs:620` |
-| `string_list_pre_checks_all_elements` | `src/proto_util.rs:670` |
-| `int_list_converts_numbers_via_java_int_value` | `src/proto_util.rs:708` |
-| `finite_f32_param_narrows_at_1e6` | `src/proto_util.rs:758` |
-| `java_double_text_keeps_java_double_to_string_shape` | `src/proto_util.rs:834` |
-| `java_number_text_entries_are_not_interchangeable` | `src/proto_util.rs:863` |
-| `java_number_text_non_finite_forms` | `src/proto_util.rs:907` |
-| `family_all_lists_every_variant_exactly_once` | `src/protocol.rs:245` |
-| `all_match_arm_lists_every_variant_not_wildcard` | `src/protocol.rs:262` |
-| `detector_family_entry_appears_exactly_once_in_this_file` | `src/protocol.rs:371` |
-| `obstacle_family_entry_appears_exactly_once_in_this_file` | `src/protocol.rs:380` |
-| `people_family_entry_appears_exactly_once_this_file` | `src/protocol.rs:390` |
-| `nmv_family_entry_appears_exactly_once_this_file` | `src/protocol.rs:399` |
-| `family_command_tables_cover_68_commands_grouped_by_family` | `src/protocol.rs:418` |
-| `family_command_tables_have_no_duplicate_command_names` | `src/protocol.rs:446` |
-| `every_command_name_is_claimed_by_exactly_one_family` | `src/protocol.rs:470` |
-| `dispatch_uses_family_tables_and_has_no_or_else_chain` | `src/protocol.rs:504` |
-| `result_family_entry_appears_exactly_once_this_file` | `src/protocol.rs:533` |
-| `every_protocol_failure_prefix_is_registered_and_verbatim` | `src/protocol.rs:640` |
-| `every_family_prefix_table_matches_its_constant` | `src/protocol.rs:707` |
-| `no_production_failure_literal_outside_prefix_declarations` | `src/protocol.rs:980` |
-| `queue_rows_only_cover_signalized_lanes_and_render_float_text` | `src/queue_stat.rs:187` |
-| `queue_rows_are_one_per_lane_per_step_in_ascending_order` | `src/queue_stat.rs:214` |
-| `queue_length_ignores_vehicles_at_or_above_the_speed_threshold` | `src/queue_stat.rs:258` |
-| `queue_length_uses_the_geometric_lane_length_not_the_xml_attribute` | `src/queue_stat.rs:278` |
-| `queue_length_excludes_vehicles_in_the_connector_phase` | `src/queue_stat.rs:298` |
-| `queue_columns_use_float_text_for_time_and_length` | `src/queue_stat.rs:324` |
-| `queue_aggregation_survives_degenerate_lanes_and_threshold_edges` | `src/queue_stat.rs:356` |
-| `queue_ignores_nan_speed_vehicles` | `src/queue_stat.rs:391` |
-| `real_network_queue_rows_cover_exactly_nine_lanes` | `src/queue_stat.rs:409` |
-| `headers_are_the_verbatim_source_text` | `src/result.rs:363` |
-| `both_files_are_exactly_header_plus_crlf` | `src/result.rs:380` |
-| `recorder_accumulates_then_clear_empties_both_tables` | `src/result.rs:407` |
-| `trajectory_row_is_the_probed_original_line_verbatim` | `src/result.rs:435` |
-| `integral_sim_time_and_speed_keep_a_single_dot_zero` | `src/result.rs:452` |
-| `trajectory_rows_are_grouped_by_vehicle_id_lexicographically` | `src/result.rs:470` |
-| `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order` | `src/result.rs:495` |
-| `record_step_samples_every_vehicle_once_per_call` | `src/result.rs:511` |
-| `record_step_row_columns_follow_the_probed_semantics` | `src/result.rs:542` |
-| `record_step_without_vehicles_produces_no_samples` | `src/result.rs:567` |
-| `record_step_survives_missing_road_and_non_finite_position` | `src/result.rs:584` |
-| `one_call_creates_exactly_two_correctly_named_non_empty_files` | `src/result_api.rs:502` |
-| `on_disk_bytes_are_header_plus_crlf_for_both_files` | `src/result_api.rs:556` |
-| `two_calls_produce_four_distinct_names_and_never_overwrite` | `src/result_api.rs:603` |
-| `client_params_never_change_where_files_land` | `src/result_api.rs:646` |
-| `unwritable_target_still_returns_success_and_recovers_afterwards` | `src/result_api.rs:692` |
-| `create_failure_still_returns_success_and_writes_no_queue_file` | `src/result_api.rs:778` |
-| `write_failure_still_returns_success_and_leaves_an_empty_file` | `src/result_api.rs:950` |
-| `write_path_contains_no_panicking_error_handling` | `src/result_api.rs:1106` |
-| `temp_dir_drop_reports_cleanup_failure` | `src/result_api.rs:1146` |
-| `family_claims_exactly_show_simulation_result` | `src/result_api.rs:1196` |
-| `no_samples_means_no_trajectory_file_but_queue_is_always_written` | `src/result_api.rs:1219` |
-| `should_write_gates_queue_always_and_trajectory_by_rows` | `src/result_api.rs:1256` |
-| `name_collision_bumps_the_millisecond_until_free` | `src/result_api.rs:1289` |
-| `default_result_dir_is_the_hardcoded_windows_path` | `src/result_api.rs:1324` |
-| `resolve_result_dir_uses_override_or_production_default` | `src/result_api.rs:1337` |
-| `phase_capacity_matches_saturation_flow_and_chart_filter` | `src/result_stats.rs:1044` |
-| `lane_utilization_factor_replicates_unreachable_chain_source_fact` | `src/result_stats.rs:1069` |
-| `stop_delay_and_exit_index_follow_step_semantics` | `src/result_stats.rs:1109` |
-| `cycle_buckets_and_csv_texts_match_source_format` | `src/result_stats.rs:1201` |
-| `clear_empties_every_stat_table` | `src/result_stats.rs:1278` |
-| `recorder_clear_resets_stats_and_step_records_them` | `src/result_stats.rs:1292` |
-| `edge_id_list_is_java_list_text_verbatim` | `src/road_api.rs:566` |
-| `edge_id_list_empty_network_is_exactly_empty_brackets` | `src/road_api.rs:577` |
-| `edge_id_list_is_sorted_ascending_regardless_of_insertion_order` | `src/road_api.rs:586` |
-| `edge_id_list_ignores_extra_params` | `src/road_api.rs:593` |
-| `single_edge_info_empty_attributes_yields_empty_object` | `src/road_api.rs:619` |
-| `single_edge_info_attribute_errors_verbatim` | `src/road_api.rs:636` |
-| `single_edge_info_checks_all_strings_before_whitelist` | `src/road_api.rs:681` |
-| `single_edge_info_missing_edge_precedes_attribute_errors` | `src/road_api.rs:699` |
-| `single_edge_info_bad_edge_id_is_request_level_error` | `src/road_api.rs:721` |
-| `single_edge_info_accepts_integral_float_edge_id` | `src/road_api.rs:752` |
-| `name_is_empty_string_verbatim` | `src/road_api.rs:776` |
-| `name_is_passthrough_of_route_name_attribute` | `src/road_api.rs:793` |
-| `name_is_per_edge_in_multiple_and_all_queries` | `src/road_api.rs:808` |
-| `name_with_json_metacharacters_stays_valid_and_verbatim` | `src/road_api.rs:842` |
-| `name_edge_values_are_not_trimmed_or_dropped` | `src/road_api.rs:864` |
-| `lane_number_is_lane_table_size` | `src/road_api.rs:885` |
-| `lane_number_prefers_lane_table_over_lane_num_attr` | `src/road_api.rs:905` |
-| `lane_number_is_lane_table_size_with_fixture_fallback` | `src/road_api.rs:925` |
-| `halting_number_is_strictly_less_than_threshold` | `src/road_api.rs:943` |
-| `vehicle_number_excludes_connector_phase_and_other_edges` | `src/road_api.rs:965` |
-| `vehicle_average_speed_without_cars_is_minus_one` | `src/road_api.rs:986` |
-| `vehicle_average_speed_is_mean_and_uses_float_shortest_form` | `src/road_api.rs:1015` |
-| `time_series_attrs_shape_matches_golden` | `src/road_api.rs:1051` |
-| `time_average_speed_without_cars_is_zero_not_minus_one` | `src/road_api.rs:1107` |
-| `time_series_attrs_are_empty_objects_when_no_data` | `src/road_api.rs:1142` |
-| `time_series_values_use_int_saturating_rounding` | `src/road_api.rs:1176` |
-| `falsify_extreme_bucket_keys_do_not_panic` | `src/road_api.rs:1208` |
-| `multiple_edges_missing_id_fails_whole_command` | `src/road_api.rs:1242` |
-| `multiple_edges_missing_ids_keep_request_order` | `src/road_api.rs:1259` |
-| `multiple_edges_all_present_returns_each_requested_attr` | `src/road_api.rs:1284` |
-| `multiple_edges_rejects_bad_edge_id_list` | `src/road_api.rs:1304` |
-| `multiple_edges_accepts_integral_and_truncates_fractional_numbers` | `src/road_api.rs:1354` |
-| `multiple_edges_saturates_huge_edge_id_like_java` | `src/road_api.rs:1382` |
-| `lane_and_vehicle_int_list_still_reject_fractional_values` | `src/road_api.rs:1417` |
-| `falsify_empty_edge_id_list_never_errors` | `src/road_api.rs:1449` |
-| `multiple_edges_attribute_error_wins_over_missing_id` | `src/road_api.rs:1470` |
-| `dispatch_claims_exactly_the_four_road_commands` | `src/road_api.rs:1510` |
-| `single_edge_info_all_nine_attrs` | `src/road_api.rs:1562` |
-| `falsify_attributes_null_and_null_element` | `src/road_api.rs:1590` |
-| `falsify_bad_edge_id_is_an_error_string` | `src/road_api.rs:1626` |
-| `falsify_weird_attribute_names_still_report_unknown` | `src/road_api.rs:1671` |
-| `all_edges_info_returns_every_edge` | `src/road_api.rs:1700` |
-| `all_edges_info_requires_attribute_list` | `src/road_api.rs:1717` |
-| `all_edges_info_empty_network_is_empty_object` | `src/road_api.rs:1743` |
-| `read_commands_do_not_mutate_state` | `src/road_api.rs:1762` |
-| `float_attr_saturates_at_java_int_max_not_long_max` | `src/road_api.rs:1811` |
-| `float_round_matches_java_math_round_semantics` | `src/road_api.rs:1851` |
-| `float_round_uses_f64_addition_in_precision_band` | `src/road_api.rs:1900` |
-| `bucket_key_format_is_stable_across_precision_fix` | `src/road_api.rs:1936` |
-| `set_rsu_speed_limit_validates_parameters_and_rsu` | `src/server.rs:407` |
-| `bsm_unknown_rsu_id_reports_original_error` | `src/server.rs:433` |
-| `bsm_cursor_beyond_last_sequence_reports_invalid_cursor` | `src/server.rs:444` |
-| `bsm_attribute_validation_and_empty_buffer_fields` | `src/server.rs:456` |
-| `server_routes_signal_command_to_signal_api` | `src/server.rs:492` |
-| `server_routes_road_and_lane_commands_to_their_modules` | `src/server.rs:520` |
-| `response_newlines_do_not_break_framing` | `src/server.rs:555` |
-| `oversized_request_line_disconnects_and_service_keeps_accepting` | `src/server.rs:579` |
-| `idle_client_is_disconnected_by_read_timeout_without_failing_the_server` | `src/server.rs:633` |
-| `well_formed_request_still_gets_its_exact_bytes_over_the_socket` | `src/server.rs:665` |
-| `line_limit_boundary_accepts_exactly_at_limit_and_rejects_one_byte_more` | `src/server.rs:695` |
-| `line_framing_reads_chunked_lines_and_refills_buffer` | `src/server.rs:807` |
-| `line_framing_enforces_limit_at_exact_boundary` | `src/server.rs:848` |
-| `line_framing_handles_partial_eof_and_invalid_utf8` | `src/server.rs:906` |
-| `line_framing_distinguishes_idle_timeout_line_deadline_and_early_timer` | `src/server.rs:945` |
-| `slow_segmented_request_exceeding_line_deadline_disconnects_and_service_recovers` | `src/server.rs:1029` |
-| `segmented_request_within_line_deadline_gets_exact_response` | `src/server.rs:1063` |
-| `line_deadline_resets_for_each_request_on_long_connection` | `src/server.rs:1088` |
-| `idle_half_line_is_disconnected_by_line_deadline_without_failing_the_server` | `src/server.rs:1116` |
-| `idle_before_first_byte_is_disconnected_by_read_timeout_not_line_deadline` | `src/server.rs:1139` |
-| `partial_request_without_newline_at_eof_is_still_processed` | `src/server.rs:1161` |
-| `invalid_utf8_request_line_disconnects_and_server_keeps_accepting` | `src/server.rs:1185` |
-| `blank_lines_are_skipped_without_response` | `src/server.rs:1213` |
-| `frame_response_is_exactly_one_line` | `src/server.rs:1245` |
-| `server_routes_detector_command_to_detector_api` | `src/server.rs:1269` |
-| `server_routes_obstacle_command_to_obstacle_api` | `src/server.rs:1298` |
-| `server_start_clears_obstacles` | `src/server.rs:1335` |
-| `server_routes_people_command_to_people_api` | `src/server.rs:1390` |
-| `server_start_clears_people` | `src/server.rs:1431` |
-| `server_simulation_restart_clears_people` | `src/server.rs:1478` |
-| `server_routes_nmv_command_to_nmv_api` | `src/server.rs:1550` |
-| `every_table_command_is_claimed_by_exactly_one_family` | `src/server.rs:1608` |
-| `every_table_command_is_dispatchable_and_unknown_commands_fall_back` | `src/server.rs:1643` |
-| `legacy_commands_are_registered_in_table_and_the_total_is_68` | `src/server.rs:1685` |
-| `vehicle_family_claim_set_has_23_commands_and_all_are_dispatchable` | `src/server.rs:1721` |
-| `server_routes_result_command_to_result_api` | `src/server.rs:1783` |
-| `client_params_never_change_where_result_files_land` | `src/server.rs:1819` |
-| `server_start_clears_result_recorder` | `src/server.rs:1856` |
-| `server_simulation_restart_clears_result_recorder` | `src/server.rs:1889` |
-| `trajectory_file_has_one_row_per_vehicle_per_step` | `src/server.rs:1977` |
-| `trajectory_groups_are_lexicographic_by_vehicle_id` | `src/server.rs:2006` |
-| `every_step_is_recorded_without_any_command_call` | `src/server.rs:2034` |
-| `trajectory_columns_match_the_current_vehicle_state` | `src/server.rs:2066` |
-| `start_clears_trajectory_samples_between_rounds` | `src/server.rs:2100` |
-| `empty_scene_does_not_create_a_trajectory_file` | `src/server.rs:2131` |
-| `vehicle_id_with_newline_or_comma_does_not_break_the_command` | `src/server.rs:2167` |
-| `req_log_path_is_cwd_relative_not_hardcoded` | `src/server.rs:2189` |
-| `serve_wires_result_dir_through_resolve_result_dir` | `src/server.rs:2209` |
-| `inc_serve_rejects_invalid_dt_before_touching_the_network` | `src/server.rs:2230` |
-| `reset_round_clears_sim_and_recorder` | `src/server_state.rs:108` |
-| `step_and_record_advances_sim_once` | `src/server_state.rs:133` |
-| `build_intersection_from_real_network` | `src/signal.rs:961` |
-| `all_six_connectors_are_green_on_default_network` | `src/signal.rs:993` |
-| `semantic_readers_keep_phase_and_link_order` | `src/signal.rs:1024` |
-| `state_chars_map_by_one_based_link_index` | `src/signal.rs:1073` |
-| `remaining_green_time_equals_phase_time_minus_clock` | `src/signal.rs:1100` |
-| `remaining_green_time_adds_next_phase_when_next_green` | `src/signal.rs:1135` |
-| `remaining_green_time_saturates_on_huge_duration` | `src/signal.rs:1170` |
-| `remaining_green_time_none_for_unknown_node` | `src/signal.rs:1191` |
-| `state_shorter_than_link_index_degrades_with_warning` | `src/signal.rs:1208` |
-| `broken_phase_chain_degrades_without_panic` | `src/signal.rs:1228` |
-| `open_phase_ring_without_return_degrades_without_hang` | `src/signal.rs:1249` |
-| `phase_key_must_equal_phase_no` | `src/signal.rs:1268` |
-| `nonzero_offset_is_stored_with_warning_and_not_aligned` | `src/signal.rs:1306` |
-| `node_without_timings_has_empty_phases_and_no_lights` | `src/signal.rs:1325` |
-| `unrecognized_state_char_is_none_with_warning` | `src/signal.rs:1341` |
-| `phase_change_flips_on_the_tick_that_reaches_phase_time` | `src/signal.rs:1370` |
-| `phase_change_refreshes_now_light_from_the_new_phase` | `src/signal.rs:1390` |
-| `phase_change_wraps_now_cycle_time_to_one` | `src/signal.rs:1413` |
-| `phase_change_skips_intersections_without_timings` | `src/signal.rs:1431` |
-| `rebuild_from_net_matches_xml_config` | `src/signal.rs:1451` |
-| `apply_state_does_not_refresh_now_light_until_next_tick` | `src/signal.rs:1483` |
-| `apply_state_checks_length_before_chars` | `src/signal.rs:1527` |
-| `overshot_clock_survives_many_ticks_without_panic` | `src/signal.rs:1565` |
-| `nonpositive_link_index_is_never_mapped` | `src/signal.rs:1608` |
-| `apply_state_rebuilds_all_link_indices_not_just_old_keys` | `src/signal.rs:1646` |
-| `apply_state_counts_chars_not_bytes` | `src/signal.rs:1690` |
-| `rejected_writes_leave_state_untouched` | `src/signal.rs:1711` |
-| `phase_change_equality_mutation_is_killed_by_now_cycle_time_overshoot` | `src/signal.rs:1766` |
-| `apply_duration_preserves_cycle_clock` | `src/signal.rs:1842` |
-| `apply_duration_shift_formula_is_source_faithful` | `src/signal.rs:1901` |
-| `apply_duration_does_not_hang_on_broken_chain` | `src/signal.rs:1952` |
-| `apply_duration_hangs_without_step_guard` | `src/signal.rs:1996` |
-| `apply_duration_rolls_back_duration_when_chain_broken` | `src/signal.rs:2012` |
-| `apply_duration_keeps_lights` | `src/signal.rs:2043` |
-| `apply_duration_huge_duration_does_not_overflow` | `src/signal.rs:2085` |
-| `apply_duration_rebuilds_phase_time_and_cycle` | `src/signal.rs:2113` |
-| `apply_phase_moves_clock_to_exact_phase_start` | `src/signal.rs:2143` |
-| `real_network_build_matches_embedded_facts` | `src/signal.rs:2189` |
-| `signal_table_builds_from_an_inline_network_text_string` | `src/signal.rs:2222` |
-| `ring_order_classifies_four_outcomes` | `src/signal.rs:2289` |
-| `ring_times_accumulates_end_times_with_floor_at_zero` | `src/signal.rs:2314` |
-| `build_warnings_distinguish_three_ring_breaks` | `src/signal.rs:2340` |
-| `apply_duration_rejects_all_three_ring_breaks_with_zero_state_change` | `src/signal.rs:2390` |
-| `broken_chain_reports_command_phase_not_break_site` | `src/signal.rs:2420` |
-| `apply_duration_on_empty_phases_returns_no_phase` | `src/signal.rs:2439` |
-| `id_list_is_all_nodes_not_only_tl` | `src/signal_api.rs:533` |
-| `id_list_is_java_list_text_not_json` | `src/signal_api.rs:548` |
-| `id_list_empty_network_returns_empty_brackets` | `src/signal_api.rs:561` |
-| `dispatch_claims_only_signal_commands` | `src/signal_api.rs:568` |
-| `id_list_ignores_extra_or_invalid_params` | `src/signal_api.rs:584` |
-| `single_info_all_attrs_matches_original` | `src/signal_api.rs:609` |
-| `single_info_partial_attrs_returns_only_requested` | `src/signal_api.rs:645` |
-| `is_cycle_point_is_computed_not_constant_zero` | `src/signal_api.rs:679` |
-| `single_info_rejects_missing_attributes` | `src/signal_api.rs:715` |
-| `single_info_rejects_non_string_attr` | `src/signal_api.rs:733` |
-| `single_info_rejects_non_string_before_unknown_in_mixed_attribute_list` | `src/signal_api.rs:749` |
-| `single_info_rejects_unknown_attribute` | `src/signal_api.rs:762` |
-| `single_info_unknown_intersection` | `src/signal_api.rs:790` |
-| `single_info_rejects_bad_traffic_light_id` | `src/signal_api.rs:812` |
-| `multiple_info_two_ids_matches_original` | `src/signal_api.rs:850` |
-| `multiple_info_truncates_fractional_traffic_light_id_like_java` | `src/signal_api.rs:891` |
-| `multiple_info_skips_missing_ids` | `src/signal_api.rs:910` |
-| `multiple_info_rejects_non_list_and_non_numeric` | `src/signal_api.rs:934` |
-| `multiple_info_attr_error_fails_whole_command` | `src/signal_api.rs:965` |
-| `all_info_requires_attribute_list` | `src/signal_api.rs:984` |
-| `all_info_returns_every_intersection` | `src/signal_api.rs:1003` |
-| `multi_and_all_survive_hostile_input` | `src/signal_api.rs:1028` |
-| `err_message_colon_asymmetry_matches_original` | `src/signal_api.rs:1075` |
-| `phase_not_found_messages` | `src/signal_api.rs:1100` |
-| `set_phase_state_validates_length_then_chars` | `src/signal_api.rs:1123` |
-| `write_commands_return_success_strings_verbatim` | `src/signal_api.rs:1150` |
-| `set_current_phase_updates_read_surface_immediately` | `src/signal_api.rs:1170` |
-| `set_phase_state_takes_effect_on_next_tick` | `src/signal_api.rs:1206` |
-| `write_commands_do_not_touch_vehicles` | `src/signal_api.rs:1249` |
-| `write_commands_survive_hostile_params` | `src/signal_api.rs:1329` |
-| `write_commands_accept_integral_floats` | `src/signal_api.rs:1444` |
-| `set_phase_duration_rejects_non_positive` | `src/signal_api.rs:1477` |
-| `set_phase_duration_error_messages` | `src/signal_api.rs:1498` |
-| `set_phase_duration_rebuilds_cycle` | `src/signal_api.rs:1533` |
-| `set_phase_duration_preserves_cycle_clock` | `src/signal_api.rs:1575` |
-| `set_phase_duration_does_not_hang_on_broken_chain` | `src/signal_api.rs:1606` |
-| `set_phase_duration_keeps_lights` | `src/signal_api.rs:1634` |
-| `set_phase_duration_survives_hostile_params` | `src/signal_api.rs:1668` |
-| `signal_prefixes_are_locked_verbatim` | `src/signal_api.rs:1748` |
-| `early_return_paths_do_not_consume_a_draw` | `src/sim/demand.rs:594` |
-| `weighted_sampling_draws_once_per_call_and_follows_the_buckets` | `src/sim/demand.rs:618` |
-| `negative_ratios_do_not_shrink_the_sampling_total` | `src/sim/demand.rs:640` |
-| `negative_ratio_does_not_shrink_the_accumulator` | `src/sim/demand.rs:658` |
-| `tie_at_bucket_boundary_belongs_to_the_earlier_type` | `src/sim/demand.rs:677` |
-| `gain_choice_prefers_larger_threshold_margin_when_both_sides_legal_and_safe` | `src/sim/lane_change.rs:1494` |
-| `gain_choice_falls_back_to_willing_side_when_both_sides_legal_but_unsafe` | `src/sim/lane_change.rs:1520` |
-| `gain_choice_reports_dir_not_allowed_when_willing_side_is_the_blocked_one` | `src/sim/lane_change.rs:1558` |
-| `gain_choice_reports_both_directions_blocked_when_neither_side_is_legal` | `src/sim/lane_change.rs:1590` |
-| `gain_choice_picks_the_sole_legal_side_when_it_is_also_willing` | `src/sim/lane_change.rs:1607` |
-| `pick_lane_candidate_prefers_reaching_lane_over_crowded_one` | `src/sim/lane_change.rs:1639` |
-| `pick_lane_candidate_picks_fewer_vehicles_when_priority_ties` | `src/sim/lane_change.rs:1653` |
-| `pick_lane_candidate_keeps_first_seen_on_full_tie` | `src/sim/lane_change.rs:1667` |
-| `pick_lane_candidate_tie_break_semantics_stay_distinct` | `src/sim/lane_change.rs:1679` |
-| `pick_lane_candidate_returns_none_for_empty_candidates` | `src/sim/lane_change.rs:1690` |
-| `first_seen_candidates_carry_no_vehicle_count` | `src/sim/lane_change.rs:1700` |
-| `fewer_vehicles_treats_unknown_count_as_most_crowded` | `src/sim/lane_change.rs:1724` |
-| `leftmost_lane_has_no_left_direction` | `src/sim/lane_change.rs:1787` |
-| `rightmost_lane_has_no_right_direction` | `src/sim/lane_change.rs:1796` |
-| `middle_lane_has_both_directions` | `src/sim/lane_change.rs:1805` |
-| `solid_line_at_position_blocks_only_that_side` | `src/sim/lane_change.rs:1814` |
-| `solid_line_within_lookahead_blocks_even_when_position_is_clear` | `src/sim/lane_change.rs:1824` |
-| `solid_line_behind_position_does_not_block` | `src/sim/lane_change.rs:1834` |
-| `road_length_bound_none_falls_back_to_solid_line_semantics` | `src/sim/lane_change.rs:1844` |
-| `road_length_bound_blocks_both_directions_outside_road` | `src/sim/lane_change.rs:1870` |
-| `single_lane_road_disables_both_directions` | `src/sim/lane_change.rs:1887` |
-| `solid_directions_ignore_road_bound_while_final_directions_apply_it` | `src/sim/lane_change.rs:1900` |
-| `road_bound_field_requires_an_actually_vetoed_direction` | `src/sim/lane_change.rs:1919` |
-| `line_bound_off_leaves_final_directions_equal_to_solid` | `src/sim/lane_change.rs:1935` |
-| `accel_escape_moves_away_from_occupied_right_acceleration_lane` | `src/sim/lane_change.rs:1963` |
-| `accel_escape_moves_away_from_occupied_left_acceleration_lane` | `src/sim/lane_change.rs:1969` |
-| `accel_escape_checks_left_neighbour_first_when_both_sides_occupied` | `src/sim/lane_change.rs:1977` |
-| `accel_escape_does_not_trigger_without_occupied_acceleration_lane` | `src/sim/lane_change.rs:1983` |
-| `protocol_rsu_active_matches_enabled_name_only` | `src/sim/protocol.rs:326` |
-| `types_resolve_through_the_sim_reexport` | `src/sim/stats.rs:291` |
-| `debug_field_order_starts_with_the_first_listed_field` | `src/sim/stats.rs:307` |
-| `edge_stat_averages_are_none_without_samples` | `src/sim/stats.rs:324` |
-| `add_assign_touches_every_field` | `src/sim/stats.rs:342` |
-| `ac1_passing_vehicle_is_counted_at_the_capture_point` | `src/sim/tests/capture_points.rs:14` |
-| `c4_same_second_average_uses_this_step_speed_per_vehicle` | `src/sim/tests/capture_points.rs:62` |
-| `ac2_reset_zeroes_samples_but_keeps_current_points` | `src/sim/tests/capture_points.rs:99` |
-| `ac3_one_step_across_two_points_records_both` | `src/sim/tests/capture_points.rs:129` |
-| `has_moved_reports_nan_as_not_moved` | `src/sim/tests/capture_points.rs:167` |
-| `ac4_step_below_guard_produces_no_sample` | `src/sim/tests/capture_points.rs:192` |
-| `ac5_crossing_node_samples_up_to_road_end_only` | `src/sim/tests/capture_points.rs:229` |
-| `ac3_exit_step_samples_up_to_road_end` | `src/sim/tests/capture_points.rs:291` |
-| `ac4_landing_step_samples_overflow_on_downstream_edge` | `src/sim/tests/capture_points.rs:329` |
-| `ac6_reset_equals_freshly_constructed_simulator` | `src/sim/tests/capture_points.rs:372` |
-| `ac7_network_without_points_keeps_table_empty_throughout` | `src/sim/tests/capture_points.rs:411` |
-| `chain_cap_conn_admission_gates_on_entry_clear_reach_and_connector_tail` | `src/sim/tests/chain.rs:18` |
-| `chain_cap_lc_yield_returns_cap_and_counts_only_when_binding` | `src/sim/tests/chain.rs:98` |
-| `chain_cap_lookahead_reads_downstream_lane_only_when_enabled` | `src/sim/tests/chain.rs:146` |
-| `chain_call_from_update_vehicles_applies_conn_admission_cap` | `src/sim/tests/chain.rs:223` |
-| `env_flag_tristate_semantics` | `src/sim/tests/config.rs:28` |
-| `env_flag_default_on_tristate_semantics` | `src/sim/tests/config.rs:59` |
-| `env_switches_wire_to_correct_polarity` | `src/sim/tests/config.rs:114` |
-| `env_switch_lists_match_from_lookup_and_field_map_bidirectionally` | `src/sim/tests/config.rs:259` |
-| `spawn_hold_steps_lookup_lands_on_pinned_endpoints` | `src/sim/tests/config.rs:402` |
-| `inc_dt_must_be_a_positive_finite_number` | `src/sim/tests/config.rs:434` |
-| `inc_dt_upper_bound_is_strictly_below_one_second` | `src/sim/tests/config.rs:484` |
-| `inc_dt_arg_is_parsed_and_validated_in_one_step` | `src/sim/tests/config.rs:537` |
-| `inc_port_arg_rejects_unparseable_and_out_of_range_values` | `src/sim/tests/config.rs:560` |
-| `parse_seed_accepts_decimal_hex_and_rejects_garbage` | `src/sim/tests/config.rs:592` |
-| `seed_config_tristate_semantics` | `src/sim/tests/config.rs:618` |
-| `safe_init_speed_matches_java_reference_pointwise` | `src/sim/tests/demand.rs:17` |
-| `init_gap_consistent_switch_is_wired` | `src/sim/tests/demand.rs:57` |
-| `safe_init_speed_is_monotone_in_gap_and_leader_speed` | `src/sim/tests/demand.rs:87` |
-| `internal_id_generation_skips_ids_taken_by_external_vehicles` | `src/sim/tests/demand.rs:120` |
-| `diagnostic_halt_counters_use_the_predicate_caliber` | `src/sim/tests/halt_counter.rs:10` |
-| `history_record_birth_entrance_count_only_with_timestamp` | `src/sim/tests/history.rs:3` |
-| `history_record_vehicle_samples_use_explicit_ids_slice` | `src/sim/tests/history.rs:20` |
-| `account_lc_no_target_keeps_public_identity` | `src/sim/tests/lane_change.rs:6` |
-| `classify_forced_lc_matches_source_semantics` | `src/sim/tests/lane_change.rs:31` |
-| `no_final_target_leaves_mandatory_decision_untouched` | `src/sim/tests/lane_change.rs:51` |
-| `final_target_lane_hook_moves_one_neighbour_per_step` | `src/sim/tests/lane_change.rs:69` |
-| `final_target_lane_survives_edge_change` | `src/sim/tests/lane_change.rs:99` |
-| `arrived_target_suppresses_lane_change` | `src/sim/tests/lane_change.rs:129` |
-| `blocked_target_keeps_mandatory_without_changing_side` | `src/sim/tests/lane_change.rs:151` |
-| `esc_prob_drop_stays_zero_when_escape_switch_is_off` | `src/sim/tests/lane_change.rs:175` |
-| `esc_prob_drop_ignores_non_escape_probability_drops` | `src/sim/tests/lane_change.rs:212` |
-| `esc_prob_drop_counts_escape_attempts_discarded_by_probability_gate` | `src/sim/tests/lane_change.rs:235` |
-| `esc_start_and_prob_drop_are_disjoint` | `src/sim/tests/lane_change.rs:260` |
-| `motion_road_phase_advance_sets_speed_accel_distance_and_position` | `src/sim/tests/motion.rs:16` |
-| `motion_cross_node_enters_connector_phase_with_negative_position` | `src/sim/tests/motion.rs:44` |
-| `motion_one_step_landing_sets_entrance_time_and_exit_removes_vehicle` | `src/sim/tests/motion.rs:96` |
-| `route_between_prefers_fewest_hops_and_is_deterministic` | `src/sim/tests/routing.rs:2` |
-| `route_between_handles_degenerate_nets_without_panic` | `src/sim/tests/routing.rs:38` |
-| `refresh_route_applies_only_when_plan_hits_current_edge` | `src/sim/tests/routing.rs:62` |
-| `route_edge_distinguishes_planned_minus_one_from_exhausted` | `src/sim/tests/routing.rs:110` |
-| `route_plan_takes_effect_on_edge_entry_and_survives_plan_exhaustion` | `src/sim/tests/routing.rs:150` |
-| `plan_with_unknown_edges_never_fires` | `src/sim/tests/routing.rs:202` |
-| `route_on_edge_entry_seam_keeps_trim_plan_and_exhaustion_semantics` | `src/sim/tests/routing.rs:227` |
-| `pedestrian_stop_hold_counts_old_speed_and_releases_at_ten` | `src/sim/tests/vehicle.rs:1` |
-| `pedestrian_stop_hold_is_step_based_and_saturates_safely` | `src/sim/tests/vehicle.rs:28` |
-| `next_pedestrian_stop_hold_matches_stateful_helper` | `src/sim/tests/vehicle.rs:45` |
-| `pedestrian_stop_hold_overrides_free_flow_then_releases_on_tenth_frame` | `src/sim/tests/vehicle.rs:63` |
-| `pedestrian_stop_hold_does_not_intercept_controlled_or_frozen_vehicles` | `src/sim/tests/vehicle.rs:85` |
-| `pedestrian_stop_hold_runs_during_natural_spawn_hold` | `src/sim/tests/vehicle.rs:105` |
-| `spawn_hold_steps_hold_naturally_spawned_speed` | `src/sim/tests/vehicle.rs:145` |
-| `spawn_hold_limits_acceleration_but_allows_braking` | `src/sim/tests/vehicle.rs:205` |
-| `zip_release_frames_config_tristate_semantics` | `src/sim/tests/zipper.rs:5` |
-| `zip_release_off_still_caps_to_zero` | `src/sim/tests/zipper.rs:28` |
-| `zip_release_after_n_frames_with_moving_partner` | `src/sim/tests/zipper.rs:43` |
-| `zip_release_keeps_capping_when_partner_is_stopped` | `src/sim/tests/zipper.rs:62` |
-| `zip_release_requires_reaching_n_frames` | `src/sim/tests/zipper.rs:77` |
-| `zipper_ignores_red_connectors` | `src/sim/tests/zipper.rs:99` |
-| `zipper_keeps_all_when_green` | `src/sim/tests/zipper.rs:131` |
-| `zipper_skips_when_filter_leaves_one` | `src/sim/tests/zipper.rs:183` |
-| `zipper_ignores_red_connector_vehicles` | `src/sim/tests/zipper.rs:213` |
-| `conn_leader_same_conn_hides_the_other_connector` | `src/sim/tests/zipper.rs:242` |
-| `zipper_inert_on_default_network` | `src/sim/tests/zipper.rs:295` |
-| `conn_index_matches_linear_scan_on_real_network` | `src/sim/tests/zipper.rs:360` |
-| `conn_index_first_wins_on_duplicate_quadruple` | `src/sim/tests/zipper.rs:429` |
-| `zipper_gate_filter_is_safe_on_unmapped_lights` | `src/sim/tests/zipper.rs:480` |
-| `zipper_prunes_every_non_green_and_survives_all_red` | `src/sim/tests/zipper.rs:583` |
-| `connector_position_extrapolates_upstream` | `src/sim/tests.rs:38` |
-| `landing_on_connector_endpoint_overlaps_conn_length` | `src/sim/tests.rs:60` |
-| `lane_offset_is_consistent_between_interpolate_and_extrapolate` | `src/sim/tests.rs:92` |
-| `degenerate_geometry_falls_back_to_first_point` | `src/sim/tests.rs:119` |
-| `interpolate_follows_per_segment_normal_on_multi_segment_road` | `src/sim/tests.rs:164` |
-| `interpolate_uses_true_last_segment_when_tail_vertex_reappears_mid_polyline` | `src/sim/tests.rs:194` |
-| `interpolate_skips_zero_length_segments_and_handles_empty_geometry` | `src/sim/tests.rs:206` |
-| `new_simulator_has_inert_extensions` | `src/sim/tests.rs:231` |
-| `set_inject_speed_writes_next_frame_speed` | `src/sim/tests.rs:249` |
-| `set_final_target_lane_writes_and_accepts_none` | `src/sim/tests.rs:268` |
-| `set_route_plan_writes_plan_and_preserves_route_edge` | `src/sim/tests.rs:289` |
-| `set_route_edge_writes_three_states` | `src/sim/tests.rs:314` |
-| `freeze_is_idempotent_and_keeps_speed` | `src/sim/tests.rs:333` |
-| `reset_gives_round_two_the_same_trajectory_as_a_fresh_sim` | `src/sim/tests.rs:358` |
-| `write_methods_are_order_independent` | `src/sim/tests.rs:409` |
-| `reset_clears_extensions` | `src/sim/tests.rs:437` |
-| `reset_leaves_no_command_written_state_for_next_round` | `src/sim/tests.rs:484` |
-| `step_clears_departed_tick` | `src/sim/tests.rs:519` |
-| `veh_stats_records_entrance_and_sample` | `src/sim/tests.rs:530` |
-| `arrived_tick_only_on_exit` | `src/sim/tests.rs:549` |
-| `interpolate_uses_geom_lane_center_offset` | `src/sim/tests.rs:575` |
-| `controlled_vehicle_ignores_target_lane_for_one_step` | `src/sim/tests.rs:592` |
-| `frozen_vehicle_keeps_position_and_speed` | `src/sim/tests.rs:618` |
-| `frozen_vehicle_applies_injected_speed_without_moving` | `src/sim/tests.rs:642` |
-| `unfrozen_vehicle_with_injection_still_moves` | `src/sim/tests.rs:679` |
-| `veh_stats_samples_once_per_step` | `src/sim/tests.rs:695` |
-| `lane_speed_cap_matches_type_cap_at_default` | `src/sim/tests.rs:756` |
-| `lane_speed_cap_reads_overlay_after_set_speed_limit` | `src/sim/tests.rs:790` |
-| `lane_speed_cap_overlay_respects_type_cap` | `src/sim/tests.rs:822` |
-| `follow_lane_cap_switch_caps_follow_branch_only` | `src/sim/tests.rs:859` |
-| `free_flow_speed_is_capped_by_overlay_limit` | `src/sim/tests.rs:912` |
-| `injected_vehicle_keeps_initial_speed_for_four_steps` | `src/sim/tests.rs:1081` |
-| `naturally_spawned_vehicle_holds_four_steps_from_step_one` | `src/sim/tests.rs:1130` |
-| `injected_vehicles_hold_speed_independently` | `src/sim/tests.rs:1179` |
-| `reinjected_vehicle_restarts_hold_counter` | `src/sim/tests.rs:1212` |
-| `lc_lane_width_switch_uses_lane_width_not_road_width` | `src/sim/tests.rs:1258` |
-| `lc_reset_hop_clears_gains_only_on_connection_hops` | `src/sim/tests.rs:1301` |
-| `sim_stats_field_names_and_order_match_pre_macro_declaration` | `src/sim/tests.rs:1341` |
-| `add_assign_is_equivalent_to_hand_written_fieldwise_sum` | `src/sim/tests.rs:1400` |
-| `merge_stats_accumulates_like_add_assign` | `src/sim/tests.rs:1496` |
-| `krauss_stop_speed_reproduces_documented_gap10_solution` | `src/sim/tests.rs:1549` |
-| `krauss_follow_speed_at_rest_uses_closed_form_over_gap_minus_min_gap` | `src/sim/tests.rs:1575` |
-| `krauss_follow_speed_emergency_branch_clamps_to_max_decel` | `src/sim/tests.rs:1613` |
-| `krauss_follow_speed_boundaries_stay_finite_and_non_negative` | `src/sim/tests.rs:1641` |
-| `lc_probability_normal_branch_matches_source_closed_form` | `src/sim/tests.rs:1674` |
-| `lc_probability_with_zero_gap2pred_skips_division_and_stays_finite` | `src/sim/tests.rs:1701` |
-| `lc_probability_exp_overflow_saturates_without_nan` | `src/sim/tests.rs:1738` |
-| `lc_probability_floor_clamps_small_probability_to_half` | `src/sim/tests.rs:1781` |
-| `is_safe_for_target_uses_source_max_decel_owner_per_branch` | `src/sim/tests.rs:1810` |
-| `conn_progress_maps_negative_position_to_clamped_progress` | `src/sim/tests.rs:1905` |
-| `conn_progress_survives_malformed_connector_length` | `src/sim/tests.rs:1930` |
-| `conn_progress_round_trips_within_connector` | `src/sim/tests.rs:1944` |
-| `zipper_constraints_order_by_remaining_distance_to_merge_point` | `src/sim/tests.rs:1973` |
-| `zipper_constraints_tie_breaks_by_id_not_hashmap_order` | `src/sim/tests.rs:2003` |
-| `phase_flips_on_21st_whole_second_tick` | `src/sim/tests.rs:2096` |
-| `new_simulator_builds_signal_table` | `src/sim/tests.rs:2126` |
-| `phase_cycle_wraps_at_cycle_time` | `src/sim/tests.rs:2149` |
-| `duration_unit_is_sim_seconds_not_steps` | `src/sim/tests.rs:2175` |
-| `reset_rebuilds_signal_table` | `src/sim/tests.rs:2203` |
-| `phase_change_is_inert_on_default_network` | `src/sim/tests.rs:2231` |
-| `gating_stops_at_len_minus_5_5_when_red` | `src/sim/tests.rs:2347` |
-| `gating_blocks_crossing_when_red` | `src/sim/tests.rs:2377` |
-| `gating_releases_when_green` | `src/sim/tests.rs:2393` |
-| `gating_is_inert_when_all_green` | `src/sim/tests.rs:2422` |
-| `gating_skips_connector_vehicles_and_non_leaders` | `src/sim/tests.rs:2444` |
-| `green_light_lookahead_only_when_under_3s` | `src/sim/tests.rs:2512` |
-| `gating_survives_node_without_signal_timing` | `src/sim/tests.rs:2556` |
-| `gating_with_negative_gap_stops_without_panic` | `src/sim/tests.rs:2584` |
-| `gating_survives_absurdly_short_lane` | `src/sim/tests.rs:2614` |
-| `gating_treats_yellow_like_red` | `src/sim/tests.rs:2645` |
-| `green_lookahead_does_not_overflow_on_huge_duration` | `src/sim/tests.rs:2706` |
-| `new_simulator_has_empty_time_series_and_overlay` | `src/sim/tests.rs:2808` |
-| `demand_stack_builds_identity_without_changing_bucket_counts` | `src/sim/tests.rs:2824` |
-| `demand_stack_pops_lifo_and_requeues_identity_to_next_second` | `src/sim/tests.rs:2860` |
-| `demand_stack_id_collision_bumps_bucket_index` | `src/sim/tests.rs:2915` |
-| `demand_lambda_two_decimals_matches_source_rounding` | `src/sim/tests.rs:2939` |
-| `demand_lambda_2dp_switch_changes_sampled_demand` | `src/sim/tests.rs:2964` |
-| `entrance_count_counts_spawns_per_edge_and_bucket` | `src/sim/tests.rs:2993` |
-| `entrance_count_ignores_entering_a_new_edge` | `src/sim/tests.rs:3015` |
-| `exit_travel_time_equals_leave_minus_enter` | `src/sim/tests.rs:3045` |
-| `time_average_speed_is_zero_for_empty_edge_and_mean_for_loaded_edge` | `src/sim/tests.rs:3093` |
-| `speed_accel_written_every_step_including_all_zero` | `src/sim/tests.rs:3138` |
-| `on_road_phase_agrees_with_pos_sign_for_both_phases` | `src/sim/tests.rs:3173` |
-| `reset_clears_all_three_time_series_tables` | `src/sim/tests.rs:3203` |
-| `reset_clears_lane_overlay` | `src/sim/tests.rs:3234` |
-| `falsify_spawn_at_time_zero_lands_in_bucket_zero` | `src/sim/tests.rs:3263` |
-| `falsify_extreme_times_do_not_overflow_or_panic` | `src/sim/tests.rs:3280` |
-| `falsify_same_second_buckets_merge_despite_float_error` | `src/sim/tests.rs:3318` |
-| `falsify_unknown_edge_returns_empty_without_panic` | `src/sim/tests.rs:3395` |
-| `lane_availability_predicates_have_three_distinct_truth_tables` | `src/sim/tests.rs:3455` |
-| `emergency_lane_blocks_departure_and_hop_but_not_target` | `src/sim/tests.rs:3491` |
-| `closed_lane_is_not_a_departure_lane` | `src/sim/tests.rs:3514` |
-| `closed_current_lane_blocks_both_change_directions` | `src/sim/tests.rs:3537` |
-| `closed_current_lane_blocks_lane_change_decision` | `src/sim/tests.rs:3565` |
-| `closed_target_lane_still_accepts_a_lane_change` | `src/sim/tests.rs:3615` |
-| `banned_lane_is_not_a_gain_change_target` | `src/sim/tests.rs:3660` |
-| `banned_lane_is_still_a_mandatory_change_target` | `src/sim/tests.rs:3746` |
-| `mandatory_target_prefers_the_less_crowded_side` | `src/sim/tests.rs:3783` |
-| `closed_lane_is_not_a_next_hop` | `src/sim/tests.rs:3826` |
-| `empty_overlay_leaves_every_predicate_true_on_every_lane` | `src/sim/tests.rs:3892` |
-| `falsify_all_lanes_closed_spawns_nothing_without_hanging` | `src/sim/tests.rs:3919` |
-| `falsify_non_positive_lane_numbers_are_rejected` | `src/sim/tests.rs:3941` |
-| `lane_existence_follows_xml_lane_numbers_not_the_interval` | `src/sim/tests.rs:3962` |
-| `falsify_unknown_edge_is_rejected_by_all_predicates` | `src/sim/tests.rs:3979` |
-| `falsify_banned_types_with_duplicates_and_extremes_are_deterministic` | `src/sim/tests.rs:3993` |
-| `closing_a_lane_does_not_evict_its_vehicles` | `src/sim/tests.rs:4016` |
-| `cars_on_lane_is_subset_of_cars_on_edge` | `src/sim/tests.rs:4051` |
-| `spawn_pipeline_lane_pick_shares_formula_but_seeds_differ_by_path` | `src/sim/tests.rs:4102` |
-| `birth_sources_share_defaults_but_keep_documented_differences` | `src/sim/tests.rs:4163` |
-| `conn_leader_index_filters_same_connector_excludes_me_and_leaves_downstream_to_fallback` | `src/sim/tests.rs:4288` |
-| `conn_tail_progress_index_takes_min_same_connector_skips_me_and_handles_illegal_len` | `src/sim/tests.rs:4337` |
-| `conn_leader_tie_at_equal_progress_resolves_by_rank` | `src/sim/tests.rs:4384` |
-| `emit_bsms_uses_explicit_ids_slice_not_step_ids_field` | `src/sim/tests.rs:4424` |
-| `stat_edge_time_series_uses_explicit_ids_slice_not_step_ids_field` | `src/sim/tests.rs:4464` |
-| `step_publishes_sorted_snapshot_for_post_step_reads_and_skips_removed_ids` | `src/sim/tests.rs:4516` |
-| `update_vehicles_returns_sorted_snapshot_and_leaves_step_ids_to_step` | `src/sim/tests.rs:4546` |
-| `simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist` | `src/sim/tests.rs:4560` |
-| `static_view_carries_the_schema_version_and_is_deterministic` | `src/sim/view/tests.rs:26` |
-| `roads_lanes_connectors_nodes_are_sorted_by_their_contract_keys` | `src/sim/view/tests.rs:36` |
-| `curved_connector_is_sampled_as_an_eleven_point_bezier` | `src/sim/view/tests.rs:94` |
-| `connector_path_endpoints_match_the_kernel_lane_points` | `src/sim/view/tests.rs:129` |
-| `lane_edges_are_half_width_from_the_centerline` | `src/sim/view/tests.rs:161` |
-| `bounds_cover_every_centerline_point` | `src/sim/view/tests.rs:211` |
-| `signals_match_the_kernel_intersection_table` | `src/sim/view/tests.rs:230` |
-| `rsu_view_has_vsl_zone_matches_the_kernel_predicate` | `src/sim/view/tests.rs:269` |
-| `vehicle_types_are_deduplicated_and_sorted` | `src/sim/view/tests.rs:335` |
-| `capture_points_are_sorted_and_empty_on_a_net_without_them` | `src/sim/view/tests.rs:368` |
-| `view_static_is_a_pure_projection_of_the_simulator` | `src/sim/view/tests.rs:385` |
-| `frame_header_fields_come_straight_from_the_kernel` | `src/sim/view/tests.rs:420` |
-| `frame_vehicles_mirror_the_observer_seam_and_are_sorted_by_id` | `src/sim/view/tests.rs:433` |
-| `frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector` | `src/sim/view/tests.rs:479` |
-| `frame_vehicle_on_connector_endpoint_is_still_on_the_connector` | `src/sim/view/tests.rs:499` |
-| `frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity` | `src/sim/view/tests.rs:517` |
-| `frame_events_are_the_kernel_tick_increments` | `src/sim/view/tests.rs:535` |
-| `frame_signals_report_the_current_light_per_link` | `src/sim/view/tests.rs:552` |
-| `signal_state_carries_the_runtime_phase_clock` | `src/sim/view/tests.rs:596` |
-| `frame_lane_overlays_carry_only_written_fields_as_none_or_some` | `src/sim/view/tests.rs:654` |
-| `frame_rsu_state_matches_the_kernel_rsu_status` | `src/sim/view/tests.rs:677` |
-| `frame_rsu_state_is_none_without_an_rsu` | `src/sim/view/tests.rs:691` |
-| `frame_dynamic_tables_are_empty_and_sorted_on_a_plain_net` | `src/sim/view/tests.rs:698` |
-| `frame_obstacles_people_detectors_follow_their_tables` | `src/sim/view/tests.rs:711` |
-| `frame_people_are_deduplicated_and_sorted_by_id` | `src/sim/view/tests.rs:745` |
-| `frame_obstacles_are_the_append_list_not_a_by_id_view` | `src/sim/view/tests.rs:761` |
-| `frame_nmv_projects_the_runtime_agents_sorted_by_id` | `src/sim/view/tests.rs:790` |
-| `view_frame_with_nmv_is_read_only` | `src/sim/view/tests.rs:856` |
-| `frame_detector_views_carry_the_current_second_values` | `src/sim/view/tests.rs:899` |
-| `view_frame_is_read_only_against_a_parallel_simulator` | `src/sim/view/tests.rs:1007` |
-| `view_frame_is_read_only_across_a_reset` | `src/sim/view/tests.rs:1055` |
-| `view_frame_does_not_perturb_the_vehicle_id_sequence` | `src/sim/view/tests.rs:1093` |
-| `static_view_and_frame_view_survive_a_json_round_trip` | `src/sim/view/tests.rs:1118` |
-| `node_views_carry_positions_from_route_endpoints_excluding_rd_connectors` | `src/sim/view/tests.rs:1167` |
-| `deserialization_rejects_an_older_schema_version` | `src/sim/view/tests.rs:1207` |
-| `deserialization_rejects_unknown_fields` | `src/sim/view/tests.rs:1232` |
-| `integer_typed_fields_serialize_without_a_decimal_point` | `src/sim/view/tests.rs:1270` |
-| `every_dto_declares_deny_unknown_fields` | `src/sim/view/tests.rs:1300` |
-| `view_dto_field_sets_are_bound_to_network_sources` | `src/sim/view/tests.rs:1783` |
-| `degenerate_connector_has_empty_path_and_no_control` | `src/sim/view/tests.rs:1907` |
-| `empty_network_bounds_are_all_zero` | `src/sim/view/tests.rs:1955` |
-| `push_point_ignores_non_finite_and_keeps_finite_box` | `src/sim/view/tests.rs:1988` |
-| `trim_bsms_drops_oldest_when_over_capacity` | `src/sim/vsl.rs:619` |
-| `rsu_set_speed_limit_seam_owns_validation_and_texts` | `src/sim/vsl.rs:633` |
-| `build_vsl_zone_tail_is_capped_at_100m` | `src/sim/vsl.rs:693` |
-| `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road` | `src/sim/vsl.rs:723` |
-| `build_vsl_zone_limits_vehicle_inside_the_upstream_tail` | `src/sim/vsl.rs:736` |
-| `bsm_carries_source_attribute_set` | `src/sim/vsl.rs:756` |
-| `vsl_control_default_equals_a_fresh_round` | `src/sim/vsl.rs:800` |
-| `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase` | `src/sim/vsl.rs:867` |
-| `rsu_status_struct_fields_follow_the_source_state` | `src/sim/vsl.rs:927` |
-| `all_22_attributes_present` | `src/vehicle_api.rs:1124` |
-| `is_transfer_is_integer` | `src/vehicle_api.rs:1139` |
-| `transfer_edge_is_upstream` | `src/vehicle_api.rs:1154` |
-| `max_speed_reads_shared_type_value` | `src/vehicle_api.rs:1175` |
-| `route_edge_id_vs_next_edge_id` | `src/vehicle_api.rs:1197` |
-| `unknown_attribute_errors_on_new_command` | `src/vehicle_api.rs:1236` |
-| `get_multiple_vehicles_info_fails_whole_on_missing_id` | `src/vehicle_api.rs:1266` |
-| `legacy_attributes_unchanged_except_a_half` | `src/vehicle_api.rs:1299` |
-| `acceleration_overflow_is_clamped_not_null` | `src/vehicle_api.rs:1326` |
-| `round_double_large_finite_values_keep_precision` | `src/vehicle_api.rs:1370` |
-| `round_double_regular_values_keep_four_decimals` | `src/vehicle_api.rs:1393` |
-| `round_double_clamps_overflow_like_java_math_round` | `src/vehicle_api.rs:1428` |
-| `round_double_applies_to_protocol_values_only` | `src/vehicle_api.rs:1451` |
-| `constant_and_derived_attributes` | `src/vehicle_api.rs:1467` |
-| `angle_follows_multisegment_geom_contract` | `src/vehicle_api.rs:1488` |
-| `segment_angle_handles_unknown_edge` | `src/vehicle_api.rs:1505` |
-| `set_single_vehicle_speed_one_step_semantics` | `src/vehicle_api.rs:1621` |
-| `set_single_vehicle_speed_rejects_unknown_id_and_clamps_at_application` | `src/vehicle_api.rs:1638` |
-| `set_multiple_vehicles_speed_validation_and_no_rollback` | `src/vehicle_api.rs:1656` |
-| `set_single_vehicle_acceleration_adds_a_dt` | `src/vehicle_api.rs:1691` |
-| `set_single_vehicle_max_speed_is_shared` | `src/vehicle_api.rs:1716` |
-| `empty_list_semantics_differ_per_command` | `src/vehicle_api.rs:1748` |
-| `controlled_vehicle_skips_lane_change_decisions` | `src/vehicle_api.rs:1766` |
-| `controlled_vehicle_skips_zip_and_following` | `src/vehicle_api.rs:1785` |
-| `write_commands_reject_non_finite_values` | `src/vehicle_api.rs:1806` |
-| `set_single_vehicle_target_lane_writes_field_without_teleport` | `src/vehicle_api.rs:1833` |
-| `set_single_vehicle_target_lane_rejects_bad_lane_and_missing_id` | `src/vehicle_api.rs:1852` |
-| `set_multiple_vehicles_target_lane_implements_intent` | `src/vehicle_api.rs:1885` |
-| `set_single_vehicle_route_writes_plan_and_refreshes_on_hit` | `src/vehicle_api.rs:1973` |
-| `set_single_vehicle_route_refresh_uses_plan_shortcut` | `src/vehicle_api.rs:1998` |
-| `set_single_vehicle_route_no_ops_below_two_tokens` | `src/vehicle_api.rs:2015` |
-| `set_single_vehicle_route_checks_vehicle_before_parsing` | `src/vehicle_api.rs:2050` |
-| `set_single_vehicle_route_reports_java_parse_message` | `src/vehicle_api.rs:2100` |
-| `set_single_vehicle_route_accepts_unknown_edges_without_effect` | `src/vehicle_api.rs:2129` |
-| `route_hit_with_unknown_target_echoes_the_planned_edge` | `src/vehicle_api.rs:2149` |
-| `route_plan_fires_only_after_entering_the_planned_edge` | `src/vehicle_api.rs:2180` |
-| `set_multiple_vehicles_route_batch_semantics` | `src/vehicle_api.rs:2215` |
-| `add_vehicle_places_car_in_active_table` | `src/vehicle_api.rs:2292` |
-| `add_vehicle_validation_order_is_type_id_edge_lane` | `src/vehicle_api.rs:2335` |
-| `add_vehicle_does_not_write_edge_entrance_time` | `src/vehicle_api.rs:2384` |
-| `add_vehicle_xy_resolves_geometry` | `src/vehicle_api.rs:2460` |
-| `move_single_vehicle_freezes_at_target` | `src/vehicle_api.rs:2558` |
-| `moved_vehicle_accepts_speed_write_without_displacing` | `src/vehicle_api.rs:2623` |
-| `moved_vehicle_extreme_speed_writes_stay_pinned` | `src/vehicle_api.rs:2682` |
-| `move_multiple_vehicles_validates_all_lists` | `src/vehicle_api.rs:2734` |
-| `remove_vehicle_keeps_stats_but_not_arrived` | `src/vehicle_api.rs:2784` |
-| `tick_lists_are_step_deltas` | `src/vehicle_api.rs:2809` |
-| `statistics_cover_every_seen_vehicle` | `src/vehicle_api.rs:2854` |
-| `lane_boundary_distances_three_flavors` | `src/vehicle_api.rs:2944` |
-| `forward_path_points_semantics` | `src/vehicle_api.rs:2990` |
-| `text_replies_are_java_lists_not_json` | `src/vehicle_api.rs:3044` |
-| `empty_vehicle_id_is_rejected` | `src/vehicle_api.rs:3089` |
-| `acceleration_is_computed_on_read` | `src/vehicle_api.rs:3118` |
-| `acceleration_of_natural_vehicle_matches_kernel_cache` | `src/vehicle_api.rs:3138` |
-| `integer_params_reject_out_of_range_values` | `src/vehicle_api.rs:3154` |
-| `other_numeric_entries_do_not_truncate` | `src/vehicle_api.rs:3218` |
-| `round_double_overflow_keeps_a_number` | `src/vehicle_api.rs:3256` |
-| `fail_with_joins_prefix_and_body_verbatim` | `src/vehicle_api.rs:3299` |
-| `fail_with_accepts_any_display_body` | `src/vehicle_api.rs:3314` |
-| `fail_with_survives_hostile_bodies` | `src/vehicle_api.rs:3331` |
-| `protocol_prefixes_are_locked_verbatim` | `src/vehicle_api.rs:3351` |
-| `vehicle_attrs_keys_match_the_declared_list` | `src/vehicle_attrs.rs:273` |
-| `placement_keeps_upstream_edge_on_connector_phase` | `src/vehicle_attrs.rs:305` |
-| `next_edge_id_falls_back_to_minus_one` | `src/vehicle_attrs.rs:330` |
+行号指向 `#[test]` 标记。
 
-共 **1000** 个测试，分布在 `src/attr_query.rs`, `src/bin/traj_diag.rs`, `src/command_table.rs`, `src/detector.rs`, `src/detector_api.rs`, `src/geom.rs`, `src/halt.rs`, `src/java_number.rs`, `src/lane_api.rs`, `src/lane_state.rs`, `src/legacy_api.rs`, `src/main.rs`, `src/network.rs`, `src/network_doc.rs`, `src/network_edit.rs`, `src/network_edit/table_family.rs`, `src/nmv_api.rs`, `src/nmv_path.rs`, `src/nmv_runtime.rs`, `src/obstacle.rs`, `src/obstacle_api.rs`, `src/people.rs`, `src/people_api.rs`, `src/proto_util.rs`, `src/protocol.rs`, `src/queue_stat.rs`, `src/result.rs`, `src/result_api.rs`, `src/result_stats.rs`, `src/road_api.rs`, `src/server.rs`, `src/server_state.rs`, `src/signal.rs`, `src/signal_api.rs`, `src/sim/demand.rs`, `src/sim/lane_change.rs`, `src/sim/protocol.rs`, `src/sim/stats.rs`, `src/sim/tests.rs`, `src/sim/tests/capture_points.rs`, `src/sim/tests/chain.rs`, `src/sim/tests/config.rs`, `src/sim/tests/demand.rs`, `src/sim/tests/halt_counter.rs`, `src/sim/tests/history.rs`, `src/sim/tests/lane_change.rs`, `src/sim/tests/motion.rs`, `src/sim/tests/routing.rs`, `src/sim/tests/vehicle.rs`, `src/sim/tests/zipper.rs`, `src/sim/view/tests.rs`, `src/sim/vsl.rs`, `src/vehicle_api.rs`, `src/vehicle_attrs.rs`。
+#### `src/attr_query.rs`
+
+- 71 `eager_checks_non_string_before_unknown`
+- 82 `eager_reports_first_unknown_in_request_order_with_entity`
+- 93 `missing_or_non_list_attributes_is_a_shape_error`
+- 105 `lazy_returns_names_preserving_order_and_whitelist_is_checked_by_projection`
+- 113 `check_known_reuses_the_same_message`
+
+#### `src/bin/traj_diag.rs`
+
+- 156 `fixed_formatter_matches_std`
+
+#### `src/command_table.rs`
+
+- 84 `dispatch_selects_effect_variant_and_returns_none_for_unknown`
+
+#### `src/detector.rs`
+
+- 256 `rebuild_builds_both_indexes_consistently`
+- 292 `empty_table_samples_without_effect`
+- 314 `interval_is_half_open_at_the_end`
+- 350 `start_and_end_are_narrowed_to_f32_like_the_source`
+- 375 `average_speed_is_equal_weighted_and_order_independent`
+- 417 `sample_records_every_point_in_bucket_not_just_the_first`
+- 437 `inverted_or_zero_width_interval_records_nothing`
+- 460 `hostile_nan_and_infinite_values_do_not_panic`
+
+#### `src/detector_api.rs`
+
+- 499 `get_data_capture_id_list_returns_java_list_text`
+- 524 `id_list_parses_to_the_expected_id_set`
+- 535 `id_list_output_is_independent_of_xml_insertion_order`
+- 546 `empty_network_returns_empty_list_and_reset_keeps_it_empty`
+- 580 `dispatch_claims_all_four_detector_commands`
+- 603 `dispatch_does_not_claim_other_families_or_unknown_commands`
+- 659 `ac1_validation_order_matches_source`
+- 788 `ac2_statistical_attributes_validate_interval_lazily`
+- 834 `c1_param_parse_errors_use_request_failed_prefix`
+- 873 `c1_domain_errors_keep_the_family_prefix`
+- 914 `ac3_average_speed_sentinel_is_minus_one_float`
+- 940 `ac4_full_attribute_set_has_exact_keys_values_and_types`
+- 970 `ac5_unknown_attribute_reports_with_one_space_after_colon`
+- 989 `ac6_window_average_is_weighted_by_vehicle_count`
+- 1032 `ac7_failure_message_echoes_user_content_verbatim`
+- 1086 `mc1_mc2_multiple_reports_missing_but_empty_list_yields_empty_object`
+- 1123 `mc3_multiple_rejects_non_list`
+- 1136 `mc4_multiple_rejects_non_number_elements`
+- 1153 `mc5_multiple_normalises_float_ids_to_int_text`
+- 1171 `ac6_get_all_returns_empty_object`
+- 1198 `ac7_get_all_has_zero_validation_before_the_loop`
+- 1251 `degenerate_commands_share_exactly_one_empty_speed_table`
+
+#### `src/geom.rs`
+
+- 839 `forward_path_points_on_single_segment_road`
+- 854 `forward_path_points_collects_vertices_then_one_crossing_point`
+- 872 `real_network_lane_midpoints_project_back_to_themselves`
+- 897 `forward_path_points_rejects_non_positive_distance_and_degenerate_input`
+- 921 `segment_longitudinal_radian_follows_the_segment_of_the_position`
+- 943 `segment_longitudinal_radian_handles_negative_and_degenerate_positions`
+- 971 `lane_polyline_len_is_the_geometric_polyline_length`
+- 988 `lane_polyline_len_survives_degenerate_geometry`
+- 1007 `lane_boundary_distance_of_own_lane_is_half_width`
+- 1025 `lane_boundary_distance_uses_vehicle_position_and_side_sign`
+- 1040 `lane_boundary_distance_picks_segment_by_vehicle_position`
+- 1063 `lane_boundary_distance_rejects_unknown_lane_and_non_finite`
+- 1086 `project_to_connector_reports_progress_inside_corridor`
+- 1104 `project_to_connector_clamps_progress_to_corridor_ends`
+- 1116 `project_to_connector_skips_unresolvable_connectors`
+- 1145 `connector_endpoint_len_is_straight_line_between_lane_ends`
+- 1194 `connector_endpoint_len_uses_third_point_branch_at_turnaround`
+- 1219 `connector_endpoint_len_uses_axis_intersection_at_mid_angle`
+- 1245 `connector_endpoint_len_falls_back_to_midpoint_on_degenerate_axes`
+- 1268 `vector_angle_deg_matches_javafx_point2d_angle`
+- 1292 `project_to_lane_returns_projection_without_clamping_to_declared_length`
+- 1308 `project_to_lane_boundary_between_lanes_belongs_to_no_lane`
+- 1329 `project_to_lane_breaks_cross_edge_overlaps_by_distance_then_ids`
+- 1352 `project_to_lane_rejects_points_outside_network_and_non_finite`
+- 1365 `project_to_lane_handles_degenerate_geometry_without_panicking`
+- 1399 `lane_center_offset_places_lane_centers_symmetrically`
+- 1413 `lane_center_offset_survives_degenerate_roads`
+- 1427 `java_float_matches_ticket_literals`
+- 1443 `java_float_keeps_non_finite_readable`
+- 1455 `java_float_matches_java_round_float_oracle_cases`
+
+#### `src/halt.rs`
+
+- 82 `threshold_speed_itself_is_not_halted`
+- 88 `just_below_threshold_is_halted`
+- 94 `negative_speed_is_halted`
+- 103 `narrowing_to_f32_keeps_the_original_float_value_comparison`
+- 119 `nan_speed_is_not_halted`
+
+#### `src/java_number.rs`
+
+- 277 `round_float_uses_f32_arithmetic_and_f32_text`
+- 323 `round_float_saturates_at_java_int_max`
+- 361 `round_double_matches_java_math_round_long_saturation`
+- 412 `round_double_half_values_go_toward_positive_infinity`
+- 463 `round_double_is_not_round_float`
+- 528 `round_double_saturation_forms_coincide_across_band`
+- 633 `float_text_keeps_java_float_to_string_shape`
+
+#### `src/lane_api.rs`
+
+- 581 `dispatch_claims_all_six_lane_commands`
+- 597 `dispatch_does_not_claim_road_or_unknown_commands`
+- 618 `lane_id_list_is_java_list_text`
+- 633 `lane_id_list_uses_its_own_prefix`
+- 645 `lane_id_list_handles_empty_table_and_float_edge_id`
+- 676 `lane_id_list_rejects_bad_edge_ids_without_panicking`
+- 698 `fixture_matches_real_lane_counts`
+- 717 `lane_length_rounding_uses_long_saturation`
+- 745 `speed_limit_one_billion_reads_back_as_214748_36`
+- 764 `empty_attributes_yield_empty_object`
+- 781 `lane_length_is_geometry_for_all_eleven_lanes`
+- 828 `lane_length_differs_from_road_length_attribute`
+- 864 `all_seven_lane_attributes_are_present`
+- 895 `is_open_is_integer_not_bool`
+- 930 `vehicle_type_restriction_is_double_array`
+- 985 `vehicle_stats_exclude_transfer_and_use_strict_threshold`
+- 1017 `empty_lane_reports_minus_one_average_speed`
+- 1036 `error_strings_match_golden_verbatim`
+- 1085 `validation_order_is_edge_then_lane_then_attributes`
+- 1106 `all_lanes_info_is_two_level_nested`
+- 1150 `all_lanes_info_error_strings`
+- 1179 `all_lanes_info_attributes_error_is_lazy`
+- 1199 `write_success_strings_match_golden`
+- 1221 `write_failure_prefixes_match_golden`
+- 1244 `writes_validate_edge_before_lane`
+- 1263 `set_lane_open_accepts_int_and_float_forms`
+- 1283 `restriction_rejects_non_numeric_elements`
+- 1307 `writes_round_trip_through_the_overlay`
+- 1351 `falsify_speed_limit_hostile_values`
+- 1403 `falsify_is_open_two_means_open`
+- 1440 `falsify_is_open_fractional_is_rejected`
+- 1466 `falsify_non_string_attribute_element`
+- 1481 `falsify_closing_lane_does_not_evict_vehicles`
+- 1507 `falsify_hostile_params_never_panic`
+
+#### `src/lane_state.rs`
+
+- 220 `empty_overlay_returns_caller_defaults`
+- 232 `set_speed_limit_round_trips_and_isolates_lanes`
+- 244 `set_open_round_trips_and_isolates_lanes`
+- 258 `banned_types_and_is_banned_semantics`
+- 280 `speed_limit_stores_hostile_values_verbatim`
+- 300 `emergency_defaults_false_and_round_trips`
+- 317 `partial_write_keeps_other_fields_on_caller_defaults`
+- 336 `hostile_keys_do_not_collide`
+
+#### `src/legacy_api.rs`
+
+- 338 `simulation_speed_and_time_texts_are_locked`
+- 353 `get_single_vehicle_info_missing_vehicle_returns_legacy_error`
+- 363 `set_rsu_speed_limit_success_submits_target`
+- 377 `get_rsu_received_bsms_projects_messages_attributes_and_status`
+- 438 `bsm_cursor_is_exclusive_and_next_sequence_holds_when_no_new_messages`
+
+#### `src/main.rs`
+
+- 255 `serve_args_missing_value_is_rejected_for_every_valued_flag`
+- 289 `serve_usage_text_is_the_documented_one`
+- 303 `serve_args_rejects_invalid_port_values`
+- 327 `serve_args_rejects_equals_form_for_every_valued_flag`
+- 355 `serve_args_rejects_flag_like_values_for_every_valued_flag`
+- 382 `serve_args_keeps_single_dash_values_and_equals_inside_values`
+- 410 `serve_args_keeps_defaults_and_accepts_port_zero`
+
+#### `src/network.rs`
+
+- 1052 `decodes_base64_and_parses_roads`
+- 1074 `parse_network_text_accepts_a_base64_string_with_surrounding_whitespace`
+- 1089 `parse_network_text_accepts_a_plain_xml_string_without_a_file`
+- 1119 `route_name_attribute_is_preserved_per_road`
+- 1136 `route_name_defaults_to_empty_when_attribute_absent`
+- 1156 `pos_within_road_covers_closed_interval_boundaries`
+- 1169 `pos_within_road_treats_nan_as_outside`
+- 1210 `parse_connector_records_link_index_and_kind`
+- 1236 `highm_connectors_expose_link_index_and_kind`
+- 1269 `signal_phase_records_offset_and_int_duration`
+- 1288 `connector_and_signal_timing_fall_back_on_missing_or_malformed_values`
+- 1327 `capture_point_specs_are_parsed_field_by_field`
+- 1360 `absent_data_capture_points_section_leaves_capture_points_empty`
+- 1382 `malformed_capture_point_attributes_fall_back_without_panic`
+- 1443 `capture_point_id_list_is_ascending_and_independent_of_xml_order`
+- 1477 `real_network_connector_signal_facts_match_sample`
+- 1518 `node_id_is_parsed_from_the_lane_attribute`
+- 1550 `every_parsed_lane_has_a_node_id`
+- 1610 `node_id_is_zero_without_lane_elements`
+- 1647 `fallback_lanes_do_not_carry_parsed_node_ids`
+- 1683 `real_network_lane_node_id_set_matches_the_ticket`
+- 1734 `parsed_road_length_is_the_geom_polyline_length`
+- 1791 `zero_length_geometry_falls_back_to_attribute_length_with_warning`
+- 1838 `route_without_polyline_geometry_is_not_admitted`
+- 1872 `parsed_connector_length_is_endpoint_geometry_not_attribute`
+- 1907 `degenerate_connector_endpoints_fall_back_to_attribute_with_warning`
+- 1947 `real_network_connector_lengths_are_geometric`
+- 2114 `malformed_attribute_in_start_element_fails_fast_with_tag_and_reason`
+- 2121 `malformed_attribute_in_empty_element_fails_fast_with_tag_and_reason`
+- 2129 `unclosed_quote_tag_is_still_rejected_as_structural_error`
+- 2137 `duplicate_attribute_fails_fast_for_start_and_empty_elements`
+- 2146 `load_network_fails_fast_on_malformed_attribute_in_plain_xml_file`
+- 2169 `highm_route_and_connector_fragments_parse_and_extract_sampled_fields`
+- 2185 `highm_route_unquoted_lane_num_and_duplicate_road_no_fail_fast`
+- 2199 `highm_connector_unquoted_to_edge_and_duplicate_to_edge_fail_fast`
+- 2213 `bad_numeric_route_attributes_still_fall_back_after_fail_fast`
+
+#### `src/network_doc.rs`
+
+- 719 `save_refuses_document_whose_attribute_has_an_illegal_xml_char`
+- 740 `parse_rejects_illegal_char_in_non_editable_nodes`
+- 759 `is_legal_xml_char_matches_the_xml_1_0_char_production`
+- 773 `save_allows_legal_control_chars_and_non_bmp_text`
+- 793 `save_guard_covers_element_name_attr_name_and_injected_comment`
+- 828 `is_legal_xml_name_matches_the_xml_1_0_name_production`
+- 840 `save_guard_covers_xml_structural_violations`
+- 891 `from_text_rejects_duplicate_attributes_at_parse_time`
+- 901 `save_guard_rejects_duplicate_attribute_names`
+- 956 `rendering_stays_infallible_and_only_saving_refuses`
+- 963 `roundtrip_preserves_unknown_elements_attrs_order_comments_and_text`
+- 985 `base64_input_is_decoded_and_reencoded_as_base64`
+- 1000 `attr_and_find_helpers_edit_in_place`
+- 1017 `malformed_documents_are_rejected`
+- 1027 `save_to_roundtrips_and_leaves_no_tmp_file`
+- 1041 `default_network_if_present_roundtrips_in_both_encodings`
+- 1062 `escapes_special_characters_in_text_and_attrs`
+
+#### `src/network_edit/table_family.rs`
+
+- 1870 `xml_attribute_resolves_shared_fields_and_rejects_unknown_names`
+- 1921 `required_i32_missing_or_bad_is_reported_with_tag_and_attr`
+- 1936 `optional_f64_missing_defaults_to_zero`
+- 1946 `optional_f64_non_finite_is_rejected`
+- 1957 `text_missing_defaults_to_empty_string`
+- 1965 `row_element_writes_attrs_in_declaration_order`
+- 1984 `write_attrs_updates_in_place_and_keeps_document_order`
+- 2020 `text_kind_preserves_surrounding_whitespace_on_read_and_write`
+- 2052 `section_table_passes_model_context_to_validator`
+- 2096 `root_last_takes_last_row_and_section_missing_is_empty`
+
+#### `src/network_edit.rs`
+
+- 2861 `reads_routes_lanes_and_nmv_views`
+- 2877 `reads_route_type_id_with_default_zero`
+- 2904 `updates_only_target_attrs_and_preserves_unknowns`
+- 2951 `invalid_updates_leave_doc_and_dirty_unchanged`
+- 3009 `negative_zero_is_rejected_by_finite_non_negative_validators`
+- 3123 `nmv_add_update_remove_roundtrip_and_empty_section_removal`
+- 3173 `nmv_validation_rejects_bad_values_without_mutation`
+- 3201 `route_geometry_update_rewrites_geom_and_length_only`
+- 3256 `invalid_route_geometry_is_rejected_without_mutation`
+- 3291 `malformed_geom_attribute_is_reported_when_reading_doc`
+- 3301 `lane_num_outer_increase_appends_complete_default_lanes`
+- 3385 `lane_num_outer_decrease_trims_tail_and_restores`
+- 3439 `lane_num_decrease_is_blocked_by_any_connector_kind`
+- 3483 `lane_width_update_syncs_route_width_to_lane_sum`
+- 3522 `node_coords_update_touches_only_xyz_and_preserves_everything_else`
+- 3583 `node_coords_reject_unknown_node_and_non_finite_without_mutation`
+- 3608 `duplicate_node_num_is_rejected_when_reading`
+- 3668 `connector_shape_and_length_match_original_highm_fixture`
+- 3704 `connector_uturn_branch_uses_quadratic_curve`
+- 3733 `add_remove_and_rebuild_connectors`
+- 3789 `rebuild_connectors_updates_shape_after_geometry_change`
+- 3824 `connector_ref_validation_rejects_out_of_range_lane`
+- 3835 `lane_decrease_drops_referencing_connectors_but_blocks_on_rd_ramp`
+- 3881 `inner_lane_modes_remap_connector_lane_numbers`
+- 3989 `unified_lane_engine_reindexes_inner_connectors_and_updates_width`
+- 4015 `default_network_if_present_loads_edits_and_saves`
+- 4046 `save_and_validate_writes_file_under_original_wrapping`
+- 4107 `legacy_sections_preserve_edit_and_last_row_xml_bytes`
+- 4213 `car_input_reports_first_invalid_field_in_read_order`
+- 4228 `reads_car_input_capture_point_and_signal_timing_views`
+- 4246 `updates_new_tables_preserving_nested_vehicle_properties_and_unknown_attrs`
+- 4270 `adds_and_removes_new_tables_creating_and_dropping_sections`
+- 4332 `rejects_invalid_values_for_new_tables_without_side_effects`
+- 4377 `saved_new_tables_roundtrip_and_load_network_sees_car_input`
+- 4405 `imports_real_original_timing_xml_and_round_trips`
+- 4460 `signal_timing_xml_escapes_and_round_trips_special_characters`
+- 4513 `signal_timing_xml_import_accepts_base64_and_full_network_and_preserves_other_sections`
+- 4553 `signal_timing_xml_import_rejects_invalid_inputs_without_side_effects`
+- 4705 `real_four_parent_sample_with_raw_volume_over_100_stays_editable`
+- 4762 `reads_car_routes_and_static_car_routes_and_preserves_unknowns_on_update`
+- 4831 `car_route_crud_roundtrip_cascades_parent_number_and_preserves_unknown_section`
+- 4935 `invalid_car_route_and_static_route_updates_leave_state_unchanged`
+- 5062 `default_network_car_routes_if_present_load_and_save_roundtrip`
+- 5110 `duplicate_car_routes_section_is_rejected_at_parse_time`
+- 5136 `table_family_car_routes_preserve_saved_xml_bytes`
+- 5748 `car_route_missing_static_number_and_allcar_type_parse_and_update_writes_it`
+- 5773 `car_route_parent_renumber_cascade_and_same_number_keeps_missing_attr`
+- 5802 `car_route_bounds_and_missing_document_errors_return_exact_strings_without_side_effects`
+- 5883 `car_route_validator_first_error_order_and_parent_remove_syncs_view`
+- 5954 `rsu_and_nmv_saved_xml_matches_pre_migration_bytes`
+- 6027 `rsu_add_after_invalid_row_counts_only_same_named_elements`
+- 6043 `nmv_update_checks_route_after_fields_and_preserves_both_views_on_failure`
+- 6059 `rsu_view_update_add_remove_and_unknown_attrs_are_preserved`
+- 6181 `rsu_reads_absent_and_falls_back_like_the_network_parser`
+- 6225 `rsu_read_eligibility_matches_simulation_loader`
+- 6254 `rsu_mixed_children_update_targets_last_valid_even_before_invalid_tail`
+- 6281 `rsu_mixed_children_remove_and_readd_preserve_non_rows`
+- 6299 `rsu_multiple_elements_edit_last_valid_and_preserve_unknown_children`
+- 6338 `transect_and_greenbelt_preserve_saved_xml_bytes`
+- 6444 `greenbelt_view_update_add_remove_and_validation`
+- 6600 `greenbelt_reads_missing_section_and_rejects_bad_attrs`
+- 6631 `transect_view_update_add_remove_and_validation`
+- 6724 `transect_reads_missing_section_defaults_and_rejects_bad_attrs`
+- 6761 `queue_counter_view_update_add_remove_and_validation`
+- 6860 `queue_counter_reads_missing_section_defaults_and_rejects_bad_attrs`
+- 6905 `expected_speed_view_update_add_remove_and_validation`
+- 7030 `expected_speed_reads_missing_section_defaults_and_rejects_bad_attrs`
+- 7092 `queue_counter_remove_second_row_keeps_first_and_unknown_children`
+- 7111 `expected_speed_remove_second_row_keeps_first_and_unknown_children`
+- 7133 `queue_and_expected_speed_add_validate_against_model_context`
+- 7170 `ped_area_and_input_view_update_add_remove_and_validation`
+- 7308 `ped_infos_missing_sections_defaults_and_empty_removal`
+- 7377 `zebra_crossing_view_update_add_remove_and_validation`
+- 7492 `zebra_crossing_reads_missing_section_defaults_and_rejects_bad_attrs`
+- 7548 `trunk_line_view_update_add_remove_and_validation`
+- 7642 `trunk_line_reads_missing_and_rejects_bad_attrs`
+- 7679 `remove_trunk_line_keeps_document_when_reread_fails`
+- 7712 `duplicate_known_table_sections_are_rejected`
+- 7742 `update_drone_route_validates_only_changed_fields`
+- 7785 `drone_routes_view_update_add_remove_and_validation`
+- 7881 `drone_routes_reads_missing_section_defaults_and_rejects_bad_attrs`
+- 7952 `save_refuses_preexisting_illegal_char_until_the_field_is_fixed`
+- 7988 `table_family_declarations_pin_attr_schema`
+- 8237 `table_family_pilot_preserves_saved_xml_bytes`
+- 8431 `table_family_extended_pilot_preserves_saved_xml_bytes`
+- 8653 `drone_route_mixed_children_follow_matching_ordinals`
+- 8681 `drone_route_writes_fail_before_mutating_document_or_view`
+- 8729 `highm_saved_xml_matches_frozen_pre_migration_baseline`
+- 8825 `table_family_nested_families_preserve_saved_xml_bytes`
+- 9269 `ped_area_removal_guard_blocks_referenced_area_without_side_effects`
+- 9325 `nested_sections_keep_unknown_children_and_cleanup_layer_by_layer`
+- 9386 `nested_families_remove_non_first_row_updates_view_doc_and_reread`
+- 9414 `nested_families_index_same_name_ordinal_not_physical_position`
+- 9499 `nested_families_add_validation_uses_declared_context`
+
+#### `src/nmv_api.rs`
+
+- 435 `nmv_commands_are_all_claimed`
+- 447 `dispatch_does_not_claim_other_families_or_unknown_commands`
+- 466 `nmv_commands_always_report_unbound`
+- 493 `nmv_get_single_validation_order`
+- 527 `nmv_add_validation_order`
+- 581 `nmv_move_and_remove_validation_order`
+- 614 `nmv_snake_case_aliases`
+- 674 `all_id_commands_share_one_missing_id_response`
+- 713 `nmv_id_list_zero_param_validation`
+- 724 `nmv_bound_commands_success_and_error_paths`
+- 883 `first_present_falls_back_only_when_primary_null`
+- 904 `int_value_truncates_and_saturates_like_java`
+- 930 `helper_shape_strings_are_distinct`
+- 974 `nmv_attributes_explicit_null_is_missing_at_socket_layer`
+- 1005 `nmv_bound_write_commands_keep_outer_validation_before_id_parse`
+
+#### `src/nmv_path.rs`
+
+- 1073 `builds_curve_and_next_straight_for_rd_connector`
+- 1090 `straight_rd_connector_skips_curve_without_panicking`
+- 1102 `route_target_tracks_lane_offset_and_curve_tangent`
+- 1129 `forces_include_self_propulsion_repulsion_and_wall`
+- 1147 `external_add_move_remove_queue_order_is_in_runtime_tests`
+
+#### `src/nmv_runtime.rs`
+
+- 543 `empty_inputs_do_not_bind`
+- 549 `schedule_matches_original_formula_and_edge_cases`
+- 564 `update_spawns_with_type_distribution_terminal_and_determinism`
+- 598 `cross_road_path_advances_curve_and_reaches_end`
+- 650 `external_commands_apply_immediately_and_match_socket_contract`
+- 690 `reset_restores_time_agents_and_rng`
+- 711 `xml_parser_reads_nmv_inputs_section`
+
+#### `src/obstacle.rs`
+
+- 232 `vertex_count_is_in_6_to_13_and_varies`
+- 256 `vertex_angles_are_exactly_two_pi_over_n`
+- 280 `radius_within_0_7_to_1_3_of_size`
+- 299 `radius_scale_follows_size_linearly`
+- 322 `absolute_points_are_local_plus_center`
+- 349 `same_seed_produces_bit_identical_polygon`
+- 362 `different_draw_index_produces_different_polygon`
+- 383 `first_polygon_matches_the_fixed_seed_reference_sequence`
+- 411 `id_is_always_rock_0`
+- 428 `type_is_always_luoshi`
+- 450 `view_returns_the_latest_rock_for_the_same_id`
+
+#### `src/obstacle_api.rs`
+
+- 304 `add_rock_returns_success_string`
+- 321 `missing_size_is_request_failure`
+- 330 `non_numeric_size_is_request_failure`
+- 339 `missing_x_is_request_failure`
+- 348 `missing_y_is_request_failure`
+- 361 `string_number_is_rejected_as_type_error`
+- 381 `nan_and_infinite_are_rejected_as_type_errors`
+- 421 `missing_type_is_request_failure`
+- 434 `non_string_type_is_request_failure`
+- 453 `collapse_type_reports_not_implemented`
+- 469 `unknown_type_reports_type_name_with_space_after_colon`
+- 487 `hostile_params_never_panic_and_connection_survives`
+- 522 `type_checked_before_size`
+- 538 `outer_parses_precede_family_errors`
+- 555 `outer_parses_precede_unknown_type_error`
+- 577 `f32_narrowing_changes_the_stored_value`
+- 605 `center_point_is_stored_verbatim_without_projection`
+- 631 `dispatch_claims_add_obstacle_only`
+- 668 `reset_clears_obstacles`
+- 687 `obstacle_rng_resets_with_simulator`
+- 720 `protocol_writes_constant_id_and_type_regardless_of_input`
+- 778 `large_coordinate_uses_round_double_not_round_float`
+- 800 `center_point_narrows_to_f32_before_readback`
+- 818 `two_rocks_grow_list_but_share_one_map_key`
+- 834 `second_rock_overwrites_first_in_map`
+- 855 `empty_list_skips_unknown_attribute_check`
+- 869 `unknown_attribute_errors_when_obstacle_exists`
+- 884 `attributes_shape_checked_even_when_list_empty`
+- 897 `empty_attributes_with_obstacles_yields_empty_inner_map`
+- 911 `read_three_attributes_returns_all_three_keys`
+- 939 `obstacle_type_is_luoshi_verbatim`
+- 955 `center_point_is_input_unchanged`
+- 978 `points_count_matches_vertex_count_and_are_pairs`
+- 1007 `read_twice_is_bit_identical`
+- 1021 `attributes_missing_key_is_not_list`
+- 1043 `attributes_non_string_element_rejected`
+- 1062 `attributes_non_string_precheck_precedes_unknown_attribute`
+- 1077 `reset_makes_the_read_side_return_empty_object`
+- 1097 `reset_restores_shape_sequence_on_the_read_side`
+- 1112 `dispatch_claims_all_two_obstacle_commands`
+- 1142 `obstacle_family_entry_appears_exactly_once_this_file`
+- 1156 `duplicate_attributes_are_idempotent`
+- 1171 `empty_attribute_name_is_reported_as_unknown`
+- 1187 `unknown_attribute_before_known_is_reported_first`
+
+#### `src/people.rs`
+
+- 287 `push_add_pends_until_process_pending`
+- 304 `has_id_ignores_pending_and_landing_keeps_duplicates`
+- 319 `landing_preserves_insertion_order`
+- 334 `push_move_pends_until_process_pending`
+- 365 `removals_land_before_moves_so_moves_hit_the_survivor`
+- 393 `adds_land_before_removals_in_same_window`
+
+#### `src/people_api.rs`
+
+- 557 `add_people_xy_returns_success_and_pends`
+- 578 `duplicate_after_landing_reports_exists`
+- 607 `same_window_double_add_enqueues_both`
+- 625 `outer_parse_errors_use_request_failed_prefix`
+- 696 `people_type_id_rejects_double_to_string_scientific_notation`
+- 741 `parse_order_is_id_then_type_then_coords`
+- 792 `non_integer_people_id_is_early_failure`
+- 829 `move_returns_success_and_applies_after_step`
+- 856 `move_missing_person_reports_spaces_and_raw_id`
+- 893 `remove_returns_success_and_string_dedupes`
+- 932 `remove_missing_person_reports_cannot_remove`
+- 956 `move_then_remove_in_same_window_moves_are_skipped`
+- 979 `remove_then_add_in_same_window_add_reports_exists`
+- 999 `add_then_move_in_same_window_move_reports_missing`
+- 1024 `move_sets_velocity_with_java_trig`
+- 1076 `reset_clears_table_and_all_pending`
+- 1105 `move_and_remove_parse_order`
+- 1156 `dispatch_claims_all_three_people_write_commands`
+- 1225 `get_people_id_list_returns_java_list_text`
+- 1273 `pending_boundary_add_then_list`
+- 1312 `four_attributes_use_round_double_and_f32_narrowing`
+- 1381 `angle_is_recovered_by_atan2_and_wraps`
+- 1412 `segment1_precedes_shape_checks`
+- 1463 `attributes_shape_and_precheck`
+- 1519 `unknown_attribute_reports_one_space_after_colon`
+- 1558 `dispatch_claims_all_five_people_commands`
+
+#### `src/proto_util.rs`
+
+- 465 `java_list_matches_java_arraylist_to_string`
+- 506 `int_param_matches_java_parse_int_surface`
+- 549 `int_param_accepts_only_below_1e7_like_java_parse_int`
+- 620 `java_int_value_truncates_and_saturates_like_java`
+- 670 `string_list_pre_checks_all_elements`
+- 708 `int_list_converts_numbers_via_java_int_value`
+- 758 `finite_f32_param_narrows_at_1e6`
+- 834 `java_double_text_keeps_java_double_to_string_shape`
+- 863 `java_number_text_entries_are_not_interchangeable`
+- 907 `java_number_text_non_finite_forms`
+
+#### `src/protocol.rs`
+
+- 245 `family_all_lists_every_variant_exactly_once`
+- 262 `all_match_arm_lists_every_variant_not_wildcard`
+- 371 `detector_family_entry_appears_exactly_once_in_this_file`
+- 380 `obstacle_family_entry_appears_exactly_once_in_this_file`
+- 390 `people_family_entry_appears_exactly_once_this_file`
+- 399 `nmv_family_entry_appears_exactly_once_this_file`
+- 418 `family_command_tables_cover_68_commands_grouped_by_family`
+- 446 `family_command_tables_have_no_duplicate_command_names`
+- 470 `every_command_name_is_claimed_by_exactly_one_family`
+- 504 `dispatch_uses_family_tables_and_has_no_or_else_chain`
+- 533 `result_family_entry_appears_exactly_once_this_file`
+- 640 `every_protocol_failure_prefix_is_registered_and_verbatim`
+- 707 `every_family_prefix_table_matches_its_constant`
+- 980 `no_production_failure_literal_outside_prefix_declarations`
+
+#### `src/queue_stat.rs`
+
+- 187 `queue_rows_only_cover_signalized_lanes_and_render_float_text`
+- 214 `queue_rows_are_one_per_lane_per_step_in_ascending_order`
+- 258 `queue_length_ignores_vehicles_at_or_above_the_speed_threshold`
+- 278 `queue_length_uses_the_geometric_lane_length_not_the_xml_attribute`
+- 298 `queue_length_excludes_vehicles_in_the_connector_phase`
+- 324 `queue_columns_use_float_text_for_time_and_length`
+- 356 `queue_aggregation_survives_degenerate_lanes_and_threshold_edges`
+- 391 `queue_ignores_nan_speed_vehicles`
+- 409 `real_network_queue_rows_cover_exactly_nine_lanes`
+
+#### `src/result.rs`
+
+- 363 `headers_are_the_verbatim_source_text`
+- 380 `both_files_are_exactly_header_plus_crlf`
+- 407 `recorder_accumulates_then_clear_empties_both_tables`
+- 435 `trajectory_row_is_the_probed_original_line_verbatim`
+- 452 `integral_sim_time_and_speed_keep_a_single_dot_zero`
+- 470 `trajectory_rows_are_grouped_by_vehicle_id_lexicographically`
+- 495 `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order`
+- 511 `record_step_samples_every_vehicle_once_per_call`
+- 542 `record_step_row_columns_follow_the_probed_semantics`
+- 567 `record_step_without_vehicles_produces_no_samples`
+- 584 `record_step_survives_missing_road_and_non_finite_position`
+
+#### `src/result_api.rs`
+
+- 502 `one_call_creates_exactly_two_correctly_named_non_empty_files`
+- 556 `on_disk_bytes_are_header_plus_crlf_for_both_files`
+- 603 `two_calls_produce_four_distinct_names_and_never_overwrite`
+- 646 `client_params_never_change_where_files_land`
+- 692 `unwritable_target_still_returns_success_and_recovers_afterwards`
+- 778 `create_failure_still_returns_success_and_writes_no_queue_file`
+- 950 `write_failure_still_returns_success_and_leaves_an_empty_file`
+- 1106 `write_path_contains_no_panicking_error_handling`
+- 1146 `temp_dir_drop_reports_cleanup_failure`
+- 1196 `family_claims_exactly_show_simulation_result`
+- 1219 `no_samples_means_no_trajectory_file_but_queue_is_always_written`
+- 1256 `should_write_gates_queue_always_and_trajectory_by_rows`
+- 1289 `name_collision_bumps_the_millisecond_until_free`
+- 1324 `default_result_dir_is_the_hardcoded_windows_path`
+- 1337 `resolve_result_dir_uses_override_or_production_default`
+
+#### `src/result_stats.rs`
+
+- 1044 `phase_capacity_matches_saturation_flow_and_chart_filter`
+- 1069 `lane_utilization_factor_replicates_unreachable_chain_source_fact`
+- 1109 `stop_delay_and_exit_index_follow_step_semantics`
+- 1201 `cycle_buckets_and_csv_texts_match_source_format`
+- 1278 `clear_empties_every_stat_table`
+- 1292 `recorder_clear_resets_stats_and_step_records_them`
+
+#### `src/road_api.rs`
+
+- 566 `edge_id_list_is_java_list_text_verbatim`
+- 577 `edge_id_list_empty_network_is_exactly_empty_brackets`
+- 586 `edge_id_list_is_sorted_ascending_regardless_of_insertion_order`
+- 593 `edge_id_list_ignores_extra_params`
+- 619 `single_edge_info_empty_attributes_yields_empty_object`
+- 636 `single_edge_info_attribute_errors_verbatim`
+- 681 `single_edge_info_checks_all_strings_before_whitelist`
+- 699 `single_edge_info_missing_edge_precedes_attribute_errors`
+- 721 `single_edge_info_bad_edge_id_is_request_level_error`
+- 752 `single_edge_info_accepts_integral_float_edge_id`
+- 776 `name_is_empty_string_verbatim`
+- 793 `name_is_passthrough_of_route_name_attribute`
+- 808 `name_is_per_edge_in_multiple_and_all_queries`
+- 842 `name_with_json_metacharacters_stays_valid_and_verbatim`
+- 864 `name_edge_values_are_not_trimmed_or_dropped`
+- 885 `lane_number_is_lane_table_size`
+- 905 `lane_number_prefers_lane_table_over_lane_num_attr`
+- 925 `lane_number_is_lane_table_size_with_fixture_fallback`
+- 943 `halting_number_is_strictly_less_than_threshold`
+- 965 `vehicle_number_excludes_connector_phase_and_other_edges`
+- 986 `vehicle_average_speed_without_cars_is_minus_one`
+- 1015 `vehicle_average_speed_is_mean_and_uses_float_shortest_form`
+- 1051 `time_series_attrs_shape_matches_golden`
+- 1107 `time_average_speed_without_cars_is_zero_not_minus_one`
+- 1142 `time_series_attrs_are_empty_objects_when_no_data`
+- 1176 `time_series_values_use_int_saturating_rounding`
+- 1208 `falsify_extreme_bucket_keys_do_not_panic`
+- 1242 `multiple_edges_missing_id_fails_whole_command`
+- 1259 `multiple_edges_missing_ids_keep_request_order`
+- 1284 `multiple_edges_all_present_returns_each_requested_attr`
+- 1304 `multiple_edges_rejects_bad_edge_id_list`
+- 1354 `multiple_edges_accepts_integral_and_truncates_fractional_numbers`
+- 1382 `multiple_edges_saturates_huge_edge_id_like_java`
+- 1417 `lane_and_vehicle_int_list_still_reject_fractional_values`
+- 1449 `falsify_empty_edge_id_list_never_errors`
+- 1470 `multiple_edges_attribute_error_wins_over_missing_id`
+- 1510 `dispatch_claims_exactly_the_four_road_commands`
+- 1562 `single_edge_info_all_nine_attrs`
+- 1590 `falsify_attributes_null_and_null_element`
+- 1626 `falsify_bad_edge_id_is_an_error_string`
+- 1671 `falsify_weird_attribute_names_still_report_unknown`
+- 1700 `all_edges_info_returns_every_edge`
+- 1717 `all_edges_info_requires_attribute_list`
+- 1743 `all_edges_info_empty_network_is_empty_object`
+- 1762 `read_commands_do_not_mutate_state`
+- 1811 `float_attr_saturates_at_java_int_max_not_long_max`
+- 1851 `float_round_matches_java_math_round_semantics`
+- 1900 `float_round_uses_f64_addition_in_precision_band`
+- 1936 `bucket_key_format_is_stable_across_precision_fix`
+
+#### `src/server.rs`
+
+- 407 `set_rsu_speed_limit_validates_parameters_and_rsu`
+- 433 `bsm_unknown_rsu_id_reports_original_error`
+- 444 `bsm_cursor_beyond_last_sequence_reports_invalid_cursor`
+- 456 `bsm_attribute_validation_and_empty_buffer_fields`
+- 492 `server_routes_signal_command_to_signal_api`
+- 520 `server_routes_road_and_lane_commands_to_their_modules`
+- 555 `response_newlines_do_not_break_framing`
+- 579 `oversized_request_line_disconnects_and_service_keeps_accepting`
+- 633 `idle_client_is_disconnected_by_read_timeout_without_failing_the_server`
+- 665 `well_formed_request_still_gets_its_exact_bytes_over_the_socket`
+- 695 `line_limit_boundary_accepts_exactly_at_limit_and_rejects_one_byte_more`
+- 807 `line_framing_reads_chunked_lines_and_refills_buffer`
+- 848 `line_framing_enforces_limit_at_exact_boundary`
+- 906 `line_framing_handles_partial_eof_and_invalid_utf8`
+- 945 `line_framing_distinguishes_idle_timeout_line_deadline_and_early_timer`
+- 1029 `slow_segmented_request_exceeding_line_deadline_disconnects_and_service_recovers`
+- 1063 `segmented_request_within_line_deadline_gets_exact_response`
+- 1088 `line_deadline_resets_for_each_request_on_long_connection`
+- 1116 `idle_half_line_is_disconnected_by_line_deadline_without_failing_the_server`
+- 1139 `idle_before_first_byte_is_disconnected_by_read_timeout_not_line_deadline`
+- 1161 `partial_request_without_newline_at_eof_is_still_processed`
+- 1185 `invalid_utf8_request_line_disconnects_and_server_keeps_accepting`
+- 1213 `blank_lines_are_skipped_without_response`
+- 1245 `frame_response_is_exactly_one_line`
+- 1269 `server_routes_detector_command_to_detector_api`
+- 1298 `server_routes_obstacle_command_to_obstacle_api`
+- 1335 `server_start_clears_obstacles`
+- 1390 `server_routes_people_command_to_people_api`
+- 1431 `server_start_clears_people`
+- 1478 `server_simulation_restart_clears_people`
+- 1550 `server_routes_nmv_command_to_nmv_api`
+- 1608 `every_table_command_is_claimed_by_exactly_one_family`
+- 1643 `every_table_command_is_dispatchable_and_unknown_commands_fall_back`
+- 1685 `legacy_commands_are_registered_in_table_and_the_total_is_68`
+- 1721 `vehicle_family_claim_set_has_23_commands_and_all_are_dispatchable`
+- 1783 `server_routes_result_command_to_result_api`
+- 1819 `client_params_never_change_where_result_files_land`
+- 1856 `server_start_clears_result_recorder`
+- 1889 `server_simulation_restart_clears_result_recorder`
+- 1977 `trajectory_file_has_one_row_per_vehicle_per_step`
+- 2006 `trajectory_groups_are_lexicographic_by_vehicle_id`
+- 2034 `every_step_is_recorded_without_any_command_call`
+- 2066 `trajectory_columns_match_the_current_vehicle_state`
+- 2100 `start_clears_trajectory_samples_between_rounds`
+- 2131 `empty_scene_does_not_create_a_trajectory_file`
+- 2167 `vehicle_id_with_newline_or_comma_does_not_break_the_command`
+- 2189 `req_log_path_is_cwd_relative_not_hardcoded`
+- 2209 `serve_wires_result_dir_through_resolve_result_dir`
+- 2230 `inc_serve_rejects_invalid_dt_before_touching_the_network`
+
+#### `src/server_state.rs`
+
+- 108 `reset_round_clears_sim_and_recorder`
+- 133 `step_and_record_advances_sim_once`
+
+#### `src/signal.rs`
+
+- 961 `build_intersection_from_real_network`
+- 993 `all_six_connectors_are_green_on_default_network`
+- 1024 `semantic_readers_keep_phase_and_link_order`
+- 1073 `state_chars_map_by_one_based_link_index`
+- 1100 `remaining_green_time_equals_phase_time_minus_clock`
+- 1135 `remaining_green_time_adds_next_phase_when_next_green`
+- 1170 `remaining_green_time_saturates_on_huge_duration`
+- 1191 `remaining_green_time_none_for_unknown_node`
+- 1208 `state_shorter_than_link_index_degrades_with_warning`
+- 1228 `broken_phase_chain_degrades_without_panic`
+- 1249 `open_phase_ring_without_return_degrades_without_hang`
+- 1268 `phase_key_must_equal_phase_no`
+- 1306 `nonzero_offset_is_stored_with_warning_and_not_aligned`
+- 1325 `node_without_timings_has_empty_phases_and_no_lights`
+- 1341 `unrecognized_state_char_is_none_with_warning`
+- 1370 `phase_change_flips_on_the_tick_that_reaches_phase_time`
+- 1390 `phase_change_refreshes_now_light_from_the_new_phase`
+- 1413 `phase_change_wraps_now_cycle_time_to_one`
+- 1431 `phase_change_skips_intersections_without_timings`
+- 1451 `rebuild_from_net_matches_xml_config`
+- 1483 `apply_state_does_not_refresh_now_light_until_next_tick`
+- 1527 `apply_state_checks_length_before_chars`
+- 1565 `overshot_clock_survives_many_ticks_without_panic`
+- 1608 `nonpositive_link_index_is_never_mapped`
+- 1646 `apply_state_rebuilds_all_link_indices_not_just_old_keys`
+- 1690 `apply_state_counts_chars_not_bytes`
+- 1711 `rejected_writes_leave_state_untouched`
+- 1766 `phase_change_equality_mutation_is_killed_by_now_cycle_time_overshoot`
+- 1842 `apply_duration_preserves_cycle_clock`
+- 1901 `apply_duration_shift_formula_is_source_faithful`
+- 1952 `apply_duration_does_not_hang_on_broken_chain`
+- 1996 `apply_duration_hangs_without_step_guard`
+- 2012 `apply_duration_rolls_back_duration_when_chain_broken`
+- 2043 `apply_duration_keeps_lights`
+- 2085 `apply_duration_huge_duration_does_not_overflow`
+- 2113 `apply_duration_rebuilds_phase_time_and_cycle`
+- 2143 `apply_phase_moves_clock_to_exact_phase_start`
+- 2189 `real_network_build_matches_embedded_facts`
+- 2222 `signal_table_builds_from_an_inline_network_text_string`
+- 2289 `ring_order_classifies_four_outcomes`
+- 2314 `ring_times_accumulates_end_times_with_floor_at_zero`
+- 2340 `build_warnings_distinguish_three_ring_breaks`
+- 2390 `apply_duration_rejects_all_three_ring_breaks_with_zero_state_change`
+- 2420 `broken_chain_reports_command_phase_not_break_site`
+- 2439 `apply_duration_on_empty_phases_returns_no_phase`
+
+#### `src/signal_api.rs`
+
+- 533 `id_list_is_all_nodes_not_only_tl`
+- 548 `id_list_is_java_list_text_not_json`
+- 561 `id_list_empty_network_returns_empty_brackets`
+- 568 `dispatch_claims_only_signal_commands`
+- 584 `id_list_ignores_extra_or_invalid_params`
+- 609 `single_info_all_attrs_matches_original`
+- 645 `single_info_partial_attrs_returns_only_requested`
+- 679 `is_cycle_point_is_computed_not_constant_zero`
+- 715 `single_info_rejects_missing_attributes`
+- 733 `single_info_rejects_non_string_attr`
+- 749 `single_info_rejects_non_string_before_unknown_in_mixed_attribute_list`
+- 762 `single_info_rejects_unknown_attribute`
+- 790 `single_info_unknown_intersection`
+- 812 `single_info_rejects_bad_traffic_light_id`
+- 850 `multiple_info_two_ids_matches_original`
+- 891 `multiple_info_truncates_fractional_traffic_light_id_like_java`
+- 910 `multiple_info_skips_missing_ids`
+- 934 `multiple_info_rejects_non_list_and_non_numeric`
+- 965 `multiple_info_attr_error_fails_whole_command`
+- 984 `all_info_requires_attribute_list`
+- 1003 `all_info_returns_every_intersection`
+- 1028 `multi_and_all_survive_hostile_input`
+- 1075 `err_message_colon_asymmetry_matches_original`
+- 1100 `phase_not_found_messages`
+- 1123 `set_phase_state_validates_length_then_chars`
+- 1150 `write_commands_return_success_strings_verbatim`
+- 1170 `set_current_phase_updates_read_surface_immediately`
+- 1206 `set_phase_state_takes_effect_on_next_tick`
+- 1249 `write_commands_do_not_touch_vehicles`
+- 1329 `write_commands_survive_hostile_params`
+- 1444 `write_commands_accept_integral_floats`
+- 1477 `set_phase_duration_rejects_non_positive`
+- 1498 `set_phase_duration_error_messages`
+- 1533 `set_phase_duration_rebuilds_cycle`
+- 1575 `set_phase_duration_preserves_cycle_clock`
+- 1606 `set_phase_duration_does_not_hang_on_broken_chain`
+- 1634 `set_phase_duration_keeps_lights`
+- 1668 `set_phase_duration_survives_hostile_params`
+- 1748 `signal_prefixes_are_locked_verbatim`
+
+#### `src/sim/demand.rs`
+
+- 594 `early_return_paths_do_not_consume_a_draw`
+- 618 `weighted_sampling_draws_once_per_call_and_follows_the_buckets`
+- 640 `negative_ratios_do_not_shrink_the_sampling_total`
+- 658 `negative_ratio_does_not_shrink_the_accumulator`
+- 677 `tie_at_bucket_boundary_belongs_to_the_earlier_type`
+
+#### `src/sim/lane_change.rs`
+
+- 1494 `gain_choice_prefers_larger_threshold_margin_when_both_sides_legal_and_safe`
+- 1520 `gain_choice_falls_back_to_willing_side_when_both_sides_legal_but_unsafe`
+- 1558 `gain_choice_reports_dir_not_allowed_when_willing_side_is_the_blocked_one`
+- 1590 `gain_choice_reports_both_directions_blocked_when_neither_side_is_legal`
+- 1607 `gain_choice_picks_the_sole_legal_side_when_it_is_also_willing`
+- 1639 `pick_lane_candidate_prefers_reaching_lane_over_crowded_one`
+- 1653 `pick_lane_candidate_picks_fewer_vehicles_when_priority_ties`
+- 1667 `pick_lane_candidate_keeps_first_seen_on_full_tie`
+- 1679 `pick_lane_candidate_tie_break_semantics_stay_distinct`
+- 1690 `pick_lane_candidate_returns_none_for_empty_candidates`
+- 1700 `first_seen_candidates_carry_no_vehicle_count`
+- 1724 `fewer_vehicles_treats_unknown_count_as_most_crowded`
+- 1787 `leftmost_lane_has_no_left_direction`
+- 1796 `rightmost_lane_has_no_right_direction`
+- 1805 `middle_lane_has_both_directions`
+- 1814 `solid_line_at_position_blocks_only_that_side`
+- 1824 `solid_line_within_lookahead_blocks_even_when_position_is_clear`
+- 1834 `solid_line_behind_position_does_not_block`
+- 1844 `road_length_bound_none_falls_back_to_solid_line_semantics`
+- 1870 `road_length_bound_blocks_both_directions_outside_road`
+- 1887 `single_lane_road_disables_both_directions`
+- 1900 `solid_directions_ignore_road_bound_while_final_directions_apply_it`
+- 1919 `road_bound_field_requires_an_actually_vetoed_direction`
+- 1935 `line_bound_off_leaves_final_directions_equal_to_solid`
+- 1963 `accel_escape_moves_away_from_occupied_right_acceleration_lane`
+- 1969 `accel_escape_moves_away_from_occupied_left_acceleration_lane`
+- 1977 `accel_escape_checks_left_neighbour_first_when_both_sides_occupied`
+- 1983 `accel_escape_does_not_trigger_without_occupied_acceleration_lane`
+
+#### `src/sim/protocol.rs`
+
+- 326 `protocol_rsu_active_matches_enabled_name_only`
+
+#### `src/sim/stats.rs`
+
+- 291 `types_resolve_through_the_sim_reexport`
+- 307 `debug_field_order_starts_with_the_first_listed_field`
+- 324 `edge_stat_averages_are_none_without_samples`
+- 342 `add_assign_touches_every_field`
+
+#### `src/sim/tests/capture_points.rs`
+
+- 14 `ac1_passing_vehicle_is_counted_at_the_capture_point`
+- 62 `c4_same_second_average_uses_this_step_speed_per_vehicle`
+- 99 `ac2_reset_zeroes_samples_but_keeps_current_points`
+- 129 `ac3_one_step_across_two_points_records_both`
+- 167 `has_moved_reports_nan_as_not_moved`
+- 192 `ac4_step_below_guard_produces_no_sample`
+- 229 `ac5_crossing_node_samples_up_to_road_end_only`
+- 291 `ac3_exit_step_samples_up_to_road_end`
+- 329 `ac4_landing_step_samples_overflow_on_downstream_edge`
+- 372 `ac6_reset_equals_freshly_constructed_simulator`
+- 411 `ac7_network_without_points_keeps_table_empty_throughout`
+
+#### `src/sim/tests/chain.rs`
+
+- 18 `chain_cap_conn_admission_gates_on_entry_clear_reach_and_connector_tail`
+- 98 `chain_cap_lc_yield_returns_cap_and_counts_only_when_binding`
+- 146 `chain_cap_lookahead_reads_downstream_lane_only_when_enabled`
+- 223 `chain_call_from_update_vehicles_applies_conn_admission_cap`
+
+#### `src/sim/tests/config.rs`
+
+- 28 `env_flag_tristate_semantics`
+- 59 `env_flag_default_on_tristate_semantics`
+- 114 `env_switches_wire_to_correct_polarity`
+- 259 `env_switch_lists_match_from_lookup_and_field_map_bidirectionally`
+- 402 `spawn_hold_steps_lookup_lands_on_pinned_endpoints`
+- 434 `inc_dt_must_be_a_positive_finite_number`
+- 484 `inc_dt_upper_bound_is_strictly_below_one_second`
+- 537 `inc_dt_arg_is_parsed_and_validated_in_one_step`
+- 560 `inc_port_arg_rejects_unparseable_and_out_of_range_values`
+- 592 `parse_seed_accepts_decimal_hex_and_rejects_garbage`
+- 618 `seed_config_tristate_semantics`
+
+#### `src/sim/tests/demand.rs`
+
+- 17 `safe_init_speed_matches_java_reference_pointwise`
+- 57 `init_gap_consistent_switch_is_wired`
+- 87 `safe_init_speed_is_monotone_in_gap_and_leader_speed`
+- 120 `internal_id_generation_skips_ids_taken_by_external_vehicles`
+
+#### `src/sim/tests/halt_counter.rs`
+
+- 10 `diagnostic_halt_counters_use_the_predicate_caliber`
+
+#### `src/sim/tests/history.rs`
+
+- 3 `history_record_birth_entrance_count_only_with_timestamp`
+- 20 `history_record_vehicle_samples_use_explicit_ids_slice`
+
+#### `src/sim/tests/lane_change.rs`
+
+- 6 `account_lc_no_target_keeps_public_identity`
+- 31 `classify_forced_lc_matches_source_semantics`
+- 51 `no_final_target_leaves_mandatory_decision_untouched`
+- 69 `final_target_lane_hook_moves_one_neighbour_per_step`
+- 99 `final_target_lane_survives_edge_change`
+- 129 `arrived_target_suppresses_lane_change`
+- 151 `blocked_target_keeps_mandatory_without_changing_side`
+- 175 `esc_prob_drop_stays_zero_when_escape_switch_is_off`
+- 212 `esc_prob_drop_ignores_non_escape_probability_drops`
+- 235 `esc_prob_drop_counts_escape_attempts_discarded_by_probability_gate`
+- 260 `esc_start_and_prob_drop_are_disjoint`
+
+#### `src/sim/tests/motion.rs`
+
+- 16 `motion_road_phase_advance_sets_speed_accel_distance_and_position`
+- 44 `motion_cross_node_enters_connector_phase_with_negative_position`
+- 96 `motion_one_step_landing_sets_entrance_time_and_exit_removes_vehicle`
+
+#### `src/sim/tests/routing.rs`
+
+- 2 `route_between_prefers_fewest_hops_and_is_deterministic`
+- 38 `route_between_handles_degenerate_nets_without_panic`
+- 62 `refresh_route_applies_only_when_plan_hits_current_edge`
+- 110 `route_edge_distinguishes_planned_minus_one_from_exhausted`
+- 150 `route_plan_takes_effect_on_edge_entry_and_survives_plan_exhaustion`
+- 202 `plan_with_unknown_edges_never_fires`
+- 227 `route_on_edge_entry_seam_keeps_trim_plan_and_exhaustion_semantics`
+
+#### `src/sim/tests/vehicle.rs`
+
+- 1 `pedestrian_stop_hold_counts_old_speed_and_releases_at_ten`
+- 28 `pedestrian_stop_hold_is_step_based_and_saturates_safely`
+- 45 `next_pedestrian_stop_hold_matches_stateful_helper`
+- 63 `pedestrian_stop_hold_overrides_free_flow_then_releases_on_tenth_frame`
+- 85 `pedestrian_stop_hold_does_not_intercept_controlled_or_frozen_vehicles`
+- 105 `pedestrian_stop_hold_runs_during_natural_spawn_hold`
+- 145 `spawn_hold_steps_hold_naturally_spawned_speed`
+- 205 `spawn_hold_limits_acceleration_but_allows_braking`
+
+#### `src/sim/tests/zipper.rs`
+
+- 5 `zip_release_frames_config_tristate_semantics`
+- 28 `zip_release_off_still_caps_to_zero`
+- 43 `zip_release_after_n_frames_with_moving_partner`
+- 62 `zip_release_keeps_capping_when_partner_is_stopped`
+- 77 `zip_release_requires_reaching_n_frames`
+- 99 `zipper_ignores_red_connectors`
+- 131 `zipper_keeps_all_when_green`
+- 183 `zipper_skips_when_filter_leaves_one`
+- 213 `zipper_ignores_red_connector_vehicles`
+- 242 `conn_leader_same_conn_hides_the_other_connector`
+- 295 `zipper_inert_on_default_network`
+- 360 `conn_index_matches_linear_scan_on_real_network`
+- 429 `conn_index_first_wins_on_duplicate_quadruple`
+- 480 `zipper_gate_filter_is_safe_on_unmapped_lights`
+- 583 `zipper_prunes_every_non_green_and_survives_all_red`
+
+#### `src/sim/tests.rs`
+
+- 38 `connector_position_extrapolates_upstream`
+- 60 `landing_on_connector_endpoint_overlaps_conn_length`
+- 92 `lane_offset_is_consistent_between_interpolate_and_extrapolate`
+- 119 `degenerate_geometry_falls_back_to_first_point`
+- 164 `interpolate_follows_per_segment_normal_on_multi_segment_road`
+- 194 `interpolate_uses_true_last_segment_when_tail_vertex_reappears_mid_polyline`
+- 206 `interpolate_skips_zero_length_segments_and_handles_empty_geometry`
+- 231 `new_simulator_has_inert_extensions`
+- 249 `set_inject_speed_writes_next_frame_speed`
+- 268 `set_final_target_lane_writes_and_accepts_none`
+- 289 `set_route_plan_writes_plan_and_preserves_route_edge`
+- 314 `set_route_edge_writes_three_states`
+- 333 `freeze_is_idempotent_and_keeps_speed`
+- 358 `reset_gives_round_two_the_same_trajectory_as_a_fresh_sim`
+- 409 `write_methods_are_order_independent`
+- 437 `reset_clears_extensions`
+- 484 `reset_leaves_no_command_written_state_for_next_round`
+- 519 `step_clears_departed_tick`
+- 530 `veh_stats_records_entrance_and_sample`
+- 549 `arrived_tick_only_on_exit`
+- 575 `interpolate_uses_geom_lane_center_offset`
+- 592 `controlled_vehicle_ignores_target_lane_for_one_step`
+- 618 `frozen_vehicle_keeps_position_and_speed`
+- 642 `frozen_vehicle_applies_injected_speed_without_moving`
+- 679 `unfrozen_vehicle_with_injection_still_moves`
+- 695 `veh_stats_samples_once_per_step`
+- 756 `lane_speed_cap_matches_type_cap_at_default`
+- 790 `lane_speed_cap_reads_overlay_after_set_speed_limit`
+- 822 `lane_speed_cap_overlay_respects_type_cap`
+- 859 `follow_lane_cap_switch_caps_follow_branch_only`
+- 912 `free_flow_speed_is_capped_by_overlay_limit`
+- 1081 `injected_vehicle_keeps_initial_speed_for_four_steps`
+- 1130 `naturally_spawned_vehicle_holds_four_steps_from_step_one`
+- 1179 `injected_vehicles_hold_speed_independently`
+- 1212 `reinjected_vehicle_restarts_hold_counter`
+- 1258 `lc_lane_width_switch_uses_lane_width_not_road_width`
+- 1301 `lc_reset_hop_clears_gains_only_on_connection_hops`
+- 1341 `sim_stats_field_names_and_order_match_pre_macro_declaration`
+- 1400 `add_assign_is_equivalent_to_hand_written_fieldwise_sum`
+- 1496 `merge_stats_accumulates_like_add_assign`
+- 1549 `krauss_stop_speed_reproduces_documented_gap10_solution`
+- 1575 `krauss_follow_speed_at_rest_uses_closed_form_over_gap_minus_min_gap`
+- 1613 `krauss_follow_speed_emergency_branch_clamps_to_max_decel`
+- 1641 `krauss_follow_speed_boundaries_stay_finite_and_non_negative`
+- 1674 `lc_probability_normal_branch_matches_source_closed_form`
+- 1701 `lc_probability_with_zero_gap2pred_skips_division_and_stays_finite`
+- 1738 `lc_probability_exp_overflow_saturates_without_nan`
+- 1781 `lc_probability_floor_clamps_small_probability_to_half`
+- 1810 `is_safe_for_target_uses_source_max_decel_owner_per_branch`
+- 1905 `conn_progress_maps_negative_position_to_clamped_progress`
+- 1930 `conn_progress_survives_malformed_connector_length`
+- 1944 `conn_progress_round_trips_within_connector`
+- 1973 `zipper_constraints_order_by_remaining_distance_to_merge_point`
+- 2003 `zipper_constraints_tie_breaks_by_id_not_hashmap_order`
+- 2096 `phase_flips_on_21st_whole_second_tick`
+- 2126 `new_simulator_builds_signal_table`
+- 2149 `phase_cycle_wraps_at_cycle_time`
+- 2175 `duration_unit_is_sim_seconds_not_steps`
+- 2203 `reset_rebuilds_signal_table`
+- 2231 `phase_change_is_inert_on_default_network`
+- 2347 `gating_stops_at_len_minus_5_5_when_red`
+- 2377 `gating_blocks_crossing_when_red`
+- 2393 `gating_releases_when_green`
+- 2422 `gating_is_inert_when_all_green`
+- 2444 `gating_skips_connector_vehicles_and_non_leaders`
+- 2512 `green_light_lookahead_only_when_under_3s`
+- 2556 `gating_survives_node_without_signal_timing`
+- 2584 `gating_with_negative_gap_stops_without_panic`
+- 2614 `gating_survives_absurdly_short_lane`
+- 2645 `gating_treats_yellow_like_red`
+- 2706 `green_lookahead_does_not_overflow_on_huge_duration`
+- 2808 `new_simulator_has_empty_time_series_and_overlay`
+- 2824 `demand_stack_builds_identity_without_changing_bucket_counts`
+- 2860 `demand_stack_pops_lifo_and_requeues_identity_to_next_second`
+- 2915 `demand_stack_id_collision_bumps_bucket_index`
+- 2939 `demand_lambda_two_decimals_matches_source_rounding`
+- 2964 `demand_lambda_2dp_switch_changes_sampled_demand`
+- 2993 `entrance_count_counts_spawns_per_edge_and_bucket`
+- 3015 `entrance_count_ignores_entering_a_new_edge`
+- 3045 `exit_travel_time_equals_leave_minus_enter`
+- 3093 `time_average_speed_is_zero_for_empty_edge_and_mean_for_loaded_edge`
+- 3138 `speed_accel_written_every_step_including_all_zero`
+- 3173 `on_road_phase_agrees_with_pos_sign_for_both_phases`
+- 3203 `reset_clears_all_three_time_series_tables`
+- 3234 `reset_clears_lane_overlay`
+- 3263 `falsify_spawn_at_time_zero_lands_in_bucket_zero`
+- 3280 `falsify_extreme_times_do_not_overflow_or_panic`
+- 3318 `falsify_same_second_buckets_merge_despite_float_error`
+- 3395 `falsify_unknown_edge_returns_empty_without_panic`
+- 3455 `lane_availability_predicates_have_three_distinct_truth_tables`
+- 3491 `emergency_lane_blocks_departure_and_hop_but_not_target`
+- 3514 `closed_lane_is_not_a_departure_lane`
+- 3537 `closed_current_lane_blocks_both_change_directions`
+- 3565 `closed_current_lane_blocks_lane_change_decision`
+- 3615 `closed_target_lane_still_accepts_a_lane_change`
+- 3660 `banned_lane_is_not_a_gain_change_target`
+- 3746 `banned_lane_is_still_a_mandatory_change_target`
+- 3783 `mandatory_target_prefers_the_less_crowded_side`
+- 3826 `closed_lane_is_not_a_next_hop`
+- 3892 `empty_overlay_leaves_every_predicate_true_on_every_lane`
+- 3919 `falsify_all_lanes_closed_spawns_nothing_without_hanging`
+- 3941 `falsify_non_positive_lane_numbers_are_rejected`
+- 3962 `lane_existence_follows_xml_lane_numbers_not_the_interval`
+- 3979 `falsify_unknown_edge_is_rejected_by_all_predicates`
+- 3993 `falsify_banned_types_with_duplicates_and_extremes_are_deterministic`
+- 4016 `closing_a_lane_does_not_evict_its_vehicles`
+- 4051 `cars_on_lane_is_subset_of_cars_on_edge`
+- 4102 `spawn_pipeline_lane_pick_shares_formula_but_seeds_differ_by_path`
+- 4163 `birth_sources_share_defaults_but_keep_documented_differences`
+- 4288 `conn_leader_index_filters_same_connector_excludes_me_and_leaves_downstream_to_fallback`
+- 4337 `conn_tail_progress_index_takes_min_same_connector_skips_me_and_handles_illegal_len`
+- 4384 `conn_leader_tie_at_equal_progress_resolves_by_rank`
+- 4424 `emit_bsms_uses_explicit_ids_slice_not_step_ids_field`
+- 4464 `stat_edge_time_series_uses_explicit_ids_slice_not_step_ids_field`
+- 4516 `step_publishes_sorted_snapshot_for_post_step_reads_and_skips_removed_ids`
+- 4546 `update_vehicles_returns_sorted_snapshot_and_leaves_step_ids_to_step`
+- 4560 `simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist`
+
+#### `src/sim/view/tests.rs`
+
+- 26 `static_view_carries_the_schema_version_and_is_deterministic`
+- 36 `roads_lanes_connectors_nodes_are_sorted_by_their_contract_keys`
+- 94 `curved_connector_is_sampled_as_an_eleven_point_bezier`
+- 129 `connector_path_endpoints_match_the_kernel_lane_points`
+- 161 `lane_edges_are_half_width_from_the_centerline`
+- 211 `bounds_cover_every_centerline_point`
+- 230 `signals_match_the_kernel_intersection_table`
+- 269 `rsu_view_has_vsl_zone_matches_the_kernel_predicate`
+- 335 `vehicle_types_are_deduplicated_and_sorted`
+- 368 `capture_points_are_sorted_and_empty_on_a_net_without_them`
+- 385 `view_static_is_a_pure_projection_of_the_simulator`
+- 420 `frame_header_fields_come_straight_from_the_kernel`
+- 433 `frame_vehicles_mirror_the_observer_seam_and_are_sorted_by_id`
+- 479 `frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector`
+- 499 `frame_vehicle_on_connector_endpoint_is_still_on_the_connector`
+- 517 `frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity`
+- 535 `frame_events_are_the_kernel_tick_increments`
+- 552 `frame_signals_report_the_current_light_per_link`
+- 596 `signal_state_carries_the_runtime_phase_clock`
+- 654 `frame_lane_overlays_carry_only_written_fields_as_none_or_some`
+- 677 `frame_rsu_state_matches_the_kernel_rsu_status`
+- 691 `frame_rsu_state_is_none_without_an_rsu`
+- 698 `frame_dynamic_tables_are_empty_and_sorted_on_a_plain_net`
+- 711 `frame_obstacles_people_detectors_follow_their_tables`
+- 745 `frame_people_are_deduplicated_and_sorted_by_id`
+- 761 `frame_obstacles_are_the_append_list_not_a_by_id_view`
+- 790 `frame_nmv_projects_the_runtime_agents_sorted_by_id`
+- 856 `view_frame_with_nmv_is_read_only`
+- 899 `frame_detector_views_carry_the_current_second_values`
+- 1007 `view_frame_is_read_only_against_a_parallel_simulator`
+- 1055 `view_frame_is_read_only_across_a_reset`
+- 1093 `view_frame_does_not_perturb_the_vehicle_id_sequence`
+- 1118 `static_view_and_frame_view_survive_a_json_round_trip`
+- 1167 `node_views_carry_positions_from_route_endpoints_excluding_rd_connectors`
+- 1207 `deserialization_rejects_an_older_schema_version`
+- 1232 `deserialization_rejects_unknown_fields`
+- 1270 `integer_typed_fields_serialize_without_a_decimal_point`
+- 1300 `every_dto_declares_deny_unknown_fields`
+- 1783 `view_dto_field_sets_are_bound_to_network_sources`
+- 1907 `degenerate_connector_has_empty_path_and_no_control`
+- 1955 `empty_network_bounds_are_all_zero`
+- 1988 `push_point_ignores_non_finite_and_keeps_finite_box`
+
+#### `src/sim/vsl.rs`
+
+- 619 `trim_bsms_drops_oldest_when_over_capacity`
+- 633 `rsu_set_speed_limit_seam_owns_validation_and_texts`
+- 693 `build_vsl_zone_tail_is_capped_at_100m`
+- 723 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
+- 736 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
+- 756 `bsm_carries_source_attribute_set`
+- 800 `vsl_control_default_equals_a_fresh_round`
+- 867 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
+- 927 `rsu_status_struct_fields_follow_the_source_state`
+
+#### `src/vehicle_api.rs`
+
+- 1124 `all_22_attributes_present`
+- 1139 `is_transfer_is_integer`
+- 1154 `transfer_edge_is_upstream`
+- 1175 `max_speed_reads_shared_type_value`
+- 1197 `route_edge_id_vs_next_edge_id`
+- 1236 `unknown_attribute_errors_on_new_command`
+- 1266 `get_multiple_vehicles_info_fails_whole_on_missing_id`
+- 1299 `legacy_attributes_unchanged_except_a_half`
+- 1326 `acceleration_overflow_is_clamped_not_null`
+- 1370 `round_double_large_finite_values_keep_precision`
+- 1393 `round_double_regular_values_keep_four_decimals`
+- 1428 `round_double_clamps_overflow_like_java_math_round`
+- 1451 `round_double_applies_to_protocol_values_only`
+- 1467 `constant_and_derived_attributes`
+- 1488 `angle_follows_multisegment_geom_contract`
+- 1505 `segment_angle_handles_unknown_edge`
+- 1621 `set_single_vehicle_speed_one_step_semantics`
+- 1638 `set_single_vehicle_speed_rejects_unknown_id_and_clamps_at_application`
+- 1656 `set_multiple_vehicles_speed_validation_and_no_rollback`
+- 1691 `set_single_vehicle_acceleration_adds_a_dt`
+- 1716 `set_single_vehicle_max_speed_is_shared`
+- 1748 `empty_list_semantics_differ_per_command`
+- 1766 `controlled_vehicle_skips_lane_change_decisions`
+- 1785 `controlled_vehicle_skips_zip_and_following`
+- 1806 `write_commands_reject_non_finite_values`
+- 1833 `set_single_vehicle_target_lane_writes_field_without_teleport`
+- 1852 `set_single_vehicle_target_lane_rejects_bad_lane_and_missing_id`
+- 1885 `set_multiple_vehicles_target_lane_implements_intent`
+- 1973 `set_single_vehicle_route_writes_plan_and_refreshes_on_hit`
+- 1998 `set_single_vehicle_route_refresh_uses_plan_shortcut`
+- 2015 `set_single_vehicle_route_no_ops_below_two_tokens`
+- 2050 `set_single_vehicle_route_checks_vehicle_before_parsing`
+- 2100 `set_single_vehicle_route_reports_java_parse_message`
+- 2129 `set_single_vehicle_route_accepts_unknown_edges_without_effect`
+- 2149 `route_hit_with_unknown_target_echoes_the_planned_edge`
+- 2180 `route_plan_fires_only_after_entering_the_planned_edge`
+- 2215 `set_multiple_vehicles_route_batch_semantics`
+- 2292 `add_vehicle_places_car_in_active_table`
+- 2335 `add_vehicle_validation_order_is_type_id_edge_lane`
+- 2384 `add_vehicle_does_not_write_edge_entrance_time`
+- 2460 `add_vehicle_xy_resolves_geometry`
+- 2558 `move_single_vehicle_freezes_at_target`
+- 2623 `moved_vehicle_accepts_speed_write_without_displacing`
+- 2682 `moved_vehicle_extreme_speed_writes_stay_pinned`
+- 2734 `move_multiple_vehicles_validates_all_lists`
+- 2784 `remove_vehicle_keeps_stats_but_not_arrived`
+- 2809 `tick_lists_are_step_deltas`
+- 2854 `statistics_cover_every_seen_vehicle`
+- 2944 `lane_boundary_distances_three_flavors`
+- 2990 `forward_path_points_semantics`
+- 3044 `text_replies_are_java_lists_not_json`
+- 3089 `empty_vehicle_id_is_rejected`
+- 3118 `acceleration_is_computed_on_read`
+- 3138 `acceleration_of_natural_vehicle_matches_kernel_cache`
+- 3154 `integer_params_reject_out_of_range_values`
+- 3218 `other_numeric_entries_do_not_truncate`
+- 3256 `round_double_overflow_keeps_a_number`
+- 3299 `fail_with_joins_prefix_and_body_verbatim`
+- 3314 `fail_with_accepts_any_display_body`
+- 3331 `fail_with_survives_hostile_bodies`
+- 3351 `protocol_prefixes_are_locked_verbatim`
+
+#### `src/vehicle_attrs.rs`
+
+- 273 `vehicle_attrs_keys_match_the_declared_list`
+- 305 `placement_keeps_upstream_edge_on_connector_phase`
+- 330 `next_edge_id_falls_back_to_minus_one`
+
+共 **1000** 个测试。
 <!-- doc_sync:end -->

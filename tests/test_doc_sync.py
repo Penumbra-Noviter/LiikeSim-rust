@@ -13,6 +13,22 @@ __all__ = []
 class TestWiki(TestCase):
     """Exercise marker boundaries using a small repository."""
 
+    def test_grouped_locations(self) -> None:
+        """Keep identically named functions in separate files and retain line numbers."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "src"
+            src.mkdir()
+            sync = DocSync(root)
+            self.assertIn("当前没有测试", sync.render("test_list"))
+            sample = "#[test]\nfn same() {}\n"
+            (src / "a.rs").write_text(sample + "#[test]\nasync fn other() {}", encoding="utf8")
+            (src / "b.rs").write_text("\n" + sample, encoding="utf8")
+            listing = sync.render("test_list")
+            self.assertIn("#### `src/a.rs`\n\n- 1 `same`\n- 3 `other`", listing)
+            self.assertIn("#### `src/b.rs`\n\n- 2 `same`", listing)
+            self.assertIn("共 **3** 个测试", listing)
+
     def test_tool_sources(self) -> None:
         """Count shared names once, ignore generated blocks and unrelated volumes."""
         with TemporaryDirectory() as temp:
