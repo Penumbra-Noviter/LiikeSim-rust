@@ -262,7 +262,8 @@ python accept_error.py ..\runs\a.csv:A ..\runs\b.csv:B
 ### 文档一致性检查
 
 ```powershell
-python scripts/doc_sync.py --check    # CI/pre-commit 用；漂移则非零退出（标记 + 路径引用 + 文本卫生 + 符号引用 + 副本一致性）
+python scripts/doc_sync.py --self-test  # 仅在临时仓库验证 G1、开关计数和测试地板的正反例
+python scripts/doc_sync.py --check    # CI/pre-commit 自动先跑上述自检；漂移则非零退出（标记 + 路径引用 + 文本卫生 + 符号引用 + 副本一致性）
 python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：无 gitignored 的 runs/ 本地产物
 python scripts/doc_sync.py --write    # 重算并写回机械标记
 ```

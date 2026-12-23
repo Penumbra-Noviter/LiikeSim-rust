@@ -1,10 +1,14 @@
 """Regression tests for the two generated wiki indexes."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
+from scripts import doc_sync
 from scripts.doc_sync import DocSync
 
 __all__ = []
@@ -12,6 +16,20 @@ __all__ = []
 
 class TestWiki(TestCase):
     """Exercise marker boundaries using a small repository."""
+
+    def test_consistency_guards(self) -> None:
+        """A disabled check must break the self-test, even when other checks still fail."""
+        self.assertEqual(doc_sync.main(["--self-test"]), 0)
+        for name in ("check_g1_consistency", "check_ls_consistency", "check_test_floor_consistency"):
+            with self.subTest(name=name), patch.object(DocSync, name, return_value=([], "")):
+                with redirect_stderr(StringIO()) as diagnostic:
+                    self.assertEqual(doc_sync.main(["--self-test"]), 1)
+                self.assertIn("[FAIL]", diagnostic.getvalue())
+
+    def test_check_requires_self_test(self) -> None:
+        """A self-test failure blocks an otherwise clean check."""
+        with patch.object(doc_sync, "_self_test", return_value=1), patch.object(DocSync, "check", return_value=[]):
+            self.assertEqual(doc_sync.main(["--check"]), 1)
 
     def test_grouped_locations(self) -> None:
         """Keep identically named functions in separate files and retain line numbers."""

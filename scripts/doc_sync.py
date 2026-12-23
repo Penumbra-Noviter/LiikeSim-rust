@@ -13,6 +13,7 @@
 用法：
     python scripts/doc_sync.py --check     # 漂移则非零退出（收尾/CI 用）
     python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：跳过 gitignored 的 runs/ 引用存在性
+    python scripts/doc_sync.py --self-test # 仅运行三段副本一致性自检
     python scripts/doc_sync.py --write     # 重算并写回机械标记
     python scripts/doc_sync.py --verbose   # 额外打印引用自检明细
 
@@ -34,6 +35,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 __all__ = [
     "MARKER_BEGIN",
@@ -858,12 +860,86 @@ class DocSync:
         return problems, summary
 
 
+def _self_test() -> int:
+    """在独立小仓库经 check() 核对正例和单点变异，连同三段的调用路径一起测。"""
+    digest = "AB12CD34" * 8
+    other = "FEDCBA98" * 8
+    gate = "tools/gate.py"
+    ref = "PROJECT_REFERENCE.md"
+    volume = "wiki/tools.md"
+    files = {
+        ref: f"### 2.3 验收基线\n轨迹 ⇒ SHA256\n{digest} 12,345 B\n### 2.4 其他\n{other}\n",
+        "README.md": f"{digest}\nAB12CD34…12CD34\n",
+        "AGENTS.md": "见 §2.3\n",
+        gate: (f'G1_SHA256 = "{digest}"\nG1_BYTES = 12_345\n# {digest}\n'
+               "LS_SWITCH_COUNT = 1\nTEST_MIN_LIB, TEST_MIN_MAIN = 7, 2\n"
+               "TEST_MIN_PASSED = TEST_MIN_LIB + TEST_MIN_MAIN\n"),
+        "src/lib.rs": "// LS_SAMPLE LS_SAMPLE LS_NO_*\n",
+        "CODE_WIKI.md": "LS_SAMPLE\nTEST_MIN_LIB = 7\nTEST_MIN_MAIN = 2\n",
+        volume: "tools/gate.py\nTEST_MIN_PASSED = 9\n",
+        "DEV_LOG.md": "TEST_MIN_LIB = 100\n",
+        "devlog/INDEX.md": "TEST_MIN_MAIN = 100\n",
+    }
+    # 期望命中特定诊断。例如标记漂移也会报错，不能替代 LS 三端一致性检查。
+    cases = [
+        (ref, "⇒ SHA256", "SHA256", "G1a 无法定位"),
+        (gate, f'"{digest}"', f'"{other}"', "G1a 当前值两端不一致"),
+        (gate, "12_345", "12_346", "G1a 字节数两端不一致"),
+        ("README.md", digest, digest[:-1] + "0", "G1b `README.md` 的完整"),
+        ("README.md", "AB12CD34…", "FEDCBA98…", "G1b `README.md` 的 G1"),
+        ("AGENTS.md", "见 §2.3", digest, "G1c "),
+        (gate, f"# {digest}", f"# {other}", "G1d "),
+        ("src/lib.rs", "LS_NO_*", "LS_NEW", "LS_* 计数不一致（脚本常量 vs 源码）"),
+        (gate, "LS_SWITCH_COUNT = 1", "LS_SWITCH_COUNT = 2", "LS_* 计数不一致（脚本常量 vs 标记）"),
+        (gate, "LS_SWITCH_COUNT", "COUNT", "LS_* 一致性段"),
+        ("CODE_WIKI.md", "开关名去重后共 **1** 个", "开关名去重后共 **2** 个", "LS_* 计数不一致（标记 vs 源码）"),
+        ("CODE_WIKI.md", "TEST_MIN_LIB = 7", "TEST_MIN_LIB = 8", "测试地板叙述不一致"),
+        (volume, "PASSED = 9", "PASSED = 8", "测试地板叙述不一致"),
+        (volume, "TEST_MIN_PASSED", "OLD_TEST_MIN_PASSED", "测试地板一致性段：现状文档里没有任何"),
+        (gate, "7, 2", "7, 3", "测试地板叙述不一致"),
+        (gate, "TEST_MIN_LIB + TEST_MIN_MAIN", "9", "测试地板一致性段：`tools/gate.py` 的"),
+    ]
+    failed = []
+    with TemporaryDirectory(prefix="doc-sync-") as tmp:
+        root = Path(tmp)
+        for name, rel in MARKER_FILES.items():
+            files[rel] = files.get(rel, "") + MARKER_BEGIN.format(name=name) + "\n" + MARKER_END + "\n"
+        for rel in set(DOCS) | files.keys():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(files.get(rel, ""), encoding="utf-8")
+        sync = DocSync(root)
+        sync.write()
+        problems = sync.check()
+        if problems:
+            failed.append(f"正例未通过：{problems}")
+        for rel, old, new, expected in cases:
+            path = root / rel
+            text = path.read_text(encoding="utf-8")
+            if text.count(old) != 1:
+                failed.append(f"{rel} 样本锚点不唯一或缺失：{old}")
+                continue
+            path.write_text(text.replace(old, new), encoding="utf-8")
+            problems = sync.check()
+            path.write_text(text, encoding="utf-8")
+            if not any(p.startswith(expected) for p in problems):
+                failed.append(f"{rel} {old} → {new} 应报 {expected}，实得 {problems}")
+    for problem in failed:
+        print(f"[FAIL] doc_sync 自检：{problem}", file=sys.stderr)
+    if failed:
+        return 1
+    print(f"doc_sync 自检通过：一致性正例 1 组，单点变异 {len(cases)} 组")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口。返回 0 = 通过，1 = 有漂移/引用问题。"""
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--write", action="store_true", help="重算并写回机械标记")
-    ap.add_argument("--check", action="store_true", help="只校验，非零退出表示漂移")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true", help="在临时仓库自检三段副本一致性")
+    mode.add_argument("--write", action="store_true", help="重算并写回机械标记")
+    mode.add_argument("--check", action="store_true", help="只校验，非零退出表示漂移")
     ap.add_argument("--verbose", action="store_true", help="打印引用自检明细")
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="跳过 `runs/` 引用存在性检查（供没有本地产物的 CI 干净克隆使用）")
@@ -871,6 +947,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="跳过 gitignored 的内部开发历程文档（PRIVATE_DOCS）缺失检查（CI 干净克隆用）")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     args = ap.parse_args(argv)
+
+    if not args.write:
+        status = _self_test()
+        if args.self_test or status:
+            return status
 
     root = Path(args.root) if args.root else Path(__file__).resolve().parent.parent
     sync = DocSync(root, skip_runs_refs=args.skip_runs_refs,
