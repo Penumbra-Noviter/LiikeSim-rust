@@ -575,6 +575,7 @@ macro_rules! snapshot_families {
     ($(
         $table:ident, $form:ident: $container:ident $row:ident($edit:ident)
         $([ children $($children:tt)+ ])?
+        [ model $dm_acc:ident $(children $dm_child_acc:ident)? ]
         $([ diff index $di_acc:ident $di_i:ident $di_o:ident $di_n:ident
             $di_add:literal ($($di_add_arg:expr),+) $di_rem:literal ($($di_rem_arg:expr),+)
             $di_mod:literal ($($di_mod_arg:expr),+) ])?
@@ -973,15 +974,220 @@ macro_rules! snapshot_families {
                 })
             }
         }
+
+        /// 编辑会话：模型 + 表族草稿行/新增表单（`[model ...]` 声明生成）+ UI/历史状态。
+        struct EditorSession {
+            model: NetworkEditModel,
+            path: PathBuf,
+            routes: Vec<RouteRow>,
+            lanes: Vec<LaneRow>,
+            nodes: Vec<NodeRow>,
+            // 15 个顶层表族草稿与新增表单（声明顺序）；`Option<Row>` 族（`rsu` / `trunk_line`）
+            // 的 `None` 表示当前路网没有该条。
+            $( $table: $container<$row>, )+
+            $( $form: $row, )+
+            /// 信号配时 XML 导入/导出路径草稿（仅 UI 状态，不入撤销快照）。
+            signal_timing_io_path: String,
+            /// 车辆路径画布选线：UI 状态（不入撤销快照）。
+            car_route_pick: bool,
+            /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
+            car_route_pick_parent: Option<i32>,
+            /// 车辆路径标记画布编辑（拖拽移动 / 右键删除）：UI 状态（不入撤销快照）。
+            car_route_marker_edit: bool,
+            /// 画布右键新增 RSU：UI 状态（不入撤销快照）。
+            canvas_rsu_add: bool,
+            draft_dirty: bool,
+            /// 恢复会话时从 payload 读入的「模型已修改未保存」标志（T-940B）。
+            ///
+            /// `NetworkEditModel::dirty()` 在 `from_text` 重建后恒为 `false` 且 `src/` 无 setter，
+            /// 故模型侧脏语义由这一会话级字段承接，`dirty()` 取 `draft_dirty || model.dirty() || restored_dirty`。
+            restored_dirty: bool,
+            /// 当前选中的路段（几何编辑目标）。
+            selected_route: Option<i32>,
+            /// 是否启用画布控制点拖拽。
+            geometry_edit: bool,
+            /// 几何拖拽吸附到最近控制点（UI 状态，不入快照）。
+            geometry_snap: bool,
+            /// 几何区「选中路段」搜索文本（UI 状态，不入快照）。
+            route_search: String,
+            /// 最近一次保存/打开时的状态（差异对比基线）。
+            baseline: EditorSnapshot,
+            /// 撤销栈（栈顶最近）。
+            undo_stack: Vec<EditorSnapshot>,
+            /// 重做栈（栈顶最近）。
+            redo_stack: Vec<EditorSnapshot>,
+            /// 连接器新增表单（fromEdge/fromLane/toEdge/toLane 草稿）。
+            new_connector: [String; 4],
+            /// 选中的连接器（下标，指向 `model.connectors()`）。
+            selected_connector: Option<usize>,
+            /// 车道数「＋/－」走内侧（`laneNo = 1` 侧）还是外侧（尾部）；默认外侧。
+            lane_mode_inner: bool,
+        }
+
+        impl EditorSession {
+            fn open(path: &Path) -> Result<Self, String> {
+                let model = NetworkEditModel::from_file(path)?;
+                let routes: Vec<RouteRow> = model
+                    .routes()
+                    .iter()
+                    .map(|r| RouteRow {
+                        road_no: r.road_no,
+                        name: r.name.clone(),
+                        desp: r.desp.clone(),
+                        capacity: r.capacity.to_string(),
+                        width: r.width.to_string(),
+                        road_level: r.road_level.clone(),
+                        lane_num: r.lane_num.to_string(),
+                        length: r.length,
+                        geom: r.geom.clone(),
+                        geom_dirty: false,
+                    })
+                    .collect();
+                let lanes: Vec<LaneRow> = model
+                    .lanes()
+                    .iter()
+                    .map(|l| LaneRow {
+                        road_no: l.road_no,
+                        lane_no: l.lane_no,
+                        speed: l.speed.to_string(),
+                        width: l.width.to_string(),
+                        acceleration: l.acceleration,
+                        allow: l.allow.clone(),
+                        disallow: l.disallow.clone(),
+                        change_left: l.change_left.clone(),
+                        change_right: l.change_right.clone(),
+                        node_id: l.node_id.to_string(),
+                        emergency: false,
+                    })
+                    .collect();
+                let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
+                $(
+                    let $table = snapshot_families!(
+                        @from_model $container, $row, model, $dm_acc $(children $dm_child_acc)?
+                    );
+                )+
+                let selected_route = model.routes().first().map(|r| r.road_no);
+                let baseline = EditorSnapshot {
+                    model: model.clone(),
+                    routes: routes.clone(),
+                    lanes: lanes.clone(),
+                    nodes: nodes.clone(),
+                    $( $table: $table.clone(), $form: $row::empty(), )+
+                    new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
+                    draft_dirty: false,
+                };
+                Ok(Self {
+                    model,
+                    path: path.to_path_buf(),
+                    routes,
+                    lanes,
+                    nodes,
+                    $( $table, $form: $row::empty(), )+
+                    signal_timing_io_path: String::new(),
+                    car_route_pick: false,
+                    car_route_pick_parent: None,
+                    car_route_marker_edit: false,
+                    canvas_rsu_add: false,
+                    draft_dirty: false,
+                    restored_dirty: false,
+                    selected_route,
+                    geometry_edit: false,
+                    geometry_snap: true,
+                    route_search: String::new(),
+                    baseline,
+                    undo_stack: Vec::new(),
+                    redo_stack: Vec::new(),
+                    new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
+                    selected_connector: None,
+                    lane_mode_inner: false,
+                })
+            }
+
+            /// 用持久化的快照重建会话（ADR-19 启动恢复）。
+            ///
+            /// `current` 提供模型、18 类顶层行与 1 类嵌套行草稿、`new_*` 表单和 `draft_dirty`。
+            /// `path` 与 `baseline` 来自 payload；
+            /// `undo`/`redo` 与内存 `Vec` 同序（栈底 → 栈顶）；`model_dirty` 落到 [`Self::restored_dirty`]。
+            /// UI 状态字段一律取默认值（面板选中/搜索/画布选线开关不跨进程保留）。
+            fn restored(
+                current: EditorSnapshot,
+                path: PathBuf,
+                baseline: EditorSnapshot,
+                undo_stack: Vec<EditorSnapshot>,
+                redo_stack: Vec<EditorSnapshot>,
+                model_dirty: bool,
+            ) -> Self {
+                let selected_route = current.model.routes().first().map(|route| route.road_no);
+                Self {
+                    model: current.model,
+                    path,
+                    routes: current.routes,
+                    lanes: current.lanes,
+                    nodes: current.nodes,
+                    $( $table: current.$table, $form: current.$form, )+
+                    signal_timing_io_path: String::new(),
+                    car_route_pick: false,
+                    car_route_pick_parent: None,
+                    car_route_marker_edit: false,
+                    canvas_rsu_add: false,
+                    draft_dirty: current.draft_dirty,
+                    restored_dirty: model_dirty,
+                    selected_route,
+                    geometry_edit: false,
+                    geometry_snap: true,
+                    route_search: String::new(),
+                    baseline,
+                    undo_stack,
+                    redo_stack,
+                    new_connector: current.new_connector,
+                    selected_connector: None,
+                    lane_mode_inner: false,
+                }
+            }
+
+            fn snapshot(&self) -> EditorSnapshot {
+                EditorSnapshot {
+                    model: self.model.clone(),
+                    routes: self.routes.clone(),
+                    lanes: self.lanes.clone(),
+                    nodes: self.nodes.clone(),
+                    $( $table: self.$table.clone(), $form: self.$form.clone(), )+
+                    new_connector: self.new_connector.clone(),
+                    draft_dirty: self.draft_dirty,
+                }
+            }
+
+            fn restore(&mut self, snapshot: EditorSnapshot) {
+                self.model = snapshot.model;
+                self.routes = snapshot.routes;
+                self.lanes = snapshot.lanes;
+                self.nodes = snapshot.nodes;
+                $( self.$table = snapshot.$table; self.$form = snapshot.$form; )+
+                self.new_connector = snapshot.new_connector;
+                self.draft_dirty = snapshot.draft_dirty;
+            }
+        }
     };
     (@encode Vec, $value:expr) => { rows_to_json($value) };
     (@encode Option, $value:expr) => { optional_row_to_json($value) };
     (@decode Vec, $obj:expr, $key:expr) => { decode_rows($obj, "", $key) };
+    (@from_model Vec, $row:ident, $model:ident, $acc:ident) => {
+        $model.$acc().iter().map($row::from_edit).collect::<Vec<$row>>()
+    };
+    (@from_model Option, $row:ident, $model:ident, $acc:ident) => {
+        $model.$acc().map($row::from_edit)
+    };
+    (@from_model Vec, $row:ident, $model:ident, $acc:ident children $child_acc:ident) => {
+        $model.$acc().iter().enumerate().map(|(index, parent)| {
+            $row::from_edit(parent, $model.$child_acc(index).unwrap_or(&[]))
+        }).collect::<Vec<$row>>()
+    };
     (@decode Option, $obj:expr, $key:expr) => { decode_optional_row($obj, "", $key) };
 }
 
 snapshot_families! {
     nmv, new_nmv: Vec NmvRow(NmvInputEdit)
+        [model nmv_inputs]
         [diff index nmv_inputs i o n
             "非机动车输入 新增 #{}: 路段{} 编号{} 名称{:?} 时间{}..{} 流量{}" (i + 1, n.road_no, n.fino, n.fi_name, n.start_time, n.end_time, n.volume)
             "非机动车输入 删除 #{}: 路段{} 编号{} 名称{:?}" (i + 1, o.road_no, o.fino, o.fi_name)
@@ -1001,6 +1207,7 @@ snapshot_families! {
         volume: parse_i32("流量") = "100",
     }
     car_inputs, new_car_input: Vec CarInputRow(CarInputEdit)
+        [model car_inputs]
         [diff custom car_input_diff_lines]
         [cmd list AddCarInput UpdateCarInput RemoveCarInput "车辆输入"
             add_car_input update_car_input remove_car_input
@@ -1023,6 +1230,7 @@ snapshot_families! {
         small_car_ratio: text = "100%",
     }
     capture_points, new_capture_point: Vec CapturePointRow(CapturePointEdit)
+        [model capture_points]
         [diff index capture_points i o n
             "采集点 新增 #{}: dcNo={} 名称{:?} 路段{}/车道{} 位置{}" (i + 1, n.dc_no, n.dc_name, n.road_no, n.lane_no, n.location)
             "采集点 删除 #{}: dcNo={} 名称{:?}" (i + 1, o.dc_no, o.dc_name)
@@ -1043,6 +1251,7 @@ snapshot_families! {
         lane_no: parse_i32("车道号") = "1",
     }
     signal_timings, new_signal_timing: Vec SignalTimingRow(SignalTimingEdit)
+        [model signal_timings]
         [diff index signal_timings i o n
             "信号配时 新增 #{}: 节点{} 相位{} 名称{:?} 状态{:?} 时长{} 相位差{}" (i + 1, n.node_id, n.phase_no, n.phase_name, n.phase_state, n.phase_duration, n.offset)
             "信号配时 删除 #{}: 节点{} 相位{} 名称{:?}" (i + 1, o.node_id, o.phase_no, o.phase_name)
@@ -1067,6 +1276,7 @@ snapshot_families! {
     }
     car_routes, new_car_route: Vec CarRouteRow(CarRouteEdit)
         [children statics, new_static: StaticCarRouteRow(StaticCarRouteEdit) by car_route_no]
+        [model car_routes children static_car_routes]
         [cmd manual AddCarRoute UpdateCarRoute RemoveCarRoute "车辆路径"
             add_car_route update_car_route remove_car_route]
     {
@@ -1079,6 +1289,7 @@ snapshot_families! {
         node_id: parse_i32("节点号") = "0",
     }
     rsu, new_rsu: Option RsuRow(RsuEdit)
+        [model rsu]
         [diff single rsu o n
             "RSU 新增: 名称{:?} 编号{} 位置[{},{}] 半径{} 路段{} 启用{}" (n.name, n.rsu_no, n.x, n.y, n.radius, n.road_no, n.enabled)
             "RSU 删除: 名称{:?} 编号{}" (o.name, o.rsu_no)
@@ -1095,6 +1306,7 @@ snapshot_families! {
         enabled: bool = true,
     }
     greenbelts, new_greenbelt: Vec GreenbeltRow(GreenbeltEdit)
+        [model greenbelts]
         [diff index greenbelts i o n
             "绿化带 新增 #{}: num={} 宽度{} 点数{}" (i + 1, n.num, n.greenbelt_width, n.geom.len())
             "绿化带 删除 #{}: num={}" (i + 1, o.num)
@@ -1112,6 +1324,7 @@ snapshot_families! {
         geom: parse_geom_text("绿化带") = "[0,0,0;10,0,0]",
     }
     transects, new_transect: Vec TransectRow(TransectEdit)
+        [model transects]
         [diff index transects i o n
             "断面 新增 #{}: 路段{} 编号{} 名称{:?} 位置{} 段索引{}" (i + 1, n.road_no, n.transect_no, n.transect_name, n.location, n.section_index)
             "断面 删除 #{}: 路段{} 编号{}" (i + 1, o.road_no, o.transect_no)
@@ -1132,6 +1345,7 @@ snapshot_families! {
         section_index: parse_i32("断面段索引") = "0",
     }
     queue_counters, new_queue_counter: Vec QueueCounterRow(QueueCounterEdit)
+        [model queue_counters]
         [diff index queue_counters i o n
             "排队计数器 新增 #{}: id={} 路段{} 编号{} 名称{:?} 位置{} 路口{}" (i + 1, n.id, n.road_no, n.qc_no, n.qc_name, n.location, n.node_id)
             "排队计数器 删除 #{}: id={} 路段{} 编号{}" (i + 1, o.id, o.road_no, o.qc_no)
@@ -1152,6 +1366,7 @@ snapshot_families! {
         node_id: parse_i32("排队计数器路口") = "0",
     }
     expected_speeds, new_expected_speed: Vec ExpectedSpeedRow(ExpectedSpeedEdit)
+        [model expected_speeds]
         [diff id expected_speeds id o n
             "期望速度 新增 #{}: id={} 路段{}/车道{} 编号{} 名称{:?} 时间{}..{} 位置{}" (n.id, n.id, n.road_no, n.lane_no, n.es_no, n.es_name, n.start_time, n.end_time, n.location)
             "期望速度 删除 #{}: id={} 路段{}/车道{} 编号{}" (o.id, o.id, o.road_no, o.lane_no, o.es_no)
@@ -1182,6 +1397,7 @@ snapshot_families! {
         node_id: parse_i32("期望速度路口") = "0",
     }
     ped_areas, new_ped_area: Vec PedAreaRow(PedAreaEdit)
+        [model ped_areas]
         [diff index ped_areas i o n
             "行人区 新增 #{}: id={} 边长{} 位置({},{})" (i + 1, n.id, n.length, n.x, n.y)
             "行人区 删除 #{}: id={}" (i + 1, o.id)
@@ -1200,6 +1416,7 @@ snapshot_families! {
         y: parse_f64("行人区 y") = "0",
     }
     ped_inputs, new_ped_input: Vec PedInputRow(PedInputEdit)
+        [model ped_inputs]
         [diff index ped_inputs i o n
             "行人输入 新增 #{}: 区域{} 路口{} 时间{}..{} 人次{}" (i + 1, n.area_id, n.node_id, n.start_time, n.end_time, n.volume)
             "行人输入 删除 #{}: 区域{} 时间{}..{}" (i + 1, o.area_id, o.start_time, o.end_time)
@@ -1219,6 +1436,7 @@ snapshot_families! {
         volume: parse_i32("行人输入人次") = "0",
     }
     zebra_crossings, new_zebra: Vec ZebraRow(ZebraCrossingEdit)
+        [model zebra_crossings]
         [diff index zebra_crossings i o n
             "斑马线 新增 #{}: id={} 路口{} 路段{} 连接区域{:?}" (i + 1, n.id, n.node_id, n.road_no, n.connected_areas)
             "斑马线 删除 #{}: id={} 路口{} 路段{}" (i + 1, o.id, o.node_id, o.road_no)
@@ -1243,6 +1461,7 @@ snapshot_families! {
         area2_id: parse_i32("斑马线区域2") = "0",
     }
     trunk_line, new_trunk_line: Option TrunkLineRow(TrunkLineEdit)
+        [model trunk_line]
         [diff single trunk_line o n
             "干线 新增: 编号{} 名称{:?} 最小路段{} 最大路段{} 最小里程桩{} 最大里程桩{}" (n.trunk_no, n.trunk_name, n.min_edge_id, n.max_edge_id, n.min_edge_clo, n.max_edge_clo)
             "干线 删除: 编号{} 名称{:?}" (o.trunk_no, o.trunk_name)
@@ -1258,6 +1477,7 @@ snapshot_families! {
         min_edge_id: parse_i32("干线最小路段号") = "0",
     }
     drone_routes, new_drone_route: Vec DroneRouteRow(DroneRouteEdit)
+        [model drone_routes]
         [diff index drone_routes i o n
             "无人机航线 新增 #{}: dno={} 名称{:?} 时间{}..{} 起点{:?} 终点{:?} 速度{} 高度{}" (i + 1, n.dno, n.d_name, n.start_time, n.end_time, n.start, n.end, n.speed, n.height)
             "无人机航线 删除 #{}: dno={} 名称{:?}" (i + 1, o.dno, o.d_name)
@@ -1402,442 +1622,7 @@ enum DiscardAction {
     Open(PathBuf),
 }
 
-struct EditorSession {
-    model: NetworkEditModel,
-    path: PathBuf,
-    routes: Vec<RouteRow>,
-    lanes: Vec<LaneRow>,
-    nodes: Vec<NodeRow>,
-    nmv: Vec<NmvRow>,
-    new_nmv: NmvRow,
-    car_inputs: Vec<CarInputRow>,
-    new_car_input: CarInputRow,
-    capture_points: Vec<CapturePointRow>,
-    new_capture_point: CapturePointRow,
-    signal_timings: Vec<SignalTimingRow>,
-    new_signal_timing: SignalTimingRow,
-    /// 信号配时 XML 导入/导出路径草稿（仅 UI 状态，不入撤销快照）。
-    signal_timing_io_path: String,
-    car_routes: Vec<CarRouteRow>,
-    new_car_route: CarRouteRow,
-    /// 主 RSU 草稿（`None` = 当前路网无 RSU）。
-    rsu: Option<RsuRow>,
-    new_rsu: RsuRow,
-    /// 绿化带草稿。
-    greenbelts: Vec<GreenbeltRow>,
-    new_greenbelt: GreenbeltRow,
-    /// 断面草稿。
-    transects: Vec<TransectRow>,
-    new_transect: TransectRow,
-    /// 排队计数器草稿。
-    queue_counters: Vec<QueueCounterRow>,
-    new_queue_counter: QueueCounterRow,
-    /// 期望速度草稿。
-    expected_speeds: Vec<ExpectedSpeedRow>,
-    new_expected_speed: ExpectedSpeedRow,
-    /// 行人区草稿。
-    ped_areas: Vec<PedAreaRow>,
-    new_ped_area: PedAreaRow,
-    /// 行人输入草稿。
-    ped_inputs: Vec<PedInputRow>,
-    new_ped_input: PedInputRow,
-    /// 斑马线草稿。
-    zebra_crossings: Vec<ZebraRow>,
-    new_zebra: ZebraRow,
-    /// 干线草稿（`None` = 当前路网无 `<trunkLine>`）。
-    trunk_line: Option<TrunkLineRow>,
-    new_trunk_line: TrunkLineRow,
-    /// 无人机航线草稿。
-    drone_routes: Vec<DroneRouteRow>,
-    new_drone_route: DroneRouteRow,
-    /// 车辆路径画布选线：UI 状态（不入撤销快照）。
-    car_route_pick: bool,
-    /// 画布选线活动父编号；`None` 为起点态，`Some` 为终点态。
-    car_route_pick_parent: Option<i32>,
-    /// 车辆路径标记画布编辑（拖拽移动 / 右键删除）：UI 状态（不入撤销快照）。
-    car_route_marker_edit: bool,
-    /// 画布右键新增 RSU：UI 状态（不入撤销快照）。
-    canvas_rsu_add: bool,
-    draft_dirty: bool,
-    /// 恢复会话时从 payload 读入的「模型已修改未保存」标志（T-940B）。
-    ///
-    /// `NetworkEditModel::dirty()` 在 `from_text` 重建后恒为 `false` 且 `src/` 无 setter，
-    /// 故模型侧脏语义由这一会话级字段承接，`dirty()` 取 `draft_dirty || model.dirty() || restored_dirty`。
-    restored_dirty: bool,
-    /// 当前选中的路段（几何编辑目标）。
-    selected_route: Option<i32>,
-    /// 是否启用画布控制点拖拽。
-    geometry_edit: bool,
-    /// 几何拖拽吸附到最近控制点（UI 状态，不入快照）。
-    geometry_snap: bool,
-    /// 几何区「选中路段」搜索文本（UI 状态，不入快照）。
-    route_search: String,
-    /// 最近一次保存/打开时的状态（差异对比基线）。
-    baseline: EditorSnapshot,
-    /// 撤销栈（栈顶最近）。
-    undo_stack: Vec<EditorSnapshot>,
-    /// 重做栈（栈顶最近）。
-    redo_stack: Vec<EditorSnapshot>,
-    /// 连接器新增表单（fromEdge/fromLane/toEdge/toLane 草稿）。
-    new_connector: [String; 4],
-    /// 选中的连接器（下标，指向 `model.connectors()`）。
-    selected_connector: Option<usize>,
-    /// 车道数「＋/－」走内侧（`laneNo = 1` 侧）还是外侧（尾部）；默认外侧。
-    lane_mode_inner: bool,
-}
-
 impl EditorSession {
-    fn open(path: &Path) -> Result<Self, String> {
-        let model = NetworkEditModel::from_file(path)?;
-        let routes: Vec<RouteRow> = model
-            .routes()
-            .iter()
-            .map(|r| RouteRow {
-                road_no: r.road_no,
-                name: r.name.clone(),
-                desp: r.desp.clone(),
-                capacity: r.capacity.to_string(),
-                width: r.width.to_string(),
-                road_level: r.road_level.clone(),
-                lane_num: r.lane_num.to_string(),
-                length: r.length,
-                geom: r.geom.clone(),
-                geom_dirty: false,
-            })
-            .collect();
-        let lanes: Vec<LaneRow> = model
-            .lanes()
-            .iter()
-            .map(|l| LaneRow {
-                road_no: l.road_no,
-                lane_no: l.lane_no,
-                speed: l.speed.to_string(),
-                width: l.width.to_string(),
-                acceleration: l.acceleration,
-                allow: l.allow.clone(),
-                disallow: l.disallow.clone(),
-                change_left: l.change_left.clone(),
-                change_right: l.change_right.clone(),
-                node_id: l.node_id.to_string(),
-                emergency: false,
-            })
-            .collect();
-        let nmv: Vec<NmvRow> = model
-            .nmv_inputs()
-            .iter()
-            .map(NmvRow::from_edit)
-            .collect();
-        let car_inputs: Vec<CarInputRow> = model
-            .car_inputs()
-            .iter()
-            .map(CarInputRow::from_edit)
-            .collect();
-        let capture_points: Vec<CapturePointRow> = model
-            .capture_points()
-            .iter()
-            .map(CapturePointRow::from_edit)
-            .collect();
-        let signal_timings: Vec<SignalTimingRow> = model
-            .signal_timings()
-            .iter()
-            .map(SignalTimingRow::from_edit)
-            .collect();
-        let car_routes: Vec<CarRouteRow> = model
-            .car_routes()
-            .iter()
-            .enumerate()
-            .map(|(index, parent)| {
-                CarRouteRow::from_edit(
-                    parent,
-                    model.static_car_routes(index).unwrap_or(&[]),
-                )
-            })
-            .collect();
-        let nodes: Vec<NodeRow> = model.nodes().iter().map(NodeRow::from_edit).collect();
-        let rsu = model.rsu().map(RsuRow::from_edit);
-        let greenbelts: Vec<GreenbeltRow> = model
-            .greenbelts()
-            .iter()
-            .map(GreenbeltRow::from_edit)
-            .collect();
-        let transects: Vec<TransectRow> = model
-            .transects()
-            .iter()
-            .map(TransectRow::from_edit)
-            .collect();
-        let queue_counters: Vec<QueueCounterRow> = model
-            .queue_counters()
-            .iter()
-            .map(QueueCounterRow::from_edit)
-            .collect();
-        let expected_speeds: Vec<ExpectedSpeedRow> = model
-            .expected_speeds()
-            .iter()
-            .map(ExpectedSpeedRow::from_edit)
-            .collect();
-        let ped_areas: Vec<PedAreaRow> = model.ped_areas().iter().map(PedAreaRow::from_edit).collect();
-        let ped_inputs: Vec<PedInputRow> = model
-            .ped_inputs()
-            .iter()
-            .map(PedInputRow::from_edit)
-            .collect();
-        let zebra_crossings: Vec<ZebraRow> = model
-            .zebra_crossings()
-            .iter()
-            .map(ZebraRow::from_edit)
-            .collect();
-        let trunk_line = model.trunk_line().map(TrunkLineRow::from_edit);
-        let drone_routes: Vec<DroneRouteRow> = model
-            .drone_routes()
-            .iter()
-            .map(DroneRouteRow::from_edit)
-            .collect();
-        let selected_route = model.routes().first().map(|r| r.road_no);
-        let baseline = EditorSnapshot {
-            model: model.clone(),
-            routes: routes.clone(),
-            lanes: lanes.clone(),
-            nodes: nodes.clone(),
-            nmv: nmv.clone(),
-            car_inputs: car_inputs.clone(),
-            capture_points: capture_points.clone(),
-            signal_timings: signal_timings.clone(),
-            car_routes: car_routes.clone(),
-            rsu: rsu.clone(),
-            greenbelts: greenbelts.clone(),
-            transects: transects.clone(),
-            queue_counters: queue_counters.clone(),
-            expected_speeds: expected_speeds.clone(),
-            ped_areas: ped_areas.clone(),
-            ped_inputs: ped_inputs.clone(),
-            zebra_crossings: zebra_crossings.clone(),
-            trunk_line: trunk_line.clone(),
-            drone_routes: drone_routes.clone(),
-            new_nmv: NmvRow::empty(),
-            new_car_input: CarInputRow::empty(),
-            new_capture_point: CapturePointRow::empty(),
-            new_signal_timing: SignalTimingRow::empty(),
-            new_car_route: CarRouteRow::empty(),
-            new_rsu: RsuRow::empty(),
-            new_greenbelt: GreenbeltRow::empty(),
-            new_transect: TransectRow::empty(),
-            new_queue_counter: QueueCounterRow::empty(),
-            new_expected_speed: ExpectedSpeedRow::empty(),
-            new_ped_area: PedAreaRow::empty(),
-            new_ped_input: PedInputRow::empty(),
-            new_zebra: ZebraRow::empty(),
-            new_trunk_line: TrunkLineRow::empty(),
-            new_drone_route: DroneRouteRow::empty(),
-            new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
-            draft_dirty: false,
-        };
-        Ok(Self {
-            model,
-            path: path.to_path_buf(),
-            routes,
-            lanes,
-            nodes,
-            nmv,
-            new_nmv: NmvRow::empty(),
-            car_inputs,
-            new_car_input: CarInputRow::empty(),
-            capture_points,
-            new_capture_point: CapturePointRow::empty(),
-            signal_timings,
-            new_signal_timing: SignalTimingRow::empty(),
-            signal_timing_io_path: String::new(),
-            car_routes,
-            new_car_route: CarRouteRow::empty(),
-            rsu,
-            new_rsu: RsuRow::empty(),
-            greenbelts,
-            new_greenbelt: GreenbeltRow::empty(),
-            transects,
-            new_transect: TransectRow::empty(),
-            queue_counters,
-            new_queue_counter: QueueCounterRow::empty(),
-            expected_speeds,
-            new_expected_speed: ExpectedSpeedRow::empty(),
-            ped_areas,
-            new_ped_area: PedAreaRow::empty(),
-            ped_inputs,
-            new_ped_input: PedInputRow::empty(),
-            zebra_crossings,
-            new_zebra: ZebraRow::empty(),
-            trunk_line,
-            new_trunk_line: TrunkLineRow::empty(),
-            drone_routes,
-            new_drone_route: DroneRouteRow::empty(),
-            car_route_pick: false,
-            car_route_pick_parent: None,
-            car_route_marker_edit: false,
-            canvas_rsu_add: false,
-            draft_dirty: false,
-            restored_dirty: false,
-            selected_route,
-            geometry_edit: false,
-            geometry_snap: true,
-            route_search: String::new(),
-            baseline,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
-            new_connector: ["1".into(), "1".into(), "1".into(), "1".into()],
-            selected_connector: None,
-            lane_mode_inner: false,
-        })
-    }
-
-    /// 用持久化的快照重建会话（ADR-19 启动恢复）。
-    ///
-    /// `current` 提供模型、18 类顶层行与 1 类嵌套行草稿、`new_*` 表单和 `draft_dirty`。
-    /// `path` 与 `baseline` 来自 payload；
-    /// `undo`/`redo` 与内存 `Vec` 同序（栈底 → 栈顶）；`model_dirty` 落到 [`Self::restored_dirty`]。
-    /// UI 状态字段一律取默认值（面板选中/搜索/画布选线开关不跨进程保留）。
-    fn restored(
-        current: EditorSnapshot,
-        path: PathBuf,
-        baseline: EditorSnapshot,
-        undo_stack: Vec<EditorSnapshot>,
-        redo_stack: Vec<EditorSnapshot>,
-        model_dirty: bool,
-    ) -> Self {
-        let selected_route = current.model.routes().first().map(|route| route.road_no);
-        Self {
-            model: current.model,
-            path,
-            routes: current.routes,
-            lanes: current.lanes,
-            nodes: current.nodes,
-            nmv: current.nmv,
-            new_nmv: current.new_nmv,
-            car_inputs: current.car_inputs,
-            new_car_input: current.new_car_input,
-            capture_points: current.capture_points,
-            new_capture_point: current.new_capture_point,
-            signal_timings: current.signal_timings,
-            new_signal_timing: current.new_signal_timing,
-            signal_timing_io_path: String::new(),
-            car_routes: current.car_routes,
-            new_car_route: current.new_car_route,
-            rsu: current.rsu,
-            new_rsu: current.new_rsu,
-            greenbelts: current.greenbelts,
-            new_greenbelt: current.new_greenbelt,
-            transects: current.transects,
-            new_transect: current.new_transect,
-            queue_counters: current.queue_counters,
-            new_queue_counter: current.new_queue_counter,
-            expected_speeds: current.expected_speeds,
-            new_expected_speed: current.new_expected_speed,
-            ped_areas: current.ped_areas,
-            new_ped_area: current.new_ped_area,
-            ped_inputs: current.ped_inputs,
-            new_ped_input: current.new_ped_input,
-            zebra_crossings: current.zebra_crossings,
-            new_zebra: current.new_zebra,
-            trunk_line: current.trunk_line,
-            new_trunk_line: current.new_trunk_line,
-            drone_routes: current.drone_routes,
-            new_drone_route: current.new_drone_route,
-            car_route_pick: false,
-            car_route_pick_parent: None,
-            car_route_marker_edit: false,
-            canvas_rsu_add: false,
-            draft_dirty: current.draft_dirty,
-            restored_dirty: model_dirty,
-            selected_route,
-            geometry_edit: false,
-            geometry_snap: true,
-            route_search: String::new(),
-            baseline,
-            undo_stack,
-            redo_stack,
-            new_connector: current.new_connector,
-            selected_connector: None,
-            lane_mode_inner: false,
-        }
-    }
-
-    fn snapshot(&self) -> EditorSnapshot {
-        EditorSnapshot {
-            model: self.model.clone(),
-            routes: self.routes.clone(),
-            lanes: self.lanes.clone(),
-            nodes: self.nodes.clone(),
-            nmv: self.nmv.clone(),
-            car_inputs: self.car_inputs.clone(),
-            capture_points: self.capture_points.clone(),
-            signal_timings: self.signal_timings.clone(),
-            car_routes: self.car_routes.clone(),
-            rsu: self.rsu.clone(),
-            greenbelts: self.greenbelts.clone(),
-            transects: self.transects.clone(),
-            queue_counters: self.queue_counters.clone(),
-            expected_speeds: self.expected_speeds.clone(),
-            ped_areas: self.ped_areas.clone(),
-            ped_inputs: self.ped_inputs.clone(),
-            zebra_crossings: self.zebra_crossings.clone(),
-            trunk_line: self.trunk_line.clone(),
-            drone_routes: self.drone_routes.clone(),
-            new_nmv: self.new_nmv.clone(),
-            new_car_input: self.new_car_input.clone(),
-            new_capture_point: self.new_capture_point.clone(),
-            new_signal_timing: self.new_signal_timing.clone(),
-            new_car_route: self.new_car_route.clone(),
-            new_rsu: self.new_rsu.clone(),
-            new_greenbelt: self.new_greenbelt.clone(),
-            new_transect: self.new_transect.clone(),
-            new_queue_counter: self.new_queue_counter.clone(),
-            new_expected_speed: self.new_expected_speed.clone(),
-            new_ped_area: self.new_ped_area.clone(),
-            new_ped_input: self.new_ped_input.clone(),
-            new_zebra: self.new_zebra.clone(),
-            new_trunk_line: self.new_trunk_line.clone(),
-            new_drone_route: self.new_drone_route.clone(),
-            new_connector: self.new_connector.clone(),
-            draft_dirty: self.draft_dirty,
-        }
-    }
-
-    fn restore(&mut self, snapshot: EditorSnapshot) {
-        self.model = snapshot.model;
-        self.routes = snapshot.routes;
-        self.lanes = snapshot.lanes;
-        self.nodes = snapshot.nodes;
-        self.nmv = snapshot.nmv;
-        self.car_inputs = snapshot.car_inputs;
-        self.capture_points = snapshot.capture_points;
-        self.signal_timings = snapshot.signal_timings;
-        self.car_routes = snapshot.car_routes;
-        self.rsu = snapshot.rsu;
-        self.greenbelts = snapshot.greenbelts;
-        self.transects = snapshot.transects;
-        self.queue_counters = snapshot.queue_counters;
-        self.expected_speeds = snapshot.expected_speeds;
-        self.ped_areas = snapshot.ped_areas;
-        self.ped_inputs = snapshot.ped_inputs;
-        self.zebra_crossings = snapshot.zebra_crossings;
-        self.trunk_line = snapshot.trunk_line;
-        self.drone_routes = snapshot.drone_routes;
-        self.new_nmv = snapshot.new_nmv;
-        self.new_car_input = snapshot.new_car_input;
-        self.new_capture_point = snapshot.new_capture_point;
-        self.new_signal_timing = snapshot.new_signal_timing;
-        self.new_car_route = snapshot.new_car_route;
-        self.new_rsu = snapshot.new_rsu;
-        self.new_greenbelt = snapshot.new_greenbelt;
-        self.new_transect = snapshot.new_transect;
-        self.new_queue_counter = snapshot.new_queue_counter;
-        self.new_expected_speed = snapshot.new_expected_speed;
-        self.new_ped_area = snapshot.new_ped_area;
-        self.new_ped_input = snapshot.new_ped_input;
-        self.new_zebra = snapshot.new_zebra;
-        self.new_trunk_line = snapshot.new_trunk_line;
-        self.new_drone_route = snapshot.new_drone_route;
-        self.new_connector = snapshot.new_connector;
-        self.draft_dirty = snapshot.draft_dirty;
-    }
-
     /// 压入一步撤销快照并清空重做栈；超过上限丢弃最旧一步。
     fn push_undo(&mut self, before: EditorSnapshot) {
         self.undo_stack.push(before);
