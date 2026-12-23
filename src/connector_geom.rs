@@ -10,7 +10,9 @@
 //! - `ConnectorUtils.getQuadCurveLength()`：二次 Bézier 的解析弧长；
 //! - `Transformation.pointToString()`：`[x,y]×4`，最多 3 位小数、去分组。
 //!
-//! 与 `src/geom.rs` 无关：不参与仿真默认路径，只服务编辑器保存链路。
+//! 与 `src/geom.rs` 无关：不参与车辆仿真推进。消费者有两个——编辑器保存链路（`network_edit`）
+//! 与 NMV 车道站位插值（`nmv_path`，TD-232），后者使其随 NMV 运行时进入仿真路径
+//! （默认路网无 NMV 输入，G1 轨迹不受影响）。
 //!
 //! **多段折线的已知简化**：原版 `getCornerPoints` 在折点处做接头偏移（`k2Points` /
 //! `crossWidth` 那一大段），本实现取**首段与末段法向**（等价于把折点当直角直连），与票面

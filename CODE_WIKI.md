@@ -275,7 +275,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/bin/sim_diag.rs` | 23 |
 | `src/bin/traj_diag.rs` | 213 |
 | `src/command_table.rs` | 100 |
-| `src/connector_geom.rs` | 268 |
+| `src/connector_geom.rs` | 270 |
 | `src/detector.rs` | 477 |
 | `src/detector_api.rs` | 1286 |
 | `src/geom.rs` | 1469 |
@@ -343,7 +343,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **67749** |
+| **合计** | **67751** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
