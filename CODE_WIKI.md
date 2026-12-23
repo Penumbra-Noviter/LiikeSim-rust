@@ -384,11 +384,12 @@ cargo build --release                 # 必须干净（无 error）
 cargo test --release                  # 全绿；**以下方机械标记区的数字为准**（不在此处手写）
 ```
 
-> **为什么不写死数字**：这里是叙述区，`doc_sync` 只守护 `<!-- doc_sync:begin/end -->` 标记区。
+> **为什么不写死数字**：这里是叙述区，`doc_sync` 只守护 `<!-- doc_sync:begin/end -->` 标记区
+> （例外：`TEST_MIN_* = 数字` 形态的地板数值，2026-12-24 T-964 起由「测试地板副本一致性」段与 `tools/gate.py` 常量互校）。
 > 历史上这两行曾同时留着 `124`/`125` 两个过期数字，而 `--check` 一直是绿的（技术债 TD-36）。
 > 测试数唯一可信来源 = 下方 `test_list` 机械标记区。
 
-> **测试数两套口径（2026-12-15 澄清；2026-12-16 T-111E 去重后更新）**：`wiki/test-list.md` 机械标记里的「共 **N** 个测试」按源码 `#[test] fn` **去重独立函数数**计（口径不变；数值由 `doc_sync --write` 从源码重算，以该文件为准，不手抄）；`cargo test --release` 的 `passed` 是**各 target 累计**。T-111E（TD-175）后 `src/main.rs` 的 26 条私有 `mod` 改为 `use liikesim_rs::{…};` ⇒ 模块测试**只编一遍**，累计 = lib + main + traj_diag（批次 128 实测 **791 = lib 783 + main 7 + traj_diag 1**；`wiki/test-list.md` 独立函数数 789，以机械标记为准）（TD-182：修复 `src/sim.rs` 重复 `#[test]` 后，被吞掉的 `safe_init_speed_is_monotone_in_gap_and_leader_speed` 接入、同时 `init_gap_consistent_switch_is_wired` 不再被 libtest 重复列两次，lib 仍 757；`wiki/test-list.md` 的独立测试函数数 763→764；T-111E 时 762 = lib 755 + main 7；期末四轴 Falsify 补 2 条 lib 测试；前值 **1517 = 755 + 762** 是 lib/bin 各编一遍的双编口径；门禁地板现为 `tools/gate.py::TEST_MIN_PASSED = 804`（lib 797 + main 7；真值以 `tools/gate.py` 常量为准：批次 132 T-132B 抬到 806（当时 lib 799 + main 7，实测 lib 800（Windows，含 1 条 `#[cfg(windows)]`）/ 799（Linux）+ main 7 + traj_diag 1 = 808 / 807），批次 135 T-135A 删 8 条扫描器自测后下调））。两数口径不同但都真实：验收全绿看 `cargo test --release`，清单覆盖看 `wiki/test-list.md` 的独立函数数。
+> **测试数两套口径（2026-12-15 澄清；2026-12-16 T-111E 去重后更新）**：`wiki/test-list.md` 机械标记里的「共 **N** 个测试」按源码 `#[test] fn` **去重独立函数数**计（口径不变；数值由 `doc_sync --write` 从源码重算，以该文件为准，不手抄）；`cargo test --release` 的 `passed` 是**各 target 累计**。T-111E（TD-175）后 `src/main.rs` 的 26 条私有 `mod` 改为 `use liikesim_rs::{…};` ⇒ 模块测试**只编一遍**，累计 = lib + main + traj_diag（批次 128 实测 **791 = lib 783 + main 7 + traj_diag 1**；`wiki/test-list.md` 独立函数数 789，以机械标记为准）（TD-182：修复 `src/sim.rs` 重复 `#[test]` 后，被吞掉的 `safe_init_speed_is_monotone_in_gap_and_leader_speed` 接入、同时 `init_gap_consistent_switch_is_wired` 不再被 libtest 重复列两次，lib 仍 757；`wiki/test-list.md` 的独立测试函数数 763→764；T-111E 时 762 = lib 755 + main 7；期末四轴 Falsify 补 2 条 lib 测试；前值 **1517 = 755 + 762** 是 lib/bin 各编一遍的双编口径；门禁地板现为 `tools/gate.py::TEST_MIN_PASSED = 804`（`TEST_MIN_LIB = 797` + `TEST_MIN_MAIN = 7`；真值以 `tools/gate.py` 常量为准：批次 132 T-132B 抬到 806（当时 lib 799 + main 7，实测 lib 800（Windows，含 1 条 `#[cfg(windows)]`）/ 799（Linux）+ main 7 + traj_diag 1 = 808 / 807），批次 135 T-135A 删 8 条扫描器自测后下调））。两数口径不同但都真实：验收全绿看 `cargo test --release`，清单覆盖看 `wiki/test-list.md` 的独立函数数。
 
 ### 覆盖率口径：**替代证据，不是机器百分比**（M3 立的口径）
 
@@ -446,7 +447,7 @@ python accept_error.py ..\runs\a.csv:A ..\runs\b.csv:B
 ### 文档一致性检查
 
 ```powershell
-python scripts/doc_sync.py --check    # CI/pre-commit 用；漂移则非零退出（标记 + 路径引用 + 文本卫生 + 符号引用）
+python scripts/doc_sync.py --check    # CI/pre-commit 用；漂移则非零退出（标记 + 路径引用 + 文本卫生 + 符号引用 + 副本一致性）
 python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：无 gitignored 的 runs/ 本地产物
 python scripts/doc_sync.py --write    # 重算并写回机械标记
 ```
@@ -457,6 +458,11 @@ python scripts/doc_sync.py --write    # 重算并写回机械标记
 > `\x0b`/`\x08`/`\x0c`）。② **符号引用**——`src/<file>.rs::<sym>` 与「`src/<file>.rs` 的 `<sym>`」写法须在该文件里
 > **有定义**（`devlog/`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 历史叙述豁免）；防搬移/改名后
 > 文档死指针（批次 126 修了 `known-differences` 8 处 `src/sim.rs::…` 与 `round4` 一处）。
+
+> **2026-12-24 新增一段检查（T-964，消费 TD-264）**：**测试地板副本一致性**——现状文档里 `TEST_MIN_* = 数字`
+> 形态的具名陈述必须等于 `tools/gate.py` 顶部常量，且三个名字各至少出现一次；`devlog/` 归档与开发日志、
+> 工单表、技术债表记历史，豁免。历史值请用文字叙述（「当时抬到 799」），不要写成具名形态。
+> 来历：地板叙述曾从批次 135 漂移到批次 203 才被发现（T-961 更正），此后由本段机械把关。
 
 ---
 
