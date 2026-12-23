@@ -1018,6 +1018,10 @@ snapshot_families! {
         [cmd list AddTransect UpdateTransect RemoveTransect "断面"
             add_transect update_transect remove_transect
             add_transect update_transect remove_transect]
+        [ui collapse "断面（transects）" "road_editor_transects"
+            "字段：路段号 / 编号 / 名称 / 位置 / 坐标 / 段索引（只改已知属性，未知 XML 保留）" "road_editor_transect"
+            ui_transects transect_action want_add_transect AddTransect UpdateTransect RemoveTransect
+            road_no:36.0, transect_no:36.0, name:90.0, location:50.0, coordinates:110.0, section_index:36.0]
     {
         road_no: parse_i32("断面路段号") = "1",
         transect_no: parse_i32("断面编号") = "1",
@@ -1030,6 +1034,10 @@ snapshot_families! {
         [cmd list AddQueueCounter UpdateQueueCounter RemoveQueueCounter "排队计数器"
             add_queue_counter update_queue_counter remove_queue_counter
             add_queue_counter update_queue_counter remove_queue_counter]
+        [ui collapse "排队计数器（queueCounters）" "road_editor_queue_counters"
+            "字段：ID / 路段号 / 编号 / 名称 / 位置 / 路口（只改已知属性，未知 XML 保留）" "road_editor_queue_counter"
+            ui_queue_counters queue_counter_action want_add_queue_counter AddQueueCounter UpdateQueueCounter RemoveQueueCounter
+            id:36.0, road_no:36.0, qc_no:36.0, name:90.0, location:50.0, node_id:36.0]
     {
         id: parse_i32("排队计数器 ID") = "1",
         road_no: parse_i32("排队计数器路段号") = "1",
@@ -1042,6 +1050,11 @@ snapshot_families! {
         [cmd list AddExpectedSpeed UpdateExpectedSpeed RemoveExpectedSpeed "期望速度"
             add_expected_speed update_expected_speed remove_expected_speed
             add_expected_speed update_expected_speed remove_expected_speed]
+        [ui collapse "期望速度（expectedSpeeds）" "road_editor_expected_speeds"
+            "字段：ID / 起-止时间 / 路段 / 车道 / 编号 / 名称 / 位置 / 分布1-6 / 路口（只改已知属性，未知 XML 保留）" "road_editor_expected_speed"
+            ui_expected_speeds expected_speed_action want_add_expected_speed AddExpectedSpeed UpdateExpectedSpeed RemoveExpectedSpeed
+            id:30.0, start_time:34.0, end_time:34.0, road_no:30.0, lane_no:30.0, es_no:30.0, name:70.0, location:40.0,
+            d1:44.0, d2:44.0, d3:44.0, d4:44.0, d5:44.0, d6:44.0, node_id:30.0]
     {
         id: parse_i32("期望速度 ID") = "1",
         start_time: parse_i32("期望速度起始时间") = "0",
@@ -1063,6 +1076,10 @@ snapshot_families! {
         [cmd list AddPedArea UpdatePedArea RemovePedArea "行人区"
             add_ped_area update_ped_area remove_ped_area
             add_ped_area update_ped_area remove_ped_area]
+        [ui collapse "行人区（pedAreas）" "road_editor_ped_areas"
+            "字段：编号 / 边长 / x / y（`<pedInfos>/<pedAreas>/<area>`，只改已知属性）" "road_editor_ped_area"
+            ui_ped_areas ped_area_action want_add_ped_area AddPedArea UpdatePedArea RemovePedArea
+            id:40.0, length:60.0, x:70.0, y:70.0]
     {
         id: parse_i32("行人区编号") = "1",
         length: parse_f64("行人区边长") = "10",
@@ -1073,6 +1090,10 @@ snapshot_families! {
         [cmd list AddPedInput UpdatePedInput RemovePedInput "行人输入"
             add_ped_input update_ped_input remove_ped_input
             add_ped_input update_ped_input remove_ped_input]
+        [ui collapse "行人输入（pedInputs）" "road_editor_ped_inputs"
+            "字段：行人区 / 路口 / 起始 / 结束 / 人次（`<pedInfos>/<pedInputs>/<pedInput>`）" "road_editor_ped_input"
+            ui_ped_inputs ped_input_action want_add_ped_input AddPedInput UpdatePedInput RemovePedInput
+            area_id:40.0, node_id:40.0, start_time:50.0, end_time:50.0, volume:50.0]
     {
         area_id: parse_i32("行人输入行人区") = "1",
         node_id: parse_i32("行人输入路口") = "0",
@@ -5037,16 +5058,6 @@ impl RoadEditor {
         let mut want_add_rsu = false;
         let mut want_update_rsu = false;
         let mut want_remove_rsu = false;
-        let mut want_add_transect = false;
-        let mut transect_action: Option<(usize, bool)> = None;
-        let mut want_add_queue_counter = false;
-        let mut queue_counter_action: Option<(usize, bool)> = None;
-        let mut want_add_expected_speed = false;
-        let mut expected_speed_action: Option<(usize, bool)> = None;
-        let mut want_add_ped_area = false;
-        let mut ped_area_action: Option<(usize, bool)> = None;
-        let mut want_add_ped_input = false;
-        let mut ped_input_action: Option<(usize, bool)> = None;
         let mut want_add_zebra = false;
         let mut zebra_action: Option<(usize, bool)> = None;
         let mut want_add_trunk_line = false;
@@ -5559,406 +5570,15 @@ impl RoadEditor {
 
             session.ui_greenbelts(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("断面（transects）")
-                .id_salt("road_editor_transects")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：路段号 / 编号 / 名称 / 位置 / 坐标 / 段索引（只改已知属性，未知 XML 保留）");
-                    for (idx, row) in session.transects.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.road_no, 36.0),
-                                (&mut row.transect_no, 36.0),
-                                (&mut row.name, 90.0),
-                                (&mut row.location, 50.0),
-                                (&mut row.coordinates, 110.0),
-                                (&mut row.section_index, 36.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_transect",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                transect_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            transect_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_transect;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.road_no, 36.0),
-                            (&mut row.transect_no, 36.0),
-                            (&mut row.name, 90.0),
-                            (&mut row.location, 50.0),
-                            (&mut row.coordinates, 110.0),
-                            (&mut row.section_index, 36.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_transect_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_transect = true;
-                        }
-                    });
-                });
+            session.ui_transects(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("排队计数器（queueCounters）")
-                .id_salt("road_editor_queue_counters")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：ID / 路段号 / 编号 / 名称 / 位置 / 路口（只改已知属性，未知 XML 保留）");
-                    for (idx, row) in session.queue_counters.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.id, 36.0),
-                                (&mut row.road_no, 36.0),
-                                (&mut row.qc_no, 36.0),
-                                (&mut row.name, 90.0),
-                                (&mut row.location, 50.0),
-                                (&mut row.node_id, 36.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_queue_counter",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                queue_counter_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            queue_counter_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_queue_counter;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.id, 36.0),
-                            (&mut row.road_no, 36.0),
-                            (&mut row.qc_no, 36.0),
-                            (&mut row.name, 90.0),
-                            (&mut row.location, 50.0),
-                            (&mut row.node_id, 36.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_queue_counter_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_queue_counter = true;
-                        }
-                    });
-                });
+            session.ui_queue_counters(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("期望速度（expectedSpeeds）")
-                .id_salt("road_editor_expected_speeds")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：ID / 起-止时间 / 路段 / 车道 / 编号 / 名称 / 位置 / 分布1-6 / 路口（只改已知属性，未知 XML 保留）");
-                    let widths = [30.0, 34.0, 34.0, 30.0, 30.0, 30.0, 70.0, 40.0, 44.0, 44.0, 44.0, 44.0, 44.0, 44.0, 30.0];
-                    for (idx, row) in session.expected_speeds.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            let fields: [&mut String; 15] = [
-                                &mut row.id,
-                                &mut row.start_time,
-                                &mut row.end_time,
-                                &mut row.road_no,
-                                &mut row.lane_no,
-                                &mut row.es_no,
-                                &mut row.name,
-                                &mut row.location,
-                                &mut row.d1,
-                                &mut row.d2,
-                                &mut row.d3,
-                                &mut row.d4,
-                                &mut row.d5,
-                                &mut row.d6,
-                                &mut row.node_id,
-                            ];
-                            for (field_idx, (val, w)) in fields.into_iter().zip(widths).enumerate() {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_expected_speed",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                expected_speed_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            expected_speed_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_expected_speed;
-                        let fields: [&mut String; 15] = [
-                            &mut row.id,
-                            &mut row.start_time,
-                            &mut row.end_time,
-                            &mut row.road_no,
-                            &mut row.lane_no,
-                            &mut row.es_no,
-                            &mut row.name,
-                            &mut row.location,
-                            &mut row.d1,
-                            &mut row.d2,
-                            &mut row.d3,
-                            &mut row.d4,
-                            &mut row.d5,
-                            &mut row.d6,
-                            &mut row.node_id,
-                        ];
-                        for (field_idx, (val, w)) in fields.into_iter().zip(widths).enumerate() {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_expected_speed_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_expected_speed = true;
-                        }
-                    });
-                });
+            session.ui_expected_speeds(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("行人区（pedAreas）")
-                .id_salt("road_editor_ped_areas")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：编号 / 边长 / x / y（`<pedInfos>/<pedAreas>/<area>`，只改已知属性）");
-                    for (idx, row) in session.ped_areas.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.id, 40.0),
-                                (&mut row.length, 60.0),
-                                (&mut row.x, 70.0),
-                                (&mut row.y, 70.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_ped_area",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                ped_area_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            ped_area_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_ped_area;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.id, 40.0),
-                            (&mut row.length, 60.0),
-                            (&mut row.x, 70.0),
-                            (&mut row.y, 70.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique(("road_editor_ped_area_new", field_idx)))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_ped_area = true;
-                        }
-                    });
-                });
+            session.ui_ped_areas(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("行人输入（pedInputs）")
-                .id_salt("road_editor_ped_inputs")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：行人区 / 路口 / 起始 / 结束 / 人次（`<pedInfos>/<pedInputs>/<pedInput>`）");
-                    for (idx, row) in session.ped_inputs.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.area_id, 40.0),
-                                (&mut row.node_id, 40.0),
-                                (&mut row.start_time, 50.0),
-                                (&mut row.end_time, 50.0),
-                                (&mut row.volume, 50.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_ped_input",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                ped_input_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            ped_input_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_ped_input;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.area_id, 40.0),
-                            (&mut row.node_id, 40.0),
-                            (&mut row.start_time, 50.0),
-                            (&mut row.end_time, 50.0),
-                            (&mut row.volume, 50.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_ped_input_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_ped_input = true;
-                        }
-                    });
-                });
+            session.ui_ped_inputs(ui, &mut table_flags, &mut draft_table_changed);
 
             egui::CollapsingHeader::new("斑马线（zebraCrossings）")
                 .id_salt("road_editor_zebra_crossings")
@@ -6588,111 +6208,6 @@ impl RoadEditor {
         if want_remove_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveRsu),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_transect {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddTransect),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = transect_action {
-            let command = if remove {
-                EditorCommand::RemoveTransect(idx)
-            } else {
-                EditorCommand::UpdateTransect(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_queue_counter {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddQueueCounter),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = queue_counter_action {
-            let command = if remove {
-                EditorCommand::RemoveQueueCounter(idx)
-            } else {
-                EditorCommand::UpdateQueueCounter(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_expected_speed {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddExpectedSpeed),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = expected_speed_action {
-            let command = if remove {
-                EditorCommand::RemoveExpectedSpeed(idx)
-            } else {
-                EditorCommand::UpdateExpectedSpeed(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_ped_area {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddPedArea),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = ped_area_action {
-            let command = if remove {
-                EditorCommand::RemovePedArea(idx)
-            } else {
-                EditorCommand::UpdatePedArea(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_ped_input {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddPedInput),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = ped_input_action {
-            let command = if remove {
-                EditorCommand::RemovePedInput(idx)
-            } else {
-                EditorCommand::UpdatePedInput(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -8094,12 +7609,47 @@ mod tests {
                 |idx, remove| TableUiFlags { greenbelt_action: Some((idx, remove)), ..Default::default() },
                 |s| s.greenbelts.len(),
             ),
+            (
+                "断面",
+                |add| TableUiFlags { want_add_transect: add, ..Default::default() },
+                |idx, remove| TableUiFlags { transect_action: Some((idx, remove)), ..Default::default() },
+                |s| s.transects.len(),
+            ),
+            (
+                "排队计数器",
+                |add| TableUiFlags { want_add_queue_counter: add, ..Default::default() },
+                |idx, remove| TableUiFlags { queue_counter_action: Some((idx, remove)), ..Default::default() },
+                |s| s.queue_counters.len(),
+            ),
+            (
+                "期望速度",
+                |add| TableUiFlags { want_add_expected_speed: add, ..Default::default() },
+                |idx, remove| TableUiFlags { expected_speed_action: Some((idx, remove)), ..Default::default() },
+                |s| s.expected_speeds.len(),
+            ),
+            (
+                "行人区",
+                |add| TableUiFlags { want_add_ped_area: add, ..Default::default() },
+                |idx, remove| TableUiFlags { ped_area_action: Some((idx, remove)), ..Default::default() },
+                |s| s.ped_areas.len(),
+            ),
+            (
+                "行人输入",
+                |add| TableUiFlags { want_add_ped_input: add, ..Default::default() },
+                |idx, remove| TableUiFlags { ped_input_action: Some((idx, remove)), ..Default::default() },
+                |s| s.ped_inputs.len(),
+            ),
         ];
-        let xml = mini_xml();
+        let xml = mini_xml().replace(
+            "</lanes></root>",
+            r#"</lanes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas></pedInfos></root>"#,
+        );
         for (label, add_flag, action_flag, count) in cases {
             let p = temp_file_with("table_ui_flags", &xml);
             let mut ed = RoadEditor::default();
             ed.open_path(&p).unwrap();
+            // area_xml 已含行人区 1，新增表单改用编号 2 避免重复。
+            ed.session.as_mut().unwrap().new_ped_area.id = "2".into();
             let dispatch = |ed: &mut RoadEditor, flags: TableUiFlags| -> bool {
                 let mut action = None;
                 let mut barrier = false;
@@ -8107,12 +7657,13 @@ mod tests {
                 ed.apply_table_ui_flags(flags, &mut action, &mut barrier, &mut mutated);
                 mutated
             };
+            let initial = count(ed.session.as_ref().unwrap());
             assert!(dispatch(&mut ed, add_flag(true)), "{label}: 新增标志应命中分发");
-            assert_eq!(count(ed.session.as_ref().unwrap()), 1, "{label}: 新增后应有一行");
-            assert!(dispatch(&mut ed, action_flag(0, false)), "{label}: 修改标志应命中分发");
-            assert_eq!(count(ed.session.as_ref().unwrap()), 1, "{label}: 修改后仍有一行");
-            assert!(dispatch(&mut ed, action_flag(0, true)), "{label}: 删除标志应命中分发");
-            assert_eq!(count(ed.session.as_ref().unwrap()), 0, "{label}: 删除后应为空");
+            assert_eq!(count(ed.session.as_ref().unwrap()), initial + 1, "{label}: 新增后应多一行");
+            assert!(dispatch(&mut ed, action_flag(initial, false)), "{label}: 修改标志应命中分发");
+            assert_eq!(count(ed.session.as_ref().unwrap()), initial + 1, "{label}: 修改后行数不变");
+            assert!(dispatch(&mut ed, action_flag(initial, true)), "{label}: 删除标志应命中分发");
+            assert_eq!(count(ed.session.as_ref().unwrap()), initial, "{label}: 删除后恢复原行数");
             let _ = std::fs::remove_file(p);
         }
     }

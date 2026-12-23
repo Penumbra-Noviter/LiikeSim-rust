@@ -679,7 +679,8 @@
       `EditorCommand` 表族变体、`table_history_label` 与 `apply_table_family_command` 分派；
       T-949P 同一声明生成 list/single 族的 `EditorSession` 增/改（list 含删；单值族删除与
       车辆路径父子方法保留手写特例）；T-949Q1 起 `[ui …]` 子句生成表族 UI 骨架
-      （`TableUiFlags`、`EditorSession::ui_*` 折叠区/行编辑/新增表单、`apply_table_ui_flags` 分发）。连接器/应急/配时导入导出/静态子行/保存预览等特殊命令保持手写。
+      （`TableUiFlags`、`EditorSession::ui_*` 折叠区/行编辑/新增表单、`apply_table_ui_flags` 分发；
+      Q2 续迁 transects/queue_counters/expected_speeds/ped_areas/ped_inputs）。连接器/应急/配时导入导出/静态子行/保存预览等特殊命令保持手写。
     - **阶段 5（收口）**：删除逐族样板与重复测试，测试面收敛为参数化表族测试。
   - **不做的**：不改协议面（socket 68 条命令）；不改 `editor_session.json` 的 payload 形状/版本；
     不引 `serde`；不动默认仿真路径（`src/sim.rs` 零 diff，G1 逐字节）。

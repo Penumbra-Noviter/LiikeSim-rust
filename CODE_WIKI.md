@@ -89,7 +89,8 @@ src/
                  `table_history_label` 与 `apply_table_family_command` 分派（特殊命令臂保持手写），
                  并生成 list/single 族的 `EditorSession` 增删改方法（单值族 remove 与车辆路径父子方法保留手写特例），
                  以及 `[ui …]` 声明族的 UI 区（`TableUiFlags` / `EditorSession::ui_*` / `apply_table_ui_flags`；
-                 批次 198 T-949Q1 起：nmv、car_inputs、capture_points、greenbelts）。
+                 批次 198 T-949Q1 起：nmv、car_inputs、capture_points、greenbelts；T-949Q2 起：
+                 transects、queue_counters、expected_speeds、ped_areas、ped_inputs）。
                  行形态四选一：`root_last`、段内列表 `section("…")`、嵌套段
                  `section("…") under "外层"`（批次 195 起 `pedInfos/*` 三族用嵌套形态：
                  逐层清理空段、未知子节点保留）、父子行 `child_of(父族, 父字段)`（批次 196 起
