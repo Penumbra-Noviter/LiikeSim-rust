@@ -623,6 +623,11 @@
       因为时间区间与编号唯一性依赖整行和同表数据，单个 `AttrKind` 无法表达；沿用原有
       新增全量、航线更新仅校验改动字段、干线更新全量的边界。两形态共用同名直接子元素遍历，
       保留根级末行接任与段内未知节点保护。
+      批次 191（T-949C）迁 `queueCounter` + `expectedSpeed` 两族（读路径 + 增删改），并把校验器
+      需要的**模型上下文**（`routes` / `lanes`）以 `ValidateCtx` 接进引擎（`SectionTable` /
+      `RootTable` 的 `validate` 签名扩一个 `&ValidateCtx<'_>` 参数，既有两族校验器接受 `_ctx`、
+      语义不动）。两族校验策略**逐族保留不统一**：`queueCounter` 为 lets-own 同值豁免、
+      `expectedSpeed` 不豁免自身；迁移前后 12 场景保存 XML 逐字节相同。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
       `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。

@@ -13,8 +13,9 @@
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
-    DroneRouteEdit, NetworkEditModel, TrunkLineEdit, ensure_section, optional_f64,
-    remove_section_child_preserving_unknown, required_i32, validate_xml_text,
+    DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
+    TrunkLineEdit, ensure_section, optional_f64, remove_section_child_preserving_unknown,
+    required_i32, validate_xml_text,
 };
 
 /// 一条属性的读口径与写回格式（全仓唯一的描述处）。
@@ -79,6 +80,18 @@ pub(super) trait SectionRow: TableRow {
     const SECTION: &'static str;
 }
 
+/// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道）。
+///
+/// `SectionTable` / `RootTable` 在构造时从模型字段借出这两个切片，校验器据此检查外键引用
+/// （`roadNo` 必须命中 `routes`；`laneNo` 必须命中 `lanes`）。它们与 `doc`/`rows`/`dirty`
+/// 是互斥字段，宏生成的 accessor 在同一次字段拆分借用里一并借出。
+pub(super) struct ValidateCtx<'a> {
+    /// 模型的路段视图（外键 `roadNo` 的合法集合）。
+    pub(super) routes: &'a [RouteEdit],
+    /// 模型的车道视图（外键 `roadNo` + `laneNo` 的合法集合）。
+    pub(super) lanes: &'a [LaneEdit],
+}
+
 /// 同名直接子元素的唯一遍历口径。序号用于行视图，物理位置用于修改与删除。
 fn matching_children<'a>(
     parent: &'a XmlElement,
@@ -130,7 +143,8 @@ pub(super) struct RootTable<'a, T> {
     current: &'a mut Option<T>,
     index: &'a mut usize,
     dirty: &'a mut bool,
-    validate: fn(&T) -> Result<(), String>,
+    ctx: ValidateCtx<'a>,
+    validate: fn(&T, &ValidateCtx<'_>) -> Result<(), String>,
 }
 
 impl<T: RootLastRow> RootTable<'_, T> {
@@ -144,7 +158,7 @@ impl<T: RootLastRow> RootTable<'_, T> {
         if self.current.is_some() {
             return Err(format!("已存在 {}；请修改或先删除", T::TAG));
         }
-        (self.validate)(&row)?;
+        (self.validate)(&row, &self.ctx)?;
         *self.index = matching_children(self.doc.root(), T::TAG).count();
         self.doc.root_mut().children.push(XmlNode::Element(row_element(&row)));
         *self.current = Some(row);
@@ -155,7 +169,7 @@ impl<T: RootLastRow> RootTable<'_, T> {
     /// 只更新主行的已知属性。
     pub(super) fn update(self, row: T) -> Result<(), String> {
         let index = self.current_index()?;
-        (self.validate)(&row)?;
+        (self.validate)(&row, &self.ctx)?;
         let element = nth_child_element_mut(self.doc.root_mut(), T::TAG, index)
             .ok_or_else(|| missing::<T>(index))?;
         row.write_attrs(element);
@@ -180,13 +194,14 @@ impl<T: RootLastRow> RootTable<'_, T> {
     }
 }
 
-/// 段内行列表。校验器收到整个表和待替换序号，新增时序号为空。
+/// 段内行列表。校验器收到整个表、待替换序号（新增时为空）与模型上下文。
 pub(super) struct SectionTable<'a, T> {
     doc: &'a mut NetworkDoc,
     rows: &'a mut Vec<T>,
     dirty: &'a mut bool,
     label: &'static str,
-    validate: fn(&T, &[T], Option<usize>) -> Result<(), String>,
+    ctx: ValidateCtx<'a>,
+    validate: fn(&T, &[T], Option<usize>, &ValidateCtx<'_>) -> Result<(), String>,
 }
 
 impl<T: SectionRow> SectionTable<'_, T> {
@@ -199,7 +214,7 @@ impl<T: SectionRow> SectionTable<'_, T> {
 
     /// 校验通过后才创建缺失段。
     pub(super) fn add(self, row: T) -> Result<(), String> {
-        (self.validate)(&row, self.rows, None)?;
+        (self.validate)(&row, self.rows, None, &self.ctx)?;
         let section = ensure_section(self.doc, T::SECTION)?;
         section.children.push(XmlNode::Element(row_element(&row)));
         self.rows.push(row);
@@ -210,7 +225,7 @@ impl<T: SectionRow> SectionTable<'_, T> {
     /// 先校验与定位，再同步写入 XML 和行视图。
     pub(super) fn update(self, index: usize, row: T) -> Result<(), String> {
         self.check_index(index)?;
-        (self.validate)(&row, self.rows, Some(index))?;
+        (self.validate)(&row, self.rows, Some(index), &self.ctx)?;
         let element = self.doc.section_mut(T::SECTION)
             .and_then(|section| nth_child_element_mut(section, T::TAG, index))
             .ok_or_else(|| missing::<T>(index))?;
@@ -232,7 +247,7 @@ impl<T: SectionRow> SectionTable<'_, T> {
     }
 }
 
-fn validate_trunk_line(trunk: &TrunkLineEdit) -> Result<(), String> {
+fn validate_trunk_line(trunk: &TrunkLineEdit, _ctx: &ValidateCtx<'_>) -> Result<(), String> {
     if trunk.trunk_no == 0 {
         return Err("干线 trunkNo 不能为 0".into());
     }
@@ -245,6 +260,7 @@ fn validate_drone_route(
     route: &DroneRouteEdit,
     rows: &[DroneRouteEdit],
     index: Option<usize>,
+    _ctx: &ValidateCtx<'_>,
 ) -> Result<(), String> {
     let previous = index.map(|i| &rows[i]);
     let start_changed = previous.is_none_or(|old| route.start_time != old.start_time);
@@ -297,6 +313,128 @@ fn validate_drone_route(
     }
     if previous.is_none_or(|old| route.end != old.end) {
         validate_xml_text(&route.end, "无人机航线终点")?;
+    }
+    Ok(())
+}
+
+/// `queueCounter` 校验：**`lets-own` 语义** —— 更新时保留自身 `id` / `qcNo`（未改）即跳过
+/// 对应重复检查，让既有重复行仍可编辑（读侧宽容，见 `queue_counter_reads_missing_section_defaults_and_rejects_bad_attrs`）。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_queue_counter` 逐字一致。
+fn validate_queue_counter(
+    counter: &QueueCounterEdit,
+    rows: &[QueueCounterEdit],
+    index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&counter.qc_name, "排队计数器名称")?;
+    if counter.id <= 0 {
+        return Err(format!("排队计数器 id 必须为正整数: {}", counter.id));
+    }
+    let keeps_own_id = index.is_some_and(|i| rows[i].id == counter.id);
+    if !keeps_own_id
+        && rows
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != index && other.id == counter.id)
+    {
+        return Err(format!("排队计数器 id 重复: {}", counter.id));
+    }
+    if counter.qc_no <= 0 {
+        return Err(format!("排队计数器 qcNo 必须为正整数: {}", counter.qc_no));
+    }
+    let keeps_own_qc_no = index.is_some_and(|i| rows[i].qc_no == counter.qc_no);
+    if !keeps_own_qc_no
+        && rows
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != index && other.qc_no == counter.qc_no)
+    {
+        return Err(format!("排队计数器编号 qcNo 重复: {}", counter.qc_no));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == counter.road_no) {
+        return Err(format!("排队计数器引用不存在的路段: {}", counter.road_no));
+    }
+    if !counter.location.is_finite() || counter.location < 0.0 {
+        return Err(format!(
+            "排队计数器 location 必须为有限非负数: {}",
+            counter.location
+        ));
+    }
+    if counter.node_id < 0 {
+        return Err(format!("排队计数器 nodeId 不能为负: {}", counter.node_id));
+    }
+    Ok(())
+}
+
+/// `expectedSpeed` 校验：重复检查始终对「其他行」（`Some(i) != index`），**不豁免自身**
+/// （与 [`validate_queue_counter`] 的 `lets-own` 相反；既有测试「保留重复 id 的更新必须报重复」锁定）。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_expected_speed` 逐字一致。
+fn validate_expected_speed(
+    speed: &ExpectedSpeedEdit,
+    rows: &[ExpectedSpeedEdit],
+    index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    for (text, label) in [
+        (&speed.es_name, "期望速度名称"),
+        (&speed.es_distribution1, "期望速度分布1"),
+        (&speed.es_distribution2, "期望速度分布2"),
+        (&speed.es_distribution3, "期望速度分布3"),
+        (&speed.es_distribution4, "期望速度分布4"),
+        (&speed.es_distribution5, "期望速度分布5"),
+        (&speed.es_distribution6, "期望速度分布6"),
+    ] {
+        validate_xml_text(text, label)?;
+    }
+    if speed.id <= 0 {
+        return Err(format!("期望速度 id 必须为正整数: {}", speed.id));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != index && other.id == speed.id)
+    {
+        return Err(format!("期望速度 id 重复: {}", speed.id));
+    }
+    if speed.es_no <= 0 {
+        return Err(format!("期望速度 esNo 必须为正整数: {}", speed.es_no));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != index && other.es_no == speed.es_no)
+    {
+        return Err(format!("期望速度编号 esNo 重复: {}", speed.es_no));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == speed.road_no) {
+        return Err(format!("期望速度引用不存在的路段: {}", speed.road_no));
+    }
+    if !ctx
+        .lanes
+        .iter()
+        .any(|lane| lane.road_no == speed.road_no && lane.lane_no == speed.lane_no)
+    {
+        return Err(format!(
+            "期望速度引用不存在的车道: {}/{}",
+            speed.road_no, speed.lane_no
+        ));
+    }
+    if speed.node_id < 0 {
+        return Err(format!("期望速度 nodeId 不能为负: {}", speed.node_id));
+    }
+    if speed.start_time < 0 {
+        return Err(format!("期望速度 startTime 不能为负: {}", speed.start_time));
+    }
+    if speed.end_time < speed.start_time {
+        return Err(format!(
+            "期望速度 endTime 不能小于 startTime: {} < {}",
+            speed.end_time, speed.start_time
+        ));
+    }
+    if !speed.location.is_finite() || speed.location < 0.0 {
+        return Err(format!("期望速度 location 必须为有限非负数: {}", speed.location));
     }
     Ok(())
 }
@@ -396,6 +534,7 @@ macro_rules! declare_table_family {
                         current: &mut self.$current,
                         index: &mut self.$index,
                         dirty: &mut self.dirty,
+                        ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
                         validate: $validate,
                     }
                 }
@@ -426,6 +565,7 @@ macro_rules! declare_table_family {
                         rows: &mut self.$rows,
                         dirty: &mut self.dirty,
                         label: $label,
+                        ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
                         validate: $validate,
                     }
                 }
@@ -490,6 +630,51 @@ declare_table_family! {
             end: "end" => Text,
             speed: "speed" => OptionalF64,
             height: "height" => OptionalF64,
+        ]
+    }
+}
+
+// ---- 批次 191（T-949C）：`queueCounter` 与 `expectedSpeed` 两族 ----
+// 两族的校验策略刻意不同（`queueCounter` lets-own、`expectedSpeed` 不豁免自身），
+// 声明层只绑定校验器，策略留在各自的校验函数里。
+
+declare_table_family! {
+    QueueCounterEdit {
+        tag: "queueCounter",
+        shape: section("queueCounters"),
+        write: queue_table(queue_counters, "排队计数器") => validate_queue_counter,
+        attrs: [
+            id: "id" => RequiredI32,
+            road_no: "roadNo" => RequiredI32,
+            qc_no: "qcNo" => RequiredI32,
+            qc_name: "qcName" => Text,
+            location: "location" => OptionalF64,
+            node_id: "nodeId" => RequiredI32,
+        ]
+    }
+}
+
+declare_table_family! {
+    ExpectedSpeedEdit {
+        tag: "expectedSpeed",
+        shape: section("expectedSpeeds"),
+        write: expected_speed_table(expected_speeds, "期望速度") => validate_expected_speed,
+        attrs: [
+            id: "id" => RequiredI32,
+            start_time: "startTime" => RequiredI32,
+            end_time: "endTime" => RequiredI32,
+            road_no: "roadNo" => RequiredI32,
+            lane_no: "laneNo" => RequiredI32,
+            es_no: "esNo" => RequiredI32,
+            es_name: "esName" => Text,
+            location: "location" => OptionalF64,
+            es_distribution1: "esDistribution1" => Text,
+            es_distribution2: "esDistribution2" => Text,
+            es_distribution3: "esDistribution3" => Text,
+            es_distribution4: "esDistribution4" => Text,
+            es_distribution5: "esDistribution5" => Text,
+            es_distribution6: "esDistribution6" => Text,
+            node_id: "nodeId" => RequiredI32,
         ]
     }
 }
@@ -660,6 +845,49 @@ mod tests {
 "#,
             "写回不得 trim / 规范化文本属性（`ratio` 缺失读成 0.0 后按声明顺序追加）"
         );
+    }
+
+    /// ⑨ `ValidateCtx` 真的被传进 `SectionTable` 的校验器（不是空上下文）。
+    ///
+    /// 合成族校验器按 `ctx.routes` 检查外键：若引擎构造表时传了空 `routes`，
+    /// 合法行 `no = 1` 也会被拒 ⇒ 本测试红。
+    #[test]
+    fn section_table_passes_model_context_to_validator() {
+        fn validate_probe_line(line: &ProbeLine, rows: &[ProbeLine], index: Option<usize>, ctx: &ValidateCtx<'_>) -> Result<(), String> {
+            if !ctx.routes.iter().any(|route| route.road_no == line.no) {
+                return Err(format!("probeLine 引用不存在的路段: {}", line.no));
+            }
+            if rows.iter().enumerate().any(|(i, other)| Some(i) != index && other.no == line.no) {
+                return Err(format!("probeLine 编号重复: {}", line.no));
+            }
+            Ok(())
+        }
+        fn table<'a>(model: &'a mut NetworkEditModel, rows: &'a mut Vec<ProbeLine>, dirty: &'a mut bool) -> SectionTable<'a, ProbeLine> {
+            SectionTable {
+                doc: &mut model.doc,
+                rows,
+                dirty,
+                label: "探针",
+                ctx: ValidateCtx { routes: &model.routes, lanes: &model.lanes },
+                validate: validate_probe_line,
+            }
+        }
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0;1,0]"/></routes></root>"#,
+        )
+        .expect("解析");
+        let mut rows: Vec<ProbeLine> = Vec::new();
+        let mut dirty = false;
+        let err = table(&mut model, &mut rows, &mut dirty)
+            .add(ProbeLine { no: 99 })
+            .expect_err("引用不存在路段应被拒");
+        assert!(err.contains("引用不存在的路段"), "{err}");
+        assert!(!dirty && rows.is_empty(), "校验失败不得标脏/改视图");
+        table(&mut model, &mut rows, &mut dirty)
+            .add(ProbeLine { no: 1 })
+            .expect("引用存在路段应通过");
+        assert!(dirty, "校验通过必须标脏");
+        assert_eq!(rows, [ProbeLine { no: 1 }]);
     }
 
     /// ⑦ `RootLast` 取最后一条并给出序号；`Section` 段缺失 ⇒ 空表、段内只取同名行。

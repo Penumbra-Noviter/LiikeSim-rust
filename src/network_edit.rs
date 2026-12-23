@@ -621,8 +621,8 @@ impl NetworkEditModel {
         let (rsu, rsu_index) = read_rsu(&doc);
         let greenbelts = read_greenbelts(&doc)?;
         let transects = read_transects(&doc)?;
-        let queue_counters = read_queue_counters(&doc)?;
-        let expected_speeds = read_expected_speeds(&doc)?;
+        let queue_counters = table_family::read_sectioned::<QueueCounterEdit>(&doc)?;
+        let expected_speeds = table_family::read_sectioned::<ExpectedSpeedEdit>(&doc)?;
         let ped_areas = read_ped_areas(&doc)?;
         let ped_inputs = read_ped_inputs(&doc)?;
         let zebra_crossings = read_zebra_crossings(&doc)?;
@@ -2466,203 +2466,32 @@ impl NetworkEditModel {
 
     /// 新增排队计数器（写到 `<queueCounters>` 末尾；段不存在则创建）。
     pub fn add_queue_counter(&mut self, counter: QueueCounterEdit) -> Result<(), String> {
-        self.validate_queue_counter(&counter, None)?;
-        let element = queue_counter_element(&counter);
-        let section = ensure_section(&mut self.doc, "queueCounters")?;
-        section.children.push(XmlNode::Element(element));
-        self.queue_counters.push(counter);
-        self.dirty = true;
-        Ok(())
+        self.queue_table().add(counter)
     }
 
     /// 按索引更新排队计数器（只改六个已知属性，未知属性/子元素原样保留）。
     pub fn update_queue_counter(&mut self, index: usize, counter: QueueCounterEdit) -> Result<(), String> {
-        if index >= self.queue_counters.len() {
-            return Err(format!("排队计数器索引越界: {index}"));
-        }
-        self.validate_queue_counter(&counter, Some(index))?;
-        let element = self
-            .doc
-            .section_mut("queueCounters")
-            .and_then(|section| nth_child_element_mut(section, "queueCounter", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 queueCounter"))?;
-        apply_queue_counter_attrs(element, &counter);
-        self.queue_counters[index] = counter;
-        self.dirty = true;
-        Ok(())
+        self.queue_table().update(index, counter)
     }
 
     /// 按索引删除排队计数器；段内无剩余 `<queueCounter>` 且无未知子节点时移除 `<queueCounters>` 段。
     pub fn remove_queue_counter(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.queue_counters.len() {
-            return Err(format!("排队计数器索引越界: {index}"));
-        }
-        if !remove_section_child_preserving_unknown(
-            &mut self.doc,
-            "queueCounters",
-            "queueCounter",
-            index,
-        ) {
-            return Err(format!("文档中找不到第 {index} 条 queueCounter"));
-        }
-        self.queue_counters.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_queue_counter(&self, counter: &QueueCounterEdit, skip_index: Option<usize>) -> Result<(), String> {
-        validate_xml_text(&counter.qc_name, "排队计数器名称")?;
-        if counter.id <= 0 {
-            return Err(format!("排队计数器 id 必须为正整数: {}", counter.id));
-        }
-        let keeps_own_id = skip_index.is_some_and(|i| self.queue_counters[i].id == counter.id);
-        if !keeps_own_id
-            && self
-                .queue_counters
-                .iter()
-                .enumerate()
-                .any(|(i, other)| Some(i) != skip_index && other.id == counter.id)
-        {
-            return Err(format!("排队计数器 id 重复: {}", counter.id));
-        }
-        if counter.qc_no <= 0 {
-            return Err(format!("排队计数器 qcNo 必须为正整数: {}", counter.qc_no));
-        }
-        let keeps_own_qc_no =
-            skip_index.is_some_and(|i| self.queue_counters[i].qc_no == counter.qc_no);
-        if !keeps_own_qc_no
-            && self
-                .queue_counters
-                .iter()
-                .enumerate()
-                .any(|(i, other)| Some(i) != skip_index && other.qc_no == counter.qc_no)
-        {
-            return Err(format!("排队计数器编号 qcNo 重复: {}", counter.qc_no));
-        }
-        if !self.routes.iter().any(|route| route.road_no == counter.road_no) {
-            return Err(format!("排队计数器引用不存在的路段: {}", counter.road_no));
-        }
-        if !counter.location.is_finite() || counter.location < 0.0 {
-            return Err(format!(
-                "排队计数器 location 必须为有限非负数: {}",
-                counter.location
-            ));
-        }
-        if counter.node_id < 0 {
-            return Err(format!("排队计数器 nodeId 不能为负: {}", counter.node_id));
-        }
-        Ok(())
+        self.queue_table().remove(index)
     }
 
     /// 新增期望速度（写到 `<expectedSpeeds>` 末尾；段不存在则创建）。
     pub fn add_expected_speed(&mut self, speed: ExpectedSpeedEdit) -> Result<(), String> {
-        self.validate_expected_speed(&speed, None)?;
-        let element = expected_speed_element(&speed);
-        let section = ensure_section(&mut self.doc, "expectedSpeeds")?;
-        section.children.push(XmlNode::Element(element));
-        self.expected_speeds.push(speed);
-        self.dirty = true;
-        Ok(())
+        self.expected_speed_table().add(speed)
     }
 
     /// 按索引更新期望速度（只改 15 个已知属性，未知属性/子元素原样保留）。
     pub fn update_expected_speed(&mut self, index: usize, speed: ExpectedSpeedEdit) -> Result<(), String> {
-        if index >= self.expected_speeds.len() {
-            return Err(format!("期望速度索引越界: {index}"));
-        }
-        self.validate_expected_speed(&speed, Some(index))?;
-        let element = self
-            .doc
-            .section_mut("expectedSpeeds")
-            .and_then(|section| nth_child_element_mut(section, "expectedSpeed", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 expectedSpeed"))?;
-        apply_expected_speed_attrs(element, &speed);
-        self.expected_speeds[index] = speed;
-        self.dirty = true;
-        Ok(())
+        self.expected_speed_table().update(index, speed)
     }
 
     /// 按索引删除期望速度；段内无剩余 `<expectedSpeed>` 且无未知子节点时移除 `<expectedSpeeds>` 段。
     pub fn remove_expected_speed(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.expected_speeds.len() {
-            return Err(format!("期望速度索引越界: {index}"));
-        }
-        if !remove_section_child_preserving_unknown(
-            &mut self.doc,
-            "expectedSpeeds",
-            "expectedSpeed",
-            index,
-        ) {
-            return Err(format!("文档中找不到第 {index} 条 expectedSpeed"));
-        }
-        self.expected_speeds.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_expected_speed(&self, speed: &ExpectedSpeedEdit, skip_index: Option<usize>) -> Result<(), String> {
-        for (text, label) in [
-            (&speed.es_name, "期望速度名称"),
-            (&speed.es_distribution1, "期望速度分布1"),
-            (&speed.es_distribution2, "期望速度分布2"),
-            (&speed.es_distribution3, "期望速度分布3"),
-            (&speed.es_distribution4, "期望速度分布4"),
-            (&speed.es_distribution5, "期望速度分布5"),
-            (&speed.es_distribution6, "期望速度分布6"),
-        ] {
-            validate_xml_text(text, label)?;
-        }
-        if speed.id <= 0 {
-            return Err(format!("期望速度 id 必须为正整数: {}", speed.id));
-        }
-        if self
-            .expected_speeds
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.id == speed.id)
-        {
-            return Err(format!("期望速度 id 重复: {}", speed.id));
-        }
-        if speed.es_no <= 0 {
-            return Err(format!("期望速度 esNo 必须为正整数: {}", speed.es_no));
-        }
-        if self
-            .expected_speeds
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.es_no == speed.es_no)
-        {
-            return Err(format!("期望速度编号 esNo 重复: {}", speed.es_no));
-        }
-        if !self.routes.iter().any(|route| route.road_no == speed.road_no) {
-            return Err(format!("期望速度引用不存在的路段: {}", speed.road_no));
-        }
-        if !self
-            .lanes
-            .iter()
-            .any(|lane| lane.road_no == speed.road_no && lane.lane_no == speed.lane_no)
-        {
-            return Err(format!(
-                "期望速度引用不存在的车道: {}/{}",
-                speed.road_no, speed.lane_no
-            ));
-        }
-        if speed.node_id < 0 {
-            return Err(format!("期望速度 nodeId 不能为负: {}", speed.node_id));
-        }
-        if speed.start_time < 0 {
-            return Err(format!("期望速度 startTime 不能为负: {}", speed.start_time));
-        }
-        if speed.end_time < speed.start_time {
-            return Err(format!(
-                "期望速度 endTime 不能小于 startTime: {} < {}",
-                speed.end_time, speed.start_time
-            ));
-        }
-        if !speed.location.is_finite() || speed.location < 0.0 {
-            return Err(format!("期望速度 location 必须为有限非负数: {}", speed.location));
-        }
-        Ok(())
+        self.expected_speed_table().remove(index)
     }
 
     /// 新增行人区（写到 `<pedInfos>/<pedAreas>` 末尾；嵌套段不存在则创建）。
@@ -3983,111 +3812,6 @@ fn apply_transect_attrs(element: &mut XmlElement, transect: &TransectEdit) {
     element.set_attr("location", transect.location.to_string());
     element.set_attr("coordinates", transect.coordinates.clone());
     element.set_attr("sectionIndex", transect.section_index.to_string());
-}
-
-/// 读 `<queueCounters>` 下的 `<queueCounter>`（文档顺序）。
-///
-/// 读取口径：`id`/`roadNo`/`qcNo`/`nodeId` 必填整数、`location` 有限数缺省 0、`qcName` 原串缺省空；
-/// 重复/非正编号等由 `validate_queue_counter` 在写路径把关。
-fn read_queue_counters(doc: &NetworkDoc) -> Result<Vec<QueueCounterEdit>, String> {
-    let Some(section) = doc.section("queueCounters") else {
-        return Ok(Vec::new());
-    };
-    let mut counters = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "queueCounter" {
-            continue;
-        }
-        counters.push(QueueCounterEdit {
-            id: required_i32(element, "id")?,
-            road_no: required_i32(element, "roadNo")?,
-            qc_no: required_i32(element, "qcNo")?,
-            qc_name: element.attr("qcName").unwrap_or_default().to_string(),
-            location: optional_f64(element, "location")?.unwrap_or(0.0),
-            node_id: required_i32(element, "nodeId")?,
-        });
-    }
-    Ok(counters)
-}
-
-fn queue_counter_element(counter: &QueueCounterEdit) -> XmlElement {
-    let mut element = XmlElement::new("queueCounter");
-    apply_queue_counter_attrs(&mut element, counter);
-    element
-}
-
-fn apply_queue_counter_attrs(element: &mut XmlElement, counter: &QueueCounterEdit) {
-    element.set_attr("id", counter.id.to_string());
-    element.set_attr("roadNo", counter.road_no.to_string());
-    element.set_attr("qcNo", counter.qc_no.to_string());
-    element.set_attr("qcName", counter.qc_name.clone());
-    element.set_attr("location", counter.location.to_string());
-    element.set_attr("nodeId", counter.node_id.to_string());
-}
-
-/// 读 `<expectedSpeeds>` 下的 `<expectedSpeed>`（文档顺序）。
-///
-/// 读取口径：id/startTime/endTime/roadNo/laneNo/esNo/nodeId 必填整数、location 有限数缺省 0、
-/// esName/esDistribution1..6 原串缺省空；重复/非正编号等由 `validate_expected_speed` 在写路径把关。
-fn read_expected_speeds(doc: &NetworkDoc) -> Result<Vec<ExpectedSpeedEdit>, String> {
-    let Some(section) = doc.section("expectedSpeeds") else {
-        return Ok(Vec::new());
-    };
-    let mut speeds = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "expectedSpeed" {
-            continue;
-        }
-        let text = |name: &str| element.attr(name).unwrap_or_default().to_string();
-        speeds.push(ExpectedSpeedEdit {
-            id: required_i32(element, "id")?,
-            start_time: required_i32(element, "startTime")?,
-            end_time: required_i32(element, "endTime")?,
-            road_no: required_i32(element, "roadNo")?,
-            lane_no: required_i32(element, "laneNo")?,
-            es_no: required_i32(element, "esNo")?,
-            es_name: text("esName"),
-            location: optional_f64(element, "location")?.unwrap_or(0.0),
-            es_distribution1: text("esDistribution1"),
-            es_distribution2: text("esDistribution2"),
-            es_distribution3: text("esDistribution3"),
-            es_distribution4: text("esDistribution4"),
-            es_distribution5: text("esDistribution5"),
-            es_distribution6: text("esDistribution6"),
-            node_id: required_i32(element, "nodeId")?,
-        });
-    }
-    Ok(speeds)
-}
-
-fn expected_speed_element(speed: &ExpectedSpeedEdit) -> XmlElement {
-    let mut element = XmlElement::new("expectedSpeed");
-    apply_expected_speed_attrs(&mut element, speed);
-    element
-}
-
-fn apply_expected_speed_attrs(element: &mut XmlElement, speed: &ExpectedSpeedEdit) {
-    element.set_attr("id", speed.id.to_string());
-    element.set_attr("startTime", speed.start_time.to_string());
-    element.set_attr("endTime", speed.end_time.to_string());
-    element.set_attr("roadNo", speed.road_no.to_string());
-    element.set_attr("laneNo", speed.lane_no.to_string());
-    element.set_attr("esNo", speed.es_no.to_string());
-    element.set_attr("esName", speed.es_name.clone());
-    element.set_attr("location", speed.location.to_string());
-    element.set_attr("esDistribution1", speed.es_distribution1.clone());
-    element.set_attr("esDistribution2", speed.es_distribution2.clone());
-    element.set_attr("esDistribution3", speed.es_distribution3.clone());
-    element.set_attr("esDistribution4", speed.es_distribution4.clone());
-    element.set_attr("esDistribution5", speed.es_distribution5.clone());
-    element.set_attr("esDistribution6", speed.es_distribution6.clone());
-    element.set_attr("nodeId", speed.node_id.to_string());
 }
 
 /// 嵌套段 `<outer>/<inner>` 的不可变引用（`outer` 或 `inner` 不存在 ⇒ `None`）。
@@ -7296,6 +7020,87 @@ mod tests {
         assert!(!out.contains(r#"keep="a""#), "{out}");
     }
 
+    /// 删除非首行（排队计数器）：段内 2 行删第 2 行，视图 / 文档 / 重读都只剩第 1 行。
+    ///
+    /// 守护点：删除若恒取 index 0（批次 190 Falsify 盲区），这里会删错行。
+    #[test]
+    fn queue_counter_remove_second_row_keeps_first_and_unknown_children() {
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" qcName="Q1" location="10" nodeId="1"/><queueCounter id="2" roadNo="1" qcNo="2" qcName="Q2" location="20" nodeId="2" keep="b"/><z c="3"/></queueCounters></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析两条");
+        assert_eq!(model.queue_counters().len(), 2);
+        model.remove_queue_counter(1).expect("删除第 2 行");
+        let rows = model.queue_counters();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id, rows[0].qc_no), (1, 1), "只剩第 1 行");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"id="1""#), "第 1 行保留: {out}");
+        assert!(!out.contains(r#"id="2""#), "第 2 行已删: {out}");
+        assert!(!out.contains(r#"keep="b""#), "被删行的未知属性随之移除: {out}");
+        assert!(out.contains(r#"<z c="3"/>"#), "未知子节点保留: {out}");
+        let reloaded = NetworkEditModel::from_text(&out).expect("重读");
+        assert_eq!(reloaded.queue_counters(), rows);
+    }
+
+    /// 删除非首行（期望速度）：段内 2 行删第 2 行，视图 / 文档 / 重读都只剩第 1 行。
+    #[test]
+    fn expected_speed_remove_second_row_keeps_first_and_unknown_children() {
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" esName="E1" location="10" esDistribution1="0.1" esDistribution2="0.1" esDistribution3="0.1" esDistribution4="0.1" esDistribution5="0.1" esDistribution6="0.1" nodeId="1"/><expectedSpeed id="2" startTime="0" endTime="20" roadNo="1" laneNo="1" esNo="2" esName="E2" location="20" esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.2" esDistribution6="0.2" nodeId="2" keep="b"/><w d="4"/></expectedSpeeds></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析两条");
+        assert_eq!(model.expected_speeds().len(), 2);
+        model.remove_expected_speed(1).expect("删除第 2 行");
+        let rows = model.expected_speeds();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id, rows[0].es_no), (1, 1), "只剩第 1 行");
+        let out = model.doc().to_xml();
+        assert!(out.contains(r#"id="1""#), "第 1 行保留: {out}");
+        assert!(!out.contains(r#"id="2""#), "第 2 行已删: {out}");
+        assert!(!out.contains(r#"keep="b""#), "被删行的未知属性随之移除: {out}");
+        assert!(out.contains(r#"<w d="4"/>"#), "未知子节点保留: {out}");
+        let reloaded = NetworkEditModel::from_text(&out).expect("重读");
+        assert_eq!(reloaded.expected_speeds(), rows);
+    }
+
+    /// add 侧也走模型上下文校验：引用不存在的路段/车道被拒，且不标脏、不改模型。
+    ///
+    /// 既有两族测试只覆盖 update 侧的路段/车道引用检查；这里钉住 add 侧的校验上下文
+    /// 真的拿到了 `routes` / `lanes`（防「引擎传空上下文」的静默退化）。
+    #[test]
+    fn queue_and_expected_speed_add_validate_against_model_context() {
+        let queue_xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" qcName="Q1" location="10" nodeId="1"/></queueCounters></root>"#;
+        let mut model = NetworkEditModel::from_text(queue_xml).expect("解析排队计数器");
+        let base = model.queue_counters()[0].clone();
+        let before = model.doc().to_xml();
+        let err = model
+            .add_queue_counter(QueueCounterEdit {
+                id: 2,
+                qc_no: 2,
+                road_no: 99,
+                ..base.clone()
+            })
+            .expect_err("add 引用不存在的路段必须被拒");
+        assert!(err.contains("引用不存在的路段"), "错误串保留原关键字: {err}");
+        assert!(!model.dirty(), "校验失败不得标脏");
+        assert_eq!(model.doc().to_xml(), before, "校验失败不得改文档");
+        assert_eq!(model.queue_counters().len(), 1, "校验失败不得改视图");
+
+        let speed_xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" esName="E1" location="10" esDistribution1="0.1" esDistribution2="0.1" esDistribution3="0.1" esDistribution4="0.1" esDistribution5="0.1" esDistribution6="0.1" nodeId="1"/></expectedSpeeds></root>"#;
+        let mut model = NetworkEditModel::from_text(speed_xml).expect("解析期望速度");
+        let base = model.expected_speeds()[0].clone();
+        let before = model.doc().to_xml();
+        let err = model
+            .add_expected_speed(ExpectedSpeedEdit {
+                id: 2,
+                es_no: 2,
+                lane_no: 99,
+                ..base.clone()
+            })
+            .expect_err("add 引用不存在的车道必须被拒");
+        assert!(err.contains("引用不存在的车道"), "错误串保留原关键字: {err}");
+        assert!(!model.dirty(), "校验失败不得标脏");
+        assert_eq!(model.doc().to_xml(), before, "校验失败不得改文档");
+        assert_eq!(model.expected_speeds().len(), 1, "校验失败不得改视图");
+    }
+
     #[test]
     fn ped_area_and_input_view_update_add_remove_and_validation() {
         let xml = r#"<root>
@@ -8117,7 +7922,8 @@ mod tests {
     }
 
     /// 形态部分由**编译期见证**钉住：`assert_root_last::<TrunkLineEdit>()` /
-    /// `assert_section::<DroneRouteEdit>()` 在对应 marker impl 被删或错配时直接编译失败
+    /// `assert_section::<DroneRouteEdit>()` / `assert_section::<QueueCounterEdit>()` /
+    /// `assert_section::<ExpectedSpeedEdit>()` 在对应 marker impl 被删或错配时直接编译失败
     /// （运行期已无法构造形态错配——引擎按 marker trait 取参）。
     #[test]
     fn table_family_declarations_pin_attr_schema() {
@@ -8126,6 +7932,8 @@ mod tests {
         fn assert_section<T: SectionRow>() {}
         assert_root_last::<TrunkLineEdit>();
         assert_section::<DroneRouteEdit>();
+        assert_section::<QueueCounterEdit>();
+        assert_section::<ExpectedSpeedEdit>();
 
         fn schema(attrs: &'static [AttrDecl]) -> Vec<(&'static str, AttrKind)> {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
@@ -8154,9 +7962,44 @@ mod tests {
                 ("height", AttrKind::OptionalF64),
             ]
         );
+        assert_eq!(
+            schema(QueueCounterEdit::ATTRS),
+            [
+                ("id", AttrKind::RequiredI32),
+                ("roadNo", AttrKind::RequiredI32),
+                ("qcNo", AttrKind::RequiredI32),
+                ("qcName", AttrKind::Text),
+                ("location", AttrKind::OptionalF64),
+                ("nodeId", AttrKind::RequiredI32),
+            ]
+        );
+        assert_eq!(
+            schema(ExpectedSpeedEdit::ATTRS),
+            [
+                ("id", AttrKind::RequiredI32),
+                ("startTime", AttrKind::RequiredI32),
+                ("endTime", AttrKind::RequiredI32),
+                ("roadNo", AttrKind::RequiredI32),
+                ("laneNo", AttrKind::RequiredI32),
+                ("esNo", AttrKind::RequiredI32),
+                ("esName", AttrKind::Text),
+                ("location", AttrKind::OptionalF64),
+                ("esDistribution1", AttrKind::Text),
+                ("esDistribution2", AttrKind::Text),
+                ("esDistribution3", AttrKind::Text),
+                ("esDistribution4", AttrKind::Text),
+                ("esDistribution5", AttrKind::Text),
+                ("esDistribution6", AttrKind::Text),
+                ("nodeId", AttrKind::RequiredI32),
+            ]
+        );
         assert_eq!(TrunkLineEdit::TAG, "trunkLine");
         assert_eq!(DroneRouteEdit::TAG, "droneRoute");
         assert_eq!(DroneRouteEdit::SECTION, "droneRoutes");
+        assert_eq!(QueueCounterEdit::TAG, "queueCounter");
+        assert_eq!(QueueCounterEdit::SECTION, "queueCounters");
+        assert_eq!(ExpectedSpeedEdit::TAG, "expectedSpeed");
+        assert_eq!(ExpectedSpeedEdit::SECTION, "expectedSpeeds");
     }
 
     /// T-949A 逐字节 golden：表族读路径迁移前后保存出的 XML 必须完全相同。
@@ -8351,6 +8194,234 @@ mod tests {
         let mut model = NetworkEditModel::from_text(FIXTURE).expect("解析夹具");
         model.remove_drone_route(0).expect("删除航线");
         assert_eq!(model.doc().to_xml(), G_REMOVE_DRONE, "场景 g remove_drone");
+    }
+
+    /// T-949C 逐字节 golden：`queueCounter` / `expectedSpeed` 两族迁移前后保存出的 XML 必须逐字节相同。
+    ///
+    /// 期望串来自 `.scratch/b191-20261223/golden/capture_pre_migration.txt`
+    /// （迁移前基线 `e6b91e6` 采集，不重采、不改期望值），十二个场景与 spec §4 第 1 条一一对应：
+    /// 排队计数器 a 原样往返 / b update / c add / d remove / e 新建段 / f 删空段；
+    /// 期望速度 g 原样往返 / h update / i add / j remove / k 新建段 / l 删空段。比对含末尾换行。
+    #[test]
+    fn table_family_extended_pilot_preserves_saved_xml_bytes() {
+        const Q_FIXTURE: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><queueCounters><queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/><z c="3"/></queueCounters></root>"#;
+        const Q_SINGLE: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" qcName="Q" location="0" nodeId="0"/></queueCounters></root>"#;
+        const BARE_Q: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes></root>"#;
+        const E_FIXTURE: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes><expectedSpeeds><expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30" esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.1" esDistribution6="0.1" nodeId="7" keep="x"/><w d="4"/></expectedSpeeds></root>"#;
+        const E_SINGLE: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes><expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" esName="E" location="0" esDistribution1="0" esDistribution2="0" esDistribution3="0" esDistribution4="0" esDistribution5="0" esDistribution6="0" nodeId="0"/></expectedSpeeds></root>"#;
+        const BARE_E: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" speed="20" width="3.5"/></lanes></root>"#;
+        const A_Q_ROUNDTRIP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <queueCounters>
+    <queueCounter id="5" roadNo="1" qcNo="1" qcName="Q1" location="30" nodeId="7" keep="x"/>
+    <z c="3"/>
+  </queueCounters>
+</root>
+"#;
+        const B_Q_UPDATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <queueCounters>
+    <queueCounter id="5" roadNo="1" qcNo="2" qcName="Q1b" location="42.5" nodeId="9" keep="x"/>
+    <z c="3"/>
+  </queueCounters>
+</root>
+"#;
+        const C_Q_ADD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <queueCounters>
+    <queueCounter id="5" roadNo="1" qcNo="2" qcName="Q1b" location="42.5" nodeId="9" keep="x"/>
+    <z c="3"/>
+    <queueCounter id="6" roadNo="1" qcNo="9" qcName="Q9" location="10" nodeId="9"/>
+  </queueCounters>
+</root>
+"#;
+        const D_Q_REMOVE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <queueCounters>
+    <z c="3"/>
+  </queueCounters>
+</root>
+"#;
+        const E_Q_ADD_FRESH_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <queueCounters>
+    <queueCounter id="1" roadNo="1" qcNo="1" qcName="Q" location="0" nodeId="0"/>
+  </queueCounters>
+</root>
+"#;
+        const F_Q_REMOVE_LAST_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+</root>
+"#;
+        const G_E_ROUNDTRIP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+  <expectedSpeeds>
+    <expectedSpeed id="5" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="1" esName="E1" location="30" esDistribution1="0.2" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.1" esDistribution6="0.1" nodeId="7" keep="x"/>
+    <w d="4"/>
+  </expectedSpeeds>
+</root>
+"#;
+        const H_E_UPDATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+  <expectedSpeeds>
+    <expectedSpeed id="5" startTime="10" endTime="90" roadNo="1" laneNo="1" esNo="1" esName="E1b" location="42.5" esDistribution1="0.3" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.05" esDistribution6="0.15" nodeId="8" keep="x"/>
+    <w d="4"/>
+  </expectedSpeeds>
+</root>
+"#;
+        const I_E_ADD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+  <expectedSpeeds>
+    <expectedSpeed id="5" startTime="10" endTime="90" roadNo="1" laneNo="1" esNo="1" esName="E1b" location="42.5" esDistribution1="0.3" esDistribution2="0.2" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.05" esDistribution6="0.15" nodeId="8" keep="x"/>
+    <w d="4"/>
+    <expectedSpeed id="6" startTime="0" endTime="60" roadNo="1" laneNo="1" esNo="9" esName="E9" location="10" esDistribution1="0.1" esDistribution2="0.1" esDistribution3="0.2" esDistribution4="0.2" esDistribution5="0.2" esDistribution6="0.2" nodeId="0"/>
+  </expectedSpeeds>
+</root>
+"#;
+        const J_E_REMOVE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+  <expectedSpeeds>
+    <w d="4"/>
+  </expectedSpeeds>
+</root>
+"#;
+        const K_E_ADD_FRESH_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+  <expectedSpeeds>
+    <expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" esName="E" location="0" esDistribution1="0" esDistribution2="0" esDistribution3="0" esDistribution4="0" esDistribution5="0" esDistribution6="0" nodeId="0"/>
+  </expectedSpeeds>
+</root>
+"#;
+        const L_E_REMOVE_LAST_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <lanes>
+    <lane roadsegId="1" laneNo="1" speed="20" width="3.5"/>
+  </lanes>
+</root>
+"#;
+        let updated_queue_counter = || QueueCounterEdit { id: 5, road_no: 1, qc_no: 2, qc_name: "Q1b".into(), location: 42.5, node_id: 9 };
+        let updated_expected_speed = || ExpectedSpeedEdit {
+            id: 5, start_time: 10, end_time: 90, road_no: 1, lane_no: 1, es_no: 1, es_name: "E1b".into(),
+            location: 42.5, es_distribution1: "0.3".into(), es_distribution2: "0.2".into(),
+            es_distribution3: "0.2".into(), es_distribution4: "0.2".into(), es_distribution5: "0.05".into(),
+            es_distribution6: "0.15".into(), node_id: 8,
+        };
+        // a 原样往返。
+        let model = NetworkEditModel::from_text(Q_FIXTURE).expect("解析排队计数器夹具");
+        assert_eq!(model.doc().to_xml(), A_Q_ROUNDTRIP, "场景 a q_roundtrip");
+        // b 更新排队计数器：属性原位改值，未知属性 keep 与子节点 <z> 保留。
+        let mut model = NetworkEditModel::from_text(Q_FIXTURE).expect("解析排队计数器夹具");
+        model.update_queue_counter(0, updated_queue_counter()).expect("更新排队计数器");
+        assert_eq!(model.doc().to_xml(), B_Q_UPDATE, "场景 b q_update");
+        // c 在 b 之后追加一条：属性按声明顺序写出。
+        let mut model = NetworkEditModel::from_text(Q_FIXTURE).expect("解析排队计数器夹具");
+        model.update_queue_counter(0, updated_queue_counter()).expect("更新排队计数器");
+        model
+            .add_queue_counter(QueueCounterEdit { id: 6, qc_no: 9, qc_name: "Q9".into(), location: 10.0, ..updated_queue_counter() })
+            .expect("新增排队计数器");
+        assert_eq!(model.doc().to_xml(), C_Q_ADD, "场景 c q_add");
+        // d 删除唯一条：未知子节点 <z> 保留，段整体保留。
+        let mut model = NetworkEditModel::from_text(Q_FIXTURE).expect("解析排队计数器夹具");
+        model.remove_queue_counter(0).expect("删除排队计数器");
+        assert_eq!(model.doc().to_xml(), D_Q_REMOVE, "场景 d q_remove");
+        // e 段缺失时新增：新建 <queueCounters> 段。
+        let mut model = NetworkEditModel::from_text(BARE_Q).expect("解析 BARE_Q");
+        model
+            .add_queue_counter(QueueCounterEdit { id: 1, road_no: 1, qc_no: 1, qc_name: "Q".into(), location: 0.0, node_id: 0 })
+            .expect("新建排队计数器段");
+        assert_eq!(model.doc().to_xml(), E_Q_ADD_FRESH_SECTION, "场景 e q_add_fresh_section");
+        // f 删除唯一一条且段内无未知子节点：整段移除。
+        let mut model = NetworkEditModel::from_text(Q_SINGLE).expect("解析 Q_SINGLE");
+        model.remove_queue_counter(0).expect("删除最后一条排队计数器");
+        assert_eq!(model.doc().to_xml(), F_Q_REMOVE_LAST_SECTION, "场景 f q_remove_last_section");
+        // g 期望速度原样往返。
+        let model = NetworkEditModel::from_text(E_FIXTURE).expect("解析期望速度夹具");
+        assert_eq!(model.doc().to_xml(), G_E_ROUNDTRIP, "场景 g e_roundtrip");
+        // h 更新期望速度。
+        let mut model = NetworkEditModel::from_text(E_FIXTURE).expect("解析期望速度夹具");
+        model.update_expected_speed(0, updated_expected_speed()).expect("更新期望速度");
+        assert_eq!(model.doc().to_xml(), H_E_UPDATE, "场景 h e_update");
+        // i 在 h 之后追加一条。
+        let mut model = NetworkEditModel::from_text(E_FIXTURE).expect("解析期望速度夹具");
+        model.update_expected_speed(0, updated_expected_speed()).expect("更新期望速度");
+        model
+            .add_expected_speed(ExpectedSpeedEdit {
+                id: 6, start_time: 0, end_time: 60, es_no: 9, es_name: "E9".into(), location: 10.0,
+                es_distribution1: "0.1".into(), es_distribution2: "0.1".into(), es_distribution5: "0.2".into(),
+                es_distribution6: "0.2".into(), node_id: 0, ..updated_expected_speed()
+            })
+            .expect("新增期望速度");
+        assert_eq!(model.doc().to_xml(), I_E_ADD, "场景 i e_add");
+        // j 删除唯一条：未知子节点 <w> 保留，段整体保留。
+        let mut model = NetworkEditModel::from_text(E_FIXTURE).expect("解析期望速度夹具");
+        model.remove_expected_speed(0).expect("删除期望速度");
+        assert_eq!(model.doc().to_xml(), J_E_REMOVE, "场景 j e_remove");
+        // k 段缺失时新增：新建 <expectedSpeeds> 段。
+        let mut model = NetworkEditModel::from_text(BARE_E).expect("解析 BARE_E");
+        model
+            .add_expected_speed(ExpectedSpeedEdit {
+                id: 1, start_time: 0, end_time: 10, es_name: "E".into(), location: 0.0,
+                es_distribution1: "0".into(), es_distribution2: "0".into(), es_distribution3: "0".into(),
+                es_distribution4: "0".into(), es_distribution5: "0".into(), es_distribution6: "0".into(),
+                node_id: 0, ..updated_expected_speed()
+            })
+            .expect("新建期望速度段");
+        assert_eq!(model.doc().to_xml(), K_E_ADD_FRESH_SECTION, "场景 k e_add_fresh_section");
+        // l 删除唯一一条且段内无未知子节点：整段移除。
+        let mut model = NetworkEditModel::from_text(E_SINGLE).expect("解析 E_SINGLE");
+        model.remove_expected_speed(0).expect("删除最后一条期望速度");
+        assert_eq!(model.doc().to_xml(), L_E_REMOVE_LAST_SECTION, "场景 l e_remove_last_section");
     }
 
     #[test]
