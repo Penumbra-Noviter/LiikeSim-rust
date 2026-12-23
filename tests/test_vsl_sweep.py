@@ -1,4 +1,4 @@
-"""Offline regression tests for the fixed-speed matrix."""
+"""Offline regression tests for the fixed-speed matrix and plan mode."""
 from __future__ import annotations
 
 import base64
@@ -21,8 +21,29 @@ def _fixture() -> bytes:
     return base64.b64encode((tags + '<route volume="123"/>').encode())
 
 
+def _plan(**overrides: object) -> dict:
+    plan = {
+        "schema_version": 1,
+        "experiment_id": "exp-test",
+        "template": "highM",
+        "engine": "rust",
+        "demands": [100],
+        "seeds": ["default"],
+        "speeds": [108],
+        "repeats": 1,
+        "client_seed": 42,
+        "timing": {
+            "time_step": 0.1, "preheat": 180, "ctr_period": 30,
+            "max_sim_time": 3600, "throughput_edge": 4,
+            "init_speed": 108, "fixed": True,
+        },
+    }
+    plan.update(overrides)
+    return plan
+
+
 class TestSweep(TestCase):
-    """Protect the demand, launch and measurement contracts."""
+    """Protect the demand, launch, plan and measurement contracts."""
 
     def test_net(self) -> None:
         """Scaling preserves all non-input volumes and cannot silently skip a source."""
@@ -35,24 +56,74 @@ class TestSweep(TestCase):
         with self.assertRaises(ValueError):
             sweep._net(base64.b64encode(b"<root/>"), 100)
 
-    def test_matrix(self) -> None:
-        """All combinations are scheduled once. An existing output root is protected."""
+    def test_matrix_defaults_to_54_without_plan(self) -> None:
+        """The legacy CLI still schedules all 54 cases and protects existing output."""
         with TemporaryDirectory() as tmp:
             net = Path(tmp) / "data.xml"
             net.write_bytes(_fixture())
             args = ["sweep", "--out", str(Path(tmp) / "out"), "--jobs", "4", "--simulator-dir", tmp]
             for flag in ("--exe", "--python", "--trainer", "--net"):
                 args.extend([flag, str(net)])
-            with patch.object(sys, "argv", args), patch.object(sweep, "_run") as run:
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
                 self.assertEqual(sweep.main(), 0)
                 self.assertEqual(run.call_count, 54)
-                self.assertEqual({c.args[1] for c in run.call_args_list}, set(sweep.CASES))
+                self.assertEqual({c.args[1]["dir"] for c in run.call_args_list},
+                                 {f"d{d}_s{s}_v{v}" for d, s, v in sweep.CASES})
                 self.assertEqual({c.args[2] for c in run.call_args_list}, set(range(7210, 7214)))
+                manifest = json.loads((Path(tmp) / "out" / "manifest.json").read_text(encoding="utf8"))
+                self.assertEqual(manifest["expected"], 54)
+                self.assertEqual(len(manifest["tasks"]), 54)
                 with self.assertRaises(FileExistsError):
                     sweep.main()
 
-    def test_launch(self) -> None:
-        """Seed the isolated server only, release it on failure and reject busy ports."""
+    def test_plan_runs_only_selected_tasks_with_repeats(self) -> None:
+        with TemporaryDirectory() as tmp:
+            net = Path(tmp) / "data.xml"
+            net.write_bytes(_fixture())
+            plan = _plan(demands=[75, 100], seeds=["default", "7"], speeds=[60, 108], repeats=2)
+            plan_path = Path(tmp) / "plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf8")
+            args = ["sweep", "--out", str(Path(tmp) / "out"), "--jobs", "2", "--plan", str(plan_path)]
+            for flag in ("--exe", "--python", "--trainer", "--net"):
+                args.extend([flag, str(net)])
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
+                self.assertEqual(sweep.main(), 0)
+                self.assertEqual(run.call_count, 16)
+                dirs = {c.args[1]["dir"] for c in run.call_args_list}
+                self.assertIn("d75_s7_v60_r2", dirs)
+                self.assertNotIn("d125_s7_v60_r1", dirs)
+                manifest = json.loads((Path(tmp) / "out" / "manifest.json").read_text(encoding="utf8"))
+                self.assertEqual(manifest["expected"], 16)
+                self.assertEqual(len(manifest["plan"]["demands"]), 3 - 1)
+                self.assertTrue((Path(tmp) / "out" / "progress.jsonl").is_file())
+
+    def test_plan_rejects_bad_inputs(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            bad = [
+                _plan(engine="java"),
+                _plan(experiment_id=""),
+                _plan(template="other"),
+                _plan(demands=[]),
+                _plan(demands=[100, 100]),
+                _plan(seeds=["bad seed"]),
+                _plan(seeds=["default", "default"]),
+                _plan(speeds=[61]),
+                _plan(repeats=0),
+                _plan(repeats=21),
+                _plan(client_seed=-1),
+                _plan(timing={"time_step": 0.1, "preheat": 60, "ctr_period": 30,
+                              "max_sim_time": 3600, "throughput_edge": 4,
+                              "init_speed": 108, "fixed": True}),
+                _plan(timing={**_plan()["timing"], "fixed": False}),
+            ]
+            for item in bad:
+                path.write_text(json.dumps(item), encoding="utf8")
+                with self.assertRaises(ValueError, msg=str(item)):
+                    sweep.load_plan(path)
+
+    def test_launch_seeds_server_releases_and_records_task(self) -> None:
+        """Seed only the isolated server, release on failure, reject busy ports."""
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "d100.xml").write_bytes(_fixture())
@@ -62,18 +133,29 @@ class TestSweep(TestCase):
                     patch.object(sweep.smoke, "_kill_tree") as stop, \
                     patch.object(sweep.subprocess, "Popen") as server, \
                     patch.object(sweep.subprocess, "run") as client, \
-                    patch.object(sweep, "_validate", return_value={"downstream_exit_count": 9, "mean_reward": 1}):
+                    patch.object(sweep, "_validate", return_value={"downstream_exit_count": 9, "mean_reward": 1}), \
+                    patch.object(sweep, "_effective", return_value=({"mode": "fixed"}, {"windows": 114})):
                 server.return_value.poll.return_value = None
+                client.return_value.returncode = 0
                 sweep._run(out, (100, "7", 60), 7100, args)
                 self.assertEqual(server.call_args.kwargs["env"]["LS_SEED"], "7")
                 self.assertNotIn("LS_SEED", client.call_args.kwargs["env"])
                 cmd = client.call_args.args[0]
                 self.assertEqual(cmd[cmd.index("--fixed_speed_limit") + 1], "60")
+                folder = out / "d100_s7_v60"
+                record = json.loads((folder / "task.json").read_text(encoding="utf8"))
+                self.assertEqual(record["status"], "done")
+                self.assertEqual(record["config"]["sim_seed"], "7")
+                self.assertEqual(record["effective"]["windows"], 114)
+                self.assertIn("task", (out / "progress.jsonl").read_text(encoding="utf8"))
                 client.side_effect = TimeoutError
                 with self.assertRaises(TimeoutError):
                     sweep._run(out, (100, "default", 80), 7100, args)
                 self.assertNotIn("LS_SEED", server.call_args.kwargs["env"])
                 self.assertEqual(stop.call_count, 2)
+                failed = json.loads((out / "d100_sdefault_v80" / "task.json").read_text(encoding="utf8"))
+                self.assertEqual(failed["status"], "failed")
+                self.assertIn("TimeoutError", failed["error"])
                 busy.return_value = True
                 with self.assertRaisesRegex(RuntimeError, "busy port"):
                     sweep._run(out, (100, "17", 90), 7100, args)
