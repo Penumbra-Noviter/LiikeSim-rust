@@ -321,8 +321,8 @@ pub struct StaticCarRouteEdit {
 /// RSU 静态配置（`<rsus><rsu>`）编辑视图（七字段，坐标取自 `location="[x,y]"`）。
 ///
 /// 编辑器选择最后一条可用记录，保留其余 `<rsu>` 和未知属性。读取时跳过坐标不足两个数、
-/// 名称为空或 `radius <= 0` 的记录。旧编辑器允许读入 NaN 半径，仿真解析器会跳过该记录。
-/// 更新或新增时要求坐标有限、半径为有限正数。
+/// 名称为空或半径不大于 0 的记录——判据与仿真加载（`network.rs` 的 `handle_rsu`）相同，
+/// `NaN` 半径两边都跳过（TD-257）。更新或新增时要求坐标有限、半径为有限正数。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RsuEdit {
     /// `rsuName`（非空文本）。
@@ -6218,6 +6218,36 @@ mod tests {
         let rsu = model.rsu().expect("有效 RSU");
         assert_eq!(rsu.rsu_no, 1);
         assert!(rsu.enabled, "缺 status 默认启用");
+    }
+
+    /// TD-257：读侧排除条件与仿真加载（`Network::handle_rsu`）同口径。
+    /// 同一份文本两边各读一次，断言「编辑器取到主 RSU」与「仿真加载到 RSU」结论一致。
+    #[test]
+    fn rsu_read_eligibility_matches_simulation_loader() {
+        let dir = std::env::temp_dir().join(format!("liikesim_rsu_parity_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rsu_parity.xml");
+        for radius in ["200", "0", "-1", "NaN", "abc", "inf"] {
+            let xml = format!(
+                r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><rsus><rsu rsuName="R" rsuNo="1" location="[1,2]" radius="{radius}" roadNo="1"/></rsus></root>"#
+            );
+            let model = NetworkEditModel::from_text(&xml).expect("坏 RSU 不阻断打开");
+            std::fs::write(&path, &xml).unwrap();
+            let net = load_network(&path).expect("坏 RSU 不阻断仿真加载");
+            assert_eq!(
+                model.rsu().is_some(),
+                net.rsu.is_some(),
+                "radius={radius}：编辑器与仿真对同一份文本的结论不一致"
+            );
+        }
+        // 有效行在前、NaN 行在后：两边都取前面那条有效行。
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><rsus><rsu rsuName="good" rsuNo="1" location="[1,2]" radius="200" roadNo="1"/><rsu rsuName="bad" rsuNo="2" location="[3,4]" radius="NaN" roadNo="1"/></rsus></root>"#;
+        let model = NetworkEditModel::from_text(xml).expect("NaN 行不阻断打开");
+        std::fs::write(&path, xml).unwrap();
+        let net = load_network(&path).expect("NaN 行不阻断仿真加载");
+        assert_eq!(model.rsu().map(|r| r.name.as_str()), Some("good"));
+        assert_eq!(net.rsu.map(|r| r.name), Some("good".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// TD-256：未知兄弟不占序号，坏 RSU 占序号但不能接任。

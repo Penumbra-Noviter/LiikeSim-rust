@@ -1540,9 +1540,10 @@ macro_rules! declare_table_family {
     }};
 }
 
-// 保持读侧的原有排除条件，写侧由 validate_rsu 单独拒绝非有限数及纯空白名称。
+// 读侧排除条件与仿真加载（`network.rs` 的 `handle_rsu`）同口径：半径 > 0 且名称非空。
+// `NaN` 不满足 > 0，两边都跳过（TD-257）。写侧仍由 validate_rsu 另行拒绝非有限数及纯空白名称。
 fn rsu_eligible(row: &RsuEdit) -> bool {
-    !(row.radius <= 0.0 || row.name.is_empty())
+    row.radius > 0.0 && !row.name.is_empty()
 }
 
 declare_table_family! {
