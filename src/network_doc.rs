@@ -180,6 +180,15 @@ impl NetworkDoc {
         if root.name != "root" {
             return Err(format!("路网 XML 根元素必须是 <root>，实际为 <{}>", root.name));
         }
+        // TD-250 / review-250：文本 / CDATA / 注释三类节点在编辑器里**没有修改入口**
+        // （`NetworkEditModel` 只改表格字段）⇒ 它们含非法字符时若等到保存才拒，就是
+        // 「能打开、永远存不了」的死锁。所以这三类在**读侧**就拒绝；属性值（可在表格里改）
+        // 保留「读侧宽容 + 写侧拒绝」（见 `save_to` 的守卫）。
+        if let Some(location) = illegal_non_editable_char_location(&root) {
+            return Err(format!(
+                "路网含 XML 1.0 不允许的字符（{location}）；该节点在编辑器内不可修改，请修复源文件后重新打开"
+            ));
+        }
         Ok(Self { root, wrapped })
     }
 
@@ -248,6 +257,14 @@ impl NetworkDoc {
             Some(dir) => dir.join(tmp_name),
             None => Path::new(&tmp_name).to_path_buf(),
         };
+        // TD-250：读侧宽容（能打开既有坏文件去修），但**不得把非法字符写出去**——
+        // XML 1.0 里 C0 连字符引用都不合法，写出去的文件会被其它 XML 消费者拒收。
+        // 放在临时文件创建之前：拒绝时磁盘一个字节都不动。
+        if let Some(location) = illegal_xml_char_location(&self.root) {
+            return Err(format!(
+                "路网含 XML 1.0 不允许的字符（{location}）；请先修正该处再保存"
+            ));
+        }
         let encoded = self.encode();
         if let Err(err) = std::fs::write(&tmp_path, encoded.as_bytes()) {
             let _ = std::fs::remove_file(&tmp_path);
@@ -459,6 +476,95 @@ fn write_element(element: &XmlElement, depth: usize, out: &mut String) {
     out.push_str(">\n");
 }
 
+/// 字符是否落在 XML 1.0 的 `Char` 产生式内：
+/// `#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]`。
+///
+/// Rust 的 `char` 已排除代理区，故只需排除 C0（TAB/LF/CR 除外）、`U+FFFE`、`U+FFFF`。
+/// **这是全仓唯一的「XML 文本合法性」判据**（`network_edit::validate_xml_text` 与写盘守卫共用）。
+pub(crate) fn is_legal_xml_char(ch: char) -> bool {
+    let code = ch as u32;
+    matches!(code, 0x09 | 0x0A | 0x0D)
+        || (0x20..=0xD7FF).contains(&code)
+        || (0xE000..=0xFFFD).contains(&code)
+        || (0x10000..=0x10FFFF).contains(&code)
+}
+
+/// 文本中第一个 XML 1.0 不允许的字符（无则 `None`）。
+pub(crate) fn first_illegal_xml_char(text: &str) -> Option<char> {
+    text.chars().find(|ch| !is_legal_xml_char(*ch))
+}
+
+/// 在整棵子树里找第一处**不可编辑节点**（文本 / CDATA / 注释）里的非法字符位置。
+///
+/// 与 [`illegal_xml_char_location`] 的区别：只查这三类（编辑器无修改入口）⇒ 在**读侧**拒绝，
+/// 避免「能打开、永远存不了」的死锁（review-250）。属性值/元素名不在此列（可在表格里改）。
+fn illegal_non_editable_char_location(element: &XmlElement) -> Option<String> {
+    for node in &element.children {
+        let (label, text) = match node {
+            XmlNode::Element(child) => {
+                if let Some(location) = illegal_non_editable_char_location(child) {
+                    return Some(location);
+                }
+                continue;
+            }
+            XmlNode::Text(text) => ("文本", text),
+            XmlNode::CData(text) => ("CDATA", text),
+            XmlNode::Comment(text) => ("注释", text),
+        };
+        if let Some(ch) = first_illegal_xml_char(text) {
+            return Some(format!(
+                "<{}> {label} 含 U+{:04X}",
+                element.name,
+                ch as u32
+            ));
+        }
+    }
+    None
+}
+
+/// 在整棵子树里找第一处非法字符的位置（人读串，含元素与属性/节点类别），无则 `None`。
+///
+/// 覆盖元素名、属性名、属性值、文本、CDATA 与注释——**渲染层不会转义这些字符**
+/// （XML 1.0 里 C0 连字符引用都不允许），所以只能在写盘前拦。
+fn illegal_xml_char_location(element: &XmlElement) -> Option<String> {
+    if let Some(ch) = first_illegal_xml_char(&element.name) {
+        return Some(format!("元素名 <{}> 含 U+{:04X}", element.name, ch as u32));
+    }
+    for (name, value) in &element.attrs {
+        if let Some(ch) = first_illegal_xml_char(name) {
+            return Some(format!("<{}> 属性名 {name} 含 U+{:04X}", element.name, ch as u32));
+        }
+        if let Some(ch) = first_illegal_xml_char(value) {
+            return Some(format!(
+                "<{}> 属性 {name} 含 U+{:04X}",
+                element.name,
+                ch as u32
+            ));
+        }
+    }
+    for node in &element.children {
+        let (label, text) = match node {
+            XmlNode::Element(child) => {
+                if let Some(location) = illegal_xml_char_location(child) {
+                    return Some(location);
+                }
+                continue;
+            }
+            XmlNode::Text(text) => ("文本", text),
+            XmlNode::CData(text) => ("CDATA", text),
+            XmlNode::Comment(text) => ("注释", text),
+        };
+        if let Some(ch) = first_illegal_xml_char(text) {
+            return Some(format!(
+                "<{}> {label} 含 U+{:04X}",
+                element.name,
+                ch as u32
+            ));
+        }
+    }
+    None
+}
+
 fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -506,6 +612,124 @@ mod tests {
     <![CDATA[raw <data> & more]]>
   </unknownSection>
 </root>"#;
+
+    /// TD-250：属性值里的 XML 1.0 非法字符（`&#1;` ⇒ U+0001）**能读进来**（读侧宽容，与 TD-239 同口径），
+    /// 但**不得写出去**——写盘前守卫拒绝并点名位置；目标文件一个字节都不动。
+    #[test]
+    fn save_refuses_document_whose_attribute_has_an_illegal_xml_char() {
+        let doc = NetworkDoc::from_text(r#"<root><a name="x&#1;y"/></root>"#).expect("读侧宽容");
+        assert_eq!(doc.root().find_first("a").unwrap().attr("name"), Some("x\u{1}y"));
+        let dir = std::env::temp_dir().join(format!("liikesim_illegal_attr_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+        let err = doc.save_to(&path).expect_err("含非法字符必须拒绝写盘");
+        assert!(err.contains("U+0001"), "错误串应点名码位: {err}");
+        assert!(err.contains("<a>") && err.contains("name"), "错误串应点名元素与属性: {err}");
+        assert!(!path.exists(), "拒绝时不得留下目标文件");
+        assert!(
+            !dir.join("net.xml.tmp").exists(),
+            "拒绝时不得留下临时文件"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 文本 / CDATA / 注释里的非法字符同样被拦（写盘守卫覆盖整棵树，不只属性）。
+    /// review-250：文本 / CDATA / 注释在编辑器里**没有修改入口** ⇒ 含非法字符时在**读侧**就拒
+    /// （错误串点名元素与节点类别），避免「能打开、永远存不了」的死锁。
+    #[test]
+    fn parse_rejects_illegal_char_in_non_editable_nodes() {
+        for (label, xml, kind) in [
+            ("text", "<root><a>x&#2;y</a></root>", "文本"),
+            ("cdata", "<root><a><![CDATA[x\u{3}y]]></a></root>", "CDATA"),
+            ("comment", "<root><!--x\u{4}y--></root>", "注释"),
+        ] {
+            let err = NetworkDoc::from_text(xml)
+                .expect_err(&format!("{label} 应被读侧拒绝"));
+            assert!(err.contains("XML 1.0"), "{label} 错误串: {err}");
+            assert!(
+                err.contains(kind),
+                "{label} 错误串应点名节点类别 {kind}: {err}"
+            );
+        }
+    }
+
+    /// XML 1.0 `Char` 产生式边界：TAB/LF/CR 与合法上界（U+D7FF / U+FFFD / U+10FFFF / 非 BMP
+    /// 如 U+1F600）放行；C0、U+FFFE、U+FFFF 拒绝。
+    #[test]
+    fn is_legal_xml_char_matches_the_xml_1_0_char_production() {
+        for ch in [
+            '\u{9}', '\u{A}', '\u{D}', '\u{20}', '\u{D7FF}', '\u{E000}', '\u{FFFD}', '\u{10000}',
+            '\u{1F600}', '\u{10FFFF}',
+        ] {
+            assert!(is_legal_xml_char(ch), "应放行 U+{:04X}", ch as u32);
+        }
+        for ch in ['\u{0}', '\u{1}', '\u{8}', '\u{B}', '\u{C}', '\u{1F}', '\u{FFFE}', '\u{FFFF}'] {
+            assert!(!is_legal_xml_char(ch), "应拒绝 U+{:04X}", ch as u32);
+        }
+    }
+
+    /// 合法非 BMP 文本（如 😀 U+1F600）与合法控制字符 TAB/LF/CR 都能写盘并原样读回。
+    #[test]
+    fn save_allows_legal_control_chars_and_non_bmp_text() {
+        let doc = NetworkDoc::from_text(
+            r#"<root><a name="x&#9;y&#10;z&#13;w" note="笑脸😀"/></root>"#,
+        )
+        .expect("解析");
+        let dir = std::env::temp_dir().join(format!("liikesim_legal_ctrl_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+        doc.save_to(&path).expect("合法控制字符与非 BMP 文本必须可写盘");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("&#9;") && saved.contains("&#10;") && saved.contains("&#13;"), "{saved}");
+        assert!(saved.contains("笑脸😀"), "{saved}");
+        let reloaded = NetworkDoc::from_file(&path).expect("回读");
+        assert_eq!(reloaded.root().find_first("a").unwrap().attr("note"), Some("笑脸😀"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// review-250 Nit：写盘守卫对元素名 / 属性名 / 程序化注入的注释也拦（解析路径不可达这些分支，
+    /// 但 `root_mut` 是公开可变入口，能构造出来）。这里同时钉住 4 类位置文案。
+    #[test]
+    fn save_guard_covers_element_name_attr_name_and_injected_comment() {
+        let dir = std::env::temp_dir().join(format!("liikesim_guard_branches_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+
+        let mut doc = NetworkDoc::from_text(r#"<root><a name="1"/></root>"#).expect("解析");
+        doc.root_mut().children.push(XmlNode::Element(XmlElement {
+            name: "bad\u{1}name".into(),
+            attrs: Vec::new(),
+            children: Vec::new(),
+        }));
+        let err = doc.save_to(&path).expect_err("元素名含非法字符必须拒绝");
+        assert!(err.contains("元素名") && err.contains("U+0001"), "{err}");
+        assert!(!path.exists());
+
+        let mut doc = NetworkDoc::from_text(r#"<root><a name="1"/></root>"#).expect("解析");
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.attrs.push(("bad\u{2}key".into(), "1".into()));
+        }
+        let err = doc.save_to(&path).expect_err("属性名含非法字符必须拒绝");
+        assert!(err.contains("属性名") && err.contains("U+0002"), "{err}");
+
+        let mut doc = NetworkDoc::from_text(r#"<root><a name="1"/></root>"#).expect("解析");
+        doc.root_mut()
+            .children
+            .push(XmlNode::Comment("injected\u{3}".into()));
+        let err = doc.save_to(&path).expect_err("程序化注入的注释含非法字符必须拒绝");
+        assert!(err.contains("注释") && err.contains("U+0003"), "{err}");
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 渲染层口径不变：`to_xml()` / `encode()` 仍无错返回（预览、GUI 快照、既有逐字节测试都靠它）；
+    /// 「非法字符」只在**写盘**这一处拒绝，边界写清楚免得后来人以为渲染层也校验。
+    #[test]
+    fn rendering_stays_infallible_and_only_saving_refuses() {
+        let doc = NetworkDoc::from_text(r#"<root><a name="x&#1;y"/></root>"#).expect("解析");
+        assert!(doc.to_xml().contains("x\u{1}y"), "渲染层原样保留（非法字符由写盘守卫拦）");
+        assert!(doc.encode().contains("x\u{1}y"));
+    }
 
     #[test]
     fn roundtrip_preserves_unknown_elements_attrs_order_comments_and_text() {

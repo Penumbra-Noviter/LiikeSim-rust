@@ -4635,15 +4635,13 @@ fn apply_static_car_route_attrs(element: &mut XmlElement, route: &StaticCarRoute
     element.set_attr("nodeId", route.node_id.to_string());
 }
 
+/// 校验用户输入的文本不含 XML 1.0 不允许的字符（判据与写盘守卫**同一个**：
+/// `network_doc::first_illegal_xml_char`，见 TD-250）。
 fn validate_xml_text(value: &str, label: &str) -> Result<(), String> {
-    for ch in value.chars() {
-        let code = ch as u32;
-        let allowed_control = matches!(code, 0x09 | 0x0A | 0x0D);
-        if code < 0x20 && !allowed_control || code == 0xFFFE || code == 0xFFFF {
-            return Err(format!("{label} 含非法 XML 控制字符 U+{code:04X}"));
-        }
+    match crate::network_doc::first_illegal_xml_char(value) {
+        None => Ok(()),
+        Some(ch) => Err(format!("{label} 含非法 XML 控制字符 U+{:04X}", ch as u32)),
     }
-    Ok(())
 }
 
 /// 写盘后用主库解析器验证文件可读（可单独用于 GUI 的保存后检查）。
@@ -8315,6 +8313,43 @@ mod tests {
     /// T-949A：两族声明（属性名 + 读口径 + 声明顺序 + 形态）钉死，防声明漂移。
     ///
     /// 声明顺序即写回顺序，所以本用例同时钉住「写回属性顺序」这条对外可观察的行为。
+    /// TD-250 用户路径：既有坏值**读得进**（读侧宽容，TD-239 口径），修好之后才能保存；
+    /// 保存被拒时目标文件与临时文件都不留。
+    #[test]
+    fn save_refuses_preexisting_illegal_char_until_the_field_is_fixed() {
+        let xml = r#"<root><trunkLine trunkNo="1" trunkName="A&#1;B" maxEdgeClo="0" minEdgeClo="0" maxEdgeId="0" minEdgeId="0"/></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("读侧宽容：坏值应能读进来");
+        assert_eq!(
+            model.trunk_line().expect("有 trunkLine").trunk_name,
+            "A\u{1}B"
+        );
+        let dir = std::env::temp_dir().join(format!("liikesim_td250_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+        let err = model
+            .save_and_validate(&path)
+            .expect_err("含非法字符必须拒绝保存");
+        assert!(err.contains("XML 1.0"), "{err}");
+        assert!(
+            err.contains("<trunkLine>") && err.contains("trunkName"),
+            "{err}"
+        );
+        assert!(!path.exists(), "拒绝时不得留下目标文件");
+        assert!(
+            !dir.join("net.xml.validate.tmp").exists(),
+            "拒绝时不得留下校验临时文件"
+        );
+        // 修好该字段后即可保存（写侧校验要求新值合法）。
+        let fixed = TrunkLineEdit {
+            trunk_name: "AB".into(),
+            ..model.trunk_line().expect("有 trunkLine").clone()
+        };
+        model.update_trunk_line(fixed).expect("改成合法值");
+        model.save_and_validate(&path).expect("修好后必须能保存");
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 形态部分由**编译期见证**钉住：`assert_root_last::<TrunkLineEdit>()` /
     /// `assert_section::<DroneRouteEdit>()` 在对应 marker impl 被删或错配时直接编译失败
     /// （运行期已无法构造形态错配——引擎按 marker trait 取参）。
