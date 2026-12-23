@@ -3178,6 +3178,18 @@ impl RoadEditor {
         self.edit_revision != self.persisted_revision
     }
 
+    /// 成功变更后的统一收口：压入一步撤销快照并标待写（TD-261）。
+    ///
+    /// 这两步原先在 6 处成对手写；「压了撤销却忘标待写」是其中最容易漏的一半
+    /// （漏标 ⇒ 变更后不落盘，直到下一次变更或退出冲刷）。绑成一个调用点后成对写法只剩这一份。
+    /// `before` 为 `None`（调用方无会话可拍快照）时只标待写、不压撤销——与原先两步各自的行为一致。
+    fn push_undo_mark_pending(&mut self, before: impl Into<Option<EditorSnapshot>>) {
+        if let (Some(session), Some(before)) = (self.session.as_mut(), before.into()) {
+            session.push_undo(before);
+        }
+        self.mark_persist_pending();
+    }
+
     /// 会话快照文件的生效路径：优先用 [`Self::set_session_file`] 注入的显式路径，
     /// 否则回落到 `<配置目录>/editor_session.json`；取不到配置目录时为 `None`。
     fn session_file(&self) -> Option<PathBuf> {
@@ -3490,15 +3502,11 @@ impl RoadEditor {
         let result = op(self.session.as_mut().expect("checked above"));
         match result {
             Ok(value) => {
-                self.session
-                    .as_mut()
-                    .expect("checked above")
-                    .push_undo(before);
+                self.push_undo_mark_pending(before);
                 self.error = None;
                 if let Some(message) = message(&value) {
                     self.message = Some(message);
                 }
-                self.mark_persist_pending();
                 Ok(value)
             }
             Err(err) => {
@@ -3899,10 +3907,7 @@ impl RoadEditor {
         let Some(before) = self.geometry_drag.take() else {
             return;
         };
-        if let Some(session) = self.session.as_mut() {
-            session.push_undo(before);
-        }
-        self.mark_persist_pending();
+        self.push_undo_mark_pending(before);
     }
 
     /// 开始一次车辆路径标记的画布拖拽：记录快照，整次拖拽合并为一步撤销（仿 [`Self::begin_geometry_drag`]）。
@@ -3917,10 +3922,7 @@ impl RoadEditor {
         let Some(before) = self.car_route_drag.take() else {
             return;
         };
-        if let Some(session) = self.session.as_mut() {
-            session.push_undo(before);
-        }
-        self.mark_persist_pending();
+        self.push_undo_mark_pending(before);
     }
 
     /// 是否有画布拖拽正在进行（几何拖拽或车辆路径标记拖拽）。
@@ -3945,10 +3947,10 @@ impl RoadEditor {
         };
         let outcome = self.apply_command(command);
         if outcome.mutated {
+            // `apply_command` 对成功变更已标待写；这里只补压撤销（TD-261：去掉重复标记）。
             if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
                 session.push_undo(before);
             }
-            self.mark_persist_pending();
         }
         outcome.mutated
     }
@@ -4234,8 +4236,7 @@ impl RoadEditor {
         if let Some(index) = last {
             let before = session.snapshot();
             session.insert_geometry_after(index);
-            session.push_undo(before);
-            self.mark_persist_pending();
+            self.push_undo_mark_pending(before);
         }
     }
 
@@ -4399,10 +4400,10 @@ impl RoadEditor {
         };
         let outcome = self.apply_command(EditorCommand::AddRsu);
         if outcome.mutated {
+            // `apply_command` 对成功变更已标待写；这里只补压撤销（TD-261：去掉重复标记）。
             if let Some(session) = self.session.as_mut() {
                 session.push_undo(before);
             }
-            self.mark_persist_pending();
             Ok(())
         } else {
             if let Some(session) = self.session.as_mut() {
@@ -4577,9 +4578,8 @@ impl RoadEditor {
                     }
                 }
                 session.draft_dirty = true;
-                session.push_undo(before);
+                self.push_undo_mark_pending(before);
                 self.error = None;
-                self.mark_persist_pending();
                 Ok(outcome)
             }
             Err(err) => {
@@ -5764,12 +5764,9 @@ impl RoadEditor {
             }
         }
 
+        // 草稿表/复选框等帧末合并变更不经过 `apply_command` ⇒ 在这里补压撤销与待写标记。
         if mutated && !history_barrier {
-            if let (Some(session), Some(before)) = (self.session.as_mut(), before_ui) {
-                session.push_undo(before);
-            }
-            // 草稿表/复选框等帧末合并变更不经过 `apply_command` ⇒ 在这里补待写标记。
-            self.mark_persist_pending();
+            self.push_undo_mark_pending(before_ui);
         }
         action
     }
@@ -6079,10 +6076,17 @@ mod tests {
         assert!((model.routes()[0].length - 60.0).abs() < 1e-9);
         assert_eq!(model.routes()[0].geom.len(), 3);
         assert!(!ed.dirty());
+        ed.clear_persist_pending();
         assert!(ed.remove_geometry_point(1).is_ok());
+        assert!(
+            ed.persist_pending(),
+            "TD-261：经 `transact` 的成功变更必须标待写（否则删除控制点后不会落盘）"
+        );
         assert_eq!(ed.geometry_draft().unwrap().1.len(), 2);
+        ed.clear_persist_pending();
         let err = ed.remove_geometry_point(0).unwrap_err();
         assert!(err.contains("至少需要保留 2 个"), "{err}");
+        assert!(!ed.persist_pending(), "失败的变更不标待写");
         assert_eq!(ed.geometry_draft().unwrap().1.len(), 2);
         let _ = std::fs::remove_file(p);
     }
@@ -10568,6 +10572,35 @@ mod tests {
         ed.clear_persist_pending();
         assert!(!ed.persist_pending());
         assert_eq!(ed.persisted_revision, 3, "clear 幂等：代号不再前进");
+    }
+
+    /// TD-261：成功变更的收口「压撤销 + 标待写」是一个调用点——两件事必须同时成立；
+    /// 调用方拍不到快照（`None`）时仍要标待写、不压撤销。
+    #[test]
+    fn push_undo_mark_pending_pushes_undo_and_marks_together() {
+        let p = temp_file_with("push_undo_mark", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let undo_before = ed.session.as_ref().unwrap().undo_stack.len();
+
+        let before = ed.session.as_ref().unwrap().snapshot();
+        ed.push_undo_mark_pending(before);
+        assert!(ed.persist_pending(), "压撤销必须同时标待写");
+        assert_eq!(
+            ed.session.as_ref().unwrap().undo_stack.len(),
+            undo_before + 1,
+            "有快照必须压一步撤销"
+        );
+
+        ed.clear_persist_pending();
+        ed.push_undo_mark_pending(None::<EditorSnapshot>);
+        assert!(ed.persist_pending(), "无快照时仍标待写");
+        assert_eq!(
+            ed.session.as_ref().unwrap().undo_stack.len(),
+            undo_before + 1,
+            "无快照不压撤销"
+        );
     }
 
     /// ADR-19 / spec A3：防抖 0.5 s 写盘、干净且双栈空则删除文件、缺失文件恢复静默。
