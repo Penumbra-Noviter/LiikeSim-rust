@@ -21,6 +21,7 @@ use crate::controller::{
 };
 use crate::control_panel::{self, ControlContext, ControlPanel};
 use crate::events::{self, EventLog};
+use crate::experiment::ExperimentPanel;
 use crate::fonts;
 use crate::data_list::BottomTab;
 use crate::inspect::{self, InspectorReport, Selection, Target};
@@ -297,6 +298,8 @@ pub struct GuiApp {
     controls: ControlPanel,
     /// 结果分析面板（右侧停靠；快照、六类图与导出）。
     results: ResultsPanel,
+    /// 实验任务面板（浮窗；配置、后台队列、进度与结果打开）。
+    experiment: ExperimentPanel,
     /// 路网编辑面板（左侧停靠；路由/车道/NMV/车辆输入/采集点/信号配时 + 保存/另存为）。
     editor: RoadEditor,
     /// 加密/解密路网文件对话框状态。
@@ -399,6 +402,7 @@ impl GuiApp {
             load_tx: LoadTransaction::default(),
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
+            experiment: ExperimentPanel::default(),
             editor,
             cipher: CipherDialog::default(),
             prefs_saved: loaded_prefs,
@@ -525,6 +529,7 @@ impl GuiApp {
     }
 
     fn drain_events(&mut self) {
+        self.experiment.poll();
         let was_finished = self.view.status.is_some_and(|s| s.finished);
         let mut accepted = Vec::new();
         while let Ok(event) = self.handle.try_recv() {
@@ -656,6 +661,9 @@ impl GuiApp {
             }
             if ui.button("结果分析").clicked() {
                 self.toggle_results_panel();
+            }
+            if ui.button("实验任务").clicked() {
+                self.experiment.visible = !self.experiment.visible;
             }
             if ui.button("路网编辑").clicked() {
                 if self.editor.visible {
@@ -1274,6 +1282,7 @@ impl GuiApp {
             static_view: self.view.static_view.as_deref(),
             frame: self.view.frame.as_ref().map(|f| f.view.as_ref()),
         };
+        self.experiment.window_ui(ui.ctx());
         if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {
             self.controls.last_error = None;
             let _ = self.handle.send(SimCommand::Control(op));

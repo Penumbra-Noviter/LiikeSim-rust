@@ -14,6 +14,7 @@ pub mod controller;
 pub mod data_list;
 pub mod editor_persist;
 pub mod events;
+pub mod experiment;
 pub mod fonts;
 pub mod inspect;
 pub mod interp;
