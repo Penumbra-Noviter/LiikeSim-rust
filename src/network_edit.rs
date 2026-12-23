@@ -619,8 +619,8 @@ impl NetworkEditModel {
         let signal_timings = read_signal_timings(&doc)?;
         let (car_routes, static_car_routes) = read_car_routes(&doc)?;
         let (rsu, rsu_index) = read_rsu(&doc);
-        let greenbelts = read_greenbelts(&doc)?;
-        let transects = read_transects(&doc)?;
+        let greenbelts = table_family::read_sectioned::<GreenbeltEdit>(&doc)?;
+        let transects = table_family::read_sectioned::<TransectEdit>(&doc)?;
         let queue_counters = table_family::read_sectioned::<QueueCounterEdit>(&doc)?;
         let expected_speeds = table_family::read_sectioned::<ExpectedSpeedEdit>(&doc)?;
         let ped_areas = read_ped_areas(&doc)?;
@@ -2336,132 +2336,32 @@ impl NetworkEditModel {
 
     /// 新增绿化带（写到 `<greenbelts>` 末尾；段不存在则创建）。
     pub fn add_greenbelt(&mut self, greenbelt: GreenbeltEdit) -> Result<(), String> {
-        self.validate_greenbelt(&greenbelt, None)?;
-        let element = greenbelt_element(&greenbelt);
-        let section = ensure_section(&mut self.doc, "greenbelts")?;
-        section.children.push(XmlNode::Element(element));
-        self.greenbelts.push(greenbelt);
-        self.dirty = true;
-        Ok(())
+        self.greenbelt_table().add(greenbelt)
     }
 
     /// 按索引更新绿化带（只改 `num`/`geom`/`greenbeltWidth`，未知属性/子元素原样保留）。
     pub fn update_greenbelt(&mut self, index: usize, greenbelt: GreenbeltEdit) -> Result<(), String> {
-        if index >= self.greenbelts.len() {
-            return Err(format!("绿化带索引越界: {index}"));
-        }
-        self.validate_greenbelt(&greenbelt, Some(index))?;
-        let element = self
-            .doc
-            .section_mut("greenbelts")
-            .and_then(|section| nth_child_element_mut(section, "greenbelt", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 greenbelt"))?;
-        apply_greenbelt_attrs(element, &greenbelt);
-        self.greenbelts[index] = greenbelt;
-        self.dirty = true;
-        Ok(())
+        self.greenbelt_table().update(index, greenbelt)
     }
 
     /// 按索引删除绿化带；段内无剩余 `<greenbelt>` 且无未知子节点时移除 `<greenbelts>` 段。
     pub fn remove_greenbelt(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.greenbelts.len() {
-            return Err(format!("绿化带索引越界: {index}"));
-        }
-        if !remove_section_child_preserving_unknown(&mut self.doc, "greenbelts", "greenbelt", index) {
-            return Err(format!("文档中找不到第 {index} 条 greenbelt"));
-        }
-        self.greenbelts.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_greenbelt(&self, greenbelt: &GreenbeltEdit, skip_index: Option<usize>) -> Result<(), String> {
-        if greenbelt.num <= 0 {
-            return Err(format!("绿化带 num 必须为正整数: {}", greenbelt.num));
-        }
-        if self
-            .greenbelts
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.num == greenbelt.num)
-        {
-            return Err(format!("绿化带编号 num 重复: {}", greenbelt.num));
-        }
-        validate_geom_points_labeled(&greenbelt.geom, &format!("绿化带 {}", greenbelt.num))?;
-        if !greenbelt.greenbelt_width.is_finite() || greenbelt.greenbelt_width <= 0.0 {
-            return Err(format!(
-                "绿化带 greenbeltWidth 必须为有限正数: {}",
-                greenbelt.greenbelt_width
-            ));
-        }
-        Ok(())
+        self.greenbelt_table().remove(index)
     }
 
     /// 新增断面（写到 `<transects>` 末尾；段不存在则创建）。
     pub fn add_transect(&mut self, transect: TransectEdit) -> Result<(), String> {
-        self.validate_transect(&transect, None)?;
-        let element = transect_element(&transect);
-        let section = ensure_section(&mut self.doc, "transects")?;
-        section.children.push(XmlNode::Element(element));
-        self.transects.push(transect);
-        self.dirty = true;
-        Ok(())
+        self.transect_table().add(transect)
     }
 
     /// 按索引更新断面（只改六个已知属性，未知属性/子元素原样保留）。
     pub fn update_transect(&mut self, index: usize, transect: TransectEdit) -> Result<(), String> {
-        if index >= self.transects.len() {
-            return Err(format!("断面索引越界: {index}"));
-        }
-        self.validate_transect(&transect, Some(index))?;
-        let element = self
-            .doc
-            .section_mut("transects")
-            .and_then(|section| nth_child_element_mut(section, "transect", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 transect"))?;
-        apply_transect_attrs(element, &transect);
-        self.transects[index] = transect;
-        self.dirty = true;
-        Ok(())
+        self.transect_table().update(index, transect)
     }
 
     /// 按索引删除断面；段内无剩余 `<transect>` 且无未知子节点时移除 `<transects>` 段。
     pub fn remove_transect(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.transects.len() {
-            return Err(format!("断面索引越界: {index}"));
-        }
-        if !remove_section_child_preserving_unknown(&mut self.doc, "transects", "transect", index) {
-            return Err(format!("文档中找不到第 {index} 条 transect"));
-        }
-        self.transects.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_transect(&self, transect: &TransectEdit, skip_index: Option<usize>) -> Result<(), String> {
-        validate_xml_text(&transect.transect_name, "断面名称")?;
-        validate_xml_text(&transect.coordinates, "断面坐标")?;
-        if transect.transect_no <= 0 {
-            return Err(format!("断面 transectNo 必须为正整数: {}", transect.transect_no));
-        }
-        if self
-            .transects
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.transect_no == transect.transect_no)
-        {
-            return Err(format!("断面编号 transectNo 重复: {}", transect.transect_no));
-        }
-        if !self.routes.iter().any(|route| route.road_no == transect.road_no) {
-            return Err(format!("断面引用不存在的路段: {}", transect.road_no));
-        }
-        if !transect.location.is_finite() || transect.location < 0.0 {
-            return Err(format!("断面 location 必须为有限非负数: {}", transect.location));
-        }
-        if transect.section_index < 0 {
-            return Err(format!("断面 sectionIndex 不能为负: {}", transect.section_index));
-        }
-        Ok(())
+        self.transect_table().remove(index)
     }
 
     /// 新增排队计数器（写到 `<queueCounters>` 末尾；段不存在则创建）。
@@ -2903,8 +2803,8 @@ const EDIT_TABLE_SECTIONS: &[&str] = &[
     "signalTimings",
     "carRoutes",
     "rsus",
-    "greenbelts",
-    "transects",
+    <GreenbeltEdit as table_family::SectionRow>::SECTION,
+    <TransectEdit as table_family::SectionRow>::SECTION,
     "queueCounters",
     "expectedSpeeds",
     "pedInfos",
@@ -2979,7 +2879,7 @@ fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
             length: optional_f64(element, "length")?.unwrap_or(0.0),
             up_node_id: optional_i32(element, "upNodeId")?.unwrap_or(0),
             down_node_id: optional_i32(element, "downNodeId")?.unwrap_or(0),
-            geom: parse_geom_points(element)?,
+            geom: parse_geom_points(element, "geom")?,
         });
     }
     Ok(routes)
@@ -3413,9 +3313,9 @@ pub fn parse_geom_text(raw: &str, label: &str) -> Result<Vec<RoutePoint>, String
     Ok(points)
 }
 
-/// 解析 `<route geom="[x,y,z;x,y,z]">`（z 缺省按 0；非法坐标报错不静默改文档）。
-fn parse_geom_points(element: &XmlElement) -> Result<Vec<RoutePoint>, String> {
-    let Some(raw) = element.attr("geom") else {
+/// 解析路段或绿化带的点列属性（z 缺省按 0；非法坐标报错不静默改文档）。
+fn parse_geom_points(element: &XmlElement, attr: &str) -> Result<Vec<RoutePoint>, String> {
+    let Some(raw) = element.attr(attr) else {
         return Ok(Vec::new());
     };
     parse_geom_text(&raw, &format!("<{}>", element.name))
@@ -3732,86 +3632,6 @@ fn read_rsu(doc: &NetworkDoc) -> (Option<RsuEdit>, usize) {
         );
     }
     main
-}
-
-/// 读 `<greenbelts>` 下的 `<greenbelt>`（文档顺序）。
-///
-/// 读取口径：`num` 必填整数、`geom` 复用 `parse_geom_points`、`greenbeltWidth` 缺省 0；
-/// 重复/非正 `num` 与 `width<=0` 在读取时**不拒绝**（宽容打开已有路网），由 `validate_greenbelt` 在写路径把关。
-fn read_greenbelts(doc: &NetworkDoc) -> Result<Vec<GreenbeltEdit>, String> {
-    let Some(section) = doc.section("greenbelts") else {
-        return Ok(Vec::new());
-    };
-    let mut greenbelts = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "greenbelt" {
-            continue;
-        }
-        greenbelts.push(GreenbeltEdit {
-            num: required_i32(element, "num")?,
-            geom: parse_geom_points(element)?,
-            greenbelt_width: optional_f64(element, "greenbeltWidth")?.unwrap_or(0.0),
-        });
-    }
-    Ok(greenbelts)
-}
-
-fn greenbelt_element(greenbelt: &GreenbeltEdit) -> XmlElement {
-    let mut element = XmlElement::new("greenbelt");
-    apply_greenbelt_attrs(&mut element, greenbelt);
-    element
-}
-
-fn apply_greenbelt_attrs(element: &mut XmlElement, greenbelt: &GreenbeltEdit) {
-    element.set_attr("num", greenbelt.num.to_string());
-    element.set_attr("geom", format_geom(&greenbelt.geom));
-    element.set_attr("greenbeltWidth", greenbelt.greenbelt_width.to_string());
-}
-
-/// 读 `<transects>` 下的 `<transect>`（文档顺序）。
-///
-/// 读取口径：`roadNo`/`transectNo`/`sectionIndex` 必填整数、`location` 有限数缺省 0、
-/// `transectName`/`coordinates` 原串缺省空；重复/非正编号等由 `validate_transect` 在写路径把关。
-fn read_transects(doc: &NetworkDoc) -> Result<Vec<TransectEdit>, String> {
-    let Some(section) = doc.section("transects") else {
-        return Ok(Vec::new());
-    };
-    let mut transects = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "transect" {
-            continue;
-        }
-        transects.push(TransectEdit {
-            road_no: required_i32(element, "roadNo")?,
-            transect_no: required_i32(element, "transectNo")?,
-            transect_name: element.attr("transectName").unwrap_or_default().to_string(),
-            location: optional_f64(element, "location")?.unwrap_or(0.0),
-            coordinates: element.attr("coordinates").unwrap_or_default().to_string(),
-            section_index: required_i32(element, "sectionIndex")?,
-        });
-    }
-    Ok(transects)
-}
-
-fn transect_element(transect: &TransectEdit) -> XmlElement {
-    let mut element = XmlElement::new("transect");
-    apply_transect_attrs(&mut element, transect);
-    element
-}
-
-fn apply_transect_attrs(element: &mut XmlElement, transect: &TransectEdit) {
-    element.set_attr("roadNo", transect.road_no.to_string());
-    element.set_attr("transectNo", transect.transect_no.to_string());
-    element.set_attr("transectName", transect.transect_name.clone());
-    element.set_attr("location", transect.location.to_string());
-    element.set_attr("coordinates", transect.coordinates.clone());
-    element.set_attr("sectionIndex", transect.section_index.to_string());
 }
 
 /// 嵌套段 `<outer>/<inner>` 的不可变引用（`outer` 或 `inner` 不存在 ⇒ `None`）。
@@ -6375,6 +6195,113 @@ mod tests {
         assert!(out.contains("<rsus>"), "段内有未知子节点时保留段: {out}");
     }
 
+    /// T-949D：47cdb1e 采集，依次更新/删除非首行、保留未知节点、创建/清空两段。
+    #[test]
+    fn transect_and_greenbelt_preserve_saved_xml_bytes() {
+        const EXPECTED: [&str; 5] = [
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <greenbelts>
+    <greenbelt num="1"/>
+    <x/>
+    <greenbelt keep="a" num="2" geom="[0.0,0.0,0.0;2.0,-2.5,4.0]" greenbeltWidth="1.25">
+      <child/>
+    </greenbelt>
+  </greenbelts>
+  <transects>
+    <transect roadNo="1" transectNo="1" sectionIndex="0"/>
+    <y/>
+    <transect keep="b" roadNo="1" transectNo="2" sectionIndex="3" transectName="A&amp;B" location="4.5" coordinates=" 1,2;3,4 "/>
+  </transects>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <greenbelts>
+    <greenbelt num="1"/>
+    <x/>
+  </greenbelts>
+  <transects>
+    <transect roadNo="1" transectNo="1" sectionIndex="0"/>
+    <y/>
+  </transects>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <greenbelts>
+    <x/>
+  </greenbelts>
+  <transects>
+    <y/>
+  </transects>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <greenbelts>
+    <greenbelt num="2" geom="[0.0,0.0,0.0;2.0,-2.5,4.0]" greenbeltWidth="1.25"/>
+  </greenbelts>
+  <transects>
+    <transect roadNo="1" transectNo="2" transectName="A&amp;B" location="4.5" coordinates=" 1,2;3,4 " sectionIndex="3"/>
+  </transects>
+</root>
+"#,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+</root>
+"#,
+        ];
+        fn check(model: &NetworkEditModel, index: usize) {
+            assert!(model.dirty());
+            let xml = model.doc().to_xml();
+            assert_eq!(xml, EXPECTED[index]);
+            let reopened = NetworkEditModel::from_text(&xml).unwrap();
+            assert_eq!(reopened.greenbelts(), model.greenbelts());
+            assert_eq!(reopened.transects(), model.transects());
+        }
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><greenbelts><greenbelt num="1"/><x/><greenbelt keep="a" num="2" geom="[0,0,0;2,3,4]" greenbeltWidth="3"><child/></greenbelt></greenbelts><transects><transect roadNo="1" transectNo="1" sectionIndex="0"/><y/><transect keep="b" roadNo="1" transectNo="2" sectionIndex="3"/></transects></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).unwrap();
+        let mut g = model.greenbelts()[1].clone();
+        let mut t = model.transects()[1].clone();
+        g.geom[1].y = -2.5;
+        g.greenbelt_width = 1.25;
+        t.transect_name = "A&B".into();
+        t.coordinates = " 1,2;3,4 ".into();
+        t.location = 4.5;
+        model.update_greenbelt(1, g.clone()).unwrap();
+        model.update_transect(1, t.clone()).unwrap();
+        check(&model, 0);
+        model.remove_greenbelt(1).unwrap();
+        model.remove_transect(1).unwrap();
+        check(&model, 1);
+        model.remove_greenbelt(0).unwrap();
+        model.remove_transect(0).unwrap();
+        check(&model, 2);
+        let mut model = NetworkEditModel::from_text(r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes></root>"#).unwrap();
+        model.add_greenbelt(g).unwrap();
+        model.add_transect(t).unwrap();
+        check(&model, 3);
+        model.remove_greenbelt(0).unwrap();
+        model.remove_transect(0).unwrap();
+        check(&model, 4);
+    }
+
     #[test]
     fn greenbelt_view_update_add_remove_and_validation() {
         let xml = r#"<root>
@@ -7881,9 +7808,6 @@ mod tests {
         assert_eq!(reloaded.drone_routes(), &[route]);
     }
 
-    /// T-949A：两族声明（属性名 + 读口径 + 声明顺序 + 形态）钉死，防声明漂移。
-    ///
-    /// 声明顺序即写回顺序，所以本用例同时钉住「写回属性顺序」这条对外可观察的行为。
     /// TD-250 用户路径：既有坏值**读得进**（读侧宽容，TD-239 口径），修好之后才能保存；
     /// 保存被拒时目标文件与临时文件都不留。
     #[test]
@@ -7921,10 +7845,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 形态部分由**编译期见证**钉住：`assert_root_last::<TrunkLineEdit>()` /
-    /// `assert_section::<DroneRouteEdit>()` / `assert_section::<QueueCounterEdit>()` /
-    /// `assert_section::<ExpectedSpeedEdit>()` 在对应 marker impl 被删或错配时直接编译失败
-    /// （运行期已无法构造形态错配——引擎按 marker trait 取参）。
+    /// 编译期检查每族的形态，运行期核对属性名、顺序与读写口径。
     #[test]
     fn table_family_declarations_pin_attr_schema() {
         use super::table_family::{AttrDecl, AttrKind, RootLastRow, SectionRow, TableRow};
@@ -7934,10 +7855,31 @@ mod tests {
         assert_section::<DroneRouteEdit>();
         assert_section::<QueueCounterEdit>();
         assert_section::<ExpectedSpeedEdit>();
+        assert_section::<GreenbeltEdit>();
+        assert_section::<TransectEdit>();
 
         fn schema(attrs: &'static [AttrDecl]) -> Vec<(&'static str, AttrKind)> {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
         }
+        assert_eq!(
+            schema(GreenbeltEdit::ATTRS),
+            [
+                ("num", AttrKind::RequiredI32),
+                ("geom", AttrKind::Geom),
+                ("greenbeltWidth", AttrKind::OptionalF64),
+            ]
+        );
+        assert_eq!(
+            schema(TransectEdit::ATTRS),
+            [
+                ("roadNo", AttrKind::RequiredI32),
+                ("transectNo", AttrKind::RequiredI32),
+                ("transectName", AttrKind::Text),
+                ("location", AttrKind::OptionalF64),
+                ("coordinates", AttrKind::Text),
+                ("sectionIndex", AttrKind::RequiredI32),
+            ]
+        );
         assert_eq!(
             schema(TrunkLineEdit::ATTRS),
             [

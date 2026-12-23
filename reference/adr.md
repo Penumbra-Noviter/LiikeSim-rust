@@ -628,6 +628,9 @@
       `RootTable` 的 `validate` 签名扩一个 `&ValidateCtx<'_>` 参数，既有两族校验器接受 `_ctx`、
       语义不动）。两族校验策略**逐族保留不统一**：`queueCounter` 为 lets-own 同值豁免、
       `expectedSpeed` 不豁免自身；迁移前后 12 场景保存 XML 逐字节相同。
+      批次 192（T-949D）沿用段内列表迁移断面与绿化带。绿化带的点列在读取时允许缺失，
+      写入时须校验几何并规范化坐标。采用独立的 `Geom` 属性类型复用现有点列编解码，
+      避免将点列降为文本后在表族内再次解析。断面的 `coordinates` 仍保留原串。
       余下普通族的非嵌套形态可由现有 `ValidateCtx`（`routes`/`lanes`）与 `SectionTable` 覆盖，但**嵌套族
       （`pedInfos/*`）需要第二次引擎扩展**：`ValidateCtx` 还要带 `ped_areas` 等跨表上下文、
       `SectionTable` 需支持嵌套段形态与删除前钩子（`remove_ped_area` 要查 `ped_inputs` 引用、

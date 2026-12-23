@@ -8,14 +8,15 @@
 //! `SectionRow`（顶层段内行列表）是两个标记 trait，引擎函数按 trait 取参 ⇒
 //! 「Section 族的行用 `read_root_last` 读」这种错配是**编译错误**，不是静默空表。
 //!
-//! 两族的写操作由 RootTable / SectionTable 持有文档与视图的独占借用，统一提交。
+//! 各族的写操作由 RootTable / SectionTable 持有文档与视图的独占借用，统一提交。
 
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
     DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
     TrunkLineEdit, ensure_section, optional_f64, remove_section_child_preserving_unknown,
-    required_i32, validate_xml_text,
+    GreenbeltEdit, TransectEdit, format_geom, parse_geom_points, required_i32,
+    validate_geom_points_labeled, validate_xml_text,
 };
 
 /// 一条属性的读口径与写回格式（全仓唯一的描述处）。
@@ -31,6 +32,8 @@ pub(super) enum AttrKind {
     RequiredI32,
     /// 可选数值：缺失 ⇒ `0.0`；非数值或非有限（`NaN`/`inf`）⇒ `Err`（`optional_f64`）。
     OptionalF64,
+    /// 点列缺失读为空，写回时规范化为带 z 坐标的折线。
+    Geom,
     /// 自由文本：缺失 ⇒ 空串；读入与写回都**原样**（不 trim、不规范化，转义在渲染层）。
     Text,
 }
@@ -317,6 +320,62 @@ fn validate_drone_route(
     Ok(())
 }
 
+fn validate_greenbelt(
+    greenbelt: &GreenbeltEdit,
+    rows: &[GreenbeltEdit],
+    skip_index: Option<usize>,
+    _ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    if greenbelt.num <= 0 {
+        return Err(format!("绿化带 num 必须为正整数: {}", greenbelt.num));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.num == greenbelt.num)
+    {
+        return Err(format!("绿化带编号 num 重复: {}", greenbelt.num));
+    }
+    validate_geom_points_labeled(&greenbelt.geom, &format!("绿化带 {}", greenbelt.num))?;
+    if !greenbelt.greenbelt_width.is_finite() || greenbelt.greenbelt_width <= 0.0 {
+        return Err(format!(
+            "绿化带 greenbeltWidth 必须为有限正数: {}",
+            greenbelt.greenbelt_width
+        ));
+    }
+    Ok(())
+}
+
+fn validate_transect(
+    transect: &TransectEdit,
+    rows: &[TransectEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&transect.transect_name, "断面名称")?;
+    validate_xml_text(&transect.coordinates, "断面坐标")?;
+    if transect.transect_no <= 0 {
+        return Err(format!("断面 transectNo 必须为正整数: {}", transect.transect_no));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.transect_no == transect.transect_no)
+    {
+        return Err(format!("断面编号 transectNo 重复: {}", transect.transect_no));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == transect.road_no) {
+        return Err(format!("断面引用不存在的路段: {}", transect.road_no));
+    }
+    if !transect.location.is_finite() || transect.location < 0.0 {
+        return Err(format!("断面 location 必须为有限非负数: {}", transect.location));
+    }
+    if transect.section_index < 0 {
+        return Err(format!("断面 sectionIndex 不能为负: {}", transect.section_index));
+    }
+    Ok(())
+}
+
 /// `queueCounter` 校验：**`lets-own` 语义** —— 更新时保留自身 `id` / `qcNo`（未改）即跳过
 /// 对应重复检查，让既有重复行仍可编辑（读侧宽容，见 `queue_counter_reads_missing_section_defaults_and_rejects_bad_attrs`）。
 ///
@@ -479,6 +538,9 @@ pub(super) fn row_element<T: TableRow>(row: &T) -> XmlElement {
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! read_field {
+    ($element:expr, $attr:literal, Geom) => {
+        parse_geom_points($element, $attr)?
+    };
     ($element:expr, $attr:literal, RequiredI32) => {
         required_i32($element, $attr)?
     };
@@ -494,6 +556,9 @@ macro_rules! read_field {
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! write_field {
+    ($element:expr, $attr:literal, Geom, $value:expr) => {
+        $element.set_attr($attr, format_geom(&$value))
+    };
     ($element:expr, $attr:literal, RequiredI32, $value:expr) => {
         $element.set_attr($attr, $value.to_string())
     };
@@ -630,6 +695,35 @@ declare_table_family! {
             end: "end" => Text,
             speed: "speed" => OptionalF64,
             height: "height" => OptionalF64,
+        ]
+    }
+}
+
+declare_table_family! {
+    GreenbeltEdit {
+        tag: "greenbelt",
+        shape: section("greenbelts"),
+        write: greenbelt_table(greenbelts, "绿化带") => validate_greenbelt,
+        attrs: [
+            num: "num" => RequiredI32,
+            geom: "geom" => Geom,
+            greenbelt_width: "greenbeltWidth" => OptionalF64,
+        ]
+    }
+}
+
+declare_table_family! {
+    TransectEdit {
+        tag: "transect",
+        shape: section("transects"),
+        write: transect_table(transects, "断面") => validate_transect,
+        attrs: [
+            road_no: "roadNo" => RequiredI32,
+            transect_no: "transectNo" => RequiredI32,
+            transect_name: "transectName" => Text,
+            location: "location" => OptionalF64,
+            coordinates: "coordinates" => Text,
+            section_index: "sectionIndex" => RequiredI32,
         ]
     }
 }
