@@ -285,11 +285,11 @@ def _csv(path: Path, rows: list[dict]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("root", type=Path, help="directory containing task subdirectories")
+    p.add_argument("roots", nargs="+", type=Path, help="directories containing task subdirectories")
     p.add_argument("--out", type=Path, default=None, help="output directory (default <root>/comparison)")
     args = p.parse_args(argv)
-    root = args.root.resolve()
-    tasks = scan_tasks(root)
+    roots = [root.resolve() for root in args.roots]
+    tasks = [task for root in roots for task in scan_tasks(root)]
     windows: list[dict] = []
     invalid: list[dict] = []
     for task in tasks:
@@ -299,7 +299,12 @@ def main(argv: list[str] | None = None) -> int:
             invalid.append({"task_id": task["record"]["task_id"], "error": str(exc)})
     for item in invalid:
         print("INVALID", item["task_id"], item["error"], file=sys.stderr)
-    out_dir = args.out.resolve() if args.out else root / "comparison"
+    if args.out:
+        out_dir = args.out.resolve()
+    elif len(roots) == 1:
+        out_dir = roots[0] / "comparison"
+    else:
+        p.error("--out is required when scanning multiple roots")
     if (out_dir / "compare.json").exists():
         raise FileExistsError(f"comparison output exists: {out_dir}")
     compare = write_outputs(windows, out_dir)

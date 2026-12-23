@@ -172,11 +172,14 @@ def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namesp
 
 def _build_info(engine: str, args: argparse.Namespace, jar: Path | None) -> dict:
     if engine == "java":
+        source = Path(getattr(args, "jar", JAR))
         return {
             "git_head": _git_head(),
             "engine_path": str(jar),
             "engine_sha256": _hash(jar),
             "engine_bytes": jar.stat().st_size,
+            "source_jar_path": str(source),
+            "source_jar_sha256": _hash(source) if source.is_file() else "",
             "java_path": str(getattr(args, "java", JAVA)),
             "trainer_main_sha256": _hash(Path(args.trainer)),
         }
@@ -218,6 +221,10 @@ def run_task(
     config = _build_record_config(task, out, port, args, engine, client_seed)
     record = tr.new_task(experiment_id, engine, config, _build_info(engine, args, java_jar), folder)
     record["task_id"] = task["task_id"]
+    record["environment"] = {
+        "wall_clock_comparable": False,
+        "note": "shared host; this task may run concurrently with other simulations/tests",
+    }
     task_path = folder / "task.json"
 
     def publish(status: str, **kwargs: object) -> None:
@@ -341,6 +348,8 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
         "git_head": _git_head(),
         "engine_path": str(jar if engine == "java" else smoke.DEFAULT_EXE),
         "engine_sha256": _hash(jar) if jar.is_file() else "",
+        "source_jar_path": str(JAR),
+        "source_jar_sha256": _hash(JAR) if JAR.is_file() else "",
         "trainer_main_sha256": _hash(Path(smoke.DEFAULT_TRAINER)),
     }
     cfg = _build_record_config(task, folder.parent, launch.get("port", client_config.get("socket_port", 7000)),
@@ -348,6 +357,10 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
     cfg["net_sha256"] = net_sha or cfg["net_sha256"]
     record = tr.new_task("cross-engine", engine, cfg, build, folder)
     record["task_id"] = task["task_id"]
+    record["environment"] = {
+        "wall_clock_comparable": False,
+        "note": "adopted completed run; wall clock may be affected by concurrent experiments on this host",
+    }
     task_path = folder / "task.json"
     if task_path.exists():
         task_path.unlink()
@@ -440,13 +453,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "record":
         count = 0
         for folder in sorted(args.root.iterdir()):
-            if folder.is_dir() and (folder / "launch.json").is_file() or (folder.is_dir() and (folder / "task.json").is_file()):
-                try:
-                    record = record_existing(folder, args.engine, args.demand)
-                    print(record["task_id"], record["status"], flush=True)
-                    count += 1
-                except Exception as exc:
-                    print("FAILED", folder.name, exc, file=sys.stderr, flush=True)
+            if not folder.is_dir():
+                continue
+            candidate = (
+                (folder / "launch.json").is_file()
+                or (folder / "task.json").is_file()
+                or ((folder / "main_out").is_dir() and any(folder.rglob("config.json")))
+            )
+            if not candidate:
+                continue
+            try:
+                record = record_existing(folder, args.engine, args.demand)
+                print(record["task_id"], record["status"], flush=True)
+                count += 1
+            except Exception as exc:
+                print("FAILED", folder.name, exc, file=sys.stderr, flush=True)
         return 0 if count else 1
     plan = load_plan(args.plan)
     if args.engine is not None and args.engine != plan["engine"]:

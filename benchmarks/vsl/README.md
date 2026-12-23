@@ -57,6 +57,34 @@ python benchmarks/vsl/analyze.py runs/my_subset
   的 `*_delta` 为空并标 `baseline_missing`，不伪造配对。默认 54 回合与旧结果目录仍可读。
 - 观测记录/计划字段的完整契约见 `reference/adr.md` ADR-22 与 `benchmarks/vsl/task_record.py`。
 
+## 跨引擎对照与 VSL 覆盖探针
+
+~~~powershell
+# Rust 侧三档矩阵（3 个交互种子）
+python benchmarks/vsl/cross_engine.py matrix --plan cross_rust.json --out runs/vsl209/cross_rust --jobs 3 --port 7240
+# 原版 Java：plan.engine=java、seeds=["uncontrolled"]、repeats=3；首个进程用 7000，其余自动生成端口变体 jar
+python benchmarks/vsl/cross_engine.py matrix --plan cross_java.json --out runs/vsl209/cross_java --jobs 3 --port 7010
+# 把既有的完整运行目录（含 launch.json）收编为 task.json（写前重新校验）
+python benchmarks/vsl/cross_engine.py record --root runs/vsl209 --engine java --demand 100
+# 逐窗对照（可传多个根目录；输出 cross_windows / cross_pairs / cross_summary / compare.json）
+python benchmarks/vsl/compare_engines.py runs/vsl209 runs/vsl209/cross_rust --out runs/vsl209/comparison
+# 108→60→108 短探针（smoke，不进入正式统计；区间 120 s，每 1 s 采样）
+python benchmarks/vsl/vsl_coverage.py --engine rust --out runs/vsl209/coverage_rust --port 7030
+~~~
+
+- Java 原版每个正式回合独立 JVM 进程与独立工作目录；`--port 7000` 时使用原 jar，其它端口
+  自动生成端口变体 jar（只改 AppLauncher 端口常量）。`sim_seed` 记 `uncontrolled`，
+  重复号代表独立样本，**不做同种子配对**。Rust 用 `LS_SEED` 区分车辆交互种子。
+- Java 共用主机并发运行时，墙钟/步耗时字段会受 CPU 争用影响；它们只记在任务记录里，
+  不作性能结论。耗时对照仍用原版独占运行的交替配对基准（`benchmarks/2026-12-17-paired/`）。
+- `compare_engines.py` 按窗口序号对齐 Java/Rust（不按种子），列出可比字段
+  （限速/目标/广播、出口、路段 4 通行时间、奖励分解、区域速度、停车）与不可比字段
+  （墙钟、种子配对、未落盘逐车轨迹等）。
+- `vsl_coverage.py` 记录四层：目标下发、RSU 广播（`getRsuReceivedBsms` 批次状态）、
+  控制区（路段 3 全部 + 路段 2 末 100 m）车辆、实际速度；按车道与车型聚合。
+  原版 RSU 在首个仿真步之后才激活，探针先走一步再设初速——否则 `setRsuSpeedLimit`
+  会返回“RSU does not exist or is inactive”。
+
 ## 读数
 
 打开 dashboard.html 可切换需求、指标、种子和配对差值。cases.csv 每行一个回合，summary.csv 每行一个需求和限速组合。后缀 _min、_max 是种子范围，_delta 是同需求同种子减 108 后的均值，_higher、_lower 统计严格大于、小于对照的种子数。相同值两者都不计。所有比较使用未舍入值。
