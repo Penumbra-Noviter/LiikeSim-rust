@@ -966,6 +966,11 @@ snapshot_families! {
         [cmd list AddSignalTiming UpdateSignalTiming RemoveSignalTiming "信号配时"
             add_signal_timing update_signal_timing remove_signal_timing
             add_signal_timing update_signal_timing remove_signal_timing]
+        [ui body "信号配时（signalTimings）" "road_editor_signal_timings"
+            "字段：节点 / 相位 / 名称 / 状态 / 行人状态 / 下一相位 / 时长 / 相位差（只改静态 XML，不改运行期信号）" "road_editor_signal_timing"
+            ui_signal_timing_rows signal_timing_action want_add_signal_timing AddSignalTiming UpdateSignalTiming RemoveSignalTiming
+            node_id:34.0, phase_no:34.0, phase_name:70.0, phase_state:60.0, ped_phase_state:50.0,
+            next_phase:40.0, phase_duration:40.0, offset:40.0]
     {
         node_id: parse_i32("节点号") = "1",
         phase_no: parse_i32("相位号") = "1",
@@ -1105,6 +1110,11 @@ snapshot_families! {
         [cmd list AddZebraCrossing UpdateZebraCrossing RemoveZebraCrossing "斑马线"
             add_zebra_crossing update_zebra_crossing remove_zebra_crossing
             add_zebra_crossing update_zebra_crossing remove_zebra_crossing]
+        [ui collapse "斑马线（zebraCrossings）" "road_editor_zebra_crossings"
+            "字段：编号 / 路口 / 路段 / 上行灯时长 / 下行灯时长 / 灯色 / 连接区域 / 区域1 / 区域2（空的可选属性写回移除）" "road_editor_zebra"
+            ui_zebra zebra_action want_add_zebra AddZebraCrossing UpdateZebraCrossing RemoveZebraCrossing
+            id:36.0, node_id:36.0, road_no:36.0, upper:90.0, lower:90.0, light_color:40.0,
+            connected_areas:60.0, area1_id:36.0, area2_id:36.0]
     {
         id: parse_i32("斑马线编号") = "1",
         node_id: parse_i32("斑马线路口") = "0",
@@ -1131,6 +1141,10 @@ snapshot_families! {
         [cmd list AddDroneRoute UpdateDroneRoute RemoveDroneRoute "无人机航线"
             add_drone_route update_drone_route remove_drone_route
             add_drone_route update_drone_route remove_drone_route]
+        [ui collapse "无人机航线（droneRoutes）" "road_editor_drone_routes"
+            "字段：开始 / 结束 / dno / 名称 / 起点坐标 / 终点坐标 / 速度 / 高度（只改已知属性，未知 XML 保留）" "road_editor_drone_route"
+            ui_drone_routes drone_route_action want_add_drone_route AddDroneRoute UpdateDroneRoute RemoveDroneRoute
+            start_time:40.0, end_time:40.0, dno:36.0, d_name:90.0, start:80.0, end:80.0, speed:50.0, height:50.0]
     {
         start_time: parse_i32("航线开始时间") = "0",
         end_time: parse_i32("航线结束时间") = "3600",
@@ -5053,18 +5067,12 @@ impl RoadEditor {
         let mut want_redo = false;
         let mut table_flags = TableUiFlags::default();
         let mut recent_click: Option<PathBuf> = None;
-        let mut want_add_signal_timing = false;
-        let mut signal_timing_action: Option<(usize, bool)> = None;
         let mut want_add_rsu = false;
         let mut want_update_rsu = false;
         let mut want_remove_rsu = false;
-        let mut want_add_zebra = false;
-        let mut zebra_action: Option<(usize, bool)> = None;
         let mut want_add_trunk_line = false;
         let mut want_update_trunk_line = false;
         let mut want_remove_trunk_line = false;
-        let mut want_add_drone_route = false;
-        let mut drone_route_action: Option<(usize, bool)> = None;
         let mut want_import_signal_timing_xml = false;
         let mut want_export_signal_timing_xml = false;
         let mut want_add_car_route = false;
@@ -5580,87 +5588,7 @@ impl RoadEditor {
 
             session.ui_ped_inputs(ui, &mut table_flags, &mut draft_table_changed);
 
-            egui::CollapsingHeader::new("斑马线（zebraCrossings）")
-                .id_salt("road_editor_zebra_crossings")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：编号 / 路口 / 路段 / 上行灯时长 / 下行灯时长 / 灯色 / 连接区域 / 区域1 / 区域2（空的可选属性写回移除）");
-                    for (idx, row) in session.zebra_crossings.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.id, 36.0),
-                                (&mut row.node_id, 36.0),
-                                (&mut row.road_no, 36.0),
-                                (&mut row.upper, 90.0),
-                                (&mut row.lower, 90.0),
-                                (&mut row.light_color, 40.0),
-                                (&mut row.connected_areas, 60.0),
-                                (&mut row.area1_id, 36.0),
-                                (&mut row.area2_id, 36.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_zebra",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                zebra_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            zebra_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_zebra;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.id, 36.0),
-                            (&mut row.node_id, 36.0),
-                            (&mut row.road_no, 36.0),
-                            (&mut row.upper, 90.0),
-                            (&mut row.lower, 90.0),
-                            (&mut row.light_color, 40.0),
-                            (&mut row.connected_areas, 60.0),
-                            (&mut row.area1_id, 36.0),
-                            (&mut row.area2_id, 36.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique(("road_editor_zebra_new", field_idx)))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_zebra = true;
-                        }
-                    });
-                });
+            session.ui_zebra(ui, &mut table_flags, &mut draft_table_changed);
 
             egui::CollapsingHeader::new("干线（trunkLine）")
                 .id_salt("road_editor_trunk_line")
@@ -5739,88 +5667,7 @@ impl RoadEditor {
                     }
                 });
 
-            egui::CollapsingHeader::new("无人机航线（droneRoutes）")
-                .id_salt("road_editor_drone_routes")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.small("字段：开始 / 结束 / dno / 名称 / 起点坐标 / 终点坐标 / 速度 / 高度（只改已知属性，未知 XML 保留）");
-                    for (idx, row) in session.drone_routes.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.start_time, 40.0),
-                                (&mut row.end_time, 40.0),
-                                (&mut row.dno, 36.0),
-                                (&mut row.d_name, 90.0),
-                                (&mut row.start, 80.0),
-                                (&mut row.end, 80.0),
-                                (&mut row.speed, 50.0),
-                                (&mut row.height, 50.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_drone_route",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                drone_route_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            drone_route_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_drone_route;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.start_time, 40.0),
-                            (&mut row.end_time, 40.0),
-                            (&mut row.dno, 36.0),
-                            (&mut row.d_name, 90.0),
-                            (&mut row.start, 80.0),
-                            (&mut row.end, 80.0),
-                            (&mut row.speed, 50.0),
-                            (&mut row.height, 50.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_drone_route_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_drone_route = true;
-                        }
-                    });
-                });
+            session.ui_drone_routes(ui, &mut table_flags, &mut draft_table_changed);
 
             egui::CollapsingHeader::new("信号配时（signalTimings）")
                 .id_salt("road_editor_signal_timings")
@@ -5841,82 +5688,7 @@ impl RoadEditor {
                             want_export_signal_timing_xml = true;
                         }
                     });
-                    for (idx, row) in session.signal_timings.iter_mut().enumerate() {
-                        let mut remove = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (field_idx, (val, w)) in [
-                                (&mut row.node_id, 34.0),
-                                (&mut row.phase_no, 34.0),
-                                (&mut row.phase_name, 70.0),
-                                (&mut row.phase_state, 60.0),
-                                (&mut row.ped_phase_state, 50.0),
-                                (&mut row.next_phase, 40.0),
-                                (&mut row.phase_duration, 40.0),
-                                (&mut row.offset, 40.0),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(val)
-                                            .id(egui::Id::unique((
-                                                "road_editor_signal_timing",
-                                                idx,
-                                                field_idx,
-                                            )))
-                                            .desired_width(w),
-                                    )
-                                    .changed()
-                                {
-                                    draft_table_changed = true;
-                                }
-                            }
-                            if ui.button("应用").clicked() {
-                                signal_timing_action = Some((idx, false));
-                            }
-                            if ui.button("删除").clicked() {
-                                remove = true;
-                            }
-                        });
-                        if remove {
-                            signal_timing_action = Some((idx, true));
-                        }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("新增：");
-                        let row = &mut session.new_signal_timing;
-                        for (field_idx, (val, w)) in [
-                            (&mut row.node_id, 34.0),
-                            (&mut row.phase_no, 34.0),
-                            (&mut row.phase_name, 70.0),
-                            (&mut row.phase_state, 60.0),
-                            (&mut row.ped_phase_state, 50.0),
-                            (&mut row.next_phase, 40.0),
-                            (&mut row.phase_duration, 40.0),
-                            (&mut row.offset, 40.0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(val)
-                                        .id(egui::Id::unique((
-                                            "road_editor_signal_timing_new",
-                                            field_idx,
-                                        )))
-                                        .desired_width(w),
-                                )
-                                .changed()
-                            {
-                                draft_table_changed = true;
-                            }
-                        }
-                        if ui.button("新增").clicked() {
-                            want_add_signal_timing = true;
-                        }
-                    });
+                    session.ui_signal_timing_rows(ui, &mut table_flags, &mut draft_table_changed);
                 });
 
             egui::CollapsingHeader::new("车辆路径（carRoutes）")
@@ -6213,27 +5985,6 @@ impl RoadEditor {
                 &mut mutated,
             );
         }
-        if want_add_zebra {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddZebraCrossing),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = zebra_action {
-            let command = if remove {
-                EditorCommand::RemoveZebraCrossing(idx)
-            } else {
-                EditorCommand::UpdateZebraCrossing(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
         if want_add_trunk_line {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddTrunkLine),
@@ -6253,48 +6004,6 @@ impl RoadEditor {
         if want_remove_trunk_line {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveTrunkLine),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_drone_route {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddDroneRoute),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = drone_route_action {
-            let command = if remove {
-                EditorCommand::RemoveDroneRoute(idx)
-            } else {
-                EditorCommand::UpdateDroneRoute(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if want_add_signal_timing {
-            Self::merge_outcome(
-                self.apply_command(EditorCommand::AddSignalTiming),
-                &mut action,
-                &mut history_barrier,
-                &mut mutated,
-            );
-        }
-        if let Some((idx, remove)) = signal_timing_action {
-            let command = if remove {
-                EditorCommand::RemoveSignalTiming(idx)
-            } else {
-                EditorCommand::UpdateSignalTiming(idx)
-            };
-            Self::merge_outcome(
-                self.apply_command(command),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,
@@ -7638,6 +7347,24 @@ mod tests {
                 |add| TableUiFlags { want_add_ped_input: add, ..Default::default() },
                 |idx, remove| TableUiFlags { ped_input_action: Some((idx, remove)), ..Default::default() },
                 |s| s.ped_inputs.len(),
+            ),
+            (
+                "斑马线",
+                |add| TableUiFlags { want_add_zebra: add, ..Default::default() },
+                |idx, remove| TableUiFlags { zebra_action: Some((idx, remove)), ..Default::default() },
+                |s| s.zebra_crossings.len(),
+            ),
+            (
+                "无人机航线",
+                |add| TableUiFlags { want_add_drone_route: add, ..Default::default() },
+                |idx, remove| TableUiFlags { drone_route_action: Some((idx, remove)), ..Default::default() },
+                |s| s.drone_routes.len(),
+            ),
+            (
+                "信号配时",
+                |add| TableUiFlags { want_add_signal_timing: add, ..Default::default() },
+                |idx, remove| TableUiFlags { signal_timing_action: Some((idx, remove)), ..Default::default() },
+                |s| s.signal_timings.len(),
             ),
         ];
         let xml = mini_xml().replace(
