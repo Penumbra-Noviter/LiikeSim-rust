@@ -265,6 +265,13 @@ impl NetworkDoc {
                 "路网含 XML 1.0 不允许的字符（{location}）；请先修正该处再保存"
             ));
         }
+        // TD-254：字符层之外再守结构面——元素/属性名须合 XML 1.0 `Name` 产生式，注释
+        // 不得含 `--`/以 `-` 结尾，CDATA 不得含 `]]>`（拼出去就是不可解析的 XML）。
+        if let Some(location) = illegal_xml_structure_location(&self.root) {
+            return Err(format!(
+                "路网含 XML 结构不合法内容（{location}）；请先修正该处再保存"
+            ));
+        }
         let encoded = self.encode();
         if let Err(err) = std::fs::write(&tmp_path, encoded.as_bytes()) {
             let _ = std::fs::remove_file(&tmp_path);
@@ -474,6 +481,94 @@ fn write_element(element: &XmlElement, depth: usize, out: &mut String) {
     out.push_str("</");
     out.push_str(&element.name);
     out.push_str(">\n");
+}
+
+/// 字符是否落在 XML 1.0（第 5 版）的 `NameStartChar` 产生式内。
+fn is_xml_name_start_char(ch: char) -> bool {
+    let code = ch as u32;
+    matches!(
+        code,
+        0x3A
+            | 0x41..=0x5A
+            | 0x5F
+            | 0x61..=0x7A
+            | 0xC0..=0xD6
+            | 0xD8..=0xF6
+            | 0xF8..=0x2FF
+            | 0x370..=0x37D
+            | 0x37F..=0x1FFF
+            | 0x200C..=0x200D
+            | 0x2070..=0x218F
+            | 0x2C00..=0x2FEF
+            | 0x3001..=0xD7FF
+            | 0xF900..=0xFDCF
+            | 0xFDF0..=0xFFFD
+            | 0x10000..=0xEFFFF
+    )
+}
+
+/// 字符是否落在 XML 1.0（第 5 版）的 `NameChar` 产生式内（`NameStartChar` + `-` `.` 数字等）。
+fn is_xml_name_char(ch: char) -> bool {
+    let code = ch as u32;
+    is_xml_name_start_char(ch)
+        || matches!(
+            code,
+            0x2D | 0x2E | 0x30..=0x39 | 0xB7 | 0x300..=0x36F | 0x203F..=0x2040
+        )
+}
+
+/// 是否合法 XML 名称（`Name` 产生式：非空、首字符 `NameStartChar`、其余 `NameChar`）。
+///
+/// 写盘守卫用（TD-254）：元素名 / 属性名含空格、`<`、`=`、引号、数字开头等都会拼出
+/// 不可解析的 XML。`char` 已排除代理区，无需另查。
+fn is_legal_xml_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    is_xml_name_start_char(first) && chars.all(is_xml_name_char)
+}
+
+/// 在整棵子树里找第一处 **XML 结构不合法** 的位置（人读串），无则 `None`。
+///
+/// 与 [`illegal_xml_char_location`] 互补：那边管 `Char` 产生式（字符层面），这边管
+/// 拼出去会产出不可解析 XML 的结构面（TD-254）：元素名/属性名不合 `Name` 产生式、
+/// 注释含 `--` 或以 `-` 结尾、CDATA 含 `]]>`。文本/属性值经 `escape_text`/`escape_attr`
+/// 转义（`>` → `&gt;`）不会拼出 `]]>`，故不查。解析路径不可达这几支（quick-xml 先拒），
+/// 仅经公开可变入口 `root_mut` 程序化注入时可达。
+fn illegal_xml_structure_location(element: &XmlElement) -> Option<String> {
+    if !is_legal_xml_name(&element.name) {
+        return Some(format!("元素名 <{}> 不是合法 XML 名称", element.name));
+    }
+    for (name, _) in &element.attrs {
+        if !is_legal_xml_name(name) {
+            return Some(format!("<{}> 属性名 {name} 不是合法 XML 名称", element.name));
+        }
+    }
+    for node in &element.children {
+        match node {
+            XmlNode::Element(child) => {
+                if let Some(location) = illegal_xml_structure_location(child) {
+                    return Some(location);
+                }
+            }
+            XmlNode::Comment(text) => {
+                if text.contains("--") {
+                    return Some(format!("<{}> 注释含 `--`", element.name));
+                }
+                if text.ends_with('-') {
+                    return Some(format!("<{}> 注释以 `-` 结尾", element.name));
+                }
+            }
+            XmlNode::CData(text) => {
+                if text.contains("]]>") {
+                    return Some(format!("<{}> CDATA 含 `]]>`", element.name));
+                }
+            }
+            XmlNode::Text(_) => {}
+        }
+    }
+    None
 }
 
 /// 字符是否落在 XML 1.0 的 `Char` 产生式内：
@@ -719,6 +814,69 @@ mod tests {
         let err = doc.save_to(&path).expect_err("程序化注入的注释含非法字符必须拒绝");
         assert!(err.contains("注释") && err.contains("U+0003"), "{err}");
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TD-254：XML 1.0 `Name` 产生式边界——合法名（含 `-`/`.`/数字在后位、CJK、非 BMP、
+    /// 组合符 U+0300–U+036F、中点 U+00B7）放行；空名、数字开头、空格/`<`/`=`/引号/`/`、`-` 开头拒绝。
+    #[test]
+    fn is_legal_xml_name_matches_the_xml_1_0_name_production() {
+        for name in ["root", "a-b.c", "_x:1", "路段", "𠀀", "x\u{B7}y", "n\u{300}m", ":x"] {
+            assert!(is_legal_xml_name(name), "应放行 {name:?}");
+        }
+        for name in ["", "1abc", "a b", "a<b", "a=b", "a\"b", "a/b", "-a", ".a", "a\u{0}"] {
+            assert!(!is_legal_xml_name(name), "应拒绝 {name:?}");
+        }
+    }
+
+    /// TD-254：写盘守卫的结构面（元素/属性名 Name 产生式、注释 `--`/尾 `-`、CDATA `]]>`）——
+    /// 解析路径下 quick-xml 先拒，这些分支仅经公开可变入口 `root_mut` 可达。拒绝时磁盘不动。
+    #[test]
+    fn save_guard_covers_xml_structural_violations() {
+        let dir = std::env::temp_dir().join(format!("liikesim_struct_guard_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.xml");
+        let fresh = || NetworkDoc::from_text(r#"<root><a name="1"/></root>"#).expect("解析");
+
+        // ① 元素名含空格（`<`/`=` 同属 Name 产生式之外）
+        let mut doc = fresh();
+        doc.root_mut().children.push(XmlNode::Element(XmlElement::new("bad name")));
+        let err = doc.save_to(&path).expect_err("元素名含空格必须拒绝");
+        assert!(err.contains("元素名") && err.contains("bad name"), "{err}");
+        assert!(!path.exists() && !dir.join("net.xml.tmp").exists());
+
+        // ② 属性名含 `=`
+        let mut doc = fresh();
+        if let XmlNode::Element(a) = &mut doc.root_mut().children[0] {
+            a.attrs.push(("bad=key".into(), "1".into()));
+        }
+        let err = doc.save_to(&path).expect_err("属性名含 = 必须拒绝");
+        assert!(err.contains("属性名") && err.contains("bad=key"), "{err}");
+
+        // ③ 注释含 `--`
+        let mut doc = fresh();
+        doc.root_mut().children.push(XmlNode::Comment("a -- b".into()));
+        let err = doc.save_to(&path).expect_err("注释含 -- 必须拒绝");
+        assert!(err.contains("注释") && err.contains("--"), "{err}");
+
+        // ④ 注释以 `-` 结尾（<!-- x ---> 不可解析）
+        let mut doc = fresh();
+        doc.root_mut().children.push(XmlNode::Comment("tail-".into()));
+        let err = doc.save_to(&path).expect_err("注释以 - 结尾必须拒绝");
+        assert!(err.contains("注释") && err.contains("结尾"), "{err}");
+
+        // ⑤ CDATA 含 `]]>`
+        let mut doc = fresh();
+        doc.root_mut().children.push(XmlNode::CData("x]]>y".into()));
+        let err = doc.save_to(&path).expect_err("CDATA 含 ]]> 必须拒绝");
+        assert!(err.contains("CDATA") && err.contains("]]>"), "{err}");
+        assert!(!path.exists() && !dir.join("net.xml.tmp").exists());
+
+        // 正例：合法名字与含单个 `-` 的注释照常写盘
+        let mut doc = fresh();
+        doc.root_mut().children.push(XmlNode::Element(XmlElement::new("ok-name.1")));
+        doc.root_mut().children.push(XmlNode::Comment("a - b".into()));
+        doc.save_to(&path).expect("合法结构必须可写盘");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
