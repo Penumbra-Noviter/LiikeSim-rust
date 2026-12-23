@@ -753,4 +753,41 @@
 - **与其它候选的关系**：TD-250 的「读侧不校验」另一半（语义字段的读侧宽容）由 TD-239 处理，
   两者同族不同层（本 ADR 管**字符合法性**，TD-239 管**语义字段校验时机**）。
 
+### ADR-22：实验任务记录与跨引擎/GUI 共用契约（2026-12-24，批次 209 / T-971 & T-973）
+
+- **背景**：批次 208 的 `sweep.py` / `analyze.py` 只面向完整 54 回合 Rust 矩阵；下一批要同时做
+  跨引擎（Java 原版 / Rust）排序验证与 GUI 实验平台。原脚本无子集、无逐任务记录、无结构化进度，
+  GUI 不能硬编码 54 这个数字，也不能用「退出码 0」代替校验。
+- **决策**：
+  1. **每任务一个 `task.json`**（`benchmarks/vsl/task_record.py`，schema_version=1，唯一 owner = 软件线）：
+     `experiment_id`、`task_id`（`<engine>_d<demand>_s<sim_seed>_v<speed>_r<repeat>`）、`engine`、
+     `profile`（`formal` / `smoke`）、`config`（计划：net+sha256、需求、限速、客户端种子、仿真种子及
+     是否可控、重复号、端口、步长/预热/周期/总时长/统计出口/初速/固定限速/固定模式）、`build`
+     （引擎与训练客户端指纹）、`output_dir`、`status`（queued / running / validating / done / failed /
+     cancelled）、`exit_code`、`validation`、`effective`（从真实 config.json 与 windows.jsonl 提取的
+     生效值）、`error`、起止时间与墙钟。**计划与实测分离**；`done` 必须 `validation.ok=true` 且
+     `exit_code=0`。`profile=formal` 只接受冻结的标准时序（0.1 s / 180 s / 30 s / 3600 s / 出口 4 /
+     初速 108 / fixed），否则为 smoke，smoke 不进正式统计。
+  2. **Java 仿真种子不可控**是断言：`engine=java` 必须 `sim_seed="uncontrolled"` 且
+     `sim_seed_controlled=false`，重复按独立样本报告，不虚构同种子配对；Rust 记录 `LS_SEED`。
+  3. **脚本单一修改人**：`benchmarks/vsl/sweep.py`、`analyze.py`、`dashboard.html`、`README.md`
+     由软件线（T-973B）唯一修改；实验线（T-971）只通过公开接口与 `task_record` 读写自己的新文件
+     （`cross_engine.py`、`compare_engines.py`、`vsl_coverage.py`）。默认 CLI 不带选择参数时保持
+     原 54 回合行为与既有结果布局可读；新矩阵走 `--plan plan.json` 并写 manifest 的 tasks 列表。
+  4. **结构化进度**：runner 追加 `progress.jsonl`（task 状态与整体事件，含 attempt/序号/时间），
+     GUI 与 CLI 读同一文件；单任务独立校验并产出摘要，部分矩阵在 `analysis.json` 与 dashboard
+     明示 expected/present/missing/invalid，禁止用 0 填缺项或硬写「54 回合」。
+  5. **GUI 执行**：后台线程启动 `sweep.py --plan` 再 `analyze.py`，状态机与 cancelled/failed 落盘；
+     取消只杀本任务进程树；重试写新 attempt 目录，不覆盖历史；只有 `done`（校验通过）才能打开结果。
+     过期事件按 attempt 标识丢弃。
+  6. **结果时刻与单位**：结果快照携带 epoch/seq/sim_time；面板显示快照时刻与当前仿真时刻，过期显著
+     标注，暂停即自动刷新；CSV 导出带 epoch/seq 守卫（与 worker 当前不一致拒绝），图表导出在过期时
+     拒绝，禁止一次导出混用两个时刻；车道限速 m/s 与 RSU km/h 同时显示换算。
+- **不做**：不改 `src/sim.rs` 默认路径；不把 Java 无同种子配对包装成配对；不把固定限速结论外推到
+  动态控制/真实道路/Java 通用；不新增 `LS_*` 开关；不重写 `runs/vsl208/`。
+- **证伪面**：① 若将来 Rust 观察器支持非标准时序，需要把 `profile=formal` 的冻结时序表升版并同步测试；
+  ② 若 Java 以后暴露可控种子，需改 task_record 的断言与跨引擎统计口径；③ 若 GUI 需要在运行中热改
+  仿真参数，必须另立 ADR，当前配置页把时序设为只读（执行与校验固定标准时序）；④ 若任务目录布局
+  再变，`analyze.py` 必须同时保留旧布局读取分支，否则 `runs/vsl208` 不再可读。
+
 
