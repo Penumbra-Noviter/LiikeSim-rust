@@ -628,6 +628,10 @@
       `RootTable` 的 `validate` 签名扩一个 `&ValidateCtx<'_>` 参数，既有两族校验器接受 `_ctx`、
       语义不动）。两族校验策略**逐族保留不统一**：`queueCounter` 为 lets-own 同值豁免、
       `expectedSpeed` 不豁免自身；迁移前后 12 场景保存 XML 逐字节相同。
+      余下普通族的非嵌套形态可由现有 `ValidateCtx`（`routes`/`lanes`）与 `SectionTable` 覆盖，但**嵌套族
+      （`pedInfos/*`）需要第二次引擎扩展**：`ValidateCtx` 还要带 `ped_areas` 等跨表上下文、
+      `SectionTable` 需支持嵌套段形态与删除前钩子（`remove_ped_area` 要查 `ped_inputs` 引用、
+      `carRoutes` 有父编号级联）——下一票按此估工作量，不要假设「只加声明」。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
       `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。

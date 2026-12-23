@@ -77,9 +77,12 @@ src/
                  字段校验失败不污染文档（先在文档副本上构造再替换）、
                  `save_and_validate` 先校验连接器引用与临时文件经 `load_network` 校验再原子替换；
                  不改几何/拓扑与仿真解析路径（G1 零影响）；
-                 私有子模块 `table_family`（ADR-20 阶段 2 试点）：`declare_table_family!` 为
-                 `trunkLine` / `droneRoute` 绑定形态、属性、模型字段与校验器。根级主行与段内列表
-                 分别由 `RootTable` / `SectionTable` 同步写入文档与视图，读写共用同名直接子元素遍历。
+                 私有子模块 `table_family`（ADR-20 阶段 2）：`declare_table_family!` 为
+                 `trunkLine` / `droneRoute` / `queueCounter` / `expectedSpeed` 四族绑定形态、属性、模型字段与校验器
+                 （批次 190 / T-949B 起两族写路径，批次 191 / T-949C 再迁两族读路径 + 增删改）。根级主行与段内列表
+                 分别由 `RootTable` / `SectionTable` 同步写入文档与视图，读写共用同名直接子元素遍历；
+                 校验器经 `ValidateCtx`（`routes` / `lanes`）做外键检查（`SectionTable`/`RootTable` 的 `validate`
+                 带 `&ValidateCtx<'_>`；既有 trunk/drone 校验器忽略它，语义不动）。
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
                  `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
                  （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
