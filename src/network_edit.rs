@@ -4989,6 +4989,833 @@ mod tests {
         assert!(err.contains('2'), "错误串应给出副本数: {err}");
     }
 
+    /// T-949J 逐字节 golden：`carRoutes` / `staticCarRoutes` 迁移前后保存出的 XML 必须逐字节相同。
+    ///
+    /// 期望串来自 `.scratch/b196/old_raw.txt`（迁移前基线 `ed810ac` 采集，不重采、不改期望值），
+    /// 二十一个场景：a 原样往返（缺省 carRouteNo 回落父值但读不改写）/ b 更新第二父 /
+    /// c 更新首父保留未知属性与未知子 / d 父编号级联 / e 追加父 / f 无段新增父 /
+    /// g 删首父 / h 删完父移除段 / i 删完父但段内未知子保留段 / j 更新首静态 /
+    /// k 静态缺省编号更新时补写 / l 第二父追加静态 / m 未知子后追加静态 /
+    /// n 删首静态 / o 删唯一静态 / p 空文档新增父与静态 / q 父编号不变不补子属性 /
+    /// r 混排更新第二父 / s 混排更新第二静态 / t 混排删第二静态 / u 未知子后新增父。
+    /// 比对含末尾换行。
+    #[test]
+    fn table_family_car_routes_preserve_saved_xml_bytes() {
+        const A_CAR_ROUNDTRIP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const B_PARENT_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2改" roadNo="3" location="12.25" carClass="货车" allCarType="false" nodeId="2">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const C_PARENT_UPDATE_FIRST_KEEP_UNKNOWN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1改" roadNo="2" location="8.5" carClass="小客车改" allCarType="true" nodeId="3" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const D_PARENT_RENUMBER_CASCADE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="9" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="9" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0" carRouteNo="9"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const E_PARENT_ADD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+    <carRoute carRouteNo="3" crName="新路径" roadNo="3" location="1" carClass="" allCarType="true" nodeId="0"/>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const F_PARENT_ADD_BARE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="首路径" roadNo="1" location="0" carClass="" allCarType="false" nodeId="0"/>
+  </carRoutes>
+</root>
+"#;
+        const G_PARENT_REMOVE_FIRST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const H_PARENT_REMOVE_LAST_SECTION_REMOVED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const I_PARENT_REMOVE_LAST_UNKNOWN_KEEPS_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <keepMe keep="yes"/>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const J_STATIC_UPDATE_FIRST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1改" carRouteNo="1" desRoadNo="2" location="71.25" volume="61" nodeId="2" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const K_STATIC_UPDATE_MISSING_PARENT_NO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2改" desRoadNo="2" location="20.5" volume="41" nodeId="0" carRouteNo="1"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const L_STATIC_ADD_SECOND_PARENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+      <staticCarRoutes staticCarRouteNo="2" scrName="新静态" carRouteNo="2" desRoadNo="3" location="5.5" volume="7" nodeId="1"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const M_STATIC_ADD_AFTER_UNKNOWN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+      <staticCarRoutes staticCarRouteNo="4" scrName="尾静态" carRouteNo="1" desRoadNo="1" location="6.5" volume="7" nodeId="1"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const N_STATIC_REMOVE_FIRST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const O_STATIC_REMOVE_LAST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0"/>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const P_STATIC_ADD_FRESH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="首路径" roadNo="1" location="0" carClass="" allCarType="false" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="首静态" carRouteNo="1" desRoadNo="2" location="1.5" volume="2" nodeId="0"/>
+    </carRoute>
+  </carRoutes>
+</root>
+"#;
+        const Q_PARENT_SAME_NUMBER_NO_ATTR_FILL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="true" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const R_MIXED_PARENT_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <keepBefore/>
+    <!-- 段内注释 -->
+    <carRoute carRouteNo="1" crName="混合1" roadNo="1" location="1.5" carClass="" allCarType="FALSE" nodeId="0">
+      <unknownFirst/>
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静1" carRouteNo="1" desRoadNo="2" location="2.5" volume="3" nodeId="0"/>
+      <!-- 父内注释 -->
+      <staticCarRoutes staticCarRouteNo="2" scrName="混静2" carRouteNo="1" desRoadNo="3" location="4.5" volume="6" nodeId="0"/>
+      <unknownLast/>
+    </carRoute>
+    <keepBetween/>
+    <carRoute carRouteNo="2" crName="混合2改" roadNo="3" location="2.75" carClass="类" allCarType="true" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静3" carRouteNo="2" desRoadNo="1" location="3.5" volume="7" nodeId="1"/>
+    </carRoute>
+    <keepAfter/>
+  </carRoutes>
+</root>
+"#;
+        const S_MIXED_STATIC_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <keepBefore/>
+    <!-- 段内注释 -->
+    <carRoute carRouteNo="1" crName="混合1" roadNo="1" location="1.5" carClass="" allCarType="FALSE" nodeId="0">
+      <unknownFirst/>
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静1" carRouteNo="1" desRoadNo="2" location="2.5" volume="3" nodeId="0"/>
+      <!-- 父内注释 -->
+      <staticCarRoutes staticCarRouteNo="2" scrName="混静2改" carRouteNo="1" desRoadNo="2" location="4.75" volume="8" nodeId="1"/>
+      <unknownLast/>
+    </carRoute>
+    <keepBetween/>
+    <carRoute carRouteNo="2" crName="混合2" roadNo="2" location="2.5" carClass="" allCarType="TRUE" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静3" carRouteNo="2" desRoadNo="1" location="3.5" volume="7" nodeId="1"/>
+    </carRoute>
+    <keepAfter/>
+  </carRoutes>
+</root>
+"#;
+        const T_MIXED_STATIC_REMOVE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <keepBefore/>
+    <!-- 段内注释 -->
+    <carRoute carRouteNo="1" crName="混合1" roadNo="1" location="1.5" carClass="" allCarType="FALSE" nodeId="0">
+      <unknownFirst/>
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静1" carRouteNo="1" desRoadNo="2" location="2.5" volume="3" nodeId="0"/>
+      <!-- 父内注释 -->
+      <unknownLast/>
+    </carRoute>
+    <keepBetween/>
+    <carRoute carRouteNo="2" crName="混合2" roadNo="2" location="2.5" carClass="" allCarType="TRUE" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静3" carRouteNo="2" desRoadNo="1" location="3.5" volume="7" nodeId="1"/>
+    </carRoute>
+    <keepAfter/>
+  </carRoutes>
+</root>
+"#;
+        const U_PARENT_ADD_AFTER_UNKNOWN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+    <keepMe keep="yes"/>
+    <carRoute carRouteNo="3" crName="未知后新增" roadNo="3" location="2" carClass="" allCarType="false" nodeId="0"/>
+  </carRoutes>
+  <unknownSection>
+    <x/>
+  </unknownSection>
+</root>
+"#;
+        const FIXTURE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="路径1" roadNo="1" location="7.25" carClass="小客车" allCarType="false" nodeId="1" extraKeep="yes">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态1" carRouteNo="1" desRoadNo="3" location="70.5" volume="60" nodeId="1" extra="keep"/>
+      <staticCarRoutes staticCarRouteNo="3" scrName="静态2" desRoadNo="2" location="20.0" volume="40" nodeId="0"/>
+      <unknownCarRouteChild keep="yes"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="路径2" roadNo="2" location="10.0" carClass="" allCarType="true" nodeId="0">
+      <staticCarRoutes staticCarRouteNo="1" scrName="静态3" carRouteNo="2" desRoadNo="1" location="30.0" volume="100" nodeId="2"/>
+    </carRoute>
+  </carRoutes>
+  <unknownSection><x/></unknownSection>
+</root>"#;
+        const BARE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+</root>"#;
+        const MIXED: &str = r#"<root>
+  <routes>
+    <route roadNo="1" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[100,0,0;200,0,0]"/>
+    <route roadNo="3" capacity="0" name="" desp="" laneNum="1" length="100.0" width="3.5" roadLevel="" geom="[200,0,0;300,0,0]"/>
+  </routes>
+  <carRoutes>
+    <keepBefore/>
+    <!-- 段内注释 -->
+    <carRoute carRouteNo="1" crName="混合1" roadNo="1" location="1.5" carClass="" allCarType="FALSE" nodeId="0">
+      <unknownFirst/>
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静1" carRouteNo="1" desRoadNo="2" location="2.5" volume="3" nodeId="0"/>
+      <!-- 父内注释 -->
+      <staticCarRoutes staticCarRouteNo="2" scrName="混静2" carRouteNo="1" desRoadNo="3" location="4.5" volume="6" nodeId="0"/>
+      <unknownLast/>
+    </carRoute>
+    <keepBetween/>
+    <carRoute carRouteNo="2" crName="混合2" roadNo="2" location="2.5" carClass="" allCarType="TRUE" nodeId="1">
+      <staticCarRoutes staticCarRouteNo="1" scrName="混静3" carRouteNo="2" desRoadNo="1" location="3.5" volume="7" nodeId="1"/>
+    </carRoute>
+    <keepAfter/>
+  </carRoutes>
+</root>"#;
+        fn parent(
+            car_route_no: i32,
+            cr_name: &str,
+            road_no: i32,
+            location: f64,
+            car_class: &str,
+            all_car_type: bool,
+            node_id: i32,
+        ) -> CarRouteEdit {
+            CarRouteEdit {
+                car_route_no,
+                cr_name: cr_name.into(),
+                road_no,
+                location,
+                car_class: car_class.into(),
+                all_car_type,
+                node_id,
+            }
+        }
+        fn stat(
+            static_car_route_no: i32,
+            scr_name: &str,
+            car_route_no: i32,
+            des_road_no: i32,
+            location: f64,
+            volume: i32,
+            node_id: i32,
+        ) -> StaticCarRouteEdit {
+            StaticCarRouteEdit {
+                static_car_route_no,
+                scr_name: scr_name.into(),
+                car_route_no,
+                des_road_no,
+                location,
+                volume,
+                node_id,
+            }
+        }
+        let fixture = || NetworkEditModel::from_text(FIXTURE).expect("解析 FIXTURE");
+
+        // a 原样往返（含缺省 carRouteNo 回落父值：读取不改写 XML）。
+        assert_eq!(fixture().doc().to_xml(), A_CAR_ROUNDTRIP, "场景 a");
+        // b 更新第二父全部已知属性（不触发编号级联）。
+        let mut model = fixture();
+        model.update_car_route(1, parent(2, "路径2改", 3, 12.25, "货车", false, 2)).expect("更新第二父");
+        assert_eq!(model.doc().to_xml(), B_PARENT_UPDATE_SECOND, "场景 b");
+        // c 更新首父非编号属性：未知属性/未知子/缺省 carRouteNo 的子属性都不得改写。
+        let mut model = fixture();
+        model.update_car_route(0, parent(1, "路径1改", 2, 8.5, "小客车改", true, 3)).expect("更新首父");
+        assert_eq!(model.doc().to_xml(), C_PARENT_UPDATE_FIRST_KEEP_UNKNOWN, "场景 c");
+        // d 父编号级联：1 → 9（两条直接子都改 carRouteNo，含原本缺省的那条）。
+        let mut model = fixture();
+        model.update_car_route(0, parent(9, "路径1", 1, 7.25, "小客车", false, 1)).expect("父编号级联");
+        assert_eq!(model.doc().to_xml(), D_PARENT_RENUMBER_CASCADE, "场景 d");
+        // e 追加父。
+        let mut model = fixture();
+        model.add_car_route(parent(3, "新路径", 3, 1.0, "", true, 0)).expect("追加父");
+        assert_eq!(model.doc().to_xml(), E_PARENT_ADD, "场景 e");
+        // f 无段文档新增父（新建 <carRoutes>）。
+        let mut model = NetworkEditModel::from_text(BARE).expect("解析 BARE");
+        model.add_car_route(parent(1, "首路径", 1, 0.0, "", false, 0)).expect("新建父");
+        assert_eq!(model.doc().to_xml(), F_PARENT_ADD_BARE, "场景 f");
+        // g 删首父：后父接任首行，静态子随父保留。
+        let mut model = fixture();
+        model.remove_car_route(0).expect("删除首父");
+        assert_eq!(model.doc().to_xml(), G_PARENT_REMOVE_FIRST, "场景 g");
+        // h 删完父且段内无未知子：整段移除。
+        let mut model = fixture();
+        model.remove_car_route(0).expect("删父 0");
+        model.remove_car_route(0).expect("删父 1");
+        assert_eq!(model.doc().to_xml(), H_PARENT_REMOVE_LAST_SECTION_REMOVED, "场景 h");
+        // i 删完父但段内有未知子：段保留并带未知子。
+        let with_unknown =
+            FIXTURE.replace("</carRoutes>", "    <keepMe keep=\"yes\"/>\n  </carRoutes>");
+        let mut model = NetworkEditModel::from_text(&with_unknown).expect("解析含未知子");
+        model.remove_car_route(0).expect("删父 0");
+        model.remove_car_route(0).expect("删父 1");
+        assert_eq!(model.doc().to_xml(), I_PARENT_REMOVE_LAST_UNKNOWN_KEEPS_SECTION, "场景 i");
+        // j 更新首父首条静态（未知属性保留）。
+        let mut model = fixture();
+        model.update_static_car_route(0, 0, stat(1, "静态1改", 1, 2, 71.25, 61, 2)).expect("更新首静态");
+        assert_eq!(model.doc().to_xml(), J_STATIC_UPDATE_FIRST, "场景 j");
+        // k 更新原本缺省 carRouteNo 的静态：DTO 为父编号，更新写回按声明顺序补出属性。
+        let mut model = fixture();
+        model.update_static_car_route(0, 1, stat(3, "静态2改", 1, 2, 20.5, 41, 0)).expect("更新缺省静态");
+        assert_eq!(model.doc().to_xml(), K_STATIC_UPDATE_MISSING_PARENT_NO, "场景 k");
+        // l 第二父追加静态。
+        let mut model = fixture();
+        model.add_static_car_route(1, stat(2, "新静态", 2, 3, 5.5, 7, 1)).expect("第二父追加静态");
+        assert_eq!(model.doc().to_xml(), L_STATIC_ADD_SECOND_PARENT, "场景 l");
+        // m 首父追加静态：写在已有未知子之后。
+        let mut model = fixture();
+        model.add_static_car_route(0, stat(4, "尾静态", 1, 1, 6.5, 7, 1)).expect("未知子后追加静态");
+        assert_eq!(model.doc().to_xml(), M_STATIC_ADD_AFTER_UNKNOWN, "场景 m");
+        // n 删首父首条静态：同父第二条与未知子保留在原序。
+        let mut model = fixture();
+        model.remove_static_car_route(0, 0).expect("删首静态");
+        assert_eq!(model.doc().to_xml(), N_STATIC_REMOVE_FIRST, "场景 n");
+        // o 删第二父唯一静态。
+        let mut model = fixture();
+        model.remove_static_car_route(1, 0).expect("删唯一静态");
+        assert_eq!(model.doc().to_xml(), O_STATIC_REMOVE_LAST, "场景 o");
+        // p 空文档新增父再新增静态。
+        let mut model = NetworkEditModel::from_text(BARE).expect("解析 BARE");
+        model.add_car_route(parent(1, "首路径", 1, 0.0, "", false, 0)).expect("新建父");
+        model.add_static_car_route(0, stat(1, "首静态", 1, 2, 1.5, 2, 0)).expect("新建静态");
+        assert_eq!(model.doc().to_xml(), P_STATIC_ADD_FRESH, "场景 p");
+        // q 父编号不变但改其它属性：缺省 carRouteNo 的子属性不得被补写。
+        let mut model = fixture();
+        model.update_car_route(0, parent(1, "路径1", 1, 7.25, "小客车", true, 1)).expect("编号不变更新");
+        assert_eq!(model.doc().to_xml(), Q_PARENT_SAME_NUMBER_NO_ATTR_FILL, "场景 q");
+        // r 混排父子按同名序号更新第二父（前后未知元素/注释保留）。
+        let mut model = NetworkEditModel::from_text(MIXED).expect("解析 MIXED");
+        model.update_car_route(1, parent(2, "混合2改", 3, 2.75, "类", true, 1)).expect("混排更新第二父");
+        assert_eq!(model.doc().to_xml(), R_MIXED_PARENT_UPDATE_SECOND, "场景 r");
+        // s 混排首父按同名序号更新第二条静态（未知子/注释夹在中间）。
+        let mut model = NetworkEditModel::from_text(MIXED).expect("解析 MIXED");
+        model.update_static_car_route(0, 1, stat(2, "混静2改", 1, 2, 4.75, 8, 1)).expect("混排更新第二静态");
+        assert_eq!(model.doc().to_xml(), S_MIXED_STATIC_UPDATE_SECOND, "场景 s");
+        // t 混排首父按同名序号删第二条静态。
+        let mut model = NetworkEditModel::from_text(MIXED).expect("解析 MIXED");
+        model.remove_static_car_route(0, 1).expect("混排删第二静态");
+        assert_eq!(model.doc().to_xml(), T_MIXED_STATIC_REMOVE_SECOND, "场景 t");
+        // u 段带未知子时新增父（追加在未知子之后）。
+        let mut model = NetworkEditModel::from_text(&with_unknown).expect("解析含未知子");
+        model.add_car_route(parent(3, "未知后新增", 3, 2.0, "", false, 0)).expect("未知子后新增父");
+        assert_eq!(model.doc().to_xml(), U_PARENT_ADD_AFTER_UNKNOWN, "场景 u");
+    }
+/// 缺省 `carRouteNo` 的静态行读取回落父编号、读不改写 XML；更新时才按声明顺序补写属性。
+    /// 同时钉死 `allCarType` 大小写不敏感、缺失/非 true 为 false。
+    #[test]
+    fn car_route_missing_static_number_and_allcar_type_parse_and_update_writes_it() {
+        let xml = r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="7" crName="A" roadNo="1" location="1.5" carClass="小客车" allCarType="TrUe" nodeId="0" keep="p"><staticCarRoutes staticCarRouteNo="1" scrName="S1" desRoadNo="2" location="1.0" volume="5" nodeId="0" keep="c"/></carRoute><carRoute carRouteNo="8" crName="B" roadNo="1" location="0.0" carClass="" allCarType="yes" nodeId="0"/><carRoute carRouteNo="9" crName="C" roadNo="1" location="0.0" carClass="" nodeId="0"/></carRoutes></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析夹具");
+        assert_eq!(model.car_routes().iter().map(|r| r.all_car_type).collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(model.static_car_routes(0).expect("子表")[0].car_route_no, 7);
+        assert!(!model.doc().to_xml().contains("scrName=\"S1\" carRouteNo"), "读取不得补写缺失属性");
+        model
+            .update_static_car_route(0, 0, StaticCarRouteEdit {
+                static_car_route_no: 1, scr_name: "S1改".into(), car_route_no: 7, des_road_no: 2,
+                location: 1.25, volume: 9, node_id: 1,
+            })
+            .expect("更新缺省静态");
+        let updated = model.doc().to_xml();
+        assert!(
+            updated.contains(r#"<staticCarRoutes staticCarRouteNo="1" scrName="S1改" desRoadNo="2" location="1.25" volume="9" nodeId="1" keep="c" carRouteNo="7"/>"#),
+            "缺失属性应追加在末尾且保留未知属性: {updated}"
+        );
+        let reread = NetworkEditModel::from_text(&updated).expect("重读");
+        assert_eq!(reread.car_routes(), model.car_routes());
+        assert_eq!(reread.static_car_routes(0), model.static_car_routes(0));
+    }
+
+    /// 父编号不变不补子属性；父编号变化级联改直接子 `carRouteNo`（XML 与视图同步），
+    /// 不动兄弟父及其子与未知节点。
+    #[test]
+    fn car_route_parent_renumber_cascade_and_same_number_keeps_missing_attr() {
+        let xml = r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="1" crName="A" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0" keep="p"><staticCarRoutes staticCarRouteNo="1" scrName="S1" desRoadNo="2" location="0.0" volume="1" nodeId="0" keep="c"/><staticCarRoutes staticCarRouteNo="2" scrName="S2" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/><unknown/></carRoute><carRoute carRouteNo="2" crName="B" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="S3" carRouteNo="2" desRoadNo="2" location="0.0" volume="1" nodeId="0"/></carRoute></carRoutes></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let row = |car_route_no| CarRouteEdit {
+            car_route_no, cr_name: "A2".into(), road_no: 1, location: 0.0,
+            car_class: String::new(), all_car_type: false, node_id: 0,
+        };
+        model.update_car_route(0, row(1)).expect("编号不变更新");
+        let same = model.doc().to_xml();
+        assert!(
+            same.contains(r#"<staticCarRoutes staticCarRouteNo="1" scrName="S1" desRoadNo="2" location="0.0" volume="1" nodeId="0" keep="c"/>"#),
+            "编号不变不得补写子属性: {same}"
+        );
+        model.update_car_route(0, row(5)).expect("编号级联");
+        let changed = model.doc().to_xml();
+        assert!(changed.contains(r#"<staticCarRoutes staticCarRouteNo="1" scrName="S1" desRoadNo="2" location="0.0" volume="1" nodeId="0" keep="c" carRouteNo="5"/>"#), "缺省子属性应补新编号: {changed}");
+        assert!(changed.contains(r#"<staticCarRoutes staticCarRouteNo="2" scrName="S2" carRouteNo="5" desRoadNo="2" location="0.0" volume="1" nodeId="0"/>"#), "已有子属性应原位改值: {changed}");
+        assert!(changed.contains(r#"<staticCarRoutes staticCarRouteNo="1" scrName="S3" carRouteNo="2" desRoadNo="2" location="0.0" volume="1" nodeId="0"/>"#), "兄弟父的子不得级联: {changed}");
+        assert!(changed.contains("<unknown/>") && changed.contains("keep=\"p\""), "未知项保留");
+        assert_eq!(model.static_car_routes(0).unwrap().iter().map(|s| s.car_route_no).collect::<Vec<_>>(), [5, 5]);
+        assert_eq!(model.static_car_routes(1).unwrap()[0].car_route_no, 2);
+        let reread = NetworkEditModel::from_text(&changed).expect("重读");
+        assert_eq!(reread.car_routes(), model.car_routes());
+        assert_eq!(reread.static_car_routes(0), model.static_car_routes(0));
+        assert_eq!(reread.static_car_routes(1), model.static_car_routes(1));
+    }
+
+    /// 父子两级索引越界与文档缺失错误串逐字核对；所有失败都不改文档/视图/dirty。
+    #[test]
+    fn car_route_bounds_and_missing_document_errors_return_exact_strings_without_side_effects() {
+        let xml = r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="1" crName="A" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="S1" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/></carRoute><carRoute carRouteNo="2" crName="B" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="S2" carRouteNo="2" desRoadNo="2" location="0.0" volume="1" nodeId="0"/></carRoute></carRoutes></root>"#;
+        let row = |no| CarRouteEdit {
+            car_route_no: no, cr_name: "X".into(), road_no: 1, location: 0.0,
+            car_class: String::new(), all_car_type: false, node_id: 0,
+        };
+        let child = |parent_no| StaticCarRouteEdit {
+            static_car_route_no: 1, scr_name: "SX".into(), car_route_no: parent_no,
+            des_road_no: 2, location: 0.0, volume: 1, node_id: 0,
+        };
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let before_doc = model.doc().to_xml();
+        let before_parents = model.car_routes().to_vec();
+        let before_statics: Vec<Vec<StaticCarRouteEdit>> = (0..before_parents.len())
+            .map(|i| model.static_car_routes(i).unwrap_or(&[]).to_vec()).collect();
+        assert_eq!(model.update_car_route(2, row(3)).unwrap_err(), "车辆路径索引越界: 2");
+        assert_eq!(model.remove_car_route(2).unwrap_err(), "车辆路径索引越界: 2");
+        assert_eq!(model.add_static_car_route(2, child(1)).unwrap_err(), "车辆路径索引越界: 2");
+        assert_eq!(model.update_static_car_route(1, 1, child(2)).unwrap_err(), "静态车辆路径索引越界: 父 1 下第 1 条");
+        assert_eq!(model.remove_static_car_route(1, 1).unwrap_err(), "静态车辆路径索引越界: 父 1 下第 1 条");
+        assert_eq!(model.doc().to_xml(), before_doc, "越界失败不得改文档");
+        assert_eq!(model.car_routes(), before_parents.as_slice());
+        for (i, expected) in before_statics.iter().enumerate() {
+            assert_eq!(model.static_car_routes(i), Some(expected.as_slice()));
+        }
+        assert!(!model.dirty(), "越界失败不得置脏");
+
+        // 注入：父段改名 ⇒ 视图仍有行但文档找不到父段。
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        for node in &mut model.doc_mut().root_mut().children {
+            if let XmlNode::Element(element) = node {
+                if element.name == "carRoutes" { element.name = "renamedRoutes".to_string(); }
+            }
+        }
+        let missing_parent_doc = model.doc().to_xml();
+        assert_eq!(model.update_car_route(0, row(1)).unwrap_err(), "文档中找不到第 0 条 carRoute");
+        assert_eq!(model.remove_car_route(0).unwrap_err(), "文档中找不到第 0 条 carRoute");
+        let mut fresh = child(1);
+        fresh.static_car_route_no = 9;
+        assert_eq!(model.add_static_car_route(0, fresh).unwrap_err(), "文档中找不到第 0 条 carRoute");
+        assert_eq!(model.update_static_car_route(0, 0, child(1)).unwrap_err(), "文档中找不到第 0 条 carRoute");
+        assert_eq!(model.remove_static_car_route(0, 0).unwrap_err(), "文档中找不到第 0 条 carRoute");
+        assert_eq!(model.doc().to_xml(), missing_parent_doc);
+        assert_eq!(model.car_routes().len(), 2);
+        assert!(!model.dirty());
+
+        // 注入：父元素下第二条子元素改名 ⇒ 子行视图有 2 条但文档只有 1 条。
+        let mut model = NetworkEditModel::from_text(r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="1" crName="A" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="S1" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/><staticCarRoutes staticCarRouteNo="2" scrName="S2" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/></carRoute></carRoutes></root>"#).expect("解析两条静态");
+        {
+            let root = model.doc_mut().root_mut();
+            let section = root.children.iter_mut().find_map(|n| match n {
+                XmlNode::Element(e) if e.name == "carRoutes" => Some(e), _ => None,
+            }).expect("carRoutes");
+            let parent = section.children.iter_mut().find_map(|n| match n {
+                XmlNode::Element(e) if e.name == "carRoute" => Some(e), _ => None,
+            }).expect("carRoute");
+            let mut seen = 0;
+            for node in &mut parent.children {
+                if let XmlNode::Element(e) = node {
+                    if e.name == "staticCarRoutes" {
+                        seen += 1;
+                        if seen == 2 { e.name = "renamedStatic".to_string(); }
+                    }
+                }
+            }
+        }
+        let missing_child_doc = model.doc().to_xml();
+        let row2 = StaticCarRouteEdit {
+            static_car_route_no: 2, scr_name: "S2改".into(), car_route_no: 1,
+            des_road_no: 2, location: 0.0, volume: 1, node_id: 0,
+        };
+        assert_eq!(model.update_static_car_route(0, 1, row2).unwrap_err(), "文档中找不到第 1 条 staticCarRoutes");
+        assert_eq!(model.remove_static_car_route(0, 1).unwrap_err(), "文档中找不到第 1 条 staticCarRoutes");
+        assert_eq!(model.doc().to_xml(), missing_child_doc);
+        assert_eq!(model.static_car_routes(0).expect("子表").len(), 2);
+        assert!(!model.dirty());
+    }
+
+    /// 校验器首错顺序逐字核对（失败零副作用）；删父同步删子视图且连带删静态；
+    /// 删静态不跑校验（历史坏行仍可删）。
+    #[test]
+    fn car_route_validator_first_error_order_and_parent_remove_syncs_view() {
+        let xml = r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="1" crName="A" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="SA1" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/><staticCarRoutes staticCarRouteNo="2" scrName="SA2" carRouteNo="1" desRoadNo="2" location="0.0" volume="2" nodeId="0"/></carRoute><carRoute carRouteNo="2" crName="B" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="SB" carRouteNo="2" desRoadNo="2" location="0.0" volume="3" nodeId="0"/></carRoute></carRoutes></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析");
+        let healthy_doc = model.doc().to_xml();
+        let healthy_parents = model.car_routes().to_vec();
+        let healthy_statics: Vec<Vec<StaticCarRouteEdit>> = (0..2)
+            .map(|i| model.static_car_routes(i).unwrap_or(&[]).to_vec()).collect();
+        let p = |no: i32, name: &str, road: i32, loc: f64, class: &str, node: i32| CarRouteEdit {
+            car_route_no: no, cr_name: name.into(), road_no: road, location: loc,
+            car_class: class.into(), all_car_type: false, node_id: node,
+        };
+        let parent_cases = [
+            (p(0, "坏\u{1}", 9, f64::NAN, "坏\u{2}", -1), "车辆路径名称 含非法 XML 控制字符 U+0001"),
+            (p(0, "ok", 9, f64::NAN, "坏\u{2}", -1), "车辆类别 含非法 XML 控制字符 U+0002"),
+            (p(0, "ok", 9, f64::NAN, "", -1), "车辆路径 carRouteNo 必须为正整数: 0"),
+            (p(2, "ok", 9, f64::NAN, "", -1), "车辆路径 carRouteNo 重复: 2"),
+            (p(7, "ok", 9, f64::NAN, "", -1), "车辆路径引用不存在的路段: 9"),
+            (p(7, "ok", 1, f64::NAN, "", -1), "车辆路径 location 必须为有限非负数: NaN"),
+            (p(7, "ok", 1, 0.0, "", -1), "车辆路径 nodeId 不能为负: -1"),
+        ];
+        for (row, expected) in parent_cases {
+            assert_eq!(model.update_car_route(0, row).unwrap_err(), expected);
+        }
+        let s = |no: i32, name: &str, parent_no: i32, des: i32, loc: f64, vol: i32, node: i32| StaticCarRouteEdit {
+            static_car_route_no: no, scr_name: name.into(), car_route_no: parent_no,
+            des_road_no: des, location: loc, volume: vol, node_id: node,
+        };
+        let static_cases = [
+            (s(0, "坏\u{1}", 9, 9, f64::NAN, -1, -1), "静态车辆路径名称 含非法 XML 控制字符 U+0001"),
+            (s(0, "ok", 9, 9, f64::NAN, -1, -1), "静态车辆路径 staticCarRouteNo 必须为正整数: 0"),
+            (s(2, "ok", 9, 9, f64::NAN, -1, -1), "车辆路径 1 下静态路径 staticCarRouteNo 重复: 2"),
+            (s(5, "ok", 5, 9, f64::NAN, -1, -1), "静态车辆路径 carRouteNo(5) 必须等于父车辆路径编号(1)"),
+            (s(5, "ok", 1, 9, f64::NAN, -1, -1), "静态车辆路径引用不存在的路段: 9"),
+            (s(5, "ok", 1, 2, f64::NAN, -1, -1), "静态车辆路径 location 必须为有限非负数: NaN"),
+            (s(5, "ok", 1, 2, 0.0, -1, -1), "静态车辆路径 volume 不能为负: -1"),
+            (s(5, "ok", 1, 2, 0.0, 1, -1), "静态车辆路径 nodeId 不能为负: -1"),
+        ];
+        for (row, expected) in static_cases {
+            assert_eq!(model.update_static_car_route(0, 0, row).unwrap_err(), expected);
+        }
+        assert_eq!(model.doc().to_xml(), healthy_doc, "校验失败不得改文档");
+        assert_eq!(model.car_routes(), healthy_parents.as_slice());
+        for (i, expected) in healthy_statics.iter().enumerate() {
+            assert_eq!(model.static_car_routes(i), Some(expected.as_slice()));
+        }
+        assert!(!model.dirty(), "校验失败不得置脏");
+
+        // 删父 0：其两条静态视图同步移除，父 1 的静态成为新的子表 0。
+        model.remove_car_route(0).expect("删父 0");
+        assert_eq!(model.car_routes().iter().map(|r| r.car_route_no).collect::<Vec<_>>(), [2]);
+        assert_eq!(model.static_car_routes(0).unwrap().iter().map(|r| r.scr_name.as_str()).collect::<Vec<_>>(), ["SB"]);
+        assert!(model.static_car_routes(1).is_none());
+        let after_remove = model.doc().to_xml();
+        assert!(!after_remove.contains("SA1") && after_remove.contains("SB"), "{after_remove}");
+
+        // 历史坏行（volume=-1）：读取允许，更新被校验拒绝，但删除不跑校验、可删。
+        let mut bad = NetworkEditModel::from_text(r#"<root><routes><route roadNo="1" length="100.0" geom="[0,0,0;100,0,0]"/><route roadNo="2" length="100.0" geom="[100,0,0;200,0,0]"/></routes><carRoutes><carRoute carRouteNo="1" crName="A" roadNo="1" location="0.0" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="Good" carRouteNo="1" desRoadNo="2" location="0.0" volume="1" nodeId="0"/><staticCarRoutes staticCarRouteNo="2" scrName="Bad" carRouteNo="1" desRoadNo="2" location="0.0" volume="-1" nodeId="0"/></carRoute></carRoutes></root>"#).expect("坏行读取允许");
+        assert_eq!(bad.static_car_routes(0).unwrap()[1].volume, -1);
+        assert_eq!(
+            bad.update_static_car_route(0, 1, bad.static_car_routes(0).unwrap()[1].clone()).unwrap_err(),
+            "静态车辆路径 volume 不能为负: -1"
+        );
+        bad.remove_static_car_route(0, 1).expect("删静态不跑校验");
+        let cleaned = bad.doc().to_xml();
+        assert!(cleaned.contains("Good") && !cleaned.contains("Bad"), "{cleaned}");
+        assert!(bad.car_routes().len() == 1 && bad.static_car_routes(0).unwrap().len() == 1);
+        assert_eq!(NetworkEditModel::from_text(&cleaned).expect("重读").static_car_routes(0).unwrap().len(), 1);
+    }
+
     /// T-949F：1cd6dae 预采集。更新、删末行、再新增，两个段的未知子节点处理不同。
     #[test]
     fn rsu_and_nmv_saved_xml_matches_pre_migration_bytes() {
@@ -6996,9 +7823,10 @@ mod tests {
     /// 编译期检查每族的形态，运行期核对属性名、顺序与读写口径。
     #[test]
     fn table_family_declarations_pin_attr_schema() {
-        use super::table_family::{AttrDecl, AttrKind, RootLastRow, SectionRow, TableRow};
+        use super::table_family::{AttrDecl, AttrKind, ChildSectionRow, RootLastRow, SectionRow, TableRow};
         fn assert_root_last<T: RootLastRow>() {}
         fn assert_section<T: SectionRow>() {}
+        fn assert_child<T: ChildSectionRow<Parent = CarRouteEdit>>() {}
         fn assert_last_valid<T: super::table_family::LastValidRow>() {}
         assert_last_valid::<RsuEdit>();
         assert_section::<NmvInputEdit>();
@@ -7014,6 +7842,8 @@ mod tests {
         assert_section::<PedAreaEdit>();
         assert_section::<PedInputEdit>();
         assert_section::<ZebraCrossingEdit>();
+        assert_section::<CarRouteEdit>();
+        assert_child::<StaticCarRouteEdit>();
 
         fn schema(attrs: &'static [AttrDecl]) -> Vec<(&'static str, AttrKind)> {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
@@ -7187,6 +8017,23 @@ mod tests {
                 ("area2Id", OptionalI32),
             ]
         );
+        // 批次 196（T-949I）：`carRoutes` / `staticCarRoutes` 父子两族属性名、顺序与口径（含 BoolOrFalse）。
+        assert_eq!(
+            schema(CarRouteEdit::ATTRS),
+            [
+                ("carRouteNo", OptionalI32), ("crName", Text), ("roadNo", OptionalI32),
+                ("location", OptionalF64), ("carClass", Text),
+                ("allCarType", AttrKind::BoolOrFalse), ("nodeId", OptionalI32),
+            ]
+        );
+        assert_eq!(
+            schema(StaticCarRouteEdit::ATTRS),
+            [
+                ("staticCarRouteNo", OptionalI32), ("scrName", Text), ("carRouteNo", OptionalI32),
+                ("desRoadNo", OptionalI32), ("location", OptionalF64),
+                ("volume", OptionalI32), ("nodeId", OptionalI32),
+            ]
+        );
         assert_eq!(TrunkLineEdit::TAG, "trunkLine");
         assert_eq!(DroneRouteEdit::TAG, "droneRoute");
         assert_eq!(DroneRouteEdit::SECTION, "droneRoutes");
@@ -7208,6 +8055,13 @@ mod tests {
         assert!(PedAreaEdit::REMOVE_GUARD.is_some(), "pedAreas 声明了删除前引用检查");
         assert!(PedInputEdit::REMOVE_GUARD.is_none());
         assert!(ZebraCrossingEdit::REMOVE_GUARD.is_none());
+        // 批次 196（T-949I）：父子两族的标签/段名/中文标签与父类型关系。
+        assert_eq!(CarRouteEdit::TAG, "carRoute");
+        assert_eq!(CarRouteEdit::SECTION, "carRoutes");
+        assert_eq!(CarRouteEdit::OUTER, None);
+        assert_eq!(CarRouteEdit::LABEL, "车辆路径");
+        assert_eq!(StaticCarRouteEdit::TAG, "staticCarRoutes");
+        assert_eq!(<StaticCarRouteEdit as ChildSectionRow>::LABEL, "静态车辆路径");
     }
 
     /// T-949A 逐字节 golden：表族读路径迁移前后保存出的 XML 必须完全相同。

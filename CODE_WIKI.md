@@ -98,6 +98,9 @@ src/
                  分别由 `RootTable` / `SectionTable` 同步写入文档与视图，读写共用同名直接子元素遍历；
                  校验器按族声明的 `ctx: [字段…]` 子句取 `ValidateCtx` 上下文（`routes` / `lanes` /
                  `ped_areas` / `ped_inputs`，未列出的切片为空；TD-255 收窄）。
+                 批次 196 验收：21 场景 golden 逐字节（迁移前采集）、47 步差分 + 12 读容错新旧零差、
+                 highM 保存 15,727 B 同哈希、4 条行为测试 + schema pin、7 条定向变异全杀；
+                 lib 985 / 总 993 + GUI 247 全绿、`^warning:` 0。
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
                  `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
                  （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
@@ -268,7 +271,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 850 |
 | `src/network_edit/table_family.rs` | 2098 |
-| `src/network_edit.rs` | 8587 |
+| `src/network_edit.rs` | 9441 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -322,7 +325,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **66515** |
+| **合计** | **67369** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

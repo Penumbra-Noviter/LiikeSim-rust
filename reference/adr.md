@@ -658,7 +658,10 @@
       与宏 `shape: child_of(父族, 父字段)`（可选 `parent_default: 字段: "属性" <- 父字段`，缺省回落父值）。
       `staticCarRoutes` 的 `carRouteNo` 缺省回落父 `car_route_no`；父编号变更由 `update_car_route` 在引擎更新后
       级联到全部直接子 `<staticCarRoutes>` 与内存子视图；删父同步删子视图（`index < len` 保护）；子表校验器
-      收到父行列表、父索引与同父兄弟切片，错误串与顺序逐字保留。实现记 T-949I、golden/行为测试记 T-949J
+      收到父行列表、父索引与同父兄弟切片，错误串与顺序逐字保留。验收：21 场景 golden 逐字节（期望串为
+      迁移前采集）、47 步操作/错误串差分 + 12 个读容错用例新旧零差、highM 保存 15,727 B 新旧同哈希；
+      另增 4 条行为测试 + schema pin 扩两族，7 条定向变异全杀；lib 985 / 总 993 + GUI 247 全绿、`^warning:` 0；
+      四核心文件零 diff、G1 逐字节。实现记 T-949I、golden/行为测试记 T-949J
       （一票一提交，各自人写逻辑行 ≤ 1000）。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
