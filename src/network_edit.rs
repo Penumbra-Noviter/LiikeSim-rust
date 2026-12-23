@@ -8026,4 +8026,794 @@ mod tests {
         validate_saved_network(&path).expect("删除段落盘后可被主库解析器读取");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// T-949G 逐字节 golden：`pedInfos/*` 嵌套三族迁移前后保存出的 XML 必须逐字节相同。
+    ///
+    /// 期望串来自 `.scratch/b195/golden/capture_pre_migration.txt`
+    /// （迁移前基线 `00fa02a` 采集，不重采、不改期望值），十八个场景与 spec §4 第 1 条一一对应：
+    /// pedAreas a 原样往返 / b 更新第 2 行 / c 追加 / d 改绑后删首行 / e 外层有未知兄弟 / f 两层删空；
+    /// pedInputs g 更新第 2 行 / h 追加 / i 删第 2 行 / j 两层删空；
+    /// zebraCrossings k 文本 trim 与空串移除属性 / l 空路网新增（空白文本不写属性）/ m 追加后删首行 / n 两层删空；
+    /// 另加 o 未知子节点保留段 / p 混排子节点更新 / q 混排子节点删除 / r 空路网新增（新建 pedInfos/pedAreas）。
+    /// 比对含末尾换行。
+    #[test]
+    fn table_family_nested_families_preserve_saved_xml_bytes() {
+        const A_PED_ROUNDTRIP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const B_PED_AREA_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="22.5" x="6" y="7"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const C_PED_AREA_ADD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+      <area id="4" length="5" x="3" y="4"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const D_PED_AREA_REMOVE_AFTER_REBIND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="2" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const E_PED_AREA_REMOVE_OUTER_SIBLING_KEPT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <pedInfos>
+    <extra/>
+  </pedInfos>
+</root>
+"#;
+        const F_PED_AREA_REMOVE_LAST_SECTION_REMOVED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+"#;
+        const G_PED_INPUT_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="3" startTime="2" endTime="30" volume="8"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const H_PED_INPUT_ADD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+      <pedInput areaId="2" nodeId="1" startTime="5" endTime="15" volume="6"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const I_PED_INPUT_REMOVE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const J_PED_INPUT_REMOVE_LAST_SECTION_REMOVED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+"#;
+        const K_ZEBRA_UPDATE_TRIM_CLEAR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="8" roadNo="1" lightDurationsUpper="R:12,G:22" connectedAreas="1, 2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const L_ZEBRA_ADD_BLANK_TEXTS_FRESH: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <zebraCrossings>
+      <zebraCrossing id="1" nodeId="0" roadNo="1" area1Id="0" area2Id="0"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const M_ZEBRA_ADD_THEN_REMOVE_FIRST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zz a="1"/>
+      <zebraCrossing id="6" nodeId="0" roadNo="1" lightDurationsUpper="U:1" lightColor="2" connectedAreas="1,2" area1Id="1" area2Id="2"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const N_ZEBRA_REMOVE_LAST_SECTION_REMOVED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+"#;
+        const O_PED_AREA_UNKNOWN_CHILD_KEEPS_SECTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <pedInfos>
+    <pedAreas>
+      <foo bar="1"/>
+    </pedAreas>
+  </pedInfos>
+</root>
+"#;
+        const P_PED_INPUT_MIXED_UPDATE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <!--c-->
+    <pedAreas><x><area id="9"></area></x><!--k--><area id="1" length="10" x="0" y="0"></area><![CDATA[z]]><area id="2" length="20" x="5" y="5"></area><tail></tail></pedAreas>
+    <alien/>
+    <pedInputs>
+      <x>
+        <pedInput areaId="9"/>
+      </x>
+      <pedInput areaId="1" startTime="0" endTime="5" volume="1"/>
+      <pedInput areaId="1" startTime="2" endTime="8" volume="3" nodeId="4"/>
+    </pedInputs>
+    <zebraCrossings>
+      <x>
+        <zebraCrossing id="9"/>
+      </x>
+      <zebraCrossing id="5" nodeId="7" roadNo="1"/>
+      <zebraCrossing id="6"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const Q_PED_INPUT_MIXED_REMOVE_SECOND: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <!--c-->
+    <pedAreas><x><area id="9"></area></x><!--k--><area id="1" length="10" x="0" y="0"></area><![CDATA[z]]><area id="2" length="20" x="5" y="5"></area><tail></tail></pedAreas>
+    <alien/>
+    <pedInputs>
+      <x>
+        <pedInput areaId="9"/>
+      </x>
+      <pedInput areaId="1" startTime="0" endTime="5" volume="1"/>
+    </pedInputs>
+    <zebraCrossings>
+      <x>
+        <zebraCrossing id="9"/>
+      </x>
+      <zebraCrossing id="5" nodeId="7" roadNo="1"/>
+      <zebraCrossing id="6"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>
+"#;
+        const R_PED_AREA_ADD_FRESH_PEDINFOS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0"/>
+    </pedAreas>
+  </pedInfos>
+</root>
+"#;
+        const FIXTURE: &str = r#"<root>
+  <routes>
+    <route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/>
+  </routes>
+  <pedInfos>
+    <pedAreas>
+      <area id="1" length="10" x="0" y="0" keep="x"/>
+      <area id="2" length="20" x="5" y="5"/>
+      <z note="unknown"/>
+    </pedAreas>
+    <pedInputs>
+      <pedInput areaId="1" nodeId="2" startTime="0" endTime="10" volume="5" keep="k"/>
+      <pedInput areaId="2" nodeId="0" startTime="1" endTime="20" volume="3"/>
+    </pedInputs>
+    <zebraCrossings>
+      <zebraCrossing id="5" nodeId="7" roadNo="1" lightDurationsUpper="R:10,G:20" lightDurationsLower="r:5,g:15" lightColor="3" connectedAreas="1,2" area1Id="1" area2Id="2" keep="x"/>
+      <zz a="1"/>
+    </zebraCrossings>
+  </pedInfos>
+</root>"#;
+        const BARE: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes></root>"#;
+        const MIXED: &str = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><pedInfos><!--c--><pedAreas><x><area id="9"/></x><!--k--><area id="1" length="10" x="0" y="0"/><![CDATA[z]]><area id="2" length="20" x="5" y="5"/><tail/></pedAreas><alien/><pedInputs><x><pedInput areaId="9"/></x><pedInput areaId="1" startTime="0" endTime="5" volume="1"/><pedInput areaId="1" startTime="1" endTime="6" volume="2"/></pedInputs><zebraCrossings><x><zebraCrossing id="9"/></x><zebraCrossing id="5" nodeId="7" roadNo="1"/><zebraCrossing id="6"/></zebraCrossings></pedInfos></root>"#;
+        let area = |id: i32, length: f64, x: f64, y: f64| PedAreaEdit { id, length, x, y };
+        let input = |area_id: i32, node_id: i32, start_time: i32, end_time: i32, volume: i32| PedInputEdit {
+            area_id,
+            node_id,
+            start_time,
+            end_time,
+            volume,
+        };
+        let zebra = |id: i32,
+                     node_id: i32,
+                     road_no: i32,
+                     upper: &str,
+                     lower: &str,
+                     color: &str,
+                     connected: &str,
+                     area1: i32,
+                     area2: i32| ZebraCrossingEdit {
+            id,
+            node_id,
+            road_no,
+            light_durations_upper: upper.into(),
+            light_durations_lower: lower.into(),
+            light_color: color.into(),
+            connected_areas: connected.into(),
+            area1_id: area1,
+            area2_id: area2,
+        };
+        let fixture = || NetworkEditModel::from_text(FIXTURE).expect("解析夹具");
+
+        // a 原样往返。
+        assert_eq!(fixture().doc().to_xml(), A_PED_ROUNDTRIP, "场景 a ped_roundtrip");
+        // b 更新第 2 行行人区：属性原位改值，未知属性 keep 与未知子节点 <z> 保留。
+        let mut model = fixture();
+        model.update_ped_area(1, area(2, 22.5, 6.0, 7.0)).expect("更新第二行行人区");
+        assert_eq!(model.doc().to_xml(), B_PED_AREA_UPDATE_SECOND, "场景 b update_ped_area(1)");
+        // c 追加行人区：写到内层末尾（<z> 之后）。
+        let mut model = fixture();
+        model.add_ped_area(area(4, 5.0, 3.0, 4.0)).expect("追加行人区");
+        assert_eq!(model.doc().to_xml(), C_PED_AREA_ADD, "场景 c add_ped_area");
+        // d 先改绑输入 0 到区域 2，再删被引用的首行行人区。
+        let mut model = fixture();
+        model.update_ped_input(0, input(2, 2, 0, 10, 5)).expect("改绑行人输入");
+        model.remove_ped_area(0).expect("删除首行行人区");
+        assert_eq!(model.doc().to_xml(), D_PED_AREA_REMOVE_AFTER_REBIND, "场景 d remove_ped_area(0)");
+        // e 删空 pedAreas，但 pedInfos 有未知兄弟 <extra>：只移除 pedAreas。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas><extra/></pedInfos></root>"#,
+        ).expect("解析 e");
+        model.remove_ped_area(0).expect("删空 pedAreas");
+        assert_eq!(model.doc().to_xml(), E_PED_AREA_REMOVE_OUTER_SIBLING_KEPT, "场景 e");
+        // f 删空 pedAreas 与 pedInfos：两层都移除。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas></pedInfos></root>"#,
+        ).expect("解析 f");
+        model.remove_ped_area(0).expect("删除最后一条行人区");
+        assert_eq!(model.doc().to_xml(), F_PED_AREA_REMOVE_LAST_SECTION_REMOVED, "场景 f");
+        // g 更新第 2 行行人输入。
+        let mut model = fixture();
+        model.update_ped_input(1, input(2, 3, 2, 30, 8)).expect("更新第二行行人输入");
+        assert_eq!(model.doc().to_xml(), G_PED_INPUT_UPDATE_SECOND, "场景 g update_ped_input(1)");
+        // h 追加行人输入。
+        let mut model = fixture();
+        model.add_ped_input(input(2, 1, 5, 15, 6)).expect("追加行人输入");
+        assert_eq!(model.doc().to_xml(), H_PED_INPUT_ADD, "场景 h add_ped_input");
+        // i 删除第 2 行行人输入。
+        let mut model = fixture();
+        model.remove_ped_input(1).expect("删除第二行行人输入");
+        assert_eq!(model.doc().to_xml(), I_PED_INPUT_REMOVE_SECOND, "场景 i remove_ped_input(1)");
+        // j 删空 pedInputs 且外层空：两层都移除。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="1"/></pedInputs></pedInfos></root>"#,
+        ).expect("解析 j");
+        model.remove_ped_input(0).expect("删除最后一条行人输入");
+        assert_eq!(model.doc().to_xml(), J_PED_INPUT_REMOVE_LAST_SECTION_REMOVED, "场景 j");
+        // k 更新斑马线：文本属性 trim / 空白串移除属性。
+        let mut model = fixture();
+        model
+            .update_zebra_crossing(0, zebra(5, 8, 1, " R:12,G:22 ", "   ", "", " 1, 2 ", 1, 2))
+            .expect("更新斑马线");
+        assert_eq!(model.doc().to_xml(), K_ZEBRA_UPDATE_TRIM_CLEAR, "场景 k update_zebra_crossing(0)");
+        // l 空路网新增斑马线：空白文本不写属性，新建 pedInfos/zebraCrossings。
+        let mut model = NetworkEditModel::from_text(BARE).expect("解析 BARE");
+        model
+            .add_zebra_crossing(zebra(1, 0, 1, "", " ", "", "", 0, 0))
+            .expect("新增斑马线");
+        assert_eq!(model.doc().to_xml(), L_ZEBRA_ADD_BLANK_TEXTS_FRESH, "场景 l add_zebra_crossing");
+        // m 追加斑马线后删除首条。
+        let mut model = fixture();
+        model
+            .add_zebra_crossing(zebra(6, 0, 1, "U:1", "", "2", "1,2", 1, 2))
+            .expect("追加斑马线");
+        model.remove_zebra_crossing(0).expect("删除首条斑马线");
+        assert_eq!(model.doc().to_xml(), M_ZEBRA_ADD_THEN_REMOVE_FIRST, "场景 m");
+        // n 删空 zebraCrossings 且外层空：两层都移除。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><zebraCrossings><zebraCrossing id="1" nodeId="0" roadNo="1"/></zebraCrossings></pedInfos></root>"#,
+        ).expect("解析 n");
+        model.remove_zebra_crossing(0).expect("删除最后一条斑马线");
+        assert_eq!(model.doc().to_xml(), N_ZEBRA_REMOVE_LAST_SECTION_REMOVED, "场景 n");
+        // o pedAreas 内还有未知子节点：删行后段保留。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><foo bar="1"/></pedAreas></pedInfos></root>"#,
+        ).expect("解析 o");
+        model.remove_ped_area(0).expect("删除唯一行人区");
+        assert_eq!(model.doc().to_xml(), O_PED_AREA_UNKNOWN_CHILD_KEEPS_SECTION, "场景 o");
+        // p 混排子节点：更新第 2 条行人输入（同名行序号按直接子元素计）。
+        let mut model = NetworkEditModel::from_text(MIXED).expect("解析 MIXED");
+        model.update_ped_input(1, input(1, 4, 2, 8, 3)).expect("更新混排文档中的第 2 条行人输入");
+        assert_eq!(model.doc().to_xml(), P_PED_INPUT_MIXED_UPDATE_SECOND, "场景 p");
+        // q 混排子节点：删除第 2 条行人输入。
+        let mut model = NetworkEditModel::from_text(MIXED).expect("解析 MIXED");
+        model.remove_ped_input(1).expect("删除混排文档中的第 2 条行人输入");
+        assert_eq!(model.doc().to_xml(), Q_PED_INPUT_MIXED_REMOVE_SECOND, "场景 q");
+        // r 空路网新增行人区：新建 pedInfos/pedAreas。
+        let mut model = NetworkEditModel::from_text(BARE).expect("解析 BARE");
+        model.add_ped_area(area(1, 10.0, 0.0, 0.0)).expect("新建行人区");
+        assert_eq!(model.doc().to_xml(), R_PED_AREA_ADD_FRESH_PEDINFOS, "场景 r");
+    }
+
+    /// 引用保护（首个证伪场景）：仍被 `pedInputs` 引用的行人区不可删；拒绝时文档/视图/dirty 全不变。
+    ///
+    /// 同时覆盖：索引越界先于引用检查、已脏模型上拒绝不恢复 dirty、改绑/删引用后可删、保存重读一致。
+    #[test]
+    fn ped_area_removal_guard_blocks_referenced_area_without_side_effects() {
+        let xml = r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/><area id="3" length="30" x="1" y="1"/></pedAreas><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="1"/><pedInput areaId="1" nodeId="1" startTime="1" endTime="6" volume="2"/><pedInput areaId="2" startTime="0" endTime="5" volume="1"/></pedInputs></pedInfos></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析夹具");
+        let before_doc = model.doc().to_xml();
+        let before_areas = model.ped_areas().to_vec();
+        let before_inputs = model.ped_inputs().to_vec();
+
+        // 索引越界先于引用检查。
+        assert_eq!(model.remove_ped_area(9).unwrap_err(), "行人区索引越界: 9");
+        // 被 2 条行人输入引用 ⇒ 拒绝；文档、视图、dirty 均不变。
+        assert_eq!(
+            model.remove_ped_area(0).unwrap_err(),
+            "行人区 1 仍被 2 条行人输入引用，先删除/改绑行人输入"
+        );
+        assert_eq!(model.doc().to_xml(), before_doc, "拒绝时文档必须不变");
+        assert_eq!(model.ped_areas(), before_areas.as_slice(), "拒绝时行人区视图必须不变");
+        assert_eq!(model.ped_inputs(), before_inputs.as_slice(), "拒绝时行人输入视图必须不变");
+        assert!(!model.dirty(), "拒绝时不得置脏");
+
+        // 已脏模型上拒绝：dirty 保持 true，文档停在上一次成功修改后的状态。
+        model
+            .update_ped_area(2, PedAreaEdit { id: 3, length: 31.0, x: 1.0, y: 1.0 })
+            .expect("更新未被引用的区");
+        let dirty_doc = model.doc().to_xml();
+        assert_eq!(
+            model.remove_ped_area(0).unwrap_err(),
+            "行人区 1 仍被 2 条行人输入引用，先删除/改绑行人输入"
+        );
+        assert_eq!(model.doc().to_xml(), dirty_doc);
+        assert!(model.dirty(), "拒绝不得清掉既有 dirty");
+
+        // 未被引用的区可删。
+        model.remove_ped_area(2).expect("删除未被引用的行人区");
+        assert_eq!(model.ped_areas().iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2]);
+        // 改绑一条输入到 2、删掉另一条后，id 1 方可删。
+        model
+            .update_ped_input(
+                0,
+                PedInputEdit { area_id: 2, node_id: 0, start_time: 0, end_time: 5, volume: 1 },
+            )
+            .expect("改绑行人输入");
+        assert_eq!(
+            model.remove_ped_area(0).unwrap_err(),
+            "行人区 1 仍被 1 条行人输入引用，先删除/改绑行人输入"
+        );
+        model.remove_ped_input(1).expect("删除最后一条引用 id 1 的行人输入");
+        model.remove_ped_area(0).expect("引用解除后可删");
+        assert_eq!(model.ped_areas().iter().map(|a| a.id).collect::<Vec<_>>(), [2]);
+        let saved = model.doc().to_xml();
+        let reread = NetworkEditModel::from_text(&saved).expect("保存产物可重读");
+        assert_eq!(reread.ped_areas(), model.ped_areas());
+        assert_eq!(reread.ped_inputs(), model.ped_inputs());
+    }
+
+    /// 嵌套段逐层清理 + 未知子节点保留（未知子节点存在就不删该层段）。
+    #[test]
+    fn nested_sections_keep_unknown_children_and_cleanup_layer_by_layer() {
+        // 内层有未知子节点：删行后 <pedAreas> 保留。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><foo bar="1"/></pedAreas></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model.remove_ped_area(0).expect("删除唯一行人区");
+        assert!(model.ped_areas().is_empty());
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("<pedAreas>") && xml.contains("<foo bar=\"1\"/>"), "{xml}");
+        assert!(NetworkEditModel::from_text(&xml).expect("重读").ped_areas().is_empty());
+
+        // 外层有未知兄弟：内层空后被移除，外层保留。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas><extra/></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model.remove_ped_area(0).expect("删除唯一行人区");
+        let xml = model.doc().to_xml();
+        assert!(
+            !xml.contains("pedAreas") && xml.contains("<pedInfos>") && xml.contains("<extra/>"),
+            "{xml}"
+        );
+
+        // pedInputs 内未知子节点保留。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="1"/><keep/></pedInputs></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model.remove_ped_input(0).expect("删除唯一行人输入");
+        let xml = model.doc().to_xml();
+        assert!(
+            xml.contains("<pedInputs>") && xml.contains("<keep/>") && !xml.contains("<pedInput "),
+            "{xml}"
+        );
+
+        // zebraCrossings 内无未知子节点且外层空：两层都移除。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><routes/><pedInfos><zebraCrossings><zebraCrossing id="1" nodeId="0" roadNo="1"/></zebraCrossings></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model.remove_zebra_crossing(0).expect("删除唯一斑马线");
+        let xml = model.doc().to_xml();
+        assert!(!xml.contains("zebraCrossings") && !xml.contains("pedInfos"), "{xml}");
+
+        // 新增总是写到内层末尾（未知子节点之后）。
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><foo/></pedAreas></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model
+            .add_ped_area(PedAreaEdit { id: 1, length: 10.0, x: 0.0, y: 0.0 })
+            .expect("追加行人区");
+        let xml = model.doc().to_xml();
+        let foo = xml.find("<foo/>").expect("未知子节点保留");
+        let area = xml.find("<area id=\"1\"").expect("新行已写入");
+        assert!(foo < area, "新增行应写到内层末尾: {xml}");
+    }
+
+    /// 删除非首行：三族各删第 2 条（index 1），视图/文档/重读一致。
+    #[test]
+    fn nested_families_remove_non_first_row_updates_view_doc_and_reread() {
+        let mut model = NetworkEditModel::from_text(
+            r#"<root><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/><area id="2" length="20" x="5" y="5"/></pedAreas><pedInputs><pedInput areaId="1" startTime="0" endTime="5" volume="1"/><pedInput areaId="1" startTime="1" endTime="6" volume="2"/></pedInputs><zebraCrossings><zebraCrossing id="5" nodeId="7" roadNo="1"/><zebraCrossing id="6" nodeId="0" roadNo="1"/></zebraCrossings></pedInfos></root>"#,
+        )
+        .expect("解析");
+        model.remove_ped_area(1).expect("删除第 2 条行人区");
+        assert_eq!(model.ped_areas().iter().map(|a| a.id).collect::<Vec<_>>(), [1]);
+        let xml = model.doc().to_xml();
+        assert!(xml.contains("<area id=\"1\"") && !xml.contains("<area id=\"2\""), "{xml}");
+        model.remove_ped_input(1).expect("删除第 2 条行人输入");
+        assert_eq!(model.ped_inputs().len(), 1);
+        assert_eq!(model.ped_inputs()[0].volume, 1);
+        assert!(!model.doc().to_xml().contains("volume=\"2\""), "{}", model.doc().to_xml());
+        model.remove_zebra_crossing(1).expect("删除第 2 条斑马线");
+        assert_eq!(model.zebra_crossings().iter().map(|z| z.id).collect::<Vec<_>>(), [5]);
+        assert!(!model.doc().to_xml().contains("<zebraCrossing id=\"6\""), "{}", model.doc().to_xml());
+        let reread = NetworkEditModel::from_text(&model.doc().to_xml()).expect("重读");
+        assert_eq!(reread.ped_areas(), model.ped_areas());
+        assert_eq!(reread.ped_inputs(), model.ped_inputs());
+        assert_eq!(reread.zebra_crossings(), model.zebra_crossings());
+        assert_eq!(
+            (model.ped_areas().len(), model.ped_inputs().len(), model.zebra_crossings().len()),
+            (1, 1, 1)
+        );
+    }
+
+    /// 同名行序号 ≠ 物理子位置：混入注释/CDATA/其他标签/嵌套同名标签时，index 仍按同名直接子元素计。
+    #[test]
+    fn nested_families_index_same_name_ordinal_not_physical_position() {
+        let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><pedInfos><pedAreas><!--c--><x><area id="9"/></x><!--k--><area id="1" length="10" x="0" y="0"/><![CDATA[z]]><area id="2" length="20" x="5" y="5"/><tail/></pedAreas><alien/><pedInputs><x><pedInput areaId="9"/></x><pedInput areaId="1" startTime="0" endTime="5" volume="1"/><pedInput areaId="1" startTime="1" endTime="6" volume="2"/></pedInputs><zebraCrossings><x><zebraCrossing id="9"/></x><zebraCrossing id="5" nodeId="7" roadNo="1"/><zebraCrossing id="6"/></zebraCrossings></pedInfos></root>"#;
+        let mut model = NetworkEditModel::from_text(xml).expect("解析混排夹具");
+        assert_eq!(model.ped_areas().iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(model.ped_inputs().len(), 2);
+        assert_eq!(model.zebra_crossings().iter().map(|z| z.id).collect::<Vec<_>>(), [5, 6]);
+
+        // 更新 index 1 命中第 2 个直接子 <area>（id=2），嵌套的 <area id="9"/> 不被计入也不被改写。
+        model
+            .update_ped_area(1, PedAreaEdit { id: 2, length: 22.0, x: 1.0, y: 2.0 })
+            .expect("更新第 2 条行人区");
+        let updated = model.doc().to_xml();
+        assert!(updated.contains("<area id=\"2\" length=\"22\" x=\"1\" y=\"2\"></area>"), "{updated}");
+        assert!(updated.contains("<area id=\"1\" length=\"10\" x=\"0\" y=\"0\"></area>"), "{updated}");
+        assert!(updated.contains("<x><area id=\"9\"></area></x>"), "嵌套同名标签不得被改写/计入: {updated}");
+
+        // 更新 index 1 命中第 2 个直接子 <pedInput>（属性按声明顺序追加 nodeId 到末尾）。
+        model
+            .update_ped_input(
+                1,
+                PedInputEdit { area_id: 1, node_id: 4, start_time: 2, end_time: 8, volume: 3 },
+            )
+            .expect("更新第 2 条行人输入");
+        assert!(
+            model
+                .doc()
+                .to_xml()
+                .contains("<pedInput areaId=\"1\" startTime=\"2\" endTime=\"8\" volume=\"3\" nodeId=\"4\"/>"),
+            "{}",
+            model.doc().to_xml()
+        );
+
+        // 更新 index 1 命中第 2 个直接子 <zebraCrossing>（id=6，空属性元素按声明顺序写回）。
+        model
+            .update_zebra_crossing(
+                1,
+                ZebraCrossingEdit {
+                    id: 6,
+                    node_id: 3,
+                    road_no: 1,
+                    light_durations_upper: "U".into(),
+                    light_durations_lower: String::new(),
+                    light_color: String::new(),
+                    connected_areas: String::new(),
+                    area1_id: 1,
+                    area2_id: 0,
+                },
+            )
+            .expect("更新第 2 条斑马线");
+        assert!(
+            model
+                .doc()
+                .to_xml()
+                .contains("<zebraCrossing id=\"6\" nodeId=\"3\" roadNo=\"1\" lightDurationsUpper=\"U\" area1Id=\"1\" area2Id=\"0\"/>"),
+            "{}",
+            model.doc().to_xml()
+        );
+
+        // 删除 index 1（第 2 个直接子 <pedInput>）：只剩首行，未知节点与嵌套同名标签全部保留。
+        model.remove_ped_input(1).expect("删除第 2 条行人输入");
+        assert_eq!(model.ped_inputs().len(), 1);
+        let removed = model.doc().to_xml();
+        assert!(removed.contains("<pedInput areaId=\"9\"/>") && removed.contains("<x>"), "{removed}");
+        assert!(
+            removed.contains("<!--c-->")
+                && removed.contains("<!--k-->")
+                && removed.contains("<![CDATA[z]]>")
+                && removed.contains("<tail></tail>")
+                && removed.contains("<alien/>"),
+            "{removed}"
+        );
+
+        // 再删 index 0（唯一的直接子 <pedInput>）：嵌套的 <pedInput areaId="9"/> 仍在 ⇒ 内层不空 ⇒ 段保留。
+        model.remove_ped_input(0).expect("删除最后一条直接子行人输入");
+        assert!(model.ped_inputs().is_empty());
+        let cleared = model.doc().to_xml();
+        assert!(cleared.contains("<pedInput areaId=\"9\"/>"), "嵌套同名节点不得被删: {cleared}");
+        assert!(cleared.contains("<pedInputs>"), "嵌套同名节点让内层不空 ⇒ 段保留: {cleared}");
+        let reread = NetworkEditModel::from_text(&cleared).expect("重读");
+        assert!(reread.ped_inputs().is_empty());
+    }
+
+    /// add 路径的上下文校验：`pedInputs` 读 `ped_areas`、`zebraCrossings` 读 `routes + ped_areas`；
+    /// 失败时 doc/视图/dirty 全不变；首错顺序与迁移前一致。
+    #[test]
+    fn nested_families_add_validation_uses_declared_context() {
+        let fixture = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas><pedInputs/><zebraCrossings/></pedInfos></root>"#;
+        let mut model = NetworkEditModel::from_text(fixture).expect("解析");
+        let before = model.doc().to_xml();
+
+        // pedInputs：areaId 引用检查首错先于 nodeId 范围检查。
+        assert_eq!(
+            model
+                .add_ped_input(PedInputEdit {
+                    area_id: 99,
+                    node_id: -1,
+                    start_time: 0,
+                    end_time: 5,
+                    volume: 1,
+                })
+                .unwrap_err(),
+            "行人输入引用不存在的行人区: 99"
+        );
+        assert_eq!(
+            model
+                .add_ped_input(PedInputEdit {
+                    area_id: 0,
+                    node_id: 0,
+                    start_time: 0,
+                    end_time: 5,
+                    volume: 1,
+                })
+                .unwrap_err(),
+            "行人输入引用不存在的行人区: 0"
+        );
+
+        let bad_zebra = |id: i32,
+                         node_id: i32,
+                         road_no: i32,
+                         upper: &str,
+                         connected: &str,
+                         a1: i32,
+                         a2: i32| ZebraCrossingEdit {
+            id,
+            node_id,
+            road_no,
+            light_durations_upper: upper.into(),
+            light_durations_lower: String::new(),
+            light_color: String::new(),
+            connected_areas: connected.into(),
+            area1_id: a1,
+            area2_id: a2,
+        };
+        // 首错顺序：四个文本的 XML 检查 → id → 路段 → area1/area2 → connectedAreas。
+        assert_eq!(
+            model
+                .add_zebra_crossing(bad_zebra(0, -1, 99, "\u{1}", "1,x", 99, 99))
+                .unwrap_err(),
+            "斑马线上行灯时长 含非法 XML 控制字符 U+0001"
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(0, 7, 1, "", "", 0, 0)).unwrap_err(),
+            "斑马线 id 必须为正整数: 0"
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(5, 7, 99, "", "", 0, 0)).unwrap_err(),
+            "斑马线引用不存在的路段: 99"
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(5, 7, 1, "", "", 99, 0)).unwrap_err(),
+            "斑马线 area1Id 引用不存在的行人区: 99"
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(5, 7, 1, "", "", 1, 99)).unwrap_err(),
+            "斑马线 area2Id 引用不存在的行人区: 99"
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(5, 7, 1, "", "1,x", 1, 0)).unwrap_err(),
+            "斑马线 connectedAreas 不是整数列表: \"1,x\""
+        );
+        assert_eq!(
+            model.add_zebra_crossing(bad_zebra(5, 7, 1, "", "1,99", 1, 0)).unwrap_err(),
+            "斑马线 connectedAreas 引用不存在的行人区: 99"
+        );
+
+        assert_eq!(model.doc().to_xml(), before, "全部失败后文档必须不变");
+        assert!(model.ped_inputs().is_empty() && model.zebra_crossings().is_empty());
+        assert!(!model.dirty());
+
+        // 上下文正路：引用存在的行人区与路段通过。
+        model
+            .add_ped_input(PedInputEdit {
+                area_id: 1,
+                node_id: 0,
+                start_time: 0,
+                end_time: 5,
+                volume: 1,
+            })
+            .expect("合法行人输入");
+        model.add_zebra_crossing(bad_zebra(5, 7, 1, "", " 1 ", 1, 0)).expect("合法斑马线");
+        assert!(model.dirty());
+        assert_eq!(model.ped_inputs().len(), 1);
+        assert_eq!(model.zebra_crossings().len(), 1);
+        let reread = NetworkEditModel::from_text(&model.doc().to_xml()).expect("重读");
+        assert_eq!(reread.ped_inputs(), model.ped_inputs());
+        // add 写盘时文本属性已 trim（` 1 ` → `1`），重读所得为 trim 后的值。
+        assert_eq!(reread.zebra_crossings().len(), 1);
+        assert_eq!(reread.zebra_crossings()[0].id, 5);
+        assert_eq!(reread.zebra_crossings()[0].connected_areas, "1");
+    }
 }
