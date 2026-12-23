@@ -19,9 +19,12 @@ pool_cleanup_check（清出机制），DOCUMENTATION_STANDARDS.md 作为「文�
    门禁表引用失效（删除/改名）被拦截。档位自适应：标准档项目（仓库无 `CODE_WIKI.md`）
    不分发 `doc_sync.py`，门禁表引用它时豁免脚本存在性——与 pre-commit.sh 的
    `[ -f CODE_WIKI.md ]` 跳过逻辑同构，模板门禁表可原样复制、无需按档位删行。
-4. **pre-commit 挂载**：`scripts/pre-commit.sh` 必须调用三道门禁脚本
+4. **pre-commit 挂载**：`scripts/pre-commit.sh` 必须**实际调用**三道门禁脚本
    （pool_cleanup_check / doc_sync / doc_standards_check）——新增门禁忘挂钩被拦截
-   （与检查 3 互补：表里写了但钩子没挂）。
+   （与检查 3 互补：表里写了但钩子没挂）。TD-258 起只认「实际调用 token」：逐行 shlex
+   切词（剥注释、引号整句成一个 token），解释器 token 后跟脚本名 / 行首直接可执行才算；
+   整行注释与 `echo "... scripts/x.py ..."` 这类提示语不计数（旧版按去掉注释行后的子串判，
+   删掉真正调用只留 echo 提示语仍绿——假绿）。
 5. **已知差异编号一致性**（批次 92）：`PROJECT_REFERENCE.md` §4 索引表的编号集合与
    `reference/known-differences*.md`（主文件 + 分卷）的顶级编号条目集合必须**逐号相同、各自无重复、
    并集连续 1..N** —— 手工追加 #N 时漏改一侧 / 跳号 / 重号由本检查拦截
@@ -39,7 +42,9 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 
 __all__ = ["REQUIRED_HOOKS", "check_standards", "main"]
@@ -362,21 +367,104 @@ def _check_known_difference_numbering(root: Path) -> list[str]:
     return violations
 
 
+def _is_interpreter_token(token: str) -> bool:
+    """该 token 是否像 Python 解释器（`$PY` / `${PY}` / `python*` / 路径尾段 `python*`）。"""
+    base = token.rsplit("/", 1)[-1].lower()
+    return base in ("$py", "${py}", "py") or base.startswith("python")
+
+
+def _hook_invocations(content: str) -> set[str]:
+    """pre-commit.sh 正文里**实际调用**的门禁脚本名集合（TD-258）。
+
+    只认两种形态：① 解释器 token 后紧跟脚本名 token；② 脚本名位于行首（直接可执行，
+    如 `./scripts/doc_standards_check.py --check`）。逐行 `shlex.split(..., comments=True)`
+    切词：行尾注释被剥掉，引号整段合成**一个** token ⇒ `echo "... scripts/doc_sync.py ..."`
+    这类提示语整句只是一个 token，不会被误当成调用（旧版按去注释行后的子串判定，删掉
+    真正调用只留 echo 提示语仍绿 —— 假绿，b197 探针复现、TD-258 立项）。
+    """
+    separators = ("&&", "||", ";", "then", "do", "!")
+    found: set[str] = set()
+    for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(stripped, comments=True)
+        except ValueError:
+            tokens = stripped.split()
+        for i, token in enumerate(tokens):
+            base = token.rsplit("/", 1)[-1]
+            if base not in REQUIRED_HOOKS:
+                continue
+            if i == 0 or _is_interpreter_token(tokens[i - 1]) or tokens[i - 1] in separators:
+                found.add(base)
+    return found
+
+
+def _hook_self_test() -> int:
+    """pre-commit 挂载判据自检（TD-258）：只认真实调用 token，提示语/注释不算。返回 0 通过 / 1 失败。"""
+    cases = [
+        # (标签, pre-commit 片段, 期望命中的门禁脚本名集合)
+        ("真实调用行", 'if ! "$PY" scripts/doc_sync.py --check; then\n  exit 1\nfi', {"doc_sync.py"}),
+        ("删调用只留 echo 提示语（TD-258 假绿反例）",
+         'echo "  标记漂移 ⇒ $PY scripts/doc_sync.py --write 后重新 add。" >&2', set()),
+        ("整行注释不计数", "# 2) doc_sync.py --check：机械标记与文件引用\n", set()),
+        ("引号包裹的脚本路径仍算调用",
+         'if ! "$PY" "$root/scripts/pool_cleanup_check.py" --check; then', {"pool_cleanup_check.py"}),
+        ("裸 echo 脚本名不算调用", "echo scripts/doc_sync.py", set()),
+        ("行首直接可执行算调用", "./scripts/doc_standards_check.py --check", {"doc_standards_check.py"}),
+    ]
+    bad = 0
+    for label, snippet, want in cases:
+        got = _hook_invocations(snippet)
+        if got != want:
+            print(f"[FAIL] 钩子自检 {label}: 实得 {sorted(got)}，期望 {sorted(want)}", file=sys.stderr)
+            bad += 1
+    # 端到端：把片段落成临时 scripts/pre-commit.sh 跑 _check_precommit_hooks（防「自检测的是
+    # helper、真正调用方却改回子串判」的脱节——b197 假绿就是子串判的 _check_precommit_hooks）。
+    e2e_cases = [
+        ("三道全挂 ⇒ 无违规",
+         'if ! "$PY" scripts/pool_cleanup_check.py --check; then\n  failed=1\nfi\n'
+         'if ! "$PY" scripts/doc_sync.py --check; then\n  failed=1\nfi\n'
+         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n', []),
+        ("删 doc_sync 实际调用只留 echo 提示语 ⇒ 点名 doc_sync",
+         'if ! "$PY" scripts/pool_cleanup_check.py --check; then\n  failed=1\nfi\n'
+         'if false; then\n'
+         '  echo "  标记漂移 ⇒ $PY scripts/doc_sync.py --write 后重新 add。" >&2\nfi\n'
+         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n', ["doc_sync.py"]),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "scripts").mkdir()
+        absent = _check_precommit_hooks("", root)
+        if absent != ["缺少 scripts/pre-commit.sh（pre-commit 钩子安装源，门禁挂载载体）"]:
+            print(f"[FAIL] 钩子自检 缺 pre-commit.sh 未报缺失: {absent}", file=sys.stderr)
+            bad += 1
+        for label, body, want_missing in e2e_cases:
+            (root / "scripts/pre-commit.sh").write_text(body, encoding="utf-8")
+            violations = _check_precommit_hooks("", root)
+            got_missing = [n for n in REQUIRED_HOOKS if any(f"未调用门禁脚本 {n}" in v for v in violations)]
+            if got_missing != want_missing:
+                print(f"[FAIL] 钩子自检 {label}: 实得缺失 {got_missing}，期望 {want_missing}"
+                      f"（violations={violations}）", file=sys.stderr)
+                bad += 1
+    if bad:
+        print(f"钩子自检失败 {bad} 项", file=sys.stderr)
+        return 1
+    print(f"[OK] 钩子自检通过：{len(cases)} 组 token 判据 + {len(e2e_cases) + 1} 组端到端"
+          f"（只认实际调用 token；echo 提示语/注释不计数）")
+    return 0
+
+
 def _check_precommit_hooks(text: str, root: Path) -> list[str]:
     violations: list[str] = []
     hook = root / PRE_COMMIT
     if not hook.is_file():
         return [f"缺少 {PRE_COMMIT}（pre-commit 钩子安装源，门禁挂载载体）"]
     content = hook.read_text(encoding="utf-8")
-    # 只认「实际调用行」：剔除整行注释后再比对。钩子体头部习惯逐条列出三道门禁
-    # 脚本名，若按全文子串判定，删掉真正的调用语句检查仍绿——那是绿而漏（本检查
-    # 的初版就是如此，被 falsify 实验打出来的真实缺陷）。
-    code_lines = [
-        line for line in content.splitlines() if not line.lstrip().startswith("#")
-    ]
-    code = "\n".join(code_lines)
+    invoked = _hook_invocations(content)
     for name in REQUIRED_HOOKS:
-        if name not in code:
+        if name not in invoked:
             violations.append(
                 f"pre-commit.sh 未调用门禁脚本 {name}——新增门禁须挂钩（scripts/install-hooks.bat 重装到 .git/hooks/pre-commit）"
             )
@@ -415,10 +503,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     # --check 为兼容既有 hook 引用而保留：恒执行检查，不改变行为
     ap.add_argument("--check", action="store_true", help="执行检查（默认即执行，兼容显式调用）")
-    ap.add_argument("--self-test", action="store_true", help="只跑体量判据自检（不碰仓库）")
+    ap.add_argument("--self-test", action="store_true", help="只跑体量判据与 pre-commit 挂载判据自检（不碰仓库）")
     args = ap.parse_args(argv)
     if args.self_test:
-        return _size_self_test()
+        size_rc = _size_self_test()
+        hook_rc = _hook_self_test()
+        return 1 if (size_rc or hook_rc) else 0
     root = Path(__file__).resolve().parent.parent
     violations = check_standards(root)
     warnings = _doc_size_findings(root)[1]

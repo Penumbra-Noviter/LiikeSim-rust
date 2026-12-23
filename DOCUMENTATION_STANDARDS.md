@@ -68,7 +68,7 @@
   `wiki/` / `reference/` / `devlog/` / `research/` / `benchmarks/`：**> 2000 行或 > 100 KB（102400 B）⇒ FAIL**；
   `DEV_LOG.md` > 500 行或 > 60 KB（61440 B）⇒ **提示**（不阻断，把滚动变成显式待办）；
   非 `devlog/` 文档 > 1600 行或 > 80 KB ⇒ **提示**「接近硬顶 / 分卷候选」。
-  自检：`python scripts/doc_standards_check.py --self-test`（8 组阈值两侧）。
+  自检：`python scripts/doc_standards_check.py --self-test`（8 组阈值两侧 + 9 组 pre-commit 挂载判据：6 组 token 判据 + 3 组端到端，只认实际调用 token，echo 提示语/注释不计数）。
 
 ### 2.2 `DEV_LOG.md`
 
@@ -117,7 +117,7 @@
 |------|--------|------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS/TECH_DEBT 清出机制：候选区只留开放条目、**复核关闭表**（节标题层级自适应 `##`/`###`、状态列按表头探测、无状态列变体由 J1 候选区∩关闭表编号互斥 / J2 关闭表 ≤60 行 / J3 表内编号唯一 三条补足、`\|` 转义感知）、活跃表无 ✅❌、归档索引上限、表格列数、脚注编号。门禁**成功时也打印判定面**（每道检查一行「命中（布局=X，判据=Y）/ 跳过（原因）」），未知布局仍 exit 0；`--self-test` 用 6 组临时夹具自检（合规 + 候选区状态 / 活跃表状态 / 重复标题 / J1 / 列数异常，CI 干净克隆可跑） |
 | `scripts/doc_sync.py --check` | pre-commit | CODE_WIKI 机械标记防漂移（`src_size` / `test_list` / 开关 / 工具四类）+ 文档里反引号包住的仓库相对路径存在性 + **文本卫生**（文档不得含 C0 控制字符（除 `\t\r\n`）或 U+FFFD —— 防 shell 转义吞字/乱码）+ **符号引用**（`src/<file>.rs::<sym>` 与「`src/<file>.rs` 的 `<sym>`」写法必须在该文件里有定义；`devlog/`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 等历史叙述豁免）。**覆盖面 = `scripts/doc_sync.py` 的 `DOCS`` 显式列举**（根文档 + `devlog/`、`reference/`、`wiki/` 分卷；2026-12-15 分卷后追加 `devlog/2026-12-batches89-75.md`、`devlog/2026-12-batches108-90.md` 与 `wiki/` 6 份新分卷；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md` 并新增 `devlog/2026-12-batches125-119.md` / `reference/known-differences-1-20.md` / `wiki/constraints.md`；随后新增 `reference/adr.md` / `wiki/switches.md`，当前共 41 份），不用 glob 动态发现。**标记区边界**：`check_refs` 对每份文档先剥离 `<!-- doc_sync:begin … end -->` 区块再取反引号引用 ⇒ `wiki/test-list.md`（**整份处于 `test_list` 标记区内**）的反引号路径**不进入校验面**；把它列进 `DOCS` 的价值是它自身作为被引用文件仍可校验存在性。去重对/出现次数随文档演进，以脚本实跑为准（不再手抄数字） |
-| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与根目录 `.md` 双向覆盖、门禁表脚本存在、pre-commit 确实挂了三道；**已知差异编号一致性**（批次 92）：`PROJECT_REFERENCE.md` §4 索引编号集合 == `reference/known-differences*.md`（主文件 + 分卷）顶级编号集合、各自无重复、并集连续 `1..N`（漏改一侧/跳号/重号即 FAIL，四类失败面已 Falsify）；**文档体量阈值**（`/retro` #6，2026-12-18）：扫根 `*.md` + `wiki/` + `reference/` + `devlog/` + `research/` + `benchmarks/`，硬顶 >2000 行或 >100 KB（102400 B）⇒ FAIL、`DEV_LOG.md` >500 行或 >60 KB（61440 B）⇒ 提示（不阻断）、非 `devlog/` 文档 >1600 行或 >80 KB ⇒ 提示「分卷候选」；`--self-test` 8 组阈值自检 |
+| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与根目录 `.md` 双向覆盖、门禁表脚本存在、pre-commit 确实挂了三道（**只认实际调用 token**，TD-258：逐行 shlex 切词后要求脚本名 token 紧跟解释器 token 或位于行首；整行注释与 `echo "... scripts/x.py ..."` 提示语不计数，删掉真实调用只留提示语即 FAIL）；**已知差异编号一致性**（批次 92）：`PROJECT_REFERENCE.md` §4 索引编号集合 == `reference/known-differences*.md`（主文件 + 分卷）顶级编号集合、各自无重复、并集连续 `1..N`（漏改一侧/跳号/重号即 FAIL，四类失败面已 Falsify）；**文档体量阈值**（`/retro` #6，2026-12-18）：扫根 `*.md` + `wiki/` + `reference/` + `devlog/` + `research/` + `benchmarks/`，硬顶 >2000 行或 >100 KB（102400 B）⇒ FAIL、`DEV_LOG.md` >500 行或 >60 KB（61440 B）⇒ 提示（不阻断）、非 `devlog/` 文档 >1600 行或 >80 KB ⇒ 提示「分卷候选」；`--self-test` 8 组阈值自检 + 9 组挂载判据自检（6 组 token + 3 组端到端） |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段（/retro #3，2026-12-18） | 公共 API 面收窄/删除守卫：比较两提交间 `src/` 显式 `pub` 项（保留可见性的规范化签名集合差）；被删除/收窄/改签名的项必须在提交说明用 `API-SURFACE: <name>` 行声明或在本次提交新增的 `.api-surface-allow` 行，否则 exit 1；提交说明声称「纯搬移」却删 public 项 ⇒ exit 1；`2` = 无法判定。不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项 |
 
 钩子体在 `scripts/pre-commit.sh`（入库，可 review），由 `scripts/install-hooks.bat` 复制到
