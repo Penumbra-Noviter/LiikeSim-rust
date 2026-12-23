@@ -79,14 +79,21 @@ src/
                  不改几何/拓扑与仿真解析路径（G1 零影响）；
                  私有子模块 `table_family`（ADR-20 阶段 2）：`declare_table_family!` 为
                  `trunkLine` / `droneRoute` / `queueCounter` / `expectedSpeed` / `greenbelt` / `transect` /
-                 `rsu` / `nonMotorizedVehInput` / `carInput` / `capturePoint` / `signalTiming` 十一族绑定形态、属性、模型字段与校验器。
+                 `rsu` / `nonMotorizedVehInput` / `carInput` / `capturePoint` / `signalTiming` /
+                 `pedAreas` / `pedInputs` / `zebraCrossings` 十四族绑定形态、属性、模型字段与校验器。
+                 行形态三选一：`root_last`、段内列表 `section("…")`、嵌套段
+                 `section("…") under "外层"`（批次 195 起 `pedInfos/*` 三族用嵌套形态：
+                 逐层清理空段、未知子节点保留）。声明可带 `remove_guard`（删除前钩子，
+                 `pedAreas` 读 `ped_inputs` 计数拒删被引用的行人区；`Err` 时文档/视图/dirty 不变）。
+                 `AttrKind::TrimmedText` 写侧 trim、空串移除属性，读侧原样（斑马线四个文本属性）。
                  后三族用 `OptionalI32` 处理缺省整数，非机动车输入的整数必填。后四族按 `LastRow` 在末行删除时移除整段（包括未知子节点）。
                  RSU 用 `LastValidTable` 取段内最后一条有效记录，先按同名直接子元素编号再筛选，删除后重选并保留未知节点。
                  `LocationXY` 取前两个可解析分量，写回单个 location 属性。
                  `carInput` 的 `read_order` 指定首错顺序，写回遵循属性声明顺序。独立配时导入另走严格解析。
                  绿化带点列使用 `Geom`，断面坐标使用 `Text`。根级主行与段内列表
                  分别由 `RootTable` / `SectionTable` 同步写入文档与视图，读写共用同名直接子元素遍历；
-                 校验器按需使用 `ValidateCtx`（`routes` / `lanes`）做外键检查。
+                 校验器按族声明的 `ctx: [字段…]` 子句取 `ValidateCtx` 上下文（`routes` / `lanes` /
+                 `ped_areas` / `ped_inputs`，未列出的切片为空；TD-255 收窄）。
   connector_geom.rs 连接器重建的纯几何（G4 / T-911C）：逐字复刻原版 `PolylineUtils.getCornerPoints`、
                  `Route.getLanePoint`、`Connector.setPointsGeom`、`ConnectorEventUtils.drawPath`
                  （直线 / 交点二次曲线 / 掉头三支）与 `ConnectorUtils.getQuadCurveLength`；
@@ -256,8 +263,8 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2227 |
 | `src/network_doc.rs` | 850 |
-| `src/network_edit/table_family.rs` | 1445 |
-| `src/network_edit.rs` | 8289 |
+| `src/network_edit/table_family.rs` | 1755 |
+| `src/network_edit.rs` | 8029 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -311,7 +318,7 @@ gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/benc
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **65564** |
+| **合计** | **65614** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

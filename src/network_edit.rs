@@ -623,9 +623,9 @@ impl NetworkEditModel {
         let transects = table_family::read_sectioned::<TransectEdit>(&doc)?;
         let queue_counters = table_family::read_sectioned::<QueueCounterEdit>(&doc)?;
         let expected_speeds = table_family::read_sectioned::<ExpectedSpeedEdit>(&doc)?;
-        let ped_areas = read_ped_areas(&doc)?;
-        let ped_inputs = read_ped_inputs(&doc)?;
-        let zebra_crossings = read_zebra_crossings(&doc)?;
+        let ped_areas = table_family::read_sectioned::<PedAreaEdit>(&doc)?;
+        let ped_inputs = table_family::read_sectioned::<PedInputEdit>(&doc)?;
+        let zebra_crossings = table_family::read_sectioned::<ZebraCrossingEdit>(&doc)?;
         let (trunk_line, trunk_line_index) =
             table_family::read_root_last::<TrunkLineEdit>(&doc)?;
         let drone_routes = table_family::read_sectioned::<DroneRouteEdit>(&doc)?;
@@ -2066,244 +2066,48 @@ impl NetworkEditModel {
 
     /// 新增行人区（写到 `<pedInfos>/<pedAreas>` 末尾；嵌套段不存在则创建）。
     pub fn add_ped_area(&mut self, area: PedAreaEdit) -> Result<(), String> {
-        self.validate_ped_area(&area, None)?;
-        let element = ped_area_element(&area);
-        let section = ensure_nested_section(&mut self.doc, "pedInfos", "pedAreas")?;
-        section.children.push(XmlNode::Element(element));
-        self.ped_areas.push(area);
-        self.dirty = true;
-        Ok(())
+        self.ped_area_table().add(area)
     }
 
     /// 按索引更新行人区（只改四个已知属性，未知属性/子元素原样保留）。
     pub fn update_ped_area(&mut self, index: usize, area: PedAreaEdit) -> Result<(), String> {
-        if index >= self.ped_areas.len() {
-            return Err(format!("行人区索引越界: {index}"));
-        }
-        self.validate_ped_area(&area, Some(index))?;
-        let element = nested_section_mut(&mut self.doc, "pedInfos", "pedAreas")
-            .and_then(|section| nth_child_element_mut(section, "area", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 area"))?;
-        apply_ped_area_attrs(element, &area);
-        self.ped_areas[index] = area;
-        self.dirty = true;
-        Ok(())
+        self.ped_area_table().update(index, area)
     }
 
-    /// 按索引删除行人区；被行人输入引用时拒绝（先删除/改绑引用方）。
+    /// 按索引删除行人区；被行人输入引用时拒绝（先删除/改绑引用方，`remove_guard` 在改文档前检查）。
     /// 删空子段移除 `<pedAreas>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
     pub fn remove_ped_area(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.ped_areas.len() {
-            return Err(format!("行人区索引越界: {index}"));
-        }
-        let area_id = self.ped_areas[index].id;
-        let refs = self
-            .ped_inputs
-            .iter()
-            .filter(|input| input.area_id == area_id)
-            .count();
-        if refs > 0 {
-            return Err(format!(
-                "行人区 {area_id} 仍被 {refs} 条行人输入引用，先删除/改绑行人输入"
-            ));
-        }
-        if !remove_nested_child_preserving_unknown(
-            &mut self.doc,
-            "pedInfos",
-            "pedAreas",
-            "area",
-            index,
-        ) {
-            return Err(format!("文档中找不到第 {index} 条 area"));
-        }
-        self.ped_areas.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_ped_area(&self, area: &PedAreaEdit, skip_index: Option<usize>) -> Result<(), String> {
-        if area.id <= 0 {
-            return Err(format!("行人区 id 必须为正整数: {}", area.id));
-        }
-        if self
-            .ped_areas
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.id == area.id)
-        {
-            return Err(format!("行人区编号 id 重复: {}", area.id));
-        }
-        if !area.length.is_finite() || area.length <= 0.0 {
-            return Err(format!("行人区 length 必须为有限正数: {}", area.length));
-        }
-        if !area.x.is_finite() || !area.y.is_finite() {
-            return Err(format!("行人区坐标必须为有限数: ({}, {})", area.x, area.y));
-        }
-        Ok(())
+        self.ped_area_table().remove(index)
     }
 
     /// 新增行人输入（写到 `<pedInfos>/<pedInputs>` 末尾；嵌套段不存在则创建）。
     pub fn add_ped_input(&mut self, input: PedInputEdit) -> Result<(), String> {
-        self.validate_ped_input(&input)?;
-        let element = ped_input_element(&input);
-        let section = ensure_nested_section(&mut self.doc, "pedInfos", "pedInputs")?;
-        section.children.push(XmlNode::Element(element));
-        self.ped_inputs.push(input);
-        self.dirty = true;
-        Ok(())
+        self.ped_input_table().add(input)
     }
 
     /// 按索引更新行人输入（只改五个已知属性，未知属性/子元素原样保留）。
     pub fn update_ped_input(&mut self, index: usize, input: PedInputEdit) -> Result<(), String> {
-        if index >= self.ped_inputs.len() {
-            return Err(format!("行人输入索引越界: {index}"));
-        }
-        self.validate_ped_input(&input)?;
-        let element = nested_section_mut(&mut self.doc, "pedInfos", "pedInputs")
-            .and_then(|section| nth_child_element_mut(section, "pedInput", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 pedInput"))?;
-        apply_ped_input_attrs(element, &input);
-        self.ped_inputs[index] = input;
-        self.dirty = true;
-        Ok(())
+        self.ped_input_table().update(index, input)
     }
 
     /// 按索引删除行人输入；删空子段移除 `<pedInputs>`，删空 `<pedInfos>` 移除该段（未知子节点保留）。
     pub fn remove_ped_input(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.ped_inputs.len() {
-            return Err(format!("行人输入索引越界: {index}"));
-        }
-        if !remove_nested_child_preserving_unknown(
-            &mut self.doc,
-            "pedInfos",
-            "pedInputs",
-            "pedInput",
-            index,
-        ) {
-            return Err(format!("文档中找不到第 {index} 条 pedInput"));
-        }
-        self.ped_inputs.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_ped_input(&self, input: &PedInputEdit) -> Result<(), String> {
-        if input.area_id <= 0 || !self.ped_areas.iter().any(|area| area.id == input.area_id) {
-            return Err(format!("行人输入引用不存在的行人区: {}", input.area_id));
-        }
-        if input.node_id < 0 {
-            return Err(format!("行人输入 nodeId 不能为负: {}", input.node_id));
-        }
-        if input.start_time < 0 {
-            return Err(format!("行人输入 startTime 不能为负: {}", input.start_time));
-        }
-        if input.end_time < input.start_time {
-            return Err(format!(
-                "行人输入 endTime 不能小于 startTime: {} < {}",
-                input.end_time, input.start_time
-            ));
-        }
-        if input.volume < 0 {
-            return Err(format!("行人输入 volume 不能为负: {}", input.volume));
-        }
-        Ok(())
+        self.ped_input_table().remove(index)
     }
 
     /// 新增斑马线（写到 `<pedInfos>/<zebraCrossings>` 末尾；嵌套段不存在则创建）。
     pub fn add_zebra_crossing(&mut self, crossing: ZebraCrossingEdit) -> Result<(), String> {
-        self.validate_zebra_crossing(&crossing, None)?;
-        let element = zebra_crossing_element(&crossing);
-        let section = ensure_nested_section(&mut self.doc, "pedInfos", "zebraCrossings")?;
-        section.children.push(XmlNode::Element(element));
-        self.zebra_crossings.push(crossing);
-        self.dirty = true;
-        Ok(())
+        self.zebra_crossing_table().add(crossing)
     }
 
     /// 按索引更新斑马线（只改九个已知属性；空的可选字符串移除对应属性）。
     pub fn update_zebra_crossing(&mut self, index: usize, crossing: ZebraCrossingEdit) -> Result<(), String> {
-        if index >= self.zebra_crossings.len() {
-            return Err(format!("斑马线索引越界: {index}"));
-        }
-        self.validate_zebra_crossing(&crossing, Some(index))?;
-        let element = nested_section_mut(&mut self.doc, "pedInfos", "zebraCrossings")
-            .and_then(|section| nth_child_element_mut(section, "zebraCrossing", index))
-            .ok_or_else(|| format!("文档中找不到第 {index} 条 zebraCrossing"))?;
-        apply_zebra_crossing_attrs(element, &crossing);
-        self.zebra_crossings[index] = crossing;
-        self.dirty = true;
-        Ok(())
+        self.zebra_crossing_table().update(index, crossing)
     }
 
     /// 按索引删除斑马线；删空子段/空 `<pedInfos>` 按层移除（未知子节点保留）。
     pub fn remove_zebra_crossing(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.zebra_crossings.len() {
-            return Err(format!("斑马线索引越界: {index}"));
-        }
-        if !remove_nested_child_preserving_unknown(
-            &mut self.doc,
-            "pedInfos",
-            "zebraCrossings",
-            "zebraCrossing",
-            index,
-        ) {
-            return Err(format!("文档中找不到第 {index} 条 zebraCrossing"));
-        }
-        self.zebra_crossings.remove(index);
-        self.dirty = true;
-        Ok(())
-    }
-
-    fn validate_zebra_crossing(
-        &self,
-        crossing: &ZebraCrossingEdit,
-        skip_index: Option<usize>,
-    ) -> Result<(), String> {
-        validate_xml_text(&crossing.light_durations_upper, "斑马线上行灯时长")?;
-        validate_xml_text(&crossing.light_durations_lower, "斑马线下行灯时长")?;
-        validate_xml_text(&crossing.light_color, "斑马线灯色")?;
-        validate_xml_text(&crossing.connected_areas, "斑马线连接区域")?;
-        if crossing.id <= 0 {
-            return Err(format!("斑马线 id 必须为正整数: {}", crossing.id));
-        }
-        if self
-            .zebra_crossings
-            .iter()
-            .enumerate()
-            .any(|(i, other)| Some(i) != skip_index && other.id == crossing.id)
-        {
-            return Err(format!("斑马线编号 id 重复: {}", crossing.id));
-        }
-        if crossing.node_id < 0 {
-            return Err(format!("斑马线 nodeId 不能为负: {}", crossing.node_id));
-        }
-        if !self.routes.iter().any(|route| route.road_no == crossing.road_no) {
-            return Err(format!("斑马线引用不存在的路段: {}", crossing.road_no));
-        }
-        for (area_id, label) in [
-            (crossing.area1_id, "area1Id"),
-            (crossing.area2_id, "area2Id"),
-        ] {
-            if area_id < 0 {
-                return Err(format!("斑马线 {label} 不能为负: {area_id}"));
-            }
-            if area_id > 0 && !self.ped_areas.iter().any(|area| area.id == area_id) {
-                return Err(format!("斑马线 {label} 引用不存在的行人区: {area_id}"));
-            }
-        }
-        let areas = crossing.connected_areas.trim();
-        if !areas.is_empty() {
-            for part in areas.split(',') {
-                let part = part.trim();
-                let Ok(area_id) = part.parse::<i32>() else {
-                    return Err(format!("斑马线 connectedAreas 不是整数列表: {:?}", crossing.connected_areas));
-                };
-                if area_id <= 0 || !self.ped_areas.iter().any(|area| area.id == area_id) {
-                    return Err(format!("斑马线 connectedAreas 引用不存在的行人区: {area_id}"));
-                }
-            }
-        }
-        Ok(())
+        self.zebra_crossing_table().remove(index)
     }
 
     /// 新增干线（写到 `<root>` 直接子元素末尾；已存在主 `trunkLine` 时拒绝）。
@@ -2521,8 +2325,12 @@ fn reject_duplicate_sections(doc: &NetworkDoc) -> Result<(), String> {
     Ok(())
 }
 
-/// `<pedInfos>` 下的嵌套表段名（与 `nested_section_mut` 的查找键一一对应）。
-const PED_NESTED_SECTIONS: &[&str] = &["pedAreas", "pedInputs", "zebraCrossings"];
+/// `<pedInfos>` 下的嵌套表段名（从三族声明的 `SECTION` 取，与 `nested_section_mut` 的查找键一一对应）。
+const PED_NESTED_SECTIONS: &[&str] = &[
+    <PedAreaEdit as table_family::SectionRow>::SECTION,
+    <PedInputEdit as table_family::SectionRow>::SECTION,
+    <ZebraCrossingEdit as table_family::SectionRow>::SECTION,
+];
 
 fn read_routes(doc: &NetworkDoc) -> Result<Vec<RouteEdit>, String> {
     let Some(section) = doc.section("routes") else {
@@ -3187,145 +2995,6 @@ fn remove_nested_child_preserving_unknown(
         remove_first_section(doc, outer);
     }
     removed
-}
-
-/// 读 `<pedInfos>/<pedAreas>/<area>`（文档顺序）。
-///
-/// 读取口径：`id` 必填整数、`length`/`x`/`y` 有限数缺省 0（原版 `Double.parseDouble` 缺属性会抛；
-/// 本实现读取宽松、写路径校验）；缺段返回空。
-fn read_ped_areas(doc: &NetworkDoc) -> Result<Vec<PedAreaEdit>, String> {
-    let Some(section) = nested_section(doc, "pedInfos", "pedAreas") else {
-        return Ok(Vec::new());
-    };
-    let mut areas = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "area" {
-            continue;
-        }
-        areas.push(PedAreaEdit {
-            id: required_i32(element, "id")?,
-            length: optional_f64(element, "length")?.unwrap_or(0.0),
-            x: optional_f64(element, "x")?.unwrap_or(0.0),
-            y: optional_f64(element, "y")?.unwrap_or(0.0),
-        });
-    }
-    Ok(areas)
-}
-
-fn ped_area_element(area: &PedAreaEdit) -> XmlElement {
-    let mut element = XmlElement::new("area");
-    apply_ped_area_attrs(&mut element, area);
-    element
-}
-
-fn apply_ped_area_attrs(element: &mut XmlElement, area: &PedAreaEdit) {
-    element.set_attr("id", area.id.to_string());
-    element.set_attr("length", area.length.to_string());
-    element.set_attr("x", area.x.to_string());
-    element.set_attr("y", area.y.to_string());
-}
-
-/// 读 `<pedInfos>/<pedInputs>/<pedInput>`（文档顺序）。
-///
-/// 读取口径：`areaId`/`startTime`/`endTime`/`volume` 必填整数、`nodeId` 缺省 0（原版空串按 0）；
-/// 缺段返回空。
-fn read_ped_inputs(doc: &NetworkDoc) -> Result<Vec<PedInputEdit>, String> {
-    let Some(section) = nested_section(doc, "pedInfos", "pedInputs") else {
-        return Ok(Vec::new());
-    };
-    let mut inputs = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "pedInput" {
-            continue;
-        }
-        inputs.push(PedInputEdit {
-            area_id: required_i32(element, "areaId")?,
-            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
-            start_time: required_i32(element, "startTime")?,
-            end_time: required_i32(element, "endTime")?,
-            volume: required_i32(element, "volume")?,
-        });
-    }
-    Ok(inputs)
-}
-
-fn ped_input_element(input: &PedInputEdit) -> XmlElement {
-    let mut element = XmlElement::new("pedInput");
-    apply_ped_input_attrs(&mut element, input);
-    element
-}
-
-fn apply_ped_input_attrs(element: &mut XmlElement, input: &PedInputEdit) {
-    element.set_attr("areaId", input.area_id.to_string());
-    element.set_attr("nodeId", input.node_id.to_string());
-    element.set_attr("startTime", input.start_time.to_string());
-    element.set_attr("endTime", input.end_time.to_string());
-    element.set_attr("volume", input.volume.to_string());
-}
-
-/// 读 `<pedInfos>/<zebraCrossings>/<zebraCrossing>`（文档顺序）。
-///
-/// 读取口径：`id` 必填整数、`nodeId/roadNo/area1Id/area2Id` 缺省 0（原版缺省/空按 0）、
-/// 四个字符串缺省空；缺段返回空。
-fn read_zebra_crossings(doc: &NetworkDoc) -> Result<Vec<ZebraCrossingEdit>, String> {
-    let Some(section) = nested_section(doc, "pedInfos", "zebraCrossings") else {
-        return Ok(Vec::new());
-    };
-    let mut crossings = Vec::new();
-    for node in &section.children {
-        let XmlNode::Element(element) = node else {
-            continue;
-        };
-        if element.name != "zebraCrossing" {
-            continue;
-        }
-        let text = |name: &str| element.attr(name).unwrap_or_default().to_string();
-        crossings.push(ZebraCrossingEdit {
-            id: required_i32(element, "id")?,
-            node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
-            road_no: optional_i32(element, "roadNo")?.unwrap_or(0),
-            light_durations_upper: text("lightDurationsUpper"),
-            light_durations_lower: text("lightDurationsLower"),
-            light_color: text("lightColor"),
-            connected_areas: text("connectedAreas"),
-            area1_id: optional_i32(element, "area1Id")?.unwrap_or(0),
-            area2_id: optional_i32(element, "area2Id")?.unwrap_or(0),
-        });
-    }
-    Ok(crossings)
-}
-
-fn zebra_crossing_element(crossing: &ZebraCrossingEdit) -> XmlElement {
-    let mut element = XmlElement::new("zebraCrossing");
-    apply_zebra_crossing_attrs(&mut element, crossing);
-    element
-}
-
-fn apply_zebra_crossing_attrs(element: &mut XmlElement, crossing: &ZebraCrossingEdit) {
-    element.set_attr("id", crossing.id.to_string());
-    element.set_attr("nodeId", crossing.node_id.to_string());
-    element.set_attr("roadNo", crossing.road_no.to_string());
-    for (name, value) in [
-        ("lightDurationsUpper", &crossing.light_durations_upper),
-        ("lightDurationsLower", &crossing.light_durations_lower),
-        ("lightColor", &crossing.light_color),
-        ("connectedAreas", &crossing.connected_areas),
-    ] {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            element.remove_attr(name);
-        } else {
-            element.set_attr(name, trimmed.to_string());
-        }
-    }
-    element.set_attr("area1Id", crossing.area1_id.to_string());
-    element.set_attr("area2Id", crossing.area2_id.to_string());
 }
 
 fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
@@ -7574,6 +7243,9 @@ mod tests {
         assert_section::<CarInputEdit>();
         assert_section::<CapturePointEdit>();
         assert_section::<SignalTimingEdit>();
+        assert_section::<PedAreaEdit>();
+        assert_section::<PedInputEdit>();
+        assert_section::<ZebraCrossingEdit>();
 
         fn schema(attrs: &'static [AttrDecl]) -> Vec<(&'static str, AttrKind)> {
             attrs.iter().map(|decl| (decl.attr, decl.kind)).collect()
@@ -7693,6 +7365,60 @@ mod tests {
                 ("nodeId", AttrKind::RequiredI32),
             ]
         );
+        assert_eq!(
+            schema(ExpectedSpeedEdit::ATTRS),
+            [
+                ("id", AttrKind::RequiredI32),
+                ("startTime", AttrKind::RequiredI32),
+                ("endTime", AttrKind::RequiredI32),
+                ("roadNo", AttrKind::RequiredI32),
+                ("laneNo", AttrKind::RequiredI32),
+                ("esNo", AttrKind::RequiredI32),
+                ("esName", AttrKind::Text),
+                ("location", AttrKind::OptionalF64),
+                ("esDistribution1", AttrKind::Text),
+                ("esDistribution2", AttrKind::Text),
+                ("esDistribution3", AttrKind::Text),
+                ("esDistribution4", AttrKind::Text),
+                ("esDistribution5", AttrKind::Text),
+                ("esDistribution6", AttrKind::Text),
+                ("nodeId", AttrKind::RequiredI32),
+            ]
+        );
+        // 批次 195（T-949G）：`pedInfos/*` 嵌套三族的属性名、顺序与口径（含 TrimmedText）。
+        assert_eq!(
+            schema(PedAreaEdit::ATTRS),
+            [
+                ("id", AttrKind::RequiredI32),
+                ("length", OptionalF64),
+                ("x", OptionalF64),
+                ("y", OptionalF64),
+            ]
+        );
+        assert_eq!(
+            schema(PedInputEdit::ATTRS),
+            [
+                ("areaId", AttrKind::RequiredI32),
+                ("nodeId", OptionalI32),
+                ("startTime", AttrKind::RequiredI32),
+                ("endTime", AttrKind::RequiredI32),
+                ("volume", AttrKind::RequiredI32),
+            ]
+        );
+        assert_eq!(
+            schema(ZebraCrossingEdit::ATTRS),
+            [
+                ("id", AttrKind::RequiredI32),
+                ("nodeId", OptionalI32),
+                ("roadNo", OptionalI32),
+                ("lightDurationsUpper", AttrKind::TrimmedText),
+                ("lightDurationsLower", AttrKind::TrimmedText),
+                ("lightColor", AttrKind::TrimmedText),
+                ("connectedAreas", AttrKind::TrimmedText),
+                ("area1Id", OptionalI32),
+                ("area2Id", OptionalI32),
+            ]
+        );
         assert_eq!(TrunkLineEdit::TAG, "trunkLine");
         assert_eq!(DroneRouteEdit::TAG, "droneRoute");
         assert_eq!(DroneRouteEdit::SECTION, "droneRoutes");
@@ -7700,6 +7426,20 @@ mod tests {
         assert_eq!(QueueCounterEdit::SECTION, "queueCounters");
         assert_eq!(ExpectedSpeedEdit::TAG, "expectedSpeed");
         assert_eq!(ExpectedSpeedEdit::SECTION, "expectedSpeeds");
+        // 批次 195（T-949G）：嵌套三族的标签/段名/外层段名 + 删除前钩子声明面。
+        assert_eq!(PedAreaEdit::TAG, "area");
+        assert_eq!(PedAreaEdit::SECTION, "pedAreas");
+        assert_eq!(PedAreaEdit::OUTER, Some("pedInfos"));
+        assert_eq!(PedInputEdit::TAG, "pedInput");
+        assert_eq!(PedInputEdit::SECTION, "pedInputs");
+        assert_eq!(PedInputEdit::OUTER, Some("pedInfos"));
+        assert_eq!(ZebraCrossingEdit::TAG, "zebraCrossing");
+        assert_eq!(ZebraCrossingEdit::SECTION, "zebraCrossings");
+        assert_eq!(ZebraCrossingEdit::OUTER, Some("pedInfos"));
+        assert_eq!(DroneRouteEdit::OUTER, None, "顶层族 OUTER 缺省 None");
+        assert!(PedAreaEdit::REMOVE_GUARD.is_some(), "pedAreas 声明了删除前引用检查");
+        assert!(PedInputEdit::REMOVE_GUARD.is_none());
+        assert!(ZebraCrossingEdit::REMOVE_GUARD.is_none());
     }
 
     /// T-949A 逐字节 golden：表族读路径迁移前后保存出的 XML 必须完全相同。

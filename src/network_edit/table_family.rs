@@ -10,11 +10,12 @@
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
-    NmvInputEdit, RsuEdit,
+    NmvInputEdit, PedAreaEdit, PedInputEdit, RsuEdit, ZebraCrossingEdit,
     CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32, remove_section_child,
     validate_signal_timing_fields,
     DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
-    TrunkLineEdit, ensure_section, optional_f64, remove_section_child_preserving_unknown,
+    TrunkLineEdit, ensure_nested_section, ensure_section, nested_section, nested_section_mut,
+    optional_f64, remove_nested_child_preserving_unknown, remove_section_child_preserving_unknown,
     GreenbeltEdit, TransectEdit, format_geom, parse_geom_points, required_i32,
     validate_geom_points_labeled, validate_xml_text,
 };
@@ -47,6 +48,9 @@ pub(super) enum AttrKind {
     Geom,
     /// 自由文本：缺失 ⇒ 空串；读入与写回都**原样**（不 trim、不规范化，转义在渲染层）。
     Text,
+    /// 可选自由文本：读入原样；写回时 trim，trim 后为空则**移除属性**、否则写 trim 后的值
+    /// （斑马线四个可选灯色/区域属性，`apply_zebra_crossing_attrs` 原有口径）。
+    TrimmedText,
 }
 
 /// 一条属性声明：XML 属性名 + 读口径/写回格式。
@@ -99,26 +103,96 @@ pub(super) enum SectionCleanup {
     LastRow,
 }
 
-/// 形态标记：顶层段内行列表（`<root><段><行 .../>…</段></root>`）；段缺失 ⇒ 空表。
+/// 形态标记：段内行列表（顶层 `<root><段><行 .../>…</段></root>`，或嵌套
+/// `<root><外层><段><行 .../>…</段></外层></root>`）；段缺失 ⇒ 空表。
 ///
-/// 与 [`RootLastRow`] 互斥，只由 `declare_table_family!` 的 `shape: section("…")` 生成。
+/// 与 [`RootLastRow`] 互斥，只由 `declare_table_family!` 的 `shape: section("…")`
+/// （顶层）或 `shape: section("…") under "外层"`（嵌套）生成。
 pub(super) trait SectionRow: TableRow<Parsed = Result<Self, String>> {
-    /// 行所在顶层段名（如 `"droneRoutes"`）。
+    /// 行所在段名（顶层段名，或 `OUTER` 下的嵌套子段名，如 `"droneRoutes"` / `"pedAreas"`）。
     const SECTION: &'static str;
-    /// 何时连同根下的段一起删除。
+    /// 嵌套子段的外层段名（`<root><pedInfos><pedAreas>` ⇒ `Some("pedInfos")`）；顶层段为 `None`。
+    const OUTER: Option<&'static str> = None;
+    /// 何时连同段一起删除（仅顶层段；嵌套族的逐层清理规则固定为保留未知子节点）。
     const CLEANUP: SectionCleanup = SectionCleanup::Empty;
+    /// 删除前检查（如被其他表引用的行不可删）：`(待删行, 本表所有行, 模型上下文)`。
+    ///
+    /// `SectionTable::remove` 在索引检查之后、改文档之前调用；返回 `Err` 时文档、视图、dirty 均不变。
+    const REMOVE_GUARD: Option<fn(&Self, &[Self], &ValidateCtx<'_>) -> Result<(), String>> = None;
 }
 
-/// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道）。
+/// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道 / 行人区 / 行人输入）。
 ///
-/// `SectionTable` / `RootTable` 在构造时从模型字段借出这两个切片，校验器据此检查外键引用
-/// （`roadNo` 必须命中 `routes`；`laneNo` 必须命中 `lanes`）。它们与 `doc`/`rows`/`dirty`
-/// 是互斥字段，宏生成的 accessor 在同一次字段拆分借用里一并借出。
+/// **按族声明所需上下文**（TD-255）：宏的 `ctx: […]` 子句决定填充哪些切片，未列出的留给
+/// [`ValidateCtx::EMPTY`]（空切片）。切片与 `doc`/`rows`/`dirty` 是互斥字段，宏生成的 accessor
+/// 在同一次字段拆分借用里一并借出；本族自己的切片不会出现在 `ctx` 里（同字段不能同时可变 + 共享借用，
+/// 本族行数据经校验器的 `rows` 参数传入）。
+#[derive(Clone, Copy)]
 pub(super) struct ValidateCtx<'a> {
     /// 模型的路段视图（外键 `roadNo` 的合法集合）。
     pub(super) routes: &'a [RouteEdit],
     /// 模型的车道视图（外键 `roadNo` + `laneNo` 的合法集合）。
     pub(super) lanes: &'a [LaneEdit],
+    /// 模型的行人区视图（`pedInput.areaId` / `zebraCrossing.area1Id/area2Id/connectedAreas` 的合法集合）。
+    pub(super) ped_areas: &'a [PedAreaEdit],
+    /// 模型的行人输入视图（`remove_ped_area` 的引用检查读取它）。
+    pub(super) ped_inputs: &'a [PedInputEdit],
+}
+
+impl<'a> ValidateCtx<'a> {
+    /// 空上下文：未在族声明 `ctx: […]` 里列出的切片一律为空。
+    pub(super) const EMPTY: Self = Self {
+        routes: &[],
+        lanes: &[],
+        ped_areas: &[],
+        ped_inputs: &[],
+    };
+}
+
+/// 段引用：顶层走 `doc.section`，声明了 `under` 的嵌套族走 `<outer>/<inner>`。
+fn section_for<T: SectionRow>(doc: &NetworkDoc) -> Option<&XmlElement> {
+    match T::OUTER {
+        Some(outer) => nested_section(doc, outer, T::SECTION),
+        None => doc.section(T::SECTION),
+    }
+}
+
+fn section_mut_for<T: SectionRow>(doc: &mut NetworkDoc) -> Option<&mut XmlElement> {
+    match T::OUTER {
+        Some(outer) => nested_section_mut(doc, outer, T::SECTION),
+        None => doc.section_mut(T::SECTION),
+    }
+}
+
+fn ensure_section_for<T: SectionRow>(doc: &mut NetworkDoc) -> Result<&mut XmlElement, String> {
+    match T::OUTER {
+        Some(outer) => ensure_nested_section(doc, outer, T::SECTION),
+        None => ensure_section(doc, T::SECTION),
+    }
+}
+
+/// 删除段内第 `index` 条同名行：
+/// - 顶层族按 `CLEANUP` 选择 `Empty`（保留未知子节点）或 `LastRow`（旧表规则）；
+/// - 嵌套族逐层清理：删空内段移除内段，再删空外层移除外层；任一层还有未知子节点就保留
+///   （与迁移前的 `remove_nested_child_preserving_unknown` 逐字一致）。
+fn remove_section_child_for<T: SectionRow>(doc: &mut NetworkDoc, index: usize) -> bool {
+    match (T::OUTER, T::CLEANUP) {
+        (Some(outer), _) => {
+            remove_nested_child_preserving_unknown(doc, outer, T::SECTION, T::TAG, index)
+        }
+        (None, SectionCleanup::Empty) => {
+            remove_section_child_preserving_unknown(doc, T::SECTION, T::TAG, index)
+        }
+        (None, SectionCleanup::LastRow) => remove_section_child(doc, T::SECTION, T::TAG, index),
+    }
+}
+
+/// 删除前检查：本族声明了 `remove_guard` 时先跑它，`Err` 直接返回（不动文档/视图/dirty）。
+fn run_remove_guard<T: SectionRow>(rows: &[T], index: usize, ctx: &ValidateCtx<'_>) -> Result<(), String> {
+    match T::REMOVE_GUARD {
+        Some(guard) => guard(&rows[index], rows, ctx),
+        None => Ok(()),
+    }
 }
 
 /// 同名直接子元素的唯一遍历口径。序号用于行视图，物理位置用于修改与删除。
@@ -312,7 +386,7 @@ impl<T: SectionRow> SectionTable<'_, T> {
     /// 校验通过后才创建缺失段。
     pub(super) fn add(self, row: T) -> Result<(), String> {
         (self.validate)(&row, self.rows, None, &self.ctx)?;
-        let section = ensure_section(self.doc, T::SECTION)?;
+        let section = ensure_section_for::<T>(self.doc)?;
         section.children.push(XmlNode::Element(row_element(&row)));
         self.rows.push(row);
         *self.dirty = true;
@@ -323,7 +397,7 @@ impl<T: SectionRow> SectionTable<'_, T> {
     pub(super) fn update(self, index: usize, row: T) -> Result<(), String> {
         self.check_index(index)?;
         (self.validate)(&row, self.rows, Some(index), &self.ctx)?;
-        let element = self.doc.section_mut(T::SECTION)
+        let element = section_mut_for::<T>(self.doc)
             .and_then(|section| nth_child_element_mut(section, T::TAG, index))
             .ok_or_else(|| missing::<T>(index))?;
         row.write_attrs(element);
@@ -332,14 +406,13 @@ impl<T: SectionRow> SectionTable<'_, T> {
         Ok(())
     }
 
-    /// 按族声明决定删除末行后是否保留含未知节点的段。
+    /// 索引检查 → 族声明的删除前检查（引用保护等）→ 按声明形态删除（含嵌套逐层清理）。
+    ///
+    /// 任一步失败都返回 `Err` 且不改文档、不改视图、不置脏。
     pub(super) fn remove(self, index: usize) -> Result<(), String> {
         self.check_index(index)?;
-        let remove = match T::CLEANUP {
-            SectionCleanup::Empty => remove_section_child_preserving_unknown,
-            SectionCleanup::LastRow => remove_section_child,
-        };
-        if !remove(self.doc, T::SECTION, T::TAG, index) {
+        run_remove_guard::<T>(self.rows, index, &self.ctx)?;
+        if !remove_section_child_for::<T>(self.doc, index) {
             return Err(missing::<T>(index));
         }
         self.rows.remove(index);
@@ -748,6 +821,146 @@ fn validate_expected_speed(
     Ok(())
 }
 
+/// `pedArea` 校验：id 正整数且唯一、`length` 有限正数、坐标有限。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_ped_area` 逐字一致。
+fn validate_ped_area(
+    area: &PedAreaEdit,
+    rows: &[PedAreaEdit],
+    skip_index: Option<usize>,
+    _ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    if area.id <= 0 {
+        return Err(format!("行人区 id 必须为正整数: {}", area.id));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.id == area.id)
+    {
+        return Err(format!("行人区编号 id 重复: {}", area.id));
+    }
+    if !area.length.is_finite() || area.length <= 0.0 {
+        return Err(format!("行人区 length 必须为有限正数: {}", area.length));
+    }
+    if !area.x.is_finite() || !area.y.is_finite() {
+        return Err(format!("行人区坐标必须为有限数: ({}, {})", area.x, area.y));
+    }
+    Ok(())
+}
+
+/// 删除前检查（ADR-20 阶段 2 引擎扩展 ③）：仍被 `pedInputs` 引用的行人区不可删。
+///
+/// 引用计数与错误串与迁移前 `NetworkEditModel::remove_ped_area` 逐字一致；
+/// 钩子在 `SectionTable::remove` 的索引检查之后、改文档之前运行。
+fn guard_ped_area_removal(
+    area: &PedAreaEdit,
+    _rows: &[PedAreaEdit],
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    let refs = ctx
+        .ped_inputs
+        .iter()
+        .filter(|input| input.area_id == area.id)
+        .count();
+    if refs > 0 {
+        return Err(format!(
+            "行人区 {} 仍被 {refs} 条行人输入引用，先删除/改绑行人输入",
+            area.id
+        ));
+    }
+    Ok(())
+}
+
+/// `pedInput` 校验：`areaId` 必须引用存在的行人区（读 `ctx.ped_areas`），其余字段范围。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_ped_input` 逐字一致。
+fn validate_ped_input(
+    input: &PedInputEdit,
+    _rows: &[PedInputEdit],
+    _index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    if input.area_id <= 0 || !ctx.ped_areas.iter().any(|area| area.id == input.area_id) {
+        return Err(format!("行人输入引用不存在的行人区: {}", input.area_id));
+    }
+    if input.node_id < 0 {
+        return Err(format!("行人输入 nodeId 不能为负: {}", input.node_id));
+    }
+    if input.start_time < 0 {
+        return Err(format!("行人输入 startTime 不能为负: {}", input.start_time));
+    }
+    if input.end_time < input.start_time {
+        return Err(format!(
+            "行人输入 endTime 不能小于 startTime: {} < {}",
+            input.end_time, input.start_time
+        ));
+    }
+    if input.volume < 0 {
+        return Err(format!("行人输入 volume 不能为负: {}", input.volume));
+    }
+    Ok(())
+}
+
+/// `zebraCrossing` 校验：先四个文本属性的 XML 合法性，再 id/重复/nodeId/路段/角落区/
+/// `connectedAreas` 整数列表（读 `ctx.routes` 与 `ctx.ped_areas`）。
+///
+/// 校验顺序与错误串与迁移前 `NetworkEditModel::validate_zebra_crossing` 逐字一致。
+fn validate_zebra_crossing(
+    crossing: &ZebraCrossingEdit,
+    rows: &[ZebraCrossingEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&crossing.light_durations_upper, "斑马线上行灯时长")?;
+    validate_xml_text(&crossing.light_durations_lower, "斑马线下行灯时长")?;
+    validate_xml_text(&crossing.light_color, "斑马线灯色")?;
+    validate_xml_text(&crossing.connected_areas, "斑马线连接区域")?;
+    if crossing.id <= 0 {
+        return Err(format!("斑马线 id 必须为正整数: {}", crossing.id));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.id == crossing.id)
+    {
+        return Err(format!("斑马线编号 id 重复: {}", crossing.id));
+    }
+    if crossing.node_id < 0 {
+        return Err(format!("斑马线 nodeId 不能为负: {}", crossing.node_id));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == crossing.road_no) {
+        return Err(format!("斑马线引用不存在的路段: {}", crossing.road_no));
+    }
+    for (area_id, label) in [
+        (crossing.area1_id, "area1Id"),
+        (crossing.area2_id, "area2Id"),
+    ] {
+        if area_id < 0 {
+            return Err(format!("斑马线 {label} 不能为负: {area_id}"));
+        }
+        if area_id > 0 && !ctx.ped_areas.iter().any(|area| area.id == area_id) {
+            return Err(format!("斑马线 {label} 引用不存在的行人区: {area_id}"));
+        }
+    }
+    let areas = crossing.connected_areas.trim();
+    if !areas.is_empty() {
+        for part in areas.split(',') {
+            let part = part.trim();
+            let Ok(area_id) = part.parse::<i32>() else {
+                return Err(format!(
+                    "斑马线 connectedAreas 不是整数列表: {:?}",
+                    crossing.connected_areas
+                ));
+            };
+            if area_id <= 0 || !ctx.ped_areas.iter().any(|area| area.id == area_id) {
+                return Err(format!("斑马线 connectedAreas 引用不存在的行人区: {area_id}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 读 [`RootLastRow`] 族：`<root>` 直接子元素中的同名元素取**最后一条**。
 ///
 /// 返回 `(最后一条的视图, 该条在同名元素里的序号（0 基）)`；无同名元素 ⇒ `(None, 0)`。
@@ -766,10 +979,12 @@ pub(super) fn read_root_last<T: RootLastRow>(doc: &NetworkDoc) -> Result<(Option
 
 /// 读 [`SectionRow`] 族：段内同名行按文档顺序读取；段缺失 ⇒ 空表。
 ///
+/// 顶层族查 `<root><SECTION>`，`OUTER = Some(外层)` 的嵌套族查 `<root><外层><SECTION>`。
+///
 /// # Errors
 /// 任一行读取失败即返回错误。
 pub(super) fn read_sectioned<T: SectionRow>(doc: &NetworkDoc) -> Result<Vec<T>, String> {
-    let Some(section) = doc.section(T::SECTION) else {
+    let Some(section) = section_for::<T>(doc) else {
         return Ok(Vec::new());
     };
     matching_children(section, T::TAG)
@@ -825,6 +1040,9 @@ macro_rules! read_field {
     ($element:expr, $attr:literal, Text) => {
         $element.attr($attr).unwrap_or_default().to_string()
     };
+    ($element:expr, $attr:literal, TrimmedText) => {
+        $element.attr($attr).unwrap_or_default().to_string()
+    };
 }
 
 /// 单字段写回：`kind` 决定写回格式（整数/数值走 `to_string`，文本原样克隆）。
@@ -840,6 +1058,14 @@ macro_rules! write_field {
     ($element:expr, $attr:literal, Text, $value:expr) => {
         $element.set_attr($attr, $value.clone())
     };
+    ($element:expr, $attr:literal, TrimmedText, $value:expr) => {{
+        let trimmed = $value.trim();
+        if trimmed.is_empty() {
+            $element.remove_attr($attr);
+        } else {
+            $element.set_attr($attr, trimmed.to_string());
+        }
+    }};
     // 数值和布尔值只在读侧区分容错策略。
     ($element:expr, $attr:literal, $scalar:ident, $value:expr) => {
         $element.set_attr($attr, $value.to_string())
@@ -848,8 +1074,10 @@ macro_rules! write_field {
 
 /// 一个表族只声明一次：生成 `TableRow` 的 `ATTRS` + 读/写两向 glue，并按形态生成标记 impl。
 ///
-/// 可选的 `write` 子句绑定模型字段和校验器，省略时只生成行编解码与形态标记。
-/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名"), attrs: [字段: "属性" => 口径, …] });`
+/// 可选的 `write` 子句绑定模型字段和校验器，省略时只生成行编解码与形态标记；
+/// 与 `write:` 同组的 `ctx: [字段…]` 声明该校验器（及删除前钩子）需要哪些模型上下文切片
+/// （其余切片为空，见 [`ValidateCtx`]）。
+/// 语法：`declare_table_family!(行类型 { tag: "标签", shape: root_last | section("段名") [under "外层"], [cleanup: …,] [remove_guard: 函数,] [write: 访问器(字段, "标签") => 校验器, ctx: [字段…],] attrs: [字段: "属性" => 口径, …] });`
 /// —— 声明顺序即写回顺序，字段名与属性名的对应只在这里出现一次；
 /// `section_last_valid` 另绑定候选行判据，支持以 `x + y` 表示单属性对应两个字段。
 macro_rules! declare_table_family {
@@ -859,6 +1087,7 @@ macro_rules! declare_table_family {
             shape: section_last_valid($section:literal, $eligible:ident),
             errors: ($absent:literal, $duplicate:literal),
             write: $access:ident($current:ident, $index:ident) => $validate:ident,
+            ctx: [$($ctx_field:ident),* $(,)?],
             attrs: [ $( $field:ident $(+ $second:ident)? : $attr:literal => $kind:ident ),+ $(,)? ]
         }
     ) => {
@@ -888,7 +1117,7 @@ macro_rules! declare_table_family {
                     current: &mut self.$current,
                     index: &mut self.$index,
                     dirty: &mut self.dirty,
-                    ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
+                    ctx: ValidateCtx { $( $ctx_field: &self.$ctx_field, )* ..ValidateCtx::EMPTY },
                     validate: $validate,
                 }
             }
@@ -898,7 +1127,10 @@ macro_rules! declare_table_family {
         $row:ty {
             tag: $tag:literal,
             shape: root_last,
-            $(write: $access:ident($current:ident, $index:ident) => $validate:ident,)?
+            $(
+                write: $access:ident($current:ident, $index:ident) => $validate:ident,
+                ctx: [$($ctx_field:ident),* $(,)?],
+            )?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
@@ -916,7 +1148,7 @@ macro_rules! declare_table_family {
                         current: &mut self.$current,
                         index: &mut self.$index,
                         dirty: &mut self.dirty,
-                        ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
+                        ctx: ValidateCtx { $( $ctx_field: &self.$ctx_field, )* ..ValidateCtx::EMPTY },
                         validate: $validate,
                     }
                 }
@@ -926,9 +1158,13 @@ macro_rules! declare_table_family {
     (
         $row:ty {
             tag: $tag:literal,
-            shape: section($section:literal),
+            shape: section($section:literal) $(under $outer:literal)?,
             $(cleanup: $cleanup:ident,)?
-            $(write: $access:ident($rows:ident, $label:literal) => $validate:ident,)?
+            $(remove_guard: $guard:ident,)?
+            $(
+                write: $access:ident($rows:ident, $label:literal) => $validate:ident,
+                ctx: [$($ctx_field:ident),* $(,)?],
+            )?
             $(read_order: [$($order:ident),+ $(,)?],)?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
@@ -940,7 +1176,9 @@ macro_rules! declare_table_family {
         });
         impl SectionRow for $row {
             const SECTION: &'static str = $section;
+            const OUTER: Option<&'static str> = declare_table_family!(@outer $($outer)?);
             $(const CLEANUP: SectionCleanup = SectionCleanup::$cleanup;)?
+            $(const REMOVE_GUARD: Option<fn(&Self, &[Self], &ValidateCtx<'_>) -> Result<(), String>> = Some($guard);)?
         }
         $(
             impl NetworkEditModel {
@@ -951,13 +1189,16 @@ macro_rules! declare_table_family {
                         rows: &mut self.$rows,
                         dirty: &mut self.dirty,
                         label: $label,
-                        ctx: ValidateCtx { routes: &self.routes, lanes: &self.lanes },
+                        ctx: ValidateCtx { $( $ctx_field: &self.$ctx_field, )* ..ValidateCtx::EMPTY },
                         validate: $validate,
                     }
                 }
             }
         )?
     };
+    // 内部臂：`under` 子句缺省 ⇒ 顶层段（`OUTER = None`）。
+    (@outer) => { None };
+    (@outer $outer:literal) => { Some($outer) };
     // 内部臂：只展开 `TableRow`（形态 impl 由上面的公开臂按 `shape` 追加）。
     (
         @row $row:ty {
@@ -1008,6 +1249,7 @@ declare_table_family! {
         shape: section_last_valid("rsus", rsu_eligible),
         errors: ("当前路网没有 RSU", "已存在主 RSU；请修改或先删除"),
         write: rsu_table(rsu, rsu_index) => validate_rsu,
+        ctx: [routes],
         attrs: [
             name: "rsuName" => Text,
             rsu_no: "rsuNo" => I32OrOne,
@@ -1025,6 +1267,7 @@ declare_table_family! {
         shape: section("nonMotorizedVehicles"),
         cleanup: LastRow,
         write: nmv_table(nmv_inputs, "NMV 输入") => validate_nmv_input,
+        ctx: [routes],
         attrs: [
             start_time: "startTime" => RequiredI32,
             end_time: "endTime" => RequiredI32,
@@ -1042,6 +1285,7 @@ declare_table_family! {
         shape: section("carInputs"),
         cleanup: LastRow,
         write: car_input_table(car_inputs, "车辆输入") => validate_car_input,
+        ctx: [routes],
         // 旧实现优先报告 cino、roadNo、nodeId 的错误，写回则以 startTime 开头。
         read_order: [cino, ci_name, road_no, node_id, start_time, end_time, volume,
                      big_car_ratio, mid_car_ratio, small_car_ratio],
@@ -1066,6 +1310,7 @@ declare_table_family! {
         shape: section("dataCapturePoints"),
         cleanup: LastRow,
         write: capture_point_table(capture_points, "采集点") => validate_capture_point,
+        ctx: [routes, lanes],
         attrs: [
             dc_no: "dcNo" => OptionalI32,
             dc_name: "dcName" => Text,
@@ -1083,6 +1328,7 @@ declare_table_family! {
         shape: section("signalTimings"),
         cleanup: LastRow,
         write: signal_timing_table(signal_timings, "信号配时") => validate_signal_timing,
+        ctx: [],
         attrs: [
             node_id: "nodeId" => OptionalI32,
             phase_no: "phaseNo" => OptionalI32,
@@ -1103,6 +1349,7 @@ declare_table_family! {
         tag: "trunkLine",
         shape: root_last,
         write: trunk_table(trunk_line, trunk_line_index) => validate_trunk_line,
+        ctx: [],
         attrs: [
             trunk_no: "trunkNo" => RequiredI32,
             trunk_name: "trunkName" => Text,
@@ -1119,6 +1366,7 @@ declare_table_family! {
         tag: "droneRoute",
         shape: section("droneRoutes"),
         write: drone_table(drone_routes, "无人机航线") => validate_drone_route,
+        ctx: [],
         attrs: [
             start_time: "startTime" => RequiredI32,
             end_time: "endTime" => RequiredI32,
@@ -1137,6 +1385,7 @@ declare_table_family! {
         tag: "greenbelt",
         shape: section("greenbelts"),
         write: greenbelt_table(greenbelts, "绿化带") => validate_greenbelt,
+        ctx: [],
         attrs: [
             num: "num" => RequiredI32,
             geom: "geom" => Geom,
@@ -1150,6 +1399,7 @@ declare_table_family! {
         tag: "transect",
         shape: section("transects"),
         write: transect_table(transects, "断面") => validate_transect,
+        ctx: [routes],
         attrs: [
             road_no: "roadNo" => RequiredI32,
             transect_no: "transectNo" => RequiredI32,
@@ -1170,6 +1420,7 @@ declare_table_family! {
         tag: "queueCounter",
         shape: section("queueCounters"),
         write: queue_table(queue_counters, "排队计数器") => validate_queue_counter,
+        ctx: [routes],
         attrs: [
             id: "id" => RequiredI32,
             road_no: "roadNo" => RequiredI32,
@@ -1186,6 +1437,7 @@ declare_table_family! {
         tag: "expectedSpeed",
         shape: section("expectedSpeeds"),
         write: expected_speed_table(expected_speeds, "期望速度") => validate_expected_speed,
+        ctx: [routes, lanes],
         attrs: [
             id: "id" => RequiredI32,
             start_time: "startTime" => RequiredI32,
@@ -1202,6 +1454,64 @@ declare_table_family! {
             es_distribution5: "esDistribution5" => Text,
             es_distribution6: "esDistribution6" => Text,
             node_id: "nodeId" => RequiredI32,
+        ]
+    }
+}
+
+// ---- 批次 195（T-949G）：`pedInfos/*` 嵌套三族 ----
+// 形态：`<root><pedInfos><pedAreas|pedInputs|zebraCrossings><行/>…</…></pedInfos></root>`；
+// `under "pedInfos"` 声明嵌套外层。校验上下文按族声明：
+//   `pedAreas` 的校验器不读 ctx，仅删除钩子读 `ped_inputs`（引用保护）；
+//   `pedInputs` 读 `ped_areas`（areaId 外键）；`zebraCrossings` 读 `routes` + `ped_areas`。
+
+declare_table_family! {
+    PedAreaEdit {
+        tag: "area",
+        shape: section("pedAreas") under "pedInfos",
+        remove_guard: guard_ped_area_removal,
+        write: ped_area_table(ped_areas, "行人区") => validate_ped_area,
+        ctx: [ped_inputs],
+        attrs: [
+            id: "id" => RequiredI32,
+            length: "length" => OptionalF64,
+            x: "x" => OptionalF64,
+            y: "y" => OptionalF64,
+        ]
+    }
+}
+
+declare_table_family! {
+    PedInputEdit {
+        tag: "pedInput",
+        shape: section("pedInputs") under "pedInfos",
+        write: ped_input_table(ped_inputs, "行人输入") => validate_ped_input,
+        ctx: [ped_areas],
+        attrs: [
+            area_id: "areaId" => RequiredI32,
+            node_id: "nodeId" => OptionalI32,
+            start_time: "startTime" => RequiredI32,
+            end_time: "endTime" => RequiredI32,
+            volume: "volume" => RequiredI32,
+        ]
+    }
+}
+
+declare_table_family! {
+    ZebraCrossingEdit {
+        tag: "zebraCrossing",
+        shape: section("zebraCrossings") under "pedInfos",
+        write: zebra_crossing_table(zebra_crossings, "斑马线") => validate_zebra_crossing,
+        ctx: [routes, ped_areas],
+        attrs: [
+            id: "id" => RequiredI32,
+            node_id: "nodeId" => OptionalI32,
+            road_no: "roadNo" => OptionalI32,
+            light_durations_upper: "lightDurationsUpper" => TrimmedText,
+            light_durations_lower: "lightDurationsLower" => TrimmedText,
+            light_color: "lightColor" => TrimmedText,
+            connected_areas: "connectedAreas" => TrimmedText,
+            area1_id: "area1Id" => OptionalI32,
+            area2_id: "area2Id" => OptionalI32,
         ]
     }
 }
@@ -1395,7 +1705,7 @@ mod tests {
                 rows,
                 dirty,
                 label: "探针",
-                ctx: ValidateCtx { routes: &model.routes, lanes: &model.lanes },
+                ctx: ValidateCtx { routes: &model.routes, lanes: &model.lanes, ..ValidateCtx::EMPTY },
                 validate: validate_probe_line,
             }
         }

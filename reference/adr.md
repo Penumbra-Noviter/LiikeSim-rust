@@ -643,6 +643,15 @@
       （`pedInfos/*`）需要第二次引擎扩展**：`ValidateCtx` 还要带 `ped_areas` 等跨表上下文、
       `SectionTable` 需支持嵌套段形态与删除前钩子（`remove_ped_area` 要查 `ped_inputs` 引用、
       `carRoutes` 有父编号级联）——下一票按此估工作量，不要假设「只加声明」。
+      批次 195（T-949G）完成这次引擎扩展并迁 `pedInfos/*` 嵌套三族（`pedAreas`/`pedInputs`/`zebraCrossings`）：
+      `SectionRow` 增 `OUTER`（`section("…") under "外层"`）与 `REMOVE_GUARD`（删除前钩子），
+      段定位/删除/清理走嵌套 helper（删空内段再删空外层；任一层有未知子节点就保留，与迁移前逐字一致）；
+      `ValidateCtx` 增 `ped_areas`/`ped_inputs` 两切片与 `EMPTY`，宏的 `ctx: […]` 子句按族声明填充所需上下文
+      （消费 TD-255：未声明的切片为空）；`AttrKind::TrimmedText` 收斑马线四个文本属性（写侧 trim、空串删属性）。
+      验收：18 场景 golden 逐字节（期望串为迁移前采集）、81 步差分 + 20 个读容错用例新旧零差、
+      highM 保存 16,056 B 新旧同哈希；四核心文件零 diff、G1 逐字节。实现与引擎扩展记 T-949G，
+      18 场景 golden 与 5 条行为测试单列 T-949H（一票一提交，各自人写逻辑行 ≤ 1000）。其余带父子级联的族
+      （`carRoutes`/`staticCarRoutes`）留后续票。
     - **阶段 3（GUI 行编解码）**：`*Row` 的 `from_edit/empty/parse` 与 `row_json!` 收进声明；
       `EditorSnapshot` 字段与 `to_json/from_json` 仍手写但由声明枚举驱动。验收：ADR-19 的
       `editor_session.json` 形状与 `version: 1` **不变**（旧会话文件仍可恢复），GUI 全量测试绿。
