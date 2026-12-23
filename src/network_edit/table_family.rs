@@ -13,6 +13,8 @@
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode};
 
 use super::{
+    CarInputEdit, CapturePointEdit, SignalTimingEdit, optional_i32, remove_section_child,
+    validate_signal_timing_fields,
     DroneRouteEdit, ExpectedSpeedEdit, LaneEdit, NetworkEditModel, QueueCounterEdit, RouteEdit,
     TrunkLineEdit, ensure_section, optional_f64, remove_section_child_preserving_unknown,
     GreenbeltEdit, TransectEdit, format_geom, parse_geom_points, required_i32,
@@ -30,6 +32,8 @@ use super::{
 pub(super) enum AttrKind {
     /// 必填整数：缺失或非整数 ⇒ `Err`（错误串由 `required_i32` 给出，含 `<tag>` 与属性名）。
     RequiredI32,
+    /// 缺失读作 0，存在但不是合法 i32 时保留解析错误。
+    OptionalI32,
     /// 可选数值：缺失 ⇒ `0.0`；非数值或非有限（`NaN`/`inf`）⇒ `Err`（`optional_f64`）。
     OptionalF64,
     /// 点列缺失读为空，写回时规范化为带 z 坐标的折线。
@@ -75,12 +79,20 @@ pub(super) trait TableRow: Sized {
 /// 与 [`SectionRow`] 互斥，只由 `declare_table_family!` 的 `shape: root_last` 生成。
 pub(super) trait RootLastRow: TableRow {}
 
+/// 仅兼容旧表的末行清理规则。新表默认保留未知兄弟节点。
+pub(super) enum SectionCleanup {
+    Empty,
+    LastRow,
+}
+
 /// 形态标记：顶层段内行列表（`<root><段><行 .../>…</段></root>`）；段缺失 ⇒ 空表。
 ///
 /// 与 [`RootLastRow`] 互斥，只由 `declare_table_family!` 的 `shape: section("…")` 生成。
 pub(super) trait SectionRow: TableRow {
     /// 行所在顶层段名（如 `"droneRoutes"`）。
     const SECTION: &'static str;
+    /// 何时连同根下的段一起删除。
+    const CLEANUP: SectionCleanup = SectionCleanup::Empty;
 }
 
 /// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道）。
@@ -238,10 +250,14 @@ impl<T: SectionRow> SectionTable<'_, T> {
         Ok(())
     }
 
-    /// 仅当段内没有任何子节点时连段移除。
+    /// 按族声明决定删除末行后是否保留含未知节点的段。
     pub(super) fn remove(self, index: usize) -> Result<(), String> {
         self.check_index(index)?;
-        if !remove_section_child_preserving_unknown(self.doc, T::SECTION, T::TAG, index) {
+        let remove = match T::CLEANUP {
+            SectionCleanup::Empty => remove_section_child_preserving_unknown,
+            SectionCleanup::LastRow => remove_section_child,
+        };
+        if !remove(self.doc, T::SECTION, T::TAG, index) {
             return Err(missing::<T>(index));
         }
         self.rows.remove(index);
@@ -318,6 +334,104 @@ fn validate_drone_route(
         validate_xml_text(&route.end, "无人机航线终点")?;
     }
     Ok(())
+}
+
+fn validate_car_input(
+    input: &CarInputEdit,
+    rows: &[CarInputEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&input.ci_name, "车辆输入名称")?;
+    for (label, value) in [
+        ("bigCarRatio", &input.big_car_ratio),
+        ("midCarRatio", &input.mid_car_ratio),
+        ("smallCarRatio", &input.small_car_ratio),
+    ] {
+        validate_xml_text(value, &format!("车辆输入 {label}"))?;
+    }
+    if input.cino <= 0 {
+        return Err(format!("车辆输入 cino 必须为正整数: {}", input.cino));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.cino == input.cino)
+    {
+        return Err(format!("车辆输入 cino 重复: {}", input.cino));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == input.road_no) {
+        return Err(format!("车辆输入引用不存在的路段: {}", input.road_no));
+    }
+    if input.node_id < 0 {
+        return Err(format!("车辆输入 nodeId 不能为负: {}", input.node_id));
+    }
+    if !input.start_time.is_finite() || input.start_time < 0.0 {
+        return Err(format!(
+            "车辆输入 startTime 必须为有限非负数: {}",
+            input.start_time
+        ));
+    }
+    if !input.end_time.is_finite() || input.end_time < input.start_time {
+        return Err(format!(
+            "车辆输入 endTime({}) 必须为有限数且不早于 startTime({})",
+            input.end_time, input.start_time
+        ));
+    }
+    if !input.volume.is_finite() || input.volume < 0.0 {
+        return Err(format!("车辆输入 volume 必须为有限非负数: {}", input.volume));
+    }
+    Ok(())
+}
+
+fn validate_capture_point(
+    point: &CapturePointEdit,
+    rows: &[CapturePointEdit],
+    skip_index: Option<usize>,
+    ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_xml_text(&point.dc_name, "采集点名称")?;
+    if point.dc_no <= 0 {
+        return Err(format!("采集点 dcNo 必须为正整数: {}", point.dc_no));
+    }
+    if rows
+        .iter()
+        .enumerate()
+        .any(|(i, other)| Some(i) != skip_index && other.dc_no == point.dc_no)
+    {
+        return Err(format!("采集点编号 dcNo 重复: {}", point.dc_no));
+    }
+    if !ctx.routes.iter().any(|route| route.road_no == point.road_no) {
+        return Err(format!("采集点引用不存在的路段: {}", point.road_no));
+    }
+    if !ctx.lanes
+        .iter()
+        .any(|lane| lane.road_no == point.road_no && lane.lane_no == point.lane_no)
+    {
+        return Err(format!(
+            "采集点引用不存在的车道: {}/{}",
+            point.road_no, point.lane_no
+        ));
+    }
+    if point.node_id < 0 {
+        return Err(format!("采集点 nodeId 不能为负: {}", point.node_id));
+    }
+    if !point.location.is_finite() || point.location < 0.0 {
+        return Err(format!(
+            "采集点 location 必须为有限非负数: {}",
+            point.location
+        ));
+    }
+    Ok(())
+}
+
+fn validate_signal_timing(
+    timing: &SignalTimingEdit,
+    rows: &[SignalTimingEdit],
+    skip_index: Option<usize>,
+    _ctx: &ValidateCtx<'_>,
+) -> Result<(), String> {
+    validate_signal_timing_fields(timing, rows, skip_index)
 }
 
 fn validate_greenbelt(
@@ -538,6 +652,9 @@ pub(super) fn row_element<T: TableRow>(row: &T) -> XmlElement {
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! read_field {
+    ($element:expr, $attr:literal, OptionalI32) => {
+        optional_i32($element, $attr)?.unwrap_or(0)
+    };
     ($element:expr, $attr:literal, Geom) => {
         parse_geom_points($element, $attr)?
     };
@@ -556,6 +673,9 @@ macro_rules! read_field {
 ///
 /// 宏体不写死任何属性名字面量，属性名一律经 `$attr` 传入。
 macro_rules! write_field {
+    ($element:expr, $attr:literal, OptionalI32, $value:expr) => {
+        $element.set_attr($attr, $value.to_string())
+    };
     ($element:expr, $attr:literal, Geom, $value:expr) => {
         $element.set_attr($attr, format_geom(&$value))
     };
@@ -610,16 +730,20 @@ macro_rules! declare_table_family {
         $row:ty {
             tag: $tag:literal,
             shape: section($section:literal),
+            $(cleanup: $cleanup:ident,)?
             $(write: $access:ident($rows:ident, $label:literal) => $validate:ident,)?
+            $(read_order: [$($order:ident),+ $(,)?],)?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
         declare_table_family!(@row $row {
             tag: $tag,
+            $(read_order: [$($order),+],)?
             attrs: [ $( $field : $attr => $kind ),* ]
         });
         impl SectionRow for $row {
             const SECTION: &'static str = $section;
+            $(const CLEANUP: SectionCleanup = SectionCleanup::$cleanup;)?
         }
         $(
             impl NetworkEditModel {
@@ -641,6 +765,7 @@ macro_rules! declare_table_family {
     (
         @row $row:ty {
             tag: $tag:literal,
+            $(read_order: [$($order:ident),+],)?
             attrs: [ $( $field:ident : $attr:literal => $kind:ident ),* $(,)? ]
         }
     ) => {
@@ -651,9 +776,7 @@ macro_rules! declare_table_family {
             ];
 
             fn read_element(element: &XmlElement) -> Result<Self, String> {
-                Ok(Self {
-                    $( $field: read_field!(element, $attr, $kind), )*
-                })
+                declare_table_family!(@read element, [$($($order),+)?], $($field: $attr => $kind),*)
             }
 
             fn write_attrs(&self, element: &mut XmlElement) {
@@ -661,6 +784,76 @@ macro_rules! declare_table_family {
             }
         }
     };
+    (@read $element:ident, [], $($field:ident: $attr:literal => $kind:ident),*) => {
+        Ok(Self { $( $field: read_field!($element, $attr, $kind), )* })
+    };
+    // 仅在读取和写回顺序不同时延迟解析。遗漏字段会留下闭包，重复字段会调用已解析的值，
+    // 两种错误都无法通过类型检查。
+    (@read $element:ident, [$($order:ident),+], $($field:ident: $attr:literal => $kind:ident),*) => {{
+        $(let $field = || -> Result<_, String> { Ok(read_field!($element, $attr, $kind)) };)*
+        $(let $order = $order()?;)+
+        Ok(Self { $($field),* })
+    }};
+}
+
+declare_table_family! {
+    CarInputEdit {
+        tag: "carInput",
+        shape: section("carInputs"),
+        cleanup: LastRow,
+        write: car_input_table(car_inputs, "车辆输入") => validate_car_input,
+        // 旧实现优先报告 cino、roadNo、nodeId 的错误，写回则以 startTime 开头。
+        read_order: [cino, ci_name, road_no, node_id, start_time, end_time, volume,
+                     big_car_ratio, mid_car_ratio, small_car_ratio],
+        attrs: [
+            start_time: "startTime" => OptionalF64,
+            end_time: "endTime" => OptionalF64,
+            road_no: "roadNo" => OptionalI32,
+            cino: "cino" => OptionalI32,
+            ci_name: "ciName" => Text,
+            volume: "volume" => OptionalF64,
+            node_id: "nodeId" => OptionalI32,
+            big_car_ratio: "bigCarRatio" => Text,
+            mid_car_ratio: "midCarRatio" => Text,
+            small_car_ratio: "smallCarRatio" => Text,
+        ]
+    }
+}
+
+declare_table_family! {
+    CapturePointEdit {
+        tag: "capturePoint",
+        shape: section("dataCapturePoints"),
+        cleanup: LastRow,
+        write: capture_point_table(capture_points, "采集点") => validate_capture_point,
+        attrs: [
+            dc_no: "dcNo" => OptionalI32,
+            dc_name: "dcName" => Text,
+            location: "location" => OptionalF64,
+            node_id: "nodeId" => OptionalI32,
+            road_no: "roadNo" => OptionalI32,
+            lane_no: "laneNo" => OptionalI32,
+        ]
+    }
+}
+
+declare_table_family! {
+    SignalTimingEdit {
+        tag: "signalTiming",
+        shape: section("signalTimings"),
+        cleanup: LastRow,
+        write: signal_timing_table(signal_timings, "信号配时") => validate_signal_timing,
+        attrs: [
+            node_id: "nodeId" => OptionalI32,
+            phase_no: "phaseNo" => OptionalI32,
+            phase_name: "phaseName" => Text,
+            phase_state: "phaseState" => Text,
+            ped_phase_state: "pedPhaseState" => Text,
+            next_phase: "nxtPhaseState" => OptionalI32,
+            phase_duration: "phaseDuration" => OptionalI32,
+            offset: "offset" => OptionalI32,
+        ]
+    }
 }
 
 // ---- 试点两族：形态、写入口、校验与属性的单份声明 ----
