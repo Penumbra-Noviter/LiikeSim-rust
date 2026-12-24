@@ -63,6 +63,21 @@ python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag_multi --multi-switch
 
 默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s。`latched` 记录来自 `Simulator::vsl_vehicle_state`（只读、非新协议命令）；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近前车间距。对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
 
+## 固定/反馈控制策略（T-978）
+
+`benchmarks/vsl/control_policy.py` 定义梯级限速 `[60,70,80,90,100,108]` km/h 上的 `fixed` 与 `feedback` 策略（固定 108 复现旧基线；feedback 按上一窗 BSM `mergeMeanSpeedMs` 滞回：`<14` 降一档、`>17` 升一档，带内/缺失保持）。`policy_runner.py` 复用训练程序的 `LiikesimEnv` 做观测、时钟、重置、奖励与逐窗日志，只增加策略选择、服务器起停与落盘；以项目 Python（3.12 + numpy）运行，`--trainer-dir` 指向本机训练程序目录。每窗日志沿用训练程序 schema，另写 `policy.json`、`config.json`、`summary.json`。
+
+~~~powershell
+python benchmarks/vsl/policy_runner.py --out runs/my_fixed108 --scenario train-time-rise-d7-idefault --policy fixed --fixed-speed 108 --port 7230 --compare-log runs/vsl219/time-rise/sctrain-time-rise-d7-idefault_sdefault_v108_r1/20261224_163809_920685_fixed/windows.jsonl
+python benchmarks/vsl/policy_runner.py --out runs/my_feedback --scenario train-time-rise-d7-idefault --policy feedback --feedback-low 14 --feedback-high 17 --port 7232
+python benchmarks/vsl/policy_runner.py --replay-log runs/my_feedback/windows.jsonl --policy feedback --feedback-low 14 --feedback-high 17 --out runs/my_feedback/replay.json
+~~~
+
+- `--compare-log` 忽略墙钟字段并将浮点按 9 位小数比较（不同 Python/numpy 版本求和差约 1e-13）；退出码 1 表示不一致。
+- `--replay-log` 从日志的 reset/window observation 重放动作，逐窗核对；动作被篡改即退出 1。
+- feedback 仅作工程基线，不宣称优于固定 108；固定 108 的退出数/奖励须与旧基线一致（容差内）。
+- 运行环境需有 numpy 与训练程序目录；训练程序文件不被修改。未给 `--scenario` 时用 `--net` 原文件与 `--ls-seed`/`--ls-demand-seed`（`default` 或十进制 u64）。
+
 ## 复跑
 
 先确认端口 7210 起的一段连续端口空闲。输出目录必须是新目录，旧数据不会被覆盖。

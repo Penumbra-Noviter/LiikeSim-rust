@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-27 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-27。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-28 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-28。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -615,3 +615,18 @@
 **代价与边界**：OBU 下行接收事件在协议中不可观测，报告为 `unobservable`；latch 位是内核 apply 相位证据，不等于 OBU 实际收包。`type_cap_ms` 是按车型共享表，单车的清出不代表全局上限一定恢复（其他同型车仍可能 latch）。首轮只覆盖 highM 路网和固定 dt=0.1 s；逐车前车是诊断近似，不替代内核 `LaneIndex`。
 
 **证伪面**：① 多车同类型仍 latch 时不应把全局 type cap 恢复当逐车事实；② 车辆离开 trace 前仍 latch 要记 `latched_at_trace_end` 或 `disappeared_while_latched`，不能伪造 clear；③ 零在区样本时覆盖率分母为空，输出 `None` 而不是 0/1；④ 1 s 对账若差超过协议 f32 容差则不得声称一致。
+
+<a id="adr-28"></a>
+
+### ADR-28：统一固定/反馈控制策略接口与决策回放（T-978，批次 221）
+
+**背景**：既有固定限速实验通过外部训练程序 `main.py --mode fixed` 跑，动作在整回合恒定，无法表达按观测切换动作的反馈策略，也没有统一的策略边界/回放验收。直接重写环境会复制 observation、时钟、重置与奖励，带来口径漂移风险。
+
+**选择**：
+- 复用 `训练程序/env/LiikesimEnv`（reset、时钟、BSM 观测、奖励、`simulation_steps.csv`、逐窗 `windows.jsonl` schema）作为唯一观测/时钟/重置/日志实现；`benchmarks/vsl/policy_runner.py` 只增加策略层、服务器起停与日志落盘。运行用项目 Python 3.12（需 numpy），通过 `--trainer-dir` 指向本机训练程序目录；不改变训练程序文件。
+- `benchmarks/vsl/control_policy.py` 提供纯函数策略：`fixed` 恒发一个梯级限速；`feedback` 按上一窗 BSM 观测 `mergeMeanSpeedMs` 做滞回控制——`< low_ms` 降一档、`> high_ms` 升一档、带内/缺失/非有限保持；梯级 `[60,70,80,90,100,108]` km/h，`action` 索引与训练程序 `speed_limits` 默认顺序一致。参数只允许 `low_ms < high_ms`，初值为预热 108。
+- 每窗日志沿用训练程序 schema，额外 `policy.json`/`config.json`/`summary.json`；`--compare-log` 逐窗比较（忽略墙钟字段，浮点按 9 位小数），`--replay-log` 从日志 observation 重放策略并逐窗核对动作。固定 108 使用同一 trainer Env 复现旧基线；反馈规则工程验收不要求优于固定基线。
+
+**代价与边界**：`policy_runner.py` 依赖训练程序 `env` 目录与 numpy（不随仓库分发），只在完整环境可跑；策略只读 BSM 观测，不直接读交通真值；反馈规则是单阈值滞回基线，不是学习策略，结果只作工程验证；`--compare-log` 的 1e-9 浮点容差是因 Python/numpy 版本导致的求和差（实测 ~1e-13），不能据此宣称逐字节相同；墙钟字段始终排除。
+
+**证伪面**：① `mergeMeanSpeedMs` 恰等于 `low`/`high` 必须保持（不是降/升）；② 梯级边界 60/108 不得越界；③ 缺失/NaN 观测不得切换动作；④ 日志被篡改一个动作时回放必须 `ok=false`；⑤ 固定 108 的退出数/奖励与旧基线不一致（超出浮点容差）不得判通过。
