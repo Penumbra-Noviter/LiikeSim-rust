@@ -63,7 +63,7 @@ python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag --coverage-reference
 python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag_multi --multi-switch
 ~~~
 
-默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s，范围 [0.1, 1.0]（1 s 响应窗口径）且须整除计划末尾；trace 样本须为完整连续网格，缺行判错；`--coverage-reference` 对账不一致时 exit 1。`latched` 记录来自 `Simulator::vsl_vehicle_state`（只读、非新协议命令）；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近前车间距。对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
+默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s，范围 [0.1, 1.0]（1 s 响应窗口径）且须整除计划末尾；trace 样本须为完整连续网格，缺行判错；`--coverage-reference` 对账不一致时 exit 1。schedule 的 Python 校验唯一 owner 是 `benchmarks/vsl/schedule_contract.py`（exact keys、0.1 s 网格、limit≥0、从 0 连续）；`trip_runner` 在写盘/起进程前拒绝 Rust observer 会拒绝的输入，`vsl_diagnostics` 与 `trip_runner` 共用同一实现。Rust 两个 observer 共享 `examples/common/mod.rs`：同一严格解析、限速命令走 `try_rsu_set_speed_limit` 的 typed 结果（不解析显示串），`vsl_trace` 每 sample 调一次 `Simulator::vsl_vehicle_states()` 批量快照（`VslVehicleState` 命名字段），`vsl_vehicle_state` 与之同义。`latched` 只证明 kernel 的 apply 开关，不证明 OBU 实际收包；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近物理前车间距，对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
 
 ## 固定/反馈控制策略（T-978）
 

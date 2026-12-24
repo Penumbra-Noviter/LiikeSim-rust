@@ -77,7 +77,10 @@ use self::lane_index::LaneIndex;
 use self::zipper::MergeControl;
 
 /// [`Simulator::rsu_status`] 的返回类型（TD-169）：子模块是私有的，但公共方法的返回类型必须能命名。
-pub use self::vsl::{rsu_set_speed_limit, RsuStatus, RSU_SET_SPEED_FAIL_PREFIX};
+pub use self::vsl::{
+    rsu_set_speed_limit, try_rsu_set_speed_limit, RsuSetSpeedLimitError, RsuStatus,
+    VslVehicleState, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
+};
 // LC2013 的 9 个 `LC_*` 常量已归位 `src/sim/lane_change.rs`（批次 128 / T-128C，TD-198）：
 // 它们是「换道子系统」的常量，生产读点 9/9 都在那里。`SEEN_DISTANCE` 已归位
 // `src/sim/follow.rs`（跟驰公式 `free_speed_at` 与投放判据 `entry_clear` 共用的前视距离）。

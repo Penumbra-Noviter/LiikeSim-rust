@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -13,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
 import plan_contract as pc  # noqa: E402
 import run_contract as rc  # noqa: E402
+import schedule_contract as sc  # noqa: E402
 import sweep  # noqa: E402
 import control_policy as cp  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
@@ -30,20 +30,8 @@ def _policy_id(policy: dict) -> str:
 
 
 def schedule_from_policy_log(path: str | Path, preheat: float = 180.0) -> tuple[list[dict], dict]:
-    records = [json.loads(line) for line in
-               Path(path).read_text(encoding="utf-8-sig").splitlines() if line.strip()]
-    windows = sorted([r for r in records if r.get("event") == "window"],
-                     key=lambda r: float(r["window_start"]))
-    if not windows:
-        raise ValueError("policy log has no window records")
-    segments = [{"start_s": 0.0, "end_s": preheat, "limit_kmh": 108.0}]
-    for window in windows:
-        start, end = float(window["window_start"]), float(window["window_end"])
-        if abs(start - segments[-1]["end_s"]) > 1e-9:
-            raise ValueError(f"non-contiguous window at {start}")
-        segments.append({"start_s": start, "end_s": end,
-                         "limit_kmh": float(window["speed_limit_kmh"])})
-    return segments, {"preheat_s": preheat, "max_s": segments[-1]["end_s"]}
+    """Compatibility adapter to the shared schedule contract."""
+    return sc.schedule_from_policy_log(path, preheat)
 
 
 def build_run(out: Path, *, net_source: Path, scenario: dict | None, seeds: dict,
@@ -52,6 +40,11 @@ def build_run(out: Path, *, net_source: Path, scenario: dict | None, seeds: dict
               source_policy_log: str | None = None) -> Path:
     if out.exists():
         raise FileExistsError(f"refusing to overwrite run: {out}")
+    schedule = sc.validate_schedule(schedule)
+    if abs(schedule[-1]["end_s"] - float(max_s)) > 1e-9:
+        raise ValueError("schedule end must equal max_s")
+    if float(preheat) <= 0 or abs(schedule[0]["end_s"] - float(preheat)) > 1e-9:
+        raise ValueError("schedule must start with the preheat segment")
     source = Path(net_source).resolve(strict=True).read_bytes()
     if scenario is not None:
         scene = pc.normalize_scenario(scenario)
@@ -75,8 +68,8 @@ def build_run(out: Path, *, net_source: Path, scenario: dict | None, seeds: dict
         "ls_seed": seeds["ls_seed"], "demand_seed": seeds["demand_seed"],
         "preheat_s": preheat, "max_s": max_s, "window_s": window_s,
         "throughput_edge": edge, "net": str(net_path),
-        "net_sha256": hashlib.sha256(net_bytes).hexdigest(),
-        "exe": str(exe), "exe_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+        "net_sha256": rc.hash_file(net_path),
+        "exe": str(exe), "exe_sha256": rc.hash_file(exe),
         "source_policy_log": source_policy_log,
     }
     (out / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n",
@@ -131,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
                 seeds["ls_seed"] = args.ls_seed
             if args.ls_demand_seed is not None:
                 seeds["demand_seed"] = args.ls_demand_seed
-            schedule, timing = schedule_from_policy_log(args.from_policy_log, args.preheat)
+            schedule, timing = sc.schedule_from_policy_log(args.from_policy_log, args.preheat)
             max_s = timing["max_s"] if args.max_s is None else args.max_s
             policy_id = args.policy_id or _policy_id(policy)
             repeat = int(source_config.get("repeat", args.repeat))

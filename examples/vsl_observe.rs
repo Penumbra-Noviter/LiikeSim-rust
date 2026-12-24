@@ -2,7 +2,7 @@
 //! Only the runner decides whether the socket run and this replay agree.
 use liikesim_rs::network::load_network;
 use liikesim_rs::queue_stat::record_queue;
-use liikesim_rs::sim::{Simulator, rsu_set_speed_limit};
+use liikesim_rs::sim::{try_rsu_set_speed_limit, Simulator};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,10 +31,8 @@ fn main() -> Result<(), String> {
     for tick in 1..=36000 {
         if tick == 1 || (tick > WARM && (tick - WARM - 1) % PERIOD == 0) {
             let speed = if tick == 1 { 108 } else { target };
-            let msg = rsu_set_speed_limit(&mut sim, "RSU_1", Some(speed.into()));
-            if msg != "设置RSU目标限速成功" {
-                return Err(msg);
-            }
+            try_rsu_set_speed_limit(&mut sim, "RSU_1", Some(speed.into()))
+                .map_err(|error| error.render())?;
         }
         sim.step();
         let cars = sim.vehicles();

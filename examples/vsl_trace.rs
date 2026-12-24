@@ -8,56 +8,15 @@
 //!
 //! Usage:
 //! `vsl_trace <net.xml> <schedule.json> <out.jsonl> [--sample-dt 0.1]`
+mod common;
+
+use std::collections::HashMap;
 use std::path::Path;
 
+use common::{read_schedule, ScheduleRunner, DT};
 use liikesim_rs::network::load_network;
-use liikesim_rs::sim::{Simulator, rsu_set_speed_limit};
+use liikesim_rs::sim::{Simulator, VslVehicleState};
 use serde_json::json;
-
-const DT: f64 = 0.1;
-
-struct Segment {
-    start_s: f64,
-    end_s: f64,
-    limit_kmh: f64,
-}
-
-fn read_schedule(path: &Path) -> Result<Vec<Segment>, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("read schedule: {e}"))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("parse schedule: {e}"))?;
-    let items = value
-        .as_array()
-        .or_else(|| value.get("segments").and_then(|v| v.as_array()))
-        .ok_or("schedule must be a list or an object with a segments list")?;
-    if items.is_empty() {
-        return Err("schedule must contain at least one segment".into());
-    }
-    let mut segments = Vec::with_capacity(items.len());
-    let mut expected_start = 0.0_f64;
-    let float = |item: &serde_json::Value, key: &str| -> Result<f64, String> {
-        item.get(key).and_then(|v| v.as_f64()).ok_or_else(|| format!("segment.{key} must be a number"))
-    };
-    for item in items {
-        let start = float(item, "start_s")?;
-        let end = float(item, "end_s")?;
-        let limit = float(item, "limit_kmh")?;
-        if !start.is_finite() || !end.is_finite() || !limit.is_finite()
-            || limit < 0.0 || end <= start || (start / DT - (start / DT).round()).abs() * DT > 1e-9
-            || (end / DT - (end / DT).round()).abs() * DT > 1e-9 || start < 0.0
-        {
-            return Err(format!("invalid segment start={start} end={end} limit={limit}"));
-        }
-        if (start - expected_start).abs() > 1e-9 {
-            return Err(format!(
-                "segments must be contiguous from 0: expected start {expected_start}, got {start}"
-            ));
-        }
-        segments.push(Segment { start_s: start, end_s: end, limit_kmh: limit });
-        expected_start = end;
-    }
-    Ok(segments)
-}
 
 fn parse_args() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, f64), String> {
     let args: Vec<String> = std::env::args().collect();
@@ -100,13 +59,14 @@ fn write_sample(
     command_kmh: f64,
 ) -> Result<(), String> {
     let status = sim.rsu_status();
+    let states: HashMap<String, VslVehicleState> =
+        sim.vsl_vehicle_states().into_iter().collect();
     let mut ids: Vec<&str> = sim.vehicles().keys().map(String::as_str).collect();
     ids.sort_unstable();
     let mut vehicles = Vec::with_capacity(ids.len());
     for id in ids {
         let vehicle = sim.vehicles().get(id).ok_or("vehicle vanished")?;
-        let (in_zone, latched, on_road, leader_gap_m) =
-            sim.vsl_vehicle_state(id).ok_or("vehicle state missing")?;
+        let state = states.get(id).ok_or("vehicle state missing")?;
         vehicles.push(json!({
             "id": id,
             "edge": vehicle.edge,
@@ -114,10 +74,10 @@ fn write_sample(
             "position": vehicle.pos,
             "speed_ms": vehicle.speed,
             "type_id": vehicle.params.type_id,
-            "in_zone": in_zone,
-            "latched": latched,
-            "on_road_phase": on_road,
-            "leader_gap_m": leader_gap_m,
+            "in_zone": state.in_control_zone,
+            "latched": state.latched,
+            "on_road_phase": state.on_road_phase,
+            "leader_gap_m": state.leader_gap_m,
             "type_cap_ms": sim.type_max_speed(vehicle.params.type_id),
         }));
     }
@@ -162,29 +122,12 @@ fn main() -> Result<(), String> {
     use std::io::Write;
     writeln!(out, "{meta}").map_err(|e| format!("write meta: {e}"))?;
 
-    let mut active_segment = 0usize;
-    let mut command_kmh = segments[0].limit_kmh;
-    let set_limit = |sim: &mut Simulator, kmh: f64| -> Result<(), String> {
-        let reply = rsu_set_speed_limit(sim, "RSU_1", Some(kmh));
-        if reply == "设置RSU目标限速成功" { Ok(()) } else { Err(reply) }
-    };
+    let mut runner = ScheduleRunner::new(segments.clone())?;
     for step in 1..=total_steps {
         let t = ((step as f64) * DT * 1e6).round() / 1e6;
-        if step == 1 {
-            sim.step();
-            set_limit(&mut sim, command_kmh)?;
-        } else {
-            for (index, segment) in segments.iter().enumerate().skip(1) {
-                if (t - (segment.start_s + DT)).abs() <= 1e-9 {
-                    active_segment = index;
-                    command_kmh = segment.limit_kmh;
-                    set_limit(&mut sim, command_kmh)?;
-                }
-            }
-            sim.step();
-        }
+        runner.step_tick(&mut sim, step, t)?;
         if step % sample_every == 0 {
-            write_sample(&mut out, &sim, t, active_segment, command_kmh)?;
+            write_sample(&mut out, &sim, t, runner.active_segment(), runner.command_kmh())?;
         }
     }
     out.flush().map_err(|e| format!("flush: {e}"))?;

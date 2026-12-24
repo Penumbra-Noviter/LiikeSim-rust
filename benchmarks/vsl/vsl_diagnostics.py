@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
 from _proof_harness import clean_env  # noqa: E402
 
 import vsl_coverage as vc  # noqa: E402
+import schedule_contract as sc  # noqa: E402
 
 __all__ = [
     "DEFAULT_EXE",
@@ -62,31 +63,8 @@ def _number(value: object, name: str) -> float:
 
 
 def validate_schedule(raw: object) -> list[dict]:
-    """Validate a contiguous 0.1s-grid schedule of RSU limit segments."""
-    items = raw.get("segments") if isinstance(raw, dict) else raw
-    if isinstance(raw, dict) and set(raw) - {"segments", "schema_version", "sample_dt"}:
-        raise ValueError("schedule object has unknown keys")
-    if not isinstance(items, list) or not items:
-        raise ValueError("schedule must be a non-empty list of segments")
-    result = []
-    expected = 0.0
-    for index, item in enumerate(items):
-        if not isinstance(item, dict) or set(item) != {"start_s", "end_s", "limit_kmh"}:
-            raise ValueError(f"segment {index} must have exactly start_s, end_s, limit_kmh")
-        start = _number(item["start_s"], f"segment {index} start_s")
-        end = _number(item["end_s"], f"segment {index} end_s")
-        limit = _number(item["limit_kmh"], f"segment {index} limit_kmh")
-        if end <= start or limit < 0:
-            raise ValueError(f"segment {index} must have end > start and limit >= 0")
-        for name, value in (("start_s", start), ("end_s", end)):
-            ticks = round(value / 0.1)
-            if abs(ticks * 0.1 - value) > 1e-9:
-                raise ValueError(f"segment {index} {name} must be a multiple of 0.1s")
-        if abs(start - expected) > 1e-9:
-            raise ValueError(f"segments must be contiguous from 0 (expected {expected}, got {start})")
-        result.append({"start_s": start, "end_s": end, "limit_kmh": limit})
-        expected = end
-    return result
+    """Compatibility adapter to the shared schedule contract."""
+    return sc.validate_schedule(raw)
 
 
 def read_trace(path: str | Path) -> tuple[dict, list[dict]]:

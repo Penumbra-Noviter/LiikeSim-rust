@@ -13,22 +13,17 @@
 //!
 //! Usage: `trip_observe <net.xml> <schedule.json> <out_dir> [--preheat 180]
 //!         [--max-s 3600] [--window 30] [--throughput-edge 4]`
+mod common;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
+use common::{read_schedule, ScheduleRunner, DT};
 use liikesim_rs::network::load_network;
 use liikesim_rs::queue_stat::record_queue;
-use liikesim_rs::sim::{Simulator, rsu_set_speed_limit};
+use liikesim_rs::sim::Simulator;
 use serde_json::json;
-
-const DT: f64 = 0.1;
-
-struct Segment {
-    start_s: f64,
-    end_s: f64,
-    limit_kmh: f64,
-}
 
 struct TripState {
     entry_tick: usize,
@@ -38,35 +33,6 @@ struct TripState {
     last_lane: i32,
     last_speed: f64,
     last_tick: usize,
-}
-
-fn read_schedule(path: &Path) -> Result<Vec<Segment>, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let items = value.as_array().or_else(|| value.get("segments").and_then(|v| v.as_array()))
-        .ok_or("schedule must be a list or have segments")?;
-    if items.is_empty() {
-        return Err("empty schedule".into());
-    }
-    let mut segments = Vec::new();
-    let mut expected = 0.0;
-    let float = |item: &serde_json::Value, key: &str| -> Result<f64, String> {
-        item.get(key).and_then(|v| v.as_f64()).ok_or_else(|| format!("segment.{key} missing"))
-    };
-    for item in items {
-        let (start, end, limit) = (float(item, "start_s")?, float(item, "end_s")?,
-                                   float(item, "limit_kmh")?);
-        let grid = |v: f64| (v / DT - (v / DT).round()).abs() * DT <= 1e-9;
-        if !start.is_finite() || !end.is_finite() || !limit.is_finite() || limit < 0.0
-            || end <= start || start < 0.0 || !grid(start) || !grid(end)
-            || (start - expected).abs() > 1e-9
-        {
-            return Err(format!("invalid/non-contiguous segment {start}..{end} @ {limit}"));
-        }
-        segments.push(Segment { start_s: start, end_s: end, limit_kmh: limit });
-        expected = end;
-    }
-    Ok(segments)
 }
 
 fn p95(values: &[f64]) -> Option<f64> {
@@ -130,6 +96,7 @@ fn main() -> Result<(), String> {
     if (segments.last().unwrap().end_s - max_s).abs() > 1e-9 {
         return Err("schedule end must equal --max-s".into());
     }
+    let mut runner = ScheduleRunner::new(segments)?;
     std::fs::create_dir_all(out).map_err(|e| format!("create out: {e}"))?;
     for name in ["trips.jsonl", "windows.jsonl", "observer.json"] {
         if out.join(name).exists() {
@@ -147,8 +114,6 @@ fn main() -> Result<(), String> {
         pending_vehicle_seconds: 0.0, pending_peak: 0, queue: Vec::with_capacity(window_ticks),
     };
     let mut queue = Vec::new();
-    let mut active_segment = 0usize;
-    let mut command = segments[0].limit_kmh;
     let mut control_queue: Vec<f64> = Vec::new();
     let mut control_vehicle_seconds = 0.0;
     let mut control_pending_seconds = 0.0;
@@ -157,25 +122,9 @@ fn main() -> Result<(), String> {
         std::fs::File::create(out.join("trips.jsonl")).map_err(|e| e.to_string())?);
     let mut windows_out = std::io::BufWriter::new(
         std::fs::File::create(out.join("windows.jsonl")).map_err(|e| e.to_string())?);
-    let set_limit = |sim: &mut Simulator, kmh: f64| -> Result<(), String> {
-        let reply = rsu_set_speed_limit(sim, "RSU_1", Some(kmh));
-        if reply == "设置RSU目标限速成功" { Ok(()) } else { Err(reply) }
-    };
     for tick in 1..=max_ticks {
         let t = ((tick as f64) * DT * 1e6).round() / 1e6;
-        if tick == 1 {
-            sim.step();
-            set_limit(&mut sim, command)?;
-        } else {
-            for (i, seg) in segments.iter().enumerate().skip(1) {
-                if (t - (seg.start_s + DT)).abs() <= 1e-9 {
-                    active_segment = i;
-                    command = seg.limit_kmh;
-                    set_limit(&mut sim, command)?;
-                }
-            }
-            sim.step();
-        }
+        runner.step_tick(&mut sim, tick, t)?;
         let current: Vec<(String, i32, i32, f64)> = sim.vehicles().iter()
             .map(|(id, v)| (id.clone(), v.edge, v.lane, v.speed)).collect();
         for (id, v_edge, v_lane, v_speed) in &current {
@@ -296,7 +245,8 @@ fn main() -> Result<(), String> {
         else { Some(control_queue.iter().sum::<f64>() / control_queue.len() as f64) };
     let observer = json!({
         "schema_version": 1, "dt_s": DT, "preheat_s": preheat, "max_s": max_s,
-        "window_s": window_s, "throughput_edge": edge, "active_segment": active_segment,
+        "window_s": window_s, "throughput_edge": edge,
+        "active_segment": runner.active_segment(),
         "control_ticks": control_queue.len(),
         "vehicle_seconds_control": control_vehicle_seconds,
         "pending_vehicle_seconds": control_pending_seconds,

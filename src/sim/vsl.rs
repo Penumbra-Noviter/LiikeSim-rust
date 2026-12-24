@@ -158,27 +158,84 @@ pub(crate) fn has_vsl_zone(net: &Network) -> bool {
 /// `setRsuSpeedLimit` 的族内失败前缀（`legacy_api` 的失败串与 GUI 适配器共用同一份文本）。
 pub const RSU_SET_SPEED_FAIL_PREFIX: &str = "设置RSU目标限速失败：";
 
-/// `setRsuSpeedLimit` 的校验 + 提交 seam（TD-247）：`legacy_api` 与 GUI 共用的唯一实现。
+/// `setRsuSpeedLimit` 的协议成功串（唯一文本 owner；协议适配器渲染它，工具不解析它）。
+pub const RSU_SET_SPEED_OK: &str = "设置RSU目标限速成功";
+
+/// 提交 RSU 目标限速失败的结构化原因（顺序与协议规则同源）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RsuSetSpeedLimitError {
+    /// 参数缺失、非有限或负数。
+    InvalidLimit,
+    /// RSU 不存在或未启用。
+    RsuUnavailable { rsu_id: String },
+    /// RSU 所在路网没有 VSL 控制区。
+    NoVslZone { rsu_id: String },
+}
+
+impl RsuSetSpeedLimitError {
+    /// 协议失败串中前缀之后的原因文本。
+    pub fn reason(&self) -> String {
+        match self {
+            Self::InvalidLimit => "speedLimitKmh must be finite and non-negative".to_string(),
+            Self::RsuUnavailable { rsu_id } => {
+                format!("RSU does not exist or is inactive: {rsu_id}")
+            }
+            Self::NoVslZone { rsu_id } => {
+                format!("RSU has no VSL control zone: {rsu_id}")
+            }
+        }
+    }
+
+    /// 协议完整失败串（含族前缀）；供协议 adapter 与独立工具统一渲染。
+    pub fn render(&self) -> String {
+        format!("{RSU_SET_SPEED_FAIL_PREFIX}{}", self.reason())
+    }
+}
+
+/// `setRsuSpeedLimit` 的**结构化**校验 + 提交 seam。
 ///
-/// 校验顺序与失败文案由这里唯一拥有：参数缺失 / 非有限 / 负数 → RSU 存在且启用 →
-/// 有 VSL 控制区 → 提交目标。返回协议文本（成功串或已带族前缀的失败串），
-/// 调用方只做参数取用与传输适配（`legacy_api` 经 `ServerState`、GUI 经 worker）。
-pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) -> String {
-    let fail = |inner: String| format!("{RSU_SET_SPEED_FAIL_PREFIX}{inner}");
+/// 校验顺序固定：参数缺失 / 非有限 / 负数 → RSU 存在且启用 → 有 VSL 控制区 → 提交目标。
+/// 调用方按 `Ok(())` / `Err(reason)` 判断，不再解析显示串。
+pub fn try_rsu_set_speed_limit(
+    sim: &mut Simulator,
+    rsu_id: &str,
+    kmh: Option<f64>,
+) -> Result<(), RsuSetSpeedLimitError> {
     let Some(kmh) = kmh else {
-        return fail("speedLimitKmh must be finite and non-negative".to_string());
+        return Err(RsuSetSpeedLimitError::InvalidLimit);
     };
     if !kmh.is_finite() || kmh < 0.0 {
-        return fail("speedLimitKmh must be finite and non-negative".to_string());
+        return Err(RsuSetSpeedLimitError::InvalidLimit);
     }
     if !sim.protocol_rsu_active(rsu_id) {
-        return fail(format!("RSU does not exist or is inactive: {rsu_id}"));
+        return Err(RsuSetSpeedLimitError::RsuUnavailable { rsu_id: rsu_id.to_string() });
     }
     if !sim.has_vsl_zone() {
-        return fail(format!("RSU has no VSL control zone: {rsu_id}"));
+        return Err(RsuSetSpeedLimitError::NoVslZone { rsu_id: rsu_id.to_string() });
     }
     sim.set_rsu_speed_limit(kmh);
-    "设置RSU目标限速成功".to_string()
+    Ok(())
+}
+
+/// `setRsuSpeedLimit` 的协议文本 adapter（TD-247）：校验与文案仍只在上面的 seam。
+pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) -> String {
+    match try_rsu_set_speed_limit(sim, rsu_id, kmh) {
+        Ok(()) => RSU_SET_SPEED_OK.to_string(),
+        Err(error) => error.render(),
+    }
+}
+
+/// 单车的只读 VSL 诊断快照（T-977；不改变任何仿真状态）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VslVehicleState {
+    /// 是否位于 VSL 控制区（与内核 `in_vsl_zone` 同一判据）。
+    pub in_control_zone: bool,
+    /// 是否被 apply/clear 开关 latch 住（不证明 OBU 实际收到下行命令）。
+    pub latched: bool,
+    /// 是否处于路段相位（`pos >= 0`）。
+    pub on_road_phase: bool,
+    /// 同 `(edge, lane, pos, id)` 顺序的最近前车间距（米）；无前车为 `None`。
+    pub leader_gap_m: Option<f64>,
 }
 
 impl Simulator {
@@ -404,43 +461,60 @@ impl Simulator {
         crate::sim::vsl::has_vsl_zone(&self.net)
     }
 
-    /// 单车的只读 VSL 诊断快照（T-977；不改变任何仿真状态）。
+    /// 单车的只读 VSL 诊断快照（不改变任何仿真状态）。
     ///
-    /// 返回 `(in_control_zone, latched, on_road_phase, leader_gap_m)`：
-    /// 进区判据直接调用内核唯一 `in_vsl_zone`；latch 位读 `vsl_latched`；
-    /// 前车按与 `LaneIndex` 相同的 `(edge, lane, pos, id)` 顺序取最近一辆。
+    /// 返回命名字段 [`VslVehicleState`]：进区判据直接调用内核唯一 `in_vsl_zone`；
+    /// latch 位读 `vsl_latched`；前车按 **(edge, lane, pos, id)** 物理车辆顺序取最近一辆。
     /// **`latched` 与 [`Self::update_vsl_switch`] 的 `vsl_latched` 同一字段**：它只说明
     /// 该车在「进区 apply / 出区 clear」开关上被 latch 住，不代表 OBU 实际收到下行命令
-    /// （原版协议不暴露下行接收事件）。**`leader_gap_m`** 是同一 `(edge, lane, pos, id)`
-    /// 排序下前方最近车辆的车间距，用于按跟驰状态分层。查不到车辆返回 `None`。
-    pub fn vsl_vehicle_state(&self, id: &str) -> Option<(bool, bool, bool, Option<f64>)> {
-        let vehicle = self.vehicles.get(id)?;
-        let mut leader: Option<&super::Vehicle> = None;
-        for other in self.vehicles.values() {
-            if other.id.as_str() == id || other.edge != vehicle.edge || other.lane != vehicle.lane {
-                continue;
-            }
-            let ahead = other.pos > vehicle.pos
-                || (other.pos == vehicle.pos && other.id.as_str() > id);
-            if ahead
-                && leader.is_none_or(|current| {
-                    other.pos < current.pos
-                        || (other.pos == current.pos && other.id.as_str() < current.id.as_str())
-                })
-            {
-                leader = Some(other);
-            }
-        }
-        let leader_gap_m = leader.map(|pred| {
-            (pred.pos - vehicle.pos)
-                - 0.5 * (vehicle.params.length + pred.params.length)
+    /// （原版协议不暴露下行接收事件）。查不到车辆返回 `None`。
+    pub fn vsl_vehicle_state(&self, id: &str) -> Option<VslVehicleState> {
+        self.vsl_vehicle_states()
+            .into_iter()
+            .find(|(vehicle_id, _)| vehicle_id == id)
+            .map(|(_, state)| state)
+    }
+
+    /// 全部在网车辆的只读 VSL 诊断快照（按车辆 id 升序返回）。
+    ///
+    /// 一次按 `(edge, lane, pos, id)` 排序即可为每条车道的每辆车找到最近前车；
+    /// 与逐车调用 [`Self::vsl_vehicle_state`] 语义相同，但避免每次采样 O(n²)。
+    /// 返回的 `leader_gap_m` 是该顺序下前方最近物理车辆的车间距。
+    pub fn vsl_vehicle_states(&self) -> Vec<(String, VslVehicleState)> {
+        let mut ordered: Vec<&super::Vehicle> = self.vehicles.values().collect();
+        ordered.sort_by(|a, b| {
+            a.edge
+                .cmp(&b.edge)
+                .then(a.lane.cmp(&b.lane))
+                .then(a.pos.total_cmp(&b.pos))
+                .then(a.id.as_str().cmp(b.id.as_str()))
         });
-        Some((
-            self.in_vsl_zone(vehicle.edge, vehicle.pos),
-            self.vsl.vsl_latched.get(id).copied().unwrap_or(false),
-            vehicle.on_road_phase(),
-            leader_gap_m,
-        ))
+        let mut rows = Vec::with_capacity(ordered.len());
+        for (index, vehicle) in ordered.iter().enumerate() {
+            let leader_gap_m = ordered
+                .get(index + 1)
+                .filter(|next| next.edge == vehicle.edge && next.lane == vehicle.lane)
+                .map(|next| {
+                    (next.pos - vehicle.pos)
+                        - 0.5 * (vehicle.params.length + next.params.length)
+                });
+            rows.push((
+                vehicle.id.clone(),
+                VslVehicleState {
+                    in_control_zone: self.in_vsl_zone(vehicle.edge, vehicle.pos),
+                    latched: self
+                        .vsl
+                        .vsl_latched
+                        .get(vehicle.id.as_str())
+                        .copied()
+                        .unwrap_or(false),
+                    on_road_phase: vehicle.on_road_phase(),
+                    leader_gap_m,
+                },
+            ));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
     }
 
     /// 读 RSU 状态快照（[`RsuStatus`]）：目标是否已提交 / 目标值 / 是否已广播 /
@@ -521,7 +595,10 @@ impl Simulator {
 /// 那就把不可达状态固化成了契约（`SPEC.md` §3 已定前提 8）。
 #[cfg(test)]
 mod tests {
-    use super::{rsu_set_speed_limit, Simulator, VslControl, BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX};
+    use super::{
+        rsu_set_speed_limit, try_rsu_set_speed_limit, RsuSetSpeedLimitError, Simulator, VslControl,
+        BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
+    };
     use crate::network::{
         CarInput, ConnKind, Connector, LaneInfo, Network, Road, Rsu, VehicleType,
     };
@@ -698,12 +775,34 @@ mod tests {
         let mut ok = Simulator::new(net, 0.1);
         assert_eq!(
             rsu_set_speed_limit(&mut ok, "RSU_1", Some(60.0)),
-            "设置RSU目标限速成功"
+            RSU_SET_SPEED_OK
+        );
+        assert_eq!(
+            try_rsu_set_speed_limit(&mut ok, "RSU_1", Some(60.0)),
+            Ok(())
         );
         let status = ok.rsu_status();
         assert!(status.has_target, "成功提交后应记目标");
         assert_eq!(status.target_kmh, 60.0);
         assert!(!status.has_broadcast, "提交本身不置广播记账");
+        assert_eq!(
+            try_rsu_set_speed_limit(&mut sim, "RSU_1", None),
+            Err(RsuSetSpeedLimitError::InvalidLimit)
+        );
+        assert_eq!(
+            try_rsu_set_speed_limit(&mut plain, "RSU_1", Some(30.0)),
+            Err(RsuSetSpeedLimitError::NoVslZone { rsu_id: "RSU_1".into() })
+        );
+        let unavailable = try_rsu_set_speed_limit(&mut sim, "missing", Some(30.0))
+            .expect_err("missing RSU must be typed as unavailable");
+        assert_eq!(
+            unavailable,
+            RsuSetSpeedLimitError::RsuUnavailable { rsu_id: "missing".into() }
+        );
+        assert_eq!(
+            unavailable.render(),
+            format!("{prefix}RSU does not exist or is inactive: missing")
+        );
     }
 
     /// seam 测试用 RSU（`RSU_1` 启用）。
@@ -775,19 +874,24 @@ mod tests {
         let params = VehicleParams::default();
         sim.insert_external_vehicle("lead", &params, Landing::on_road(1, 1, 250.0));
         sim.insert_external_vehicle("follow", &params, Landing::on_road(1, 1, 240.0));
-        let (in_zone, latched, on_road, gap) =
-            sim.vsl_vehicle_state("follow").expect("inserted vehicle");
-        assert!(in_zone, "路段 1 末尾 100 m 内的车在控制区");
-        assert!(!latched, "尚未跑整秒相位前未 latch");
-        assert!(on_road, "路段相位车");
-        assert_eq!(gap, Some(10.0 - params.length), "前车中心距 10 m 减车长");
+        let state = sim.vsl_vehicle_state("follow").expect("inserted vehicle");
+        assert!(state.in_control_zone, "路段 1 末尾 100 m 内的车在控制区");
+        assert!(!state.latched, "尚未跑整秒相位前未 latch");
+        assert!(state.on_road_phase, "路段相位车");
+        assert_eq!(state.leader_gap_m, Some(10.0 - params.length), "前车中心距 10 m 减车长");
         assert!(sim.vsl_vehicle_state("missing").is_none(), "缺失车辆返回 None");
+        let snapshot = sim.vsl_vehicle_states();
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[1].0, "lead");
+        assert_eq!(snapshot[1].1.leader_gap_m, None);
+        assert_eq!(snapshot[0].0, "follow");
+        assert_eq!(snapshot[0].1, state, "批量快照与逐车读取同义");
         sim.set_rsu_speed_limit(60.0);
         for _ in 0..10 {
             sim.step();
         }
-        let (_, latched, _, _) = sim.vsl_vehicle_state("follow").expect("still present");
-        assert!(latched, "整秒相位内进区的车被 latch");
+        let state = sim.vsl_vehicle_state("follow").expect("still present");
+        assert!(state.latched, "整秒相位内进区的车被 latch");
     }
 
     /// **TD-174 阳性对照**：同一合成网、同一 60 km/h 目标，车停在路段 1 的 `pos = 250`
