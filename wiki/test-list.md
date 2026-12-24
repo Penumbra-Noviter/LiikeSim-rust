@@ -1149,29 +1149,35 @@
 
 #### `src/sim/wireless_mac/channel.rs`
 
-- 484 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
-- 516 `on_rx_start_rx_busy_when_already_receiving`
-- 540 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
-- 578 `interference_outside_range_is_not_counted`
-- 603 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 630 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
+- 662 `on_rx_start_rx_busy_when_already_receiving`
+- 686 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
+- 724 `interference_outside_range_is_not_counted`
+- 749 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 787 `nav_is_written_only_for_tx_reachable_nodes`
+- 812 `physical_carrier_sense_uses_energy_detection_threshold_zero`
+- 845 `shadow_cache_reuses_until_positions_move`
+- 869 `deterministic_replay_and_seed_isolation_for_channel`
+- 891 `unicast_only_schedules_target_and_missing_target_is_not_sent`
+- 915 `frame_duration_matches_fixed_six_mbps_java_formula`
 
 #### `src/sim/wireless_mac.rs`
 
-- 537 `advance_to_uses_strict_less_than_boundary`
-- 555 `same_instant_events_dispatch_in_insertion_order`
-- 582 `application_and_mac_periodic_timers_match_java_schedule`
-- 633 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
-- 662 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
-- 687 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
-- 717 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
-- 745 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
-- 776 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
-- 817 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
-- 848 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
-- 872 `reset_restores_initial_state_and_replay_matches_fresh_sim`
-- 919 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
-- 942 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 991 `empty_node_set_steps_are_harmless`
+- 553 `advance_to_uses_strict_less_than_boundary`
+- 571 `same_instant_events_dispatch_in_insertion_order`
+- 598 `application_and_mac_periodic_timers_match_java_schedule`
+- 649 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
+- 678 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
+- 703 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
+- 733 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
+- 761 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
+- 792 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
+- 833 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
+- 864 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
+- 888 `reset_restores_initial_state_and_replay_matches_fresh_sim`
+- 935 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
+- 958 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
+- 1007 `empty_node_set_steps_are_harmless`
 
 #### `src/vehicle_api.rs`
 
@@ -1243,5 +1249,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1062** 个测试。
+共 **1068** 个测试。
 <!-- doc_sync:end -->

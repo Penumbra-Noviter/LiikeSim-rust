@@ -68,6 +68,8 @@ pub(super) enum EventKind {
     RxEnd,
     /// 发送结束任务：清 `isTransmitting` + `phyChangeState`（`PhyLayer.java:189-193,211-215`）。
     TxEnd,
+    /// NAV 写入事件（`updateAllNAV` 在 `receiveTime` 调度；`PhyLayer.java:260-264`）。
+    NavUpdate,
 }
 
 impl EventKind {
@@ -77,12 +79,16 @@ impl EventKind {
             EventKind::MacTick { .. } => Some(MAC_TICK_PERIOD_SECS),
             EventKind::ObuBsm => Some(OBU_BSM_PERIOD_SECS),
             EventKind::RsuVsl => Some(RSU_VSL_PERIOD_SECS),
-            EventKind::TxStart | EventKind::RxStart | EventKind::RxEnd | EventKind::TxEnd => None,
+            EventKind::TxStart
+            | EventKind::RxStart
+            | EventKind::RxEnd
+            | EventKind::TxEnd
+            | EventKind::NavUpdate => None,
         }
     }
 }
 
-/// 一次性事件的附加载荷（周期拍为 `None`；PHY 事件携带帧/传输/接收功率）。
+/// 一次性事件的附加载荷（周期拍为 `None`；PHY 事件携带帧/传输/接收功率/NAV 时刻）。
 #[derive(Debug, Clone)]
 enum EventPayload {
     /// 无载荷（周期拍）。
@@ -91,6 +97,8 @@ enum EventPayload {
     Frame { frame: MacFrame },
     /// `RxStart`（`rx_power` 未算、`receive_end` 为发送时算好的接收结束时刻）或 `RxEnd`（带 `rx_power`）。
     Rx { tx: Arc<ActiveTx>, rx_power: f64, receive_end: f64 },
+    /// `NavUpdate`：`navTable[channel] = max(old, until)`。
+    Nav { until: f64 },
 }
 
 /// 应用层定时拍产生的请求（T-1010 只入每节点队列记录；T-1012/T-1013 接线后由 MAC/交付消费）。
@@ -148,6 +156,8 @@ pub(super) struct MacNode {
     pub(super) receiving: Option<u64>,
     /// 是否正在发送（`PhyLayer.isTransmitting` 的单信道特化）。
     pub(super) is_transmitting: bool,
+    /// NAV 表：信道名 → 占用到时刻（`MacLayer.navTable`）。
+    pub(super) nav_table: BTreeMap<String, f64>,
     /// 本节点成功交付给 MAC 的接收次数（T-1011 观察面；T-1013 起对外暴露）。
     pub(super) rx_delivered: u64,
     /// 最近一次成功交付的接收记录（T-1011 观察面；T-1012/T-1013 消费）。
@@ -289,6 +299,7 @@ impl WirelessMacControl {
             state: NodeState::default(),
             receiving: None,
             is_transmitting: false,
+            nav_table: BTreeMap::new(),
             rx_delivered: 0,
             last_delivery: None,
         };
@@ -403,6 +414,11 @@ impl WirelessMacControl {
                 EventKind::TxEnd => {
                     if let EventPayload::Frame { frame, .. } = payload {
                         self.on_tx_end(&node_id, &frame, time);
+                    }
+                }
+                EventKind::NavUpdate => {
+                    if let EventPayload::Nav { until } = payload {
+                        self.apply_nav(&node_id, until);
                     }
                 }
             }

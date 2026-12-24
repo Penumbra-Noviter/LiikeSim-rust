@@ -1,5 +1,5 @@
-//! M3 PHY 共享信道（T-1011A / 批次 229；ADR-31 拟定）：活跃传输表、全节点广播、接收开始/结束
-//! 判决与重叠干扰 SIR。
+//! M3 PHY 共享信道（T-1011A/B / 批次 229；ADR-31 拟定）：活跃传输表、全节点广播、接收开始/结束
+//! 判决、重叠干扰 SIR、NAV、物理载波侦听与 `MacFrame.setDuration`。
 //!
 //! **源码锚**（`F:\rs\decompiled\com\nj\simapp\simulation\wireless\`）：
 //! - `PhyLayer.send` / `performSendBroadcast`（`PhyLayer.java:142-223`）：发送广播把活跃传输加进
@@ -13,12 +13,20 @@
 //!   （`estimateDopplerNoisePower`，`:98-113`）；`SIR = rxPower - interference_dBm`，`SIR >= minSIR`
 //!   才交付（相等接收，NaN 拒绝）；
 //! - `Channel.cleanup`（`Channel.java:29-31`）：每个事件派发前移除 `endTime < now` 的活跃传输
-//!   （`endTime` 是**发送者**发送结束时刻）；
-//! - `CommClock.runUntil`（`CommClock.java:24-31`）：`cleanupAll(currentTime)` 在每个事件任务前执行。
+//!   （`endTime` 是**发送者**发送结束时刻）；`CommClock.runUntil`（`CommClock.java:24-31`）在任务前 cleanup；
+//! - `PhyLayer.updateAllNAV`（`:257-275`）：仅 `computeRxPower >= sensitivity`（`isTxReachable`）的节点在
+//!   `sendTime + d/c` 写 `navTable[channel] = max(old, receiveTime + frame.duration)`；
+//! - `PhyLayer.isPhysicalCarrierIdleAt` / `computeNoisePower`（`:119-140`）：`noiseFloor_mW` + 干扰距离内
+//!   （严格 `<`）且时刻 `[time, time+prop]` 被覆盖的活跃传输的 `computeRxPower`（发送者**当前** txPower）
+//!   之和 `< energyDetectionThreshold_dBm`；**LiikeSim 6 参构造的 `energyDetectionThreshold_dBm = 0.0`**
+//!   （`PhyLayer.java:45-53` 未赋值该字段；`OBU.java:24` / `RSU.java:33` 走 6 参构造；`config.properties:21`
+//!   的 `-85` 只在无参构造被读到）——按源码保留，见 [`ENERGY_DETECTION_THRESHOLD_DBM`] 与测试；
+//! - `MacFrame.setDuration`（`MacFrame.java:37-57`）：固定 **6e6 bps**（与节点实际 phyRate 无关）：
+//!   DATA/Beacon = `size/6e6 + SIFS + 896/6e6`；RTS = `2*160/6e6 + 2*SIFS + 2*896/6e6`（`this.sizeBits`
+//!   两次 + CTS/ACK 各 896）；CTS = `2*160/6e6 + 2*SIFS + 896/6e6`；ACK = 0。
+//!   `Phy80211p.java:13-36`：SIFS=3.2e-5、slot=1.3e-5、DIFS=5.8e-5、ACK/CTS 896 bit。
 //!
-//! **T-1011B 补**：NAV 可达性写入、物理载波侦听（`energyDetectionThreshold_dBm=0.0`，LiikeSim 6 参构造
-//! 未赋值）、`MacFrame.setDuration` 固定 6e6 口径、阴影缓存/确定性/单播测试。**T-1012** 接 MAC 状态机
-//! （届时删除模块级 `allow(dead_code)`）。
+//! **T-1012** 接 MAC 状态机（届时删除模块级 `allow(dead_code)`）。
 //!
 //! **确定性约定**：节点遍历用 `BTreeMap`（id 字典序），活跃传输按 `tx_id` 插入序（单调递增）；
 //! 随机流只用 `WirelessMacControl.rng`（`LS_WIRELESS_SEED` 独立流），与车流 RNG / M2 RNG 隔离。
@@ -40,6 +48,21 @@ use crate::network::RadioConfig;
 
 /// 唯一信道名（`ProtocolConfig.channelId = "5.9GHz"`，`ProtocolConfig.java:12`；载频实参仍是 2.4 GHz）。
 pub(super) const CHANNEL_ID: &str = "5.9GHz";
+/// `PhyLayer` 能量检测门限：LiikeSim 的 OBU/RSU 6 参构造（`NodeV2X.java:59-67`）未赋值该字段 ⇒ Java
+/// `double` 默认 `0.0` dBm（`config.properties:21` 的 `-85` 只在无参 `PhyLayer(node)` 被读取）。
+pub(super) const ENERGY_DETECTION_THRESHOLD_DBM: f64 = 0.0;
+/// `Phy80211p.slotTime`（`Phy80211p.java:19-21`）。
+pub(super) const SLOT_TIME_SECS: f64 = 1.3e-5;
+/// `Phy80211p.sifsTime`（`Phy80211p.java:13-16`）。
+pub(super) const SIFS_SECS: f64 = 3.2e-5;
+/// `Phy80211p.difsTime = sifs + 2*slot`（`Phy80211p.java:23-26`）。
+pub(super) const DIFS_SECS: f64 = SIFS_SECS + 2.0 * SLOT_TIME_SECS;
+/// `MacFrame.setDuration` 固定用 6e6 bps（`MacFrame.java:37-57`，与节点实际 `phyRate` 无关）。
+pub(super) const FIXED_PHY_RATE_BPS: f64 = 6_000_000.0;
+/// `Phy80211p.getAckSizeBits()`（`Phy80211p.java:28-31`）。
+pub(super) const ACK_BITS: f64 = 896.0;
+/// `Phy80211p.getCtsSizeBits()`（`Phy80211p.java:33-36`）。
+pub(super) const CTS_BITS: f64 = 896.0;
 
 /// 节点无线电/位置快照（每交通步同步一次；Java `computeRxPower` 读 `Node.getX/getY/getVx/getVy`
 /// 与 `PhyLayer` 的无线电参数）。
@@ -72,11 +95,26 @@ pub(super) enum ReceiverSelector {
     Unicast(String),
 }
 
-/// MAC 帧（`MacFrame.java:11-104` 的最小承载；`frame_type`/`duration`/承载在 T-1011B/T-1013 补）。
+/// `MacFrame.FrameType`（`MacFrame.java:95-102`）；DATA 之外的 RTS/CTS/ACK 由 T-1012 使用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FrameType {
+    /// 数据帧（BSM / VSL 广播或单播）。
+    Data,
+    /// RTS 握手帧（160 bit）。
+    Rts,
+    /// CTS 握手帧（160 bit）。
+    Cts,
+    /// ACK 帧（160 bit，`MacFrame.setDuration` 下 duration = 0）。
+    Ack,
+}
+
+/// MAC 帧（`MacFrame.java:11-104` 的最小承载；应用载荷在 T-1013 补）。
 #[derive(Debug, Clone)]
 pub(super) struct MacFrame {
-    /// 发送者 id。
+    /// 帧类型（T-1012 状态机消费）。
     #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) frame_type: FrameType,
+    /// 发送者 id。
     pub(super) sender_id: String,
     /// 接收者选择器。
     pub(super) receiver: ReceiverSelector,
@@ -85,17 +123,40 @@ pub(super) struct MacFrame {
     /// 发送端序号。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) sequence: u32,
+    /// `MacFrame.setDuration`（固定 6e6 bps 口径）算出的 NAV 占用时长（秒）。
+    pub(super) duration: f64,
 }
 
 impl MacFrame {
-    /// 构造一帧（`frame.duration`/`frame_type` 由 T-1011B 的 `setDuration` 口径补入）。
+    /// 构造一帧并照 `MacFrame.setDuration`（固定 6e6 bps）计算 `duration`：
+    /// DATA/Beacon = `size/6e6+SIFS+896/6e6`；RTS = `2*size/6e6+2*SIFS+2*896/6e6`（`size` 为帧自身
+    /// 160 bit）；CTS = `2*size/6e6+2*SIFS+896/6e6`；ACK = 0。
     pub(super) fn new(
+        frame_type: FrameType,
         sender_id: &str,
         receiver: ReceiverSelector,
         size_bits: u32,
         sequence: u32,
     ) -> Self {
-        Self { sender_id: sender_id.to_string(), receiver, size_bits, sequence }
+        let tx_time = |bits: f64| bits / FIXED_PHY_RATE_BPS;
+        let bits = size_bits as f64;
+        let duration = match frame_type {
+            FrameType::Data => tx_time(bits) + SIFS_SECS + tx_time(ACK_BITS),
+            FrameType::Rts => {
+                tx_time(bits) + SIFS_SECS + tx_time(CTS_BITS) + SIFS_SECS + tx_time(bits)
+                    + SIFS_SECS + tx_time(ACK_BITS)
+            }
+            FrameType::Cts => tx_time(bits) + SIFS_SECS + tx_time(bits) + SIFS_SECS + tx_time(ACK_BITS),
+            FrameType::Ack => 0.0,
+        };
+        Self {
+            frame_type,
+            sender_id: sender_id.to_string(),
+            receiver,
+            size_bits,
+            sequence,
+            duration,
+        }
     }
 }
 
@@ -144,6 +205,8 @@ pub(super) struct PhyMacCounters {
     pub(super) rx_sir_fail: u64,
     /// `onRxEnd` 通过并交付给 MAC 的次数。
     pub(super) rx_delivered: u64,
+    /// NAV 表成功写入次数（每通过 alive 守卫的 NavUpdate 一次）。
+    pub(super) nav_updates: u64,
 }
 
 impl PhyMacCounters {
@@ -239,6 +302,8 @@ impl WirelessMacControl {
         });
         self.channel.active.insert(tx_id, Arc::clone(&tx));
         self.channel.counters.tx_started += 1;
+        // `updateAllNAV(tx, sendTime)` 在 `isTransmitting` 置位之前（PhyLayer.java:209）。
+        self.update_all_nav(&tx, send_time);
         if let Some(node) = self.nodes.get_mut(sender_id) {
             node.is_transmitting = true;
         }
@@ -265,6 +330,37 @@ impl WirelessMacControl {
                 EventKind::RxStart,
                 EventPayload::Rx { tx: Arc::clone(&tx), rx_power: 0.0, receive_end },
                 receive_start,
+            );
+        }
+    }
+
+    /// `PhyLayer.updateAllNAV`（`:257-275`）：仅 `isTxReachable`（`computeRxPower >= sensitivity`）的
+    /// 节点在 `sendTime + propDelay` 写 `navTable[channel] = max(old, receiveTime + frame.duration)`。
+    fn update_all_nav(&mut self, tx: &Arc<ActiveTx>, send_time: f64) {
+        let sender_state = self.node_state_or(&tx.sender_id, tx.sender_state);
+        let targets: Vec<(String, u64, NodeState)> = self
+            .nodes
+            .iter()
+            .filter(|(id, _)| id.as_str() != tx.sender_id)
+            .map(|(id, node)| (id.clone(), node.generation, node.state))
+            .collect();
+        for (id, generation, state) in targets {
+            let rx_power = self.compute_rx_power(tx.tx_power_snapshot, tx, &id);
+            if !(rx_power >= state.radio.sensitivity_dbm) {
+                continue;
+            }
+            let receive_time = send_time + distance(sender_state, state) / SPEED_OF_LIGHT_MPS;
+            let until = receive_time + tx.frame.duration;
+            let order = self.next_order;
+            self.next_order += 1;
+            self.events.insert(
+                (EventTime(receive_time), order),
+                ScheduledEvent {
+                    node_id: id,
+                    generation,
+                    kind: EventKind::NavUpdate,
+                    payload: EventPayload::Nav { until },
+                },
             );
         }
     }
@@ -425,9 +521,59 @@ impl WirelessMacControl {
     /// `MacLayer.phyChangeState` 回调（`MacLayer.java:289-326`）；T-1012 在此实现 MAC 状态转移。
     fn on_phy_change_state(&mut self, _sender_id: &str, _frame: &MacFrame, _time: f64) {}
 
+    /// 写入 NAV 表（`PhyLayer.updateAllNAV` 的任务体，`:262-263`）：`max(old, until)`。
+    pub(super) fn apply_nav(&mut self, node_id: &str, until: f64) {
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            let entry = node.nav_table.entry(CHANNEL_ID.to_string()).or_insert(0.0);
+            if until > *entry {
+                *entry = until;
+            }
+            self.channel.counters.nav_updates += 1;
+        }
+    }
+
     /// `Channel.cleanup`（`Channel.java:29-31`）：移除 `end_time < now` 的活跃传输。
     pub(super) fn cleanup_channel(&mut self, now: f64) {
         self.channel.active.retain(|_, tx| !(tx.end_time < now));
+    }
+
+    /// `PhyLayer.computeNoisePower`（`:133-140`）：`noiseFloor_mW` + 干扰距离内（严格 `<`，`:47`）且
+    /// 时刻 `[time, time+prop]` 被覆盖的活跃传输的 `computeRxPower`（发送者**当前** txPower）之和，返回 dBm。
+    fn compute_noise_power(&mut self, receiver_id: &str, time: f64) -> f64 {
+        let Some(receiver) = self.nodes.get(receiver_id).map(|n| n.state) else {
+            return f64::NAN;
+        };
+        let radio = receiver.radio;
+        let mut result_mw = 10f64.powf(radio.noise_floor_dbm / 10.0);
+        let active: Vec<Arc<ActiveTx>> = self.channel.active.values().cloned().collect();
+        for other in active {
+            if other.channel != CHANNEL_ID {
+                continue;
+            }
+            let sender = self.node_state_or(&other.sender_id, other.sender_state);
+            let dist = distance(sender, receiver);
+            if !(dist < radio.interference_distance_m) {
+                continue;
+            }
+            let prop_delay = dist / SPEED_OF_LIGHT_MPS;
+            if !(other.start_time + prop_delay <= time && other.end_time >= time + prop_delay) {
+                continue;
+            }
+            let current_tx_power = self
+                .nodes
+                .get(&other.sender_id)
+                .map(|n| n.state.radio.tx_power_dbm)
+                .unwrap_or(other.tx_power_snapshot);
+            let other_rx = self.compute_rx_power(current_tx_power, &other, receiver_id);
+            result_mw += 10f64.powf(other_rx / 10.0);
+        }
+        10.0 * result_mw.log10()
+    }
+
+    /// `PhyLayer.isPhysicalCarrierIdleAt`（`:119-121`）：`computeNoisePower(...) < energyDetectionThreshold`。
+    /// 门限按 LiikeSim 实际构造取 [`ENERGY_DETECTION_THRESHOLD_DBM`]（0.0 dBm，非 config 的 -85）。
+    pub(super) fn is_physical_carrier_idle_at(&mut self, receiver_id: &str, time: f64) -> bool {
+        self.compute_noise_power(receiver_id, time) < ENERGY_DETECTION_THRESHOLD_DBM
     }
 
     /// 测试/诊断：当前活跃传输条数。
@@ -478,7 +624,7 @@ mod tests {
     }
 
     fn bsm_frame(sender: &str, seq: u32) -> MacFrame {
-        MacFrame::new(sender, ReceiverSelector::Broadcast, 1872, seq)
+        MacFrame::new(FrameType::Data, sender, ReceiverSelector::Broadcast, 1872, seq)
     }
 
     #[test]
@@ -636,5 +782,149 @@ mod tests {
         let strict_sir = mk(-1000.0, above_sir);
         assert_eq!(strict_sir.nodes["R"].rx_delivered, 0, "SIR 低于 minSIR 1 ULP 必须丢");
         assert_eq!(strict_sir.channel.counters.rx_sir_fail, 1);
+    }
+
+    #[test]
+    fn nav_is_written_only_for_tx_reachable_nodes() {
+        // 可达：R（灵敏度 -1000）；不可达：U（灵敏度 +1000）；发送者 A 自身不写 NAV。
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio())),
+                ("R", NodeKind::Rsu, state(30.0, 0.0, strong_radio())),
+                ("U", NodeKind::Obu, state(40.0, 0.0, deaf_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        assert!(c.send_frame("A", 0.0, bsm_frame("A", 1)));
+        // 推进到发送开始之后、发送结束之前（0.0001 s）：NAV 事件在 receiveTime = d/c ≈ 1e-7 s 派发。
+        c.advance_to(0.0001, 0.0);
+        assert_eq!(c.channel.counters.nav_updates, 1, "只有 R 可达 ⇒ 只写 1 次 NAV");
+        let until_r = *c.nodes["R"].nav_table.get(CHANNEL_ID).expect("R 应有 NAV");
+        let expected_until = 30.0 / SPEED_OF_LIGHT_MPS + bsm_frame("A", 1).duration;
+        assert!(
+            (until_r - expected_until).abs() < 1e-12,
+            "NAV until 须 = receiveTime + frame.duration，实得 {until_r} 期望 {expected_until}"
+        );
+        assert!(c.nodes["U"].nav_table.get(CHANNEL_ID).is_none(), "不可达节点不得写 NAV（isTxReachable 门）");
+        assert!(c.nodes["A"].nav_table.get(CHANNEL_ID).is_none(), "发送者自身不写 NAV");
+    }
+
+    #[test]
+    fn physical_carrier_sense_uses_energy_detection_threshold_zero() {
+        // A 强功率发送中（t=0 开始，帧 312us）：R 处 computeNoisePower ≈ rxPower > 0 dBm ⇒ 不空闲；
+        // A 的功率 -100 dBm ⇒ noise ≈ -100 dBm < 0 ⇒ 空闲。
+        let mut hi = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio())),
+                ("R", NodeKind::Rsu, state(30.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        assert!(hi.send_frame("A", 0.0, bsm_frame("A", 1)));
+        hi.advance_to(0.0001, 0.0);
+        assert_eq!(hi.active_len(), 1, "0.0001 s 时帧仍在发送（end≈0.000312）");
+        let noise_hi = hi.compute_noise_power("R", 0.0001);
+        assert!(noise_hi > ENERGY_DETECTION_THRESHOLD_DBM, "强发送必须高于 0 dBm 门限，实得 {noise_hi}");
+        assert!(!hi.is_physical_carrier_idle_at("R", 0.0001));
+        assert_eq!(ENERGY_DETECTION_THRESHOLD_DBM, 0.0, "LiikeSim 6 参构造未赋值 ⇒ 0.0（非 config -85）");
+
+        let mut low = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, RadioConfig { tx_power_dbm: -100.0, ..deaf_radio() })),
+                ("R", NodeKind::Rsu, state(30.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        assert!(low.send_frame("A", 0.0, bsm_frame("A", 1)));
+        low.advance_to(0.0001, 0.0);
+        let noise_low = low.compute_noise_power("R", 0.0001);
+        assert!(noise_low < ENERGY_DETECTION_THRESHOLD_DBM, "弱发送噪声 ≈ -100 dBm < 0，实得 {noise_low}");
+        assert!(low.is_physical_carrier_idle_at("R", 0.0001));
+    }
+
+    #[test]
+    fn shadow_cache_reuses_until_positions_move() {
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, strong_radio())),
+                ("B", NodeKind::Obu, state(10.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        let a = state(0.0, 0.0, strong_radio());
+        let b = state(10.0, 0.0, strong_radio());
+        let s1 = c.shadow_db("A", "B", a, b);
+        let rng_after_1 = c.rng;
+        let s2 = c.shadow_db("A", "B", a, b);
+        assert_eq!(s1, s2, "位置不变 ⇒ 复用同一阴影值");
+        assert_eq!(c.rng, rng_after_1, "缓存命中不得消费 RNG");
+        let s3 = c.shadow_db("B", "A", a, b);
+        assert_eq!(s1, s3, "无序节点对 key：A→B 与 B→A 共用缓存");
+        let moved = state(10.0 + 2e-6, 0.0, strong_radio());
+        let s4 = c.shadow_db("A", "B", a, moved);
+        assert_ne!(s1, s4, "位置差 >= 1e-6 必须重抽");
+        assert_ne!(c.rng, rng_after_1, "重抽必须消费 RNG");
+    }
+
+    #[test]
+    fn deterministic_replay_and_seed_isolation_for_channel() {
+        let run = |seed: u64| {
+            let mut c = control_with(
+                &[
+                    ("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio())),
+                    ("B", NodeKind::Obu, state(30.0, 0.0, strong_radio())),
+                    ("R", NodeKind::Rsu, state(30.0, 0.0, strong_radio())),
+                ],
+                seed,
+            );
+            assert!(c.send_frame("A", 0.0, bsm_frame("A", 1)));
+            c.advance_to(0.01, 0.0);
+            (c.channel.counters, c.rng, c.nodes["B"].last_delivery.as_ref().map(|d| d.rx_power))
+        };
+        let x = run(DEFAULT_WIRELESS_SEED);
+        let y = run(DEFAULT_WIRELESS_SEED);
+        let z = run(DEFAULT_WIRELESS_SEED + 1);
+        assert_eq!(x, y, "同种子重放逐项一致");
+        assert_ne!(x.1, z.1, "不同无线种子必须给出不同 RNG 流");
+    }
+
+    #[test]
+    fn unicast_only_schedules_target_and_missing_target_is_not_sent() {
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio())),
+                ("B", NodeKind::Obu, state(30.0, 0.0, strong_radio())),
+                ("C", NodeKind::Obu, state(5.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        let frame = MacFrame::new(FrameType::Data, "A", ReceiverSelector::Unicast("B".to_string()), 1000, 9);
+        assert!(c.send_frame("A", 0.0, frame));
+        c.advance_to(0.01, 0.0);
+        assert_eq!(c.nodes["B"].rx_delivered, 1, "单播只给目标 B");
+        assert_eq!(c.nodes["C"].rx_delivered, 0, "C 不在单播接收者内");
+        // 目标是未注册 id：performSendUnicast 直接 return（不 panic、无人接收）。
+        let mut c = control_with(&[("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio()))], 1);
+        let frame = MacFrame::new(FrameType::Data, "A", ReceiverSelector::Unicast("ghost".to_string()), 1000, 9);
+        assert!(c.send_frame("A", 0.0, frame));
+        c.advance_to(0.01, 0.0);
+        assert_eq!(c.nodes["A"].rx_delivered, 0);
+        assert_eq!(c.channel.counters.tx_started, 1);
+    }
+
+    #[test]
+    fn frame_duration_matches_fixed_six_mbps_java_formula() {
+        let data = MacFrame::new(FrameType::Data, "A", ReceiverSelector::Broadcast, 1872, 0);
+        let expect_data = 1872.0 / 6.0e6 + 3.2e-5 + 896.0 / 6.0e6;
+        assert!((data.duration - expect_data).abs() < 1e-15, "DATA duration 逐式：{} vs {expect_data}", data.duration);
+        let ack = MacFrame::new(FrameType::Ack, "A", ReceiverSelector::Broadcast, 160, 0);
+        assert_eq!(ack.duration, 0.0, "ACK duration = 0（MacFrame.java:53-55）");
+        let rts = MacFrame::new(FrameType::Rts, "A", ReceiverSelector::Broadcast, 160, 0);
+        // MacFrame.java:41：txTime + SIFS + CTS(896) + SIFS + txTime + SIFS + ACK(896) ⇒ 3 个 SIFS。
+        let expect_rts = 2.0 * 160.0 / 6.0e6 + 3.0 * 3.2e-5 + 2.0 * 896.0 / 6.0e6;
+        assert!((rts.duration - expect_rts).abs() < 1e-15, "RTS duration 两次 this.sizeBits（160）+ 3 SIFS");
+        let cts = MacFrame::new(FrameType::Cts, "A", ReceiverSelector::Broadcast, 160, 0);
+        let expect_cts = 2.0 * 160.0 / 6.0e6 + 2.0 * 3.2e-5 + 896.0 / 6.0e6;
+        assert!((cts.duration - expect_cts).abs() < 1e-15, "CTS duration 同 RTS 少一段");
     }
 }

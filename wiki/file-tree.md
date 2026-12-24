@@ -126,8 +126,8 @@ src/
                                  `pick_spawn_lane`/`spawn_on_lane`、入口占位 `entry_clear`、初速 `safe_init_speed`）
                    sim/vsl.rs    RSU / VSL / BSM（`VslControl` 12 字段 + `Default` + 15 方法（含 `deliver_bsm`）+ 2 个 `pub(crate)` 访问器；协议层只走访问器；公开类型 `RsuStatus`）
                    sim/wireless.rs  无线信道子系统（批次 224 / ADR-30：模式/独立随机流/事件时钟/单 RSU 上下行 PHY 判决；T-997 补下行 VSL；批次 229 / T-1010 `WirelessMode` 增 `PhyMac` 值；默认 Ideal 不进入）
-                   sim/wireless_mac.rs  M3 `phy_mac` 底座与共享信道（批次 229 / T-1010 / T-1011A / ADR-31 拟定：`WirelessMacControl` 全节点注册 + OBU BSM 0.1 s / RSU VSL 1.0 s / 双 MAC tick 0.01 s 定时 + `(time, 插入序)` 事件时钟严格 `<` + 独立无线 RNG；`wireless_mac/channel.rs` 活跃传输表/全节点广播/接收判决/重叠干扰；NAV/载波侦听归 T-1011B、MAC/交付归 T-1012/T-1013；仅 `PhyMac` 激活）
-  wireless_mac/channel.rs  M3 PHY 共享信道（T-1011A：`MacFrame` / `ActiveTx` / `ChannelState` / `PhyMacCounters` / `NodeState`；`send_frame`→`perform_send_frame` 全节点 `RxStart`；`on_rx_start` / `on_rx_end` 重叠干扰 SIR）
+                   sim/wireless_mac.rs  M3 `phy_mac` 底座与共享信道（批次 229 / T-1010 / T-1011A+B / ADR-31 拟定：`WirelessMacControl` 全节点注册 + OBU BSM 0.1 s / RSU VSL 1.0 s / 双 MAC tick 0.01 s 定时 + `(time, 插入序)` 事件时钟严格 `<` + 独立无线 RNG；`wireless_mac/channel.rs` 活跃传输表/全节点广播/接收判决/重叠干扰/NAV/物理载波侦听/`setDuration`；MAC/交付归 T-1012/T-1013；仅 `PhyMac` 激活）
+  wireless_mac/channel.rs  M3 PHY 共享信道（T-1011A+B：`MacFrame`/`FrameType`/`ActiveTx`/`ChannelState`/`PhyMacCounters`/`NodeState`；`send_frame`→`perform_send_frame` 全节点 `RxStart` + `update_all_nav`；`on_rx_start`/`on_rx_end` 重叠干扰 SIR；`apply_nav`；`is_physical_carrier_idle_at`/`compute_noise_power`（门限 0.0 dBm））
                    sim/lane_change.rs LC2013 换道（批次 120 / T-125B）
                    sim/protocol.rs    协议视图/命令 seam（TD-187 / T-125F；10 命令族 + `queue_stat` 走 `protocol_*`；批次 134 / T-134D 起 `Simulator` 字段全私有 ⇒ 编译器是强制门；批次 135 / T-135A 删除原 source-scan 词法扫描器与 8 条自测）
                    sim/observer.rs    步观察者快照 seam（TD-189；显式 ids 入口 `vehicle_samples_for_ids` + `step_ids` 步后外读契约，批次 129 / T-129A）
