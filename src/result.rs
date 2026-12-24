@@ -200,6 +200,14 @@ impl ResultRecorder {
         self.queue_rows.len()
     }
 
+    /// 已记账队列行的只读视图（按入账顺序）。
+    ///
+    /// 图表/投影读取应直接消费这里的有类型行；[`Self::queue_csv_text`] 只负责
+    /// 结果文件文本（Java 数值格式、CRLF 与排序都在导出 adapter 内）。
+    pub fn queue_rows(&self) -> &[QueueRow] {
+        &self.queue_rows
+    }
+
     /// 队列结果文件的全文：表头 + 数据行（每步每信控车道一行，CRLF 结尾）。
     ///
     /// 行序按 `(时刻, 路段编号, 车道编号)` 升序 —— 这是**本实现确定化的选择**（原版来自
@@ -421,6 +429,27 @@ mod tests {
         rec.clear();
         assert!(rec.is_empty(), "clear() 必须清空两张表");
         assert_eq!((rec.trajectory_row_count(), rec.queue_row_count()), (0, 0));
+    }
+
+    /// 队列行有类型只读视图，无需经过 CSV 文本再解析。
+    ///
+    /// 可失败性：视图若漏返回已入账的行或 `clear()` 后未清空都会红。
+    #[test]
+    fn queue_rows_view_reads_typed_rows_without_csv_roundtrip() {
+        let mut rec = ResultRecorder::default();
+        assert!(rec.queue_rows().is_empty());
+        rec.push_queue_row(QueueRow {
+            sim_time: 1.5,
+            edge_id: 2,
+            lane_id: 3,
+            queue_length: 7.0,
+        });
+        let rows = rec.queue_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].sim_time, rows[0].edge_id, rows[0].lane_id, rows[0].queue_length),
+                   (1.5, 2, 3, 7.0));
+        rec.clear();
+        assert!(rec.queue_rows().is_empty());
     }
 
     /// 轨迹数据行的**逐字**形态（列序 + 两种数值文本入口 + CRLF）。

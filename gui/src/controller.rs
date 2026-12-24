@@ -447,8 +447,7 @@ impl WorkerCore {
             self.epoch,
             self.seq,
             &mut self.sim,
-            &self.recorder.queue_csv_text(),
-            self.recorder.queue_row_count(),
+            self.recorder.queue_rows(),
             self.recorder.trajectory_row_count(),
             self.recorder.stats(),
         );

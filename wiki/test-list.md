@@ -39,28 +39,29 @@
 
 #### `src/detector_api.rs`
 
-- 499 `get_data_capture_id_list_returns_java_list_text`
-- 524 `id_list_parses_to_the_expected_id_set`
-- 535 `id_list_output_is_independent_of_xml_insertion_order`
-- 546 `empty_network_returns_empty_list_and_reset_keeps_it_empty`
-- 580 `dispatch_claims_all_four_detector_commands`
-- 603 `dispatch_does_not_claim_other_families_or_unknown_commands`
-- 659 `ac1_validation_order_matches_source`
-- 788 `ac2_statistical_attributes_validate_interval_lazily`
-- 834 `c1_param_parse_errors_use_request_failed_prefix`
-- 873 `c1_domain_errors_keep_the_family_prefix`
-- 914 `ac3_average_speed_sentinel_is_minus_one_float`
-- 940 `ac4_full_attribute_set_has_exact_keys_values_and_types`
-- 970 `ac5_unknown_attribute_reports_with_one_space_after_colon`
-- 989 `ac6_window_average_is_weighted_by_vehicle_count`
-- 1032 `ac7_failure_message_echoes_user_content_verbatim`
-- 1086 `mc1_mc2_multiple_reports_missing_but_empty_list_yields_empty_object`
-- 1123 `mc3_multiple_rejects_non_list`
-- 1136 `mc4_multiple_rejects_non_number_elements`
-- 1153 `mc5_multiple_normalises_float_ids_to_int_text`
-- 1171 `ac6_get_all_returns_empty_object`
-- 1198 `ac7_get_all_has_zero_validation_before_the_loop`
-- 1251 `degenerate_commands_share_exactly_one_empty_speed_table`
+- 543 `get_data_capture_id_list_returns_java_list_text`
+- 568 `id_list_parses_to_the_expected_id_set`
+- 579 `id_list_output_is_independent_of_xml_insertion_order`
+- 590 `empty_network_returns_empty_list_and_reset_keeps_it_empty`
+- 624 `dispatch_claims_all_four_detector_commands`
+- 647 `dispatch_does_not_claim_other_families_or_unknown_commands`
+- 703 `ac1_validation_order_matches_source`
+- 832 `ac2_statistical_attributes_validate_interval_lazily`
+- 878 `c1_param_parse_errors_use_request_failed_prefix`
+- 917 `c1_domain_errors_keep_the_family_prefix`
+- 958 `typed_window_sample_matches_protocol_values_and_errors`
+- 1012 `ac3_average_speed_sentinel_is_minus_one_float`
+- 1038 `ac4_full_attribute_set_has_exact_keys_values_and_types`
+- 1068 `ac5_unknown_attribute_reports_with_one_space_after_colon`
+- 1087 `ac6_window_average_is_weighted_by_vehicle_count`
+- 1130 `ac7_failure_message_echoes_user_content_verbatim`
+- 1184 `mc1_mc2_multiple_reports_missing_but_empty_list_yields_empty_object`
+- 1221 `mc3_multiple_rejects_non_list`
+- 1234 `mc4_multiple_rejects_non_number_elements`
+- 1251 `mc5_multiple_normalises_float_ids_to_int_text`
+- 1269 `ac6_get_all_returns_empty_object`
+- 1296 `ac7_get_all_has_zero_validation_before_the_loop`
+- 1349 `degenerate_commands_share_exactly_one_empty_speed_table`
 
 #### `src/geom.rs`
 
@@ -527,17 +528,18 @@
 
 #### `src/result.rs`
 
-- 363 `headers_are_the_verbatim_source_text`
-- 380 `both_files_are_exactly_header_plus_crlf`
-- 407 `recorder_accumulates_then_clear_empties_both_tables`
-- 435 `trajectory_row_is_the_probed_original_line_verbatim`
-- 452 `integral_sim_time_and_speed_keep_a_single_dot_zero`
-- 470 `trajectory_rows_are_grouped_by_vehicle_id_lexicographically`
-- 495 `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order`
-- 511 `record_step_samples_every_vehicle_once_per_call`
-- 542 `record_step_row_columns_follow_the_probed_semantics`
-- 567 `record_step_without_vehicles_produces_no_samples`
-- 584 `record_step_survives_missing_road_and_non_finite_position`
+- 371 `headers_are_the_verbatim_source_text`
+- 388 `both_files_are_exactly_header_plus_crlf`
+- 415 `recorder_accumulates_then_clear_empties_both_tables`
+- 437 `queue_rows_view_reads_typed_rows_without_csv_roundtrip`
+- 464 `trajectory_row_is_the_probed_original_line_verbatim`
+- 481 `integral_sim_time_and_speed_keep_a_single_dot_zero`
+- 499 `trajectory_rows_are_grouped_by_vehicle_id_lexicographically`
+- 524 `trajectory_groups_are_keyed_by_vehicle_id_in_lexicographic_order`
+- 540 `record_step_samples_every_vehicle_once_per_call`
+- 571 `record_step_row_columns_follow_the_probed_semantics`
+- 596 `record_step_without_vehicles_produces_no_samples`
+- 613 `record_step_survives_missing_road_and_non_finite_position`
 
 #### `src/result_api.rs`
 
@@ -1174,5 +1176,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1002** 个测试。
+共 **1004** 个测试。
 <!-- doc_sync:end -->

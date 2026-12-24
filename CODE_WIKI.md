@@ -39,7 +39,7 @@
 | `src/command_table.rs` | 100 |
 | `src/connector_geom.rs` | 270 |
 | `src/detector.rs` | 477 |
-| `src/detector_api.rs` | 1286 |
+| `src/detector_api.rs` | 1384 |
 | `src/geom.rs` | 1469 |
 | `src/halt.rs` | 124 |
 | `src/java_number.rs` | 668 |
@@ -63,7 +63,7 @@
 | `src/proto_util.rs` | 949 |
 | `src/protocol.rs` | 1037 |
 | `src/queue_stat.rs` | 429 |
-| `src/result.rs` | 610 |
+| `src/result.rs` | 639 |
 | `src/result_api.rs` | 1351 |
 | `src/result_stats.rs` | 1306 |
 | `src/road_api.rs` | 1962 |
@@ -105,7 +105,7 @@
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **67890** |
+| **合计** | **68017** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

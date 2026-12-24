@@ -1,9 +1,9 @@
 //! G3 结果数据适配：把主库公开的只读统计整理成面板快照与六类图数据。
 //!
 //! 口径矩阵见 `research/gui-g3-results-matrix.md`：
-//! - 队列系列：解析 `ResultRecorder::queue_csv_text()`（与 `showSimulationResult` 同源）；
+//! - 队列系列：直接消费 `ResultRecorder::queue_rows()` 的 typed 行；
 //! - 路段速度/投放数/行程时间：读 `Simulator::edge_time_stats` 的 10 Hz 时间桶；
-//! - 断面流量/速度：调 `detector_api::dispatch("getSingleDataCaptureInfo", …)`（1 s 窗口），
+//! - 断面流量/速度：调 `detector_api::single_window_sample`（1 s 窗口），
 //!   不在 GUI 侧重算窗口聚合。
 //!
 //! 主库的相位通行能力/延误、exitTime/delayIndex、stopTimeList 与周期桶由
@@ -13,12 +13,11 @@
 use std::collections::BTreeMap;
 
 use liikesim_rs::detector_api;
-use liikesim_rs::result::QUEUE_HEADER;
+use liikesim_rs::result::QueueRow;
 use liikesim_rs::result_stats::{
     CycleAnalytics, PhaseCapacityRow, PhaseDelayRow, ResultStats,
 };
 use liikesim_rs::sim::Simulator;
-use serde_json::{json, Value};
 
 /// 检测器 1 s 窗口样本（从主库协议响应解出）。
 #[derive(Debug, Clone, PartialEq)]
@@ -196,20 +195,20 @@ impl DetectorHistory {
 
 /// 从 worker 状态与主库公开面构建快照。
 ///
-/// `queue_csv` 是 `ResultRecorder::queue_csv_text()` 的全文；`queue_rows` / `trajectory_rows`
-/// 是记账器计数（面板摘要显示）。`sim` 只读（查询检测器需要 `&mut`，但协议命令只读不推进）。
+/// `queue_rows` 是 `ResultRecorder::queue_rows()` 的只读 typed 队列行；`trajectory_rows`
+/// 是记账器计数（面板摘要显示）。`sim` 只读（检测器窗口读取需要 `&mut Simulator` 入口，
+/// 但该读取不推进仿真）。
 pub fn build_snapshot(
     epoch: u64,
     seq: u64,
     sim: &mut Simulator,
-    queue_csv: &str,
-    queue_rows: usize,
+    queue_rows: &[QueueRow],
     trajectory_rows: usize,
     stats: &ResultStats,
 ) -> ResultSnapshot {
     let sim_time = sim.current_time();
     let vehicle_count = sim.vehicles().len();
-    let queue_series = parse_queue_csv(queue_csv);
+    let queue_series = queue_series_from_rows(queue_rows);
     let mut edges: Vec<i32> = sim.net().roads.keys().copied().collect();
     edges.sort_unstable();
     let edge_series = edges
@@ -264,7 +263,7 @@ pub fn build_snapshot(
         sim_time,
         vehicle_count,
         trajectory_rows,
-        queue_rows,
+        queue_rows: queue_rows.len(),
         queue_series,
         edge_series,
         detectors,
@@ -279,41 +278,29 @@ fn bucket_time(bucket: i64) -> f64 {
     bucket as f64 / 10.0
 }
 
-/// 解析队列 CSV 全文为按 `(edge, lane)` 升序的序列（跳过表头与空行）。
-fn parse_queue_csv(csv: &str) -> Vec<QueueSeries> {
+/// 把 typed 队列行按 `(edge, lane)` 分组并按 `(sim_time, edge, lane)` 排序；
+/// 非有限值与非有限队列长度不进入图表（与导出文本 adapter 无关）。
+fn queue_series_from_rows(rows: &[QueueRow]) -> Vec<QueueSeries> {
+    let mut ordered: Vec<&QueueRow> = rows
+        .iter()
+        .filter(|row| row.sim_time.is_finite() && row.queue_length.is_finite())
+        .collect();
+    ordered.sort_by(|a, b| {
+        a.sim_time
+            .total_cmp(&b.sim_time)
+            .then(a.edge_id.cmp(&b.edge_id))
+            .then(a.lane_id.cmp(&b.lane_id))
+    });
     let mut grouped: BTreeMap<(i32, i32), Vec<[f64; 2]>> = BTreeMap::new();
-    for line in csv.lines().skip(1) {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() || line == QUEUE_HEADER {
-            continue;
-        }
-        let fields: Vec<&str> = line.split(',').collect();
-        if fields.len() != 4 {
-            continue;
-        }
-        let (Ok(time), Ok(edge), Ok(lane), Ok(queue)) = (
-            fields[0].parse::<f64>(),
-            fields[1].parse::<i32>(),
-            fields[2].parse::<i32>(),
-            fields[3].parse::<f64>(),
-        ) else {
-            continue;
-        };
-        if !time.is_finite() || !queue.is_finite() {
-            continue;
-        }
+    for row in ordered {
         grouped
-            .entry((edge, lane))
+            .entry((row.edge_id, row.lane_id))
             .or_default()
-            .push([time, queue]);
+            .push([f64::from(row.sim_time), f64::from(row.queue_length)]);
     }
     grouped
         .into_iter()
-        .map(|((edge, lane), points)| QueueSeries {
-            edge,
-            lane,
-            points,
-        })
+        .map(|((edge, lane), points)| QueueSeries { edge, lane, points })
         .collect()
 }
 
@@ -338,55 +325,25 @@ fn query_detector(
         };
     }
     const INTERVAL: i32 = 1;
-    let params = json!({
-        "dataCaptureId": id,
-        "interval": INTERVAL,
-        "attributes": ["edgeId", "laneId", "vehicleNumber", "vehicleAverageSpeed"],
-    });
-    let Some(text) = detector_api::dispatch("getSingleDataCaptureInfo", &params, sim) else {
-        return DetectorSnapshot {
+    match detector_api::single_window_sample(sim, id, INTERVAL) {
+        Ok(sample) => DetectorSnapshot {
+            id,
+            road_no: sample.edge_id,
+            lane_no: sample.lane_id,
+            sample: Some(DetectorSample {
+                sim_time,
+                count: sample.vehicle_number,
+                avg_speed: sample.average_speed_ms,
+                interval: INTERVAL,
+            }),
+            error: None,
+        },
+        Err(message) => DetectorSnapshot {
             id,
             road_no,
             lane_no,
             sample: None,
-            error: Some("请求失败：未实现 getSingleDataCaptureInfo".to_string()),
-        };
-    };
-    match serde_json::from_str::<Value>(&text) {
-        Ok(value) => {
-            let count = value
-                .get("vehicleNumber")
-                .and_then(Value::as_i64)
-                .unwrap_or(0) as i32;
-            let avg_speed = value
-                .get("vehicleAverageSpeed")
-                .and_then(Value::as_f64)
-                .filter(|avg| *avg >= 0.0);
-            DetectorSnapshot {
-                id,
-                road_no: value
-                    .get("edgeId")
-                    .and_then(Value::as_i64)
-                    .map_or(road_no, |v| v as i32),
-                lane_no: value
-                    .get("laneId")
-                    .and_then(Value::as_i64)
-                    .map_or(lane_no, |v| v as i32),
-                sample: Some(DetectorSample {
-                    sim_time,
-                    count,
-                    avg_speed,
-                    interval: INTERVAL,
-                }),
-                error: None,
-            }
-        }
-        Err(_) => DetectorSnapshot {
-            id,
-            road_no,
-            lane_no,
-            sample: None,
-            error: Some(text),
+            error: Some(message),
         },
     }
 }
@@ -615,7 +572,7 @@ mod tests {
     use liikesim_rs::network::{
         CapturePointSpec, ConnKind, Connector, LaneInfo, Network, Node, Road, SignalPhase,
     };
-    use liikesim_rs::result::{ResultRecorder, CRLF};
+    use liikesim_rs::result::{QueueRow, ResultRecorder};
     use liikesim_rs::result_stats::CycleBucket;
     use liikesim_rs::sim::{Landing, Simulator, VehicleParams};
 
@@ -718,8 +675,7 @@ mod tests {
             0,
             1,
             &mut sim,
-            &recorder.queue_csv_text(),
-            recorder.queue_row_count(),
+            recorder.queue_rows(),
             recorder.trajectory_row_count(),
             recorder.stats(),
         );
@@ -734,16 +690,33 @@ mod tests {
     }
 
     #[test]
-    fn parse_queue_csv_groups_by_edge_lane_in_order() {
-        let csv = format!(
-            "{QUEUE_HEADER}{CRLF}1.0,2,1,3.0{CRLF}1.0,1,2,4.5{CRLF}2.0,2,1,0.0{CRLF}"
-        );
-        let series = parse_queue_csv(&csv);
+    fn queue_rows_group_by_edge_lane_in_order_without_csv_roundtrip() {
+        let rows = [
+            QueueRow { sim_time: 1.0, edge_id: 2, lane_id: 1, queue_length: 3.0 },
+            QueueRow { sim_time: 1.0, edge_id: 1, lane_id: 2, queue_length: 4.5 },
+            QueueRow { sim_time: 2.0, edge_id: 2, lane_id: 1, queue_length: 0.0 },
+            QueueRow { sim_time: f32::NAN, edge_id: 9, lane_id: 9, queue_length: 1.0 },
+        ];
+        let series = queue_series_from_rows(&rows);
         assert_eq!(series.len(), 2);
         assert_eq!((series[0].edge, series[0].lane), (1, 2));
         assert_eq!(series[0].points, vec![[1.0, 4.5]]);
         assert_eq!((series[1].edge, series[1].lane), (2, 1));
         assert_eq!(series[1].points, vec![[1.0, 3.0], [2.0, 0.0]]);
+    }
+
+    #[test]
+    fn snapshot_consumes_typed_queue_rows_and_keeps_non_finite_rows_out() {
+        let mut sim = Simulator::new(net_with_everything(), 0.1);
+        let rows = [
+            QueueRow { sim_time: 2.0, edge_id: 2, lane_id: 1, queue_length: 3.0 },
+            QueueRow { sim_time: 1.0, edge_id: 1, lane_id: 2, queue_length: f32::NAN },
+        ];
+        let recorder = ResultRecorder::default();
+        let snap = build_snapshot(0, 1, &mut sim, &rows, 0, recorder.stats());
+        assert_eq!(snap.queue_rows, 2);
+        assert_eq!(snap.queue_series.len(), 1);
+        assert_eq!((snap.queue_series[0].edge, snap.queue_series[0].lane), (2, 1));
     }
 
     #[test]
@@ -763,8 +736,7 @@ mod tests {
             3,
             9,
             &mut sim,
-            &recorder.queue_csv_text(),
-            recorder.queue_row_count(),
+            recorder.queue_rows(),
             recorder.trajectory_row_count(),
             recorder.stats(),
         );
@@ -798,8 +770,7 @@ mod tests {
             0,
             11,
             &mut sim,
-            &recorder.queue_csv_text(),
-            0,
+            recorder.queue_rows(),
             0,
             recorder.stats(),
         );

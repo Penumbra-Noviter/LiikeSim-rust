@@ -279,6 +279,44 @@ fn single_info(id: i32, params: &Value, sim: &Simulator) -> Result<Value, InfoEr
     Ok(Value::Object(result))
 }
 
+/// 单车采集点 1 s 窗口的只读 typed 结果（供图表等非协议消费方直接使用）。
+///
+/// `average_speed_ms` 为 `None` 表示窗口内没有采样车；协议层的 `-1.0` 哨兵只在
+/// JSON adapter 里渲染，不在调用方重复判断。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetectorWindowSample {
+    /// 采集点所属路段编号。
+    pub edge_id: i32,
+    /// 采集点所属车道编号。
+    pub lane_id: i32,
+    /// 窗口内车数（按秒桶求和）。
+    pub vehicle_number: i32,
+    /// 窗口内按车数加权均速；窗口无车为 `None`。
+    pub average_speed_ms: Option<f64>,
+}
+
+/// 读取单个采集点的 `interval` 窗口样本；与 `getSingleDataCaptureInfo` 共用校验与聚合。
+///
+/// 错误串与协议层同源（族前缀 `获取数据采集点信息失败：`）；调用方不需要先渲染
+/// JSON 再解析。`time` 取协议时钟的整秒舍入，窗口语义与 `single_info` 一致。
+pub fn single_window_sample(
+    sim: &Simulator,
+    id: i32,
+    interval: i32,
+) -> Result<DetectorWindowSample, String> {
+    let Some(point) = sim.protocol_detector_point(id) else {
+        return Err(InfoError::Domain(format!("数据采集点{id}不存在")).render());
+    };
+    let time = sim.protocol_time().round() as i32;
+    check_interval(interval, time).map_err(|e| InfoError::Domain(e).render())?;
+    Ok(DetectorWindowSample {
+        edge_id: point.road_no(),
+        lane_id: point.lane_no(),
+        vehicle_number: window_vehicle_number(point, interval, time),
+        average_speed_ms: window_average_speed_value(point, interval, time),
+    })
+}
+
 // ---------------------------------------------------------------- 两条退化命令
 
 /// 「恒空的速度样本表」的**唯一**定义点 —— 两条退化命令的唯一数据源。
@@ -425,6 +463,12 @@ fn window_vehicle_number(point: &CapturePoint, interval: i32, time: i32) -> i32 
 /// （`spec.md` §6.2 的 ⚠ 行）：手算 `sec2=3×30、sec3=1×10` ⇒ 这里得 `25.0`，
 /// 若误用「逐秒均值再平均」会得 `20.0`。
 fn window_average_speed(point: &CapturePoint, interval: i32, time: i32) -> f64 {
+    window_average_speed_value(point, interval, time)
+        .unwrap_or_else(|| round_float(-1.0, 4))
+}
+
+/// 窗口均速的有类型结果：无样本为 `None`，协议适配器再渲染 `-1.0` 哨兵。
+fn window_average_speed_value(point: &CapturePoint, interval: i32, time: i32) -> Option<f64> {
     let mut sum: i32 = 0;
     let mut sum_speed: f32 = 0.0;
     for i in (0..interval).rev() {
@@ -438,10 +482,10 @@ fn window_average_speed(point: &CapturePoint, interval: i32, time: i32) -> f64 {
         }
     }
     if sum == 0 {
-        return round_float(-1.0, 4);
+        return None;
     }
     // `sumSpeed / (float)sum` —— f32 除法
-    round_float(f64::from(sum_speed / sum as f32), 4)
+    Some(round_float(f64::from(sum_speed / sum as f32), 4))
 }
 
 #[cfg(test)]
@@ -907,6 +951,60 @@ mod tests {
             multiple(&mut sim, json!({"dataCaptureIdList": [7], "interval": 1})),
             format!("{pf}数据采集点[7]不存在"),
             "getMultiple 的「不存在」错误 ⇒ 族前缀"
+        );
+    }
+
+    /// typed 窗口样本与协议 JSON 同值同错，且无车用 `None` 而非 `-1.0` 哨兵。
+    #[test]
+    fn typed_window_sample_matches_protocol_values_and_errors() {
+        let mut sim = sim_one_point();
+        sim.set_test_time(3.0);
+        sim.test_detector_mut().sample(1, 1, 0.0, 100.0, 20.0, 1);
+        for _ in 0..3 {
+            sim.test_detector_mut().sample(1, 1, 0.0, 100.0, 30.0, 2);
+        }
+        sim.test_detector_mut().sample(1, 1, 0.0, 100.0, 10.0, 3);
+        assert_eq!(
+            single_window_sample(&sim, 7, 2).unwrap(),
+            DetectorWindowSample {
+                edge_id: 1,
+                lane_id: 1,
+                vehicle_number: 4,
+                average_speed_ms: Some(25.0),
+            }
+        );
+        let text = single(
+            &mut sim,
+            json!({"dataCaptureId": 7, "interval": 2,
+                   "attributes": ["edgeId", "laneId", "vehicleNumber", "vehicleAverageSpeed"]}),
+        );
+        let value = parse(&text);
+        assert_eq!(value["edgeId"], 1);
+        assert_eq!(value["laneId"], 1);
+        assert_eq!(value["vehicleNumber"], 4);
+        assert_eq!(value["vehicleAverageSpeed"], json!(25.0));
+
+        sim.set_test_time(4.0);
+        let empty = single_window_sample(&sim, 7, 1).unwrap();
+        assert_eq!((empty.vehicle_number, empty.average_speed_ms), (0, None));
+        let text = single(
+            &mut sim,
+            json!({"dataCaptureId": 7, "interval": 1,
+                   "attributes": ["vehicleNumber", "vehicleAverageSpeed"]}),
+        );
+        assert!(text.contains(r#""vehicleAverageSpeed":-1.0"#));
+
+        let missing = single_window_sample(&sim, 999, 1).unwrap_err();
+        assert_eq!(
+            missing,
+            single(&mut sim, json!({"dataCaptureId": 999, "interval": 1,
+                                    "attributes": ["vehicleNumber"]}))
+        );
+        let bad_interval = single_window_sample(&sim, 7, 0).unwrap_err();
+        assert_eq!(
+            bad_interval,
+            single(&mut sim, json!({"dataCaptureId": 7, "interval": 0,
+                                    "attributes": ["vehicleNumber"]}))
         );
     }
 
