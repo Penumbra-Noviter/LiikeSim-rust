@@ -365,3 +365,535 @@ fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm: f64) -> f6
     noise_mw.min(floor_mw * DOPPLER_NOISE_MAX_FACTOR)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::{Network, RadioConfig};
+    use crate::sim::test_support::*;
+    use crate::sim::{Landing, SimConfig, Simulator, VehicleParams};
+
+    fn bsm(id: &str, x: f64, y: f64, speed: f64, t: f64) -> Bsm {
+        // 朝 +x 行驶（heading 0 ⇒ vx = speed, vy = 0）
+        Bsm {
+            sequence: 0,
+            vehicle_id: id.to_string(),
+            generation_time: t,
+            receive_time: t,
+            x,
+            y,
+            speed_ms: speed,
+            vx: speed,
+            vy: 0.0,
+            heading: 0.0,
+            accel: 0.0,
+        }
+    }
+
+    #[test]
+    fn mode_parse_accepts_only_phy_and_defaults_to_ideal() {
+        assert_eq!(WirelessMode::parse(None), WirelessMode::Ideal);
+        assert_eq!(WirelessMode::parse(Some("")), WirelessMode::Ideal);
+        assert_eq!(WirelessMode::parse(Some("ideal")), WirelessMode::Ideal);
+        assert_eq!(WirelessMode::parse(Some("PHY")), WirelessMode::Phy);
+        assert_eq!(WirelessMode::parse(Some(" phy ")), WirelessMode::Phy);
+        assert_eq!(WirelessMode::parse(Some("statistical")), WirelessMode::Ideal);
+        assert_eq!(WirelessMode::as_str(WirelessMode::Ideal), "ideal");
+        assert_eq!(WirelessMode::as_str(WirelessMode::Phy), "phy");
+    }
+
+    #[test]
+    fn path_loss_matches_java_formula_and_zero_distance_is_infinite_power() {
+        // PL_d0 = 20*log10(1) + 20*log10(2.4e9) - 147.55 = 40.05422482...
+        let d0 = path_loss_db(1.0, CARRIER_FREQUENCY_HZ, 1.0, 3.0);
+        assert!((d0 - 40.054_224_8).abs() < 1e-6, "PL(1m) = {d0}");
+        let d10 = path_loss_db(10.0, CARRIER_FREQUENCY_HZ, 1.0, 3.0);
+        assert!((d10 - (d0 + 30.0)).abs() < 1e-9, "n=3、10 倍距离 = +30 dB，实得 {d10}");
+        assert!(path_loss_db(0.0, CARRIER_FREQUENCY_HZ, 1.0, 3.0).is_infinite());
+        assert!(path_loss_db(0.0, CARRIER_FREQUENCY_HZ, 1.0, 3.0).is_sign_negative());
+    }
+
+    #[test]
+    fn doppler_noise_hits_the_java_cap_for_moving_vehicles() {
+        // 任何移动车：2*log10(1+0.02*2*dopplerHz) > 0 ⇒ mW > 1 ⇒ 被 floor_mW*100 截到 -80 dBm。
+        let mw = doppler_noise_mw(30.0, CARRIER_FREQUENCY_HZ, -100.0);
+        let cap = 10f64.powf((-100.0 + 20.0) / 10.0);
+        assert!((mw - cap).abs() < 1e-15, "moving vehicle noise = cap {cap:e}, got {mw:e}");
+        // 静止车（|v_radial| < 1e-9）⇒ 0（只余 noiseFloor）。
+        assert_eq!(doppler_noise_mw(0.0, CARRIER_FREQUENCY_HZ, -100.0), 0.0);
+        assert_eq!(doppler_noise_mw(5e-10, CARRIER_FREQUENCY_HZ, -100.0), 0.0);
+    }
+
+    #[test]
+    fn radial_speed_matches_java_receiver_relative_to_sender() {
+        // 车在 RSU 东侧 10 m 处朝 +x（远离 RSU）行驶 ⇒ 径向速度 +speed（正 = 远离）。
+        let rsu = (0.0, 0.0);
+        let away = bsm("a", 10.0, 0.0, 20.0, 0.0);
+        assert!((radial_speed_mps(&away, rsu) - 20.0).abs() < 1e-12);
+        // 车在 RSU 东侧 10 m 处朝 −x（驶向 RSU）行驶 ⇒ −speed。
+        let toward = Bsm { vx: -20.0, vy: 0.0, ..away };
+        assert!((radial_speed_mps(&toward, rsu) - (-20.0)).abs() < 1e-12);
+        // 与 RSU 重合（d < 1e-6）⇒ 0（Java Node.relativeSpeedTo 同）。
+        let same = bsm("s", 0.0, 0.0, 20.0, 0.0);
+        assert_eq!(radial_speed_mps(&same, rsu), 0.0);
+        // 垂直方向（y=10, 朝 +x）⇒ 点积为 0。
+        let perp = bsm("p", 0.0, 10.0, 20.0, 0.0);
+        assert!(radial_speed_mps(&perp, rsu).abs() < 1e-12);
+    }
+
+    #[test]
+    fn phy_accepts_high_power_and_drops_below_sensitivity() {
+        let rsu = (0.0, 0.0);
+        let receiver = RadioConfig::default();
+        let strong = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let weak = RadioConfig { tx_power_dbm: -100.0, ..RadioConfig::default() };
+        for seed in [1u64, 7, 42, 99] {
+            let mut accept = WirelessControl::new(WirelessMode::Phy, seed);
+            accept.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.5), &strong, &receiver, rsu);
+            let got = accept.drain_due(1.0);
+            assert_eq!(got.len(), 1, "seed {seed}：100 dBm 在 10 m 处必须接受");
+            let mut drop = WirelessControl::new(WirelessMode::Phy, seed);
+            drop.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.5), &weak, &receiver, rsu);
+            assert!(drop.drain_due(1.0).is_empty(), "seed {seed}：−100 dBm 必须低于灵敏度 -92 丢弃");
+        }
+    }
+
+    #[test]
+    fn sensitivity_and_sir_equality_boundaries_are_accepting() {
+        // 门限语义：灵敏度 `rxPower < sensitivity` 才丢（PhyLayer.java:61）⇒ 相等必须收；
+        // SIR `SIR_dB >= minSIR`（PhyLayer.java:80）⇒ 相等必须收。
+        // 用同种子的探针实例先消费完全相同的阴影/Nakagami 抽样算出 rx，再把 rx/SIR 原值写回门限，
+        // 从而让「相等」是逐位相等而不是统计近似。
+        let rsu = (0.0, 0.0);
+        let sender = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let base = RadioConfig { sensitivity_dbm: -1000.0, ..RadioConfig::default() };
+        let seed = 77;
+        let probe_rx = {
+            let mut p = WirelessControl::new(WirelessMode::Phy, seed);
+            let d = 10.0;
+            let pl = path_loss_db(d, CARRIER_FREQUENCY_HZ, PATH_LOSS_D0, PATH_LOSS_EXPONENT);
+            let shadow = p.shadow_db("a", (10.0, 0.0), rsu);
+            let gain = p.sample_gamma(NAKAGAMI_M, NAKAGAMI_OMEGA / NAKAGAMI_M);
+            sender.tx_power_dbm - pl + shadow + 10.0 * gain.log10()
+        };
+        // 1) 灵敏度恰等于 rx：`rx < sensitivity` 为假 ⇒ 收。
+        let eq_sens = RadioConfig { sensitivity_dbm: probe_rx, ..base };
+        let mut w = WirelessControl::new(WirelessMode::Phy, seed);
+        w.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.0), &sender, &eq_sens, rsu);
+        assert_eq!(w.drain_due(1.0).len(), 1, "rx == sensitivity 必须接收（`<` 才丢）");
+        // 2) 灵敏度略高于 rx（+1 ULP）：`rx < sensitivity` 为真 ⇒ 丢。
+        let above = f64::from_bits(probe_rx.to_bits() + 1);
+        let above_sens = RadioConfig { sensitivity_dbm: above, ..base };
+        let mut w = WirelessControl::new(WirelessMode::Phy, seed);
+        w.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.0), &sender, &above_sens, rsu);
+        assert!(w.drain_due(1.0).is_empty(), "rx 低于 sensitivity 1 ULP 必须丢");
+
+        // 3) SIR 恰等于 minSIR：`SIR >= minSIR` 为真 ⇒ 收；高于 1 ULP ⇒ 丢。
+        // 移动车 ⇒ Doppler 噪声顶到 cap，干扰功率可解析：floor(1e-10 mW) + cap(1e-8 mW)。
+        let moving = bsm("a", 10.0, 0.0, 20.0, 0.0);
+        let radial = radial_speed_mps(&moving, rsu);
+        let interference_mw = 10f64.powf(base.noise_floor_dbm / 10.0)
+            + doppler_noise_mw(radial, CARRIER_FREQUENCY_HZ, base.noise_floor_dbm);
+        let sir = probe_rx - 10.0 * interference_mw.log10();
+        let eq_sir = RadioConfig { sensitivity_dbm: -1000.0, min_sir_db: sir, ..base };
+        let mut w = WirelessControl::new(WirelessMode::Phy, seed);
+        w.submit_uplink_bsm(moving.clone(), &sender, &eq_sir, rsu);
+        assert_eq!(w.drain_due(1.0).len(), 1, "SIR == minSIR 必须接收（`>=`）");
+        let above_sir = f64::from_bits(sir.to_bits() + 1);
+        let strict_sir = RadioConfig { sensitivity_dbm: -1000.0, min_sir_db: above_sir, ..base };
+        let mut w = WirelessControl::new(WirelessMode::Phy, seed);
+        w.submit_uplink_bsm(moving, &sender, &strict_sir, rsu);
+        assert!(w.drain_due(1.0).is_empty(), "SIR 低于 minSIR 1 ULP 必须丢");
+    }
+
+    #[test]
+    fn arrival_time_equals_generation_plus_propagation_plus_frame_duration() {
+        let rsu = (0.0, 0.0);
+        let sender = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let receiver = RadioConfig::default();
+        let mut w = WirelessControl::new(WirelessMode::Phy, 11);
+        let d = 10.0;
+        w.submit_uplink_bsm(bsm("a", d, 0.0, 0.0, 0.5), &sender, &receiver, rsu);
+        let got = w.drain_due(1.0);
+        assert_eq!(got.len(), 1);
+        let expected = 0.5 + d / SPEED_OF_LIGHT_MPS + BSM_FRAME_BITS / 6.0e6;
+        assert_eq!(got[0].receive_time, expected, "到达时刻须逐位等于 gen + d/c + 帧时长");
+        assert_eq!(got[0].generation_time, 0.5, "生成时刻不变");
+        assert!(got[0].receive_time > got[0].generation_time);
+    }
+
+    #[test]
+    fn drain_uses_strict_less_than_boundary() {
+        let rsu = (0.0, 0.0);
+        let sender = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let receiver = RadioConfig::default();
+        let d = 30.0;
+        let expected = 0.2 + d / SPEED_OF_LIGHT_MPS + BSM_FRAME_BITS / 6.0e6;
+        let mut w = WirelessControl::new(WirelessMode::Phy, 5);
+        w.submit_uplink_bsm(bsm("a", d, 0.0, 0.0, 0.2), &sender, &receiver, rsu);
+        assert!(w.drain_due(expected).is_empty(), "arrive == deadline 不得当步交付（严格 <）");
+        assert_eq!(w.pending_len(), 1);
+        let tiny = f64::from_bits(expected.to_bits() + 1);
+        assert_eq!(w.drain_due(tiny).len(), 1, "deadline 略大于 arrive ⇒ 交付");
+        assert_eq!(w.pending_len(), 0);
+    }
+
+    #[test]
+    fn same_instant_delivery_keeps_submission_order_and_distance_orders_arrival() {
+        let rsu = (0.0, 0.0);
+        let sender = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let receiver = RadioConfig::default();
+        // 同距离、同代时刻 ⇒ arrive 逐位相同（接受分支 RNG 不影响 arrive）；按提交序交付。
+        let mut w = WirelessControl::new(WirelessMode::Phy, 21);
+        w.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.0), &sender, &receiver, rsu);
+        w.submit_uplink_bsm(bsm("b", 10.0, 0.0, 0.0, 0.0), &sender, &receiver, rsu);
+        let got = w.drain_due(1.0);
+        assert_eq!(
+            got.iter().map(|b| b.vehicle_id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"],
+            "同刻事件必须按提交序交付"
+        );
+        assert_eq!(got[0].receive_time, got[1].receive_time);
+        // 远者先提交、近者后提交 ⇒ 近者先到（到达时间决定顺序，不是提交序）。
+        let mut w = WirelessControl::new(WirelessMode::Phy, 21);
+        w.submit_uplink_bsm(bsm("far", 20.0, 0.0, 0.0, 0.0), &sender, &receiver, rsu);
+        w.submit_uplink_bsm(bsm("near", 1.0, 0.0, 0.0, 0.0), &sender, &receiver, rsu);
+        let got = w.drain_due(1.0);
+        assert_eq!(
+            got.iter().map(|b| b.vehicle_id.as_str()).collect::<Vec<_>>(),
+            vec!["near", "far"],
+            "到达时刻按距离排序，近者先交付"
+        );
+        assert!(got[0].receive_time < got[1].receive_time);
+    }
+
+    #[test]
+    fn shadow_cache_is_reused_only_while_positions_are_unchanged() {
+        let rsu = (0.0, 0.0);
+        let mut w = WirelessControl::new(WirelessMode::Phy, 33);
+        let a = w.shadow_db("v", (10.0, 2.0), rsu);
+        let b = w.shadow_db("v", (10.0, 2.0 + 5e-7), rsu);
+        assert_eq!(a, b, "位置差 <1e-6 必须复用缓存阴影");
+        let c = w.shadow_db("v", (10.0, 2.0 + 2e-6), rsu);
+        assert_ne!(a, c, "位置差 ≥1e-6 必须重抽");
+    }
+
+    #[test]
+    fn independent_seed_stream_is_reproducible_and_excludes_sim_seed() {
+        let mut a = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED);
+        let mut b = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED);
+        let mut c = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED + 1);
+        let ga: Vec<f64> = (0..4).map(|_| a.gaussian()).collect();
+        let gb: Vec<f64> = (0..4).map(|_| b.gaussian()).collect();
+        let gc: Vec<f64> = (0..4).map(|_| c.gaussian()).collect();
+        assert_eq!(ga, gb, "同种子抽样序列必须逐位一致");
+        assert_ne!(ga, gc, "不同种子必须给出不同序列");
+        assert_ne!(DEFAULT_WIRELESS_SEED, crate::sim::DEFAULT_SIM_SEED);
+    }
+
+    #[test]
+    fn gamma_fading_has_unit_mean_for_default_parameters() {
+        // Gamma(m=2, scale=1/m=0.5) 均值 = shape*scale = 1 ⇒ E[gain] ≈ 1（大样本容差）。
+        let mut w = WirelessControl::new(WirelessMode::Phy, 20261224);
+        let n = 20_000u32;
+        let sum: f64 = (0..n).map(|_| w.sample_gamma(NAKAGAMI_M, NAKAGAMI_OMEGA / NAKAGAMI_M)).sum();
+        let mean = sum / f64::from(n);
+        assert!((mean - 1.0).abs() < 0.05, "Nakagami m=2 的 Gamma 均值应 ≈1，实得 {mean}");
+        assert!(mean > 0.0);
+    }
+
+    #[test]
+    fn config_reads_wireless_mode_and_independent_seed_with_fallbacks() {
+        let defaults = SimConfig::default();
+        assert_eq!(defaults.wireless_mode, WirelessMode::Ideal);
+        assert_eq!(defaults.wireless_seed, DEFAULT_WIRELESS_SEED);
+        let cfg = SimConfig::from_lookup(|k| match k {
+            "LS_WIRELESS_MODE" => Some("phy".to_string()),
+            "LS_WIRELESS_SEED" => Some("0x10".to_string()),
+            _ => None,
+        });
+        assert_eq!(cfg.wireless_mode, WirelessMode::Phy);
+        assert_eq!(cfg.wireless_seed, 16);
+        let bad = SimConfig::from_lookup(|k| match k {
+            "LS_WIRELESS_MODE" => Some("statistical".to_string()),
+            "LS_WIRELESS_SEED" => Some("not-a-number".to_string()),
+            _ => None,
+        });
+        assert_eq!(bad.wireless_mode, WirelessMode::Ideal, "未知模式回落 ideal");
+        assert_eq!(bad.wireless_seed, DEFAULT_WIRELESS_SEED, "坏种子回落默认");
+    }
+
+    /// 集成夹具：直线路 300 m + RSU(0,0) + 一辆位于 x=50 的车（默认参数/无线电可覆写）。
+    fn sim_with_rsu(mode: WirelessMode, rsu_radio: RadioConfig, obu_radio: RadioConfig) -> Simulator {
+        let mut net: Network = straight_net(1, 300.0, 1, 0.0);
+        net.rsu = Some(crate::network::Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+            radio: rsu_radio,
+        });
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = mode;
+        let mut sim = Simulator::new_with_config(net.clone(), 0.1, &cfg);
+        let mut params = VehicleParams::from_type(&net.car_inputs[0].vehicle_types[0]);
+        params.obu_radio = obu_radio;
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+        sim
+    }
+
+    #[test]
+    fn phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based() {
+        let strong = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let weak = RadioConfig { tx_power_dbm: -100.0, ..RadioConfig::default() };
+        let rx = RadioConfig::default();
+
+        let mut ok = sim_with_rsu(WirelessMode::Phy, rx, strong);
+        ok.step();
+        assert_eq!(ok.vsl.bsms.len(), 1, "PHY 高功率应收到 1 条 BSM");
+        let b = ok.vsl.bsms.front().expect("bsm");
+        assert_eq!(b.sequence, 1, "交付时按到达序分配 sequence");
+        assert!(b.receive_time > b.generation_time, "PHY 接收时刻晚于生成时刻（含帧时长）");
+        let d = 50.0f64; // 车起步位置 50 m；第一步后略大于 50 m ⇒ 下界成立
+        assert!(
+            b.receive_time - b.generation_time > d / SPEED_OF_LIGHT_MPS + BSM_FRAME_BITS / 6.0e6,
+            "时延须 > d/c + 帧时长（312 µs），实得 {}",
+            b.receive_time - b.generation_time
+        );
+        assert_eq!(ok.last_bsm_sequence(), 1);
+
+        let mut dropped = sim_with_rsu(WirelessMode::Phy, rx, weak);
+        dropped.step();
+        assert!(dropped.vsl.bsms.is_empty(), "PHY 低功率应被灵敏度/SIR 屏障拒绝");
+        assert_eq!(dropped.last_bsm_sequence(), 0);
+
+        // Ideal：同样低功率也收（只看圆内），且 receive_time == generation_time。
+        let mut ideal = sim_with_rsu(WirelessMode::Ideal, rx, weak);
+        ideal.step();
+        assert_eq!(ideal.vsl.bsms.len(), 1, "Ideal 圆内无视功率");
+        let bi = ideal.vsl.bsms.front().expect("bsm");
+        assert_eq!(bi.receive_time, bi.generation_time);
+        assert_eq!(bi.sequence, 1);
+    }
+
+    #[test]
+    fn phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary() {
+        let strong = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        // 10 m 处 rx ≈ 100 − 40.05 − 30·log10(10) + 噪声 ≈ 30 dBm；
+        // RSU 灵敏度 +100 dB 会拒；−100 dB 会收 —— 同一 OBU 功率、只改 RSU 侧。
+        let strict = RadioConfig { sensitivity_dbm: 100.0, ..RadioConfig::default() };
+        let mut s = sim_with_rsu(WirelessMode::Phy, strict, strong);
+        s.step();
+        assert!(s.vsl.bsms.is_empty(), "RSU 灵敏度 100 dB ⇒ 30 dBm 的接收功率被拒");
+        let permissive = RadioConfig { sensitivity_dbm: -100.0, ..RadioConfig::default() };
+        let mut p = sim_with_rsu(WirelessMode::Phy, permissive, strong);
+        p.step();
+        assert_eq!(p.vsl.bsms.len(), 1, "RSU 灵敏度 -100 dB ⇒ 收下");
+    }
+
+    #[test]
+    fn in_flight_event_survives_vehicle_exit_and_reset_clears_pending() {
+        // dt 取 0.0001 s：帧时长 0.000312 s > dt ⇒ 第一步事件仍在途（pending），未交付。
+        let net = {
+            let mut net = straight_net(1, 300.0, 1, 0.0);
+            net.rsu = Some(crate::network::Rsu {
+                name: "RSU_1".to_string(),
+                rsu_no: 1,
+                x: 0.0,
+                y: 0.0,
+                radius: 1000.0,
+                road_no: 1,
+                enabled: true,
+                radio: RadioConfig::default(),
+            });
+            net
+        };
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut sim = Simulator::new_with_config(net, 0.0001, &cfg);
+        let mut params = VehicleParams::default();
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+        sim.step();
+        assert_eq!(sim.vsl.bsms.len(), 0, "帧时长 312 µs > dt 100 µs ⇒ 首步未到");
+        assert_eq!(sim.wireless.pending_len(), 1, "事件在途");
+
+        // 发送车退出（移除）不撤回在途事件。
+        assert!(sim.remove_vehicle("v1"));
+        // 事件在 t≈0.000412 s 到达：dt=0.0001 ⇒ 第 5 步内（deadline 0.0005）才严格越过。
+        for _ in 0..4 {
+            sim.step();
+        }
+        assert_eq!(sim.vsl.bsms.len(), 1, "已调度事件在发送车退出后仍应到达");
+        assert_eq!(sim.vsl.bsms.front().expect("bsm").vehicle_id, "v1");
+
+        // 重置：在途事件/缓存清空、随机流回到初值。
+        sim.step();
+        sim.reset();
+        assert_eq!(sim.wireless.pending_len(), 0);
+        assert_eq!(sim.wireless.rng, DEFAULT_WIRELESS_SEED);
+        assert!(sim.vsl.bsms.is_empty());
+        assert_eq!(sim.last_bsm_sequence(), 0);
+        assert_eq!(sim.first_available_bsm_sequence(), 1);
+    }
+
+    #[test]
+    fn wireless_seed_moves_channel_rng_but_not_traffic_trajectory() {
+        // RNG 隔离（AC3）：同一 LS_SEED / 同一交通输入，只改 LS_WIRELESS_SEED ⇒
+        // 车流轨迹逐位相同，而无线信道随机流状态不同（PHY 确实消费了独立流）。
+        let mut cfg_a = SimConfig::default();
+        cfg_a.wireless_mode = WirelessMode::Phy;
+        cfg_a.wireless_seed = DEFAULT_WIRELESS_SEED;
+        let mut cfg_b = SimConfig { wireless_seed: DEFAULT_WIRELESS_SEED + 1, ..cfg_a.clone() };
+        let make_net = || {
+            let mut net = straight_net(1, 300.0, 1, 0.0);
+            net.rsu = Some(crate::network::Rsu {
+                name: "RSU_1".to_string(),
+                rsu_no: 1,
+                x: 0.0,
+                y: 0.0,
+                radius: 1000.0,
+                road_no: 1,
+                enabled: true,
+                radio: RadioConfig::default(),
+            });
+            net
+        };
+        let mut a = Simulator::new_with_config(make_net(), 0.1, &cfg_a);
+        let mut b = Simulator::new_with_config(make_net(), 0.1, &cfg_b);
+        // 起点：主 RNG 来自 LS_SEED 默认，无线 RNG 来自独立默认常量（互不相等）。
+        assert_eq!(a.wireless.rng, DEFAULT_WIRELESS_SEED);
+        assert_eq!(a.rng, crate::sim::DEFAULT_SIM_SEED);
+        assert_ne!(DEFAULT_WIRELESS_SEED, crate::sim::DEFAULT_SIM_SEED);
+        let mut params = VehicleParams::default();
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        a.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+        b.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+        for _ in 0..10 {
+            a.step();
+            b.step();
+        }
+        let traj = |sim: &Simulator| -> Vec<(i32, i32, f64, f64)> {
+            let mut rows: Vec<(String, i32, i32, f64, f64)> = sim
+                .vehicles
+                .iter()
+                .map(|(id, v)| (id.clone(), v.edge, v.lane, v.pos, v.speed))
+                .collect();
+            rows.sort_by(|x, y| x.0.cmp(&y.0));
+            rows.into_iter().map(|r| (r.1, r.2, r.3, r.4)).collect()
+        };
+        assert_eq!(traj(&a), traj(&b), "无线种子不得影响车流轨迹（RNG 隔离）");
+        assert_ne!(a.wireless.rng, b.wireless.rng, "PHY 步内必须消费了独立无线 RNG");
+        assert_ne!(a.wireless.rng, DEFAULT_WIRELESS_SEED, "无线 RNG 必须随抽样推进");
+    }
+
+    #[test]
+    fn non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever() {
+        // 评审 F1：直接构造（绕过 XML 回落）的坏 phyRate 不得入队成永不交付的 pending 事件。
+        let rsu = (0.0, 0.0);
+        let receiver = RadioConfig::default();
+        for bad in [0.0, -6.0e6, f64::INFINITY, f64::NAN] {
+            let sender = RadioConfig { tx_power_dbm: 100.0, phy_rate_bps: bad, ..RadioConfig::default() };
+            let mut w = WirelessControl::new(WirelessMode::Phy, 5);
+            w.submit_uplink_bsm(bsm("a", 10.0, 0.0, 0.0, 0.0), &sender, &receiver, rsu);
+            assert_eq!(w.pending_len(), 0, "phyRate={bad} 不得入队");
+            assert!(w.drain_due(f64::INFINITY).is_empty(), "phyRate={bad} 不得交付");
+        }
+    }
+
+    #[test]
+    fn disabled_rsu_drops_due_arrivals_instead_of_caching_them() {
+        // 评审提示：接收方（RSU）不存活 ⇒ 到达事件出队但丢弃（同 Java receiver::isAlive 守卫）。
+        let net = {
+            let mut net = straight_net(1, 300.0, 1, 0.0);
+            net.rsu = Some(crate::network::Rsu {
+                name: "RSU_1".to_string(),
+                rsu_no: 1,
+                x: 0.0,
+                y: 0.0,
+                radius: 1000.0,
+                road_no: 1,
+                enabled: true,
+                radio: RadioConfig::default(),
+            });
+            net
+        };
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut sim = Simulator::new_with_config(net, 0.0001, &cfg);
+        let mut params = VehicleParams::default();
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+        sim.step();
+        assert_eq!(sim.wireless.pending_len(), 1, "前置：事件在途");
+        sim.test_net_mut().rsu.as_mut().expect("rsu").enabled = false;
+        for _ in 0..4 {
+            sim.step();
+        }
+        assert_eq!(sim.wireless.pending_len(), 0, "到点事件必须出队");
+        assert!(sim.vsl.bsms.is_empty(), "RSU 停用 ⇒ 到达事件不得入缓存");
+        assert_eq!(sim.last_bsm_sequence(), 0);
+    }
+
+    #[test]
+    fn load_obu_false_vehicles_do_not_transmit_in_phy_mode() {
+        let mut net = straight_net(1, 300.0, 1, 0.0);
+        net.rsu = Some(crate::network::Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+            radio: RadioConfig::default(),
+        });
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut sim = Simulator::new_with_config(net, 0.1, &cfg);
+        let mut params = VehicleParams::default();
+        params.load_obu = false;
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle("no-obu", &params, Landing::on_road(1, 1, 50.0));
+        sim.step();
+        assert!(sim.vsl.bsms.is_empty(), "无 OBU 的车辆不发送 BSM");
+        assert_eq!(sim.wireless.pending_len(), 0);
+    }
+
+    #[test]
+    fn estimated_generation_order_does_not_leak_into_phy_sequence() {
+        // 两条车：远车先在 fleet 顺序（id 字典序 a=远, b=近）；近车后提交但先到 ⇒ 近车 sequence 1。
+        let mut net = straight_net(1, 300.0, 1, 0.0);
+        net.rsu = Some(crate::network::Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+            radio: RadioConfig::default(),
+        });
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut sim = Simulator::new_with_config(net, 0.1, &cfg);
+        let mut params = VehicleParams::default();
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle("a_far", &params, Landing::on_road(1, 1, 200.0));
+        sim.insert_external_vehicle("b_near", &params, Landing::on_road(1, 1, 5.0));
+        sim.vehicles.get_mut("a_far").expect("far").speed = 0.0;
+        sim.vehicles.get_mut("b_near").expect("near").speed = 0.0;
+        sim.step();
+        let ids: Vec<(&str, u64)> = sim
+            .vsl
+            .bsms
+            .iter()
+            .map(|b| (b.vehicle_id.as_str(), b.sequence))
+            .collect();
+        let near_seq = ids.iter().find(|(id, _)| *id == "b_near").expect("near bsm").1;
+        let far_seq = ids.iter().find(|(id, _)| *id == "a_far").expect("far bsm").1;
+        assert!(near_seq < far_seq, "近车先到 ⇒ 先分配 sequence（实得 near={near_seq} far={far_seq}）");
+    }
+}

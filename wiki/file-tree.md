@@ -116,12 +116,13 @@ src/
   sim.rs         仿真内核（Krauss、逐秒泊松需求、LC2013、zipper 合流、VSL 共享开关、BSM）
                  + M2 起持 `signals: IntersectionTable`（`new()` 建 / `reset()` 重建 /
                  整秒分支推进相位 / 速度循环信号停线 / zipper 绿灯过滤）
-                 + 16 个生产子模块（见 `wiki/modules.md`；批次 110 / 120 / 125 / 128 / 130 / 133 / 134 / 139 与 TD-186/187/189 抽出）：
+                 + 17 个生产子模块（见 `wiki/modules.md`；批次 110 / 120 / 125 / 128 / 130 / 133 / 134 / 139 与 TD-186/187/189 抽出；批次 224 / ADR-30 增 `sim/wireless.rs`）：
                    sim/vehicle.rs     车辆实体类型唯一 owner：`VehicleParams` / `LaneChange` / `Conn` / `Landing` / `RouteEdge` /
                                       `SpawnHold` / `Vehicle` / `Bsm` 与私有几何 helper（批次 134 / T-134B；`sim.rs` 经 `pub use` 重导出）
                    sim/demand.rs 需求/投放子系统（λ 口径、需求源、整秒投放、受阻顺延、投放流水线
                                  `pick_spawn_lane`/`spawn_on_lane`、入口占位 `entry_clear`、初速 `safe_init_speed`）
-                   sim/vsl.rs    RSU / VSL / BSM（`VslControl` 12 字段 + `Default` + 14 方法 + 2 个 `pub(crate)` 访问器；协议层只走访问器；公开类型 `RsuStatus`）
+                   sim/vsl.rs    RSU / VSL / BSM（`VslControl` 12 字段 + `Default` + 15 方法（含 `deliver_bsm`）+ 2 个 `pub(crate)` 访问器；协议层只走访问器；公开类型 `RsuStatus`）
+                   sim/wireless.rs  无线信道子系统（批次 224 / ADR-30：模式/独立随机流/事件时钟/单 RSU 上行 PHY 判决；默认 Ideal 不进入）
                    sim/lane_change.rs LC2013 换道（批次 120 / T-125B）
                    sim/protocol.rs    协议视图/命令 seam（TD-187 / T-125F；10 命令族 + `queue_stat` 走 `protocol_*`；批次 134 / T-134D 起 `Simulator` 字段全私有 ⇒ 编译器是强制门；批次 135 / T-135A 删除原 source-scan 词法扫描器与 8 条自测）
                    sim/observer.rs    步观察者快照 seam（TD-189；显式 ids 入口 `vehicle_samples_for_ids` + `step_ids` 步后外读契约，批次 129 / T-129A）

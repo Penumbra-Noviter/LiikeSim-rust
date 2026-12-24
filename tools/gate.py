@@ -162,7 +162,7 @@ WARNING_MAX = 18
 #: （源码去重 / 本常量 / §6 标记 三端同值；不一致时两端取值同时打印、由人裁定改哪端）。
 #: ⇒ 改开关后**两处都要同步**：跑 `doc_sync --write` 重算标记，再改本常量。
 #: 批次 210 / T-972：用户批准独立 LS_DEMAND_SEED，默认仍按路段和输入序号派生。
-LS_SWITCH_COUNT = 40
+LS_SWITCH_COUNT = 42
 #: `cargo test --release`（**全部 target 累加**）的 passed 下限。
 #:
 #: **单位必须与判据同口径**（`td-cleanup` 复审 F-04）：判据量的是「所有 `test result:` 行累加」，
@@ -1249,12 +1249,12 @@ SELF_CASES = [
     ("smoke 分节不一致", judge_smoke(0, "通过 211/211\n分节之和 209 == 总 211：不一致"), FAIL,
      {"PROTO_SMOKE_ASSERTS": 211}),
     ("smoke 无汇总行", judge_smoke(2, "环境失败"), UNDETERMINED),
-    ("switches 40（恰等于）", judge_switches({f"LS_{i}" for i in range(40)}), PASS,
-     {"LS_SWITCH_COUNT": 40}),
-    ("switches 39（少一个）", judge_switches({f"LS_{i}" for i in range(39)}), FAIL,
-     {"LS_SWITCH_COUNT": 40}),
-    ("switches 41（多一个）", judge_switches({f"LS_{i}" for i in range(41)}), FAIL,
-     {"LS_SWITCH_COUNT": 40}),
+    ("switches 42（恰等于）", judge_switches({f"LS_{i}" for i in range(42)}), PASS,
+     {"LS_SWITCH_COUNT": 42}),
+    ("switches 41（少一个）", judge_switches({f"LS_{i}" for i in range(41)}), FAIL,
+     {"LS_SWITCH_COUNT": 42}),
+    ("switches 43（多一个）", judge_switches({f"LS_{i}" for i in range(43)}), FAIL,
+     {"LS_SWITCH_COUNT": 42}),
     ("bands 原版全进带", judge_exit("bands", "exit 0", 0, "全部进带：带的定义与官方口径自洽。"), PASS),
     ("bands 原版出带", judge_exit("bands", "exit 0", 1, "[FAIL] merge_speed_ms geo 原版 = 11.183"), FAIL),
     # TD-148-③：带定义指纹（防「原版仍进带、但带被单侧放宽」的假绿）

@@ -640,3 +640,25 @@
 **选择**：新增 `examples/trip_observe.rs` 输出逐车 `trips.jsonl`（entry/exit tick、origin 主线/匝道、completed/unfinished）、`windows.jsonl`（30 s 出口/路段 4 通行时间、车辆秒、入口等待车辆秒、队列均值/p95/最大）与 `observer.json` 控制期汇聚。`benchmarks/vsl/trip_runner.py` 从固定策略或 T-978 策略日志生成新目录；`trip_analysis.py` 统一统计期 `(preheat_s, max_s]`，核对 `present_start + new_entries = exits + present_end` 及账本/窗口 vehicle-seconds；比较按 `(scenario_id, repeat)` 配对，重复键/无效/缺配对/零出口样本逐项排除，用配对差值给出 n 与配对 t 95% 区间（n=1 无区间）。
 
 **代价与边界**：入口等待只有总量（`deferred_total` 车辆秒）不能逐车归属；主线/匝道按首次出现的边 5 或 (2,3) 判匝道，其余主线；`max_s` 截尾使未完成为删失，不宣称完整行程；队列 p95 为控制期逐步最近秩；配对区间仅反映已匹配重复/场景的差值波动。**证伪面**：预热门槛计入或截尾未完当完成、零出口伪造均值、缺配对回退均值、重复运行当独立样本均判错。
+
+<a id="adr-30"></a>
+
+### ADR-30：无线通信复刻分阶段与第一切片（T-995～T-998，批次 224，2026-12-24）
+
+**背景**：[已知差异 #7](../research/wireless-gap-2026-12-24.md) 记录 Java 对每个数据包计算传播与接收条件（默认链 LogDistance → Shadowing → Nakagami、灵敏度与 SIR 门限、传播时延），Rust 的 `emit_bsms` 在覆盖圆内直接把 BSM 记为收到且 `receive_time == generation_time`；`Rsu` 不解析 XML 的无线电属性，只改功率时 Rust 收包集合不变。调研给出分阶段方案（M1 接口/时钟 → M2 单 RSU 上下行 → M3 全节点/干扰/退避 → M4 路由/编码 → M5 联合对拍），建议先验证 M1–M2，并保留 Ideal 作默认路径。TD-268（候选）要求分离 OBU/RSU 功率变化并量化无线收包差异对观测与控制的影响。
+
+**前提拆解**：不可变事实：默认路径 G1 逐字节是硬门；`runs/highM_decoded.xml` 同时含 6 处 `<obu txPower=23.0 ...>` 与 1 处 `<rsu txPower=23.0 ...>`；Java 侧功率试点同时改了两端，不能归因于 OBU 功率；Java 的 `Signal` 载频实参为 2.4e9 Hz（`PhyLayer.java:144`），路径损耗 d0=1、n=3.0、阴影 σ=4、Nakagami m=2；MAC 退避与重叠干扰属 M3（`MacLayer`/`Channel`），不在 M2 单 RSU 链路内。习得惯例：零新增依赖；环境开关按 `LS_*` 并登记；默认行为改动才需开关义务（新能力默认不进入即零影响）。
+
+**可选方案**：① 直接复刻完整无线协议栈（45–90 人日；本批不可验收，且默认路径风险大）；② 只做「统计丢包/时延」模型（简单，但无法与 Java 功率实验按距离分箱对拍，因为传播模型缺失）；③ **分阶段、默认 Ideal、先落地单 RSU 上行 PHY 收包判决 + 独立随机流/事件时钟**（本 ADR 选择）。M2b 下行 VSL 接收与 Java×Rust 功率分离对拍分别立 T-997/T-998。
+
+**最终选择**：③。新增环境开关两个并已登记 `CODE_WIKI.md` §6：
+- `LS_WIRELESS_MODE=ideal|phy`（默认 `ideal`；未知值回落 `ideal`，探针打印生效模式；不声明未实现的 `statistical`/`full` 名称）；
+- `LS_WIRELESS_SEED`（十进制或 `0x` 十六进制；默认 `DEFAULT_WIRELESS_SEED`，与 `LS_SEED`/`OBSTACLE_RNG_SEED` 不同；只驱动无线信道随机流）。
+- `src/network.rs` 新增 `RadioConfig`（`tx_power_dbm`/`sensitivity_dbm`/`min_sir_db`/`noise_floor_dbm`/`phy_rate_bps`/`interference_distance_m`，默认取 JAR `config.properties` 值 25.0/-92.0/10.0/-100.0/6e6/200.0），`VehicleType.obu_radio` 由 `<obu>` 属性填充、`Rsu.radio` 由 `<rsu>` 属性填充；缺省/坏值回落默认（沿用 `attr_*` 纪律，不 panic）。
+- 新模块 `src/sim/wireless.rs`：`WirelessControl` 持有模式、独立 RNG、待到达事件表与阴影缓存；`emit_bsms` 按模式分派（Ideal 原路径不动；PHY 遍历在网且有 OBU 的车辆，生成 BSM 快照，经传播/收包判决把到达事件入表）；每个交通步末尾把事件时钟推进到 `current_time + dt`（严格 `<`，同 `CommClock.runUntil`），按 `(receive_time, 提交序)` 交付给 `VslControl` 的 BSM 缓存（到达序分配 `sequence`、容量淘汰同口径）。
+- PHY 公式与 §源码事实同式：`PL(d0)=20log10(d0)+20log10(f)−147.55`（f=2.4e9、d0=1、n=3）、`rx=tx−PL+Shadow(σ=4)+Nakagami(2,1)`；`rx < sensitivity` 丢弃；`SIR = rx − (noiseFloor_mW + Doppler噪声_mW) ≥ minSIR`（无其它发射商）；Doppler `2log10(1+0.02·2·f·|v_radial|/c)` 上限 `noiseFloor_mW×100`；`receive_time = generation_time + d/299792458 + 1872/phyRate`。
+- **M2a 明确不含** MAC DIFS/退避、其它节点重叠干扰、路由/OLSR、V2X 消息编码与下行 VSL；`receive_time` 不与 Java 逐值相同，对拍只能比分布/分箱（T-998 预注册）。默认 Ideal 路径与原实现逐字节等价（gate `g1`）。
+
+**代价与边界**：`wireless` 模块只在 PHY 模式被消费；`emit_bsms` 多一次模式分支（Ideal 分支体内连模式判定都只在函数入口做一次）；`LS_WIRELESS_MODE=phy` 时 VSL apply/clear 仍沿用 Ideal 的区/时钟逻辑（T-997 才改）；阴影缓存按发送车 id 存（单 RSU 上行的 Java `NodePair` 无序对特化）；无线随机流与 Java `ThreadLocalRandom` 不可逐值对齐（Java 随机源本就不可控）。**求值时刻偏离（已登记）**：Java 在 `receiveStartTime` 求 `rxPower`/阴影、在 `onRxEnd` 用活态速度求 Doppler 噪声；本实现统一在生成时刻用 BSM 快照求值（避免事件引用可变车辆状态），时延 ≤0.31 ms、单步位移 ≤3 m ⇒ 偏差远小于 σ=4 dB 阴影与 Nakagami 起伏，对拍只按分箱/分布比较。**坏值回落**：XML `phyRate` 非正或非有限一律回落 6e6（否则发送时延 +∞/负值会让到达事件永不交付或时间倒流；`arrive` 非有限的直接提交也被丢弃）。**RSU 存活**：步末交付前检查 `net.rsu.enabled`，停用时到达事件出队即丢弃（同 Java `receiver::isAlive`）；发送车退出不撤在途事件。
+
+**证伪面**：① 默认模式或 `LS_WIRELESS_MODE` 未知值若改变 G1 轨迹/字节数 ⇒ 判错；② 只改 OBU `txPower` 或只改 RSU `sensitivityr` 不改变 PHY 接收集合 ⇒ 判错；③ `receive_time − generation_time` 与 `d/c + 1872/phyRate` 不符、到达序未按 `(receive_time, 提交序)`、发送车退出误撤在途事件 ⇒ 判错；④ 改 `LS_WIRELESS_SEED` 影响车流轨迹、或改 `LS_SEED` 影响无线抽样序列 ⇒ 判错；⑤ 灵敏度/SIR 边界（等于门限）误判：`rx == sensitivity` 必须**接收**（`<` 才丢）、`SIR == minSIR` 必须接收（`>=`）。

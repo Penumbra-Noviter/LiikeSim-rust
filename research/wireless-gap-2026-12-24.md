@@ -1,6 +1,7 @@
 # Java 与 Rust 的车路无线通信差异
 
-2026-12-24 · [已知差异 #7](../reference/known-differences-1-20.md) · 研究候选 TD-268，尚未立项。
+2026-12-24 · [已知差异 #7](../reference/known-differences-1-20.md) · 研究候选 TD-268，**已立项**：
+[ADR-30](../reference/adr.md#adr-30) / T-995～T-998（批次 224；T-995+T-996 第一切片落地，T-997/T-998 待开工）。
 
 立项参考可直接读[工作量与性能预算](#budget)、[实测依据](#measurements)和[分阶段方案](#stages)。
 

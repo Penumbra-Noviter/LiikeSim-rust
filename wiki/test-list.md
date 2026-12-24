@@ -164,11 +164,11 @@
 
 #### `src/legacy_api.rs`
 
-- 338 `simulation_speed_and_time_texts_are_locked`
-- 353 `get_single_vehicle_info_missing_vehicle_returns_legacy_error`
-- 363 `set_rsu_speed_limit_success_submits_target`
-- 377 `get_rsu_received_bsms_projects_messages_attributes_and_status`
-- 438 `bsm_cursor_is_exclusive_and_next_sequence_holds_when_no_new_messages`
+- 339 `simulation_speed_and_time_texts_are_locked`
+- 354 `get_single_vehicle_info_missing_vehicle_returns_legacy_error`
+- 364 `set_rsu_speed_limit_success_submits_target`
+- 378 `get_rsu_received_bsms_projects_messages_attributes_and_status`
+- 439 `bsm_cursor_is_exclusive_and_next_sequence_holds_when_no_new_messages`
 
 #### `src/main.rs`
 
@@ -182,42 +182,44 @@
 
 #### `src/network.rs`
 
-- 1052 `decodes_base64_and_parses_roads`
-- 1074 `parse_network_text_accepts_a_base64_string_with_surrounding_whitespace`
-- 1089 `parse_network_text_accepts_a_plain_xml_string_without_a_file`
-- 1119 `route_name_attribute_is_preserved_per_road`
-- 1136 `route_name_defaults_to_empty_when_attribute_absent`
-- 1156 `pos_within_road_covers_closed_interval_boundaries`
-- 1169 `pos_within_road_treats_nan_as_outside`
-- 1210 `parse_connector_records_link_index_and_kind`
-- 1236 `highm_connectors_expose_link_index_and_kind`
-- 1269 `signal_phase_records_offset_and_int_duration`
-- 1288 `connector_and_signal_timing_fall_back_on_missing_or_malformed_values`
-- 1327 `capture_point_specs_are_parsed_field_by_field`
-- 1360 `absent_data_capture_points_section_leaves_capture_points_empty`
-- 1382 `malformed_capture_point_attributes_fall_back_without_panic`
-- 1443 `capture_point_id_list_is_ascending_and_independent_of_xml_order`
-- 1477 `real_network_connector_signal_facts_match_sample`
-- 1518 `node_id_is_parsed_from_the_lane_attribute`
-- 1550 `every_parsed_lane_has_a_node_id`
-- 1610 `node_id_is_zero_without_lane_elements`
-- 1647 `fallback_lanes_do_not_carry_parsed_node_ids`
-- 1683 `real_network_lane_node_id_set_matches_the_ticket`
-- 1734 `parsed_road_length_is_the_geom_polyline_length`
-- 1791 `zero_length_geometry_falls_back_to_attribute_length_with_warning`
-- 1838 `route_without_polyline_geometry_is_not_admitted`
-- 1872 `parsed_connector_length_is_endpoint_geometry_not_attribute`
-- 1907 `degenerate_connector_endpoints_fall_back_to_attribute_with_warning`
-- 1947 `real_network_connector_lengths_are_geometric`
-- 2114 `malformed_attribute_in_start_element_fails_fast_with_tag_and_reason`
-- 2121 `malformed_attribute_in_empty_element_fails_fast_with_tag_and_reason`
-- 2129 `unclosed_quote_tag_is_still_rejected_as_structural_error`
-- 2137 `duplicate_attribute_fails_fast_for_start_and_empty_elements`
-- 2146 `load_network_fails_fast_on_malformed_attribute_in_plain_xml_file`
-- 2169 `highm_route_and_connector_fragments_parse_and_extract_sampled_fields`
-- 2185 `highm_route_unquoted_lane_num_and_duplicate_road_no_fail_fast`
-- 2199 `highm_connector_unquoted_to_edge_and_duplicate_to_edge_fail_fast`
-- 2213 `bad_numeric_route_attributes_still_fall_back_after_fail_fast`
+- 1140 `decodes_base64_and_parses_roads`
+- 1162 `parse_network_text_accepts_a_base64_string_with_surrounding_whitespace`
+- 1177 `parse_network_text_accepts_a_plain_xml_string_without_a_file`
+- 1205 `radio_attrs_from_obu_and_rsu_with_defaults_and_bad_value_fallback`
+- 1273 `radio_attrs_reject_non_positive_or_non_finite_phy_rate`
+- 1319 `route_name_attribute_is_preserved_per_road`
+- 1336 `route_name_defaults_to_empty_when_attribute_absent`
+- 1356 `pos_within_road_covers_closed_interval_boundaries`
+- 1369 `pos_within_road_treats_nan_as_outside`
+- 1410 `parse_connector_records_link_index_and_kind`
+- 1436 `highm_connectors_expose_link_index_and_kind`
+- 1469 `signal_phase_records_offset_and_int_duration`
+- 1488 `connector_and_signal_timing_fall_back_on_missing_or_malformed_values`
+- 1527 `capture_point_specs_are_parsed_field_by_field`
+- 1560 `absent_data_capture_points_section_leaves_capture_points_empty`
+- 1582 `malformed_capture_point_attributes_fall_back_without_panic`
+- 1643 `capture_point_id_list_is_ascending_and_independent_of_xml_order`
+- 1677 `real_network_connector_signal_facts_match_sample`
+- 1718 `node_id_is_parsed_from_the_lane_attribute`
+- 1750 `every_parsed_lane_has_a_node_id`
+- 1810 `node_id_is_zero_without_lane_elements`
+- 1847 `fallback_lanes_do_not_carry_parsed_node_ids`
+- 1883 `real_network_lane_node_id_set_matches_the_ticket`
+- 1934 `parsed_road_length_is_the_geom_polyline_length`
+- 1991 `zero_length_geometry_falls_back_to_attribute_length_with_warning`
+- 2038 `route_without_polyline_geometry_is_not_admitted`
+- 2072 `parsed_connector_length_is_endpoint_geometry_not_attribute`
+- 2107 `degenerate_connector_endpoints_fall_back_to_attribute_with_warning`
+- 2147 `real_network_connector_lengths_are_geometric`
+- 2314 `malformed_attribute_in_start_element_fails_fast_with_tag_and_reason`
+- 2321 `malformed_attribute_in_empty_element_fails_fast_with_tag_and_reason`
+- 2329 `unclosed_quote_tag_is_still_rejected_as_structural_error`
+- 2337 `duplicate_attribute_fails_fast_for_start_and_empty_elements`
+- 2346 `load_network_fails_fast_on_malformed_attribute_in_plain_xml_file`
+- 2369 `highm_route_and_connector_fragments_parse_and_extract_sampled_fields`
+- 2385 `highm_route_unquoted_lane_num_and_duplicate_road_no_fail_fast`
+- 2399 `highm_connector_unquoted_to_edge_and_duplicate_to_edge_fail_fast`
+- 2413 `bad_numeric_route_attributes_still_fall_back_after_fail_fast`
 
 #### `src/network_doc.rs`
 
@@ -622,55 +624,55 @@
 
 #### `src/server.rs`
 
-- 407 `set_rsu_speed_limit_validates_parameters_and_rsu`
-- 433 `bsm_unknown_rsu_id_reports_original_error`
-- 444 `bsm_cursor_beyond_last_sequence_reports_invalid_cursor`
-- 456 `bsm_attribute_validation_and_empty_buffer_fields`
-- 492 `server_routes_signal_command_to_signal_api`
-- 520 `server_routes_road_and_lane_commands_to_their_modules`
-- 555 `response_newlines_do_not_break_framing`
-- 579 `oversized_request_line_disconnects_and_service_keeps_accepting`
-- 633 `idle_client_is_disconnected_by_read_timeout_without_failing_the_server`
-- 665 `well_formed_request_still_gets_its_exact_bytes_over_the_socket`
-- 695 `line_limit_boundary_accepts_exactly_at_limit_and_rejects_one_byte_more`
-- 807 `line_framing_reads_chunked_lines_and_refills_buffer`
-- 848 `line_framing_enforces_limit_at_exact_boundary`
-- 906 `line_framing_handles_partial_eof_and_invalid_utf8`
-- 945 `line_framing_distinguishes_idle_timeout_line_deadline_and_early_timer`
-- 1029 `slow_segmented_request_exceeding_line_deadline_disconnects_and_service_recovers`
-- 1063 `segmented_request_within_line_deadline_gets_exact_response`
-- 1088 `line_deadline_resets_for_each_request_on_long_connection`
-- 1116 `idle_half_line_is_disconnected_by_line_deadline_without_failing_the_server`
-- 1139 `idle_before_first_byte_is_disconnected_by_read_timeout_not_line_deadline`
-- 1161 `partial_request_without_newline_at_eof_is_still_processed`
-- 1185 `invalid_utf8_request_line_disconnects_and_server_keeps_accepting`
-- 1213 `blank_lines_are_skipped_without_response`
-- 1245 `frame_response_is_exactly_one_line`
-- 1269 `server_routes_detector_command_to_detector_api`
-- 1298 `server_routes_obstacle_command_to_obstacle_api`
-- 1335 `server_start_clears_obstacles`
-- 1390 `server_routes_people_command_to_people_api`
-- 1431 `server_start_clears_people`
-- 1478 `server_simulation_restart_clears_people`
-- 1550 `server_routes_nmv_command_to_nmv_api`
-- 1608 `every_table_command_is_claimed_by_exactly_one_family`
-- 1643 `every_table_command_is_dispatchable_and_unknown_commands_fall_back`
-- 1685 `legacy_commands_are_registered_in_table_and_the_total_is_68`
-- 1721 `vehicle_family_claim_set_has_23_commands_and_all_are_dispatchable`
-- 1783 `server_routes_result_command_to_result_api`
-- 1819 `client_params_never_change_where_result_files_land`
-- 1856 `server_start_clears_result_recorder`
-- 1889 `server_simulation_restart_clears_result_recorder`
-- 1977 `trajectory_file_has_one_row_per_vehicle_per_step`
-- 2006 `trajectory_groups_are_lexicographic_by_vehicle_id`
-- 2034 `every_step_is_recorded_without_any_command_call`
-- 2066 `trajectory_columns_match_the_current_vehicle_state`
-- 2100 `start_clears_trajectory_samples_between_rounds`
-- 2131 `empty_scene_does_not_create_a_trajectory_file`
-- 2167 `vehicle_id_with_newline_or_comma_does_not_break_the_command`
-- 2189 `req_log_path_is_cwd_relative_not_hardcoded`
-- 2209 `serve_wires_result_dir_through_resolve_result_dir`
-- 2230 `inc_serve_rejects_invalid_dt_before_touching_the_network`
+- 408 `set_rsu_speed_limit_validates_parameters_and_rsu`
+- 434 `bsm_unknown_rsu_id_reports_original_error`
+- 445 `bsm_cursor_beyond_last_sequence_reports_invalid_cursor`
+- 457 `bsm_attribute_validation_and_empty_buffer_fields`
+- 493 `server_routes_signal_command_to_signal_api`
+- 521 `server_routes_road_and_lane_commands_to_their_modules`
+- 556 `response_newlines_do_not_break_framing`
+- 580 `oversized_request_line_disconnects_and_service_keeps_accepting`
+- 634 `idle_client_is_disconnected_by_read_timeout_without_failing_the_server`
+- 666 `well_formed_request_still_gets_its_exact_bytes_over_the_socket`
+- 696 `line_limit_boundary_accepts_exactly_at_limit_and_rejects_one_byte_more`
+- 808 `line_framing_reads_chunked_lines_and_refills_buffer`
+- 849 `line_framing_enforces_limit_at_exact_boundary`
+- 907 `line_framing_handles_partial_eof_and_invalid_utf8`
+- 946 `line_framing_distinguishes_idle_timeout_line_deadline_and_early_timer`
+- 1030 `slow_segmented_request_exceeding_line_deadline_disconnects_and_service_recovers`
+- 1064 `segmented_request_within_line_deadline_gets_exact_response`
+- 1089 `line_deadline_resets_for_each_request_on_long_connection`
+- 1117 `idle_half_line_is_disconnected_by_line_deadline_without_failing_the_server`
+- 1140 `idle_before_first_byte_is_disconnected_by_read_timeout_not_line_deadline`
+- 1162 `partial_request_without_newline_at_eof_is_still_processed`
+- 1186 `invalid_utf8_request_line_disconnects_and_server_keeps_accepting`
+- 1214 `blank_lines_are_skipped_without_response`
+- 1246 `frame_response_is_exactly_one_line`
+- 1270 `server_routes_detector_command_to_detector_api`
+- 1299 `server_routes_obstacle_command_to_obstacle_api`
+- 1336 `server_start_clears_obstacles`
+- 1391 `server_routes_people_command_to_people_api`
+- 1432 `server_start_clears_people`
+- 1479 `server_simulation_restart_clears_people`
+- 1551 `server_routes_nmv_command_to_nmv_api`
+- 1609 `every_table_command_is_claimed_by_exactly_one_family`
+- 1644 `every_table_command_is_dispatchable_and_unknown_commands_fall_back`
+- 1686 `legacy_commands_are_registered_in_table_and_the_total_is_68`
+- 1722 `vehicle_family_claim_set_has_23_commands_and_all_are_dispatchable`
+- 1784 `server_routes_result_command_to_result_api`
+- 1820 `client_params_never_change_where_result_files_land`
+- 1857 `server_start_clears_result_recorder`
+- 1890 `server_simulation_restart_clears_result_recorder`
+- 1978 `trajectory_file_has_one_row_per_vehicle_per_step`
+- 2007 `trajectory_groups_are_lexicographic_by_vehicle_id`
+- 2035 `every_step_is_recorded_without_any_command_call`
+- 2067 `trajectory_columns_match_the_current_vehicle_state`
+- 2101 `start_clears_trajectory_samples_between_rounds`
+- 2132 `empty_scene_does_not_create_a_trajectory_file`
+- 2168 `vehicle_id_with_newline_or_comma_does_not_break_the_command`
+- 2190 `req_log_path_is_cwd_relative_not_hardcoded`
+- 2210 `serve_wires_result_dir_through_resolve_result_dir`
+- 2231 `inc_serve_rejects_invalid_dt_before_touching_the_network`
 
 #### `src/server_state.rs`
 
@@ -1043,10 +1045,10 @@
 - 4337 `conn_tail_progress_index_takes_min_same_connector_skips_me_and_handles_illegal_len`
 - 4384 `conn_leader_tie_at_equal_progress_resolves_by_rank`
 - 4424 `emit_bsms_uses_explicit_ids_slice_not_step_ids_field`
-- 4464 `stat_edge_time_series_uses_explicit_ids_slice_not_step_ids_field`
-- 4516 `step_publishes_sorted_snapshot_for_post_step_reads_and_skips_removed_ids`
-- 4546 `update_vehicles_returns_sorted_snapshot_and_leaves_step_ids_to_step`
-- 4560 `simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist`
+- 4465 `stat_edge_time_series_uses_explicit_ids_slice_not_step_ids_field`
+- 4517 `step_publishes_sorted_snapshot_for_post_step_reads_and_skips_removed_ids`
+- 4547 `update_vehicles_returns_sorted_snapshot_and_leaves_step_ids_to_step`
+- 4561 `simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist`
 
 #### `src/sim/view/tests.rs`
 
@@ -1061,50 +1063,74 @@
 - 335 `vehicle_types_are_deduplicated_and_sorted`
 - 368 `capture_points_are_sorted_and_empty_on_a_net_without_them`
 - 385 `view_static_is_a_pure_projection_of_the_simulator`
-- 420 `frame_header_fields_come_straight_from_the_kernel`
-- 433 `frame_vehicles_mirror_the_observer_seam_and_are_sorted_by_id`
-- 479 `frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector`
-- 499 `frame_vehicle_on_connector_endpoint_is_still_on_the_connector`
-- 517 `frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity`
-- 535 `frame_events_are_the_kernel_tick_increments`
-- 552 `frame_signals_report_the_current_light_per_link`
-- 596 `signal_state_carries_the_runtime_phase_clock`
-- 654 `frame_lane_overlays_carry_only_written_fields_as_none_or_some`
-- 677 `frame_rsu_state_matches_the_kernel_rsu_status`
-- 691 `frame_rsu_state_is_none_without_an_rsu`
-- 698 `frame_dynamic_tables_are_empty_and_sorted_on_a_plain_net`
-- 711 `frame_obstacles_people_detectors_follow_their_tables`
-- 745 `frame_people_are_deduplicated_and_sorted_by_id`
-- 761 `frame_obstacles_are_the_append_list_not_a_by_id_view`
-- 790 `frame_nmv_projects_the_runtime_agents_sorted_by_id`
-- 856 `view_frame_with_nmv_is_read_only`
-- 899 `frame_detector_views_carry_the_current_second_values`
-- 1007 `view_frame_is_read_only_against_a_parallel_simulator`
-- 1055 `view_frame_is_read_only_across_a_reset`
-- 1093 `view_frame_does_not_perturb_the_vehicle_id_sequence`
-- 1118 `static_view_and_frame_view_survive_a_json_round_trip`
-- 1167 `node_views_carry_positions_from_route_endpoints_excluding_rd_connectors`
-- 1207 `deserialization_rejects_an_older_schema_version`
-- 1232 `deserialization_rejects_unknown_fields`
-- 1270 `integer_typed_fields_serialize_without_a_decimal_point`
-- 1300 `every_dto_declares_deny_unknown_fields`
-- 1783 `view_dto_field_sets_are_bound_to_network_sources`
-- 1907 `degenerate_connector_has_empty_path_and_no_control`
-- 1955 `empty_network_bounds_are_all_zero`
-- 1988 `push_point_ignores_non_finite_and_keeps_finite_box`
+- 421 `frame_header_fields_come_straight_from_the_kernel`
+- 434 `frame_vehicles_mirror_the_observer_seam_and_are_sorted_by_id`
+- 480 `frame_vehicle_with_negative_pos_but_no_conn_is_not_on_a_connector`
+- 500 `frame_vehicle_on_connector_endpoint_is_still_on_the_connector`
+- 518 `frame_vehicle_on_a_connector_keeps_a_negative_pos_and_its_identity`
+- 536 `frame_events_are_the_kernel_tick_increments`
+- 553 `frame_signals_report_the_current_light_per_link`
+- 597 `signal_state_carries_the_runtime_phase_clock`
+- 655 `frame_lane_overlays_carry_only_written_fields_as_none_or_some`
+- 678 `frame_rsu_state_matches_the_kernel_rsu_status`
+- 692 `frame_rsu_state_is_none_without_an_rsu`
+- 699 `frame_dynamic_tables_are_empty_and_sorted_on_a_plain_net`
+- 712 `frame_obstacles_people_detectors_follow_their_tables`
+- 746 `frame_people_are_deduplicated_and_sorted_by_id`
+- 762 `frame_obstacles_are_the_append_list_not_a_by_id_view`
+- 791 `frame_nmv_projects_the_runtime_agents_sorted_by_id`
+- 857 `view_frame_with_nmv_is_read_only`
+- 900 `frame_detector_views_carry_the_current_second_values`
+- 1008 `view_frame_is_read_only_against_a_parallel_simulator`
+- 1056 `view_frame_is_read_only_across_a_reset`
+- 1094 `view_frame_does_not_perturb_the_vehicle_id_sequence`
+- 1119 `static_view_and_frame_view_survive_a_json_round_trip`
+- 1168 `node_views_carry_positions_from_route_endpoints_excluding_rd_connectors`
+- 1208 `deserialization_rejects_an_older_schema_version`
+- 1233 `deserialization_rejects_unknown_fields`
+- 1271 `integer_typed_fields_serialize_without_a_decimal_point`
+- 1301 `every_dto_declares_deny_unknown_fields`
+- 1786 `view_dto_field_sets_are_bound_to_network_sources`
+- 1910 `degenerate_connector_has_empty_path_and_no_control`
+- 1958 `empty_network_bounds_are_all_zero`
+- 1991 `push_point_ignores_non_finite_and_keeps_finite_box`
 
 #### `src/sim/vsl.rs`
 
-- 735 `trim_bsms_drops_oldest_when_over_capacity`
-- 749 `rsu_set_speed_limit_seam_owns_validation_and_texts`
-- 831 `build_vsl_zone_tail_is_capped_at_100m`
-- 861 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
-- 871 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
-- 902 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
-- 922 `bsm_carries_source_attribute_set`
-- 966 `vsl_control_default_equals_a_fresh_round`
-- 1033 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
-- 1093 `rsu_status_struct_fields_follow_the_source_state`
+- 779 `trim_bsms_drops_oldest_when_over_capacity`
+- 793 `rsu_set_speed_limit_seam_owns_validation_and_texts`
+- 876 `build_vsl_zone_tail_is_capped_at_100m`
+- 906 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
+- 916 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
+- 947 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
+- 967 `bsm_carries_source_attribute_set`
+- 1012 `vsl_control_default_equals_a_fresh_round`
+- 1080 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
+- 1140 `rsu_status_struct_fields_follow_the_source_state`
+
+#### `src/sim/wireless.rs`
+
+- 392 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
+- 404 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
+- 415 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
+- 426 `radial_speed_matches_java_receiver_relative_to_sender`
+- 443 `phy_accepts_high_power_and_drops_below_sensitivity`
+- 460 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 508 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
+- 524 `drain_uses_strict_less_than_boundary`
+- 540 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
+- 569 `shadow_cache_is_reused_only_while_positions_are_unchanged`
+- 580 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
+- 593 `gamma_fading_has_unit_mean_for_default_parameters`
+- 604 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
+- 647 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
+- 681 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
+- 696 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
+- 742 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
+- 792 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
+- 806 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
+- 840 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
+- 865 `estimated_generation_order_does_not_leak_into_phy_sequence`
 
 #### `src/vehicle_api.rs`
 
@@ -1176,5 +1202,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1004** 个测试。
+共 **1027** 个测试。
 <!-- doc_sync:end -->

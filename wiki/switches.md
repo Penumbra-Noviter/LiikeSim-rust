@@ -87,6 +87,8 @@
 | `LS_MAND_STOP=1` | 强制换道改用源码字面硬停车（会匝道死锁，仅用于对照） |
 | ~~`LS_NO_MANDATORY_SLOW=1`~~ | ~~关闭强制换道礼让减速~~ → **已改名为 `LS_MANDATORY_SLOW`（默认关）**，见 §6.1。旧名不再被读取 |
 | `LS_NO_LC=1` / `LS_NO_ZIP=1` / `LS_NO_LOOKAHEAD=1` / `LS_IGNORE_CONN_LEADER=1` | 分别关闭换道 / zipper 合流 / 跨连接器前视 / 把连接器内车辆当前车 |
+| `LS_WIRELESS_MODE=ideal 或 phy` | **ADR-30（批次 224）**：无线通信模型。默认 `ideal`（现行行为：圆内直接收、生成=接收）；`phy` 启用单 RSU 上行 PHY 收包判决（M2a：LogDistance d0=1/n=3 → Shadowing σ=4 → Nakagami m=2，f=2.4 GHz 实参；灵敏度 `<` 丢、SIR `>=` 收；到达 = 生成 + d/c + 1872/phyRate）。未知值/缺省回落 `ideal`；默认路径逐字节不变（G1 背书） |
+| `LS_WIRELESS_SEED=<n>` | **ADR-30（批次 224）**：无线信道独立随机种子（十进制或 `0x` 十六进制；默认 `0x57A71C0FF00D2026`，与 `LS_SEED`/障碍物种子不同）。只驱动无线 RNG（阴影/Nakagami），不消费主 `rng`；未设/非法回落默认 |
 
 > **M2（信号族）同样没有新增任何开关，计数仍是 25**：7 条命令的触发面同样是**协议调用本身**，
 > 相位时钟由**路网 XML 的 `<signalTiming>`** 驱动（不是开关）、门控由**灯色**驱动（不是开关）。

@@ -45,10 +45,10 @@
 | `src/java_number.rs` | 668 |
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
-| `src/legacy_api.rs` | 478 |
+| `src/legacy_api.rs` | 479 |
 | `src/lib.rs` | 38 |
 | `src/main.rs` | 432 |
-| `src/network.rs` | 2227 |
+| `src/network.rs` | 2427 |
 | `src/network_doc.rs` | 1079 |
 | `src/network_edit/table_family.rs` | 2116 |
 | `src/network_edit.rs` | 9605 |
@@ -67,12 +67,12 @@
 | `src/result_api.rs` | 1351 |
 | `src/result_stats.rs` | 1306 |
 | `src/road_api.rs` | 1962 |
-| `src/server.rs` | 2242 |
+| `src/server.rs` | 2243 |
 | `src/server_state.rs` | 140 |
 | `src/signal.rs` | 2454 |
 | `src/signal_api.rs` | 1779 |
 | `src/sim/chain.rs` | 364 |
-| `src/sim/config.rs` | 652 |
+| `src/sim/config.rs` | 663 |
 | `src/sim/demand.rs` | 695 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
@@ -80,7 +80,7 @@
 | `src/sim/lane_index.rs` | 361 |
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
-| `src/sim/protocol.rs` | 346 |
+| `src/sim/protocol.rs` | 347 |
 | `src/sim/routing.rs` | 265 |
 | `src/sim/stats.rs` | 358 |
 | `src/sim/test_support.rs` | 179 |
@@ -96,16 +96,17 @@
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4585 |
-| `src/sim/vehicle.rs` | 557 |
-| `src/sim/view/tests.rs` | 2047 |
+| `src/sim/tests.rs` | 4586 |
+| `src/sim/vehicle.rs` | 560 |
+| `src/sim/view/tests.rs` | 2050 |
 | `src/sim/view.rs` | 1196 |
-| `src/sim/vsl.rs` | 1131 |
+| `src/sim/vsl.rs` | 1178 |
+| `src/sim/wireless.rs` | 899 |
 | `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1166 |
+| `src/sim.rs` | 1181 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **68124** |
+| **合计** | **69306** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -156,10 +157,10 @@
 
 ### 6.4 实验/对照开关
 
-明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_CONN_HOLD` · `LS_CONN_HOLD_GAP` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER`
+明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_CONN_HOLD` · `LS_CONN_HOLD_GAP` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER` · `LS_WIRELESS_MODE` · `LS_WIRELESS_SEED`
 
 <!-- doc_sync:begin env_switch_count -->
-源码中出现的 `LS_*` 开关名去重后共 **40** 个，本文件登记 **40** 个。
+源码中出现的 `LS_*` 开关名去重后共 **42** 个，本文件登记 **42** 个。
 
 登记完整：源码与文档的开关集合一致。
 <!-- doc_sync:end -->
