@@ -1722,6 +1722,9 @@ impl EditorSession {
         let current = self.snapshot();
         self.restore(previous);
         self.redo_stack.push(current);
+        // 历史栈底 = 最近保存/打开的基线；仍有可撤销步 ⇒ 当前态仍偏离基线。
+        // 恢复后的快照 model 由 XML 重建（dirty() 恒 false），必须由会话层补回脏语义（TD-279）。
+        self.restored_dirty = !self.undo_stack.is_empty();
         true
     }
 
@@ -1732,6 +1735,8 @@ impl EditorSession {
         let current = self.snapshot();
         self.restore(next);
         self.undo_stack.push(current);
+        // 重做总是离开基线（保存/打开后历史栈清空，栈内只有未保存变更）⇒ 必须重新标脏。
+        self.restored_dirty = true;
         true
     }
 
@@ -10371,6 +10376,60 @@ mod tests {
     // 保存的旧文件。仅替换本机路径并压缩空白，保留路网字节指纹。
     fn legacy_session() -> serde_json::Value {
         serde_json::from_str(include_str!("road_editor/tests/session_v1.json")).unwrap()
+    }
+
+    /// TD-279：恢复会话后 redo 必须重新标脏，并跨再次持久化/恢复保持；undo 回基线恢复干净。
+    #[test]
+    fn restored_session_redo_marks_dirty_and_roundtrips_dirty() {
+        let net = temp_file_with("restore_redo", &snapshot_all_tables_xml());
+        let dir = temp_dir("restore_redo");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        let lane_count = |editor: &RoadEditor| {
+            editor
+                .session
+                .as_ref()
+                .unwrap()
+                .lanes
+                .iter()
+                .filter(|lane| lane.road_no == 1)
+                .count()
+        };
+        let initial_lanes = lane_count(&ed);
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        let changed_lanes = lane_count(&ed);
+        assert_eq!(changed_lanes, initial_lanes + 1);
+        assert!(ed.undo());
+        assert_eq!(lane_count(&ed), initial_lanes);
+        assert!(!ed.dirty(), "撤销回基线应干净");
+        ed.persist_to(&file).unwrap();
+
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { .. }
+        ));
+        assert!(!restored.dirty());
+        assert!(restored.redo());
+        assert_eq!(lane_count(&restored), changed_lanes);
+        assert!(restored.dirty(), "恢复会话后重做必须重新标脏");
+        assert!(!restored.diff_lines().is_empty(), "重做后的车道差异可见");
+        assert!(!restored.request_close(EditorCloseIntent::HidePanel));
+        assert!(restored.resolve_close(EditorCloseChoice::Cancel).is_none());
+        assert!(restored.dirty() && restored.session.as_ref().unwrap().undo_stack.len() == 1);
+
+        restored.persist_to(&file).unwrap();
+        let mut again = RoadEditor::default();
+        assert!(matches!(
+            again.restore_from(&file),
+            RestoreOutcome::Restored { .. }
+        ));
+        assert!(again.dirty(), "重做后的脏状态应能跨持久化恢复");
+        assert!(again.undo());
+        assert_eq!(lane_count(&again), initial_lanes);
+        assert!(!again.dirty(), "撤销回基线应重新变干净");
+        let _ = std::fs::remove_file(net);
     }
 
     #[test]
