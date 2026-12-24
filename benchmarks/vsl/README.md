@@ -2,6 +2,28 @@
 
 实验设计见 [PLAN.md](PLAN.md)。使用仓库根目录运行，建议 Python 3.12，仿真与重放只依赖仓库已有 Rust 工具链。训练客户端依赖本机配套训练程序和它的 Python 环境，未随本仓库分发。
 
+## Rust 需求场景库（T-972）
+
+先按下节编译服务端和观察器，两者都须包含 ADR-23。仓库根目录执行以下 PowerShell 命令，每份计划使用新目录。
+
+~~~powershell
+foreach ($seed in 7,17) {
+    $out = "runs/my_arrivals/ds$seed"
+    python benchmarks/vsl/sweep.py --plan "benchmarks/vsl/scenarios/highM-$seed.json" --out $out --jobs 2
+    if ($LASTEXITCODE) { throw "sweep failed" }
+    python benchmarks/vsl/analyze.py $out --replay
+    if ($LASTEXITCODE) { throw "replay failed" }
+    python benchmarks/vsl/analyze.py $out
+    if ($LASTEXITCODE) { throw "analysis failed" }
+}
+~~~
+
+每份计划固定 100% 需求、默认交互种子和客户端种子 42，90/108 km/h 各两次。两次独立起服只检查复现，不能当成两个需求样本。比较场景时按 demand_seed 分开读取 cases.csv 和 summary.csv。
+
+- 计划字段 `demand_seed` 可省略或填 `"default"`，保留原轨迹和目录名。显式值用无前导零的十进制 u64 字符串，如 `"0"`。任务 ID 和目录追加 `_ds0` 等后缀。
+- `LS_DEMAND_SEED` 只传给 Rust 服务和回放观察器。manifest、case、task.config 和分析输出记录需求种子。用新目录复跑，旧版二进制可能忽略此变量。
+- 交互种子仍由 `seeds` 指定。泊松到达和入口实际投放存在受阻顺延差异。跨引擎工具只接收默认需求场景，Java 随机源仍不可控。
+
 ## 复跑
 
 先确认端口 7210 起的一段连续端口空闲。输出目录必须是新目录，旧数据不会被覆盖。
@@ -16,7 +38,7 @@ python -m pytest -q tests/test_vsl_sweep.py tests/test_vsl_analysis.py
 ~~~
 
 - sweep.py 默认沿用 tools/e2e_restart_smoke.py 的本机位置。可用 --trainer、--python、--simulator-dir、--exe、--net 覆盖。--net 指原版 Base64 包装的 highM XML。输入序列应为 438、1650、438、150、500、150。只修改六项 carInput.volume，75% 取 329、1238、329、113、375、113，125% 取 548、2063、548、188、625、188。
-- 每个任务单独起服，训练客户端 fixed 模式、CPU、Python seed 42。清除继承的 LS_* 环境变量，仿真端单独设置 LS_SEED。多进程会争用 CPU，耗时列不可作性能基准。每个训练进程超时 600 秒。失败时保留目录并以非零退出，不会用零值填缺项；检查该任务的 client.log 和 server.log。修复后在新目录重新运行。
+- 每个任务单独起服，训练客户端 fixed 模式、CPU、Python seed 42。清除继承的 LS_* 环境变量，仿真端按计划设置 LS_SEED 和 LS_DEMAND_SEED。多进程会争用 CPU，耗时列不可作性能基准。每个训练进程超时 600 秒。失败时保留目录并以非零退出，不会用零值填缺项；检查该任务的 client.log 和 server.log。修复后在新目录重新运行。
 - 重放使用同一源码构建的观察程序，不改变仿真库。每窗口的出口辆数须完全一致、末段耗时之和差值不得超过 0.001 秒。还核对每窗口车辆守恒。逐步核对训练程序错误状态和时刻，逐窗核对目标限速。三种子只覆盖车辆交互变化。
 - manifest.json 记录输入文件指纹与矩阵。各任务的 case.json 记录服务、训练命令与路网指纹，含本机路径。原始数据留在本地。更换训练环境时需一并保留依赖版本及训练程序源码。
 

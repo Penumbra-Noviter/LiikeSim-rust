@@ -72,8 +72,8 @@
 | `src/signal.rs` | 2454 |
 | `src/signal_api.rs` | 1779 |
 | `src/sim/chain.rs` | 364 |
-| `src/sim/config.rs` | 649 |
-| `src/sim/demand.rs` | 687 |
+| `src/sim/config.rs` | 652 |
+| `src/sim/demand.rs` | 695 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
 | `src/sim/lane_change.rs` | 1988 |
@@ -86,7 +86,7 @@
 | `src/sim/test_support.rs` | 179 |
 | `src/sim/tests/capture_points.rs` | 433 |
 | `src/sim/tests/chain.rs` | 272 |
-| `src/sim/tests/config.rs` | 631 |
+| `src/sim/tests/config.rs` | 666 |
 | `src/sim/tests/demand.rs` | 151 |
 | `src/sim/tests/fixtures.rs` | 333 |
 | `src/sim/tests/halt_counter.rs` | 187 |
@@ -105,7 +105,7 @@
 | `src/sim.rs` | 1163 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **67782** |
+| **合计** | **67828** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -156,10 +156,10 @@
 
 ### 6.4 实验/对照开关
 
-明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_CONN_HOLD` · `LS_CONN_HOLD_GAP` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER`
+明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_CONN_HOLD` · `LS_CONN_HOLD_GAP` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER`
 
 <!-- doc_sync:begin env_switch_count -->
-源码中出现的 `LS_*` 开关名去重后共 **39** 个，本文件登记 **39** 个。
+源码中出现的 `LS_*` 开关名去重后共 **40** 个，本文件登记 **40** 个。
 
 登记完整：源码与文档的开关集合一致。
 <!-- doc_sync:end -->

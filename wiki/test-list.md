@@ -767,11 +767,11 @@
 
 #### `src/sim/demand.rs`
 
-- 594 `early_return_paths_do_not_consume_a_draw`
-- 618 `weighted_sampling_draws_once_per_call_and_follows_the_buckets`
-- 640 `negative_ratios_do_not_shrink_the_sampling_total`
-- 658 `negative_ratio_does_not_shrink_the_accumulator`
-- 677 `tie_at_bucket_boundary_belongs_to_the_earlier_type`
+- 602 `early_return_paths_do_not_consume_a_draw`
+- 626 `weighted_sampling_draws_once_per_call_and_follows_the_buckets`
+- 648 `negative_ratios_do_not_shrink_the_sampling_total`
+- 666 `negative_ratio_does_not_shrink_the_accumulator`
+- 685 `tie_at_bucket_boundary_belongs_to_the_earlier_type`
 
 #### `src/sim/lane_change.rs`
 
@@ -849,6 +849,7 @@
 - 560 `inc_port_arg_rejects_unparseable_and_out_of_range_values`
 - 592 `parse_seed_accepts_decimal_hex_and_rejects_garbage`
 - 618 `seed_config_tristate_semantics`
+- 634 `demand_seed_reproduces_buckets_independently`
 
 #### `src/sim/tests/demand.rs`
 
@@ -1172,5 +1173,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1000** 个测试。
+共 **1001** 个测试。
 <!-- doc_sync:end -->

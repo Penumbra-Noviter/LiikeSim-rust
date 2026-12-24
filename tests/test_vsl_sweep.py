@@ -97,6 +97,23 @@ class TestSweep(TestCase):
                 self.assertEqual(len(manifest["plan"]["demands"]), 3 - 1)
                 self.assertTrue((Path(tmp) / "out" / "progress.jsonl").is_file())
 
+    def test_scenario_catalog(self) -> None:
+        """Each demand stream gets unique tasks and a fixed interaction seed."""
+        identities = set()
+        for seed in ("7", "17"):
+            plan = sweep.load_plan(Path(sweep.__file__).parent / "scenarios" / f"highM-{seed}.json")
+            tasks = sweep.plan_tasks(plan)
+            self.assertEqual([(t["speed_kmh"], t["repeat"]) for t in tasks],
+                             [(90, 1), (90, 2), (108, 1), (108, 2)])
+            for task in tasks:
+                self.assertEqual(sweep.seed_env(task), {"LS_DEMAND_SEED": seed})
+                self.assertTrue(task["dir"].endswith("_ds" + seed))
+                identities.add(task["task_id"])
+        self.assertEqual(len(identities), 8)
+        self.assertEqual(sweep.seed_env({"seed": "default"}), {})
+        for value in ("0", "18446744073709551615"):
+            self.assertEqual(sweep.scenario_seed({"demand_seed": value}), value)
+
     def test_plan_rejects_bad_inputs(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "plan.json"
@@ -109,6 +126,7 @@ class TestSweep(TestCase):
                 _plan(seeds=["bad seed"]),
                 _plan(seeds=["default", "default"]),
                 _plan(speeds=[61]),
+                *[_plan(demand_seed=v) for v in (True, None, 7, "-1", "00", "１", "18446744073709551616")],
                 _plan(repeats=0),
                 _plan(repeats=21),
                 _plan(client_seed=-1),
@@ -148,18 +166,26 @@ class TestSweep(TestCase):
                 self.assertEqual(record["config"]["sim_seed"], "7")
                 self.assertEqual(record["effective"]["windows"], 114)
                 self.assertIn("task", (out / "progress.jsonl").read_text(encoding="utf8"))
+                task, = sweep.plan_tasks(_plan(seeds=["7"], demand_seed="0"))
+                sweep._run_task(out, task, 7100, args)
+                self.assertEqual(server.call_args.kwargs["env"]["LS_DEMAND_SEED"], "0")
+                self.assertEqual(server.call_args.kwargs["env"]["LS_SEED"], "7")
+                self.assertNotIn("LS_DEMAND_SEED", client.call_args.kwargs["env"])
+                record = json.loads((out / task["dir"] / "task.json").read_text(encoding="utf8"))
+                self.assertEqual(record["config"]["demand_seed"], "0")
+                self.assertEqual(record["task_id"], task["task_id"])
                 client.side_effect = TimeoutError
                 with self.assertRaises(TimeoutError):
                     sweep._run(out, (100, "default", 80), 7100, args)
                 self.assertNotIn("LS_SEED", server.call_args.kwargs["env"])
-                self.assertEqual(stop.call_count, 2)
+                self.assertEqual(stop.call_count, 3)
                 failed = json.loads((out / "d100_sdefault_v80" / "task.json").read_text(encoding="utf8"))
                 self.assertEqual(failed["status"], "failed")
                 self.assertIn("TimeoutError", failed["error"])
                 busy.return_value = True
                 with self.assertRaisesRegex(RuntimeError, "busy port"):
                     sweep._run(out, (100, "17", 90), 7100, args)
-                self.assertEqual(server.call_count, 2)
+                self.assertEqual(server.call_count, 3)
 
     def test_invalid_steps(self) -> None:
         """Reject truncated, non-finite or misconfigured runs before aggregation."""

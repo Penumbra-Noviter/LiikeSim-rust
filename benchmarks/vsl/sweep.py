@@ -29,7 +29,7 @@ from _spawn import no_window
 
 import task_record as tr
 
-__all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks"]
+__all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed"]
 SPEEDS = (108, 60, 70, 80, 90, 100)
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
 Case = tuple[int, str, int]
@@ -82,6 +82,18 @@ def _default_timing() -> dict:
         time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
         throughput_edge=4, init_speed=108, fixed=True,
     )
+
+
+def scenario_seed(plan: dict) -> str:
+    """Validate a scenario identifier before launch or manifest replay."""
+    demand_seed = plan.get("demand_seed", "default")
+    if demand_seed != "default" and not (
+        isinstance(demand_seed, str)
+        and re.fullmatch(r"0|[1-9][0-9]{0,19}", demand_seed)
+        and int(demand_seed) < 2**64
+    ):
+        raise ValueError("plan.demand_seed must be 'default' or a canonical decimal u64 string")
+    return demand_seed
 
 
 def load_plan(path: Path) -> dict:
@@ -144,7 +156,9 @@ def load_plan(path: Path) -> dict:
                 raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
         elif timing[key] != value:
             raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
+    demand_seed = scenario_seed(plan)
     normalized = {
+        "demand_seed": demand_seed,
         "schema_version": PLAN_SCHEMA_VERSION,
         "experiment_id": experiment_id.strip(),
         "template": TEMPLATE,
@@ -159,6 +173,13 @@ def load_plan(path: Path) -> dict:
     return normalized
 
 
+def seed_env(task: dict) -> dict[str, str]:
+    """Return explicit Rust seed overrides for both the server and observer."""
+    return {key: value for key, value in (
+        ("LS_SEED", task["seed"]), ("LS_DEMAND_SEED", task.get("demand_seed", "default"))
+    ) if value != "default"}
+
+
 def plan_tasks(plan: dict) -> list[dict]:
     """Expand a normalized plan into task descriptors (stable order)."""
     tasks = []
@@ -168,10 +189,13 @@ def plan_tasks(plan: dict) -> list[dict]:
     ):
         index += 1
         task_id = tr.task_id_for("rust", demand, seed, speed, repeat)
+        scenario = plan.get("demand_seed", "default")
+        suffix = "" if scenario == "default" else f"_ds{scenario}"
         tasks.append({
             "index": index,
-            "task_id": task_id,
-            "dir": f"d{demand}_s{seed}_v{speed}_r{repeat}",
+            "demand_seed": scenario,
+            "task_id": task_id + suffix,
+            "dir": f"d{demand}_s{seed}_v{speed}_r{repeat}{suffix}",
             "demand_pct": demand,
             "seed": seed,
             "speed_kmh": speed,
@@ -272,6 +296,7 @@ def _task_record(
     config = dict(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
+        demand_seed=task.get("demand_seed", "default"),
         client_seed=42, sim_seed=task["seed"], sim_seed_controlled=True,
         repeat=task.get("repeat", 1), port=port,
         time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
@@ -323,13 +348,14 @@ def _run_task(
                   "--seed", "42", "--max_episode", "1", "--max_sim_time", "3600", "--preheat", "180",
                   "--ctr_period", "30", "--init_speed", "108", "--output", str(folder)]
         meta = dict(
+            demand_seed=record["config"]["demand_seed"],
             case=[demand, seed, speed], repeat=repeat, task_id=task["task_id"],
             server=server, client=client, net_sha256=_hash(net),
         )
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
         if smoke._port_open(port):
             raise RuntimeError(f"busy port {port}")
-        server_env = env if seed == "default" else dict(env, LS_SEED=seed)
+        server_env = dict(env, **seed_env(task))
         with (folder / "server.log").open("wb") as log, (folder / "client.log").open("wb") as output:
             proc = subprocess.Popen(server, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
                                     env=server_env, **no_window())
@@ -420,11 +446,13 @@ def main() -> int:
     source = args.net.read_bytes()
     nets = {d: _net(source, d) for d in demands}
     out.mkdir(parents=True)
+    for task in tasks:
+        task.setdefault("demand_seed", "default")
     manifest = dict(
         schema_version=1, experiment_id=experiment_id, template=TEMPLATE,
         engine="rust", profile="formal", hashes=paths,
         cases=[c for c, _ in cases],
-        tasks=[{k: t.get(k) for k in ("index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat")}
+        tasks=[{k: t.get(k) for k in ("index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat", "demand_seed")}
                for t in tasks],
         expected=len(tasks), plan=plan,
     )

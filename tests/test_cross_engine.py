@@ -103,6 +103,7 @@ class TestCrossEngine(TestCase):
             for bad in (
                 _plan(seeds=["default"]),
                 _plan(engine="other"),
+                _plan(demand_seed="7"),
                 _plan(speeds=[61]),
                 _plan(template="other"),
                 _plan(repeats=0),
@@ -203,6 +204,19 @@ class TestCrossEngine(TestCase):
         self.assertAlmostEqual(lower["exits_delta_vs_108"], expected)
         self.assertIn("wall_seconds", meta["non_comparable_fields"])
         self.assertIn("seed", meta["non_comparable_fields"])
+
+    def test_compare_refuses_nondefault_arrival_stream(self) -> None:
+        """Keep Rust-only scenarios out of uncontrolled Java comparisons."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "task"
+            folder.mkdir()
+            (folder / "task.json").write_text("{}", encoding="utf8")
+            record = dict(status="done", profile="formal", validation={"ok": True},
+                          engine="rust", config={"demand_seed": "0"})
+            with patch.object(ce.tr, "read_task", return_value=record):
+                with self.assertRaisesRegex(ValueError, "default demand_seed"):
+                    ce.scan_tasks(root)
 
     def test_compare_main_writes_files_and_flags_invalid(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -135,6 +135,29 @@ class TestAnalysis(TestCase):
         self.assertEqual(summary[0]["exits_higher"], 0)
         self.assertEqual(summary[0]["exits_lower"], 0)
 
+    def test_demand_replay_and_mismatch(self) -> None:
+        """A stale record or mixed manifest cannot silently join another scenario."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = dict(_task(100, "default", 90), demand_seed="17")
+            _manifest(root, [task])
+            with self.assertRaisesRegex(ValueError, "demand_seed"):
+                analyze._tasks(root)
+            (root / "replay").mkdir()
+            with patch.object(analyze.subprocess, "run") as proc:
+                proc.return_value.stdout = b"{}"
+                analyze._replay(root, task)
+                self.assertEqual(proc.call_args.kwargs["env"]["LS_DEMAND_SEED"], "17")
+            folder = root / task["dir"]
+            folder.mkdir()
+            (folder / "case.json").write_text("{}", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "wrong demand_seed"):
+                analyze._row(root, task)
+            record = dict(status="done", validation={"ok": True}, config={"demand_seed": "7"})
+            (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "wrong demand_seed"):
+                analyze._row(root, task)
+
     def test_window_match(self) -> None:
         """Opposite errors cancel in totals but must fail per-window reconciliation."""
         obs = [dict(end=t, count=1, edge_s=12, trip_ticks=450, entered=1,

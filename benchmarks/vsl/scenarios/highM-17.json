@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "experiment_id": "highM-arrivals-17",
+  "template": "highM",
+  "engine": "rust",
+  "demands": [
+    100
+  ],
+  "seeds": [
+    "default"
+  ],
+  "demand_seed": "17",
+  "speeds": [
+    90,
+    108
+  ],
+  "repeats": 2,
+  "client_seed": 42
+}

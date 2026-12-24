@@ -223,6 +223,14 @@ impl Simulator {
         self.demands.clear();
         for (i, inp) in inputs.iter().enumerate() {
             let seed = (inp.road_no as u64) * 2654435761 + 12345 + i as u64;
+            // ADR-23：只扰动需求来源初态。SplitMix64 终混打散相邻场景和来源，
+            // 不消耗交互随机流。未设时完全保留旧初态，包括栈模式车型子流。
+            let seed = self.cfg.demand_seed.map_or(seed, |scenario| {
+                let x = seed.wrapping_add(scenario.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                x ^ (x >> 31)
+            });
             self.demands
                 .push(build_demand(inp, seed, stack_mode, lambda_2dp));
         }

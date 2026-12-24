@@ -629,3 +629,38 @@
         assert_eq!(config_with(&[("LS_SEED", Some("-1"))]).seed, DEFAULT_SIM_SEED);
     }
 
+
+    /// 直接比较逐秒需求，避免下游拥堵把到达差异掩盖掉。
+    #[test]
+    fn demand_seed_reproduces_buckets_independently() {
+        let run = |value: Option<&str>, interaction: &str, stack: &str| {
+            let cfg = config_with(&[
+                ("LS_DEMAND_SEED", value),
+                ("LS_SEED", Some(interaction)),
+                ("LS_DEMAND_STACK", Some(stack)),
+            ]);
+            let mut net = net_with_points(100.0, 2, &[]);
+            net.car_inputs[0].volume = 90.0;
+            net.car_inputs[0].end_time = 120.0;
+            net.car_inputs.push(net.car_inputs[0].clone());
+            let mut sim = Simulator::new_with_config(net, 0.1, &cfg);
+            let buckets = sim.demands[0].buckets.clone();
+            assert!(!buckets.is_empty());
+            assert_ne!(buckets, sim.demands[1].buckets);
+            assert_eq!(sim.rng, cfg.seed);
+            sim.step();
+            sim.reset();
+            assert_eq!(buckets, sim.demands[0].buckets);
+            buckets
+        };
+        let old = run(None, "7", "0");
+        for bad in ["-1", "18446744073709551616", "x"] {
+            assert_eq!(old, run(Some(bad), "7", "0"));
+        }
+        let a = run(Some("0"), "7", "0");
+        assert_ne!(old, a);
+        assert_eq!(a, run(Some("0"), "17", "1"));
+        let b = run(Some("18446744073709551615"), "7", "0");
+        assert_ne!(a, b);
+        assert_eq!(b, run(Some("0xFFFF_FFFF_FFFF_FFFF"), "7", "0"));
+    }

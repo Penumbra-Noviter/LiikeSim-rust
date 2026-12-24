@@ -20,42 +20,49 @@ svg{display:block;width:100%;overflow:visible}svg text{fill:#486069;font:14px "S
 <div><b>108 km/h　对照组</b><br><small>预热 180 秒，统计 180–3600 秒</small></div></header>
 <nav>
 <label>观察指标　<select id="metric"></select></label>
-<label>交互种子　<select id="seed"><option value="mean">三种子均值</option><option>default</option><option>7</option><option>17</option></select></label>
+<label>交互种子　<select id="seed"><option value="mean">全部均值</option></select></label>
 <label><input type="checkbox" id="diff"> 显示相对 108 的差值</label>
 </nav>
 <div class="grid">
 <section><div class="flex"><h2 id="caption"></h2><div id="legend"></div></div>
-<svg id="plot" viewBox="0 0 770 352" role="img" aria-label="三档需求六档限速折线图"></svg>
+<svg id="plot" viewBox="0 0 770 352" role="img" aria-label="实测需求与限速折线图"></svg>
 <div class="flex"><small>横轴为 RSU 目标限速（km/h），点击曲线上的点查看配对结果。</small><small id="spread"></small></div>
 </section>
-<section id="details"><div class="flex"><label>需求 <select id="demand" style="color:#15353d"><option value="75">75%</option><option value="100" selected>100%</option><option value="125">125%</option></select></label><label>限速 <select id="speed" style="color:#15353d"></select></label></div><div id="values"></div></section>
+<section id="details"><div class="flex"><label>需求 <select id="demand" style="color:#15353d"></select></label><label>限速 <select id="speed" style="color:#15353d"></select></label></div><div id="values"></div></section>
 </div>
 <section><div class="flex"><h2 id="tableTitle"></h2><small>表内为实际值，选中行同步更新右侧对照</small></div><div class="scroll"><table>
 <thead><tr><th>限速 km/h</th><th>出口 / 辆</th><th>流率 / 辆每小时</th><th>在网 / 秒</th><th>排队 / 米</th><th>停车 / 次</th><th>末时待入 / 辆</th><th>合流 m/s</th><th>平均奖励</th></tr></thead><tbody id="body"></tbody></table></div></section>
 <section><details open><summary>指标和适用范围</summary>
-<p>需求倍率作用于主线和匝道的六段计划输入量，四舍五入。交互种子仅改变车辆行为，需求到达随机源不随种子切换。竖线显示三次观测的最小值和最大值。差值按同种子配对，正值表示数值增加。</p>
+<p>需求倍率作用于主线和匝道的六段计划输入量，四舍五入。交互种子仅改变车辆行为，本页固定需求种子。竖线显示观测范围。差值按相同交互种子和重复号配对，正值表示数值增加。</p>
 <p>出口通过量为统计期内驶离路段 4 的车辆数，流率按 0.95 小时换算。在网时间从成功入网算到离网，含预热期入网、统计期离网的车辆，不含入口外等待及尚未离网车辆。末段时间仅计路段 4。</p>
 <p>排队指每 0.1 秒各有效车道中最大排队长度的时均值，P95 为各回合第 95 百分位数再取均值。末时待入为未能投放的顺延车辆数。排队和在网时间由同核重放补充，已核对每窗出口数和末段时间总和。</p>
-<p>所有回合先以 108 km/h 预热，再每 30 秒发送固定目标。图中连线便于阅读，仅实测六档。奖励来自训练程序，越高越好。不同需求的绝对奖励不能直接用作控制策略排名。</p>
-</details></section><footer>LiikeSim-rs · b443eab 仿真基线　/　Python seed 42　/　LS_SEED default、7、17　/　步长 0.1 秒</footer></main>
+<p>所有回合先以 108 km/h 预热，再每 30 秒发送固定目标。图中连线便于阅读，仅标记点有实测数据。奖励来自训练程序，越高越好。不同需求的绝对奖励不能直接用作控制策略排名。</p>
+</details></section><footer>LiikeSim-rs　/　Python seed 42　/　步长 0.1 秒</footer></main>
 <script>
 const data=__CASES__;
-const $=id=>document.getElementById(id), speeds=[60,70,80,90,100,108], levels=[75,100,125], colors=['#11766c','#315bc1','#bf522a'];
+const $=id=>document.getElementById(id), unique=key=>[...new Set(data.map(r=>r[key]))].sort((a,b)=>a-b);
+const speeds=unique('speed_kmh'), levels=unique('demand_pct'), colors=['#11766c','#315bc1','#bf522a'];
 const metrics={exits:'出口通过量 · 辆',flow_vph:'平均流率 · 辆/小时',trip_s:'已离网车辆平均在网时间 · 秒',queue_mean_m:'最大车道排队时均值 · 米',queue_p95_m:'最大车道排队 P95 · 米',stops:'停车事件 · 次',pending_end:'结束时待入网 · 辆',pending_peak:'待入网峰值 · 辆',merge_ms:'合流速度 · m/s',vsl_ms:'控制区速度 · m/s',edge4_s:'路段 4 通行时间 · 秒',reward:'平均奖励'};
 const cols=['exits','flow_vph','trip_s','queue_mean_m','stops','pending_end','merge_ms','reward'];
 for(const [k,name] of Object.entries(metrics))$('metric').add(new Option(name,k));
-for(const v of speeds)$('speed').add(new Option(v,v));$('speed').value='90';
+for(const s of unique('seed'))$('seed').add(new Option(s,s));
+for(const d of levels)$('demand').add(new Option(d+'%',d));
+for(const v of speeds)$('speed').add(new Option(v,v));
+if(levels.includes(100))$('demand').value='100';
+if(speeds.includes(90))$('speed').value='90';
+$('diff').disabled=!speeds.includes(108);
 $('legend').innerHTML=levels.map((d,i)=>'<span style="color:'+colors[i]+'">● '+d+'% 需求</span>').join('');
-const fmt=x=>x.toLocaleString('zh-CN',{maximumFractionDigits:2,minimumFractionDigits:2});
+const fmt=x=>!Number.isFinite(x)?"—":x.toLocaleString('zh-CN',{maximumFractionDigits:2,minimumFractionDigits:2});
 const avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
 function series(d,v,k,delta=false){
  return data.filter(r=>r.speed_kmh===v&&r.demand_pct===d&&($('seed').value==='mean'||r.seed===$('seed').value))
- .map(r=>r[k]-(delta?data.find(b=>b.demand_pct===d&&b.speed_kmh===108&&b.seed===r.seed)[k]:0));
+ .map(r=>r[k]-(delta?data.find(b=>b.demand_pct===d&&b.speed_kmh===108&&b.seed===r.seed&&b.repeat===r.repeat)?.[k]:0)).filter(Number.isFinite);
 }
 function choose(d,v){$('demand').value=d;$('speed').value=v;draw()}
 function draw(){
  const k=$('metric').value, diff=$('diff').checked, d=+$('demand').value, v=+$('speed').value;
  const all=levels.map(l=>speeds.map(s=>series(l,s,k,diff))),flat=all.flat(2);
+ if(!flat.length)flat.push(0);
  const low=Math.min(...flat),high=Math.max(...flat),pad=(high-low)*.09||1;
  const x=s=>85+(s-60)*13.5,y=t=>300-258*(t-low+pad)/(high-low+2*pad);
  let html='';
@@ -66,16 +73,17 @@ function draw(){
  if(diff)html+='<path stroke="#809597" stroke-dasharray="5 4" d="M80 '+y(0)+'H752"/>';
  for(const s of speeds)html+='<text x="'+x(s)+'" y="328" text-anchor="middle">'+s+'</text>';
  all.forEach((line,i)=>{
-  html+='<polyline fill="none" stroke="'+colors[i]+'" stroke-width="3" points="'+line.map((a,j)=>x(speeds[j])+','+y(avg(a))).join(' ')+'"/>';
+  html+='<polyline fill="none" stroke="'+colors[i]+'" stroke-width="3" points="'+line.flatMap((a,j)=>a.length?[x(speeds[j])+','+y(avg(a))]:[]).join(' ')+'"/>';
   line.forEach((a,j)=>{
+   if(!a.length)return;
    const X=x(speeds[j]),Y=y(avg(a)),active=levels[i]===d&&speeds[j]===v;
    html+='<g stroke="'+colors[i]+'" stroke-width="2"><path d="M'+X+' '+y(Math.min(...a))+'V'+y(Math.max(...a))+'"/><circle cx="'+X+'" cy="'+Y+'" r="'+(active?8:4)+'" fill="'+(active?colors[i]:'white')+'" style="cursor:pointer" onclick="choose('+levels[i]+','+speeds[j]+')"><title>'+levels[i]+'% · '+speeds[j]+' km/h · '+fmt(avg(a))+'</title></circle></g>';
   });
  });
  $('plot').innerHTML=html;$('caption').textContent=(diff?'差值 · ':'')+metrics[k];
- $('spread').textContent=$('seed').value==='mean'?'竖线为种子范围':'单种子结果';
+ $('spread').textContent=$('seed').value==='mean'?'竖线为观测范围':'单种子结果';
  $('tableTitle').textContent=d+'% 需求　/　'+$('seed').selectedOptions[0].text;
- const a=series(d,v,k),b=series(d,108,k),delta=avg(a)-avg(b);
+ const a=series(d,v,k),b=series(d,108,k),delta=avg(series(d,v,k,true));
  $('values').innerHTML='<p>'+metrics[k]+'</p><strong>'+fmt(avg(a))+'</strong>'+
  [['108 对照',fmt(avg(b))],['配对差值',(delta>0?'+':'')+fmt(delta)],['本档最小值',fmt(Math.min(...a))],['本档最大值',fmt(Math.max(...a))]].map(pair=>'<div class="flex"><small>'+pair[0]+'</small><b>'+pair[1]+'</b></div>').join('')+'<p>当前档位 '+v+' km/h</p>';
  $('body').innerHTML=speeds.map(s=>'<tr class="'+(s===v?'selected':'')+'" onclick="choose('+d+','+s+')"><td><button>'+s+'</button></td>'+cols.map(m=>'<td>'+fmt(avg(series(d,s,m)))+'</td>').join('')+'</tr>').join('');

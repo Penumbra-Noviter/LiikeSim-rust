@@ -36,10 +36,14 @@ def _tasks(root: Path) -> tuple[list[dict], dict]:
         expected=int(manifest.get("expected", 0)),
         experiment_id=manifest.get("experiment_id", root.name),
     )
+    scenario = sweep.scenario_seed(manifest.get("plan") or {})
+    meta["demand_seed"] = scenario
     if isinstance(manifest.get("tasks"), list):
         tasks = []
         for item in manifest["tasks"]:
             task = dict(item)
+            if task.get("demand_seed", "default") != scenario:
+                raise ValueError("demand_seed differs from plan")
             task.setdefault("engine", meta["engine"])
             task.setdefault("profile", meta["profile"])
             tasks.append(task)
@@ -68,10 +72,7 @@ def _replay(root: Path, task: dict) -> None:
         raise ValueError(f"observer only supports formal rust tasks: {task['dir']}")
     demand, speed = task["demand_pct"], task["speed_kmh"]
     net = root / f"d{demand}.xml"
-    seed = task["seed"]
-    env = clean_env()
-    if seed != "default":
-        env["LS_SEED"] = seed
+    env = dict(clean_env(), **sweep.seed_env(task))
     result = subprocess.run([str(OBSERVER), str(net), str(speed)], check=True, env=env,
                             stdout=subprocess.PIPE, timeout=300, **no_window())
     with (root / "replay" / (task["dir"] + ".jsonl")).open("xb") as f:
@@ -109,6 +110,8 @@ def _row(root: Path, task: dict) -> dict:
         if meta.get("status") != "done" or not meta.get("validation", {}).get("ok"):
             raise ValueError(f"task not validated: {folder.name}")
         cfg = meta["config"]
+        if cfg.get("demand_seed", "default") != task.get("demand_seed", "default"):
+            raise ValueError(f"wrong demand_seed: {folder}")
         if (cfg.get("demand_pct"), cfg.get("sim_seed"), cfg.get("speed_kmh"),
                 cfg.get("repeat", 1)) != (demand, seed, speed, repeat):
             raise ValueError(f"wrong input: {folder}")
@@ -116,12 +119,15 @@ def _row(root: Path, task: dict) -> dict:
             raise ValueError(f"wrong net hash: {folder}")
     else:
         meta = json.loads((folder / "case.json").read_text(encoding="utf8"))
+        if meta.get("demand_seed", "default") != task.get("demand_seed", "default"):
+            raise ValueError(f"wrong demand_seed: {folder}")
         if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != sweep._hash(root / f"d{demand}.xml"):
             raise ValueError(f"wrong input: {folder}")
     ep = sweep._validate(folder, speed)
     log, = folder.rglob("windows.jsonl")
     measures = _join(_jsonl(root / "replay" / (folder.name + ".jsonl")), _jsonl(log)[1:])
-    return dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat, **measures,
+    return dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat,
+                demand_seed=task.get("demand_seed", "default"), **measures,
                 edge4_s=float(ep["downstream_mean_travel_time_s"]),
                 stops=int(ep["stop_event_count_sum"]), merge_ms=float(ep["merge_speed_ms"]),
                 vsl_ms=float(ep["vsl_speed_ms"]), reward=float(ep["mean_reward"]),
@@ -144,7 +150,7 @@ def _summarize(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
     metrics = [k for k in rows[0]
-               if k not in ("demand_pct", "speed_kmh", "seed", "wall_s", "repeat")]
+               if k not in ("demand_pct", "speed_kmh", "seed", "demand_seed", "wall_s", "repeat")]
     baseline_rows = [r for r in rows if r["speed_kmh"] == 108]
     by_key = {(r["demand_pct"], r["seed"], r.get("repeat", 1)): r for r in baseline_rows}
     baseline_groups: dict[int, list[dict]] = {}
@@ -189,6 +195,7 @@ def _header(meta: dict, present: int, missing: int, invalid: int) -> str:
     engine = {"rust": "Rust 仿真", "java": "Java 原版"}.get(meta.get("engine"), str(meta.get("engine")))
     parts = [
         "highM 合流路网",
+        f"需求种子 {meta.get('demand_seed', 'default')}",
         f"{present} 回合",
         f"{present * 114:,} 个控制窗口",
         engine,
@@ -239,6 +246,7 @@ def main() -> int:
     analysis = {
         "schema_version": 1,
         "experiment_id": meta["experiment_id"],
+        "demand_seed": meta["demand_seed"],
         "engine": meta.get("engine", "rust"),
         "profile": meta.get("profile", "formal"),
         "expected": meta["expected"],
@@ -257,6 +265,8 @@ def main() -> int:
         print("no valid rows", flush=True)
         return 1
     summary = _summarize(rows)
+    for item in summary:
+        item["demand_seed"] = meta["demand_seed"]
     template = Path(__file__).with_name("dashboard.html").read_text(encoding="utf8")
     if template.count("__CASES__") != 1 or template.count("__HEADER__") != 1:
         raise ValueError("dashboard data slots")

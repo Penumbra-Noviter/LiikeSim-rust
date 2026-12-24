@@ -441,6 +441,8 @@ pub struct SimConfig {
     /// 解析：接受十进制（`"42"`）与 `0x` 十六进制（`"0xDEE"`）；非法值按「未设」处理
     /// （见 [`parse_seed`]）。`u64` 全域合法，无饱和/负值边界。
     pub seed: u64,
+    /// ADR-23：可选需求场景。None 保持旧的逐来源初态，Some(0) 是显式场景。
+    pub demand_seed: Option<u64>,
 }
 
 impl Default for SimConfig {
@@ -521,6 +523,7 @@ impl SimConfig {
             demand_stack: env_flag(&get, "LS_DEMAND_STACK"),
             demand_lambda_2dp: env_flag(&get, "LS_DEMAND_LAMBDA_2DP"),
             demand_merge_carinput: env_flag(&get, "LS_DEMAND_MERGE_CARINPUT"),
+            demand_seed: get("LS_DEMAND_SEED").and_then(|s| parse_seed(&s)),
             seed: get("LS_SEED").and_then(|s| parse_seed(&s)).unwrap_or(DEFAULT_SIM_SEED),
         }
     }
