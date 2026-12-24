@@ -27,20 +27,21 @@ import e2e_restart_smoke as smoke
 from _proof_harness import clean_env
 from _spawn import no_window
 
+import plan_contract as pc
 import task_record as tr
 
 __all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed",
            "client_seed", "scaled_net", "scenario_net", "normalize_scenario", "scenario_volumes",
            "HIGHM_VOLUMES", "SCENARIO_SPLITS"]
-SPEEDS = (108, 60, 70, 80, 90, 100)
+SPEEDS = pc.SPEEDS
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
 Case = tuple[int, str, int]
-PLAN_SCHEMA_VERSION = 1
-TEMPLATE = "highM"
+PLAN_SCHEMA_VERSION = pc.PLAN_SCHEMA_VERSION
+TEMPLATE = pc.TEMPLATE
 #: highM 六条 carInput 的基准容量，顺序 = 主线路段 1 的三个时段 + 匝道 5 的三个时段。
-HIGHM_VOLUMES = (438, 1650, 438, 150, 500, 150)
-SCENARIO_SPLITS = ("train", "validation", "test")
-SCENARIO_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+HIGHM_VOLUMES = pc.HIGHM_VOLUMES
+SCENARIO_SPLITS = pc.SCENARIO_SPLITS
+SCENARIO_ID_RE = pc.SCENARIO_ID_RE
 
 _PROGRESS_LOCK = threading.Lock()
 
@@ -98,50 +99,13 @@ def _net(source: bytes, demand: int) -> bytes:
 
 
 def normalize_scenario(value: object) -> dict:
-    """Validate and normalize one policy-independent highM scenario definition."""
-    if not isinstance(value, dict):
-        raise ValueError("plan.scenario must be an object")
-    allowed = {"id", "split", "mainline_pct", "ramp_pct", "demand_seed", "interaction_seed"}
-    unknown = sorted(set(value) - allowed)
-    if unknown:
-        raise ValueError(f"plan.scenario has unknown keys: {', '.join(unknown)}")
-    scenario_id = value.get("id")
-    if not isinstance(scenario_id, str) or not SCENARIO_ID_RE.fullmatch(scenario_id):
-        raise ValueError("plan.scenario.id must match [A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-    split = value.get("split")
-    if split not in SCENARIO_SPLITS:
-        raise ValueError(f"plan.scenario.split must be one of {SCENARIO_SPLITS}")
-
-    def pct_list(raw: object, name: str) -> list[int]:
-        if _is_int(raw) and raw > 0:
-            return [raw, raw, raw]
-        if (isinstance(raw, (list, tuple)) and len(raw) == 3
-                and all(_is_int(v) and v > 0 for v in raw)):
-            return list(raw)
-        raise ValueError(f"{name} must be a positive integer or a list of 3 positive integers")
-
-    mainline = pct_list(value.get("mainline_pct"), "plan.scenario.mainline_pct")
-    ramp = pct_list(value.get("ramp_pct"), "plan.scenario.ramp_pct")
-    demand_seed = _demand_seed_value(value.get("demand_seed", "default"),
-                                     "plan.scenario.demand_seed")
-    interaction_seed = _demand_seed_value(
-        value.get("interaction_seed", "default"), "plan.scenario.interaction_seed"
-    )
-    return {
-        "id": scenario_id,
-        "split": split,
-        "mainline_pct": mainline,
-        "ramp_pct": ramp,
-        "demand_seed": demand_seed,
-        "interaction_seed": interaction_seed,
-    }
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.normalize_scenario(value)
 
 
 def scenario_volumes(scenario: dict) -> tuple[int, ...]:
-    """Return effective carInput volumes after rounding for a scenario."""
-    scene = normalize_scenario(scenario)
-    pcts = scene["mainline_pct"] + scene["ramp_pct"]
-    return tuple((v * p + 50) // 100 for v, p in zip(HIGHM_VOLUMES, pcts))
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.scenario_volumes(scenario)
 
 
 def scenario_net(source: bytes, scenario: dict) -> bytes:
@@ -160,136 +124,31 @@ def _is_int(value: object) -> bool:
 
 
 def _default_timing() -> dict:
-    return dict(
-        time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
-        throughput_edge=4, init_speed=108, fixed=True,
-    )
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.default_timing()
 
 
 def client_seed(plan: dict) -> int:
-    """Return the training-client PRNG seed from a plan (default 42)."""
-    value = plan.get("client_seed", 42)
-    if not _is_int(value) or value < 0:
-        raise ValueError("plan.client_seed must be a non-negative integer")
-    return value
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.client_seed(plan)
 
 
 def _demand_seed_value(value: object, name: str) -> str:
-    if value != "default" and not (
-        isinstance(value, str)
-        and re.fullmatch(r"0|[1-9][0-9]{0,19}", value)
-        and int(value) < 2**64
-    ):
-        raise ValueError(f"{name} must be 'default' or a canonical decimal u64 string")
-    return value
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.demand_seed_value(value, name)
 
 
 def scenario_seed(plan: dict) -> str:
-    """Validate a scenario identifier before launch or manifest replay."""
-    if isinstance(plan, dict) and "scenario" in plan:
-        return normalize_scenario(plan["scenario"])["demand_seed"]
-    return _demand_seed_value(plan.get("demand_seed", "default"), "plan.demand_seed")
+    """Compatibility adapter to the single plan contract owner."""
+    return pc.scenario_seed(plan)
 
 
 def load_plan(path: Path) -> dict:
-    """Read and validate a plan; timing is frozen to the standard schedule."""
-    plan = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if not isinstance(plan, dict):
-        raise ValueError("plan must be a JSON object")
-    if plan.get("schema_version") != PLAN_SCHEMA_VERSION:
-        raise ValueError(f"plan schema_version must be {PLAN_SCHEMA_VERSION}")
-    experiment_id = plan.get("experiment_id")
-    if not isinstance(experiment_id, str) or not experiment_id.strip():
-        raise ValueError("plan.experiment_id must be a non-empty string")
-    if plan.get("template") != TEMPLATE:
-        raise ValueError(f"only the {TEMPLATE} template is supported")
-    if plan.get("engine") != "rust":
+    """Read and validate a Rust sweep plan through the plan contract owner."""
+    plan = pc.load_plan(path)
+    if plan["engine"] != "rust":
         raise ValueError("sweep.py only runs the rust engine; use cross_engine.py for Java")
-    scenario = None
-    if "scenario" in plan:
-        conflicts = [key for key in ("demands", "seeds", "demand_seed") if key in plan]
-        if conflicts:
-            raise ValueError(
-                "plan with scenario must not set demands, seeds, or demand_seed"
-            )
-        scenario = normalize_scenario(plan["scenario"])
-        demands = seeds = None
-        demand_seed = scenario["demand_seed"]
-    else:
-        demands = plan.get("demands")
-        if not isinstance(demands, list) or not demands or any(
-            not _is_int(v) or v <= 0 for v in demands
-        ):
-            raise ValueError("plan.demands must be a non-empty list of positive integers")
-        if len(set(demands)) != len(demands):
-            raise ValueError("plan.demands must not repeat")
-        seeds = plan.get("seeds")
-        if not isinstance(seeds, list) or not seeds:
-            raise ValueError("plan.seeds must be a non-empty list")
-        for seed in seeds:
-            if not isinstance(seed, str) or not seed:
-                raise ValueError("plan.seeds entries must be non-empty strings")
-            if seed != "default" and not seed.isdigit():
-                raise ValueError(f"plan.seeds entry must be 'default' or digits: {seed!r}")
-        if len(set(seeds)) != len(seeds):
-            raise ValueError("plan.seeds must not repeat")
-        demand_seed = scenario_seed(plan)
-    speeds = plan.get("speeds")
-    if not isinstance(speeds, list) or not speeds or any(
-        not _is_int(v) or v not in SPEEDS for v in speeds
-    ):
-        raise ValueError(f"plan.speeds must be a non-empty subset of {SPEEDS}")
-    if len(set(speeds)) != len(speeds):
-        raise ValueError("plan.speeds must not repeat")
-    repeats = plan.get("repeats", 1)
-    if not _is_int(repeats) or not 1 <= repeats <= 20:
-        raise ValueError("plan.repeats must be an integer in 1..20")
-    client_seed = plan.get("client_seed", 42)
-    if not _is_int(client_seed) or client_seed < 0:
-        raise ValueError("plan.client_seed must be a non-negative integer")
-    timing = plan.get("timing", _default_timing())
-    if not isinstance(timing, dict):
-        raise ValueError("plan.timing must be an object")
-    expected = _default_timing()
-    if set(timing) != set(expected):
-        raise ValueError(f"plan.timing keys must be exactly {sorted(expected)}")
-    for key, value in expected.items():
-        if key == "fixed":
-            if timing[key] is not value:
-                raise ValueError("plan.timing.fixed must be true")
-        elif isinstance(value, float):
-            if isinstance(timing[key], bool) or not isinstance(timing[key], (int, float)) \
-                    or not math.isclose(float(timing[key]), value, abs_tol=1e-9):
-                raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
-        elif timing[key] != value:
-            raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
-    if scenario is not None:
-        normalized = {
-            "schema_version": PLAN_SCHEMA_VERSION,
-            "experiment_id": experiment_id.strip(),
-            "template": TEMPLATE,
-            "engine": "rust",
-            "scenario": scenario,
-            "speeds": list(speeds),
-            "repeats": repeats,
-            "client_seed": client_seed,
-            "timing": _default_timing(),
-        }
-    else:
-        normalized = {
-            "demand_seed": demand_seed,
-            "schema_version": PLAN_SCHEMA_VERSION,
-            "experiment_id": experiment_id.strip(),
-            "template": TEMPLATE,
-            "engine": "rust",
-            "demands": list(demands),
-            "seeds": list(seeds),
-            "speeds": list(speeds),
-            "repeats": repeats,
-            "client_seed": client_seed,
-            "timing": _default_timing(),
-        }
-    return normalized
+    return plan
 
 
 def seed_env(task: dict) -> dict[str, str]:
@@ -300,51 +159,8 @@ def seed_env(task: dict) -> dict[str, str]:
 
 
 def plan_tasks(plan: dict) -> list[dict]:
-    """Expand a normalized plan into task descriptors (stable order)."""
-    tasks = []
-    index = 0
-    if "scenario" in plan:
-        scene = normalize_scenario(plan["scenario"])
-        for speed, repeat in product(plan["speeds"], range(1, plan["repeats"] + 1)):
-            index += 1
-            seed = scene["interaction_seed"]
-            stem = f"sc{scene['id']}_s{seed}_v{speed}_r{repeat}"
-            tasks.append({
-                "index": index,
-                "task_id": f"rust_{stem}",
-                "dir": stem,
-                "demand_pct": 100,
-                "seed": seed,
-                "speed_kmh": speed,
-                "repeat": repeat,
-                "demand_seed": scene["demand_seed"],
-                "client_seed": client_seed(plan),
-                "scenario_id": scene["id"],
-                "split": scene["split"],
-                "mainline_pct": list(scene["mainline_pct"]),
-                "ramp_pct": list(scene["ramp_pct"]),
-                "net_file": f"sc{scene['id']}.xml",
-            })
-        return tasks
-    for demand, seed, speed, repeat in product(
-        plan["demands"], plan["seeds"], plan["speeds"], range(1, plan["repeats"] + 1)
-    ):
-        index += 1
-        task_id = tr.task_id_for("rust", demand, seed, speed, repeat)
-        scenario = plan.get("demand_seed", "default")
-        suffix = "" if scenario == "default" else f"_ds{scenario}"
-        tasks.append({
-            "index": index,
-            "demand_seed": scenario,
-            "client_seed": client_seed(plan),
-            "task_id": task_id + suffix,
-            "dir": f"d{demand}_s{seed}_v{speed}_r{repeat}{suffix}",
-            "demand_pct": demand,
-            "seed": seed,
-            "speed_kmh": speed,
-            "repeat": repeat,
-        })
-    return tasks
+    """Expand a sweep plan into its legacy directory layout."""
+    return pc.plan_tasks(plan, dir_style="sweep")
 
 
 # ---------------------------------------------------------------------------
@@ -357,9 +173,12 @@ def _validate(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
     run = status.parent
     info = json.loads(status.read_text(encoding="utf-8-sig"))
     config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
-    required = dict(mode="fixed", throughput_edge=4, time_step=0.1, preheat=180,
-                    ctr_period=30, max_sim_time=3600, fixed_speed_limit=speed,
-                    init_speed=108, seed=expected_client_seed, rsu_id="RSU_1")
+    timing = pc.default_timing()
+    required = dict(mode="fixed", throughput_edge=timing["throughput_edge"],
+                    time_step=timing["time_step"], preheat=timing["preheat"],
+                    ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
+                    fixed_speed_limit=speed, init_speed=timing["init_speed"],
+                    seed=expected_client_seed, rsu_id="RSU_1")
     if any(config.get(k) != v for k, v in required.items()):
         raise ValueError("wrong client configuration")
     if info["status"] != "complete" or info["episodes"] != 1 or info["episodes_total"] != 1:
@@ -438,15 +257,17 @@ def _task_record(
     build: dict,
 ) -> dict:
     net = out / task.get("net_file", f"d{task['demand_pct']}.xml")
+    timing = pc.default_timing()
     config = dict(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
         demand_seed=task.get("demand_seed", "default"),
         client_seed=task.get("client_seed", 42), sim_seed=task["seed"], sim_seed_controlled=True,
         repeat=task.get("repeat", 1), port=port,
-        time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
-        throughput_edge=4, init_speed=108, fixed_speed_limit=task["speed_kmh"],
-        client_mode="fixed",
+        time_step=timing["time_step"], preheat=timing["preheat"],
+        ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
+        throughput_edge=timing["throughput_edge"], init_speed=timing["init_speed"],
+        fixed_speed_limit=task["speed_kmh"], client_mode="fixed",
     )
     if "scenario_id" in task:
         config.update(

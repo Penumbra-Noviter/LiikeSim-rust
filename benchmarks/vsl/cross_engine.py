@@ -13,7 +13,6 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,94 +22,31 @@ import make_port_variants
 from _proof_harness import clean_env
 from _spawn import no_window
 
+import plan_contract as pc
 import sweep
 import task_record as tr
 
 __all__ = ["load_plan", "plan_tasks", "run_task", "record_existing", "ensure_jar", "main"]
-PLAN_SCHEMA_VERSION = 1
+PLAN_SCHEMA_VERSION = pc.PLAN_SCHEMA_VERSION
 JAVA = Path(r"D:\Desktop\ai-course\jre\bin\java.exe")
 JAR = Path(r"D:\Desktop\ai-course\simapp-socket.jar")
 DEFAULT_TIMEOUT = {"java": 5400, "rust": 600}
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def load_plan(path: Path) -> dict:
-    """Read a cross-engine plan (same fields as sweep + engine java/rust)."""
-    plan = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if not isinstance(plan, dict) or plan.get("schema_version") != PLAN_SCHEMA_VERSION:
-        raise ValueError("plan schema_version must be 1")
-    if plan.get("template") != "highM":
-        raise ValueError("only the highM template is supported")
+    """Read a cross-engine plan (same schema as sweep + java/rust engine)."""
+    plan = pc.load_plan(path)
     if "scenario" in plan:
         raise ValueError("use sweep.py for highM scenario library plans")
     if plan.get("demand_seed", "default") != "default":
         raise ValueError("use sweep.py for Rust demand_seed scenarios")
-    engine = plan.get("engine")
-    if engine not in ("java", "rust"):
-        raise ValueError("plan.engine must be java or rust")
-    if not isinstance(plan.get("experiment_id"), str) or not plan["experiment_id"].strip():
-        raise ValueError("plan.experiment_id must be a non-empty string")
-    demands = plan.get("demands")
-    if not isinstance(demands, list) or not demands or any(
-        not _is_int(v) or v <= 0 for v in demands
-    ) or len(set(demands)) != len(demands):
-        raise ValueError("plan.demands must be a non-empty list of unique positive integers")
-    seeds = plan.get("seeds")
-    if engine == "java":
-        if seeds != ["uncontrolled"]:
-            raise ValueError("java plan seeds must be ['uncontrolled']")
-    elif not isinstance(seeds, list) or not seeds or any(
-        not isinstance(s, str) or (s != "default" and not s.isdigit()) for s in seeds
-    ) or len(set(seeds)) != len(seeds):
-        raise ValueError("rust plan seeds must be unique 'default' or digit strings")
-    speeds = plan.get("speeds")
-    if not isinstance(speeds, list) or not speeds or any(
-        not _is_int(v) or v not in sweep.SPEEDS for v in speeds
-    ) or len(set(speeds)) != len(speeds):
-        raise ValueError(f"plan.speeds must be a non-empty subset of {sweep.SPEEDS}")
-    repeats = plan.get("repeats", 1)
-    if not _is_int(repeats) or not 1 <= repeats <= 20:
-        raise ValueError("plan.repeats must be an integer in 1..20")
-    client_seed = plan.get("client_seed", 42)
-    if not _is_int(client_seed) or client_seed < 0:
-        raise ValueError("plan.client_seed must be a non-negative integer")
-    timing = plan.get("timing", sweep._default_timing())
-    for key, expected in sweep._default_timing().items():
-        if key == "fixed":
-            if timing.get(key) is not True:
-                raise ValueError("plan.timing.fixed must be true")
-        elif isinstance(expected, float):
-            value = timing.get(key)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) \
-                    or abs(float(value) - expected) > 1e-9:
-                raise ValueError(f"plan.timing.{key} is fixed at {expected}; timing is read-only")
-        elif timing.get(key) != expected:
-            raise ValueError(f"plan.timing.{key} is fixed at {expected}; timing is read-only")
-    return {
-        "schema_version": PLAN_SCHEMA_VERSION, "experiment_id": plan["experiment_id"].strip(),
-        "template": "highM", "engine": engine, "demands": list(demands), "seeds": list(seeds),
-        "speeds": list(speeds), "repeats": repeats, "client_seed": client_seed,
-        "timing": sweep._default_timing(),
-    }
+    return plan
 
 
 def plan_tasks(plan: dict) -> list[dict]:
-    tasks = []
-    index = 0
-    for demand, seed, speed, repeat in product(
-        plan["demands"], plan["seeds"], plan["speeds"], range(1, plan["repeats"] + 1)
-    ):
-        index += 1
-        task_id = tr.task_id_for(plan["engine"], demand, seed, speed, repeat)
-        tasks.append({
-            "index": index, "task_id": task_id, "dir": task_id,
-            "demand_pct": demand, "seed": seed, "speed_kmh": speed, "repeat": repeat,
-        })
-    return tasks
+    """Expand a cross-engine plan with task-id directory names."""
+    return pc.plan_tasks(plan, dir_style="task_id")
 
 
 def _hash(path: Path) -> str:
@@ -161,6 +97,7 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
 def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namespace,
                          engine: str, client_seed: int, *, net: Path | None = None) -> dict:
     net = net if net is not None else out / f"d{task['demand_pct']}.xml"
+    timing = pc.default_timing()
     return dict(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
@@ -168,9 +105,10 @@ def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namesp
         sim_seed=task["seed"],
         sim_seed_controlled=(engine != "java"),
         repeat=task.get("repeat", 1), port=port,
-        time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
-        throughput_edge=4, init_speed=108, fixed_speed_limit=task["speed_kmh"],
-        client_mode="fixed",
+        time_step=timing["time_step"], preheat=timing["preheat"],
+        ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
+        throughput_edge=timing["throughput_edge"], init_speed=timing["init_speed"],
+        fixed_speed_limit=task["speed_kmh"], client_mode="fixed",
     )
 
 

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
 import control_policy as cp  # noqa: E402
+import plan_contract as pc  # noqa: E402
 import sweep  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
 from _spawn import no_window  # noqa: E402
@@ -25,7 +26,9 @@ import e2e_restart_smoke as smoke  # noqa: E402
 
 __all__ = ["DEFAULT_TIMING", "policy_from_args", "run_episode", "compare_records",
            "replay_log", "main"]
-DEFAULT_TIMING = {"max_sim_time": 3600.0, "preheat": 180.0, "ctr_period": 30.0}
+DEFAULT_TIMING = {
+    key: pc.default_timing()[key] for key in ("max_sim_time", "preheat", "ctr_period")
+}
 IGNORE_KEYS = {"window_wall_seconds", "simulation_step_wall_seconds", "wall_seconds"}
 DEFAULT_EXE = smoke.DEFAULT_EXE
 DEFAULT_NET = smoke.DEFAULT_NET
@@ -140,7 +143,7 @@ def _resolve_input(args: argparse.Namespace) -> dict:
         scenes = [s for s in catalog.get("scenarios", []) if s.get("id") == args.scenario]
         if len(scenes) != 1:
             raise ValueError(f"unknown scenario: {args.scenario}")
-        scene = sweep.normalize_scenario(scenes[0])
+        scene = pc.normalize_scenario(scenes[0])
         net_bytes = sweep.scenario_net(source, scene)
         name = f"sc{scene['id']}.xml"
         ls_seed, demand_seed = scene["interaction_seed"], scene["demand_seed"]
@@ -148,9 +151,9 @@ def _resolve_input(args: argparse.Namespace) -> dict:
         scene = None
         net_bytes = source
         name = "net.xml"
-        ls_seed = sweep._demand_seed_value(
+        ls_seed = pc.demand_seed_value(
             args.ls_seed if args.ls_seed is not None else "default", "ls_seed")
-        demand_seed = sweep._demand_seed_value(
+        demand_seed = pc.demand_seed_value(
             args.ls_demand_seed if args.ls_demand_seed is not None else "default",
             "ls_demand_seed")
     return {"net": net_path, "net_bytes": net_bytes, "net_name": name,

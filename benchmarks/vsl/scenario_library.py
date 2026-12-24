@@ -12,11 +12,11 @@ import json
 import sys
 from pathlib import Path
 
-import sweep
+import plan_contract as pc
 
 __all__ = ["SPLITS", "DEFAULT_CATALOG", "load_catalog", "validate_catalog",
            "scenario_signature", "build_plan", "write_plans", "main"]
-SPLITS = sweep.SCENARIO_SPLITS
+SPLITS = pc.SCENARIO_SPLITS
 DEFAULT_CATALOG = Path(__file__).with_name("scenarios") / "catalog.json"
 
 
@@ -38,7 +38,7 @@ def validate_catalog(payload: object) -> dict:
     seen_inputs: dict[tuple, tuple[str, str]] = {}
     scenarios: list[dict] = []
     for item in raw:
-        scene = sweep.normalize_scenario(item)
+        scene = pc.normalize_scenario(item)
         scene_id = scene["id"]
         if scene_id in seen_ids:
             raise ValueError(f"duplicate scenario id: {scene_id}")
@@ -60,18 +60,18 @@ def load_catalog(path: str | Path = DEFAULT_CATALOG) -> dict:
 
 def scenario_signature(scenario: dict) -> tuple[tuple[int, ...], str, str]:
     """Return (effective carInput volumes, demand seed, interaction seed)."""
-    scene = sweep.normalize_scenario(scenario)
-    return (sweep.scenario_volumes(scene), scene["demand_seed"], scene["interaction_seed"])
+    scene = pc.normalize_scenario(scenario)
+    return (pc.scenario_volumes(scene), scene["demand_seed"], scene["interaction_seed"])
 
 
 def build_plan(scenario: dict, *, speeds: list[int], repeats: int = 1,
                client_seed: int = 42, experiment_id: str | None = None) -> dict:
     """Build a sweep plan for one scenario under one fixed-speed policy."""
-    scene = sweep.normalize_scenario(scenario)
+    scene = pc.normalize_scenario(scenario)
     if not isinstance(speeds, (list, tuple)) or not speeds or any(
-        not isinstance(v, int) or isinstance(v, bool) or v not in sweep.SPEEDS for v in speeds
+        not isinstance(v, int) or isinstance(v, bool) or v not in pc.SPEEDS for v in speeds
     ) or len(set(speeds)) != len(speeds):
-        raise ValueError(f"speeds must be a non-empty unique subset of {sweep.SPEEDS}")
+        raise ValueError(f"speeds must be a non-empty unique subset of {pc.SPEEDS}")
     if not isinstance(repeats, int) or isinstance(repeats, bool) or not 1 <= repeats <= 20:
         raise ValueError("repeats must be an integer in 1..20")
     if not isinstance(client_seed, int) or isinstance(client_seed, bool) or client_seed < 0:
@@ -80,7 +80,7 @@ def build_plan(scenario: dict, *, speeds: list[int], repeats: int = 1,
         "schema_version": 1, "experiment_id": experiment_id or f"highM-{scene['id']}",
         "template": "highM", "engine": "rust", "scenario": scene,
         "speeds": list(speeds), "repeats": repeats, "client_seed": client_seed,
-        "timing": sweep._default_timing(),
+        "timing": pc.default_timing(),
     }
 
 

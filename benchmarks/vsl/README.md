@@ -24,7 +24,8 @@ foreach ($seed in 7,17) {
 
 - 计划字段 `demand_seed` 可省略或填 `"default"`，保留原轨迹和目录名。显式值用无前导零的十进制 u64 字符串，如 `"0"`。任务 ID 和目录追加 `_ds0` 等后缀。
 - `LS_DEMAND_SEED` 只传给 Rust 服务和回放观察器。manifest、case、task.config 和分析输出记录需求种子。用新目录复跑，旧版二进制可能忽略此变量。
-- 交互种子仍由 `seeds` 指定。泊松到达和入口实际投放存在受阻顺延差异。跨引擎工具只接收默认需求场景，Java 随机源仍不可控。
+- 交互种子仍由 `seeds` 指定；`seeds` 与 `demand_seed` 使用同一 canonical 文法（`"default"` 或无前导零十进制 u64，`"0"` 保留），`"007"` / `"²"` 一律拒绝。泊松到达和入口实际投放存在受阻顺延差异。跨引擎工具只接收默认需求场景，Java 随机源仍不可控。
+- 计划 schema、seed 文法与 formal timing 的唯一 owner 是 `benchmarks/vsl/plan_contract.py`；`sweep.py` / `cross_engine.py` / `scenario_library.py` / `analyze.py` 只做适配。非法 timing、非对象 timing 与额外 timing key 在两侧一致抛 `ValueError`；GUI `plan_json` 形状由 `tests/test_plan_contract.py` 经 loader 校验。
 
 ## 需求场景库与划分（T-976 / ADR-25）
 

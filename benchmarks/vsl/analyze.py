@@ -16,6 +16,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import plan_contract as pc
 import sweep
 from _proof_harness import clean_env
 from _spawn import no_window
@@ -39,11 +40,11 @@ def _tasks(root: Path) -> tuple[list[dict], dict]:
     )
     scene = None
     if isinstance(plan, dict) and "scenario" in plan:
-        scene = sweep.normalize_scenario(plan["scenario"])
+        scene = pc.normalize_scenario(plan["scenario"])
         meta["scenario"] = scene
-    scenario = scene["demand_seed"] if scene is not None else sweep.scenario_seed(plan)
+    scenario = scene["demand_seed"] if scene is not None else pc.scenario_seed(plan)
     meta["demand_seed"] = scenario
-    expected_client_seed = sweep.client_seed(plan)
+    expected_client_seed = pc.client_seed(plan)
     meta["client_seed"] = expected_client_seed
     if isinstance(manifest.get("tasks"), list):
         tasks = []

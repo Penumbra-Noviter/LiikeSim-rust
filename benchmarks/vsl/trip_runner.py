@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
+import plan_contract as pc  # noqa: E402
 import sweep  # noqa: E402
 import control_policy as cp  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
@@ -52,7 +53,7 @@ def build_run(out: Path, *, net_source: Path, scenario: dict | None, seeds: dict
         raise FileExistsError(f"refusing to overwrite run: {out}")
     source = Path(net_source).resolve(strict=True).read_bytes()
     if scenario is not None:
-        scene = sweep.normalize_scenario(scenario)
+        scene = pc.normalize_scenario(scenario)
         net_name = f"sc{scene['id']}.xml"
         net_bytes = sweep.scenario_net(source, scene)
         scenario_id = scene["id"]
