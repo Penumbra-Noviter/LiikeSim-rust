@@ -49,3 +49,21 @@
 
 > 早期版本把限速当成「对所有车全程硬压」，会把区内速度压到 6.5 m/s、超限比例 0，
 > 相当于给了 RL 智能体远大于原版的控速权限——已修正。**改 VSL 前必读本节。**
+
+## PHY 模式（T-997，批次 226；ADR-30）
+
+`LS_WIRELESS_MODE=phy` 时，上表的「进区 apply / 出区 clear」共享开关改由下行消息驱动，
+逐车状态放在 `VslControl.phy_vsl`（与 Ideal 的 `vsl_latched` 分开；`vsl_vehicle_state.latched`
+在 PHY 报告 `currentVslLimit.is_some()`）：
+
+- RSU 在整秒广播相位发 `VSL_UPSTREAM:<limit>:800.0:1750.0`（帧长 = `msg 字节 + 54 + 20`，
+  单位 bit），经与上行 BSM 同一传播/灵敏度/SIR 链（发送=RSU 电台、接收=OBU 电台；到达 =
+  生成 + `d/c` + 帧长/RSU.phyRate）形成到达事件。
+- OBU 到达时在控制区且限速值变化才 apply（写共享 `VehicleType.maxSpeed`）；同值不重写；
+  区外收到或 10 Hz 离开区则 clear（恢复 `type_base_max_speed`）。丢包保持旧值。
+  **已知后果（Java 原版共享开关如此）**：同车型一车 clear 恢复共享上限后，另一车仍持有
+  `currentVslLimit`，但同值广播不重写共享表 ⇒ 其 VSL 实际失效直到值变化；
+  `OBUAppLayer.java:54-60` + `LiikeSimVslSpeedLimitApplier.clear`，多车测试已锁定。
+- 沿用本实现整秒广播格点与生成时刻快照求值；不含 MAC 退避/重叠干扰/多 RSU（M3+）。
+
+源码依据与边界见 [ADR-30](../reference/adr.md#adr-30)；测试与实测见 `DEV_LOG.md` 批次 226。

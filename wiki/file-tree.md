@@ -122,7 +122,7 @@ src/
                    sim/demand.rs 需求/投放子系统（λ 口径、需求源、整秒投放、受阻顺延、投放流水线
                                  `pick_spawn_lane`/`spawn_on_lane`、入口占位 `entry_clear`、初速 `safe_init_speed`）
                    sim/vsl.rs    RSU / VSL / BSM（`VslControl` 12 字段 + `Default` + 15 方法（含 `deliver_bsm`）+ 2 个 `pub(crate)` 访问器；协议层只走访问器；公开类型 `RsuStatus`）
-                   sim/wireless.rs  无线信道子系统（批次 224 / ADR-30：模式/独立随机流/事件时钟/单 RSU 上行 PHY 判决；默认 Ideal 不进入）
+                   sim/wireless.rs  无线信道子系统（批次 224 / ADR-30：模式/独立随机流/事件时钟/单 RSU 上下行 PHY 判决；T-997 补下行 VSL；默认 Ideal 不进入）
                    sim/lane_change.rs LC2013 换道（批次 120 / T-125B）
                    sim/protocol.rs    协议视图/命令 seam（TD-187 / T-125F；10 命令族 + `queue_stat` 走 `protocol_*`；批次 134 / T-134D 起 `Simulator` 字段全私有 ⇒ 编译器是强制门；批次 135 / T-135A 删除原 source-scan 词法扫描器与 8 条自测）
                    sim/observer.rs    步观察者快照 seam（TD-189；显式 ids 入口 `vehicle_samples_for_ids` + `step_ids` 步后外读契约，批次 129 / T-129A）

@@ -33,8 +33,22 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use super::wireless::PendingVsl;
 use super::{Bsm, Simulator, VehicleParams};
 use crate::network::Network;
+
+/// PHY 模式下逐车 VSL 接收状态（原版 `OBUAppLayer.currentVslLimit / activeVslSource`）。
+///
+/// 单 RSU 下 `active_vsl_source` 在状态存在时恒 true（与 Java 字段对齐；多 RSU 未建模）。
+/// 与 Ideal 的 `vsl_latched` **分开维护**：Ideal 用「整秒 apply / 每步 clear」的区近似；
+/// PHY 只在真正收到下行消息时更新 `current_vsl_limit_kmh`，10 Hz 步首按当前区位置清出
+/// （`OBUAppLayer.checkAndClearExpiredVsl:62-73`）。单 RSU 下 `active_vsl_source` 等价于
+/// 「activeVslSource == RSU」。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct PhyVslState {
+    pub(super) current_vsl_limit_kmh: Option<f64>,
+    pub(super) active_vsl_source: bool,
+}
 
 /// RSU / VSL / BSM 三个互锁子系统的状态（仿真核经 `pub(crate) vsl` 持有）。
 ///
@@ -66,8 +80,10 @@ pub(crate) struct VslControl {
     pub(super) type_max_speed: HashMap<i32, f64>,
     /// 车型的原始上限（XML maxSpeed，clear 时恢复）
     pub(super) type_base_max_speed: HashMap<i32, f64>,
-    /// 每辆车是否已 latch 住 VSL 限速（对应 OBU 的 currentVslLimit）
+    /// 每辆车是否已 latch 住 VSL 限速（Ideal 的「进区 apply / 出区 clear」共享开关）。
     pub(super) vsl_latched: HashMap<String, bool>,
+    /// PHY 模式逐车 OBU VSL 接收状态（与 `vsl_latched` 分开；Ideal 下恒空）。
+    pub(super) phy_vsl: HashMap<String, PhyVslState>,
 }
 
 /// 构造默认状态（TD-167）：**唯一的构造入口** —— `Simulator::new_with_config` 走 `Default::default()`，
@@ -92,6 +108,7 @@ impl Default for VslControl {
             type_max_speed: HashMap::new(),
             type_base_max_speed: HashMap::new(),
             vsl_latched: HashMap::new(),
+            phy_vsl: HashMap::new(),
         }
     }
 }
@@ -325,6 +342,9 @@ impl Simulator {
     /// 而 `OBUAppLayer.checkAndClearExpiredVsl` 挂在 10 Hz 的 BSM 定时器上（clear 机会是
     /// apply 的 10 倍）。这个不对称正是原版「限速只有约 20% 时间真正生效」的原因。
     pub(super) fn update_vsl_switch(&mut self) {
+        if self.wireless.is_phy() {
+            return; // PHY 走逐车收包/10 Hz 清出，见 `update_vsl_phy`
+        }
         // `None` = 从未提交目标（原版 `targetSpeedLimitKmh == null`）；`Some(0.0)` 是**合法目标**。
         let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {
             return;
@@ -371,6 +391,141 @@ impl Simulator {
         self.vsl.last_broadcast_time = self.current_time();
     }
 
+    /// PHY：应用一条 VSL 限速到逐车 OBU 状态，并写共享车型上限（原版
+    /// `LiikeSimVslSpeedLimitApplier.apply → VehicleInterface.changeVehicleSpeedLimit`）。
+    fn vsl_phy_apply(&mut self, vehicle_id: &str, type_id: i32, limit_kmh: f64) {
+        self.vsl.phy_vsl.insert(
+            vehicle_id.to_string(),
+            PhyVslState { current_vsl_limit_kmh: Some(limit_kmh), active_vsl_source: true },
+        );
+        self.vsl.type_max_speed.insert(type_id, limit_kmh / 3.6);
+    }
+
+    /// PHY：清出逐车 OBU 状态，并恢复共享车型原始上限（原版
+    /// `LiikeSimVslSpeedLimitApplier.clear → changeVehicleSpeedLimit(null)`）。
+    fn vsl_phy_clear(&mut self, vehicle_id: &str, type_id: i32) {
+        self.vsl.phy_vsl.remove(vehicle_id);
+        if let Some(base) = self.vsl.type_base_max_speed.get(&type_id) {
+            self.vsl.type_max_speed.insert(type_id, *base);
+        }
+    }
+
+    /// PHY 的 VSL 主步：10 Hz 清出（`checkAndClearExpiredVsl`）+ 1 Hz RSU 下行广播调度。
+    ///
+    /// 调用点：`emit_bsms` 在车辆移动后、上行 BSM 之前调用（每步一次）。下行到达事件由
+    /// `flush_wireless` 在步末交付；`deliver_vsl_downlink` 执行 `handleTextCommand` 的
+    /// 入区 apply / 区外 clear 语义。广播相位沿用本实现整秒格点（与 Ideal 的 1 Hz 记账同相）。
+    pub(super) fn update_vsl_phy(&mut self, ids: &[String]) {
+        // 10 Hz：已激活 VSL 的车若已离开控制区则清出（不受 RSU 是否启用影响）。
+        let mut clears: Vec<(String, i32)> = Vec::new();
+        for id in ids {
+            let Some(v) = self.vehicles.get(id) else { continue };
+            if !v.params.load_obu {
+                continue;
+            }
+            let Some(st) = self.vsl.phy_vsl.get(id) else { continue };
+            if st.current_vsl_limit_kmh.is_some()
+                && st.active_vsl_source
+                && !self.in_vsl_zone(v.edge, v.pos)
+            {
+                clears.push((id.clone(), v.params.type_id));
+            }
+        }
+        for (id, type_id) in clears {
+            self.vsl_phy_clear(&id, type_id);
+        }
+        // 车辆退出：丢弃过期逐车状态；共享车型上限按原版 deactivate 不主动清（保持现状）。
+        let stale: Vec<String> = self
+            .vsl
+            .phy_vsl
+            .keys()
+            .filter(|id| !self.vehicles.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in stale {
+            self.vsl.phy_vsl.remove(&id);
+        }
+        // 1 Hz：RSU 广播相位（整秒）。RSU 停用 ⇔ NodeRSU.isAlive false，不广播也不记账。
+        if (self.time_step / self.dt).round() as i64 != 0 {
+            return;
+        }
+        let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {
+            return;
+        };
+        // 原版 updateAndBroadcastVsl:123：`!zoneProvider.isVslEnabled()` 直接返回
+        // （无加速车道 ⇒ 无 VSL 控制区）。空区判定用 build_vsl_zone 的派生表，测试手工声明区同样生效。
+        if self.vsl.vsl_zone_edges.is_empty() && self.vsl.vsl_upstream.is_empty() {
+            return;
+        }
+        let rsu = match &self.net.rsu {
+            Some(r) if r.enabled => r.clone(),
+            _ => return,
+        };
+        let now = self.current_time();
+        self.vsl.rsu_has_broadcast = true;
+        self.vsl.rsu_last_broadcast_kmh = Some(target_kmh);
+        self.vsl.last_broadcast_time = now;
+        for id in ids {
+            let Some(sample) = self.vehicle_sample(id) else { continue };
+            let veh = sample.vehicle;
+            let params = veh.params;
+            if !params.load_obu {
+                continue;
+            }
+            let (x, y) = sample.x_y();
+            let heading = sample.heading_radian();
+            let (speed, _) = (veh.speed, veh.accel);
+            self.wireless.submit_downlink_vsl(
+                id,
+                x,
+                y,
+                speed * heading.cos(),
+                speed * heading.sin(),
+                now,
+                target_kmh,
+                &rsu.radio,
+                &params.obu_radio,
+                (rsu.x, rsu.y),
+            );
+        }
+    }
+
+    /// 交付一条到达的下行 VSL 消息（`OBUAppLayer.handleTextCommand`：
+    /// 收到且在区内 ⇒ 值变化才 apply；否则若当前来源是本 RSU ⇒ clear）。
+    ///
+    /// 到达时重查车辆存在/OBU 与当前区位置（接收方存活守卫；发送方 RSU 停用不撤回在途）。
+    pub(super) fn deliver_vsl_downlink(&mut self, event: PendingVsl) {
+        let id = event.vehicle_id.as_str();
+        let Some(v) = self.vehicles.get(id) else { return };
+        if !v.params.load_obu {
+            return;
+        }
+        let (edge, pos, type_id) = (v.edge, v.pos, v.params.type_id);
+        let in_zone = self.in_vsl_zone(edge, pos);
+        let (current, active) = self
+            .vsl
+            .phy_vsl
+            .get(id)
+            .map(|s| (s.current_vsl_limit_kmh, s.active_vsl_source))
+            .unwrap_or((None, false));
+        if in_zone {
+            let changed = current.map_or(true, |cur| cur != event.limit_kmh);
+            if changed {
+                self.vsl_phy_apply(id, type_id, event.limit_kmh);
+            } else if !active {
+                self.vsl.phy_vsl.insert(
+                    id.to_string(),
+                    PhyVslState {
+                        current_vsl_limit_kmh: current,
+                        active_vsl_source: true,
+                    },
+                );
+            }
+        } else if active && current.is_some() {
+            self.vsl_phy_clear(id, type_id);
+        }
+    }
+
     /// BSM 发射：Ideal = RSU 圆内每步一条（docs/06：BSM 10 Hz，迟到 >0.1 s 丢弃；headless 不模拟丢包）；
     /// PHY = 有 OBU 的在网车全部广播，经 `wireless` 单 RSU 上行传播/收包判决后由到达事件交付
     /// （批次 224 / ADR-30；默认 Ideal 逐字节不变）。
@@ -378,6 +533,9 @@ impl Simulator {
     /// 入参 `ids` = 本步 `update_vehicles` 产出的有序车队快照（同一步显式传值，
     /// TD-199 / 批次 129；**不读 `self.step_ids` 字段**）。
     pub(super) fn emit_bsms(&mut self, ids: &[String]) {
+        if self.wireless.is_phy() {
+            self.update_vsl_phy(ids);
+        }
         let rsu = match self.net.rsu.clone() {
             Some(r) if r.enabled => r,
             _ => return,
@@ -509,9 +667,9 @@ impl Simulator {
     ///
     /// 返回命名字段 [`VslVehicleState`]：进区判据直接调用内核唯一 `in_vsl_zone`；
     /// latch 位读 `vsl_latched`；前车按 **(edge, lane, pos, id)** 物理车辆顺序取最近一辆。
-    /// **`latched` 与 [`Self::update_vsl_switch`] 的 `vsl_latched` 同一字段**：它只说明
-    /// 该车在「进区 apply / 出区 clear」开关上被 latch 住，不代表 OBU 实际收到下行命令
-    /// （原版协议不暴露下行接收事件）。查不到车辆返回 `None`。
+    /// **Ideal**：`latched` 与 [`Self::update_vsl_switch`] 的 `vsl_latched` 同一字段；
+    /// **PHY**：`latched` 取 `phy_vsl` 的 `current_vsl_limit_kmh.is_some()`（已收到并保持
+    /// 下行限速值）。两种模式都不代表 RSU 缓存里有对应 BSM 证据。查不到车辆返回 `None`。
     pub fn vsl_vehicle_state(&self, id: &str) -> Option<VslVehicleState> {
         self.vsl_vehicle_states()
             .into_iter()
@@ -546,12 +704,18 @@ impl Simulator {
                 vehicle.id.clone(),
                 VslVehicleState {
                     in_control_zone: self.in_vsl_zone(vehicle.edge, vehicle.pos),
-                    latched: self
-                        .vsl
-                        .vsl_latched
-                        .get(vehicle.id.as_str())
-                        .copied()
-                        .unwrap_or(false),
+                    latched: if self.wireless.is_phy() {
+                        self.vsl
+                            .phy_vsl
+                            .get(vehicle.id.as_str())
+                            .map_or(false, |s| s.current_vsl_limit_kmh.is_some())
+                    } else {
+                        self.vsl
+                            .vsl_latched
+                            .get(vehicle.id.as_str())
+                            .copied()
+                            .unwrap_or(false)
+                    },
                     on_road_phase: vehicle.on_road_phase(),
                     leader_gap_m,
                 },
@@ -644,9 +808,9 @@ mod tests {
         BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
     };
     use crate::network::{
-        CarInput, ConnKind, Connector, LaneInfo, Network, Road, Rsu, VehicleType,
+        CarInput, ConnKind, Connector, LaneInfo, Network, RadioConfig, Road, Rsu, VehicleType,
     };
-    use crate::sim::{Bsm, Landing, VehicleParams};
+    use crate::sim::{Bsm, Landing, SimConfig, VehicleParams, WirelessMode};
 
     fn bsm(sequence: u64) -> Bsm {
         Bsm {
@@ -1028,6 +1192,7 @@ mod tests {
         assert!(d.type_max_speed.is_empty(), "按车型共享上限表由 `build_vsl_zone()` 填");
         assert!(d.type_base_max_speed.is_empty(), "车型原始上限表同理");
         assert!(d.vsl_latched.is_empty(), "latch 表空");
+        assert!(d.phy_vsl.is_empty(), "PHY 逐车 VSL 状态表空");
 
         // ---- 2) 造一个「跑过几步 + 提交过 VSL + 发过 BSM + latch 过」的脏回合 ----
         let mut net = straight_net(1, 300.0, 1, 0.0);
@@ -1174,5 +1339,260 @@ mod tests {
             "广播时刻应为 1.0，实得 {}",
             st.last_broadcast_time
         );
+    }
+
+    /// PHY VSL 夹具：加速车道路段 2 + 静止 RSU(x=60)，默认车型 id=3；可控的 OBU/RSU 电台。
+    fn phy_vsl_sim(rsu_tx_power_dbm: f64) -> Simulator {
+        phy_vsl_sim_dt(rsu_tx_power_dbm, 0.1)
+    }
+
+    fn phy_vsl_sim_dt(rsu_tx_power_dbm: f64, dt: f64) -> Simulator {
+        let mut net = vsl_upstream_net();
+        net.rsu = Some(Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 60.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+            radio: RadioConfig { tx_power_dbm: rsu_tx_power_dbm, ..RadioConfig::default() },
+        });
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        Simulator::new_with_config(net, dt, &cfg)
+    }
+
+    /// 往 PHY VSL 夹具里放一辆静止 OBU 车（`edge=2` 在控制区内，`edge=1,pos<200` 在区外）。
+    fn add_phy_obu(sim: &mut Simulator, id: &str, edge: i32, pos: f64) -> i32 {
+        let mut params = VehicleParams::default();
+        params.norm_speed = 0.0;
+        params.desired_speed = 0.0;
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle(id, &params, Landing::on_road(edge, 1, pos));
+        if let Some(v) = sim.vehicles.get_mut(id) {
+            v.speed = 0.0;
+            v.accel = 0.0;
+        }
+        params.type_id
+    }
+
+    fn run_steps(sim: &mut Simulator, n: usize) {
+        for _ in 0..n {
+            sim.step();
+        }
+    }
+
+    #[test]
+    fn phy_vsl_applies_on_downlink_and_records_broadcast() {
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        assert!(!sim.rsu_status().has_broadcast, "前置：未到 1 s 不广播");
+        run_steps(&mut sim, 10);
+        let st = sim.rsu_status();
+        assert!(st.has_broadcast);
+        assert_eq!(st.last_broadcast_kmh, 60.0);
+        assert!((st.last_broadcast_time - 1.0).abs() < 1e-9, "整秒广播记账");
+        let phy = sim.vsl.phy_vsl.get("v1").expect("下行送达后应有逐车状态");
+        assert_eq!(phy.current_vsl_limit_kmh, Some(60.0));
+        assert!(phy.active_vsl_source);
+        assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&(60.0 / 3.6)));
+        assert!(sim.vsl_vehicle_state("v1").expect("state").latched);
+        assert!(sim.vsl.vsl_latched.is_empty(), "PHY 不写 Ideal 的 latch 表");
+        assert_eq!(sim.wireless.pending_vsl_len(), 0, "到达事件应在步末交付");
+        assert!(sim.type_max_speed(type_id).is_some());
+    }
+
+    #[test]
+    fn phy_vsl_downlink_loss_keeps_old_value_then_tx_power_restores_update() {
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0));
+        // 只降 RSU 发射功率：下一次广播在灵敏度处丢失，旧值保持。
+        sim.test_net_mut().rsu.as_mut().expect("rsu").radio.tx_power_dbm = -100.0;
+        sim.set_rsu_speed_limit(80.0);
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0), "丢包保持旧值");
+        assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&(60.0 / 3.6)));
+        assert_eq!(sim.rsu_status().last_broadcast_kmh, 80.0, "广播记账与接收无关");
+        // 恢复 RSU 功率：下一整秒收到新值并 apply。
+        sim.test_net_mut().rsu.as_mut().expect("rsu").radio.tx_power_dbm = 100.0;
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(80.0));
+        assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&(80.0 / 3.6)));
+    }
+
+    #[test]
+    fn phy_vsl_outside_zone_ignores_then_entering_applies() {
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "v1", 1, 50.0); // 上游路段 50 m：区外（上游延伸只到末尾 100 m）
+        let base = sim.vsl.type_base_max_speed[&type_id];
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert!(sim.vsl.phy_vsl.is_empty(), "区外收到 VSL 不应用");
+        assert_eq!(sim.vsl.type_max_speed[&type_id], base, "共享车型上限也不变");
+        assert!(sim.rsu_status().has_broadcast, "广播仍发生");
+        // 车辆进入控制区（加速车道所在路段 2）→ 下一整秒广播 apply。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v1").expect("v1");
+            v.edge = 2;
+            v.pos = 50.0;
+            v.speed = 0.0;
+        }
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0));
+    }
+
+    #[test]
+    fn phy_vsl_leaving_zone_clears_at_10hz_and_reentry_reapplies() {
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        let base = sim.vsl.type_base_max_speed[&type_id];
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.vsl.type_max_speed[&type_id], 60.0 / 3.6);
+        // 离开控制区后只走一步（10 Hz）就清出，不等下一整秒广播。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v1").expect("v1");
+            v.edge = 1;
+            v.pos = 10.0;
+            v.speed = 0.0;
+        }
+        run_steps(&mut sim, 2);
+        assert!(sim.vsl.phy_vsl.is_empty(), "离开区后 10 Hz 清出");
+        assert_eq!(sim.vsl.type_max_speed[&type_id], base, "共享上限恢复");
+        assert!(!sim.vsl_vehicle_state("v1").expect("state").latched);
+        // 重进控制区 → 下一整秒重收并重新 apply。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v1").expect("v1");
+            v.edge = 2;
+            v.pos = 50.0;
+            v.speed = 0.0;
+        }
+        for _ in 0..10 {
+            sim.step();
+        }
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.vsl.type_max_speed[&type_id], 60.0 / 3.6);
+    }
+
+    #[test]
+    fn phy_vsl_vehicle_exit_prunes_state_and_reset_clears_everything() {
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl.len(), 1);
+        assert!(sim.remove_vehicle("v1"), "车辆退出");
+        run_steps(&mut sim, 1);
+        assert!(sim.vsl.phy_vsl.is_empty(), "退出车的逐车 VSL 状态必须清掉");
+        assert_eq!(
+            sim.vsl.type_max_speed[&type_id], 60.0 / 3.6,
+            "原版 deactivate 不主动 clear 共享车型上限"
+        );
+        // reset 重建：逐车状态/在途事件/广播记账/车型上限全部归零。
+        sim.set_rsu_speed_limit(80.0);
+        run_steps(&mut sim, 10);
+        sim.reset();
+        assert!(sim.vsl.phy_vsl.is_empty());
+        assert!(sim.vsl.vsl_latched.is_empty());
+        assert_eq!(sim.wireless.pending_vsl_len(), 0);
+        assert!(!sim.rsu_status().has_broadcast);
+        assert_eq!(sim.type_max_speed(type_id), Some(33.33));
+    }
+
+    #[test]
+    fn phy_vsl_disabled_rsu_does_not_broadcast_or_apply() {
+        let mut net = vsl_upstream_net();
+        net.rsu = Some(Rsu {
+            name: "RSU_1".to_string(),
+            rsu_no: 1,
+            x: 60.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: false,
+            radio: RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() },
+        });
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut sim = Simulator::new_with_config(net, 0.1, &cfg);
+        add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert!(!sim.rsu_status().has_broadcast, "停用 RSU 不广播");
+        assert!(sim.vsl.phy_vsl.is_empty(), "停用 RSU 无下行应用");
+        assert!(sim.wireless.pending_vsl_len() == 0);
+    }
+
+    #[test]
+    fn phy_vsl_clear_keeps_other_vehicle_state_but_restores_shared_cap() {
+        // 共享开关语义（LiikeSimVslSpeedLimitApplier）：a 出区 clear 恢复车型上限，
+        // b 的 currentVslLimit 仍是旧值；下一次同值广播不重新 apply（值未变）⇒ 上限保持恢复态。
+        let mut sim = phy_vsl_sim(100.0);
+        let type_id = add_phy_obu(&mut sim, "a", 2, 40.0);
+        add_phy_obu(&mut sim, "b", 2, 60.0);
+        let base = sim.vsl.type_base_max_speed[&type_id];
+        sim.set_rsu_speed_limit(60.0);
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.vsl.phy_vsl["a"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.vsl.phy_vsl["b"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.vsl.type_max_speed[&type_id], 60.0 / 3.6);
+        {
+            let v = sim.test_vehicles_mut().get_mut("a").expect("a");
+            v.edge = 1;
+            v.pos = 10.0;
+            v.speed = 0.0;
+        }
+        run_steps(&mut sim, 1);
+        assert!(!sim.vsl.phy_vsl.contains_key("a"), "a 出区清出");
+        assert_eq!(sim.vsl.phy_vsl["b"].current_vsl_limit_kmh, Some(60.0), "b 状态保留");
+        assert_eq!(sim.vsl.type_max_speed[&type_id], base, "a clear 恢复共享上限");
+        run_steps(&mut sim, 9); // 到 2.0 s 广播：b 同值不重新 apply
+        assert_eq!(sim.vsl.phy_vsl["b"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.vsl.type_max_speed[&type_id], base, "同值广播不写共享上限");
+    }
+
+    #[test]
+    fn phy_vsl_in_flight_downlink_drops_when_receiver_vehicle_exits() {
+        // dt=0.0001 s：VSL 帧时长 0.000139 s > dt ⇒ 1.0 s 广播后事件仍在途。
+        let mut sim = phy_vsl_sim_dt(100.0, 0.0001);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        for _ in 0..10_000 {
+            sim.step();
+        }
+        assert_eq!(sim.vsl.phy_vsl.len(), 0, "到达前不得 apply");
+        assert_eq!(sim.wireless.pending_vsl_len(), 1, "下行事件在途");
+        assert!(sim.remove_vehicle("v1"));
+        for _ in 0..5 {
+            sim.step();
+        }
+        assert_eq!(sim.wireless.pending_vsl_len(), 0);
+        assert!(sim.vsl.phy_vsl.is_empty(), "接收车退出 ⇒ 到达事件丢弃");
+        assert_eq!(sim.type_max_speed(type_id), Some(33.33));
+    }
+
+    #[test]
+    fn phy_vsl_in_flight_downlink_still_delivers_after_rsu_disabled() {
+        // 同 Java：发送事件已调度后，接收方存活守卫只看 OBU；RSU 停用不撤回在途消息。
+        let mut sim = phy_vsl_sim_dt(100.0, 0.0001);
+        let type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        sim.set_rsu_speed_limit(60.0);
+        for _ in 0..10_000 {
+            sim.step();
+        }
+        assert_eq!(sim.wireless.pending_vsl_len(), 1);
+        sim.test_net_mut().rsu.as_mut().expect("rsu").enabled = false;
+        for _ in 0..5 {
+            sim.step();
+        }
+        assert_eq!(sim.wireless.pending_vsl_len(), 0);
+        assert_eq!(sim.vsl.phy_vsl["v1"].current_vsl_limit_kmh, Some(60.0));
+        assert_eq!(sim.type_max_speed(type_id), Some(60.0 / 3.6));
     }
 }

@@ -1097,40 +1097,52 @@
 
 #### `src/sim/vsl.rs`
 
-- 779 `trim_bsms_drops_oldest_when_over_capacity`
-- 793 `rsu_set_speed_limit_seam_owns_validation_and_texts`
-- 876 `build_vsl_zone_tail_is_capped_at_100m`
-- 906 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
-- 916 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
-- 947 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
-- 967 `bsm_carries_source_attribute_set`
-- 1012 `vsl_control_default_equals_a_fresh_round`
-- 1080 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
-- 1140 `rsu_status_struct_fields_follow_the_source_state`
+- 943 `trim_bsms_drops_oldest_when_over_capacity`
+- 957 `rsu_set_speed_limit_seam_owns_validation_and_texts`
+- 1040 `build_vsl_zone_tail_is_capped_at_100m`
+- 1070 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
+- 1080 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
+- 1111 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
+- 1131 `bsm_carries_source_attribute_set`
+- 1176 `vsl_control_default_equals_a_fresh_round`
+- 1245 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
+- 1305 `rsu_status_struct_fields_follow_the_source_state`
+- 1386 `phy_vsl_applies_on_downlink_and_records_broadcast`
+- 1407 `phy_vsl_downlink_loss_keeps_old_value_then_tx_power_restores_update`
+- 1428 `phy_vsl_outside_zone_ignores_then_entering_applies`
+- 1449 `phy_vsl_leaving_zone_clears_at_10hz_and_reentry_reapplies`
+- 1483 `phy_vsl_vehicle_exit_prunes_state_and_reset_clears_everything`
+- 1508 `phy_vsl_disabled_rsu_does_not_broadcast_or_apply`
+- 1532 `phy_vsl_clear_keeps_other_vehicle_state_but_restores_shared_cap`
+- 1560 `phy_vsl_in_flight_downlink_drops_when_receiver_vehicle_exits`
+- 1580 `phy_vsl_in_flight_downlink_still_delivers_after_rsu_disabled`
 
 #### `src/sim/wireless.rs`
 
-- 392 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
-- 404 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
-- 415 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
-- 426 `radial_speed_matches_java_receiver_relative_to_sender`
-- 443 `phy_accepts_high_power_and_drops_below_sensitivity`
-- 460 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 508 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
-- 524 `drain_uses_strict_less_than_boundary`
-- 540 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
-- 569 `shadow_cache_is_reused_only_while_positions_are_unchanged`
-- 580 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
-- 593 `gamma_fading_has_unit_mean_for_default_parameters`
-- 604 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
-- 647 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
-- 681 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
-- 696 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
-- 742 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
-- 792 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
-- 806 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
-- 840 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
-- 865 `estimated_generation_order_does_not_leak_into_phy_sequence`
+- 569 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
+- 581 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
+- 592 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
+- 603 `radial_speed_matches_java_receiver_relative_to_sender`
+- 620 `phy_accepts_high_power_and_drops_below_sensitivity`
+- 637 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 685 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
+- 701 `drain_uses_strict_less_than_boundary`
+- 717 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
+- 746 `shadow_cache_is_reused_only_while_positions_are_unchanged`
+- 757 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
+- 770 `gamma_fading_has_unit_mean_for_default_parameters`
+- 781 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
+- 824 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
+- 858 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
+- 873 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
+- 919 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
+- 969 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
+- 983 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
+- 1017 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
+- 1042 `estimated_generation_order_does_not_leak_into_phy_sequence`
+- 1077 `downlink_vsl_frame_bits_matches_java_string_lengths`
+- 1092 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
+- 1117 `downlink_vsl_arrival_formula_and_drain_order`
 
 #### `src/vehicle_api.rs`
 
@@ -1202,5 +1214,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1027** 个测试。
+共 **1039** 个测试。
 <!-- doc_sync:end -->

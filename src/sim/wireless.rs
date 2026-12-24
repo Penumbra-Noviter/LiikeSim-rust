@@ -1,4 +1,5 @@
-//! 无线通信信道子系统（批次 224 / ADR-30）：模式、独立随机流、事件时钟与单 RSU 上行 PHY 收包。
+//! 无线通信信道子系统（批次 224 / ADR-30；T-997 补 M2b 下行 VSL）：模式、独立随机流、事件时钟与
+//! 单 RSU 上行 BSM / 下行 VSL 的 PHY 收包。
 //!
 //! **为什么是 `sim` 的后代模块**：与 [`super::vsl`] 同理——要读写仿真核私有状态
 //! （`net` / `vehicles` / `time_step` / `dt`）并把接收到的 BSM 交付给 `VslControl` 的缓存；
@@ -6,7 +7,7 @@
 //!
 //! **默认路径零影响**：`WirelessMode::Ideal` 是默认；`emit_bsms` 的 Ideal 路径保持原实现
 //! （圆内判定、`receive_time == generation_time`、生成序自增 `sequence`）逐字节不变（G1 兜底）。
-//! `Phy` 模式只在 `LS_WIRELESS_MODE=phy` 时进入，按 Java 源码事实做单 RSU 上行收包判决：
+//! `Phy` 模式只在 `LS_WIRELESS_MODE=phy` 时进入，按 Java 源码事实做单 RSU 上下行收包判决：
 //!
 //! - 传播链（`PropagationManager.java:33-41` 默认构造）：`LogDistancePathLossModel(d0=1.0, n=3.0)`
 //!   → `ShadowingModel(sigma=4.0)` → `NakagamiModel(m=2.0, omega=1.0)`（数值取自 JAR
@@ -28,17 +29,25 @@
 //! - 接收时刻 = 接收结束时刻 `onRxEnd`（`PhyLayer.java:70-88`），`RSUAppLayer` 以 `receiveTime`
 //!   入账、并**在收到时**自增序号（`RSUAppLayer.java:61`）⇒ 本模块按到达序分配 `sequence`，
 //!   不按生成序。
+//! - **M2b 下行 VSL（T-997）**：RSU 在整秒相位广播 `VSL_UPSTREAM:<limit>:800.0:1750.0`
+//!   （`RSUAppLayer.java:122-131`），帧长 = `(20 + 54 + msg 字节数)·8`，到达时刻 =
+//!   生成 + `d/c` + `帧长 / RSU.phyRate`；经同一传播/灵敏度/SIR 链（发送=RSU 电台、接收=OBU
+//!   电台，Doppler 用 OBU 相对 RSU 径向速度）。到达事件由 `flush_wireless` 交给
+//!   `deliver_vsl_downlink`（`OBUAppLayer.handleTextCommand` 的入区 apply / 区外 clear），
+//!   逐车状态在 `VslControl.phy_vsl`，与 Ideal 的 `vsl_latched` 分开。
 //!
 //! **独立随机流**：`WirelessControl.rng` 只由 `LS_WIRELESS_SEED` 初始化（默认
 //! [`DEFAULT_WIRELESS_SEED`]，与 `DEFAULT_SIM_SEED`/`OBSTACLE_RNG_SEED` 均不同），不消费
 //! `self.rng`；因此改无线参数/种子不移动车流随机流，改车流种子不重塑信道抽样。与 Java
 //! `ThreadLocalRandom`（不可控种子）只要求分布同构，不逐值对齐。
 //!
-//! **事件时钟（M1）**：`submit_uplink_bsm` 只把到达事件压入 `pending`；每个交通步末尾由
-//! `flush_wireless` 调用 [`WirelessControl::drain_due`] 推进到 `current_time + dt`，严格 `<`
+//! **事件时钟（M1）**：`submit_uplink_bsm` / `submit_downlink_vsl` 只把到达事件压入 `pending` /
+//! `pending_vsl`；每个交通步末尾由 `flush_wireless` 调用 [`WirelessControl::drain_due`] /
+//! `drain_due_vsl` 推进到 `current_time + dt`，严格 `<`
 //! 边界（同 `CommClock.runUntil`：`CommClock.java:24-31`）；同刻按 `(receive_time, 提交序)`
-//! 排序，确定性不受 HashMap 迭代序影响。发送车退出不撤回已在途事件（事件只检查接收方，
-//! 同 `PhyLayer.java:216-222` 只对 receiver 做 `isAlive`）；发送前已移除的车自然不产生事件。
+//! 排序，确定性不受 HashMap 迭代序影响。上行 BSM 的接收方是 RSU（停用即丢弃）；下行 VSL 的
+//! 接收方是 OBU（车辆退出即丢弃，RSU 停用不撤回已在途消息，同 Java 只检查 receiver 的
+//! `isAlive`）。发送前已移除的车自然不产生事件。
 
 use std::collections::HashMap;
 
@@ -68,6 +77,16 @@ const DOPPLER_NOISE_MAX_FACTOR: f64 = 100.0;
 /// `payloadBytes = 214`（`BSMMessage.java:100-102` 的 `40 + 54 + 120`）。
 const BSM_FRAME_BITS: f64 = (20.0 + 214.0) * 8.0;
 
+/// 下行 VSL 文本消息的固定前缀与区边界文本。
+///
+/// 源码：`RSUAppLayer.updateAndBroadcastVsl:122-131` 拼
+/// `"VSL_UPSTREAM:" + target + ":" + getControlZoneStart() + ":" + getControlZoneEnd()`；
+/// `LiikeSimVslZoneProvider` 的区边界来自 `VslConfig` 默认值 `800.0` / `1750.0`
+/// （`DrivingClockVslZoneProvider.java:11-14`）。OBU 只解析 `parts[1]`，后两段只影响帧长。
+const VSL_UPSTREAM_PREFIX: &str = "VSL_UPSTREAM:";
+const VSL_ZONE_START_TEXT: &str = "800.0";
+const VSL_ZONE_END_TEXT: &str = "1750.0";
+
 /// 无线通信模型模式（`LS_WIRELESS_MODE`）。
 ///
 /// 目前只实现 `Ideal`（默认 = 现行行为）与 `Phy`（单 RSU 上行 PHY 收包判决，M2a）。
@@ -77,7 +96,7 @@ const BSM_FRAME_BITS: f64 = (20.0 + 214.0) * 8.0;
 pub enum WirelessMode {
     /// 现行行为：圆内直接收下、`receive_time == generation_time`、生成序编号。
     Ideal,
-    /// 单 RSU 上行 PHY 模型：传播/阴影/Nakagami/灵敏度/SIR + 到达事件时钟。
+    /// 单 RSU 上下行 PHY 模型：上行 BSM + 下行 VSL 的传播/阴影/Nakagami/灵敏度/SIR + 到达事件时钟。
     Phy,
 }
 
@@ -97,6 +116,18 @@ impl WirelessMode {
             Self::Phy => "phy",
         }
     }
+}
+
+/// 一条已调度、尚未到达的下行 VSL 接收事件（RSU → 单车 OBU）。
+pub(super) struct PendingVsl {
+    /// 到达（接收结束）时刻。
+    pub(super) arrive: f64,
+    /// 同刻排序的提交序（与上行 BSM 共用）。
+    pub(super) order: u64,
+    /// 接收车 id（到达时须仍在网且装 OBU，否则丢弃）。
+    pub(super) vehicle_id: String,
+    /// 广播的限速（km/h）；OBU `handleTextCommand` 解析 `parts[1]` 后的值。
+    pub(super) limit_kmh: f64,
 }
 
 /// 一条已调度、尚未到达的 BSM 接收事件。
@@ -124,6 +155,7 @@ pub(super) struct WirelessControl {
     /// 独立信道随机流（只被阴影/Nakagami 消费；不读 `Simulator.rng`）。
     rng: u64,
     pending: Vec<PendingBsm>,
+    pending_vsl: Vec<PendingVsl>,
     next_order: u64,
     shadow_cache: HashMap<String, ShadowEntry>,
 }
@@ -134,6 +166,7 @@ impl WirelessControl {
             mode,
             rng: seed,
             pending: Vec::new(),
+            pending_vsl: Vec::new(),
             next_order: 0,
             shadow_cache: HashMap::new(),
         }
@@ -219,32 +252,39 @@ impl WirelessControl {
         shadow_db
     }
 
-    /// 提交一条上行 BSM：计算传播与收包判决，接受则把到达事件排入时钟。
+    /// 公共传播/收包判决链（上行 BSM 与下行 VSL 共用）：返回到达时刻；未通过门限返回 `None`。
     ///
     /// 消费顺序（固定、可复现）：路径损耗（确定性）→ 阴影（缓存未命中才抽）→ Nakagami（每次抽）。
     /// 判决与 Java 同序：`rx < sensitivity` 丢弃；`!(SIR >= minSIR)` 丢弃（NaN 按拒绝，同 `>=` 语义）。
     ///
     /// **求值时刻的已登记偏离（ADR-30 代价与边界）**：Java 在 `receiveStartTime` 求 `rxPower`/阴影、
-    /// 在 `onRxEnd` 用活态速度求 Doppler；本实现统一在**生成时刻**用 BSM 快照求值以避免把事件与
+    /// 在 `onRxEnd` 用活态速度求 Doppler；本实现统一在**生成时刻**用发送/接收快照求值以避免把事件与
     /// 可变车辆状态耦合。单步内位移 ≤3 m、时延 ≤0.31 ms，故漂移远小于阴影(σ=4 dB)/Nakagami 起伏，
-    /// M2a 对拍只按分箱/分布比较、不逐包比较。
-    pub(super) fn submit_uplink_bsm(
+    /// M2a/M2b 对拍只按分箱/分布比较、不逐包比较。
+    #[allow(clippy::too_many_arguments)]
+    fn link_arrival(
         &mut self,
-        mut bsm: Bsm,
+        vehicle_id: &str,
+        x: f64,
+        y: f64,
+        vx: f64,
+        vy: f64,
+        generation_time: f64,
         sender: &RadioConfig,
         receiver: &RadioConfig,
         rsu: (f64, f64),
-    ) {
-        let d = (bsm.x - rsu.0).hypot(bsm.y - rsu.1);
+        frame_bits: f64,
+    ) -> Option<f64> {
+        let d = (x - rsu.0).hypot(y - rsu.1);
         let path_loss = path_loss_db(d, CARRIER_FREQUENCY_HZ, PATH_LOSS_D0, PATH_LOSS_EXPONENT);
-        let shadow = self.shadow_db(&bsm.vehicle_id, (bsm.x, bsm.y), rsu);
+        let shadow = self.shadow_db(vehicle_id, (x, y), rsu);
         let gain = self.sample_gamma(NAKAGAMI_M, NAKAGAMI_OMEGA / NAKAGAMI_M);
         let fading_db = 10.0 * gain.log10();
         let rx_power = sender.tx_power_dbm - path_loss + shadow + fading_db;
         if rx_power < receiver.sensitivity_dbm {
-            return;
+            return None;
         }
-        let radial = radial_speed_mps(&bsm, rsu);
+        let radial = radial_speed_xy(x, y, vx, vy, rsu);
         let interference_mw = 10f64.powf(receiver.noise_floor_dbm / 10.0)
             + doppler_noise_mw(
                 radial,
@@ -254,25 +294,75 @@ impl WirelessControl {
         let interference_dbm = 10.0 * interference_mw.log10();
         let sir_db = rx_power - interference_dbm;
         if !(sir_db >= receiver.min_sir_db) {
-            return;
+            return None;
         }
         // 坏 phyRate（直接构造绕过 XML 过滤）：非有限或非正 ⇒ 发送时延变 +∞/负值/NaN，
         // 到达时刻永不交付/时间倒流/NaN；一律丢弃（评审 F1）。
         if !(sender.phy_rate_bps.is_finite() && sender.phy_rate_bps > 0.0) {
-            return;
+            return None;
         }
-        let tx_delay = BSM_FRAME_BITS / sender.phy_rate_bps;
-        let arrive = bsm.generation_time + d / SPEED_OF_LIGHT_MPS + tx_delay;
-        if !arrive.is_finite() {
+        let tx_delay = frame_bits / sender.phy_rate_bps;
+        let arrive = generation_time + d / SPEED_OF_LIGHT_MPS + tx_delay;
+        arrive.is_finite().then_some(arrive)
+    }
+
+    /// 提交一条上行 BSM：计算传播与收包判决，接受则把到达事件排入时钟。
+    pub(super) fn submit_uplink_bsm(
+        &mut self,
+        mut bsm: Bsm,
+        sender: &RadioConfig,
+        receiver: &RadioConfig,
+        rsu: (f64, f64),
+    ) {
+        let Some(arrive) = self.link_arrival(
+            &bsm.vehicle_id, bsm.x, bsm.y, bsm.vx, bsm.vy, bsm.generation_time,
+            sender, receiver, rsu, BSM_FRAME_BITS,
+        ) else {
             return;
-        }
+        };
         bsm.receive_time = arrive;
         let order = self.next_order;
         self.next_order += 1;
         self.pending.push(PendingBsm { arrive, order, bsm });
     }
 
-    /// 弹出全部 `arrive < end_time` 的事件（严格 `<`，同 `CommClock.runUntil`），按
+    /// 提交一条下行 VSL 广播的接收事件（RSU → 指定 OBU）。
+    ///
+    /// 帧长按 Java `AppDataPayload(sender, String msg, time)` = `msg.getBytes().length + 54`
+    /// 再加 `MacLayer.estimateSize` 的 20 字节 IP 头（共 +74 字节）折算。发射功率取 RSU
+    /// `RadioConfig`，接收灵敏度/SIR/噪声取 OBU `RadioConfig`；因此只有 RSU `txPower` 改变
+    /// 接受集合，OBU 的 `txPower` 不参与下行接收。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn submit_downlink_vsl(
+        &mut self,
+        vehicle_id: &str,
+        x: f64,
+        y: f64,
+        vx: f64,
+        vy: f64,
+        generation_time: f64,
+        limit_kmh: f64,
+        sender: &RadioConfig,
+        receiver: &RadioConfig,
+        rsu: (f64, f64),
+    ) {
+        let Some(arrive) = self.link_arrival(
+            vehicle_id, x, y, vx, vy, generation_time, sender, receiver, rsu,
+            vsl_frame_bits(limit_kmh),
+        ) else {
+            return;
+        };
+        let order = self.next_order;
+        self.next_order += 1;
+        self.pending_vsl.push(PendingVsl {
+            arrive,
+            order,
+            vehicle_id: vehicle_id.to_string(),
+            limit_kmh,
+        });
+    }
+
+    /// 弹出全部 `arrive < end_time` 的 BSM 事件（严格 `<`，同 `CommClock.runUntil`），按
     /// `(arrive, order)` 升序交付。剩余事件保持待到达。
     pub(super) fn drain_due(&mut self, end_time: f64) -> Vec<Bsm> {
         if self.pending.is_empty() {
@@ -290,9 +380,31 @@ impl WirelessControl {
         self.pending.drain(..due).map(|p| p.bsm).collect()
     }
 
+    /// 弹出全部到期的下行 VSL 事件（与 [`Self::drain_due`] 同一严格 `<` 与排序口径）。
+    pub(super) fn drain_due_vsl(&mut self, end_time: f64) -> Vec<PendingVsl> {
+        if self.pending_vsl.is_empty() {
+            return Vec::new();
+        }
+        self.pending_vsl.sort_by(|a, b| {
+            a.arrive
+                .total_cmp(&b.arrive)
+                .then_with(|| a.order.cmp(&b.order))
+        });
+        let due = self.pending_vsl.partition_point(|p| p.arrive < end_time);
+        if due == 0 {
+            return Vec::new();
+        }
+        self.pending_vsl.drain(..due).collect()
+    }
+
     #[cfg(test)]
     fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_vsl_len(&self) -> usize {
+        self.pending_vsl.len()
     }
 }
 
@@ -302,25 +414,30 @@ impl Simulator {
         self.wireless.mode()
     }
 
-    /// 步末推进无线事件时钟：只处理 `arrive < current_time + dt` 的到达事件，
-    /// 按到达序交给 `VslControl` 入账（`sequence` 在交付时分配）。
+    /// 步末推进无线事件时钟：只处理 `arrive < current_time + dt` 的到达事件。
     ///
-    /// 接收方存活守卫：RSU 停用（`net.rsu` 缺失或 `enabled == false`）时到达事件照常出队但丢弃
-    /// （同 Java `PhyLayer` 的 `receiver::isAlive` 守卫：`NodeRSU.isAlive` 含 `status`）。
+    /// - 上行 BSM：交付给 RSU 缓存（`sequence` 在交付时分配）；接收方 RSU 停用（`net.rsu` 缺失或
+    ///   `enabled == false`）时到达事件照常出队但丢弃（同 Java `PhyLayer` 的 `receiver::isAlive`）。
+    /// - 下行 VSL：交给每辆仍在网且装 OBU 的接收车（`OBUAppLayer.handleTextCommand`）；发送方
+    ///   RSU 在调度后停用不撤回已在途事件（同 Java：发送事件调度时检查发送方，接收事件只检查
+    ///   接收方存活）。
     pub(super) fn flush_wireless(&mut self) {
         if !self.wireless.is_phy() {
             return;
         }
         let deadline = self.current_time() + self.dt;
-        let due = self.wireless.drain_due(deadline);
-        if due.is_empty() {
+        let due_bsm = self.wireless.drain_due(deadline);
+        let due_vsl = self.wireless.drain_due_vsl(deadline);
+        if due_bsm.is_empty() && due_vsl.is_empty() {
             return;
         }
-        if !matches!(&self.net.rsu, Some(r) if r.enabled) {
-            return;
+        if !due_bsm.is_empty() && matches!(&self.net.rsu, Some(r) if r.enabled) {
+            for bsm in due_bsm {
+                self.deliver_bsm(bsm);
+            }
         }
-        for bsm in due {
-            self.deliver_bsm(bsm);
+        for event in due_vsl {
+            self.deliver_vsl_downlink(event);
         }
     }
 }
@@ -328,6 +445,58 @@ impl Simulator {
 /// 位置比较容差（`ShadowingModel.closeEnough`：`abs(a-b) < 1e-6`）。
 fn close_enough(a: f64, b: f64) -> bool {
     (a - b).abs() < 1.0e-6
+}
+
+/// Java `Double.toString` 的常用范围等价文本（用于下行 VSL 消息长度）。
+///
+/// 常规量级与 `proto_util::java_double_text` 同形；这里按 Java 完整规则处理
+/// `<1e-3` / `>=1e7` 的指数形态（协议文本 helper 的已知偏差见已知差异 #15/#47），
+/// 避免消息帧长在阈值附近漂移。两处如需归一见 TECH_DEBT 候选。
+///
+/// Java 规范：`1e-3 <= |v| < 1e7` 用十进制且至少保留一位小数；其他有限值用 `d.dddEexp`
+/// （指数无 `+` 号、无前导零）。目标限速来自协议，通常是 `60.0` 这类值；这里保留完整
+/// 规则以免消息字节数在阈值附近漂移。
+fn java_double_string(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v.is_sign_negative() { "-Infinity" } else { "Infinity" }.to_string();
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0.0" } else { "0.0" }.to_string();
+    }
+    let sign = if v.is_sign_negative() { "-" } else { "" };
+    let a = v.abs();
+    if (1.0e-3..1.0e7).contains(&a) {
+        let mut s = format!("{a}");
+        if !s.contains('.') {
+            s.push_str(".0");
+        }
+        format!("{sign}{s}")
+    } else {
+        let raw = format!("{a:e}");
+        let (mant, exp) = raw.split_once('e').unwrap_or((raw.as_str(), "0"));
+        let mut m = mant.to_string();
+        if !m.contains('.') {
+            m.push_str(".0");
+        }
+        let exp = exp.trim_start_matches('+');
+        format!("{sign}{m}E{exp}")
+    }
+}
+
+/// 下行 VSL 广播帧长（bit）：`"VSL_UPSTREAM:<limit>:800.0:1750.0"` 的 UTF-8 字节数
+/// + 54 字节 MAC/网络头（`AppDataPayload(String,..)`）+ 20 字节 IP 头（`MacLayer.estimateSize`）。
+pub(super) fn vsl_frame_bits(limit_kmh: f64) -> f64 {
+    let limit = java_double_string(limit_kmh);
+    let msg_bytes = VSL_UPSTREAM_PREFIX.len()
+        + limit.len()
+        + 1
+        + VSL_ZONE_START_TEXT.len()
+        + 1
+        + VSL_ZONE_END_TEXT.len();
+    (20 + 54 + msg_bytes) as f64 * 8.0
 }
 
 /// 路径损耗（dB）：`PL_d0 + 10n·log10(d/d0)`；`d == 0` 时 `log10(0) = -inf`（与 Java 同：
@@ -343,12 +512,20 @@ fn path_loss_db(d: f64, freq_hz: f64, d0: f64, n: f64) -> f64 {
 /// 展开：`dir = (receiver − sender)/d`、`relV = v_receiver − v_sender = −v_sender`（RSU 静止），
 /// 点积 = `v_sender · (sender − receiver)/d`；`d < 1e-6` 返回 0。发送车速度向量取 BSM 的 `(vx, vy)`。
 /// 正号 = 远离 RSU，负号 = 驶向 RSU。
+#[cfg(test)]
 fn radial_speed_mps(bsm: &Bsm, rsu: (f64, f64)) -> f64 {
-    let d = (bsm.x - rsu.0).hypot(bsm.y - rsu.1);
+    radial_speed_xy(bsm.x, bsm.y, bsm.vx, bsm.vy, rsu)
+}
+
+/// 车辆（接收方或发送方）相对静止 RSU 的径向速度：`v · (vehicle − rsu)/d`。
+/// 上行时接收方=RSU、下行时接收方=车辆，`Node.relativeSpeedTo` 的展开同为该点积（差一个负号
+/// 在 Doppler 取绝对值后等价）。
+fn radial_speed_xy(x: f64, y: f64, vx: f64, vy: f64, rsu: (f64, f64)) -> f64 {
+    let d = (x - rsu.0).hypot(y - rsu.1);
     if d < 1.0e-6 {
         return 0.0;
     }
-    (bsm.vx * (bsm.x - rsu.0) + bsm.vy * (bsm.y - rsu.1)) / d
+    (vx * (x - rsu.0) + vy * (y - rsu.1)) / d
 }
 
 /// Doppler 噪声（mW）；照 `PhyLayer.estimateDopplerNoisePower`（`PhyLayer.java:98-113`）：
@@ -895,5 +1072,74 @@ mod tests {
         let near_seq = ids.iter().find(|(id, _)| *id == "b_near").expect("near bsm").1;
         let far_seq = ids.iter().find(|(id, _)| *id == "a_far").expect("far bsm").1;
         assert!(near_seq < far_seq, "近车先到 ⇒ 先分配 sequence（实得 near={near_seq} far={far_seq}）");
+    }
+
+    #[test]
+    fn downlink_vsl_frame_bits_matches_java_string_lengths() {
+        assert_eq!(java_double_string(60.0), "60.0");
+        assert_eq!(java_double_string(0.0), "0.0");
+        assert_eq!(java_double_string(33.33), "33.33");
+        assert_eq!(java_double_string(1.0e7), "1.0E7");
+        assert_eq!(java_double_string(1.0e-4), "1.0E-4");
+        // 13 + "60.0"(4) + 1 + "800.0"(5) + 1 + "1750.0"(6) = 30 B；+54+20 = 104 B = 832 bit。
+        assert_eq!(vsl_frame_bits(60.0), 832.0);
+        assert_eq!(vsl_frame_bits(0.0), (20 + 54 + 29) as f64 * 8.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(vsl_frame_bits(bad).is_finite(), "frame_bits 必有限");
+        }
+    }
+
+    #[test]
+    fn downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power() {
+        let rsu = (0.0, 0.0);
+        let strong = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        let weak = RadioConfig { tx_power_dbm: -100.0, ..RadioConfig::default() };
+        let receiver = RadioConfig { sensitivity_dbm: -92.0, ..RadioConfig::default() };
+        let mut ok = WirelessControl::new(WirelessMode::Phy, 9);
+        ok.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &receiver, rsu);
+        assert_eq!(ok.pending_vsl_len(), 1, "强 RSU 应接受");
+        let mut low = WirelessControl::new(WirelessMode::Phy, 9);
+        low.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &weak, &receiver, rsu);
+        assert_eq!(low.pending_vsl_len(), 0, "弱 RSU 应低于灵敏度丢弃");
+        // 接收方的 txPower 不参与判决（只作接收参数）；换 OBU txPower 结果不变。
+        for obu_tx in [100.0, -100.0] {
+            let rx = RadioConfig { tx_power_dbm: obu_tx, sensitivity_dbm: -92.0, ..RadioConfig::default() };
+            let mut w = WirelessControl::new(WirelessMode::Phy, 9);
+            w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &rx, rsu);
+            assert_eq!(w.pending_vsl_len(), 1, "OBU txPower={obu_tx} 不应影响下行接收");
+        }
+        let insensitive = RadioConfig { sensitivity_dbm: 1000.0, ..receiver };
+        let mut drop = WirelessControl::new(WirelessMode::Phy, 9);
+        drop.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &insensitive, rsu);
+        assert_eq!(drop.pending_vsl_len(), 0, "接收灵敏度不足应丢弃");
+    }
+
+    #[test]
+    fn downlink_vsl_arrival_formula_and_drain_order() {
+        let rsu = (0.0, 0.0);
+        let sender = RadioConfig { tx_power_dbm: 200.0, ..RadioConfig::default() };
+        let receiver = RadioConfig { sensitivity_dbm: -1000.0, ..RadioConfig::default() };
+        let mut w = WirelessControl::new(WirelessMode::Phy, 13);
+        // 同距离、同生成时刻的两次提交按提交序返回；远车更晚到。
+        w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
+        w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 40.0, &sender, &receiver, rsu);
+        w.submit_downlink_vsl("b", 20.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
+        assert_eq!(w.pending_vsl_len(), 3);
+        assert!(w.drain_due_vsl(1.0).is_empty(), "严格 <：到达前不出队");
+        let due = w.drain_due_vsl(f64::INFINITY);
+        assert_eq!(due.len(), 3);
+        assert_eq!(due[0].vehicle_id, "a");
+        assert_eq!(due[0].limit_kmh, 60.0);
+        assert_eq!(due[1].limit_kmh, 40.0, "同到达时刻按提交序");
+        assert_eq!(due[2].vehicle_id, "b");
+        let expect = 1.0 + 10.0 / SPEED_OF_LIGHT_MPS + 832.0 / 6.0e6;
+        assert!((due[0].arrive - expect).abs() < 1e-15, "到达时刻 = 生成 + d/c + 帧时长");
+        assert!(due[2].arrive > due[0].arrive, "更远 ⇒ 传播/帧时延不更早");
+        for bad_rate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let bad = RadioConfig { tx_power_dbm: 200.0, phy_rate_bps: bad_rate, ..RadioConfig::default() };
+            let mut d = WirelessControl::new(WirelessMode::Phy, 13);
+            d.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &bad, &receiver, rsu);
+            assert_eq!(d.pending_vsl_len(), 0, "坏 phyRate={bad_rate} 不得入队");
+        }
     }
 }
