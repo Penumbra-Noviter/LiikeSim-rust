@@ -1213,6 +1213,27 @@ macro_rules! snapshot_families {
                     ))
                 }
             }
+
+            /// 会话内容是否与最近保存/打开基线一致（不比较 `draft_dirty` 标记本身）。
+            /// 供撤销/重做后判断脏语义：历史栈可能因 `MAX_UNDO_STEPS` 截断，不能靠栈深度推断。
+            fn matches_baseline(&self) -> bool {
+                if self.model.doc().encode() != self.baseline.model.doc().encode()
+                    || self.routes != self.baseline.routes
+                    || self.lanes != self.baseline.lanes
+                    || self.nodes != self.baseline.nodes
+                    || self.new_connector != self.baseline.new_connector
+                {
+                    return false;
+                }
+                $(
+                    if self.$table != self.baseline.$table
+                        || self.$form != self.baseline.$form
+                    {
+                        return false;
+                    }
+                )+
+                true
+            }
         }
     };
     (@matches Vec, $self:ident, $table:ident, $dm_acc:ident children $dm_child_acc:ident $items:ident, $new:ident: $child:ident($child_edit:ident) by $key:ident) => {{
@@ -1722,9 +1743,9 @@ impl EditorSession {
         let current = self.snapshot();
         self.restore(previous);
         self.redo_stack.push(current);
-        // 历史栈底 = 最近保存/打开的基线；仍有可撤销步 ⇒ 当前态仍偏离基线。
-        // 恢复后的快照 model 由 XML 重建（dirty() 恒 false），必须由会话层补回脏语义（TD-279）。
-        self.restored_dirty = !self.undo_stack.is_empty();
+        // 恢复后的快照 model 由 XML 重建（dirty() 恒 false），必须按当前内容相对基线的
+        // 实际差异补回脏语义（TD-279）；不能假设栈底=基线（MAX_UNDO_STEPS 会截断旧快照）。
+        self.restored_dirty = !self.matches_baseline();
         true
     }
 
@@ -1735,8 +1756,8 @@ impl EditorSession {
         let current = self.snapshot();
         self.restore(next);
         self.undo_stack.push(current);
-        // 重做总是离开基线（保存/打开后历史栈清空，栈内只有未保存变更）⇒ 必须重新标脏。
-        self.restored_dirty = true;
+        // 同样按内容相对基线判断（重做目标也可能与基线相等，不能无条件标脏）。
+        self.restored_dirty = !self.matches_baseline();
         true
     }
 
@@ -10429,6 +10450,54 @@ mod tests {
         assert!(again.undo());
         assert_eq!(lane_count(&again), initial_lanes);
         assert!(!again.dirty(), "撤销回基线应重新变干净");
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// TD-279 复核：历史栈因上限截断（栈底快照已丢）时，撤销到栈空仍可能偏离基线；
+    /// 脏语义必须按内容与基线的实际差异判断，不能靠栈深度。
+    #[test]
+    fn restored_undo_past_truncated_history_stays_dirty() {
+        let net = temp_file_with("restore_undo_truncated", &snapshot_all_tables_xml());
+        let dir = temp_dir("restore_undo_truncated");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        let initial = ed
+            .session
+            .as_ref()
+            .unwrap()
+            .lanes
+            .iter()
+            .filter(|lane| lane.road_no == 1)
+            .count();
+        for _ in 0..2 {
+            assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        }
+        ed.persist_to(&file).unwrap();
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { undo: 2, redo: 0 }
+        ));
+        // 模拟 MAX_UNDO_STEPS：最旧的基线快照被丢弃，只剩中间态快照。
+        restored.session.as_mut().unwrap().undo_stack.remove(0);
+        assert!(restored.undo());
+        assert_eq!(
+            restored
+                .session
+                .as_ref()
+                .unwrap()
+                .lanes
+                .iter()
+                .filter(|lane| lane.road_no == 1)
+                .count(),
+            initial + 1,
+            "截断后撤销不回基线"
+        );
+        assert!(
+            restored.dirty(),
+            "偏离基线必须保持脏（旧实现按 undo_stack 空判干净）"
+        );
         let _ = std::fs::remove_file(net);
     }
 
