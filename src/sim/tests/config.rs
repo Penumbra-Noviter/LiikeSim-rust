@@ -460,7 +460,7 @@
         // 合法：票面要求实测确认「既有合法用法不被改变」。
         // 注意 `1.0` 已由 D04（TD-103）移出本清单 —— 它是**上界**的等号点，见
         // `inc_dt_upper_bound_is_strictly_below_one_second`。
-        for dt in [0.1, 0.05, 0.5, 0.999] {
+        for dt in [0.1, 0.05, 0.5, 0.999, 0.3, 0.6] {
             assert!(
                 validate_dt(dt).is_ok(),
                 "合法步长 dt = {dt} 不得被拒绝（协议面行为须保持不变）"

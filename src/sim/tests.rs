@@ -2119,6 +2119,53 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
+    /// TD-282：合法非默认步长（0.3 / 0.6 / 0.999）的累计时间不得漂移、相邻时间戳不得重复，
+    /// 整秒事件（含信号相位翻转）按真实整秒计数触发；默认 0.1 的既有行为不变。
+    #[test]
+    fn non_default_dt_clock_accumulates_and_ticks_whole_seconds() {
+        for dt in [0.3, 0.6, 0.999] {
+            let mut sim = Simulator::new(two_disjoint_roads_net(), dt);
+            let mut prev = 0.0;
+            let mut ticks = 0.0;
+            let mut prev_whole = sim.time();
+            for step in 1..=100 {
+                sim.step();
+                let now = sim.current_time();
+                assert!(
+                    now > prev,
+                    "dt={dt} 第 {step} 步时间戳必须递增（原 bug 会重复），prev={prev} now={now}"
+                );
+                let want = ((step as f64 * dt) * 1e4).round() / 1e4;
+                assert_eq!(now, want, "dt={dt} 第 {step} 步累计时刻");
+                prev = now;
+                if sim.time() > prev_whole {
+                    ticks += sim.time() - prev_whole;
+                    prev_whole = sim.time();
+                }
+            }
+            assert_eq!(sim.current_time(), (100.0 * dt * 1e4).round() / 1e4);
+            assert_eq!(sim.time(), (100.0 * dt).floor(), "dt={dt} 整秒数");
+            assert_eq!(ticks, (100.0 * dt).floor(), "dt={dt} 整秒事件次数");
+        }
+
+        // 整秒事件确实驱动相位：第 21 次整秒 tick 翻转（dt=0.1/0.3/0.6 同一物理时刻）。
+        for (dt, steps_to_21) in [(0.1, 210), (0.3, 70), (0.6, 35)] {
+            let mut sim = Simulator::new(signal_net((20, 20), ("GGG", "RRR")), dt);
+            for _ in 0..steps_to_21 - 1 {
+                sim.step();
+            }
+            assert_eq!(sim.time(), 20.0, "dt={dt} 第 21 次 tick 前整秒");
+            assert_eq!(sim.signals.intersection(1).expect("交叉口 1").now_phase(), 1);
+            sim.step();
+            assert_eq!(sim.time(), 21.0, "dt={dt} 第 21 次 tick");
+            assert_eq!(
+                sim.signals.intersection(1).expect("交叉口 1").now_phase(),
+                2,
+                "dt={dt} 第 21 次整秒 tick 必须翻转相位"
+            );
+        }
+    }
+
     /// 验收 1：`Simulator::new` 后信号表非空，且交叉口 id 集合 == 路网里带配时的节点集合。
     ///
     /// 用两个节点、只给节点 1 配时：若实现「按 signalTiming 建表」而非「按 nodes 建表」，

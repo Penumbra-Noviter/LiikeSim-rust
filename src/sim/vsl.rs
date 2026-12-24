@@ -9,7 +9,7 @@
 //!
 //! 选子模块而非平铺 `pub mod`：仿真核 `Simulator` 的其余状态字段是私有的，外部模块读不到；
 //! 但子模块是 `sim` 的**后代模块**，可直接访问父模块私有字段（`net` / `lanes` / `vehicles` /
-//! `time_step` / `dt` / `current_time()` 均经父模块私有可见性访问）。
+//! `whole_second_tick` / `dt` / `current_time()` 均经父模块私有可见性访问）。
 //! 因此 13 个方法搬进来后**调用点一个都没改名**，diff 面收到最小（后加 2 条 BSM 读面、T-112A 删 1 个死方法，现 14 个）。
 //!
 //! **搬移来源（TD-162 / T-110B）**：内容整块搬自 `src/sim.rs`，是纯搬移 ——
@@ -369,7 +369,7 @@ impl Simulator {
             }
         }
         // apply：整秒（1 Hz）检查刚进入区的车
-        if (self.time_step / self.dt).round() as i64 != 0 {
+        if !self.whole_second_tick {
             return;
         }
         let mut applies: Vec<i32> = Vec::new();
@@ -446,7 +446,7 @@ impl Simulator {
             self.vsl.phy_vsl.remove(&id);
         }
         // 1 Hz：RSU 广播相位（整秒）。RSU 停用 ⇔ NodeRSU.isAlive false，不广播也不记账。
-        if (self.time_step / self.dt).round() as i64 != 0 {
+        if !self.whole_second_tick {
             return;
         }
         let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {

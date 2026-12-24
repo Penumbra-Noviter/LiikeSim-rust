@@ -283,8 +283,11 @@ pub struct Simulator {
     /// 当前整秒
     time: f64,
 
-    /// 步内偏移 timeStep，累积到 >= 1.0 时归零并推进整秒
+    /// 步内偏移 timeStep：当前整秒内的已流逝时间（`[0, 1)`）；跨过整秒时保留超出 1 s 的
+    /// 余量（非整除步长如 0.3/0.6 不能清零，否则时钟漂移，TD-282）。
     time_step: f64,
+    /// 本步是否刚跨过整秒边界（1 Hz 相位判据；不能再用 `time_step == 0` 判断，因为余量会保留）。
+    whole_second_tick: bool,
     dt: f64,
     vehicles: HashMap<String, Vehicle>,
     /// 上一步完成后的有序车辆 id 快照（`update_vehicles` 产出的 `LaneIndex::ids`，按字典序）。
@@ -451,7 +454,8 @@ pub use self::config::{
 /// 见 [`sample_capture_points`](Simulator::sample_capture_points) 的守卫段。
 const MIN_MOVE_FOR_SAMPLE: f64 = 0.01;
 
-/// `time_step` 累加器判定「整秒边界」的容差：`time_step >= 1.0 - WHOLE_SECOND_EPS` 时清零并推进 1 s。
+/// `time_step` 累加器判定「整秒边界」的容差：`time_step >= 1.0 - WHOLE_SECOND_EPS` 时
+/// 保留超出 1 s 的余量（残余小于本容差归零）并推进 1 s（TD-282）。
 ///
 /// **单一来源**（`td-cleanup` 期末四轴 Falsify 轴）：这个数此前在 [`Simulator::step`] 里写成裸
 /// `1e-9` 字面量，而 [`validate_dt`] 的上界要判「单步累加够不够得到阈值」——
@@ -520,6 +524,7 @@ impl Simulator {
             obstacle_rng: OBSTACLE_RNG_SEED,
             time: 0.0,
             time_step: 0.0,
+            whole_second_tick: false,
             dt,
             vehicles: HashMap::new(),
             step_ids: Vec::new(),
@@ -626,13 +631,11 @@ impl Simulator {
 
     /// 当前仿真时刻（对外 getSimulationTime）。
     ///
-    /// 逆向事实（docs/03 §1）：`当前时刻 = time + timeStep`。
-    /// 这里用「已推进步数 × dt」精确计算，避免两段浮点累加与 Python 端
-    /// `before + time_step` 产生 0.1 级漂移。
+    /// 逆向事实（docs/03 §1）：`当前时刻 = time + timeStep`。这里直接以
+    /// `time`（已跨过的整秒数）+ `time_step`（当前秒内余量）计算，并保留 4 位小数；
+    /// 余量跨秒时保留超出部分 ⇒ 任意合法步长的累计时刻准确（TD-282）。
     pub fn current_time(&self) -> f64 {
-        let steps = (self.time_step / self.dt).round() as i64;
-        let total_steps = (self.time * (1.0 / self.dt)).round() as i64 + steps;
-        (total_steps as f64 * self.dt * 1e4).round() / 1e4
+        ((self.time + self.time_step) * 1e4).round() / 1e4
     }
 
     /// 路网只读视图（bin 诊断用；替代原 `sim.net` 直读；批次 134 / T-134D）。
@@ -730,10 +733,16 @@ impl Simulator {
         self.time_step += self.dt;
         let mut whole_second = false;
         if self.time_step >= 1.0 - WHOLE_SECOND_EPS {
-            self.time_step = 0.0;
+            // 保留超出整秒的余量（非整除步长如 0.3/0.6 时清零会让时钟每步少走 0.2/0.4 s）；
+            // 默认 0.1/0.5 等整除步长的残余极小，归一为 0 保持默认路径逐字节不变。
+            self.time_step -= 1.0;
+            if self.time_step.abs() < WHOLE_SECOND_EPS {
+                self.time_step = 0.0;
+            }
             self.time += 1.0;
             whole_second = true;
         }
+        self.whole_second_tick = whole_second;
         if whole_second {
             {
                 let _g = crate::prof::guard(crate::prof::ACTIVATE);

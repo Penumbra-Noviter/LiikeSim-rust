@@ -13,7 +13,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 
 ## 范围与边界
 
-- **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
+- **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM；`--dt` 默认 0.1 s（允许 `0 < dt < 1 − 1e-9` 的任意步长，非整除步长亦按累计步数计时）；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
 - **尚未实现**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 已提供 Rust 原生查看器、运行期控制、结果分析与 G4 路网编辑（标量字段、NMV 输入表、应急车道勾选、路段控制点几何编辑与画布拖拽预览，保序 XML 写回与校验；NMV 运行时已随批次 161 按原版完整复刻）；`laneNum` 四模式增减、节点坐标表与连接器重建已于批次 156（T-911）补齐；画布拖动节点联动路段端点仍未立项（见 `TECH_DEBT.md`）；编辑器体验已补齐撤销/重做、保存前差异预览、快捷键、脏关闭确认、最近编辑列表、信号配时 XML 导入/导出、车辆路径与静态路径表（批次 164）及画布选线（批次 165：右键起点/终点、双击复位起点、画布叠加层）；GUI 独立发布包与验证闭环见批次 163（`scripts/gui_dist_usage.md`、`tools/gui_smoke_check.py --archive`）；NMV 已上屏（批次 166：`FrameView.nmv`、`VIEW_SCHEMA_VERSION` 4、GUI 图层开关与 `draw_nmv`；见 `research/gui-gap-and-roadmap-2026-12-21.md`）。
 - 默认基准只针对 `runs/highM_decoded.xml`；其它/合成路网需自行验证。
 
