@@ -78,6 +78,20 @@ python benchmarks/vsl/policy_runner.py --replay-log runs/my_feedback/windows.jso
 - feedback 仅作工程基线，不宣称优于固定 108；固定 108 的退出数/奖励须与旧基线一致（容差内）。
 - 运行环境需有 numpy 与训练程序目录；训练程序文件不被修改。未给 `--scenario` 时用 `--net` 原文件与 `--ls-seed`/`--ls-demand-seed`（`default` 或十进制 u64）。
 
+## 旅行成本与跨场景统计（T-979）
+
+`examples/trip_observe.rs` 跑固定或日志动作计划，写逐车 `trips.jsonl`（入口/出口 tick、主线/匝道、完成/未完）、30 s `windows.jsonl`（出口、路段 4 通行时间、车辆秒、入口等待、队列）与控制期 `observer.json`。`trip_runner.py` 生成新目录；`trip_analysis.py` 以 `(preheat_s, max_s]` 为统一统计期核对车辆守恒/车辆秒并按 `(scenario_id, repeat)` 配对比较（重复键、无效、缺配对、零出口均排除；n≥2 才给配对 t 区间）。
+
+~~~powershell
+cargo build --release --locked --example trip_observe
+python benchmarks/vsl/trip_runner.py --out runs/my_trip --scenario train-time-rise-d7-idefault --fixed-speed 108
+python benchmarks/vsl/trip_runner.py --out runs/my_fb_trip --from-policy-log runs/vsl220/feedback/windows.jsonl
+python benchmarks/vsl/trip_analysis.py summary runs/my_trip
+python benchmarks/vsl/trip_analysis.py compare runs/my_trip runs/my_fb_trip --target-policy feedback-14-17 --reference-policy fixed-108
+~~~
+
+入口等待为 `deferred_total` 车辆秒（不逐车归属）；主线/匝道按首次出现边判定；`max_s` 为删失截尾；`completed_in_period_mean_s` 仅统计控制期内完成且控制期内停留，零出口时为 `None` 并排除出配对均值。
+
 ## 复跑
 
 先确认端口 7210 起的一段连续端口空闲。输出目录必须是新目录，旧数据不会被覆盖。

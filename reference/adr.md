@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-28 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-28。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-29 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-29。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -630,3 +630,13 @@
 **代价与边界**：`policy_runner.py` 依赖训练程序 `env` 目录与 numpy（不随仓库分发），只在完整环境可跑；策略只读 BSM 观测，不直接读交通真值；反馈规则是单阈值滞回基线，不是学习策略，结果只作工程验证；`--compare-log` 的 1e-9 浮点容差是因 Python/numpy 版本导致的求和差（实测 ~1e-13），不能据此宣称逐字节相同；墙钟字段始终排除。
 
 **证伪面**：① `mergeMeanSpeedMs` 恰等于 `low`/`high` 必须保持（不是降/升）；② 梯级边界 60/108 不得越界；③ 缺失/NaN 观测不得切换动作；④ 日志被篡改一个动作时回放必须 `ok=false`；⑤ 固定 108 的退出数/奖励与旧基线不一致（超出浮点容差）不得判通过。
+
+<a id="adr-29"></a>
+
+### ADR-29：完整旅行成本、守恒与跨场景配对统计（T-979，批次 222）
+
+**背景**：T-978 的逐窗日志含出口/奖励/交通观测但缺少逐车停留、入口等待、主线/匝道与守恒账本；既有分析器缺配对时会回退均值，零出口也可能被当作有效旅行时间。
+
+**选择**：新增 `examples/trip_observe.rs` 输出逐车 `trips.jsonl`（entry/exit tick、origin 主线/匝道、completed/unfinished）、`windows.jsonl`（30 s 出口/路段 4 通行时间、车辆秒、入口等待车辆秒、队列均值/p95/最大）与 `observer.json` 控制期汇聚。`benchmarks/vsl/trip_runner.py` 从固定策略或 T-978 策略日志生成新目录；`trip_analysis.py` 统一统计期 `(preheat_s, max_s]`，核对 `present_start + new_entries = exits + present_end` 及账本/窗口 vehicle-seconds；比较按 `(scenario_id, repeat)` 配对，重复键/无效/缺配对/零出口样本逐项排除，用配对差值给出 n 与配对 t 95% 区间（n=1 无区间）。
+
+**代价与边界**：入口等待只有总量（`deferred_total` 车辆秒）不能逐车归属；主线/匝道按首次出现的边 5 或 (2,3) 判匝道，其余主线；`max_s` 截尾使未完成为删失，不宣称完整行程；队列 p95 为控制期逐步最近秩；配对区间仅反映已匹配重复/场景的差值波动。**证伪面**：预热门槛计入或截尾未完当完成、零出口伪造均值、缺配对回退均值、重复运行当独立样本均判错。
