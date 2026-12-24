@@ -7,7 +7,9 @@
 //!
 //! **默认路径零影响**：`WirelessMode::Ideal` 是默认；`emit_bsms` 的 Ideal 路径保持原实现
 //! （圆内判定、`receive_time == generation_time`、生成序自增 `sequence`）逐字节不变（G1 兜底）。
-//! `Phy` 模式只在 `LS_WIRELESS_MODE=phy` 时进入，按 Java 源码事实做单 RSU 上下行收包判决：
+//! `Phy` 模式只在 `LS_WIRELESS_MODE=phy` 时进入，按 Java 源码事实做单 RSU 上下行收包判决；
+//! `PhyMac`（`LS_WIRELESS_MODE=phy_mac`，M3）的状态与事件时钟在同级子模块 `sim/wireless_mac.rs`
+//! （`WirelessMacControl`），本模块只负责模式值解析与 `flush_wireless` 的步末分派：
 //!
 //! - 传播链（`PropagationManager.java:33-41` 默认构造）：`LogDistancePathLossModel(d0=1.0, n=3.0)`
 //!   → `ShadowingModel(sigma=4.0)` → `NakagamiModel(m=2.0, omega=1.0)`（数值取自 JAR
@@ -89,7 +91,12 @@ const VSL_ZONE_END_TEXT: &str = "1750.0";
 
 /// 无线通信模型模式（`LS_WIRELESS_MODE`）。
 ///
-/// 目前只实现 `Ideal`（默认 = 现行行为）与 `Phy`（单 RSU 上行 PHY 收包判决，M2a）。
+/// - `Ideal`（默认 = 现行行为）：圆内直接收、`receive_time == generation_time`、生成序编号。
+/// - `Phy`（M2a/M2b）：单 RSU 上下行 PHY 收包判决（`wireless.rs` 的 `WirelessControl`）。
+/// - `PhyMac`（M3，T-1010 起）：全节点共享信道 + 事件时钟（`wireless_mac.rs` 的
+///   `WirelessMacControl`）；T-1010 只落地模式值/节点注册/应用与 MAC 定时/事件时钟底座，
+///   PHY/MAC 状态机在 T-1011/T-1012 接入。`is_phy()` 仍只代表 `Phy`（不改变 M2 行为）。
+///
 /// 调研报告的 `statistical` / `full` 名称**未实现**；未知值按 `ideal` 处理（与数值开关
 /// 坏输入回落默认同口径），`wireless_probe` 会打印生效模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,13 +105,16 @@ pub enum WirelessMode {
     Ideal,
     /// 单 RSU 上下行 PHY 模型：上行 BSM + 下行 VSL 的传播/阴影/Nakagami/灵敏度/SIR + 到达事件时钟。
     Phy,
+    /// M3 全节点共享信道 + 通信事件时钟（`phy_mac`）：OBU/RSU 全节点广播与 MAC/PHY 事件驱动。
+    PhyMac,
 }
 
 impl WirelessMode {
-    /// 解析环境变量值：`phy`（忽略大小写/首尾空白）→ `Phy`，其余（含 `None`）→ `Ideal`。
+    /// 解析环境变量值：`phy` / `phy_mac`（忽略大小写/首尾空白），其余（含 `None`）→ `Ideal`。
     pub fn parse(raw: Option<&str>) -> Self {
         match raw {
             Some(s) if s.trim().eq_ignore_ascii_case("phy") => Self::Phy,
+            Some(s) if s.trim().eq_ignore_ascii_case("phy_mac") => Self::PhyMac,
             _ => Self::Ideal,
         }
     }
@@ -114,6 +124,7 @@ impl WirelessMode {
         match self {
             Self::Ideal => "ideal",
             Self::Phy => "phy",
+            Self::PhyMac => "phy_mac",
         }
     }
 }
@@ -398,8 +409,14 @@ impl WirelessControl {
     }
 
     #[cfg(test)]
-    fn pending_len(&self) -> usize {
+    pub(super) fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    /// 测试观察：独立 RNG 当前状态（`wireless_mac` 测试核 `phy_mac` 不消费 M2 RNG）。
+    #[cfg(test)]
+    pub(super) fn rng_state(&self) -> u64 {
+        self.rng
     }
 
     #[cfg(test)]
@@ -414,14 +431,24 @@ impl Simulator {
         self.wireless.mode()
     }
 
-    /// 步末推进无线事件时钟：只处理 `arrive < current_time + dt` 的到达事件。
+    /// 步末推进无线事件时钟：
     ///
-    /// - 上行 BSM：交付给 RSU 缓存（`sequence` 在交付时分配）；接收方 RSU 停用（`net.rsu` 缺失或
-    ///   `enabled == false`）时到达事件照常出队但丢弃（同 Java `PhyLayer` 的 `receiver::isAlive`）。
-    /// - 下行 VSL：交给每辆仍在网且装 OBU 的接收车（`OBUAppLayer.handleTextCommand`）；发送方
-    ///   RSU 在调度后停用不撤回已在途事件（同 Java：发送事件调度时检查发送方，接收事件只检查
-    ///   接收方存活）。
+    /// - `PhyMac`（M3，T-1010 起）：同步全节点注册并按 `current_time() + dt` 推进
+    ///   `wireless_mac` 的通信事件时钟（严格 `<`）；不走 M2 单 RSU 路径（避免双跑）。
+    /// - `Phy`（M2）：只处理 `arrive < current_time + dt` 的到达事件。
+    ///   - 上行 BSM：交付给 RSU 缓存（`sequence` 在交付时分配）；接收方 RSU 停用
+    ///     （`net.rsu` 缺失或 `enabled == false`）时到达事件照常出队但丢弃
+    ///     （同 Java `PhyLayer` 的 `receiver::isAlive`）。
+    ///   - 下行 VSL：交给每辆仍在网且装 OBU 的接收车（`OBUAppLayer.handleTextCommand`）；
+    ///     发送方 RSU 在调度后停用不撤回已在途事件（同 Java：发送事件调度时检查发送方，
+    ///     接收事件只检查接收方存活）。
+    /// - `Ideal`：空操作（默认路径逐字节不变）。
     pub(super) fn flush_wireless(&mut self) {
+        if self.wireless_mac.is_active() {
+            self.sync_wireless_mac_nodes();
+            self.advance_wireless_mac_events();
+            return;
+        }
         if !self.wireless.is_phy() {
             return;
         }
@@ -537,6 +564,30 @@ mod tests {
         assert_eq!(WirelessMode::parse(Some("statistical")), WirelessMode::Ideal);
         assert_eq!(WirelessMode::as_str(WirelessMode::Ideal), "ideal");
         assert_eq!(WirelessMode::as_str(WirelessMode::Phy), "phy");
+    }
+
+    #[test]
+    fn mode_parse_accepts_phy_mac_without_changing_phy_and_ideal() {
+        // M3（T-1010 / ADR-31）：`phy_mac` 大小写/首尾空白容忍 → `PhyMac`；`as_str` 规范名。
+        assert_eq!(WirelessMode::parse(Some("phy_mac")), WirelessMode::PhyMac);
+        assert_eq!(WirelessMode::parse(Some(" PHY_MAC ")), WirelessMode::PhyMac);
+        assert_eq!(WirelessMode::parse(Some("Phy_Mac")), WirelessMode::PhyMac);
+        assert_eq!(WirelessMode::as_str(WirelessMode::PhyMac), "phy_mac");
+        // 未知值（含调研名 phymac/full/statistical 与空串/缺省）仍回落 Ideal；phy 不变。
+        for unknown in ["phymac", "phy-mac", "full", "statistical", "", "  "] {
+            assert_eq!(WirelessMode::parse(Some(unknown)), WirelessMode::Ideal, "未知值 {unknown:?}");
+        }
+        assert_eq!(WirelessMode::parse(None), WirelessMode::Ideal);
+        assert_eq!(WirelessMode::parse(Some(" phy ")), WirelessMode::Phy);
+        // `is_phy()` 只代表 Phy（M2 单 RSU）；PhyMac 不得落进 M2 路径。
+        assert!(!WirelessControl::new(WirelessMode::PhyMac, 1).is_phy());
+        assert!(WirelessControl::new(WirelessMode::Phy, 1).is_phy());
+        // 配置路径：`LS_WIRELESS_MODE=" PHY_MAC "` → `PhyMac`（无新环境变量）。
+        let cfg = SimConfig::from_lookup(|k| match k {
+            "LS_WIRELESS_MODE" => Some(" PHY_MAC ".to_string()),
+            _ => None,
+        });
+        assert_eq!(cfg.wireless_mode, WirelessMode::PhyMac);
     }
 
     #[test]

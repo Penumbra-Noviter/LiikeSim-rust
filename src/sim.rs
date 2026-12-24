@@ -20,6 +20,7 @@ use crate::signal::{IntersectionTable, Light};
 use self::demand::DemandSource;
 use self::vsl::VslControl;
 use self::wireless::WirelessControl;
+use self::wireless_mac::WirelessMacControl;
 
 /// 需求/投放子系统（`src/sim/demand.rs`，TD-161 / T-110A 整块搬入的子模块；详见该文件头）。
 mod demand;
@@ -31,6 +32,10 @@ mod vsl;
 /// 默认 Ideal 不进入 ⇒ 默认路径逐字节不变）。
 mod wireless;
 pub use self::wireless::WirelessMode;
+
+/// M3 无线通信底座（`src/sim/wireless_mac.rs`，批次 229 / T-1010：`phy_mac` 模式的全节点注册、
+/// 应用与 MAC 定时、通信事件时钟；只在 `PhyMac` 激活 ⇒ `Ideal`/`Phy` 逐字节不变）。
+mod wireless_mac;
 
 /// LC2013 换道子系统（`src/sim/lane_change.rs`，TD-186 整块搬入的后代模块；详见该文件头）。
 mod lane_change;
@@ -321,6 +326,11 @@ pub struct Simulator {
     /// 构造来自 `SimConfig.wireless_mode` / `wireless_seed`；`reset()` 走整对象重建 ⇒
     /// 在途事件/缓存与 RNG 自动复位。默认 `Ideal` 下 `emit_bsms` 不进入本结构。
     wireless: WirelessControl,
+    /// M3 无线通信底座状态（批次 229 / T-1010 / `phy_mac`）：节点注册、定时流与通信事件时钟。
+    ///
+    /// 构造来自 `SimConfig.wireless_mode` / `wireless_seed`；非 `PhyMac` 时为空壳（零事件、
+    /// 零 RNG 消费）。`reset()` 走整对象重建 ⇒ 节点/事件/计数/RNG 自动复位。
+    wireless_mac: WirelessMacControl,
     demands: Vec<DemandSource>,
     rng: u64,
     /// 合流控制状态（批次 126 / T-126C，TD-195）：`merges`（合流点表）与 `conn_index`
@@ -534,6 +544,7 @@ impl Simulator {
             //（含 `bsm_first_seq: 1` 而非 0 —— 空缓存时首可读序号是 1）。
             vsl: VslControl::default(),
             wireless: WirelessControl::new(cfg.wireless_mode, cfg.wireless_seed),
+            wireless_mac: WirelessMacControl::new(cfg.wireless_mode, cfg.wireless_seed),
             demands: Vec::new(),
             rng: cfg.seed,
             merge_control,
@@ -764,7 +775,8 @@ impl Simulator {
             self.emit_bsms(&fleet_ids);
         }
         // 无线事件时钟（批次 224 / ADR-30）：PHY 模式下把本步到达的 BSM 事件按到达序交付；
-        // Ideal 模式为空操作（`is_phy()` 早退），默认路径逐字节不变。
+        // PhyMac（M3 / T-1010）同步全节点并推进通信事件时钟到 `current_time() + dt`；
+        // Ideal 模式为空操作（`is_phy()` / `is_active()` 早退），默认路径逐字节不变。
         self.flush_wireless();
         // 最后一步写每步的速度/加速度时间序列（原版 `SimulationScene.simulationStep:157`
         // 在 `director.vehicleCalculate()` 之后调 `vehicleCountStatistics()`，顺序同此）。

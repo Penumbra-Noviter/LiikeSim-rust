@@ -100,13 +100,14 @@
 | `src/sim/vehicle.rs` | 560 |
 | `src/sim/view/tests.rs` | 2050 |
 | `src/sim/view.rs` | 1196 |
-| `src/sim/vsl.rs` | 1601 |
-| `src/sim/wireless.rs` | 1105 |
+| `src/sim/vsl.rs` | 1609 |
+| `src/sim/wireless.rs` | 1156 |
+| `src/sim/wireless_mac.rs` | 867 |
 | `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1190 |
+| `src/sim.rs` | 1202 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **69998** |
+| **合计** | **70936** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

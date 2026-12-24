@@ -87,7 +87,7 @@
 | `LS_MAND_STOP=1` | 强制换道改用源码字面硬停车（会匝道死锁，仅用于对照） |
 | ~~`LS_NO_MANDATORY_SLOW=1`~~ | ~~关闭强制换道礼让减速~~ → **已改名为 `LS_MANDATORY_SLOW`（默认关）**，见 §6.1。旧名不再被读取 |
 | `LS_NO_LC=1` / `LS_NO_ZIP=1` / `LS_NO_LOOKAHEAD=1` / `LS_IGNORE_CONN_LEADER=1` | 分别关闭换道 / zipper 合流 / 跨连接器前视 / 把连接器内车辆当前车 |
-| `LS_WIRELESS_MODE=ideal 或 phy` | **ADR-30（批次 224）**：无线通信模型。默认 `ideal`（现行行为：圆内直接收、生成=接收）；`phy` 启用单 RSU 上下行 PHY 收包判决（M2a 上行 BSM + T-997 M2b 下行 VSL：LogDistance d0=1/n=3 → Shadowing σ=4 → Nakagami m=2，f=2.4 GHz 实参；灵敏度 `<` 丢、SIR `>=` 收；上行到达 = 生成 + d/c + 1872/phyRate，下行 VSL 帧长按 Java 消息字节数）。未知值/缺省回落 `ideal`；默认路径逐字节不变（G1 背书） |
+| `LS_WIRELESS_MODE=ideal / phy / phy_mac` | **ADR-30（批次 224）+ T-1010（批次 229）**：无线通信模型。默认 `ideal`（现行行为：圆内直接收、生成=接收）；`phy` 启用单 RSU 上下行 PHY 收包判决（M2a 上行 BSM + T-997 M2b 下行 VSL：LogDistance d0=1/n=3 → Shadowing σ=4 → Nakagami m=2，f=2.4 GHz 实参；灵敏度 `<` 丢、SIR `>=` 收；上行到达 = 生成 + d/c + 1872/phyRate，下行 VSL 帧长按 Java 消息字节数）；`phy_mac`（M3，T-1010 起）启用全节点共享信道 + 通信事件时钟（`sim/wireless_mac.rs`：OBU 每车 + 启用 RSU 注册节点、OBU BSM 0.1 s / RSU VSL 1.0 s / 双 MAC tick 0.01 s 定时、严格 `<` 事件时钟；PHY/MAC/交付由 T-1011–T-1013 接入，`phy_mac` 不进入 M2 单 RSU 判定路径，`is_phy()` 仍只代表 `phy`）。解析：trim + 忽略大小写；未知值/缺省回落 `ideal`；默认路径逐字节不变（G1 背书） |
 | `LS_WIRELESS_SEED=<n>` | **ADR-30（批次 224）**：无线信道独立随机种子（十进制或 `0x` 十六进制；默认 `0x57A71C0FF00D2026`，与 `LS_SEED`/障碍物种子不同）。只驱动无线 RNG（阴影/Nakagami），不消费主 `rng`；未设/非法回落默认 |
 
 > **M2（信号族）同样没有新增任何开关，计数仍是 25**：7 条命令的触发面同样是**协议调用本身**，

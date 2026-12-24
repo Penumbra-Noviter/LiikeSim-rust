@@ -342,8 +342,8 @@ impl Simulator {
     /// 而 `OBUAppLayer.checkAndClearExpiredVsl` 挂在 10 Hz 的 BSM 定时器上（clear 机会是
     /// apply 的 10 倍）。这个不对称正是原版「限速只有约 20% 时间真正生效」的原因。
     pub(super) fn update_vsl_switch(&mut self) {
-        if self.wireless.is_phy() {
-            return; // PHY 走逐车收包/10 Hz 清出，见 `update_vsl_phy`
+        if self.wireless.is_phy() || self.wireless_mac.is_active() {
+            return; // PHY 走逐车收包/10 Hz 清出（见 `update_vsl_phy`）；PhyMac 走 M3 事件驱动（T-1013）
         }
         // `None` = 从未提交目标（原版 `targetSpeedLimitKmh == null`）；`Some(0.0)` 是**合法目标**。
         let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {
@@ -416,6 +416,9 @@ impl Simulator {
     /// `flush_wireless` 在步末交付；`deliver_vsl_downlink` 执行 `handleTextCommand` 的
     /// 入区 apply / 区外 clear 语义。广播相位沿用本实现整秒格点（与 Ideal 的 1 Hz 记账同相）。
     pub(super) fn update_vsl_phy(&mut self, ids: &[String]) {
+        if self.wireless_mac.is_active() {
+            return; // `phy_mac`（M3）不走 M2 单 RSU 下行 VSL 调度（T-1013 起由 RSU 1 Hz 事件接 M3 交付）
+        }
         // 10 Hz：已激活 VSL 的车若已离开控制区则清出（不受 RSU 是否启用影响）。
         let mut clears: Vec<(String, i32)> = Vec::new();
         for id in ids {
@@ -536,6 +539,11 @@ impl Simulator {
     /// 入参 `ids` = 本步 `update_vehicles` 产出的有序车队快照（同一步显式传值，
     /// TD-199 / 批次 129；**不读 `self.step_ids` 字段**）。
     pub(super) fn emit_bsms(&mut self, ids: &[String]) {
+        if self.wireless_mac.is_active() {
+            // `phy_mac`（M3 / T-1010）：BSM 由事件时钟的 OBU 10 Hz 定时拍驱动（应用请求入队），
+            // 不走 Ideal 圆内路径也不走 M2 单 RSU 路径（避免双跑，见 `wireless_mac.rs`）。
+            return;
+        }
         if self.wireless.is_phy() {
             self.update_vsl_phy(ids);
         }
