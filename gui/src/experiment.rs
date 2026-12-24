@@ -570,6 +570,7 @@ fn run_phase(
     }
 }
 
+/// True only when `analysis.json` exists, parses, and records `"complete": true`.
 fn analysis_complete(data_dir: &Path) -> bool {
     let Ok(text) = fs::read_to_string(data_dir.join("analysis.json")) else {
         return false;
@@ -600,135 +601,87 @@ fn runner_main(
                    read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
         return;
     }
-    send_event(
-        &tx,
-        attempt,
-        ExperimentState::Running,
-        ExperimentProgress { total: launch.fallback_total, ..ExperimentProgress::default() },
-        "启动 sweep",
-        &notify,
-    );
-    match run_phase(
-        &launch.sweep_program,
-        &launch.sweep_args,
-        &launch.sweep_env,
-        &launch.cwd,
-        &launch.attempt_dir,
-        attempt,
-        ExperimentState::Running,
-        &tx,
-        &rx,
-        &notify,
-        &launch,
-    ) {
-        PhaseOutcome::Cancelled => {
-            send_event(&tx, attempt, ExperimentState::Cancelled,
-                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
-            return;
-        }
-        PhaseOutcome::SpawnFailed(err) => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
-            return;
-        }
-        PhaseOutcome::Exited(code) if code != 0 => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total),
-                       format!("sweep 退出码 {code}"), &notify);
-            return;
-        }
-        PhaseOutcome::Exited(_) => {}
-    }
-    send_event(
-        &tx,
-        attempt,
-        ExperimentState::Replaying,
-        read_progress(&launch.data_dir, launch.fallback_total),
-        "回放观察器（逐窗）",
-        &notify,
-    );
-    match run_phase(
-        &launch.replay_program,
-        &launch.replay_args,
-        &launch.replay_env,
-        &launch.cwd,
-        &launch.attempt_dir,
-        attempt,
-        ExperimentState::Replaying,
-        &tx,
-        &rx,
-        &notify,
-        &launch,
-    ) {
-        PhaseOutcome::Cancelled => {
-            send_event(&tx, attempt, ExperimentState::Cancelled,
-                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
-            return;
-        }
-        PhaseOutcome::SpawnFailed(err) => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
-            return;
-        }
-        PhaseOutcome::Exited(code) if code != 0 => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total),
-                       format!("replay 退出码 {code}"), &notify);
-            return;
-        }
-        PhaseOutcome::Exited(_) => {}
-    }
-    send_event(
-        &tx,
-        attempt,
-        ExperimentState::Validating,
-        read_progress(&launch.data_dir, launch.fallback_total),
-        "逐窗校验与汇总",
-        &notify,
-    );
-    match run_phase(
-        &launch.analyze_program,
-        &launch.analyze_args,
-        &launch.analyze_env,
-        &launch.cwd,
-        &launch.attempt_dir,
-        attempt,
-        ExperimentState::Validating,
-        &tx,
-        &rx,
-        &notify,
-        &launch,
-    ) {
-        PhaseOutcome::Cancelled => {
-            send_event(&tx, attempt, ExperimentState::Cancelled,
-                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
-        }
-        PhaseOutcome::SpawnFailed(err) => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
-        }
-        PhaseOutcome::Exited(code) if code != 0 => {
-            send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.data_dir, launch.fallback_total),
-                       format!("analyze 退出码 {code}"), &notify);
-        }
-        PhaseOutcome::Exited(_) => {
-            let dashboard = launch.data_dir.join("dashboard.html").is_file();
-            let analysis = analysis_complete(&launch.data_dir);
-            if dashboard && analysis {
-                send_event(&tx, attempt, ExperimentState::Done,
-                           read_progress(&launch.data_dir, launch.fallback_total),
-                           "校验通过", &notify);
-            } else if !dashboard {
-                send_event(&tx, attempt, ExperimentState::Failed,
-                           read_progress(&launch.data_dir, launch.fallback_total),
-                           "缺少分析产物（analysis.json / dashboard.html），不判成功", &notify);
-            } else {
-                send_event(&tx, attempt, ExperimentState::Failed,
-                           read_progress(&launch.data_dir, launch.fallback_total),
-                           "analysis.json 未通过校验（complete 不为 true），不判成功", &notify);
+    let phases: [(&str, &[String], &[(String, String)], ExperimentState, &str, &str); 3] = [
+        (
+            launch.sweep_program.as_str(),
+            launch.sweep_args.as_slice(),
+            launch.sweep_env.as_slice(),
+            ExperimentState::Running,
+            "启动 sweep",
+            "sweep",
+        ),
+        (
+            launch.replay_program.as_str(),
+            launch.replay_args.as_slice(),
+            launch.replay_env.as_slice(),
+            ExperimentState::Replaying,
+            "回放观察器（逐窗）",
+            "replay",
+        ),
+        (
+            launch.analyze_program.as_str(),
+            launch.analyze_args.as_slice(),
+            launch.analyze_env.as_slice(),
+            ExperimentState::Validating,
+            "逐窗校验与汇总",
+            "analyze",
+        ),
+    ];
+    for (program, args, env, state, start_detail, label) in phases {
+        send_event(
+            &tx,
+            attempt,
+            state,
+            read_progress(&launch.data_dir, launch.fallback_total),
+            start_detail,
+            &notify,
+        );
+        match run_phase(
+            program,
+            args,
+            env,
+            &launch.cwd,
+            &launch.attempt_dir,
+            attempt,
+            state,
+            &tx,
+            &rx,
+            &notify,
+            &launch,
+        ) {
+            PhaseOutcome::Cancelled => {
+                send_event(&tx, attempt, ExperimentState::Cancelled,
+                           read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
+                return;
             }
+            PhaseOutcome::SpawnFailed(err) => {
+                send_event(&tx, attempt, ExperimentState::Failed,
+                           read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
+                return;
+            }
+            PhaseOutcome::Exited(code) if code != 0 => {
+                send_event(&tx, attempt, ExperimentState::Failed,
+                           read_progress(&launch.data_dir, launch.fallback_total),
+                           format!("{label} 退出码 {code}"), &notify);
+                return;
+            }
+            PhaseOutcome::Exited(_) => {}
         }
+    }
+    let dashboard = launch.data_dir.join("dashboard.html").is_file();
+    let analysis = analysis_complete(&launch.data_dir);
+    if dashboard && analysis {
+        send_event(&tx, attempt, ExperimentState::Done,
+                   read_progress(&launch.data_dir, launch.fallback_total),
+                   "校验通过", &notify);
+    } else if !dashboard {
+        send_event(&tx, attempt, ExperimentState::Failed,
+                   read_progress(&launch.data_dir, launch.fallback_total),
+                   "缺少分析产物（analysis.json / dashboard.html），不判成功", &notify);
+    } else {
+        send_event(&tx, attempt, ExperimentState::Failed,
+                   read_progress(&launch.data_dir, launch.fallback_total),
+                   "analysis.json 未通过校验（complete 不为 true），不判成功", &notify);
     }
 }
 

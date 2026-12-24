@@ -459,6 +459,30 @@
     }
 
     #[test]
+    fn cancel_during_analyze_is_cancelled_without_result() {
+        let tmp = scratch("exp-cancel-analyze");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sweep_guard", "progress", "sleep");
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            panel.poll();
+            if panel.state == ExperimentState::Validating {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.state, ExperimentState::Validating);
+        panel.cancel();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Cancelled);
+        assert!(!data_dir.join("analysis.json").exists());
+        assert!(panel.result_path().is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn existing_attempt_directory_is_never_overwritten() {
         let tmp = scratch("exp-existing");
         let dir = tmp.join("attempt-1");
