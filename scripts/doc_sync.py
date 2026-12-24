@@ -59,7 +59,7 @@ MARKER_FILES = {
 }
 
 #: 会被扫描到的文档（README 只做导航，但仍校验它的链接）。
-#: 覆盖面 = 根 8 + `devlog/` 24（23 份归档 + INDEX）+ `reference/` 3 + `wiki/` 12 = **47**
+#: 覆盖面 = 根 8 + `devlog/` 26（25 份归档 + INDEX）+ `reference/` 4 + `wiki/` 12 = **50**
 #: （`docgov2` 批次 2026-12-10 扩面；2026-12-15 批次 106 分卷后追加
 #: `devlog/2026-12-batches89-75.md` 与 `wiki/` 6 份新分卷；2026-12-16 批次 112 收口追加
 #: `devlog/2026-12-batches112-108.md`；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md`、
@@ -122,10 +122,14 @@ DOCS = (
     "devlog/2026-12-batches134-132.md",
     # devlog/ 批次分卷（2026-12-19 批次 139 收尾滚动：DEV_LOG 批次 138–135）
     "devlog/2026-12-batches138-135.md",
-    # reference/ 3（已知差异主文件 + #1–#20 分卷 + ADR 全文；2026-12-18）
+    # devlog/ 批次分卷（2026-12-24 体量整理：DEV_LOG 批次 217–206；TO-TICKETS 批次 199–167）
+    "devlog/2026-12-batches217-206.md",
+    "devlog/2026-12-tickets-batches199-167.md",
+    # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
     "reference/adr.md",
+    "reference/adr-1-12.md",
     # wiki/ 12（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
     # file-tree.md 为 §1 文件树分卷，2026-12-24 批次 203 T-962）
     "wiki/socket-api.md",

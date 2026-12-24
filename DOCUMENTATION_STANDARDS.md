@@ -26,8 +26,8 @@
 
 **分卷产物 / 二级文档（不入登记集合，只做引用存在性校验）**：
 
-- `devlog/` —— **二十二个归档文件**（`2026-11-*.md` × 3、`2026-12-*.md` × 19）+ `devlog/INDEX.md`（归档索引），
-  来源 = `DEV_LOG.md`：① 批次 23 及更早的 49 节（2026-12-10，详见 §2.2）；② 批次 74…24 的 57 节
+- `devlog/` —— **48 个归档文件** + `devlog/INDEX.md`（归档索引），
+  来源 = `DEV_LOG.md` 与 `TO-TICKETS.md`：① 批次 23 及更早的 49 节（2026-12-10，详见 §2.2）；② 批次 74…24 的 57 节
   （2026-12-14 / 批次 85，6 份 `2026-12-batches*.md`，每份 ≤ 85 KB）；③ 批次 89…75 的 15 节
   （2026-12-15 / 批次 106，`devlog/2026-12-batches89-75.md`，使现行 `DEV_LOG.md` ≤ 100 KB）；
   ④ 批次 107…90 的 19 节（2026-12-15 索引化，`devlog/2026-12-batches108-90.md`，使 `DEV_LOG.md` 608 行 / 76.8 KB → 91 行 / 18.8 KB）；
@@ -38,9 +38,11 @@
   ⑨ 批次 131 的 1 节 + 2026-12-18 的 4 个维护/发布节（2026-12-18 批次 132 收尾滚动，`devlog/2026-12-batches132-131.md`，使 `DEV_LOG.md` 61.9 KB → 47.5 KB）。
   ⑩ 批次 133 / 132 的 2 节（2026-12-19 批次 134 收尾滚动，`devlog/2026-12-batches134-132.md`，使 `DEV_LOG.md` ≤ 60 KB；批次 134 留在现行区）。
   ⑪ 批次 138–135 的 4 节（2026-12-19 批次 139 收尾滚动，`devlog/2026-12-batches138-135.md`；批次 139 与维护节留在现行区）。
+  ⑫ 批次 217–206 的 12 节（2026-12-24 体量整理，`devlog/2026-12-batches217-206.md`；批次 218 与维护节留在现行区）；TO-TICKETS 批次 199–167 的完整节同批分卷到 `devlog/2026-12-tickets-batches199-167.md`。
 - `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`
   （#1–#20 全文分卷，2026-12-18 `/retro` #6；原文件 109 KB 超 100 KB 硬顶）+ `reference/adr.md`
-  （ADR-1–ADR-11 全文，2026-12-18 分卷；原 `PROJECT_REFERENCE.md` §6），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
+  （ADR-13–ADR-25 全文，2026-12-18 首分卷、2026-12-24 体量分卷后保留新段）+ `reference/adr-1-12.md`
+  （ADR-1–ADR-12 全文，2026-12-24 分卷），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
 - `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、
   `wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文，2026-12-24 批次 203 分卷）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、
   `wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、
@@ -72,9 +74,9 @@
 
 ### 2.2 `DEV_LOG.md`
 
-- **现行区**：索引表（只列现行节；已归档批次索引行在 `devlog/INDEX.md`）+ 维护（取消不做 GUI 定位）+ 批次 139（最新）+ 末尾〈附录：`LS_*` 开关登记历史〉（自 `AGENTS.md` 迁入）；批次 138–135 已归档到 `devlog/2026-12-batches138-135.md`（2026-12-19 批次 139 收尾滚动），批次 134 已归档到 `devlog/2026-12-batches134-132.md`（2026-12-19 批次 138 收尾滚动），更早批次见 §一 bullet。
+- **现行区**：索引表（只列现行节；已归档批次索引行在 `devlog/INDEX.md`）+ 维护 + 最新批（批次 218）+ 末尾〈附录：`LS_*` 开关登记历史〉（自 `AGENTS.md` 迁入）；2026-12-24 体量整理把批次 217–206 归档到 `devlog/2026-12-batches217-206.md`，更早批次见 §一 bullet。
 - **索引化阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档（`YYYY-MM-batches<新>-<旧>.md`），原文件只留现行节索引行与指向 `devlog/INDEX.md` 的指针（2026-12-19 起：已归档批次的索引行不再留 `DEV_LOG.md`，只进 `devlog/INDEX.md`）；未超阈值不动作。**全局硬上限仍是 §2.1 的 2000 行 / 100 KB**（日志先滚动、参考文档到硬顶才分卷）。
-- **归档区**：`devlog/` 二十二个归档文件（年代组 + 批次区间组，含 2026-12-15 新增的 `2026-12-batches89-75.md` 与 `2026-12-batches108-90.md`、2026-12-16 新增的 `2026-12-batches112-108.md`、2026-12-17 的 `2026-12-batches118-112.md`、2026-12-18 新增的 `2026-12-batches125-119.md` / `2026-12-batches127-126.md` / `2026-12-batches130-128.md` / 2026-12-19 新增的 `2026-12-batches134-132.md` / `2026-12-batches138-135.md`——含 2026-12-15–17 维护节）；其索引行在 `devlog/INDEX.md`（原锚点失效，改为「所在归档」列）。
+- **归档区**：`devlog/` **48 个归档文件**（年代组 + 批次区间组 + TO-TICKETS 归档；2026-12-24 体量整理新增 `devlog/2026-12-batches217-206.md` 与 `devlog/2026-12-tickets-batches199-167.md`）；其索引行在 `devlog/INDEX.md`（原锚点失效，改为「所在归档」列）。
 - **检索顺序**：`devlog/INDEX.md` → 对应归档文件 → `git log -p -- DEV_LOG.md`。
 - 每节含：动机 / 改动 / 实测表 / **否证清单** / 预测偏差；数字只写一处（验收状态归 `PROJECT_REFERENCE.md` §2）。
 
@@ -93,7 +95,7 @@
 
 - §2 验收状态是唯一权威（`AGENTS.md` 只留计数与指针，不抄逐项数值）。
 - §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20，2026-12-18 `/retro` #6 分卷），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
-- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr.md`（ADR-1–ADR-11，2026-12-18 分卷），编号与标题不变（`PROJECT_REFERENCE.md` 从 98 KB 降至 75 KB 区间）。
+- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12，2026-12-24 体量分卷）与 `reference/adr.md`（ADR-13–ADR-25，2026-12-18 首分卷 + 2026-12-24 保留段），编号与标题不变（`PROJECT_REFERENCE.md` 从 98 KB 降至 75 KB 区间）。
 - `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`（2026-12-18 分卷），编号不变，`doc_sync` 的开关计数由索引名满足（`CODE_WIKI.md` 从 90 KB 降至 68 KB 区间）。
 
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`
@@ -101,6 +103,8 @@
 - 状态流转、清理与滚动规则以 `AGENTS.md` §3 与两文件头部「清出机制」为准；机械检查由
   `scripts/pool_cleanup_check.py` 执行（本仓候选区节名是「## 技术债候选区」，钩子里带
   `--candidate-section "## 技术债候选区"`）。
+- 2026-12-24 体量整理：`TO-TICKETS.md` 批次 199–167 的完整归档节整段搬移到 `devlog/2026-12-tickets-batches199-167.md`，
+  保留批次 218–200 完整节与折叠索引（文件 91 KB → 42 KB 区间）。
 
 ## 三、测试与验证
 
