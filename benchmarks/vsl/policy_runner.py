@@ -9,7 +9,6 @@ and ladder-step action.  ``--replay-log`` re-checks every logged decision.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -19,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
 import control_policy as cp  # noqa: E402
 import plan_contract as pc  # noqa: E402
+import run_contract as rc  # noqa: E402
 import sweep  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
 from _spawn import no_window  # noqa: E402
@@ -188,8 +188,8 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
     policy_path = out / "policy.json"
     policy_path.write_text(json.dumps(policy, ensure_ascii=False, indent=2) + "\n",
                            encoding="utf8")
-    seeds = sweep.seed_env({"seed": resolved["ls_seed"],
-                            "demand_seed": resolved["demand_seed"]})
+    seeds = rc.seed_env({"seed": resolved["ls_seed"],
+                          "demand_seed": resolved["demand_seed"]})
     env = clean_env()
     server = [str(Path(args.exe).resolve(strict=True)), "serve", "--net", str(net_path),
               "--port", str(args.port), "--dt", "0.1"]
@@ -201,7 +201,7 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
         proc = __import__("subprocess").Popen(
             server, cwd=out, stdout=log, stderr=__import__("subprocess").STDOUT,
             env=dict(env, **seeds), **no_window())
-        if not smoke._wait_port(args.port, True, 10) or proc.poll() is not None:
+        if not rc.wait_port(args.port, True, 10) or proc.poll() is not None:
             raise RuntimeError("server startup failed")
         env_obj = _trainer_env(net_path, args.port, out, args)
         result = run_episode(env_obj, policy, log_handle=windows_handle)
@@ -213,12 +213,12 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
                        indent=2) + "\n", encoding="utf8")
         config = {
             "schema_version": 1, "policy": policy, "scenario": resolved["scenario"],
-            "net": str(net_path), "net_sha256": hashlib.sha256(net_path.read_bytes()).hexdigest(),
+            "net": str(net_path), "net_sha256": rc.hash_file(net_path),
             "client_seed": args.client_seed, "ls_seed": resolved["ls_seed"],
             "demand_seed": resolved["demand_seed"], "port": args.port,
             "timing": DEFAULT_TIMING,
             "build": {"exe": str(Path(args.exe).resolve()),
-                      "exe_sha256": hashlib.sha256(Path(args.exe).read_bytes()).hexdigest()},
+                      "exe_sha256": rc.hash_file(args.exe)},
         }
         (out / "config.json").write_text(
             json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
@@ -228,9 +228,9 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
         if env_obj is not None:
             env_obj.close()
         if proc is not None:
-            smoke._kill_tree(proc)
+            rc.kill_tree(proc)
         log.close()
-        smoke._wait_port(args.port, False, 10)
+        rc.wait_port(args.port, False, 10)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -213,7 +213,7 @@ def paired_stats(differences: list[float]) -> dict:
         return {"n": 1, "mean": mean, "sd": None, "low": None, "high": None,
                 "note": "one pair: no interval computed"}
     sd = statistics.stdev(differences)
-    half = rs._t_critical(n - 1) * sd / math.sqrt(n)
+    half = rs.t_critical(n - 1) * sd / math.sqrt(n)
     return {"n": n, "mean": mean, "sd": sd, "low": mean - half, "high": mean + half,
             "note": "paired 95% t interval"}
 

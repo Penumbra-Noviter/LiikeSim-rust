@@ -202,9 +202,9 @@ class TestCrossEngine(TestCase):
                     patch.object(xe.subprocess, "Popen") as server, \
                     patch.object(xe.subprocess, "run") as client, \
                     patch.object(xe.time, "sleep"), \
-                    patch.object(xe.sweep, "_validate",
+                    patch.object(xe.rc, "validate_run_folder",
                                  return_value={"downstream_exit_count": 9}) as validate, \
-                    patch.object(xe.sweep, "_effective", return_value=({}, {"windows": 114})):
+                    patch.object(xe.rc, "effective_summary", return_value=({}, {"windows": 114})):
                 server.return_value.poll.return_value = None
                 client.return_value.returncode = 0
                 record = xe.run_task(out, task, "rust", 7100, args,

@@ -23,6 +23,7 @@ from _proof_harness import clean_env
 from _spawn import no_window
 
 import plan_contract as pc
+import run_contract as rc
 import sweep
 import task_record as tr
 
@@ -50,16 +51,11 @@ def plan_tasks(plan: dict) -> list[dict]:
 
 
 def _hash(path: Path) -> str:
-    return sweep._hash(path)
+    return rc.hash_file(path)
 
 
 def _git_head() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True
-        ).strip()
-    except Exception as exc:  # pragma: no cover
-        return f"unavailable: {exc}"
+    return rc.git_head(ROOT)
 
 
 def ensure_jar(source: Path, out_dir: Path, port: int) -> Path:
@@ -80,18 +76,11 @@ def ensure_jar(source: Path, out_dir: Path, port: int) -> Path:
 
 
 def _wait_port(port: int, proc: subprocess.Popen[bytes], timeout: float) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"server exited with {proc.returncode}")
-        if smoke._port_open(port):
-            return
-        time.sleep(0.25)
-    raise RuntimeError(f"port {port} not ready after {timeout}s")
+    rc.wait_for_server(port, proc, timeout)
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
-    smoke._kill_tree(proc)
+    rc.kill_tree(proc)
 
 
 def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namespace,
@@ -170,7 +159,7 @@ def run_task(
     task_path = folder / "task.json"
 
     def publish(status: str, **kwargs: object) -> None:
-        tr.write_task_atomic(task_path, tr.set_status(record, status, **kwargs))
+        rc.write_task_status(task_path, record, status, **kwargs)
         if request is not None:
             request(status, task, folder, record.get("exit_code"), kwargs.get("error"))
 
@@ -182,7 +171,7 @@ def run_task(
     client_rc: int | None = None
     server: subprocess.Popen[bytes] | None = None
     try:
-        if smoke._port_open(port):
+        if rc.port_open(port):
             raise RuntimeError(f"busy port {port}")
         if engine == "java":
             jar = java_jar
@@ -229,18 +218,18 @@ def run_task(
             except Exception:
                 pass
             server = None
-        if not smoke._wait_port(port, False, 30):
+        if not rc.wait_port(port, False, 30):
             raise RuntimeError(f"port {port} still open")
         publish("validating")
         try:
-            sweep._validate(folder, task["speed_kmh"], client_seed)
+            rc.validate_run_folder(folder, task["speed_kmh"], client_seed)
         except Exception as exc:
             validation = {"ok": False, "errors": [str(exc)], "checked_at": tr.now_iso()}
             publish("failed", exit_code=client_rc, error=f"validation: {exc}",
                     validation=validation, ended_at=tr.now_iso(),
                     wall_seconds=time.perf_counter() - started)
             raise
-        _, effective = sweep._effective(
+        _, effective = rc.effective_summary(
             folder, sim_seed_controlled=config["sim_seed_controlled"]
         )
         publish("done", exit_code=client_rc or 0,
@@ -308,25 +297,25 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
     task_path = folder / "task.json"
     if task_path.exists():
         task_path.unlink()
-    tr.write_task_atomic(task_path, tr.set_status(record, "running", started_at=launch.get("started")))
+    rc.write_task_status(task_path, record, "running", started_at=launch.get("started"))
     try:
-        sweep._validate(folder, speed, cfg["client_seed"])
-        _, effective = sweep._effective(
+        rc.validate_run_folder(folder, speed, cfg["client_seed"])
+        _, effective = rc.effective_summary(
             folder, sim_seed_controlled=cfg["sim_seed_controlled"]
         )
-        rc = launch.get("client_exit_code")
-        if rc is None:
+        rc_val = launch.get("client_exit_code")
+        if rc_val is None:
             rows = list(folder.rglob("episodes.csv"))
-            rc = 0 if rows else None
-        tr.write_task_atomic(task_path, tr.set_status(
-            record, "done", exit_code=int(rc or 0),
+            rc_val = 0 if rows else None
+        rc.write_task_status(
+            task_path, record, "done", exit_code=int(rc_val or 0),
             validation={"ok": True, "errors": [], "checked_at": tr.now_iso()},
-            effective=effective, ended_at=launch.get("ended"), wall_seconds=None))
+            effective=effective, ended_at=launch.get("ended"), wall_seconds=None)
     except Exception as exc:
-        tr.write_task_atomic(task_path, tr.set_status(
-            record, "failed", exit_code=launch.get("client_exit_code"), error=repr(exc),
+        rc.write_task_status(
+            task_path, record, "failed", exit_code=launch.get("client_exit_code"), error=repr(exc),
             validation={"ok": False, "errors": [repr(exc)], "checked_at": tr.now_iso()},
-            ended_at=launch.get("ended")))
+            ended_at=launch.get("ended"))
         raise
     return record
 
@@ -349,7 +338,7 @@ def _matrix(args: argparse.Namespace) -> int:
         expected=len(tasks),
     ), ensure_ascii=False, indent=2), encoding="utf8")
     for demand in plan["demands"]:
-        (out / f"d{demand}.xml").write_bytes(sweep._net(source, demand))
+        (out / f"d{demand}.xml").write_bytes(sweep.demand_net(source, demand))
     if plan["engine"] == "java":
         for worker in range(args.jobs):
             ensure_jar(args.jar, out / "_jars", args.port + worker)

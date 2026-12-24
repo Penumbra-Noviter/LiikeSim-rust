@@ -8,10 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-import csv
-import hashlib
 import json
-import math
 import re
 import subprocess
 import sys
@@ -28,11 +25,12 @@ from _proof_harness import clean_env
 from _spawn import no_window
 
 import plan_contract as pc
+import run_contract as rc
 import task_record as tr
 
 __all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed",
-           "client_seed", "scaled_net", "scenario_net", "normalize_scenario", "scenario_volumes",
-           "HIGHM_VOLUMES", "SCENARIO_SPLITS"]
+           "client_seed", "scaled_net", "scenario_net", "demand_net", "normalize_scenario",
+           "scenario_volumes", "HIGHM_VOLUMES", "SCENARIO_SPLITS"]
 SPEEDS = pc.SPEEDS
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
 Case = tuple[int, str, int]
@@ -47,16 +45,11 @@ _PROGRESS_LOCK = threading.Lock()
 
 
 def _hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return rc.hash_file(path)
 
 
 def _git_head() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True
-        ).strip()
-    except Exception as exc:  # pragma: no cover - diagnostic only
-        return f"unavailable: {exc}"
+    return rc.git_head(ROOT)
 
 
 def scaled_net(source: bytes, pcts: list[int] | tuple[int, ...]) -> bytes:
@@ -96,6 +89,11 @@ def _net(source: bytes, demand: int) -> bytes:
     if not _is_int(demand) or demand <= 0:
         raise ValueError("demand must be a positive integer")
     return scaled_net(source, [demand] * len(HIGHM_VOLUMES))
+
+
+def demand_net(source: bytes, demand: int) -> bytes:
+    """Public adapter for runners that scale one uniform demand percentage."""
+    return _net(source, demand)
 
 
 def normalize_scenario(value: object) -> dict:
@@ -152,10 +150,8 @@ def load_plan(path: Path) -> dict:
 
 
 def seed_env(task: dict) -> dict[str, str]:
-    """Return explicit Rust seed overrides for both the server and observer."""
-    return {key: value for key, value in (
-        ("LS_SEED", task["seed"]), ("LS_DEMAND_SEED", task.get("demand_seed", "default"))
-    ) if value != "default"}
+    """Compatibility adapter to the shared run contract."""
+    return rc.seed_env(task)
 
 
 def plan_tasks(plan: dict) -> list[dict]:
@@ -169,58 +165,13 @@ def plan_tasks(plan: dict) -> list[dict]:
 
 
 def _validate(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
-    status, = folder.rglob("status.json")
-    run = status.parent
-    info = json.loads(status.read_text(encoding="utf-8-sig"))
-    config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
-    timing = pc.default_timing()
-    required = dict(mode="fixed", throughput_edge=timing["throughput_edge"],
-                    time_step=timing["time_step"], preheat=timing["preheat"],
-                    ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
-                    fixed_speed_limit=speed, init_speed=timing["init_speed"],
-                    seed=expected_client_seed, rsu_id="RSU_1")
-    if any(config.get(k) != v for k, v in required.items()):
-        raise ValueError("wrong client configuration")
-    if info["status"] != "complete" or info["episodes"] != 1 or info["episodes_total"] != 1:
-        raise ValueError("incomplete")
-    with (run / "episodes.csv").open(encoding="utf-8-sig") as f:
-        row, = csv.DictReader(f)
-    steps = 0
-    with (run / "simulation_steps.csv").open(encoding="utf-8-sig") as f:
-        for steps, step in enumerate(csv.DictReader(f), 1):
-            if (step["status"] != "ok" or step["error"] or int(step["step"]) != steps
-                    or not math.isclose(float(step["simulation_time_after_s"]), steps / 10, abs_tol=1e-5)):
-                raise ValueError(f"bad step {steps}")
-    records = [json.loads(line) for line in (run / "windows.jsonl").read_text(encoding="utf-8-sig").splitlines()]
-    if steps != 36000 or len(records) != 115 or records[0].get("event") != "reset":
-        raise ValueError("step/window count")
-    exits = 0
-    for i, w in enumerate(records[1:]):
-        if (w["action"] != sorted(SPEEDS).index(speed) or w["speed_limit_kmh"] != speed or w["window_start"] != 180 + 30*i
-                or w["window_end"] != 210 + 30*i or w["sampled_sim_steps"] != 300):
-            raise ValueError(f"bad action/window {i}")
-        target = (w.get("observation") or {}).get("lastTargetSpeedLimitKmh")
-        rsu = w.get("rsu_status") or w.get("observation", {}).get("rsuStatus") or {}
-        if target != speed or rsu.get("targetSpeedLimitKmh") != speed:
-            raise ValueError(f"target limit mismatch at window {i}")
-        exits += w["downstream_exit_count"]
-    if exits <= 0 or exits != int(row["downstream_exit_count"]) or int(row["windows"]) != 114:
-        raise ValueError("exit count or window total")
-    for key in ("mean_reward", "merge_speed_ms", "stop_event_count_sum", "downstream_mean_travel_time_s"):
-        if not math.isfinite(float(row[key])):
-            raise ValueError(key)
-    return row
+    """Compatibility adapter to the shared run contract."""
+    return rc.validate_run_folder(folder, speed, expected_client_seed)
 
 
 def _effective(folder: Path, *, sim_seed_controlled: bool) -> tuple[dict, dict]:
-    """Return (client config, effective summary) for a completed run folder."""
-    status, = folder.rglob("status.json")
-    run = status.parent
-    config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
-    records = [json.loads(line) for line in (run / "windows.jsonl").read_text(encoding="utf-8-sig").splitlines()]
-    return config, tr.summarize_effective(
-        config, records[1:], sim_seed_controlled=sim_seed_controlled
-    )
+    """Compatibility adapter to the shared run contract."""
+    return rc.effective_summary(folder, sim_seed_controlled=sim_seed_controlled)
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +250,7 @@ def _run_task(
     task_path = folder / "task.json"
 
     def publish(status: str, **kwargs: object) -> None:
-        tr.write_task_atomic(task_path, tr.set_status(record, status, **kwargs))
+        rc.write_task_status(task_path, record, status, **kwargs)
         _emit(out, dict(
             event="task", task_id=task["task_id"], status=status,
             index=task.get("index", 0), total=total, detail=kwargs.get("error") or "",
@@ -331,21 +282,21 @@ def _run_task(
                 mainline_pct=list(task["mainline_pct"]), ramp_pct=list(task["ramp_pct"]),
             )
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
-        if smoke._port_open(port):
+        if rc.port_open(port):
             raise RuntimeError(f"busy port {port}")
         server_env = dict(env, **seed_env(task))
         with (folder / "server.log").open("wb") as log, (folder / "client.log").open("wb") as output:
             proc = subprocess.Popen(server, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
                                     env=server_env, **no_window())
             try:
-                if not smoke._wait_port(port, True, 10) or proc.poll() is not None:
+                if not rc.wait_port(port, True, 10) or proc.poll() is not None:
                     raise RuntimeError("server startup")
                 done = subprocess.run(client, cwd=args.trainer.parent, stdout=output,
                                       stderr=subprocess.STDOUT, timeout=600, check=True, env=env, **no_window())
                 client_rc = done.returncode
             finally:
-                smoke._kill_tree(proc)
-        if not smoke._wait_port(port, False, 10):
+                rc.kill_tree(proc)
+        if not rc.wait_port(port, False, 10):
             raise RuntimeError(f"port {port} still open")
         publish("validating")
         try:

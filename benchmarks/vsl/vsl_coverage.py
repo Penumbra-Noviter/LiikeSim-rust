@@ -27,7 +27,8 @@ from orig_socket_traj import SocketSim
 from _proof_harness import clean_env
 from _spawn import no_window
 
-import sweep
+import e2e_restart_smoke as smoke
+import run_contract as rc
 
 __all__ = [
     "in_control_zone", "road_lengths", "sample_zone_stats", "summarize",
@@ -234,11 +235,11 @@ def _server_start(engine: str, net: Path, port: int, out: Path, args: argparse.N
     while time.time() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"server exited {proc.returncode}")
-        if xe.smoke._port_open(port):
+        if rc.port_open(port):
             break
         time.sleep(0.25)
     else:
-        xe._kill(proc)
+        rc.kill_tree(proc)
         raise RuntimeError(f"port {port} not ready")
     return proc, log, jar
 
@@ -341,11 +342,11 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
             "profile": "smoke",
             "engine": engine,
             "net": str(net),
-            "net_sha256": sweep._hash(net),
+            "net_sha256": rc.hash_file(net),
             "port": port,
             "jar": str(jar) if jar else None,
-            "jar_sha256": sweep._hash(jar) if jar else None,
-            "exe_sha256": sweep._hash(Path(args.exe)) if engine == "rust" else None,
+            "jar_sha256": rc.hash_file(jar) if jar else None,
+            "exe_sha256": rc.hash_file(Path(args.exe)) if engine == "rust" else None,
             "road2_length_m": road2,
             "control_zone": "edge 3 whole + edge 2 last 100 m",
             "segments": segments,
@@ -359,7 +360,7 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
         return result
     finally:
         if proc is not None:
-            xe._kill(proc)
+            rc.kill_tree(proc)
         if log is not None:
             log.close()
 
@@ -380,11 +381,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--engine", choices=("java", "rust"), required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--port", type=int, default=7000)
-    p.add_argument("--net", type=Path, default=xe.smoke.DEFAULT_NET)
+    p.add_argument("--net", type=Path, default=smoke.DEFAULT_NET)
     p.add_argument("--segment-s", type=int, default=120)
     p.add_argument("--jar", type=Path, default=xe.JAR)
     p.add_argument("--java", type=Path, default=xe.JAVA)
-    p.add_argument("--exe", type=Path, default=xe.smoke.DEFAULT_EXE)
+    p.add_argument("--exe", type=Path, default=smoke.DEFAULT_EXE)
     args = p.parse_args(argv)
     for name in ("net", "jar", "java", "exe"):
         setattr(args, name, getattr(args, name).resolve(strict=True))

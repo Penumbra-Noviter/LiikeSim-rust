@@ -107,6 +107,22 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
         proc.wait(timeout=5)
 
 
+# 公开 seam：VSL runner 不直接依赖下划线实现；旧名称仍保留给既有调用/测试。
+def port_open(port: int) -> bool:
+    """Return whether 127.0.0.1:port accepts a TCP connection."""
+    return _port_open(port)
+
+
+def wait_port(port: int, want_open: bool, timeout: float) -> bool:
+    """Wait until the port reaches the requested open/closed state."""
+    return _wait_port(port, want_open, timeout)
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Terminate the subprocess tree."""
+    _kill_tree(proc)
+
+
 def _read_episodes(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as f:
         return list(csv.DictReader(f))

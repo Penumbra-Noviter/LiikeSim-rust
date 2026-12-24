@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
 import plan_contract as pc  # noqa: E402
+import run_contract as rc  # noqa: E402
 import sweep  # noqa: E402
 import control_policy as cp  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
@@ -81,7 +82,7 @@ def build_run(out: Path, *, net_source: Path, scenario: dict | None, seeds: dict
     (out / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n",
                                      encoding="utf8")
     env = clean_env()
-    env.update(sweep.seed_env({"seed": seeds["ls_seed"], "demand_seed": seeds["demand_seed"]}))
+    env.update(rc.seed_env({"seed": seeds["ls_seed"], "demand_seed": seeds["demand_seed"]}))
     subprocess.run([str(exe), str(net_path), str(schedule_path), str(out),
                     "--preheat", str(preheat), "--max-s", str(max_s),
                     "--window", str(window_s), "--throughput-edge", str(edge)],

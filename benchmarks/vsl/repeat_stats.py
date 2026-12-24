@@ -17,7 +17,7 @@ from pathlib import Path
 
 __all__ = [
     "group_runs", "describe", "welch_ci", "permutation_test",
-    "compare_speeds", "main",
+    "t_critical", "compare_speeds", "main",
 ]
 # Two-sided 95% Student-t critical values (used only for the Welch interval).
 _T975 = {
@@ -28,7 +28,7 @@ _T975 = {
 }
 
 
-def _t_critical(df: float) -> float:
+def t_critical(df: float) -> float:
     if not math.isfinite(df) or df <= 1:
         return _T975[1]
     if df >= 120:
@@ -65,7 +65,7 @@ def welch_ci(a: list[float], b: list[float], alpha: float = 0.05) -> dict:
     v2 = statistics.variance(b)
     se = math.sqrt(v1 / len(a) + v2 / len(b))
     if se == 0:
-        return {"diff": diff, "se": 0.0, "df": float("inf"), "t_critical": _t_critical(float("inf")),
+        return {"diff": diff, "se": 0.0, "df": float("inf"), "t_critical": t_critical(float("inf")),
                 "alpha": alpha, "low": diff, "high": diff}
     df = (v1 / len(a) + v2 / len(b)) ** 2 / (
         (v1 / len(a)) ** 2 / (len(a) - 1) + (v2 / len(b)) ** 2 / (len(b) - 1)
@@ -73,7 +73,7 @@ def welch_ci(a: list[float], b: list[float], alpha: float = 0.05) -> dict:
     # Scale the 95% table by the requested alpha (only 0.05 is intended).
     if abs(alpha - 0.05) > 1e-12:
         raise ValueError("only alpha=0.05 is tabulated")
-    t = _t_critical(df)
+    t = t_critical(df)
     return {"diff": diff, "se": se, "df": df, "t_critical": t,
             "alpha": alpha, "low": diff - t * se, "high": diff + t * se}
 

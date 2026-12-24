@@ -17,12 +17,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import plan_contract as pc
+import run_contract as rc
 import sweep
 from _proof_harness import clean_env
 from _spawn import no_window
 
 __all__ = ["main"]
-OBSERVER = sweep.ROOT / "target/release/examples/vsl_observe.exe"
+OBSERVER = rc.ROOT / "target/release/examples/vsl_observe.exe"
 
 
 def _jsonl(path: Path) -> list[dict]:
@@ -96,7 +97,7 @@ def _replay(root: Path, task: dict) -> None:
         raise ValueError(f"observer only supports formal rust tasks: {task['dir']}")
     demand, speed = task["demand_pct"], task["speed_kmh"]
     net = root / task.get("net_file", f"d{demand}.xml")
-    env = dict(clean_env(), **sweep.seed_env(task))
+    env = dict(clean_env(), **rc.seed_env(task))
     result = subprocess.run([str(OBSERVER), str(net), str(speed)], check=True, env=env,
                             stdout=subprocess.PIPE, timeout=300, **no_window())
     with (root / "replay" / (task["dir"] + ".jsonl")).open("xb") as f:
@@ -154,7 +155,7 @@ def _row(root: Path, task: dict) -> dict:
         if (cfg.get("demand_pct"), cfg.get("sim_seed"), cfg.get("speed_kmh"),
                 cfg.get("repeat", 1)) != (demand, seed, speed, repeat):
             raise ValueError(f"wrong input: {folder}")
-        if cfg.get("net_sha256") != sweep._hash(net):
+        if cfg.get("net_sha256") != rc.hash_file(net):
             raise ValueError(f"wrong net hash: {folder}")
     else:
         meta = json.loads((folder / "case.json").read_text(encoding="utf8"))
@@ -163,9 +164,9 @@ def _row(root: Path, task: dict) -> dict:
         if meta.get("client_seed", 42) != expected_client_seed:
             raise ValueError(f"wrong client_seed: {folder}")
         check_scenario(meta)
-        if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != sweep._hash(net):
+        if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != rc.hash_file(net):
             raise ValueError(f"wrong input: {folder}")
-    ep = sweep._validate(folder, speed, expected_client_seed)
+    ep = rc.validate_run_folder(folder, speed, expected_client_seed)
     log, = folder.rglob("windows.jsonl")
     measures = _join(_jsonl(root / "replay" / (folder.name + ".jsonl")), _jsonl(log)[1:])
     row = dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat,
@@ -278,7 +279,7 @@ def main() -> int:
         ]
         with ThreadPoolExecutor(max_workers=min(2, max(1, len(selected)))) as pool:
             list(pool.map(lambda task: _replay(root, task), selected))
-        (directory / "observer.sha256").write_text(sweep._hash(OBSERVER), encoding="ascii")
+        (directory / "observer.sha256").write_text(rc.hash_file(OBSERVER), encoding="ascii")
         print(f"{len(selected)} tasks replayed; {len(tasks) - len(selected)} skipped", flush=True)
         return 0
 

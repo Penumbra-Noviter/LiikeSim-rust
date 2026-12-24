@@ -201,17 +201,17 @@ class TestAnalysis(TestCase):
                                   "net_sha256": "x"})
             (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
             (root / "d100.xml").write_bytes(b"net")
-            record["config"]["net_sha256"] = analyze.sweep._hash(root / "d100.xml")
+            record["config"]["net_sha256"] = analyze.rc.hash_file(root / "d100.xml")
             (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
             (folder / "windows.jsonl").write_text("", encoding="utf8")
             ep = {"downstream_mean_travel_time_s": 1.0, "stop_event_count_sum": 0,
                   "merge_speed_ms": 1.0, "vsl_speed_ms": 1.0, "mean_reward": 0.0,
                   "congestion_penalty_sum": 0.0, "wall_seconds": 1.0}
-            with patch.object(analyze.sweep, "_validate", return_value=ep):
+            with patch.object(analyze.rc, "validate_run_folder", return_value=ep):
                 with self.assertRaises(FileNotFoundError):
                     analyze._row(root, task)
             with patch.object(sys, "argv", ["analyze", tmp]), \
-                    patch.object(analyze.sweep, "_validate", return_value=ep):
+                    patch.object(analyze.rc, "validate_run_folder", return_value=ep):
                 self.assertEqual(analyze.main(), 1)
             analysis = json.loads((root / "analysis.json").read_text(encoding="utf8"))
             self.assertFalse(analysis["complete"])

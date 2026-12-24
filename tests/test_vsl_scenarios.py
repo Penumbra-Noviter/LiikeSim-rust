@@ -365,7 +365,7 @@ class TestScenarioAnalysis(TestCase):
             (folder / "windows.jsonl").write_text("", encoding="utf8")
             config = {"demand_pct": 100, "sim_seed": "7", "speed_kmh": 108, "repeat": 1,
                       "demand_seed": "7", "client_seed": 42,
-                      "net_sha256": sweep._hash(root / task["net_file"]),
+                      "net_sha256": sweep.rc.hash_file(root / task["net_file"]),
                       "scenario_id": "train-x", "split": "train",
                       "mainline_pct": [75, 100, 125], "ramp_pct": [100, 100, 100]}
 
@@ -375,7 +375,7 @@ class TestScenarioAnalysis(TestCase):
 
             def row(cfg: dict) -> dict:
                 write(cfg)
-                with patch.object(analyze.sweep, "_validate", return_value=episode), \
+                with patch.object(analyze.rc, "validate_run_folder", return_value=episode), \
                         patch.object(analyze, "_jsonl", side_effect=[[], [{}]]), \
                         patch.object(analyze, "_join", return_value=dict(exits=1)):
                     return analyze._row(root, task)
