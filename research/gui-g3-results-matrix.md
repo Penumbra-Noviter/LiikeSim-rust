@@ -41,9 +41,9 @@
 
 | 来源 | 公开入口 | 可得字段 | 口径 |
 |---|---|---|---|
-| 结果记账器 | `ResultRecorder::record_step` / `queue_csv_text` / `trajectory_csv_text` | 队列行（时间、路段、车道、排队长度）、轨迹行（每车每步 7 列） | 与 `showSimulationResult` 落盘**同一份字节** |
+| 结果记账器 | `ResultRecorder::queue_rows`（typed 行）/ `ResultStats`（检测器窗口聚合）/ `queue_csv_text` / `trajectory_csv_text` | 队列行（时间、路段、车道、排队长度）、轨迹行（每车每步 7 列） | 快照读 typed 行，不再重解析 CSV；CSV 与 `showSimulationResult` 落盘**同一份字节** |
 | 结果协议 | `result_api::dispatch("showSimulationResult", …)` | 成功串 + 文件名规则 | 写盘根由调用方传入；GUI 默认 `DEFAULT_RESULT_DIR` |
-| 检测器协议 | `detector_api::dispatch("getSingleDataCaptureInfo", …)` | `edgeId/laneId/vehicleNumber/vehicleAverageSpeed` | 窗口 `[time-interval+1, time]`；均速按车数加权，`roundFloat(…,4)` |
+| 检测器协议 | `detector_api::dispatch("getSingleDataCaptureInfo", …)` / `single_window_sample` | `edgeId/laneId/vehicleNumber/vehicleAverageSpeed` | 窗口 `[time-interval+1, time]`；均速按车数加权，`roundFloat(…,4)`；GUI 快照与协议共用 `window_average_speed_value`/`single_window_sample` |
 | 路段历史 | `Simulator::edge_time_stats(edge)`（`src/sim/history.rs`） | 时间桶（10 Hz）→ 投放数、驶离通行时间列表、路段均速/均加速度 | 原版 `VehicleStatistics.edgeStatistic` 同源 |
 | 帧投影 | `FrameView`（`src/sim/view.rs`） | 车辆、事件、信号、RSU、障碍物、行人、检测点身份 | 只读视图；`view_frame` 不推进 |
 | 实时统计 | `Simulator::stats()`（`src/sim/stats.rs`） | 单步诊断计数 | 非 `VehicleStatistics`，不冒充结果指标 |
@@ -60,15 +60,16 @@
 
 | # | 图 | 数据来源（同源） | 轴/口径 |
 |---|---|---|---|
-| 1 | 排队长度 | `ResultRecorder::queue_csv_text` 解析 | x=仿真时刻(s)，y=排队长度(m)；每条路段-车道一条线 |
+| 1 | 排队长度 | `ResultRecorder::queue_rows()` typed 行 | x=仿真时刻(s)，y=排队长度(m)；每条路段-车道一条线 |
 | 2 | 路段平均速度 | `Simulator::edge_time_stats(edge)` 的 `speed_accel` | x=时间桶/10(s)，y=平均速度(m/s)；每条路段一条线 |
 | 3 | 路段投放车辆数 | `edge_time_stats` 的 `entrance_count` | x=时间桶/10(s)，y=该桶投放车辆数；每条路段一条线 |
 | 4 | 路段平均行程时间 | `edge_time_stats` 的 `exit_travel` | x=时间桶/10(s)，y=该桶驶离车辆通行时间均值(s)；每条路段一条线 |
-| 5 | 断面流量 | `detector_api` 单点窗口 `vehicleNumber` | GUI 每次刷新记一点；`x=查询时刻(s)`，`y=vehicleNumber×3600/interval`(veh/h) |
-| 6 | 断面平均速度 | `detector_api` 单点窗口 `vehicleAverageSpeed` | GUI 每次刷新记一点；`x=查询时刻(s)`，`y=均值(m/s)`（`-1` 表示窗口无车） |
+| 5 | 断面流量 | `detector_api::single_window_sample`（typed） | GUI 每次刷新记一点；`x=查询时刻(s)`，`y=vehicleNumber×3600/interval`(veh/h) |
+| 6 | 断面平均速度 | `detector_api::single_window_sample`（typed） | GUI 每次刷新记一点；`x=查询时刻(s)`，`y=均值(m/s)`（`-1` 表示窗口无车） |
 
 - 六类图统一用同一 `ChartData { title, x_label, y_label, series: Vec<ChartSeries> }` 数据形状；
-  `egui_plot` 直接画折线；SVG/PNG 由纯 Rust 导出（不引入新依赖）。
+  `egui_plot` 直接画折线；SVG/PNG 由纯 Rust 导出（不引入新依赖）；屏显与 SVG/PNG 共用
+  `results::CHART_PALETTE` / `chart_series_color` / `chart_series_color_hex` 单一 owner。
 - 检测器查询按 `interval = 1` 秒窗口（`time < 1` 时不查询，面板显示「仿真时间 ≥1s 后产生统计」）。
 - 结果面板可停靠在右侧；CSV 导出走 `result_api::dispatch`，与 socket `showSimulationResult` 同源；
   轨迹/排队写出文件名沿用 `<millis>-simQueue.csv` / `<millis>-simTrajectory.csv`。
