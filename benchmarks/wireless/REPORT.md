@@ -45,3 +45,4 @@
 - 只降 RSU 功率：Java 合并接受率 0.1300（与 base 的 0.1301 同量级；三次运行 0.1284–0.1316），Rust PHY 与 base 逐字节相同 ⇒ RSU `txPower` 不参与上行 BSM 接收。
 - Java 与 Rust 衰减形状一致；Rust 不含 MAC 排队/退避，接受率略高、时延 312 µs vs Java ~4 ms ⇒ 时延差不是传播公式差异。
 - 边界：Java 轨迹不可固定（独立重复以分布对照）；`match_mismatch` 见上；0 分母记 `na`；原始 CSV/JSON 在 `.scratch/b225/exp300/`（本机，不入库）。
+- 固化真实探针 fixture（T-1008 / TD-287）：`benchmarks/wireless/fixtures/highM_30s_ideal.txt` 与 `highM_30s_phy.txt` 为 `wireless_probe` 在 `runs/highM_decoded.xml` 上 30 s、0.1 s 步长的真实输出；`tests/test_wireless_bench.py` 对其做解析→规范化格式化往返断言，并检查公开 helper 均有 docstring。

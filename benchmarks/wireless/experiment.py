@@ -24,6 +24,7 @@ __all__ = ["run_probe", "main"]
 
 def run_probe(exe: str | Path, xml: str | Path, mode: str, end_time: float,
               timeout: float = 600.0) -> tuple[list[dict], float, str]:
+    """Run ``wireless_probe`` in ``mode`` and return (parsed_rows, wall_seconds, raw_stdout)."""
     env = clean_env()
     env["LS_WIRELESS_MODE"] = mode
     t0 = time.perf_counter()
@@ -36,6 +37,7 @@ def run_probe(exe: str | Path, xml: str | Path, mode: str, end_time: float,
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: run the full power-separation matrix and write ``summary.json``."""
     ap = argparse.ArgumentParser(description="Run OBU/RSU power-separation benchmark")
     ap.add_argument("--base", required=True)
     ap.add_argument("--out-dir", required=True)

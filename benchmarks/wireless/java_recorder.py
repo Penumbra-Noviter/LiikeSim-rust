@@ -38,6 +38,7 @@ def port_open(port: int) -> bool:
 
 
 def parse_net_info(decoded_net: str | Path, rsu_id: str | None = None) -> dict:
+    """Parse the single RSU position and OBU-equipped vehicle types from decoded XML."""
     root = ET.parse(decoded_net).getroot()
     matches = []
     for elem in root.iter("rsu"):
@@ -59,8 +60,70 @@ def parse_net_info(decoded_net: str | Path, rsu_id: str | None = None) -> dict:
     return {"rsu_id": matches[0][0], "rsu_x": matches[0][1], "rsu_y": matches[0][2], "obu_types": obu_types}
 
 
+def _validate_bsm_response(data: object, *, step: int, cursor: int,
+                           first_available: int | None) -> tuple[dict, int, int, bool]:
+    """Validate one ``getRsuReceivedBsms`` response and its RSU-cache sequence continuity.
+
+    Returns ``(response, messages, next_sequence, truncated)``. Missing keys (including an
+    empty dict), wrong types and discontinuous/gapped sequences fail loudly instead of
+    silently producing zero receptions.
+    """
+    if not isinstance(data, dict):
+        raise RuntimeError(f"getRsuReceivedBsms returned non-dict at step {step}")
+    if not isinstance(data.get("messages"), list):
+        raise RuntimeError(f"getRsuReceivedBsms missing messages list at step {step}: {data!r}")
+    for key in ("firstAvailableSequence", "nextSequence"):
+        value = data.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise RuntimeError(f"getRsuReceivedBsms invalid {key} at step {step}: {value!r}")
+    if not isinstance(data.get("truncated"), bool):
+        raise RuntimeError(f"getRsuReceivedBsms invalid truncated flag at step {step}")
+    first_seq, next_seq = data["firstAvailableSequence"], data["nextSequence"]
+    if first_available is not None and first_seq < first_available:
+        raise RuntimeError(
+            f"getRsuReceivedBsms firstAvailableSequence regressed at step {step}: "
+            f"{first_available} -> {first_seq}"
+        )
+    sequences = []
+    for msg in data["messages"]:
+        if not isinstance(msg, dict) or isinstance(msg.get("sequence"), bool) \
+                or not isinstance(msg.get("sequence"), int):
+            raise RuntimeError(f"getRsuReceivedBsms malformed message at step {step}: {msg!r}")
+        sequences.append(msg["sequence"])
+    if any(b <= a for a, b in zip(sequences, sequences[1:])):
+        raise RuntimeError(f"getRsuReceivedBsms non-increasing sequences at step {step}: {sequences}")
+    if sequences and sequences[0] <= cursor:
+        raise RuntimeError(
+            f"getRsuReceivedBsms sequence not after cursor at step {step}: "
+            f"cursor={cursor} first={sequences[0]}"
+        )
+    truncated = data["truncated"]
+    if not truncated and sequences and sequences[0] != cursor + 1:
+        raise RuntimeError(
+            f"getRsuReceivedBsms gap without truncation at step {step}: "
+            f"cursor={cursor} first={sequences[0]}"
+        )
+    if truncated and sequences and sequences[0] < first_seq:
+        raise RuntimeError(
+            f"getRsuReceivedBsms truncated response starts before firstAvailableSequence at step {step}: "
+            f"firstAvailable={first_seq} first_message={sequences[0]}"
+        )
+    expected_next = sequences[-1] if sequences else cursor
+    if next_seq != expected_next:
+        raise RuntimeError(
+            f"getRsuReceivedBsms nextSequence mismatch at step {step}: "
+            f"got {next_seq}, expected {expected_next}"
+        )
+    return data, data["messages"], next_seq, truncated
+
+
 def record_steps(client, out_dir: str | Path, net_info: dict, *, end_time: float,
                  step: float, rsu_id: str | None = None) -> dict:
+    """Record per-step vehicle positions and RSU BSM receptions, writing CSV/table/meta files.
+
+    Requires a vehicle attempt; validates the Java response schema and sequence continuity
+    (missing/empty responses, gaps and inconsistent cursors raise ``RuntimeError``).
+    """
     if not (math.isfinite(end_time) and math.isfinite(step) and end_time > 0 and step > 0):
         raise ValueError(f"invalid end_time/step: {end_time!r}/{step!r}")
     out_dir = Path(out_dir)
@@ -112,9 +175,9 @@ def record_steps(client, out_dir: str | Path, net_info: dict, *, end_time: float
             prev_pos = current_pos
             data = client.call_json("getRsuReceivedBsms", {
                 "rsuId": rsu_id, "afterSequence": cursor, "attributes": BSM_ATTRS})
-            if not isinstance(data, dict):
-                raise RuntimeError(f"getRsuReceivedBsms returned non-dict at step {k}")
-            for msg in data.get("messages", []):
+            data, messages, next_seq, is_truncated = _validate_bsm_response(
+                data, step=k, cursor=cursor, first_available=first_available)
+            for msg in messages:
                 seq, vid = int(msg["sequence"]), str(msg["vehicleId"])
                 gen, recv = float(msg["generationTimeSeconds"]), float(msg["receiveTimeSeconds"])
                 x, y = float(msg["x"]), float(msg["y"])
@@ -126,10 +189,9 @@ def record_steps(client, out_dir: str | Path, net_info: dict, *, end_time: float
                 stale += int(delay > 0.1)
                 received_count += 1
                 fr.write(f"{seq},{vid},{gen},{recv},{delay},{x},{y},{dist},{b},{int(match_ok)}\n")
-                cursor = max(cursor, seq)
-            cursor = max(cursor, int(data.get("nextSequence", cursor)))
-            truncated += int(bool(data.get("truncated", False)))
-            first_available = data.get("firstAvailableSequence", first_available)
+            cursor = next_seq
+            truncated += int(is_truncated)
+            first_available = data["firstAvailableSequence"]
             last_event_time = data.get("lastEventTimeSeconds", last_event_time)
     if attempts_count == 0:
         raise RuntimeError("no vehicle attempts recorded")
@@ -175,6 +237,7 @@ def record_run(net_encoded: str | Path, decoded_net: str | Path, out_dir: str | 
                end_time: float = 300.0, step: float = 0.1, port: int = 7000,
                rsu_id: str | None = None, java: str | Path = JAVA, jar: str | Path = JAR,
                timeout: float = 120.0) -> dict:
+    """Start a fresh Java process, run ``record_steps`` and return/write run metadata."""
     net_encoded, decoded_net, out_dir = Path(net_encoded), Path(decoded_net), Path(out_dir)
     java, jar = Path(java), Path(jar)
     for p in (net_encoded, decoded_net, java, jar):

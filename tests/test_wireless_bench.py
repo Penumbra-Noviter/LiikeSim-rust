@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import inspect
 import io
 import json
 import socket
@@ -171,7 +172,7 @@ class TestJavaRecorder(TestCase):
              "bsm": {"messages": [
                  {"sequence": 2, "vehicleId": "v1", "generationTimeSeconds": 0.2, "receiveTimeSeconds": 0.2004, "x": 15.0, "y": 20.0},
                  {"sequence": 3, "vehicleId": "v1", "generationTimeSeconds": 0.2, "receiveTimeSeconds": 0.31, "x": 30.0, "y": 20.0}],
-                 "nextSequence": 3, "firstAvailableSequence": 1, "truncated": True, "lastEventTimeSeconds": 0.31}},
+                 "nextSequence": 3, "firstAvailableSequence": 1, "truncated": False, "lastEventTimeSeconds": 0.31}},
         ]
 
     def test_parse_net_info(self) -> None:
@@ -197,7 +198,7 @@ class TestJavaRecorder(TestCase):
             out = Path(tmp)
             meta = java_recorder.record_steps(_FakeClient(self._steps()), out, info, end_time=0.2, step=0.1)
             self.assertEqual((meta["attempts"], meta["received"], meta["match_mismatch"]), (2, 3, 1))
-            self.assertEqual((meta["skipped_non_obu"], meta["delay_over_0_1s"], meta["truncated_any"]), (1, 1, 1))
+            self.assertEqual((meta["skipped_non_obu"], meta["delay_over_0_1s"], meta["truncated_any"]), (1, 1, 0))
             self.assertEqual((meta["next_sequence"], meta["rsu_id"]), (3, "RSU_1"))
             self.assertNotIn("v2", (out / "attempts.csv").read_text(encoding="utf-8"))
             self.assertEqual(len((out / "received.csv").read_text(encoding="utf-8").splitlines()), 4)
@@ -232,6 +233,73 @@ class TestJavaRecorder(TestCase):
             with self.assertRaises(RuntimeError):
                 java_recorder.record_steps(_FakeClient([{"t": 0.1, "vehicles": {}, "bsm": {}}]),
                                            out, info, end_time=0.1, step=0.1)
+
+    def test_record_steps_rejects_missing_messages_and_cursor_discontinuities(self) -> None:
+        info = {"rsu_id": "RSU_1", "rsu_x": 10.0, "rsu_y": 20.0, "obu_types": ["car"]}
+
+        def step(bsm, t=0.1):
+            return _FakeClient([{
+                "t": t,
+                "vehicles": {"v1": {"xCoordinate": 10.0, "yCoordinate": 20.0, "vehicleType": "car"}},
+                "bsm": bsm,
+            }])
+
+        msg = {"sequence": 1, "vehicleId": "v1", "generationTimeSeconds": 0.1,
+               "receiveTimeSeconds": 0.1003, "x": 10.0, "y": 20.0}
+        base = {"messages": [msg], "nextSequence": 1, "firstAvailableSequence": 1, "truncated": False}
+        bad_responses = [
+            {},
+            {"nextSequence": 0, "firstAvailableSequence": 1, "truncated": False},
+            {**base, "messages": "not-a-list"},
+            {**base, "messages": [msg], "nextSequence": "1"},
+            {**base, "messages": [msg], "firstAvailableSequence": None},
+        ]
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for index, bad in enumerate(bad_responses):
+                with self.assertRaises(RuntimeError, msg=f"case {index}: {bad!r}"):
+                    java_recorder.record_steps(step(bad), out / str(index), info, end_time=0.1, step=0.1)
+            # 非截断响应跳过序列号（cursor=0，首条=2）必须拒绝。
+            gap = {**base, "messages": [{**msg, "sequence": 2}], "nextSequence": 2}
+            with self.assertRaises(RuntimeError):
+                java_recorder.record_steps(step(gap), out / "gap", info, end_time=0.1, step=0.1)
+            # firstAvailableSequence 不得回退。
+            regress = [
+                {"t": 0.1, "vehicles": {"v1": {"xCoordinate": 10.0, "yCoordinate": 20.0, "vehicleType": "car"}},
+                 "bsm": {**base, "messages": [], "nextSequence": 0, "firstAvailableSequence": 2,
+                         "truncated": True}},
+                {"t": 0.2, "vehicles": {"v1": {"xCoordinate": 10.0, "yCoordinate": 20.0, "vehicleType": "car"}},
+                 "bsm": {**base, "messages": [], "nextSequence": 0, "firstAvailableSequence": 1}},
+            ]
+            with self.assertRaises(RuntimeError):
+                java_recorder.record_steps(_FakeClient(regress), out / "regress", info, end_time=0.2, step=0.1)
+            # 一致的截断响应仍可记录并计数。
+            truncated = step({**base, "messages": [{**msg, "sequence": 3}], "nextSequence": 3,
+                              "firstAvailableSequence": 3, "truncated": True})
+            meta = java_recorder.record_steps(truncated, out / "truncated", info, end_time=0.1, step=0.1)
+            self.assertEqual((meta["truncated_any"], meta["next_sequence"], meta["received"]), (1, 3, 1))
+
+    def test_real_probe_fixtures_parse_and_roundtrip(self) -> None:
+        fixtures = Path(__file__).resolve().parents[1] / "benchmarks/wireless/fixtures"
+        for mode in ("ideal", "phy"):
+            text = (fixtures / f"highM_30s_{mode}.txt").read_text(encoding="utf-8")
+            rows = analysis.parse_probe_table(text)
+            self.assertTrue(rows and sum(r["attempts"] for r in rows) > 0, mode)
+            self.assertEqual(
+                analysis.format_probe_table(rows, mode=mode, rsu="RSU_1", end_time=30, dt=0.1,
+                                            bin_m=10),
+                text,
+                f"{mode} fixture must roundtrip through the canonical formatter",
+            )
+
+    def test_public_wireless_helpers_have_docstrings(self) -> None:
+        for module in (analysis, variants, java_recorder, experiment):
+            for name in module.__all__:
+                obj = getattr(module, name)
+                self.assertTrue(inspect.getdoc(obj), f"{module.__name__}.{name} missing docstring")
+        for name, member in inspect.getmembers(analysis.BinAccumulator, inspect.isfunction):
+            if not name.startswith("_"):
+                self.assertTrue(inspect.getdoc(member), f"BinAccumulator.{name} missing docstring")
 
     def test_helpers(self) -> None:
         srv = socket.socket()

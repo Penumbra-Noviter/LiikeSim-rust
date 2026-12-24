@@ -73,6 +73,7 @@ def verify_only_power_changed(base: str, variant: str, tag: str, expected_change
 
 def generate(base_path: str | Path, out_dir: str | Path, *, low_power: str = "10.0",
              base_power: str = "23.0", expected_obu: int = 6, expected_rsu: int = 1) -> dict:
+    """Write base/obu_tx/rsu_tx decoded and base64 XML variants; return metadata."""
     base_path, out_dir = Path(base_path), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base_text = base_path.read_text(encoding="utf-8")

@@ -10,6 +10,7 @@ HEADER = "bin_start_m bin_end_m attempts accepted accept_rate mean_delay_us"
 
 
 def bin_of(x: float, y: float, rsu_x: float, rsu_y: float, bin_m: float = BIN_M) -> tuple[float, int]:
+    """Return ``(distance_m, bin_index)`` from a position to the RSU; reject non-finite inputs."""
     if not all(math.isfinite(v) for v in (x, y, rsu_x, rsu_y, bin_m)) or bin_m <= 0:
         raise ValueError("invalid position or bin width")
     d = math.hypot(x - rsu_x, y - rsu_y)
@@ -20,6 +21,7 @@ class BinAccumulator:
     """Count attempts and accepted BSMs per send-time distance bin."""
 
     def __init__(self, rsu_x: float, rsu_y: float, bin_m: float = BIN_M) -> None:
+        """Initialize an accumulator at the RSU position with the given bin width."""
         if not (math.isfinite(rsu_x) and math.isfinite(rsu_y) and math.isfinite(bin_m) and bin_m > 0):
             raise ValueError("invalid RSU position or bin width")
         self.rsu_x, self.rsu_y, self.bin_m = rsu_x, rsu_y, bin_m
@@ -28,11 +30,13 @@ class BinAccumulator:
         self._delay: dict[int, float] = {}
 
     def add_attempt(self, x: float, y: float) -> int:
+        """Record one send attempt at ``(x, y)`` and return its bin index."""
         b = bin_of(x, y, self.rsu_x, self.rsu_y, self.bin_m)[1]
         self._attempts[b] = self._attempts.get(b, 0) + 1
         return b
 
     def add_received(self, x: float, y: float, delay_s: float) -> int:
+        """Record one accepted BSM with a non-negative finite delay; return its bin index."""
         if not math.isfinite(delay_s) or delay_s < 0:
             raise ValueError(f"invalid reception delay: {delay_s!r}")
         b = bin_of(x, y, self.rsu_x, self.rsu_y, self.bin_m)[1]
@@ -41,6 +45,7 @@ class BinAccumulator:
         return b
 
     def rows(self) -> list[dict]:
+        """Return sorted per-bin rows with attempts, accepted, accept_rate and mean delay."""
         out = []
         for b in sorted(set(self._attempts) | set(self._accepted)):
             a, k = self._attempts.get(b, 0), self._accepted.get(b, 0)
@@ -53,6 +58,7 @@ class BinAccumulator:
 
 def format_probe_table(rows: list[dict], *, mode: str, rsu: str, end_time: float, dt: float,
                        bin_m: float = BIN_M) -> str:
+    """Render probe rows as the canonical text table consumed by :func:`parse_probe_table`."""
     lines = [f"# mode={mode} rsu={rsu} end_time={end_time} dt={dt} bin_m={bin_m}", HEADER]
     for r in rows:
         rate = "na" if r["accept_rate"] is None else f"{r['accept_rate']:.6f}"
@@ -62,6 +68,7 @@ def format_probe_table(rows: list[dict], *, mode: str, rsu: str, end_time: float
 
 
 def parse_probe_table(text: str) -> list[dict]:
+    """Parse a canonical probe table; reject malformed headers, rows and inconsistent rates."""
     body = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     if not body or body[0] != HEADER:
         raise ValueError("missing or malformed bin table header")
@@ -88,6 +95,7 @@ def parse_probe_table(text: str) -> list[dict]:
 
 
 def merge_tables(tables: list[list[dict]]) -> list[dict]:
+    """Pool per-bin counts/delay sums across tables and recompute rates."""
     attempts: dict[float, int] = {}
     accepted: dict[float, int] = {}
     delay_sum: dict[float, float] = {}
@@ -107,6 +115,7 @@ def merge_tables(tables: list[list[dict]]) -> list[dict]:
 
 
 def compare_tables(left: list[dict], right: list[dict]) -> list[dict]:
+    """Return per-bin left/right metrics and signed deltas (right minus left)."""
     lm, rm = {r["bin_start"]: r for r in left}, {r["bin_start"]: r for r in right}
     out = []
     for b in sorted(set(lm) | set(rm)):
@@ -129,4 +138,5 @@ def compare_tables(left: list[dict], right: list[dict]) -> list[dict]:
 
 
 def tables_equal(a: list[dict], b: list[dict]) -> bool:
+    """Return whether two tables contain the same rows regardless of input order."""
     return sorted(a, key=lambda r: r["bin_start"]) == sorted(b, key=lambda r: r["bin_start"])
