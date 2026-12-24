@@ -12,7 +12,8 @@ use egui_plot::{Line, Plot};
 
 use crate::chart_export::{write_chart, ChartFormat};
 use crate::results::{
-    chart_data, cycle_charts, cycle_csv_texts, ChartData, DetectorHistory, ResultSnapshot,
+    chart_data, chart_series_color, cycle_charts, cycle_csv_texts, ChartData, DetectorHistory,
+    ResultSnapshot,
 };
 
 /// 面板按钮触发的 worker 动作。
@@ -132,15 +133,6 @@ impl ResultsPanel {
         }
     }
 }
-
-const PALETTE: [Color32; 6] = [
-    Color32::from_rgb(110, 190, 255),
-    Color32::from_rgb(255, 170, 90),
-    Color32::from_rgb(120, 220, 150),
-    Color32::from_rgb(240, 110, 110),
-    Color32::from_rgb(190, 150, 250),
-    Color32::from_rgb(230, 190, 90),
-];
 
 /// 渲染停靠结果面板；返回需要主程序执行的 worker 动作（未点按钮为 `None`）。
 ///
@@ -374,10 +366,11 @@ fn chart_ui(ui: &mut egui::Ui, index: usize, chart: &ChartData) {
         if points.is_empty() {
             continue;
         }
+        let [r, g, b] = chart_series_color(series_index);
         lines.push((
             series.name.clone(),
             points,
-            PALETTE[series_index % PALETTE.len()],
+            Color32::from_rgb(r, g, b),
         ));
     }
     Plot::new(format!("result_chart_{index}"))

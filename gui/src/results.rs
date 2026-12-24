@@ -102,6 +102,29 @@ pub struct ResultSnapshot {
     pub cycle_analytics: CycleAnalytics,
 }
 
+/// 图表系列的统一调色板（屏显与 SVG/PNG 导出共用）。
+pub const CHART_PALETTE: [[u8; 3]; 8] = [
+    [31, 119, 180],
+    [255, 127, 14],
+    [44, 160, 44],
+    [214, 39, 40],
+    [148, 103, 189],
+    [140, 86, 75],
+    [227, 119, 194],
+    [127, 127, 127],
+];
+
+/// 按 series 下标取统一 RGB 颜色（循环使用调色板）。
+pub fn chart_series_color(index: usize) -> [u8; 3] {
+    CHART_PALETTE[index % CHART_PALETTE.len()]
+}
+
+/// 按 series 下标取统一 `#rrggbb` 文本颜色（SVG/图例用）。
+pub fn chart_series_color_hex(index: usize) -> String {
+    let [r, g, b] = chart_series_color(index);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 /// 一条图表曲线。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSeries {
@@ -611,6 +634,14 @@ mod tests {
             lane_no: 1,
         }];
         net
+    }
+
+    #[test]
+    fn chart_palette_is_the_single_series_color_owner() {
+        assert_eq!(chart_series_color(0), [31, 119, 180]);
+        assert_eq!(chart_series_color(7), [127, 127, 127]);
+        assert_eq!(chart_series_color(8), chart_series_color(0));
+        assert_eq!(chart_series_color_hex(2), "#2ca02c");
     }
 
     #[test]

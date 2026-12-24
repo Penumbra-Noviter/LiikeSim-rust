@@ -81,7 +81,7 @@ pub fn chart_to_svg(chart: &ChartData, width: u32, height: u32) -> String {
         ));
     }
     for (index, series) in chart.series.iter().enumerate() {
-        let color = palette_color(index);
+        let color = crate::results::chart_series_color_hex(index);
         let mut path = String::new();
         let mut started = false;
         for point in &series.points {
@@ -136,7 +136,7 @@ pub fn chart_to_png(chart: &ChartData, width: u32, height: u32) -> Result<Vec<u8
         [68, 68, 68],
     );
     for (index, series) in chart.series.iter().enumerate() {
-        let color = palette_rgb(index);
+        let color = crate::results::chart_series_color(index);
         let mut prev: Option<(f64, f64)> = None;
         for point in &series.points {
             if !point[0].is_finite() || !point[1].is_finite() {
@@ -249,26 +249,6 @@ fn escape_xml(text: &str) -> String {
         }
     }
     out
-}
-
-const PALETTE: [[u8; 3]; 8] = [
-    [31, 119, 180],
-    [255, 127, 14],
-    [44, 160, 44],
-    [214, 39, 40],
-    [148, 103, 189],
-    [140, 86, 75],
-    [227, 119, 194],
-    [127, 127, 127],
-];
-
-fn palette_rgb(index: usize) -> [u8; 3] {
-    PALETTE[index % PALETTE.len()]
-}
-
-fn palette_color(index: usize) -> String {
-    let [r, g, b] = palette_rgb(index);
-    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 struct PlotBox {
@@ -485,6 +465,20 @@ mod tests {
         assert!(svg.contains("<path d=\"M"));
         assert!(svg.contains("5号断面"));
         assert!(svg.ends_with("</svg>\n"));
+    }
+
+    #[test]
+    fn svg_colors_come_from_shared_palette() {
+        let mut chart = sample_chart();
+        chart.series.push(ChartSeries {
+            name: "6号断面".to_string(),
+            points: vec![[0.0, 0.0], [1.0, 1800.0], [2.0, 900.0]],
+        });
+        let svg = chart_to_svg(&chart, 800, 480);
+        assert!(svg.contains("stroke=\"#1f77b4\""), "series 0 must use shared palette");
+        assert!(svg.contains("stroke=\"#ff7f0e\""), "series 1 must use shared palette");
+        assert!(svg.contains("fill=\"#1f77b4\""));
+        assert!(svg.contains("fill=\"#ff7f0e\""));
     }
 
     #[test]
