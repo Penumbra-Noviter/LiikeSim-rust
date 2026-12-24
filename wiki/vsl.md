@@ -67,3 +67,24 @@
 - 沿用本实现整秒广播格点与生成时刻快照求值；不含 MAC 退避/重叠干扰/多 RSU（M3+）。
 
 源码依据与边界见 [ADR-30](../reference/adr.md#adr-30)；测试与实测见 `DEV_LOG.md` 批次 226。
+
+## PhyMac 模式（M3 / T-1013，批次 229；ADR-31）
+
+`LS_WIRELESS_MODE=phy_mac` 时 VSL 仍走 `VslControl.phy_vsl`（与 `phy` 同一 apply/clear 语义，
+实现体 `deliver_vsl_message` 与 `deliver_vsl_downlink` 共用），但触发与传输改由 M3 事件驱动：
+
+- **RSU 1 Hz**：`EventKind::RsuVsl` → 目标限速存在且 VSL 有效区非空才入队广播 DATA 帧
+  （帧长 `vsl_frame_bits(target)`；payload `AppContent::Vsl{limit_kmh}`），并在入队时记录
+  `rsu_has_broadcast` / `rsu_last_broadcast_kmh` / `last_broadcast_time`（由
+  `Simulator::advance_wireless_mac_events` 步末排空 outbox 回写，时刻 = 入队 tick）。
+- **传输**：共享信道 + MAC DIFS/退避（固定 6e6 duration；`energyDetectionThreshold_dBm=0.0`
+  源码事实）；SIR 通过后 `NetworkLayer` 按 `(src, seq)` 去重再交 `deliver_vsl_message`。
+- **OBU 10 Hz 清出**：由该 OBU 的 `EventKind::ObuBsm` 拍触发 `checkAndClearExpiredVsl`
+  （出区且持有效限速才清；车辆离网/不再装 OBU 时只丢弃逐车状态，不主动恢复共享车型上限）。
+- **已知实测现象（源码事实，未修补）**：RSU 默认 25 dBm + 行驶径向速度使 Doppler 噪声达到
+  `noiseFloor_mW×100`（-80 dBm）封顶，且 OBU 自身 BSM 并发发射在
+  `getOverlappingTransmissionsAtReceiver` 中不排除本节点发送 ⇒ 真实 `phy_mac` 步进下
+  OBU 接收 VSL 失效率高（highM 30 s 实测 `rx_delivered_obu_vsl=0`、`rx_sir_fail=11807`，
+  见 `benchmarks/wireless/REPORT.md` M3 节）。`phy` 模式的 VSL 路径不受影响。
+
+源码依据与边界见 [ADR-31](../reference/adr.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。

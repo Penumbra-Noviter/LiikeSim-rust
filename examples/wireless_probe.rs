@@ -50,8 +50,10 @@ fn main() {
         }
     };
     let mut sim = Simulator::new(net, DT);
-    let is_phy = sim.wireless_mode() == WirelessMode::Phy;
-    let mode = sim.wireless_mode().as_str();
+    let mode = sim.wireless_mode();
+    let mode_str = mode.as_str();
+    let is_phy = mode == WirelessMode::Phy;
+    let is_mac = mode == WirelessMode::PhyMac;
     let steps = (end_time / DT).round() as u64;
     let mut cursor = 0u64;
     let mut attempts: Vec<u64> = Vec::new();
@@ -65,8 +67,8 @@ fn main() {
         attempt_bin.clear();
         let now_bits = sim.current_time().to_bits();
         for sample in sim.vehicle_samples_from_step_ids() {
-            // PHY 只统计装 OBU 的发送者（`load_obu`）；Ideal 原实现不判 `load_obu`，按全车计。
-            if is_phy && !sample.vehicle.params.load_obu {
+            // PHY/PhyMac 只统计装 OBU 的发送者（`load_obu`）；Ideal 原实现不判 `load_obu`，按全车计。
+            if (is_phy || is_mac) && !sample.vehicle.params.load_obu {
                 continue;
             }
             let (x, y) = sample.x_y();
@@ -97,7 +99,7 @@ fn main() {
     }
 
     println!(
-        "# mode={mode} rsu={rsu_name} end_time={end_time} dt={DT} bin_m={BIN_M}"
+        "# mode={mode_str} rsu={rsu_name} end_time={end_time} dt={DT} bin_m={BIN_M}"
     );
     println!("bin_start_m bin_end_m attempts accepted accept_rate mean_delay_us");
     let max_bin = attempts.len().max(accepted.len());
@@ -121,6 +123,25 @@ fn main() {
         println!(
             "{start:.0} {:.0} {a} {k} {rate} {delay}",
             start + BIN_M
+        );
+    }
+    if is_mac {
+        let s = sim.phy_mac_stats().expect("phy_mac 模式必有统计面");
+        println!(
+            "# stats enqueued={} dropped_retry_exhausted={} tx_started={} rx_busy={} \
+rx_below_sensitivity={} rx_sir_fail={} rx_delivered_rsu_bsm={} rx_delivered_obu_vsl={} \
+nav_updates={} defer_nav={} defer_busy={}",
+            s.enqueued,
+            s.dropped_retry_exhausted,
+            s.tx_started,
+            s.rx_busy,
+            s.rx_below_sensitivity,
+            s.rx_sir_fail,
+            s.rx_delivered_rsu_bsm,
+            s.rx_delivered_obu_vsl,
+            s.nav_updates,
+            s.defer_nav,
+            s.defer_busy
         );
     }
 }

@@ -46,3 +46,43 @@
 - Java 与 Rust 衰减形状一致；Rust 不含 MAC 排队/退避，接受率略高、时延 312 µs vs Java ~4 ms ⇒ 时延差不是传播公式差异。
 - 边界：Java 轨迹不可固定（独立重复以分布对照）；`match_mismatch` 见上；0 分母记 `na`；原始 CSV/JSON 在 `.scratch/b225/exp300/`（本机，不入库）。
 - 固化真实探针 fixture（T-1008 / TD-287）：`benchmarks/wireless/fixtures/highM_30s_ideal.txt` 与 `highM_30s_phy.txt` 为 `wireless_probe` 在 `runs/highM_decoded.xml` 上 30 s、0.1 s 步长的真实输出；`tests/test_wireless_bench.py` 对其做解析→规范化格式化往返断言，并检查公开 helper 均有 docstring。
+
+## M3 `phy_mac` 实测（T-1014，批次 229，2026-12-25）
+
+- 测量日期：2026-12-25；测量时 HEAD `6eda23b0ee0ae03d7f720f7c17368a64badb11ba`（批次 229 起点 `8395a71`；本批最终合并提交见 `TO-TICKETS.md` 批次 229 归档）。
+- 输入：`runs/highM_decoded.xml`；`end_time=30 s`、`dt=0.1 s`、`bin_m=10`；`LS_WIRELESS_SEED` 默认值。命令（每模式先 `cargo build --release --locked --example wireless_probe`）：
+  `$env:LS_WIRELESS_MODE='phy_mac'; target\release\examples\wireless_probe.exe runs\highM_decoded.xml 30.0`
+- 口径：attempts = 每步在网且装 OBU 车辆（与 `phy` 同）；accepted = 该步进入 RSU BSM 缓存的记录数（按 BSM 自带坐标/生成时刻回箱）；延迟 = `receive_time − generation_time`（含 MAC DIFS/退避等待）；`# stats` 行来自 `Simulator::phy_mac_stats()`（字段口径见 `CODE_WIKI.md` / `src/sim/wireless_mac.rs::PhyMacStats`）。fixture = `benchmarks/wireless/fixtures/highM_30s_phy_mac.txt`（解析→规范化往返覆盖于 `tests/test_wireless_bench.py`）。
+
+### ① highM 30 s：三模式同输入对照
+
+| 模式 | attempts | accepted | accept_rate | mean_delay_us | wall_ms（3 次） |
+|---|---:|---:|---:|---:|---|
+| ideal | 2336 | 1148 | 0.491438 | 0.000 | 15.8 / 15.1 / 23.5 |
+| phy（M2 基线） | 2336 | 324 | 0.138699 | 312.114 | 16.0 / 15.7 / 16.1 |
+| **phy_mac（M3）** | 2336 | 302 | 0.129281 | 2835.894 | **175.1 / 177.1 / 176.2** |
+
+- `phy_mac` 的 `# stats`：`enqueued=2336 dropped_retry_exhausted=0 tx_started=2336 rx_busy=3165 rx_below_sensitivity=6609 rx_sir_fail=11807 rx_delivered_rsu_bsm=302 rx_delivered_obu_vsl=0 nav_updates=16903 defer_nav=78108 defer_busy=1996`。
+- 读法（实测，不作因果/收益宣称）：`enqueued` 与 attempts 同数（每车每步一条 BSM）；302 条经 SIR 通过并按到达序入 RSU 缓存，接受率 0.129 低于 `phy` 的 0.139（MAC 退避/NAV/重叠干扰引入竞争与丢弃；`rx_busy`/`rx_sir_fail` 分别为 3165 / 11807）；平均时延 2.84 ms 含 DIFS/退避等待（`phy` 无 MAC 仅 0.312 ms）；墙钟约 176 ms vs 16 ms（事件时钟 + 共享信道 + MAC 状态机开销，30 s 仿真绝对耗时仍 <0.2 s）。`phy_mac` 与 `phy` **不逐包、不逐值对齐 Java**；本表只说明 Rust 内部模式差异。
+
+### ② 密度梯度（构造合成直路 + 低速 OBU 车群；本机证据脚本 `.scratch/m3-kickoff-20261225/density_probe.py`）
+
+构造：单直路 1000 m/2 车道（限速 30 m/s）、RSU 位于 `(30, 0)`、车辆类型 `maxSpeed=1.0 / normSpeed=0.5 / desiredSpeed=0.5 / loadOBU=true`、XML `carInput volume` 取 10/150/200/400/1600（30 s 窗口内 attempts = 31/333/484/704/824 ≈ 1/11/16/23/27 辆在网 OBU × ~30 步；**未能达到 40 辆档**——低速单路在 30 s 窗口的排队长/生成节律上限；档位仅作事件量/耗时梯度，不等同于精确 N=1/5/10/20/40）：
+
+| volume | attempts（phy/phy_mac） | accepted phy | accepted phy_mac | accept_rate phy / phy_mac | wall_ms phy / phy_mac | phy_mac stats（enqueued / rx_sir_fail / nav_updates / defer_nav） |
+|---:|---:|---:|---:|---|---|---|
+| 10 | 31 / 31 | 28 | 29 | 0.9032 / 0.9355 | 8.8 / 10.0 | 31 / 2 / 31 / 0 |
+| 150 | 333 / 333 | 325 | 323 | 0.9760 / 0.9700 | 9.4 / 17.5 | 333 / 10 / 639 / 1161 |
+| 200 | 484 / 484 | 468 | 470 | 0.9669 / 0.9711 | 10.1 / 24.6 | 484 / 14 / 1256 / 6723 |
+| 400 | 704 / 704 | 682 | 689 | 0.9688 / 0.9787 | 10.7 / 32.7 | 704 / 16 / 2116 / 10371 |
+| 1600 | 824 / 824 | 804 | 797 | 0.9757 / 0.9672 | 10.8 / 33.8 | 824 / 27 / 2636 / 7171 |
+
+- 读法：随车群档位上移，`phy_mac` 事件量（enqueued/tx）线性增长、墙钟约 10→34 ms；`rx_sir_fail` 2→27、`nav_updates` 31→2636、`defer_nav` 0→10371（NAV 推迟随密度上升，与共享信道竞争一致）；接受率在 0.935–0.979 间波动（该构造下车距近、RSU 位于起始段、无 RSU 下行 VSL 参与），**不宣称单调性或因果收益**。
+- 与 `phy` 对照：同输入 attempts 完全一致；接受率同量级、两模式各有高低（差异来自 MAC 退避/NAV/SIR 干扰与随机流，样本量小不做显著性结论）；`phy_mac` 墙钟约为 `phy` 的 1.1–3.5×（事件时钟 + MAC 状态机）。
+
+### ③ 边界与不复现声明
+
+- 本报告所有数字为上述机器/上述 HEAD 的单次或 3 次实测；`LS_WIRELESS_SEED` 固定默认值。
+- 不含 Java 在线对拍（M5）；不含路由/OLSR/编码（M4）；密度档为合成场景，不是验收判定器。
+- 已知高失效率现象（`rx_delivered_obu_vsl=0`）：RSU 默认 25 dBm 下 RSU→OBU 接收叠加 Doppler 噪声封顶（-80 dBm）与 OBU 自身 BSM 并发发射不排除（`Channel.getOverlappingTransmissionsAtReceiver` 源码语义）+ `energyDetectionThreshold_dBm=0.0` ⇒ VSL 广播在真实步进中很难成功；属源码事实保留，不在 M3 修补，留给后续评审决策。
+

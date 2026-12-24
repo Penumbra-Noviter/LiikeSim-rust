@@ -668,3 +668,18 @@
 - 明确不含：MAC DIFS/退避/竞争（M3）、多 RSU/其它下行发送者、路由/OLSR/编码（M4）；不逐包对齐 Java `receiveTime`。默认 Ideal 仍逐字节不变（G1 兜底）。
 
 **证伪面**：① 默认模式或 `LS_WIRELESS_MODE` 未知值若改变 G1 轨迹/字节数 ⇒ 判错；② 只改 OBU `txPower` 或只改 RSU `sensitivityr` 不改变 PHY 接收集合 ⇒ 判错；③ `receive_time − generation_time` 与 `d/c + 1872/phyRate` 不符、到达序未按 `(receive_time, 提交序)`、发送车退出误撤在途事件 ⇒ 判错；④ 改 `LS_WIRELESS_SEED` 影响车流轨迹、或改 `LS_SEED` 影响无线抽样序列 ⇒ 判错；⑤ 灵敏度/SIR 边界（等于门限）误判：`rx == sensitivity` 必须**接收**（`<` 才丢）、`SIR == minSIR` 必须接收（`>=`）；⑥ M2b 下行：只改 RSU `txPower` 不改变区内接收/应用集合、或只改 OBU `txPower` 反而改变下行 ⇒ 判错；区外广播误 apply、离开区未在 10 Hz 清出、丢包未保持旧值、重进区未重收、车辆退出仍交付在途事件、`vsl_frame_bits`/到达公式不符 ⇒ 判错。
+
+<a id="adr-31"></a>
+
+### ADR-31：M3 无线通信 `phy_mac`——全节点共享信道、MAC 状态机与应用交付（T-1010–T-1014，批次 229，2026-12-25）
+
+**背景**：ADR-30 的 `phy` 只建模单 RSU 上下行传播/判决，无 MAC 退避、其它节点重叠干扰、NAV、握手与应用交付统计；M3 要在**不改默认 Ideal、不改 `phy` 行为/测试**的前提下提供完整全节点无线机制（`phy_mac`），并与 M2 同输入可比。
+
+**最终选择**：新增模式值 `LS_WIRELESS_MODE=phy_mac`（开关数不变；`ideal` 默认、`phy` 保持；`is_phy()` 仍只代表 `phy`）。新模块 `src/sim/wireless_mac.rs` + `wireless_mac/channel.rs`：`WirelessMacControl` 持有模式、独立无线 RNG（`LS_WIRELESS_SEED`，不碰 `Simulator.rng`/M2 RNG）、`BTreeMap<(EventTime, 插入序)>` 事件队列、`BTreeMap` 节点表（OBU 每车 + 启用 RSU）；周期事件 OBU BSM 0.1 s / RSU VSL 1.0 s / 双 MAC tick 0.01 s（`NodeV2X.activate` 两次）；`advance_to` 严格 `<`（`CommClock.runUntil`）、同刻按插入序、alive 守卫（节点注销/新代次丢弃在途事件）、每事件前 `Channel.cleanup`（`end_time < now`）。PHY：全节点广播/单播 `RxStart`、传播链 LogDistance→Shadowing(σ=4)→Nakagami(2,1)、灵敏度 `<` 丢、重叠干扰 SIR `>=` 收（`getOverlappingTransmissionsAtReceiver` 闭区间 + `distance <= interferenceRange` + Doppler）、NAV 仅可达节点（`computeRxPower >= sensitivity`）、物理载波侦听（`noiseFloor_mW` + 干扰距离内活跃传输功率 `<` 门限）。MAC：`MacState` 七态、DIFS=5.8e-5/slot=1.3e-5/SIFS=3.2e-5、CWmin=15/CWmax=1023、RTS 阈值 1500 bit（严格 `>`）、重试上限 DATA=4/RTS=7（源码 `tick` 恒传 `needRtsCts=false` ⇒ 实际恒 DATA 4）、RTS/CTS/ACK 160 bit、广播 DATA 发送开始出队、单播 ACK/CTS 超时重传。应用：`MacFrame.payload`（`Bsm`/`Vsl`）、网络层 `(src, seq)` 去重（`seen_packets`）、RSU BSM 到达序入缓存（`deliver_bsm`）、OBU VSL `deliver_vsl_message`（与 M2 `deliver_vsl_downlink` 同体）、OBU 10 Hz `checkAndClearExpiredVsl`（离网只丢逐车状态不恢复共享上限）、RSU 1 Hz 目标+区门控入队与入队时刻记账；`AppAction` outbox 在 `Simulator::advance_wireless_mac_events` 步末按入队序排空；公开只读 `PhyMacStats` + `Simulator::phy_mac_stats()`（非 `phy_mac` 返回 `None`）。
+
+**源码事实保留（不修补、测试锁定）**：① `PhyLayer` 6 参构造未赋值 `energyDetectionThreshold_dBm` ⇒ **0.0 dBm**（非 `config.properties` 的 -85）；② 每节点双 MAC tick 流（同拍偏移随机）；③ `MacLayer.responseFrameSizeBits=112`、ACK/CTS 896 bit；④ `MacFrame.setDuration` 固定 6e6 bps：DATA=`size/6e6+SIFS+896/6e6`、RTS=`2*160/6e6+3*SIFS+2*896/6e6`（`MacFrame.java:41`）、CTS=`2*160/6e6+2*SIFS+896/6e6`、ACK=0；⑤ `tick` 恒传 `needRtsCts=false` ⇒ RTS 重试也按 DATA 上限 4；⑥ 重试耗尽分支不重置 `macState`；⑦ ACK 帧 sequence 恒 0（`MacLayer.java:110`）⇒ 首帧（seq 0）后单播 ACK 永不匹配、第二帧起重试耗尽；⑧ 干扰列表不排除本节点自身发送，RSU 默认 25 dBm + 行驶 Doppler 封顶（-80 dBm）⇒ 真实步进下 OBU 收 VSL 失效率高（实测 `rx_delivered_obu_vsl=0`）。以上在代码注释/测试/`benchmarks/wireless/REPORT.md` M3 节具名；M4 单播/路由接入前须评审决策。
+
+**代价与边界**：`phy_mac` 仅在显式模式激活，默认 Ideal 与 `phy` 输出/fixture/测试不变（G1 逐字节 `447232A8…0EAB`）；`phy_mac` 不逐包/逐值对齐 Java（RNG 不可播种、同刻顺序与传播快照口径不同），只做内部三模式与构造场景实测（`wireless_probe` `# stats`）；事件时钟开销使 highM 30 s 墙钟约 176 ms（`phy` ~16 ms）；`MacFrame` 应用载荷只建模 BSM/VSL 语义（VSL 帧长同 `vsl_frame_bits`，不构造 Java 文本串）；不含路由/OLSR/编码（M4）、不含 Java 在线对拍（M5）；M3 未新增 `LS_*`（仍 42），`Cargo.toml/lock` 零 diff。
+
+**证伪面**：① 改 `ideal`/`phy` 任一输出或 G1 字节 ⇒ 判错；② 同种子两次 `phy_mac` 输出/统计不一致，或 `LS_WIRELESS_SEED` 改变车流轨迹 ⇒ 判错；③ 灵敏度/`SIR`/RTS 阈值/NAV 边界错（等于门限误判、`>` 写成 `>=`、NAV 未到期提前发）⇒ 判错；④ `(src,seq)` 去重失效、BSM `receive_time` 不在到达时刻、OBU 离区不清出 ⇒ 判错；⑤ `setDuration` 固定 6e6 / RTS 3 个 SIFS / ACK duration 0 不符 ⇒ 判错；⑥ 非 `phy_mac` 暴露 `PhyMacStats` 或读取改变输出 ⇒ 判错。
+

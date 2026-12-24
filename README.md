@@ -9,11 +9,11 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- **当前无活跃工单、技术债候选 0 条**；批次 228 已消费 TD-284～TD-288，无线通信第一切片（T-995～T-998）已归档；M3 待后续立项。任务状态以 `TO-TICKETS.md` / `TECH_DEBT.md` 为准，历史见 `DEV_LOG.md`。
+- **当前无活跃工单、技术债候选 0 条**；批次 228 已消费 TD-284～TD-288；无线通信 `phy`（T-995～T-998，M1/M2）与 **M3 `phy_mac`（T-1010–T-1014，批次 229）已完成并归档**（`LS_WIRELESS_MODE=ideal|phy|phy_mac`；默认 `ideal` 不变）；M4 路由/编码、M5 联合对拍待后续立项。任务状态以 `TO-TICKETS.md` / `TECH_DEBT.md` 为准，历史见 `DEV_LOG.md`。
 
 ## 范围与边界
 
-- **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM、无线通信（Ideal/PHY 第一切片）；`--dt` 默认 0.1 s（允许 `0 < dt < 1 − 1e-9` 的任意步长，非整除步长亦按累计步数计时）；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
+- **支持**：base64 包装的路网 XML；Krauss 跟驰、LC2013 换道、zipper 合流、信号相位、VSL、BSM、无线通信（Ideal / PHY / M3 `phy_mac` 全节点共享信道+MAC 状态机）；`--dt` 默认 0.1 s（允许 `0 < dt < 1 − 1e-9` 的任意步长，非整除步长亦按累计步数计时）；结果落盘默认 `C:\simfiles\`（`--result-dir` 可覆盖）。
 - **GUI**：原版 JavaFX 桌面程序未逐控件复刻；独立 `gui/` crate 提供 Rust 原生查看器、运行期控制、结果分析、实验任务与 G4 路网编辑。画布拖动节点联动路段端点仍未实现（拓扑决策见 `research/gui-topology-decision.md`）。
 - **模型验证适用范围**：默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网不做准确度声称，只做可复现性与独立边界/协议语料对照（`tools/model_validation.py`，报告见 `benchmarks/model_validation/REPORT.md`）。
 

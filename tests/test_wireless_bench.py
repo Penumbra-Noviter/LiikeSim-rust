@@ -281,14 +281,21 @@ class TestJavaRecorder(TestCase):
 
     def test_real_probe_fixtures_parse_and_roundtrip(self) -> None:
         fixtures = Path(__file__).resolve().parents[1] / "benchmarks/wireless/fixtures"
-        for mode in ("ideal", "phy"):
+        for mode in ("ideal", "phy", "phy_mac"):
             text = (fixtures / f"highM_30s_{mode}.txt").read_text(encoding="utf-8")
             rows = analysis.parse_probe_table(text)
             self.assertTrue(rows and sum(r["attempts"] for r in rows) > 0, mode)
+            if mode == "phy_mac":
+                stats = [ln for ln in text.splitlines() if ln.startswith("# stats ")]
+                self.assertEqual(len(stats), 1, "phy_mac fixture must carry one # stats line")
+                table_text = "\n".join(ln for ln in text.splitlines()
+                                       if not ln.startswith("# stats ")) + "\n"
+            else:
+                table_text = text
             self.assertEqual(
                 analysis.format_probe_table(rows, mode=mode, rsu="RSU_1", end_time=30, dt=0.1,
                                             bin_m=10),
-                text,
+                table_text,
                 f"{mode} fixture must roundtrip through the canonical formatter",
             )
 
