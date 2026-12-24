@@ -1,5 +1,7 @@
 # highM 固定限速响应实验
 
+[实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr.md#adr-25)
+
 实验设计见 [PLAN.md](PLAN.md)。使用仓库根目录运行，建议 Python 3.12，仿真与重放只依赖仓库已有 Rust 工具链。训练客户端依赖本机配套训练程序和它的 Python 环境，未随本仓库分发。
 
 ## Rust 需求场景库（T-972）
