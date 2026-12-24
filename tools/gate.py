@@ -5,8 +5,8 @@
 污染、G1 哈希曾被手抄错）。**手抄的数字不是判据** ⇒ 硬常量全部写成本文件顶部常量、一个都不从文档读：
 否则文档漂移时判据跟着漂，等于没判据。
 
-`--fast`（提交前 ≈30 s）= build → warnings → tests → doc_sync；`--full`（收尾，并发默认 4 路）=
-`--fast` 四段 + g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
+`--fast`（提交前 ≈30 s）= build → warnings → tests → python → doc_sync；`--full`（收尾，并发默认 4 路）=
+`--fast` 五段 + g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
 **`--fast` 明确不含变更量核算**：`churn` 读
 `git show --numstat HEAD`（**本票 commit**），而 `--fast` 是**提交前**跑的 —— 那时该 commit 还不存在，
 读到的是上一票的改动面，只会得到「看起来核算过」的假绿（`AGENTS.md` §4 第 8 条末段要求的分工）。
@@ -235,7 +235,7 @@ CORPORA: tuple[str, ...] = (
     _M1, "tools/golden/m2_signals.json", _M3, _DCP, "tools/golden/m4_datacapture/m4_empty.json",
     "tools/golden/m5_obstacles/m5_obstacles.json", "tools/golden/m6_people_nmv/m6_people_nmv.json")
 
-SEGMENTS_FAST = ("build", "warnings", "tests", "doc_sync")
+SEGMENTS_FAST = ("build", "warnings", "tests", "python", "doc_sync")
 SEGMENTS_EXTRA = ("g1", "proto_smoke", "corpora", "bands", "self_test", "switches", "deps", "churn",
                   "api_surface")
 SEGMENTS_FULL = SEGMENTS_FAST + SEGMENTS_EXTRA
@@ -724,6 +724,13 @@ def _persist_test_log(root: Path, log_dir: Path, output: str, verdict: Verdict) 
     except OSError:
         return None
     return path
+
+
+def _python_tests(root: Path, verbose: bool) -> Verdict:
+    """`python` 段：unittest 自动发现 `tests/test_*.py`（TD-283；实验契约回归可阻断）。"""
+    rc, out = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests",
+                    "-p", "test_*.py"], root, verbose)
+    return judge_exit("python", "exit 0（tests/ 全部 unittest 自动发现）", rc, out)
 
 
 def _tests(root: Path, log_dir: Path, verbose: bool) -> Verdict:
@@ -1341,7 +1348,7 @@ def _self_check() -> int:
     也不是判据失效）⇒ 打 `[BROKEN]` 并返回 1，且用**独立**的汇总句，否则拼错名字会永远被判成
     「样本过期」而把真失效盖住。
 
-    另锁三条**结构性**事实（不是判据，是脚本的存在理由）：`--fast` 恰好四段、`--full` = `--fast` + 追加
+    另锁三条**结构性**事实（不是判据，是脚本的存在理由）：`--fast` 恰好五段、`--full` = `--fast` + 追加
     段（⇒ 变更量核算不在 `--fast` 里）、语料常量份数与 [`CORPUS_COUNT`] 一致（§4 第 6 条「清单一处」）。
     """
     bad = 0
@@ -1371,7 +1378,7 @@ def _self_check() -> int:
             continue
         print(f"[FAIL] {label}: 实得 {got}，期望 {want}", file=sys.stderr)
         bad += 1
-    if SEGMENTS_FAST != ("build", "warnings", "tests", "doc_sync") \
+    if SEGMENTS_FAST != ("build", "warnings", "tests", "python", "doc_sync") \
             or set(SEGMENTS_FULL) != set(SEGMENTS_FAST) | set(SEGMENTS_EXTRA) \
             or len(set(CORPORA)) != CORPUS_COUNT or len(CORPORA) != CORPUS_COUNT \
             or "api_surface" not in SEGMENTS_EXTRA or "api_surface" in SEGMENTS_FAST:
@@ -1427,7 +1434,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true",
                       help="提交前：cargo build --release --locked + warning 计数 + "
-                           "cargo test --release --locked（全 target）+ doc_sync --check")
+                           "cargo test --release --locked（全 target）+ unittest 自动发现 + doc_sync --check")
     mode.add_argument("--full", action="store_true",
                       help="收尾：--fast 全部 + G1 + proto_smoke + 7 份语料 + 带自检/指纹 + 判据自检 "
                            "+ 变更量核算 + public API 面守卫（独立段并发执行，--jobs 控制并发度）")
@@ -1490,6 +1497,7 @@ def main(argv: list[str] | None = None) -> int:
         # 加 `--lib` 会把它们静默排除在门禁之外（`td-cleanup` 修复轮实测：4 条从未被跑过）。
         # `tests` 实际走下方串行路径（早停语义）；这里保留同一定义，免得两处调用点各写一份。
         "tests": lambda: _tests(root, log_dir, args.verbose),
+        "python": lambda: _python_tests(root, args.verbose),
         "doc_sync": lambda: judge_exit("doc_sync", "exit 0（机械标记与文件引用一致）", *_run(
             doc_cmd, root, args.verbose)),
         "g1": lambda: _g1(root, tmp, args.verbose, args.expect_g1, args.expect_g1_bytes),
