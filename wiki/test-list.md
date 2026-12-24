@@ -1099,25 +1099,25 @@
 
 #### `src/sim/vsl.rs`
 
-- 954 `trim_bsms_drops_oldest_when_over_capacity`
-- 968 `rsu_set_speed_limit_seam_owns_validation_and_texts`
-- 1051 `build_vsl_zone_tail_is_capped_at_100m`
-- 1081 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
-- 1091 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
-- 1122 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
-- 1142 `bsm_carries_source_attribute_set`
-- 1187 `vsl_control_default_equals_a_fresh_round`
-- 1256 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
-- 1316 `rsu_status_struct_fields_follow_the_source_state`
-- 1397 `phy_vsl_applies_on_downlink_and_records_broadcast`
-- 1418 `phy_vsl_downlink_loss_keeps_old_value_then_tx_power_restores_update`
-- 1439 `phy_vsl_outside_zone_ignores_then_entering_applies`
-- 1460 `phy_vsl_leaving_zone_clears_at_10hz_and_reentry_reapplies`
-- 1494 `phy_vsl_vehicle_exit_prunes_state_and_reset_clears_everything`
-- 1519 `phy_vsl_disabled_rsu_does_not_broadcast_or_apply`
-- 1543 `phy_vsl_clear_keeps_other_vehicle_state_but_restores_shared_cap`
-- 1571 `phy_vsl_in_flight_downlink_drops_when_receiver_vehicle_exits`
-- 1591 `phy_vsl_in_flight_downlink_still_delivers_after_rsu_disabled`
+- 980 `trim_bsms_drops_oldest_when_over_capacity`
+- 994 `rsu_set_speed_limit_seam_owns_validation_and_texts`
+- 1077 `build_vsl_zone_tail_is_capped_at_100m`
+- 1107 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
+- 1117 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
+- 1148 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
+- 1168 `bsm_carries_source_attribute_set`
+- 1213 `vsl_control_default_equals_a_fresh_round`
+- 1282 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
+- 1342 `rsu_status_struct_fields_follow_the_source_state`
+- 1423 `phy_vsl_applies_on_downlink_and_records_broadcast`
+- 1444 `phy_vsl_downlink_loss_keeps_old_value_then_tx_power_restores_update`
+- 1465 `phy_vsl_outside_zone_ignores_then_entering_applies`
+- 1486 `phy_vsl_leaving_zone_clears_at_10hz_and_reentry_reapplies`
+- 1520 `phy_vsl_vehicle_exit_prunes_state_and_reset_clears_everything`
+- 1545 `phy_vsl_disabled_rsu_does_not_broadcast_or_apply`
+- 1569 `phy_vsl_clear_keeps_other_vehicle_state_but_restores_shared_cap`
+- 1597 `phy_vsl_in_flight_downlink_drops_when_receiver_vehicle_exits`
+- 1617 `phy_vsl_in_flight_downlink_still_delivers_after_rsu_disabled`
 
 #### `src/sim/wireless.rs`
 
@@ -1149,47 +1149,54 @@
 
 #### `src/sim/wireless_mac/channel.rs`
 
-- 646 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
-- 678 `on_rx_start_rx_busy_when_already_receiving`
-- 702 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
-- 740 `interference_outside_range_is_not_counted`
-- 765 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 803 `nav_is_written_only_for_tx_reachable_nodes`
-- 828 `physical_carrier_sense_uses_energy_detection_threshold_zero`
-- 861 `shadow_cache_reuses_until_positions_move`
-- 885 `deterministic_replay_and_seed_isolation_for_channel`
-- 907 `unicast_only_schedules_target_and_missing_target_is_not_sent`
-- 931 `frame_duration_matches_fixed_six_mbps_java_formula`
+- 678 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
+- 710 `on_rx_start_rx_busy_when_already_receiving`
+- 734 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
+- 772 `interference_outside_range_is_not_counted`
+- 797 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 835 `nav_is_written_only_for_tx_reachable_nodes`
+- 860 `physical_carrier_sense_uses_energy_detection_threshold_zero`
+- 893 `shadow_cache_reuses_until_positions_move`
+- 917 `deterministic_replay_and_seed_isolation_for_channel`
+- 939 `unicast_only_schedules_target_and_missing_target_is_not_sent`
+- 963 `frame_duration_matches_fixed_six_mbps_java_formula`
 
 #### `src/sim/wireless_mac.rs`
 
-- 1151 `advance_to_uses_strict_less_than_boundary`
-- 1169 `same_instant_events_dispatch_in_insertion_order`
-- 1196 `application_and_mac_periodic_timers_match_java_schedule`
-- 1247 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
-- 1276 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
-- 1301 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
-- 1331 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
-- 1359 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
-- 1390 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
-- 1431 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
-- 1462 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
-- 1486 `reset_restores_initial_state_and_replay_matches_fresh_sim`
-- 1533 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
-- 1556 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 1605 `empty_node_set_steps_are_harmless`
-- 1674 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
-- 1698 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
-- 1729 `unicast_small_data_direct_and_ack_completes`
-- 1746 `unicast_large_data_uses_rts_cts_ack_handshake`
-- 1766 `rts_threshold_is_strictly_greater_than_1500_bits`
-- 1777 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
-- 1801 `retry_exhaustion_drops_unicast_data_after_four_attempts`
-- 1824 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
-- 1845 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
-- 1869 `ack_is_scheduled_sifs_after_data_reception_end`
-- 1886 `broadcast_queue_chains_next_frame_after_first_tx_end`
-- 1901 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
+- 1431 `advance_to_uses_strict_less_than_boundary`
+- 1449 `same_instant_events_dispatch_in_insertion_order`
+- 1476 `application_and_mac_periodic_timers_match_java_schedule`
+- 1527 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
+- 1556 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
+- 1581 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
+- 1611 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
+- 1639 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
+- 1670 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
+- 1711 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
+- 1742 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
+- 1766 `reset_restores_initial_state_and_replay_matches_fresh_sim`
+- 1813 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
+- 1836 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
+- 1885 `empty_node_set_steps_are_harmless`
+- 1954 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
+- 1978 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
+- 2009 `unicast_small_data_direct_and_ack_completes`
+- 2026 `unicast_large_data_uses_rts_cts_ack_handshake`
+- 2046 `rts_threshold_is_strictly_greater_than_1500_bits`
+- 2057 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
+- 2081 `retry_exhaustion_drops_unicast_data_after_four_attempts`
+- 2104 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
+- 2125 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
+- 2149 `ack_is_scheduled_sifs_after_data_reception_end`
+- 2166 `broadcast_queue_chains_next_frame_after_first_tx_end`
+- 2181 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
+- 2257 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
+- 2285 `network_dedup_drops_repeated_source_sequence`
+- 2306 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
+- 2342 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
+- 2375 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
+- 2404 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
+- 2422 `defer_nav_and_tx_counters_visible_through_stats_accessor`
 
 #### `src/vehicle_api.rs`
 
@@ -1261,5 +1268,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1080** 个测试。
+共 **1087** 个测试。
 <!-- doc_sync:end -->

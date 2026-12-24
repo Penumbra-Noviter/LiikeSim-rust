@@ -25,10 +25,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use self::channel::{
-    ActiveTx, CHANNEL_ID, ChannelState, DIFS_SECS, DeliveredRx, FrameType, MacFrame, NodeState,
-    ReceiverSelector, SIFS_SECS, SLOT_TIME_SECS,
+    ActiveTx, AppContent, CHANNEL_ID, ChannelState, DIFS_SECS, DeliveredRx, FrameType, MacFrame,
+    NodeState, ReceiverSelector, SIFS_SECS, SLOT_TIME_SECS,
 };
-use super::wireless::WirelessMode;
+use super::Bsm;
+use super::wireless::{BSM_FRAME_BITS, WirelessMode, vsl_frame_bits};
 use super::Simulator;
 
 mod channel;
@@ -269,13 +270,14 @@ pub(super) struct MacNode {
     pub(super) mac_state: MacState,
     /// 待发帧队列（`MacLayer.pendingData`）。
     pub(super) pending_data: VecDeque<MacFrame>,
-    /// 发送端帧序号计数（`MacLayer.sequenceCounter`；入队后自增）。T-1013 应用层接线前仅测试消费。
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 发送端帧序号计数（`MacLayer.sequenceCounter`；入队后自增）。
     pub(super) sequence_counter: u32,
     /// 当前正在发送的数据帧（`MacLayer.dataFrameInProgress`）。
     pub(super) data_frame_in_progress: Option<MacFrame>,
     /// 当前尝试的帧与退避/重试状态（`MacLayer.ProcessingMacFrame`）。
     pub(super) processing_frame: Option<ProcessingMacFrame>,
+    /// 网络层去重表：`src → 已见最大 seq`（`NetworkLayer.seenPackets`，只对有数据的 DATA 帧更新）。
+    pub(super) seen_packets: BTreeMap<String, u32>,
 }
 
 /// 一条已排程事件的载荷。
@@ -305,6 +307,86 @@ impl Ord for EventTime {
     }
 }
 
+/// 应用层异步动作（`WirelessMacControl` 事件循环不具备 `Simulator` 访问权 ⇒ 入 outbox，
+/// 由 `Simulator::advance_wireless_mac_events` 在 `advance_to` 结束后按入队顺序执行）。
+#[derive(Debug, Clone)]
+enum AppAction {
+    /// RSU 收到 BSM：`deliver_bsm`（按到达序自增序号并入缓存，`receive_time` 已在到达时刻写入）。
+    DeliverBsm(Bsm),
+    /// OBU 收到 VSL：`deliver_vsl_downlink`（入区 apply / 区外 clear 语义）。
+    DeliverVsl { vehicle_id: String, limit_kmh: f64 },
+    /// OBU 10 Hz 回调 `checkAndClearExpiredVsl`（由 `EventKind::ObuBsm` 触发）。
+    CheckClearVsl { vehicle_id: String },
+    /// RSU VSL 入队记账（`updateAndBroadcastVsl:128`：入队时刻回写 has_broadcast/last_kmh/last_time）。
+    RsuBroadcast { time: f64, kmh: f64 },
+}
+
+/// 每步同步的车辆应用快照（OBU BSM 负载；`emit_obu_bsm` 用它构造 BSM）。
+#[derive(Debug, Clone)]
+struct BsmSnapshot {
+    x: f64,
+    y: f64,
+    speed_ms: f64,
+    vx: f64,
+    vy: f64,
+    heading: f64,
+    accel: f64,
+    /// 车辆当前是否在 VSL 有效区（`Simulator::in_vsl_zone`）。
+    in_vsl_zone: bool,
+    /// 该车 OBU 当前是否持有限速状态（`phy_vsl.current_vsl_limit_kmh.is_some()`）。
+    has_vsl_limit: bool,
+}
+
+/// `phy_mac` 只读统计面（`Simulator::phy_mac_stats` 返回值；非 `phy_mac` 模式返回 `None`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhyMacStats {
+    /// 成功入队的数据帧数（应用层 BSM/VSL；测试直入队钩子同计）。
+    pub enqueued: u64,
+    /// 重试耗尽被丢弃的帧数（`MacLayer.scheduleBackoff`）。
+    pub dropped_retry_exhausted: u64,
+    /// PHY 开始发送次数（含 RTS/CTS/ACK 与重传）。
+    pub tx_started: u64,
+    /// `onRxStart` 因已在接收（同信道）失败次数。
+    pub rx_busy: u64,
+    /// `onRxStart` 因 `rxPower < sensitivity` 失败次数。
+    pub rx_below_sensitivity: u64,
+    /// `onRxEnd` 因 `SIR < minSIR` 失败次数。
+    pub rx_sir_fail: u64,
+    /// 交付给应用层并入 RSU 缓存的 BSM 条数（`NetworkLayer` 去重后）。
+    pub rx_delivered_rsu_bsm: u64,
+    /// 交付给 OBU 应用层的 VSL 消息条数（`NetworkLayer` 去重后）。
+    pub rx_delivered_obu_vsl: u64,
+    /// NAV 表成功写入次数（`updateAllNAV` 可达节点）。
+    pub nav_updates: u64,
+    /// DIFS/退避因 NAV 未到期而推迟的次数。
+    pub defer_nav: u64,
+    /// DIFS/退避因物理载波/收发占用而推迟的次数。
+    pub defer_busy: u64,
+}
+
+impl WirelessMacControl {
+    /// `phy_mac` 只读统计（非激活模式返回 `None`）。
+    pub(super) fn stats(&self) -> Option<PhyMacStats> {
+        if !self.is_active() {
+            return None;
+        }
+        let c = &self.channel.counters;
+        Some(PhyMacStats {
+            enqueued: c.enqueued,
+            dropped_retry_exhausted: c.mac_dropped_retry,
+            tx_started: c.tx_started,
+            rx_busy: c.rx_busy,
+            rx_below_sensitivity: c.rx_below_sensitivity,
+            rx_sir_fail: c.rx_sir_fail,
+            rx_delivered_rsu_bsm: c.rx_delivered_rsu_bsm,
+            rx_delivered_obu_vsl: c.rx_delivered_obu_vsl,
+            nav_updates: c.nav_updates,
+            defer_nav: c.defer_nav,
+            defer_busy: c.defer_busy,
+        })
+    }
+}
+
 /// M3 无线通信状态（`Simulator` 持有；`reset()` 整机重建自动复位）。非 `PhyMac` 构造为空壳
 /// （`mode` 记 `Ideal`/`Phy`，零节点、零事件、零 RNG 消费）。
 pub(super) struct WirelessMacControl {
@@ -327,6 +409,14 @@ pub(super) struct WirelessMacControl {
     trace: Vec<(f64, String, EventKind)>,
     /// 共享信道状态（T-1011：活跃传输表、阴影缓存、失败原因计数）。
     channel: ChannelState,
+    /// 应用层异步动作 outbox（T-1013；`Simulator::advance_wireless_mac_events` 在步末排空）。
+    app_actions: Vec<AppAction>,
+    /// 每步 OBU 应用快照（T-1013；`Simulator::sync_wireless_mac_nodes` 每步重建）。
+    bsm_snapshots: BTreeMap<String, BsmSnapshot>,
+    /// RSU 目标限速（`RSUAppLayer.targetSpeedLimitKmh`；`None` = 未提交）。
+    rsu_target_kmh: Option<f64>,
+    /// RSU 所在路网有 VSL 有效区（`!vsl_zone_edges.is_empty() || !vsl_upstream.is_empty()`）。
+    rsu_vsl_zone_present: bool,
 }
 
 impl WirelessMacControl {
@@ -346,6 +436,10 @@ impl WirelessMacControl {
             #[cfg(test)]
             trace: Vec::new(),
             channel: ChannelState::default(),
+            app_actions: Vec::new(),
+            bsm_snapshots: BTreeMap::new(),
+            rsu_target_kmh: None,
+            rsu_vsl_zone_present: false,
         }
     }
 
@@ -420,6 +514,7 @@ impl WirelessMacControl {
             sequence_counter: 0,
             data_frame_in_progress: None,
             processing_frame: None,
+            seen_packets: BTreeMap::new(),
         };
         self.nodes.insert(node_id.clone(), node);
         match kind {
@@ -505,15 +600,17 @@ impl WirelessMacControl {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.bsm_requests.record(time);
                         node.app_requests.push(AppRequest::Bsm { time });
-                        self.bsm_request_events += 1;
                     }
+                    self.bsm_request_events += 1;
+                    self.emit_obu_bsm(&node_id, time);
                 }
                 EventKind::RsuVsl => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.vsl_ticks.record(time);
                         node.app_requests.push(AppRequest::VslBroadcast { time });
-                        self.vsl_tick_events += 1;
                     }
+                    self.vsl_tick_events += 1;
+                    self.emit_rsu_vsl(&node_id, time);
                 }
                 EventKind::TxStart => {
                     if let EventPayload::Frame { frame, .. } = payload {
@@ -596,11 +693,119 @@ impl WirelessMacControl {
         receiver: ReceiverSelector,
         size_bits: u32,
     ) -> Option<u32> {
+        self.enqueue_app_frame(node_id, receiver, size_bits, None)
+    }
+
+    /// `NetworkLayer.broadcastPacket → MacLayer.enqueueDataFrame`：分配节点序号、构造 DATA 帧、
+    /// 附应用载荷并入队；`enqueued` 计数 +1。
+    fn enqueue_app_frame(
+        &mut self,
+        node_id: &str,
+        receiver: ReceiverSelector,
+        size_bits: u32,
+        payload: Option<AppContent>,
+    ) -> Option<u32> {
         let node = self.nodes.get_mut(node_id)?;
         let seq = node.sequence_counter;
         node.sequence_counter = node.sequence_counter.wrapping_add(1);
-        node.pending_data.push_back(MacFrame::new(FrameType::Data, node_id, receiver, size_bits, seq));
+        let mut frame = MacFrame::new(FrameType::Data, node_id, receiver, size_bits, seq);
+        frame.payload = payload;
+        node.pending_data.push_back(frame);
+        self.channel.counters.enqueued += 1;
         Some(seq)
+    }
+
+    /// OBU 10 Hz 回调：先 `checkAndClearExpiredVsl`（出区且持限速时记一次清出动作），再
+    /// `BSMMessage.sendBSMMessage` 入队广播帧（1872 bit = `BSM_FRAME_BITS`；负载字段取本步快照）。
+    fn emit_obu_bsm(&mut self, node_id: &str, time: f64) {
+        let Some(snap) = self.bsm_snapshots.get(node_id).cloned() else { return };
+        if !snap.in_vsl_zone && snap.has_vsl_limit {
+            self.app_actions.push(AppAction::CheckClearVsl { vehicle_id: node_id.to_string() });
+        }
+        let bsm = Bsm {
+            sequence: 0,
+            vehicle_id: node_id.to_string(),
+            generation_time: time,
+            receive_time: time,
+            x: snap.x,
+            y: snap.y,
+            speed_ms: snap.speed_ms,
+            vx: snap.vx,
+            vy: snap.vy,
+            heading: snap.heading,
+            accel: snap.accel,
+        };
+        self.enqueue_app_frame(
+            node_id,
+            ReceiverSelector::Broadcast,
+            BSM_FRAME_BITS as u32,
+            Some(AppContent::Bsm(bsm)),
+        );
+    }
+
+    /// RSU 1 Hz 回调（`RSUAppLayer.updateAndBroadcastVsl:122-131`）：目标限速存在且 VSL 有效区
+    /// 非空才入队一帧广播（帧长 = `vsl_frame_bits(target)`）；同时记录入队记账动作。
+    fn emit_rsu_vsl(&mut self, node_id: &str, time: f64) {
+        if self.nodes.get(node_id).map(|n| n.kind) != Some(NodeKind::Rsu) {
+            return;
+        }
+        let Some(target_kmh) = self.rsu_target_kmh else { return };
+        if !self.rsu_vsl_zone_present {
+            return;
+        }
+        let bits = vsl_frame_bits(target_kmh) as u32;
+        if self
+            .enqueue_app_frame(
+                node_id,
+                ReceiverSelector::Broadcast,
+                bits,
+                Some(AppContent::Vsl { limit_kmh: target_kmh }),
+            )
+            .is_some()
+        {
+            self.app_actions.push(AppAction::RsuBroadcast { time, kmh: target_kmh });
+        }
+    }
+
+    /// `NetworkLayer.handleIncoming`（`NetworkLayer.java:82-106`）：`seenPackets` 以 `(src, seq)`
+    /// 去重（`src` 不存在首见接收；已有且 `max >= seq` 丢弃）；通过后按节点类别交付应用层。
+    fn network_handle_incoming(&mut self, node_id: &str, frame: &MacFrame, time: f64) {
+        let Some(node) = self.nodes.get_mut(node_id) else { return };
+        if node.seen_packets.get(&frame.sender_id).is_some_and(|&max| max >= frame.sequence) {
+            return;
+        }
+        node.seen_packets.insert(frame.sender_id.clone(), frame.sequence);
+        let kind = node.kind;
+        let Some(payload) = frame.payload.clone() else { return };
+        match (kind, payload) {
+            (NodeKind::Rsu, AppContent::Bsm(mut bsm)) => {
+                bsm.receive_time = time;
+                self.channel.counters.rx_delivered_rsu_bsm += 1;
+                self.app_actions.push(AppAction::DeliverBsm(bsm));
+            }
+            (NodeKind::Obu, AppContent::Vsl { limit_kmh }) => {
+                self.channel.counters.rx_delivered_obu_vsl += 1;
+                self.app_actions.push(AppAction::DeliverVsl {
+                    vehicle_id: node_id.to_string(),
+                    limit_kmh,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// 信道忙导致的 DIFS/退避推迟：NAV 未到期计 `defer_nav`，其余（载波/收发）计 `defer_busy`。
+    fn note_defer(&mut self, node_id: &str, time: f64) {
+        let nav_until = self
+            .nodes
+            .get(node_id)
+            .and_then(|n| n.nav_table.get(CHANNEL_ID).copied())
+            .unwrap_or(0.0);
+        if time < nav_until {
+            self.channel.counters.defer_nav += 1;
+        } else {
+            self.channel.counters.defer_busy += 1;
+        }
     }
 
     /// `MacLayer.createRtsFrame`（`MacLayer.java:49-54`）：160 bit、序号沿用 DATA 帧。
@@ -711,6 +916,7 @@ impl WirelessMacControl {
                 self.countdown_backoff(node_id, current_time, backoff_counter);
             }
         } else {
+            self.note_defer(node_id, current_time);
             let next = current_time + SLOT_TIME_SECS;
             let payload =
                 EventPayload::Difs { backoff_counter, slot_times_for_difs: 0.0 };
@@ -758,6 +964,7 @@ impl WirelessMacControl {
                 }
             }
         } else {
+            self.note_defer(node_id, current_time);
             let next = current_time + SLOT_TIME_SECS;
             if let Some(node) = self.nodes.get_mut(node_id) {
                 node.mac_state = MacState::DifsWait;
@@ -895,6 +1102,8 @@ impl WirelessMacControl {
                 send_ack_time,
             );
         }
+        // `MacLayer.handleDataFrame:119-121`：`frame.getPacket() != null ⇒ networkLayer.handleIncoming`。
+        self.network_handle_incoming(node_id, frame, processing_time);
     }
 
     /// `MacLayer.handleAckFrame`（`:125-140`）。
@@ -1085,13 +1294,84 @@ impl Simulator {
         for (id, state) in states {
             self.wireless_mac.update_node_state(&id, state);
         }
+        // T-1013：每步重建 OBU 应用快照（BSM 负载 / 区位置 / 限速状态）与 RSU 广播参数；
+        // 车流观测在步初固定，步内事件循环只读快照。
+        let mut snapshots: BTreeMap<String, BsmSnapshot> = BTreeMap::new();
+        for (id, kind) in &active {
+            if *kind != NodeKind::Obu {
+                continue;
+            }
+            let (zone, has_limit) = match self.vehicles.get(id) {
+                Some(v) => (
+                    self.in_vsl_zone(v.edge, v.pos),
+                    self.vsl.phy_vsl.get(id).is_some_and(|s| s.current_vsl_limit_kmh.is_some()),
+                ),
+                None => continue,
+            };
+            let Some(sample) = self.vehicle_sample(id) else { continue };
+            let (x, y) = sample.x_y();
+            let heading = sample.heading_radian();
+            let speed = sample.vehicle.speed;
+            snapshots.insert(
+                id.clone(),
+                BsmSnapshot {
+                    x,
+                    y,
+                    speed_ms: speed,
+                    vx: speed * heading.cos(),
+                    vy: speed * heading.sin(),
+                    heading,
+                    accel: sample.vehicle.accel,
+                    in_vsl_zone: zone,
+                    has_vsl_limit: has_limit,
+                },
+            );
+        }
+        self.wireless_mac.bsm_snapshots = snapshots;
+        self.wireless_mac.rsu_target_kmh = self.vsl.rsu_speed_limit_kmh;
+        self.wireless_mac.rsu_vsl_zone_present =
+            !self.vsl.vsl_zone_edges.is_empty() || !self.vsl.vsl_upstream.is_empty();
+        // 车辆退出（离网或不再装 OBU）⇒ 丢弃逐车 VSL 状态；共享车型上限不主动 clear（原版 deactivate）。
+        let stale: Vec<String> = self
+            .vsl
+            .phy_vsl
+            .keys()
+            .filter(|id| !self.vehicles.get(*id).is_some_and(|v| v.params.load_obu))
+            .cloned()
+            .collect();
+        for id in stale {
+            self.vsl.phy_vsl.remove(&id);
+        }
     }
 
     /// 推进 `phy_mac` 事件时钟到本步 deadline（`current_time() + dt`，与 `flush_wireless` 同口径）。
+    /// 事件循环产生的应用层动作在排空后按入队顺序执行（到达序 = 事件派发序）。
     pub(super) fn advance_wireless_mac_events(&mut self) {
         let deadline = self.current_time() + self.dt;
         let end_time = self.net.end_time;
         self.wireless_mac.advance_to(deadline, end_time);
+        let actions = std::mem::take(&mut self.wireless_mac.app_actions);
+        for action in actions {
+            match action {
+                AppAction::DeliverBsm(bsm) => self.deliver_bsm(bsm),
+                AppAction::DeliverVsl { vehicle_id, limit_kmh } => {
+                    self.deliver_vsl_message(&vehicle_id, limit_kmh);
+                }
+                AppAction::CheckClearVsl { vehicle_id } => {
+                    self.check_and_clear_expired_vsl(&vehicle_id);
+                }
+                AppAction::RsuBroadcast { time, kmh } => {
+                    self.vsl.rsu_has_broadcast = true;
+                    self.vsl.rsu_last_broadcast_kmh = Some(kmh);
+                    self.vsl.last_broadcast_time = time;
+                }
+            }
+        }
+    }
+
+    /// `phy_mac` 只读统计面（`None` = 非 `phy_mac` 模式；读取不改变任何输出）。
+    pub fn phy_mac_stats(&self) -> Option<PhyMacStats> {
+        self.wireless_mac.stats()
     }
 }
 
@@ -1537,10 +1817,10 @@ mod tests {
         for _ in 0..15 {
             sim.step();
         }
-        // Ideal 圆内 BSM 缓存 / 生成序序号 / VSL latch 均不得被 phy_mac 走到。
-        assert!(sim.vsl.bsms.is_empty(), "phy_mac 不得走 Ideal 圆内 BSM 缓存");
-        assert_eq!(sim.last_bsm_sequence(), 0);
-        assert!(!sim.vsl.rsu_has_broadcast, "phy_mac 不得走 Ideal 1 Hz VSL 记账");
+        // T-1013 起 BSM 只经 M3 事件时钟交付（非 Ideal 圆内直投）：无 VSL 区 ⇒ 不记账广播。
+        assert!(!sim.vsl.bsms.is_empty(), "phy_mac BSM 由事件时钟交付入缓存");
+        assert_eq!(sim.last_bsm_sequence() as usize, sim.vsl.bsms.len(), "序号按到达序分配");
+        assert!(!sim.vsl.rsu_has_broadcast, "无 VSL 有效区 ⇒ M3 RSU 周期拍不入队/不记账");
         assert_eq!(sim.vsl.last_broadcast_time, 0.0);
         assert!(sim.vsl.vsl_latched.is_empty(), "update_vsl_switch 在 phy_mac 下必须早退");
         // M2 单 RSU 路径（wireless.rs）在 phy_mac 下不提交事件、不消费 RNG。
@@ -1913,5 +2193,252 @@ mod mac_tests {
         assert_eq!(c.channel.counters.mac_dropped_retry, 1, "第二帧（seq 1）重试耗尽被丢弃");
         // 首帧 DATA + ACK = 2 次发送；第二帧 DATA 尝试 4 次（每次 B 都回 ACK seq 0）= 8 次 ⇒ 共 10 次。
         assert_eq!(c.channel.counters.tx_started, 10);
+    }
+}
+
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use crate::network::{Network, RadioConfig};
+    use crate::sim::test_support::*;
+    use crate::sim::wireless::DEFAULT_WIRELESS_SEED;
+    use crate::sim::{Landing, SimConfig, VehicleParams, DEFAULT_SIM_SEED};
+
+    fn net_with_rsu() -> Network {
+        let mut net = straight_net(1, 300.0, 1, 0.0);
+        net.end_time = 60.0;
+        net.rsu = Some(crate::network::Rsu {
+            name: "RSU_X".to_string(),
+            rsu_no: 1,
+            x: 0.0,
+            y: 0.0,
+            radius: 1000.0,
+            road_no: 1,
+            enabled: true,
+            radio: RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() },
+        });
+        net
+    }
+
+    fn sim_with(mode: WirelessMode, vehicles: &[(&str, bool)], seed: u64) -> Simulator {
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = mode;
+        cfg.wireless_seed = seed;
+        cfg.seed = DEFAULT_SIM_SEED;
+        let mut sim = Simulator::new_with_config(net_with_rsu(), 0.1, &cfg);
+        for (id, load_obu) in vehicles {
+            let mut params = VehicleParams::default();
+            params.load_obu = *load_obu;
+            params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+            sim.insert_external_vehicle(id, &params, Landing::on_road(1, 1, 50.0));
+        }
+        sim
+    }
+
+    fn bsm_frame(sender: &str, seq: u32) -> MacFrame {
+        let bsm = Bsm {
+            sequence: 0,
+            vehicle_id: sender.to_string(),
+            generation_time: 1.0,
+            receive_time: 1.0,
+            x: 50.0,
+            y: 0.0,
+            speed_ms: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            heading: 0.0,
+            accel: 0.0,
+        };
+        let mut frame = MacFrame::new(FrameType::Data, sender, ReceiverSelector::Broadcast, 1872, seq);
+        frame.payload = Some(AppContent::Bsm(bsm));
+        frame
+    }
+
+    #[test]
+    fn obu_bsm_ticks_reach_rsu_cache_in_arrival_order() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+        let mut positions = Vec::new();
+        for _ in 0..3 {
+            sim.step();
+            positions.push(sim.vehicle_sample("v1").expect("vehicle").x_y());
+        }
+        assert_eq!(sim.last_bsm_sequence(), 3, "3 个 0.1 s 拍各入缓存 1 条");
+        assert_eq!(sim.first_available_bsm_sequence(), 1);
+        let bsms = sim.bsms_after(0);
+        assert_eq!(bsms.len(), 3);
+        for (i, b) in bsms.iter().enumerate() {
+            assert_eq!(b.sequence, i as u64 + 1, "按到达序自增序号");
+            assert_eq!(b.vehicle_id, "v1");
+            assert!((b.generation_time - 0.1 * (i as f64 + 1.0)).abs() < 1e-9, "生成时刻 = OBU 10 Hz 拍");
+            assert!(b.receive_time > b.generation_time, "接收时刻晚于生成时刻（DIFS/退避 + 传输）");
+            let (x, y) = positions[i];
+            assert!((b.x - x).abs() < 1e-6 && (b.y - y).abs() < 1e-6, "BSM 坐标取本步车辆快照");
+            assert!(b.speed_ms.is_finite() && b.heading.is_finite());
+        }
+        let stats = sim.phy_mac_stats().expect("phy_mac");
+        assert_eq!(stats.rx_delivered_rsu_bsm, 3);
+        assert!(stats.enqueued >= 3);
+        assert!(stats.tx_started >= 3);
+        assert_eq!(stats.rx_delivered_obu_vsl, 0);
+    }
+
+    #[test]
+    fn network_dedup_drops_repeated_source_sequence() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+        sim.sync_wireless_mac_nodes();
+        let frame = bsm_frame("v1", 5);
+        sim.wireless_mac.handle_data_frame("RSU_1", &frame, 1.0);
+        assert_eq!(sim.wireless_mac.app_actions.len(), 1, "首见 (src=seq=5) 接受");
+        assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_rsu_bsm, 1);
+        sim.wireless_mac.handle_data_frame("RSU_1", &frame, 1.01);
+        assert_eq!(sim.wireless_mac.app_actions.len(), 1, "重复 (src,seq) 必须被去重");
+        assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_rsu_bsm, 1);
+        sim.wireless_mac.handle_data_frame("RSU_1", &bsm_frame("v1", 4), 1.02);
+        assert_eq!(sim.wireless_mac.app_actions.len(), 1, "seq 不大于已见最大值也丢弃（>= 判据）");
+        sim.wireless_mac.handle_data_frame("RSU_1", &bsm_frame("v1", 6), 1.03);
+        assert_eq!(sim.wireless_mac.app_actions.len(), 2, "更大 seq 接受");
+        assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_rsu_bsm, 2);
+        // 另一发送源独立计数（seenPackets 以 src 为键）。
+        sim.wireless_mac.handle_data_frame("RSU_1", &bsm_frame("v2", 0), 1.04);
+        assert_eq!(sim.wireless_mac.app_actions.len(), 3, "不同 src 的 seq=0 首见接受");
+    }
+
+    #[test]
+    fn rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[], DEFAULT_WIRELESS_SEED);
+        sim.net.end_time = 0.0; // 不排周期事件，只测直接入队动作
+        sim.vsl.vsl_zone_edges = vec![1];
+        sim.sync_wireless_mac_nodes();
+        // 无目标 ⇒ 不入队。
+        sim.wireless_mac.emit_rsu_vsl("RSU_1", 0.5);
+        assert!(sim.wireless_mac.nodes["RSU_1"].pending_data.is_empty());
+        assert_eq!(sim.phy_mac_stats().expect("stats").enqueued, 0);
+        // 有目标 + 有区 ⇒ 入队一帧 VSL 广播（帧长同 M2b `vsl_frame_bits`）。
+        sim.vsl.rsu_speed_limit_kmh = Some(60.0);
+        sim.sync_wireless_mac_nodes();
+        sim.wireless_mac.emit_rsu_vsl("RSU_1", 0.5);
+        let node = &sim.wireless_mac.nodes["RSU_1"];
+        assert_eq!(node.pending_data.len(), 1);
+        let frame = &node.pending_data[0];
+        assert_eq!(frame.frame_type, FrameType::Data);
+        assert_eq!(frame.receiver, ReceiverSelector::Broadcast);
+        assert_eq!(frame.size_bits, vsl_frame_bits(60.0) as u32, "VSL 帧长 = (20+54+msgBytes)*8");
+        assert!(matches!(frame.payload, Some(AppContent::Vsl { limit_kmh }) if limit_kmh == 60.0));
+        assert_eq!(sim.phy_mac_stats().expect("stats").enqueued, 1);
+        sim.advance_wireless_mac_events(); // 排空 outbox（无周期事件）
+        assert!(sim.vsl.rsu_has_broadcast);
+        assert_eq!(sim.vsl.rsu_last_broadcast_kmh, Some(60.0));
+        assert_eq!(sim.vsl.last_broadcast_time, 0.5, "记账时刻 = 入队时刻");
+        // 有目标但无 VSL 区 ⇒ 不入队（`isVslEnabled`/空区早退）。
+        let mut sim2 = sim_with(WirelessMode::PhyMac, &[], DEFAULT_WIRELESS_SEED);
+        sim2.net.end_time = 0.0;
+        sim2.vsl.rsu_speed_limit_kmh = Some(60.0);
+        sim2.sync_wireless_mac_nodes();
+        sim2.wireless_mac.emit_rsu_vsl("RSU_1", 0.2);
+        assert!(sim2.wireless_mac.nodes["RSU_1"].pending_data.is_empty());
+        assert!(!sim2.vsl.rsu_has_broadcast);
+    }
+
+    #[test]
+    fn obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+        // 不排周期事件（避免 OBU BSM 与 RSU VSL 同拍碰撞），手动走 RSU 入队 → MAC 发送 → OBU 交付。
+        sim.net.end_time = 0.0;
+        let type_id = sim.vehicles["v1"].params.type_id;
+        sim.vsl.vsl_zone_edges = vec![1];
+        sim.vsl.type_base_max_speed.insert(type_id, 30.0);
+        sim.vsl.rsu_speed_limit_kmh = Some(60.0);
+        sim.sync_wireless_mac_nodes();
+        sim.wireless_mac.emit_rsu_vsl("RSU_1", 0.1);
+        sim.wireless_mac.tick_mac("RSU_1", 0.1);
+        sim.wireless_mac.advance_to(0.2, 0.0);
+        sim.advance_wireless_mac_events(); // 排空应用动作（含 RsuBroadcast 记账 + DeliverVsl）
+        let st = sim.vsl.phy_vsl.get("v1").expect("VSL applied");
+        assert_eq!(st.current_vsl_limit_kmh, Some(60.0));
+        assert!(st.active_vsl_source);
+        assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&(60.0 / 3.6)));
+        assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_obu_vsl, 1);
+        assert!(sim.vsl.rsu_has_broadcast);
+        assert_eq!(sim.vsl.rsu_last_broadcast_kmh, Some(60.0));
+        assert_eq!(sim.vsl.last_broadcast_time, 0.1, "入队时刻记账");
+        // 出区（清空控制区）→ 下一次 OBU 10 Hz 回调（emit_obu_bsm）触发 checkAndClearExpiredVsl。
+        sim.vsl.vsl_zone_edges.clear();
+        sim.sync_wireless_mac_nodes();
+        assert!(sim.wireless_mac.bsm_snapshots["v1"].has_vsl_limit, "前置：快照带限速状态");
+        sim.wireless_mac.emit_obu_bsm("v1", 0.2);
+        sim.advance_wireless_mac_events();
+        assert!(sim.vsl.phy_vsl.get("v1").is_none(), "出区后 10 Hz 回调清出逐车 VSL 状态");
+        assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&30.0), "共享车型上限恢复 base");
+        assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_obu_vsl, 1, "清出不计新交付");
+    }
+
+    #[test]
+    fn stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac() {
+        for mode in [WirelessMode::Ideal, WirelessMode::Phy] {
+            let mut cfg = SimConfig::default();
+            cfg.wireless_mode = mode;
+            let sim = Simulator::new_with_config(net_with_rsu(), 0.1, &cfg);
+            assert!(sim.phy_mac_stats().is_none(), "{mode:?} 不暴露 phy_mac 统计");
+        }
+        let sim = sim_with(WirelessMode::PhyMac, &[], DEFAULT_WIRELESS_SEED);
+        let s = sim.phy_mac_stats().expect("phy_mac Some");
+        assert_eq!(
+            s,
+            PhyMacStats {
+                enqueued: 0,
+                dropped_retry_exhausted: 0,
+                tx_started: 0,
+                rx_busy: 0,
+                rx_below_sensitivity: 0,
+                rx_sir_fail: 0,
+                rx_delivered_rsu_bsm: 0,
+                rx_delivered_obu_vsl: 0,
+                nav_updates: 0,
+                defer_nav: 0,
+                defer_busy: 0,
+            },
+            "空 phy_mac 统计全零"
+        );
+    }
+
+    #[test]
+    fn phy_mac_seed_replays_identically_and_never_moves_trajectory() {
+        let run = |seed: u64| {
+            let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], seed);
+            for _ in 0..4 {
+                sim.step();
+            }
+            let (x, y) = sim.vehicle_sample("v1").expect("vehicle").x_y();
+            (sim.phy_mac_stats().expect("stats"), sim.last_bsm_sequence(), sim.wireless_mac.rng, x, y)
+        };
+        let a = run(DEFAULT_WIRELESS_SEED);
+        let b = run(DEFAULT_WIRELESS_SEED);
+        assert_eq!(a, b, "同种子重放：统计/BSM 序号/RNG/轨迹逐项一致");
+        let c = run(DEFAULT_WIRELESS_SEED + 1);
+        assert_ne!(a.2, c.2, "LS_WIRELESS_SEED 改变独立无线 RNG 流");
+        assert_eq!((a.3, a.4), (c.3, c.4), "LS_WIRELESS_SEED 不改变车辆轨迹");
+    }
+
+    #[test]
+    fn defer_nav_and_tx_counters_visible_through_stats_accessor() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+        sim.net.end_time = 0.0; // 只测直入队 + 手动 tick，不排周期事件（无 OBU BSM 抢信道）
+        sim.sync_wireless_mac_nodes();
+        sim.wireless_mac
+            .nodes
+            .get_mut("v1")
+            .unwrap()
+            .nav_table
+            .insert(CHANNEL_ID.to_string(), 0.0005);
+        assert!(sim.wireless_mac.enqueue_data_frame("v1", ReceiverSelector::Broadcast, 1872).is_some());
+        sim.wireless_mac.tick_mac("v1", 0.0);
+        sim.wireless_mac.advance_to(0.01, 60.0);
+        let s = sim.phy_mac_stats().expect("stats");
+        assert!(s.defer_nav > 0, "NAV 未到期导致的 DIFS/退避推迟计入 defer_nav");
+        assert_eq!(s.defer_busy, 0);
+        assert_eq!(s.enqueued, 1);
+        assert_eq!(s.tx_started, 1, "广播帧一次发送");
+        assert_eq!(s.nav_updates, 1, "RSU_1 可达 ⇒ 写一次 NAV");
+        assert_eq!(s.rx_delivered_rsu_bsm, 0, "测试直入队帧无载荷 ⇒ 不交付应用层");
     }
 }

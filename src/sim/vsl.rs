@@ -325,7 +325,7 @@ impl Simulator {
 
     /// VSL 控制区：加速车道所在路段整幅 + 上游 100 m 延伸
     /// （`VehicleInterface.getMergeAreas` + `createUpstreamExtension(..., 100.0)`）。
-    fn in_vsl_zone(&self, edge: i32, pos: f64) -> bool {
+    pub(super) fn in_vsl_zone(&self, edge: i32, pos: f64) -> bool {
         if self.vsl.vsl_zone_edges.contains(&edge) {
             return true;
         }
@@ -501,7 +501,13 @@ impl Simulator {
     /// 当前状态存在即来源活跃（TD-288 已登记，不改变单 RSU 行为）。
     /// 到达时重查车辆存在/OBU 与当前区位置（接收方存活守卫；发送方 RSU 停用不撤回在途）。
     pub(super) fn deliver_vsl_downlink(&mut self, event: PendingVsl) {
-        let id = event.vehicle_id.as_str();
+        self.deliver_vsl_message(&event.vehicle_id, event.limit_kmh);
+    }
+
+    /// `phy_mac`（M3 / T-1013）到达的 VSL 消息交付：与 M2 `deliver_vsl_downlink` 同一实现体
+    /// （`handleTextCommand` 的入区 apply / 区外 clear 语义），不经过 M2 的 `PendingVsl` 调度结构。
+    pub(super) fn deliver_vsl_message(&mut self, vehicle_id: &str, limit_kmh: f64) {
+        let id = vehicle_id;
         let Some(v) = self.vehicles.get(id) else { return };
         if !v.params.load_obu {
             return;
@@ -515,9 +521,9 @@ impl Simulator {
             .map(|s| (s.current_vsl_limit_kmh, s.active_vsl_source))
             .unwrap_or((None, false));
         if in_zone {
-            let changed = current.map_or(true, |cur| cur != event.limit_kmh);
+            let changed = current.map_or(true, |cur| cur != limit_kmh);
             if changed {
-                self.vsl_phy_apply(id, type_id, event.limit_kmh);
+                self.vsl_phy_apply(id, type_id, limit_kmh);
             } else if !active {
                 self.vsl.phy_vsl.insert(
                     id.to_string(),
@@ -529,6 +535,26 @@ impl Simulator {
             }
         } else if active && current.is_some() {
             self.vsl_phy_clear(id, type_id);
+        }
+    }
+
+    /// OBU 10 Hz 回调 `checkAndClearExpiredVsl`（`OBUAppLayer.java:62-73`）：持有效限速、来源活跃且
+    /// 车辆已出 VSL 区 ⇒ 清出逐车状态并恢复共享车型上限；车辆已离网只丢逐车状态（不主动 clear 类型上限）。
+    pub(super) fn check_and_clear_expired_vsl(&mut self, vehicle_id: &str) {
+        let Some(v) = self.vehicles.get(vehicle_id) else {
+            self.vsl.phy_vsl.remove(vehicle_id);
+            return;
+        };
+        if !v.params.load_obu {
+            return;
+        }
+        let (edge, pos, type_id) = (v.edge, v.pos, v.params.type_id);
+        if self.in_vsl_zone(edge, pos) {
+            return;
+        }
+        let Some(st) = self.vsl.phy_vsl.get(vehicle_id) else { return };
+        if st.current_vsl_limit_kmh.is_some() && st.active_vsl_source {
+            self.vsl_phy_clear(vehicle_id, type_id);
         }
     }
 

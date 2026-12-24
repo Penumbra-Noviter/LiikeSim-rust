@@ -43,6 +43,7 @@ use super::super::wireless::{
 };
 use super::{EventKind, EventPayload, EventTime, ScheduledEvent, WirelessMacControl};
 use crate::network::RadioConfig;
+use crate::sim::Bsm;
 
 /// 唯一信道名（`ProtocolConfig.channelId = "5.9GHz"`，`ProtocolConfig.java:12`；载频实参仍是 2.4 GHz）。
 pub(super) const CHANNEL_ID: &str = "5.9GHz";
@@ -88,8 +89,6 @@ impl Default for NodeState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sim) enum ReceiverSelector {
     /// `BroadcastSelector(sender)`：接收者 = 除 `sender` 外全部节点（`ReceiverSelector.java:93-105`）。
-    /// T-1013 应用层（BSM/VSL 广播入队）接线前仅测试构造。
-    #[cfg_attr(not(test), allow(dead_code))]
     Broadcast,
     /// `UnicastSelector(target)`：接收者 = 指定节点（`ReceiverSelector.java:107-123`）。
     Unicast(String),
@@ -118,8 +117,17 @@ pub(super) enum FrameType {
     Ack,
 }
 
-/// MAC 帧（`MacFrame.java:11-104` 的最小承载；应用载荷在 T-1013 补）。
-#[derive(Debug, Clone, PartialEq)]
+/// 应用层载荷（`AppDataPayload` / `BSMMessage` / VSL 文本的 M3 建模；文本长度只在帧长体现）。
+#[derive(Debug, Clone)]
+pub(super) enum AppContent {
+    /// OBU 广播的 BSM（接收时在 RSU 侧写 `receive_time` 并入缓存）。
+    Bsm(Bsm),
+    /// RSU 广播的 VSL 限速（接收时在 OBU 侧走 `deliver_vsl_downlink` 语义）。
+    Vsl { limit_kmh: f64 },
+}
+
+/// MAC 帧（`MacFrame.java:11-104` 的最小承载 + M3 应用载荷）。
+#[derive(Debug, Clone)]
 pub(in crate::sim) struct MacFrame {
     /// 帧类型（T-1012 状态机消费）。
     #[cfg_attr(not(test), allow(dead_code))]
@@ -130,11 +138,24 @@ pub(in crate::sim) struct MacFrame {
     pub(super) receiver: ReceiverSelector,
     /// 帧大小（bit；`MacLayer.estimateSize = (20 + payloadBytes)*8` 或控制帧 160）。
     pub(super) size_bits: u32,
-    /// 发送端序号。
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 发送端序号（兼作网络层 `(src, seq)` 去重键；单入队路径下两者同序同值）。
     pub(super) sequence: u32,
     /// `MacFrame.setDuration`（固定 6e6 bps 口径）算出的 NAV 占用时长（秒）。
     pub(super) duration: f64,
+    /// 应用层载荷（数据帧 BSM/VSL；控制帧与测试直入队帧为 `None`）。
+    pub(super) payload: Option<AppContent>,
+}
+
+/// 身份比较只比协议字段（类型/发送者/接收者/长度/序号）；`duration` 由前五项派生，
+/// `payload` 不参与「队首是否 == 在途帧」判断。
+impl PartialEq for MacFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.frame_type == other.frame_type
+            && self.sender_id == other.sender_id
+            && self.receiver == other.receiver
+            && self.size_bits == other.size_bits
+            && self.sequence == other.sequence
+    }
 }
 
 impl MacFrame {
@@ -166,6 +187,7 @@ impl MacFrame {
             size_bits,
             sequence,
             duration,
+            payload: None,
         }
     }
 }
@@ -219,6 +241,16 @@ pub(super) struct PhyMacCounters {
     pub(super) nav_updates: u64,
     /// 重试耗尽被丢弃的帧数（`MacLayer.scheduleBackoff:206-210`）。
     pub(super) mac_dropped_retry: u64,
+    /// 成功入队的数据帧数（应用层 BSM/VSL + 测试入队钩子）。
+    pub(super) enqueued: u64,
+    /// RSU 收到并交付给应用层的 BSM 条数（`NetworkLayer.handleIncoming → RSUAppLayer`）。
+    pub(super) rx_delivered_rsu_bsm: u64,
+    /// OBU 收到并交付给应用层的 VSL 消息条数（`NetPacket` 去重后）。
+    pub(super) rx_delivered_obu_vsl: u64,
+    /// DIFS/退避因 NAV 未到期而推迟的次数。
+    pub(super) defer_nav: u64,
+    /// DIFS/退避因物理载波/收发占用而推迟的次数。
+    pub(super) defer_busy: u64,
 }
 
 impl PhyMacCounters {

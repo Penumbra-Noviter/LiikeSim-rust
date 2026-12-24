@@ -36,6 +36,7 @@ pub use self::wireless::WirelessMode;
 /// M3 无线通信底座（`src/sim/wireless_mac.rs`，批次 229 / T-1010：`phy_mac` 模式的全节点注册、
 /// 应用与 MAC 定时、通信事件时钟；只在 `PhyMac` 激活 ⇒ `Ideal`/`Phy` 逐字节不变）。
 mod wireless_mac;
+pub use self::wireless_mac::PhyMacStats;
 
 /// LC2013 换道子系统（`src/sim/lane_change.rs`，TD-186 整块搬入的后代模块；详见该文件头）。
 mod lane_change;
