@@ -30,12 +30,17 @@ from _spawn import no_window
 import task_record as tr
 
 __all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed",
-           "client_seed"]
+           "client_seed", "scaled_net", "scenario_net", "normalize_scenario", "scenario_volumes",
+           "HIGHM_VOLUMES", "SCENARIO_SPLITS"]
 SPEEDS = (108, 60, 70, 80, 90, 100)
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
 Case = tuple[int, str, int]
 PLAN_SCHEMA_VERSION = 1
 TEMPLATE = "highM"
+#: highM 六条 carInput 的基准容量，顺序 = 主线路段 1 的三个时段 + 匝道 5 的三个时段。
+HIGHM_VOLUMES = (438, 1650, 438, 150, 500, 150)
+SCENARIO_SPLITS = ("train", "validation", "test")
+SCENARIO_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 _PROGRESS_LOCK = threading.Lock()
 
@@ -53,20 +58,96 @@ def _git_head() -> str:
         return f"unavailable: {exc}"
 
 
-def _net(source: bytes, demand: int) -> bytes:
-    """Scale just the six highM entry volumes, preserving all other XML bytes."""
+def scaled_net(source: bytes, pcts: list[int] | tuple[int, ...]) -> bytes:
+    """Scale the six highM carInput volumes by period-specific percentages.
+
+    ``pcts`` order is fixed: mainline road 1 periods 0/1/2 then ramp road 5
+    periods 0/1/2.  Each volume uses the existing half-up integer rounding
+    ``(volume * pct + 50) // 100``; all-100 returns the original source bytes.
+    """
+    if not isinstance(pcts, (list, tuple)) or len(pcts) != len(HIGHM_VOLUMES):
+        raise ValueError(f"pcts must be {len(HIGHM_VOLUMES)} positive integers")
+    if any(not _is_int(v) or v <= 0 for v in pcts):
+        raise ValueError("pcts must be positive integers")
+    source = bytes(source)
     raw = base64.b64decode(b"".join(source.split()), validate=True)
     volumes = []
+    pattern = rb'(<carInput\s[^>]*?\bvolume=")(\d+)(?=")'
+    for match in re.finditer(pattern, raw):
+        volumes.append(int(match[2]))
+    if tuple(volumes) != HIGHM_VOLUMES:
+        raise ValueError(f"unexpected highM volumes {volumes}")
+    if all(pct == 100 for pct in pcts):
+        return source
+    factors = iter(pcts)
 
     def replace(match: re.Match[bytes]) -> bytes:
         value = int(match[2])
-        volumes.append(value)
-        return match[1] + str((value * demand + 50) // 100).encode()
+        pct = next(factors)
+        return match[1] + str((value * pct + 50) // 100).encode()
 
-    changed = re.sub(rb'(<carInput\s[^>]*?\bvolume=")(\d+)(?=")', replace, raw)
-    if volumes != [438, 1650, 438, 150, 500, 150]:
-        raise ValueError(f"unexpected highM volumes {volumes}")
-    return source if demand == 100 else base64.b64encode(changed)
+    changed = re.sub(pattern, replace, raw)
+    return base64.b64encode(changed)
+
+
+def _net(source: bytes, demand: int) -> bytes:
+    """Scale all six highM entry volumes by one uniform percentage."""
+    if not _is_int(demand) or demand <= 0:
+        raise ValueError("demand must be a positive integer")
+    return scaled_net(source, [demand] * len(HIGHM_VOLUMES))
+
+
+def normalize_scenario(value: object) -> dict:
+    """Validate and normalize one policy-independent highM scenario definition."""
+    if not isinstance(value, dict):
+        raise ValueError("plan.scenario must be an object")
+    allowed = {"id", "split", "mainline_pct", "ramp_pct", "demand_seed", "interaction_seed"}
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ValueError(f"plan.scenario has unknown keys: {', '.join(unknown)}")
+    scenario_id = value.get("id")
+    if not isinstance(scenario_id, str) or not SCENARIO_ID_RE.fullmatch(scenario_id):
+        raise ValueError("plan.scenario.id must match [A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+    split = value.get("split")
+    if split not in SCENARIO_SPLITS:
+        raise ValueError(f"plan.scenario.split must be one of {SCENARIO_SPLITS}")
+
+    def pct_list(raw: object, name: str) -> list[int]:
+        if _is_int(raw) and raw > 0:
+            return [raw, raw, raw]
+        if (isinstance(raw, (list, tuple)) and len(raw) == 3
+                and all(_is_int(v) and v > 0 for v in raw)):
+            return list(raw)
+        raise ValueError(f"{name} must be a positive integer or a list of 3 positive integers")
+
+    mainline = pct_list(value.get("mainline_pct"), "plan.scenario.mainline_pct")
+    ramp = pct_list(value.get("ramp_pct"), "plan.scenario.ramp_pct")
+    demand_seed = _demand_seed_value(value.get("demand_seed", "default"),
+                                     "plan.scenario.demand_seed")
+    interaction_seed = _demand_seed_value(
+        value.get("interaction_seed", "default"), "plan.scenario.interaction_seed"
+    )
+    return {
+        "id": scenario_id,
+        "split": split,
+        "mainline_pct": mainline,
+        "ramp_pct": ramp,
+        "demand_seed": demand_seed,
+        "interaction_seed": interaction_seed,
+    }
+
+
+def scenario_volumes(scenario: dict) -> tuple[int, ...]:
+    """Return effective carInput volumes after rounding for a scenario."""
+    scene = normalize_scenario(scenario)
+    pcts = scene["mainline_pct"] + scene["ramp_pct"]
+    return tuple((v * p + 50) // 100 for v, p in zip(HIGHM_VOLUMES, pcts))
+
+
+def scenario_net(source: bytes, scenario: dict) -> bytes:
+    """Return the scenario-specific highM network bytes."""
+    scene = normalize_scenario(scenario)
+    return scaled_net(source, scene["mainline_pct"] + scene["ramp_pct"])
 
 
 # ---------------------------------------------------------------------------
@@ -93,16 +174,21 @@ def client_seed(plan: dict) -> int:
     return value
 
 
+def _demand_seed_value(value: object, name: str) -> str:
+    if value != "default" and not (
+        isinstance(value, str)
+        and re.fullmatch(r"0|[1-9][0-9]{0,19}", value)
+        and int(value) < 2**64
+    ):
+        raise ValueError(f"{name} must be 'default' or a canonical decimal u64 string")
+    return value
+
+
 def scenario_seed(plan: dict) -> str:
     """Validate a scenario identifier before launch or manifest replay."""
-    demand_seed = plan.get("demand_seed", "default")
-    if demand_seed != "default" and not (
-        isinstance(demand_seed, str)
-        and re.fullmatch(r"0|[1-9][0-9]{0,19}", demand_seed)
-        and int(demand_seed) < 2**64
-    ):
-        raise ValueError("plan.demand_seed must be 'default' or a canonical decimal u64 string")
-    return demand_seed
+    if isinstance(plan, dict) and "scenario" in plan:
+        return normalize_scenario(plan["scenario"])["demand_seed"]
+    return _demand_seed_value(plan.get("demand_seed", "default"), "plan.demand_seed")
 
 
 def load_plan(path: Path) -> dict:
@@ -119,23 +205,35 @@ def load_plan(path: Path) -> dict:
         raise ValueError(f"only the {TEMPLATE} template is supported")
     if plan.get("engine") != "rust":
         raise ValueError("sweep.py only runs the rust engine; use cross_engine.py for Java")
-    demands = plan.get("demands")
-    if not isinstance(demands, list) or not demands or any(
-        not _is_int(v) or v <= 0 for v in demands
-    ):
-        raise ValueError("plan.demands must be a non-empty list of positive integers")
-    if len(set(demands)) != len(demands):
-        raise ValueError("plan.demands must not repeat")
-    seeds = plan.get("seeds")
-    if not isinstance(seeds, list) or not seeds:
-        raise ValueError("plan.seeds must be a non-empty list")
-    for seed in seeds:
-        if not isinstance(seed, str) or not seed:
-            raise ValueError("plan.seeds entries must be non-empty strings")
-        if seed != "default" and not seed.isdigit():
-            raise ValueError(f"plan.seeds entry must be 'default' or digits: {seed!r}")
-    if len(set(seeds)) != len(seeds):
-        raise ValueError("plan.seeds must not repeat")
+    scenario = None
+    if "scenario" in plan:
+        conflicts = [key for key in ("demands", "seeds", "demand_seed") if key in plan]
+        if conflicts:
+            raise ValueError(
+                "plan with scenario must not set demands, seeds, or demand_seed"
+            )
+        scenario = normalize_scenario(plan["scenario"])
+        demands = seeds = None
+        demand_seed = scenario["demand_seed"]
+    else:
+        demands = plan.get("demands")
+        if not isinstance(demands, list) or not demands or any(
+            not _is_int(v) or v <= 0 for v in demands
+        ):
+            raise ValueError("plan.demands must be a non-empty list of positive integers")
+        if len(set(demands)) != len(demands):
+            raise ValueError("plan.demands must not repeat")
+        seeds = plan.get("seeds")
+        if not isinstance(seeds, list) or not seeds:
+            raise ValueError("plan.seeds must be a non-empty list")
+        for seed in seeds:
+            if not isinstance(seed, str) or not seed:
+                raise ValueError("plan.seeds entries must be non-empty strings")
+            if seed != "default" and not seed.isdigit():
+                raise ValueError(f"plan.seeds entry must be 'default' or digits: {seed!r}")
+        if len(set(seeds)) != len(seeds):
+            raise ValueError("plan.seeds must not repeat")
+        demand_seed = scenario_seed(plan)
     speeds = plan.get("speeds")
     if not isinstance(speeds, list) or not speeds or any(
         not _is_int(v) or v not in SPEEDS for v in speeds
@@ -165,20 +263,32 @@ def load_plan(path: Path) -> dict:
                 raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
         elif timing[key] != value:
             raise ValueError(f"plan.timing.{key} is fixed at {value}; timing is read-only")
-    demand_seed = scenario_seed(plan)
-    normalized = {
-        "demand_seed": demand_seed,
-        "schema_version": PLAN_SCHEMA_VERSION,
-        "experiment_id": experiment_id.strip(),
-        "template": TEMPLATE,
-        "engine": "rust",
-        "demands": list(demands),
-        "seeds": list(seeds),
-        "speeds": list(speeds),
-        "repeats": repeats,
-        "client_seed": client_seed,
-        "timing": _default_timing(),
-    }
+    if scenario is not None:
+        normalized = {
+            "schema_version": PLAN_SCHEMA_VERSION,
+            "experiment_id": experiment_id.strip(),
+            "template": TEMPLATE,
+            "engine": "rust",
+            "scenario": scenario,
+            "speeds": list(speeds),
+            "repeats": repeats,
+            "client_seed": client_seed,
+            "timing": _default_timing(),
+        }
+    else:
+        normalized = {
+            "demand_seed": demand_seed,
+            "schema_version": PLAN_SCHEMA_VERSION,
+            "experiment_id": experiment_id.strip(),
+            "template": TEMPLATE,
+            "engine": "rust",
+            "demands": list(demands),
+            "seeds": list(seeds),
+            "speeds": list(speeds),
+            "repeats": repeats,
+            "client_seed": client_seed,
+            "timing": _default_timing(),
+        }
     return normalized
 
 
@@ -193,6 +303,29 @@ def plan_tasks(plan: dict) -> list[dict]:
     """Expand a normalized plan into task descriptors (stable order)."""
     tasks = []
     index = 0
+    if "scenario" in plan:
+        scene = normalize_scenario(plan["scenario"])
+        for speed, repeat in product(plan["speeds"], range(1, plan["repeats"] + 1)):
+            index += 1
+            seed = scene["interaction_seed"]
+            stem = f"sc{scene['id']}_s{seed}_v{speed}_r{repeat}"
+            tasks.append({
+                "index": index,
+                "task_id": f"rust_{stem}",
+                "dir": stem,
+                "demand_pct": 100,
+                "seed": seed,
+                "speed_kmh": speed,
+                "repeat": repeat,
+                "demand_seed": scene["demand_seed"],
+                "client_seed": client_seed(plan),
+                "scenario_id": scene["id"],
+                "split": scene["split"],
+                "mainline_pct": list(scene["mainline_pct"]),
+                "ramp_pct": list(scene["ramp_pct"]),
+                "net_file": f"sc{scene['id']}.xml",
+            })
+        return tasks
     for demand, seed, speed, repeat in product(
         plan["demands"], plan["seeds"], plan["speeds"], range(1, plan["repeats"] + 1)
     ):
@@ -304,7 +437,7 @@ def _task_record(
     args: argparse.Namespace,
     build: dict,
 ) -> dict:
-    net = out / f"d{task['demand_pct']}.xml"
+    net = out / task.get("net_file", f"d{task['demand_pct']}.xml")
     config = dict(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
@@ -315,6 +448,11 @@ def _task_record(
         throughput_edge=4, init_speed=108, fixed_speed_limit=task["speed_kmh"],
         client_mode="fixed",
     )
+    if "scenario_id" in task:
+        config.update(
+            scenario_id=task["scenario_id"], split=task["split"],
+            mainline_pct=list(task["mainline_pct"]), ramp_pct=list(task["ramp_pct"]),
+        )
     record = tr.new_task(experiment_id, "rust", config, build, out / task["dir"])
     record["task_id"] = task["task_id"]
     return record
@@ -333,7 +471,7 @@ def _run_task(
     """Run, validate and persist one task record (raises on failure)."""
     demand, seed, speed = task["demand_pct"], task["seed"], task["speed_kmh"]
     repeat = task.get("repeat", 1)
-    net = out / f"d{demand}.xml"
+    net = out / task.get("net_file", f"d{demand}.xml")
     folder = out / task["dir"]
     folder.mkdir(exist_ok=True)
     record = _task_record(experiment_id, task, out, port, args, build if build is not None else {})
@@ -366,6 +504,11 @@ def _run_task(
             case=[demand, seed, speed], repeat=repeat, task_id=task["task_id"],
             server=server, client=client, net_sha256=_hash(net),
         )
+        if "scenario_id" in task:
+            meta.update(
+                scenario_id=task["scenario_id"], split=task["split"],
+                mainline_pct=list(task["mainline_pct"]), ramp_pct=list(task["ramp_pct"]),
+            )
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
         if smoke._port_open(port):
             raise RuntimeError(f"busy port {port}")
@@ -444,10 +587,12 @@ def main() -> int:
 
     plan = load_plan(args.plan) if args.plan is not None else None
     tasks: list[dict] = []
+    scenario = None
     if plan is not None:
         tasks = plan_tasks(plan)
         experiment_id = plan["experiment_id"]
-        demands = plan["demands"]
+        scenario = plan.get("scenario")
+        demands = plan["demands"] if scenario is None else None
     else:
         experiment_id = "sweep-default"
         demands = [75, 100, 125]
@@ -460,22 +605,34 @@ def main() -> int:
     cases = [((t["demand_pct"], t["seed"], t["speed_kmh"]), t) for t in tasks]
 
     source = args.net.read_bytes()
-    nets = {d: _net(source, d) for d in demands}
+    if scenario is not None:
+        nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
+    else:
+        nets = {f"d{d}.xml": _net(source, d) for d in demands}
     out.mkdir(parents=True)
     for task in tasks:
         task.setdefault("demand_seed", "default")
         task.setdefault("client_seed", 42)
+    manifest_tasks = []
+    for task in tasks:
+        item = {k: task.get(k) for k in (
+            "index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat",
+            "demand_seed", "client_seed",
+        )}
+        for key in ("scenario_id", "split", "mainline_pct", "ramp_pct", "net_file"):
+            if key in task:
+                item[key] = task[key]
+        manifest_tasks.append(item)
     manifest = dict(
         schema_version=1, experiment_id=experiment_id, template=TEMPLATE,
         engine="rust", profile="formal", hashes=paths,
         cases=[c for c, _ in cases],
-        tasks=[{k: t.get(k) for k in ("index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat", "demand_seed", "client_seed")}
-               for t in tasks],
+        tasks=manifest_tasks,
         expected=len(tasks), plan=plan,
     )
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8")
-    for demand, data in nets.items():
-        (out / f"d{demand}.xml").write_bytes(data)
+    for name, data in nets.items():
+        (out / name).write_bytes(data)
     _emit(out, dict(event="run", status="running", total=len(tasks), present=0, missing=0))
 
     build = _build_info(args)

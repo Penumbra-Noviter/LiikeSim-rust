@@ -45,6 +45,8 @@ def load_plan(path: Path) -> dict:
         raise ValueError("plan schema_version must be 1")
     if plan.get("template") != "highM":
         raise ValueError("only the highM template is supported")
+    if "scenario" in plan:
+        raise ValueError("use sweep.py for highM scenario library plans")
     if plan.get("demand_seed", "default") != "default":
         raise ValueError("use sweep.py for Rust demand_seed scenarios")
     engine = plan.get("engine")

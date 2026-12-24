@@ -26,6 +26,31 @@ foreach ($seed in 7,17) {
 - `LS_DEMAND_SEED` 只传给 Rust 服务和回放观察器。manifest、case、task.config 和分析输出记录需求种子。用新目录复跑，旧版二进制可能忽略此变量。
 - 交互种子仍由 `seeds` 指定。泊松到达和入口实际投放存在受阻顺延差异。跨引擎工具只接收默认需求场景，Java 随机源仍不可控。
 
+## 需求场景库与划分（T-976 / ADR-25）
+
+场景清单在 `benchmarks/vsl/scenarios/catalog.json`，校验/展开工具在 `benchmarks/vsl/scenario_library.py`。每个场景把 highM 的主线（路段 1）与匝道（路段 5）需求按三个既定时段分别缩放，并独立指定需求种子与交互种子：
+
+- 三个时段按 carInput 文档顺序对应 `0–900`、`900–2700`、`2700–3610` 秒；`mainline_pct` / `ramp_pct` 可为单个正整数（三段相同）或长度为 3 的正整数列表。缩放沿用 `(volume * pct + 50) // 100`；全部 100 时返回原始路网字节（默认不变）。
+- 目录分 `train` / `validation` / `test` 三个集合（当前 9 / 4 / 4 个场景）。校验以**取整后的六个有效 `carInput.volume` + `demand_seed` + `interaction_seed`** 为输入签名：同一签名跨集合或集合内重复、场景 id 重复都会被拒绝；仅标签或百分比写法不同但有效输入相同也会被识别（例如标量 `100` 与 `[100, 100, 100]`）。
+- 场景定义不含策略（策略当前由固定限速列表表示）：对同一场景换 `--speeds` 生成的不同计划共享同一个场景定义与输入签名，任务目录 `sc<id>_s<交互种子>_v<限速>_r<重复>`，路网文件 `sc<id>.xml`。任务记录与分析输出携带 `scenario_id` / `split` / `mainline_pct` / `ramp_pct`，分析器逐项与 manifest 场景核对；`demand_pct` 固定记 `100` 作为兼容旧分组轴的占位值（实际初始需求由六个体积决定）。两个种子均用 `default` 或无前导零的十进制 u64 字符串。
+- `mainline_pct`/`ramp_pct` 与 `demand_seed` 的组合由服务端 `LS_DEMAND_SEED` 与实际路网共同决定，交互种子走 `LS_SEED`；`plan.with scenario` 不得同时写旧的 `demands` / `seeds` / `demand_seed`。旧计划格式与默认 54 回合路径不变。
+- 跨引擎与比较工具拒绝场景计划/任务（Java 随机源不可控，首轮不做跨引擎场景配对）。
+
+~~~powershell
+python benchmarks/vsl/scenario_library.py validate
+python benchmarks/vsl/scenario_library.py list --split validation
+python benchmarks/vsl/scenario_library.py plan train-time-rise-d7-idefault --speeds 108,90 --out runs/my_scenario/plan.json
+python benchmarks/vsl/scenario_library.py plans --split validation --speeds 108,90 --out-dir runs/my_scenario/validation
+~~~
+
+`plan` / `plans` 只写新文件（拒绝覆盖既有计划）。生成的计划按既有的 sweep → replay → analyze 三步复跑，例如：
+
+~~~powershell
+python benchmarks/vsl/sweep.py --plan runs/my_scenario/plan.json --out runs/my_scenario/run-1 --jobs 1 --port 7210
+python benchmarks/vsl/analyze.py runs/my_scenario/run-1 --replay
+python benchmarks/vsl/analyze.py runs/my_scenario/run-1
+~~~
+
 ## 复跑
 
 先确认端口 7210 起的一段连续端口空闲。输出目录必须是新目录，旧数据不会被覆盖。

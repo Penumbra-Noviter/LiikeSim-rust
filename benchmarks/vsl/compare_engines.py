@@ -65,6 +65,8 @@ def scan_tasks(root: Path) -> list[dict]:
             continue
         if record.get("profile") != "formal":
             continue
+        if record["config"].get("scenario_id") is not None:
+            raise ValueError("cross-engine comparison does not accept scenario tasks")
         if record["config"].get("demand_seed", "default") != "default":
             raise ValueError("cross-engine comparison requires default demand_seed")
         found.append({"folder": folder, "record": record})

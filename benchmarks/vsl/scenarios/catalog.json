@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "network": "highM",
+  "scenarios": [
+    {"id": "train-base-d7-i7", "split": "train", "mainline_pct": [100, 100, 100], "ramp_pct": [100, 100, 100], "demand_seed": "7", "interaction_seed": "7"},
+    {"id": "train-base-d17-i0", "split": "train", "mainline_pct": [100, 100, 100], "ramp_pct": [100, 100, 100], "demand_seed": "17", "interaction_seed": "0"},
+    {"id": "train-ramp-high-d7-i7", "split": "train", "mainline_pct": [100, 100, 100], "ramp_pct": [125, 125, 125], "demand_seed": "7", "interaction_seed": "7"},
+    {"id": "train-ramp-low-ddefault-i17", "split": "train", "mainline_pct": [100, 100, 100], "ramp_pct": [75, 75, 75], "demand_seed": "default", "interaction_seed": "17"},
+    {"id": "train-main-low-d17-i17", "split": "train", "mainline_pct": [75, 75, 75], "ramp_pct": [100, 100, 100], "demand_seed": "17", "interaction_seed": "17"},
+    {"id": "train-time-rise-d7-idefault", "split": "train", "mainline_pct": [75, 100, 125], "ramp_pct": [100, 100, 100], "demand_seed": "7", "interaction_seed": "default"},
+    {"id": "train-time-fall-d17-idefault", "split": "train", "mainline_pct": [125, 100, 75], "ramp_pct": [100, 100, 100], "demand_seed": "17", "interaction_seed": "default"},
+    {"id": "train-ramp-rise-ddefault-i7", "split": "train", "mainline_pct": [100, 100, 100], "ramp_pct": [75, 100, 125], "demand_seed": "default", "interaction_seed": "7"},
+    {"id": "train-both-swap-d0-i17", "split": "train", "mainline_pct": [75, 100, 125], "ramp_pct": [125, 100, 75], "demand_seed": "0", "interaction_seed": "17"},
+    {"id": "val-base-d0-i7", "split": "validation", "mainline_pct": [100, 100, 100], "ramp_pct": [100, 100, 100], "demand_seed": "0", "interaction_seed": "7"},
+    {"id": "val-ramp-high-d17-i0", "split": "validation", "mainline_pct": [100, 100, 100], "ramp_pct": [125, 125, 125], "demand_seed": "17", "interaction_seed": "0"},
+    {"id": "val-main-low-ddefault-i7", "split": "validation", "mainline_pct": [75, 75, 75], "ramp_pct": [100, 100, 100], "demand_seed": "default", "interaction_seed": "7"},
+    {"id": "val-time-rise-ddefault-i17", "split": "validation", "mainline_pct": [75, 100, 125], "ramp_pct": [100, 100, 100], "demand_seed": "default", "interaction_seed": "17"},
+    {"id": "test-base-d7-i0", "split": "test", "mainline_pct": [100, 100, 100], "ramp_pct": [100, 100, 100], "demand_seed": "7", "interaction_seed": "0"},
+    {"id": "test-heavy-d17-i17", "split": "test", "mainline_pct": [125, 125, 125], "ramp_pct": [125, 125, 125], "demand_seed": "17", "interaction_seed": "17"},
+    {"id": "test-time-fall-d7-i17", "split": "test", "mainline_pct": [125, 100, 75], "ramp_pct": [100, 100, 100], "demand_seed": "7", "interaction_seed": "17"},
+    {"id": "test-ramp-rise-ddefault-idefault", "split": "test", "mainline_pct": [100, 100, 100], "ramp_pct": [75, 100, 125], "demand_seed": "default", "interaction_seed": "default"}
+  ]
+}

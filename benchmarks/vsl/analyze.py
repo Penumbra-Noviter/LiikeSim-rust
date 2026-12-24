@@ -30,15 +30,20 @@ def _jsonl(path: Path) -> list[dict]:
 
 def _tasks(root: Path) -> tuple[list[dict], dict]:
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))
+    plan = manifest.get("plan") or {}
     meta = dict(
         engine=manifest.get("engine", "rust"),
         profile=manifest.get("profile", "formal"),
         expected=int(manifest.get("expected", 0)),
         experiment_id=manifest.get("experiment_id", root.name),
     )
-    scenario = sweep.scenario_seed(manifest.get("plan") or {})
+    scene = None
+    if isinstance(plan, dict) and "scenario" in plan:
+        scene = sweep.normalize_scenario(plan["scenario"])
+        meta["scenario"] = scene
+    scenario = scene["demand_seed"] if scene is not None else sweep.scenario_seed(plan)
     meta["demand_seed"] = scenario
-    expected_client_seed = sweep.client_seed(manifest.get("plan") or {})
+    expected_client_seed = sweep.client_seed(plan)
     meta["client_seed"] = expected_client_seed
     if isinstance(manifest.get("tasks"), list):
         tasks = []
@@ -48,12 +53,25 @@ def _tasks(root: Path) -> tuple[list[dict], dict]:
                 raise ValueError("demand_seed differs from plan")
             if task.get("client_seed", 42) != expected_client_seed:
                 raise ValueError("client_seed differs from plan")
+            if scene is not None:
+                if task.get("scenario_id") != scene["id"]:
+                    raise ValueError("scenario_id differs from plan")
+                if task.get("split") != scene["split"]:
+                    raise ValueError("scenario split differs from plan")
+                if task.get("mainline_pct") != scene["mainline_pct"]:
+                    raise ValueError("scenario mainline_pct differs from plan")
+                if task.get("ramp_pct") != scene["ramp_pct"]:
+                    raise ValueError("scenario ramp_pct differs from plan")
+                if task.get("seed") != scene["interaction_seed"]:
+                    raise ValueError("scenario interaction seed differs from plan")
             task["client_seed"] = expected_client_seed
             task.setdefault("engine", meta["engine"])
             task.setdefault("profile", meta["profile"])
             tasks.append(task)
         meta["expected"] = max(meta["expected"], len(tasks))
         return tasks, meta
+    if scene is not None:
+        raise ValueError("scenario manifest requires a tasks list")
     # Legacy layout (batch 208 and earlier): no task list, old directory keys.
     tasks = []
     for index, (demand, seed, speed) in enumerate(sweep.CASES, 1):
@@ -76,7 +94,7 @@ def _replay(root: Path, task: dict) -> None:
     if task.get("engine", "rust") != "rust" or task.get("profile", "formal") != "formal":
         raise ValueError(f"observer only supports formal rust tasks: {task['dir']}")
     demand, speed = task["demand_pct"], task["speed_kmh"]
-    net = root / f"d{demand}.xml"
+    net = root / task.get("net_file", f"d{demand}.xml")
     env = dict(clean_env(), **sweep.seed_env(task))
     result = subprocess.run([str(OBSERVER), str(net), str(speed)], check=True, env=env,
                             stdout=subprocess.PIPE, timeout=300, **no_window())
@@ -109,8 +127,19 @@ def _join(obs: list[dict], windows: list[dict]) -> dict:
 def _row(root: Path, task: dict) -> dict:
     demand, seed, speed = task["demand_pct"], task["seed"], task["speed_kmh"]
     repeat = task.get("repeat", 1)
+    net = root / task.get("net_file", f"d{demand}.xml")
     folder = root / task["dir"]
     expected_client_seed = task.get("client_seed", 42)
+
+    def check_scenario(meta: dict) -> None:
+        if task.get("scenario_id") is None:
+            return
+        if (meta.get("scenario_id") != task["scenario_id"]
+                or meta.get("split") != task["split"]
+                or meta.get("mainline_pct") != task["mainline_pct"]
+                or meta.get("ramp_pct") != task["ramp_pct"]):
+            raise ValueError(f"wrong scenario: {folder}")
+
     if (folder / "task.json").is_file():
         meta = json.loads((folder / "task.json").read_text(encoding="utf8"))
         if meta.get("status") != "done" or not meta.get("validation", {}).get("ok"):
@@ -120,10 +149,11 @@ def _row(root: Path, task: dict) -> dict:
             raise ValueError(f"wrong demand_seed: {folder}")
         if cfg.get("client_seed", 42) != expected_client_seed:
             raise ValueError(f"wrong client_seed: {folder}")
+        check_scenario(cfg)
         if (cfg.get("demand_pct"), cfg.get("sim_seed"), cfg.get("speed_kmh"),
                 cfg.get("repeat", 1)) != (demand, seed, speed, repeat):
             raise ValueError(f"wrong input: {folder}")
-        if cfg.get("net_sha256") != sweep._hash(root / f"d{demand}.xml"):
+        if cfg.get("net_sha256") != sweep._hash(net):
             raise ValueError(f"wrong net hash: {folder}")
     else:
         meta = json.loads((folder / "case.json").read_text(encoding="utf8"))
@@ -131,17 +161,22 @@ def _row(root: Path, task: dict) -> dict:
             raise ValueError(f"wrong demand_seed: {folder}")
         if meta.get("client_seed", 42) != expected_client_seed:
             raise ValueError(f"wrong client_seed: {folder}")
-        if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != sweep._hash(root / f"d{demand}.xml"):
+        check_scenario(meta)
+        if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != sweep._hash(net):
             raise ValueError(f"wrong input: {folder}")
     ep = sweep._validate(folder, speed, expected_client_seed)
     log, = folder.rglob("windows.jsonl")
     measures = _join(_jsonl(root / "replay" / (folder.name + ".jsonl")), _jsonl(log)[1:])
-    return dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat,
-                demand_seed=task.get("demand_seed", "default"), **measures,
-                edge4_s=float(ep["downstream_mean_travel_time_s"]),
-                stops=int(ep["stop_event_count_sum"]), merge_ms=float(ep["merge_speed_ms"]),
-                vsl_ms=float(ep["vsl_speed_ms"]), reward=float(ep["mean_reward"]),
-                congestion=float(ep["congestion_penalty_sum"]), wall_s=float(ep["wall_seconds"]))
+    row = dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat,
+               demand_seed=task.get("demand_seed", "default"), **measures,
+               edge4_s=float(ep["downstream_mean_travel_time_s"]),
+               stops=int(ep["stop_event_count_sum"]), merge_ms=float(ep["merge_speed_ms"]),
+               vsl_ms=float(ep["vsl_speed_ms"]), reward=float(ep["mean_reward"]),
+               congestion=float(ep["congestion_penalty_sum"]), wall_s=float(ep["wall_seconds"]))
+    if task.get("scenario_id") is not None:
+        row["scenario_id"] = task["scenario_id"]
+        row["split"] = task["split"]
+    return row
 
 
 def _csv(path: Path, rows: list[dict]) -> None:
@@ -160,7 +195,8 @@ def _summarize(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
     metrics = [k for k in rows[0]
-               if k not in ("demand_pct", "speed_kmh", "seed", "demand_seed", "wall_s", "repeat")]
+               if k not in ("demand_pct", "speed_kmh", "seed", "demand_seed",
+                            "scenario_id", "split", "wall_s", "repeat")]
     baseline_rows = [r for r in rows if r["speed_kmh"] == 108]
     by_key = {(r["demand_pct"], r["seed"], r.get("repeat", 1)): r for r in baseline_rows}
     baseline_groups: dict[int, list[dict]] = {}
@@ -177,6 +213,9 @@ def _summarize(rows: list[dict]) -> list[dict]:
         baseline_missing = not bases
         result: dict = dict(demand_pct=demand, speed_kmh=speed, n=len(cases),
                             baseline_missing=baseline_missing)
+        if "scenario_id" in cases[0]:
+            result["scenario_id"] = cases[0]["scenario_id"]
+            result["split"] = cases[0].get("split")
         for k in metrics:
             values = [r[k] for r in cases]
             result[k] = statistics.fmean(values)
@@ -210,6 +249,8 @@ def _header(meta: dict, present: int, missing: int, invalid: int) -> str:
         f"{present * 114:,} 个控制窗口",
         engine,
     ]
+    if meta.get("scenario"):
+        parts.insert(1, f"场景 {meta['scenario']['id']}（{meta['scenario']['split']}）")
     if meta.get("profile", "formal") != "formal":
         parts.append("smoke")
     if missing or invalid:
@@ -266,6 +307,8 @@ def main() -> int:
         "complete": complete,
         "windows_matched": len(rows) * 114,
     }
+    if "scenario" in meta:
+        analysis["scenario"] = meta["scenario"]
     outputs = ["cases.csv", "summary.csv", "dashboard.html", "analysis.json"]
     if any((root / name).exists() for name in outputs):
         raise FileExistsError("analysis output already exists")
