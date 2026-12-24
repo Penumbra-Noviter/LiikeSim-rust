@@ -1093,15 +1093,16 @@
 
 #### `src/sim/vsl.rs`
 
-- 619 `trim_bsms_drops_oldest_when_over_capacity`
-- 633 `rsu_set_speed_limit_seam_owns_validation_and_texts`
-- 693 `build_vsl_zone_tail_is_capped_at_100m`
-- 723 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
-- 736 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
-- 756 `bsm_carries_source_attribute_set`
-- 800 `vsl_control_default_equals_a_fresh_round`
-- 867 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
-- 927 `rsu_status_struct_fields_follow_the_source_state`
+- 663 `trim_bsms_drops_oldest_when_over_capacity`
+- 677 `rsu_set_speed_limit_seam_owns_validation_and_texts`
+- 737 `build_vsl_zone_tail_is_capped_at_100m`
+- 767 `build_vsl_zone_tail_is_clamped_to_a_short_upstream_road`
+- 777 `vsl_vehicle_state_reports_zone_latch_and_leader_gap`
+- 803 `build_vsl_zone_limits_vehicle_inside_the_upstream_tail`
+- 823 `bsm_carries_source_attribute_set`
+- 867 `vsl_control_default_equals_a_fresh_round`
+- 934 `rsu_speed_limit_broadcast_is_deferred_to_whole_second_phase`
+- 994 `rsu_status_struct_fields_follow_the_source_state`
 
 #### `src/vehicle_api.rs`
 
@@ -1173,5 +1174,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1001** 个测试。
+共 **1002** 个测试。
 <!-- doc_sync:end -->

@@ -125,6 +125,14 @@ pub struct RsuStatus {
 /// BSM 缓存上限（原版 RSU 缓存 100000 条，docs/06）
 const BSM_CAP: usize = 100_000;
 
+/// 单车只读 VSL 诊断样本（`vsl_vehicle_state` 返回元组）的字段顺序：
+/// `(in_control_zone, latched, on_road_phase, leader_gap_m)`。
+///
+/// `latched` 与 [`Simulator::update_vsl_switch`] 的 `vsl_latched` 同一字段：它只说明
+/// 该车在「进区 apply / 出区 clear」开关上被 latch 住，不代表 OBU 实际收到下行命令
+/// （原版协议不暴露下行接收事件）。`leader_gap_m` 是同一 `(edge, lane, pos, id)` 排序
+/// 下前方最近车辆的车间距，用于把样本按跟驰状态分层。
+
 /// VSL 控制区路段表（原版：带**加速车道**的路段整幅受控），按 `edge` 升序去重。
 ///
 /// **全库唯一判据**：`build_vsl_zone`（运行期派生）与只读投影
@@ -402,6 +410,42 @@ impl Simulator {
     /// [`has_vsl_zone`]（判据唯一 owner，TD-222 / T-147B）；不读 `self.vsl` 派生缓存。
     pub fn has_vsl_zone(&self) -> bool {
         crate::sim::vsl::has_vsl_zone(&self.net)
+    }
+
+    /// 单车的只读 VSL 诊断快照（T-977；不改变任何仿真状态）。
+    ///
+    /// 返回 `(in_control_zone, latched, on_road_phase, leader_gap_m)`：
+    /// 进区判据直接调用内核唯一 `in_vsl_zone`；latch 位读 `vsl_latched`；
+    /// 前车按与 `LaneIndex` 相同的 `(edge, lane, pos, id)` 顺序取最近一辆。
+    /// 查不到车辆返回 `None`。
+    pub fn vsl_vehicle_state(&self, id: &str) -> Option<(bool, bool, bool, Option<f64>)> {
+        let vehicle = self.vehicles.get(id)?;
+        let mut leader: Option<&super::Vehicle> = None;
+        for other in self.vehicles.values() {
+            if other.id.as_str() == id || other.edge != vehicle.edge || other.lane != vehicle.lane {
+                continue;
+            }
+            let ahead = other.pos > vehicle.pos
+                || (other.pos == vehicle.pos && other.id.as_str() > id);
+            if ahead
+                && leader.is_none_or(|current| {
+                    other.pos < current.pos
+                        || (other.pos == current.pos && other.id.as_str() < current.id.as_str())
+                })
+            {
+                leader = Some(other);
+            }
+        }
+        let leader_gap_m = leader.map(|pred| {
+            (pred.pos - vehicle.pos)
+                - 0.5 * (vehicle.params.length + pred.params.length)
+        });
+        Some((
+            self.in_vsl_zone(vehicle.edge, vehicle.pos),
+            self.vsl.vsl_latched.get(id).copied().unwrap_or(false),
+            vehicle.on_road_phase(),
+            leader_gap_m,
+        ))
     }
 
     /// 读 RSU 状态快照（[`RsuStatus`]）：目标是否已提交 / 目标值 / 是否已广播 /
@@ -726,6 +770,29 @@ mod tests {
         assert_eq!(sim.vsl.vsl_upstream, vec![(1, 50.0)], "上游延伸 = min(100, 路段 1 长 50) = 50.0");
         assert!(sim.in_vsl_zone(1, 0.0), "路段 1 起点距末端 50 m = tail ⇒ 区内（含边界）");
         assert!(!sim.in_vsl_zone(1, -25.0), "连接器相位车（距末端 75 m > 50）⇒ 区外；tail=100 常量会误判区内");
+    }
+
+    /// T-977：逐车 VSL 诊断读面只读；前车间距按 `(edge,lane,pos,id)` 取最近前车，
+    /// 且 latch 状态与 `update_vsl_switch` 同源。
+    #[test]
+    fn vsl_vehicle_state_reports_zone_latch_and_leader_gap() {
+        let mut sim = Simulator::new(vsl_upstream_net(), 0.1);
+        let params = VehicleParams::default();
+        sim.insert_external_vehicle("lead", &params, Landing::on_road(1, 1, 250.0));
+        sim.insert_external_vehicle("follow", &params, Landing::on_road(1, 1, 240.0));
+        let (in_zone, latched, on_road, gap) =
+            sim.vsl_vehicle_state("follow").expect("inserted vehicle");
+        assert!(in_zone, "路段 1 末尾 100 m 内的车在控制区");
+        assert!(!latched, "尚未跑整秒相位前未 latch");
+        assert!(on_road, "路段相位车");
+        assert_eq!(gap, Some(10.0 - params.length), "前车中心距 10 m 减车长");
+        assert!(sim.vsl_vehicle_state("missing").is_none(), "缺失车辆返回 None");
+        sim.set_rsu_speed_limit(60.0);
+        for _ in 0..10 {
+            sim.step();
+        }
+        let (_, latched, _, _) = sim.vsl_vehicle_state("follow").expect("still present");
+        assert!(latched, "整秒相位内进区的车被 latch");
     }
 
     /// **TD-174 阳性对照**：同一合成网、同一 60 km/h 目标，车停在路段 1 的 `pos = 250`

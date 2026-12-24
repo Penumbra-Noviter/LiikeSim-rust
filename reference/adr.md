@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-25 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-25。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-27 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-27。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -600,3 +600,18 @@
 **代价与边界**：一个计划只承载一个场景（跨场景汇总由目录层另做）；`demand_pct` 占位值兼容旧分组但需读 `scenario_id` 区分；新增场景须显式入目录并通过签名唯一性；首轮只覆盖 highM 六输入三时段结构，其他路网或时段数须扩展格式。
 
 **证伪面**：① 若后续需要同计划内多场景或按场景汇总，需要扩展 analyze 分组键与 manifest 场景列表；② 若路网/时段结构改变，`HIGHM_VOLUMES` 顺序与 `scaled_net` 校验必须升版；③ 若 T-978 策略接口替换固定限速列表，`build_plan` 的 policy 入参与任务 `speed_kmh` 映射需同步；④ 若 Java 获得可控需求/交互随机源，跨引擎拒绝项需重新评估。
+
+<a id="adr-27"></a>
+
+### ADR-27：VSL 逐车诊断读面与多段限速追踪（T-977，批次 220）
+
+**背景**：ADR-25 要求 T-977 记录限速下降/恢复/多次切换下的命令、广播、逐车接收或应用、速度响应与出区恢复，并按车道、车型、跟驰状态分层。既有 `vsl_coverage.py` 每 1 s 只读协议四层，无法区分逐车 latch 或跟驰状态，也没有多段调度与逐车事件账本。
+
+**选择**：
+- `Simulator::vsl_vehicle_state(id)` 提供只读单车诊断：`(in_control_zone, latched, on_road_phase, leader_gap_m)`，直接复用内核 `in_vsl_zone` / `vsl_latched`，前车按 `(edge, lane, pos, id)` 顺序取最近前方车辆（诊断用；不是新协议命令、不改默认行为）。
+- 新增 `examples/vsl_trace.rs`：按 0.1 s 网格执行任意连续限速段计划，输出 meta + sample JSONL（RSU 状态、逐车 zone/latch/phase/speed/type/leader gap/type cap）；`benchmarks/vsl/vsl_diagnostics.py` 解析、分层、计算覆盖分母、应用/清出延迟与速度响应，并报告缺失/不可观测项。
+- 对账口径：把 0.1 s trace 重采样到既有探针的 1 s 网格，复用 `vsl_coverage.sample_zone_stats` / `summarize`；因协议侧速度为 f32 口径，容差 1e-4 m/s。超速比例只作速度辅助字段，不作为接收/应用率。
+
+**代价与边界**：OBU 下行接收事件在协议中不可观测，报告为 `unobservable`；latch 位是内核 apply 相位证据，不等于 OBU 实际收包。`type_cap_ms` 是按车型共享表，单车的清出不代表全局上限一定恢复（其他同型车仍可能 latch）。首轮只覆盖 highM 路网和固定 dt=0.1 s；逐车前车是诊断近似，不替代内核 `LaneIndex`。
+
+**证伪面**：① 多车同类型仍 latch 时不应把全局 type cap 恢复当逐车事实；② 车辆离开 trace 前仍 latch 要记 `latched_at_trace_end` 或 `disappeared_while_latched`，不能伪造 clear；③ 零在区样本时覆盖率分母为空，输出 `None` 而不是 0/1；④ 1 s 对账若差超过协议 f32 容差则不得声称一致。

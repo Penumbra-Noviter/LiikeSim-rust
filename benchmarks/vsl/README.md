@@ -51,6 +51,18 @@ python benchmarks/vsl/analyze.py runs/my_scenario/run-1 --replay
 python benchmarks/vsl/analyze.py runs/my_scenario/run-1
 ~~~
 
+## VSL 逐车诊断（T-977）
+
+`examples/vsl_trace.rs` 以 0.1 s 网格记录多段限速计划下的 RSU 命令/广播状态，以及逐车控制区归属、latch（apply 相位）、路段/连接器相位、速度、车型、前车间距和共享车型上限；`benchmarks/vsl/vsl_diagnostics.py` 读取 trace，报告按车道/车型/跟驰状态分层的覆盖分母、应用与清出延迟、速度响应及缺失项。OBU 下行接收事件不在协议中暴露，报告为 `unobservable`；`latched` 只证明 kernel 的 apply 开关，不证明 OBU 实际收包。
+
+~~~powershell
+cargo build --release --locked --example vsl_trace
+python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag --coverage-reference runs/vsl209/coverage_rust/coverage.json
+python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag_multi --multi-switch
+~~~
+
+默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s。`latched` 记录来自 `Simulator::vsl_vehicle_state`（只读、非新协议命令）；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近前车间距。对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
+
 ## 复跑
 
 先确认端口 7210 起的一段连续端口空闲。输出目录必须是新目录，旧数据不会被覆盖。
