@@ -360,6 +360,26 @@
     }
 
     #[test]
+    fn attempt_number_skips_existing_directories_after_restart() {
+        let tmp = scratch("exp-attempts");
+        assert_eq!(next_attempt_number(&tmp, 0), 1);
+        fs::create_dir_all(tmp.join("attempt-1")).unwrap();
+        assert_eq!(next_attempt_number(&tmp, 0), 2);
+        fs::create_dir_all(tmp.join("attempt-3")).unwrap();
+        fs::write(tmp.join("attempt-4"), "file").unwrap();
+        fs::create_dir_all(tmp.join("not-an-attempt")).unwrap();
+        fs::create_dir_all(tmp.join("attempt-x")).unwrap();
+        assert_eq!(next_attempt_number(&tmp, 0), 5);
+        assert_eq!(next_attempt_number(&tmp, 9), 10);
+        let mut panel = ExperimentPanel::default();
+        panel.config.output_dir = tmp.display().to_string();
+        assert_eq!(panel.planned_attempt(), 5);
+        panel.next_attempt = 20;
+        assert_eq!(panel.planned_attempt(), 21);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn build_launch_separates_plan_log_data_and_replay_phase() {
         let config = ExperimentConfig {
             demands: vec![100],

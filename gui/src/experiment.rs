@@ -242,6 +242,37 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Resolve the configured output base (absolute as-is, relative to repo root).
+fn output_base(config: &ExperimentConfig) -> PathBuf {
+    if Path::new(&config.output_dir).is_absolute() {
+        PathBuf::from(&config.output_dir)
+    } else {
+        repo_root().join(&config.output_dir)
+    }
+}
+
+/// Next attempt number: one past the largest existing `attempt-<n>` entry under
+/// the output base (any entry type), never reusing the in-memory `hint`.
+/// `prepare` still refuses an existing directory if another process races us.
+fn next_attempt_number(base: &Path, hint: u64) -> u64 {
+    let mut next = hint.saturating_add(1);
+    let Ok(entries) = fs::read_dir(base) else {
+        return next;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(number) = name
+            .strip_prefix("attempt-")
+            .and_then(|digits| digits.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        next = next.max(number.saturating_add(1));
+    }
+    next
+}
+
 /// 生产启动描述：写计划后依次调用 `sweep.py --plan`、`analyze.py --replay` 与 `analyze.py`。
 pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<ExperimentLaunch, String> {
     config.validate()?;
@@ -255,12 +286,7 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
             analyze_script.display()
         ));
     }
-    let base = if Path::new(&config.output_dir).is_absolute() {
-        PathBuf::from(&config.output_dir)
-    } else {
-        root.join(&config.output_dir)
-    };
-    let attempt_dir = base.join(format!("attempt-{attempt}"));
+    let attempt_dir = output_base(config).join(format!("attempt-{attempt}"));
     let data_dir = attempt_dir.join("data");
     let plan_path = attempt_dir.join("plan.json");
     let python = std::env::var("LIIKESIM_GUI_PYTHON").unwrap_or_else(|_| "python".to_string());
@@ -728,9 +754,15 @@ impl ExperimentPanel {
         if port_in_use(self.config.port) {
             return Err(format!("端口 {} 已被占用，拒绝启动（不连接旧服务）", self.config.port));
         }
-        let attempt = self.next_attempt + 1;
+        let attempt = self.planned_attempt();
         let launch = build_launch(&self.config, attempt)?;
         self.start_launch(launch, ctx)
+    }
+
+    /// Scan existing `attempt-*` entries so an app restart never reuses a
+    /// historic attempt number (old attempts remain untouched).
+    fn planned_attempt(&self) -> u64 {
+        next_attempt_number(&output_base(&self.config), self.next_attempt)
     }
 
     pub fn start_launch(
