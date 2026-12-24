@@ -1,6 +1,6 @@
 //! 无线收包距离分箱探针（批次 224 / ADR-30 的 T-996 运行时证据面）。
 //!
-//! 用法：`wireless_probe <路网.xml> <end_time>`（模式由 `LS_WIRELESS_MODE` 决定：`ideal`/`phy`）。
+//! 用法：`wireless_probe <路网.xml> <end_time>`（模式由 `LS_WIRELESS_MODE` 决定：`ideal`/`phy`/`phy_mac`）。
 //!
 //! 口径：
 //! - **attempts** = 每步在网车辆数（每车每 0.1 s 广播一条 BSM；PHY 模式按 `load_obu` 过滤发送者，

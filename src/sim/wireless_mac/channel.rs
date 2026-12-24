@@ -22,11 +22,11 @@
 //!   （`PhyLayer.java:45-53` 未赋值该字段；`OBU.java:24` / `RSU.java:33` 走 6 参构造；`config.properties:21`
 //!   的 `-85` 只在无参构造被读到）——按源码保留，见 [`ENERGY_DETECTION_THRESHOLD_DBM`] 与测试；
 //! - `MacFrame.setDuration`（`MacFrame.java:37-57`）：固定 **6e6 bps**（与节点实际 phyRate 无关）：
-//!   DATA/Beacon = `size/6e6 + SIFS + 896/6e6`；RTS = `2*160/6e6 + 2*SIFS + 2*896/6e6`（`this.sizeBits`
-//!   两次 + CTS/ACK 各 896）；CTS = `2*160/6e6 + 2*SIFS + 896/6e6`；ACK = 0。
+//!   DATA/Beacon = `size/6e6 + SIFS + 896/6e6`；RTS = `2*160/6e6 + 3*SIFS + 2*896/6e6`（`this.sizeBits`
+//!   两次 + CTS/ACK 各 896；`MacFrame.java:41` 为 3 个 SIFS）；CTS = `2*160/6e6 + 2*SIFS + 896/6e6`；ACK = 0。
 //!   `Phy80211p.java:13-36`：SIFS=3.2e-5、slot=1.3e-5、DIFS=5.8e-5、ACK/CTS 896 bit。
 //!
-//! **T-1012** 接 MAC 状态机（届时删除模块级 `allow(dead_code)`）。
+//! **接线状态**：T-1012 已接 MAC 状态机 / T-1013 已接应用交付；模块级 `allow(dead_code)` 已删除。
 //!
 //! **确定性约定**：节点遍历用 `BTreeMap`（id 字典序），活跃传输按 `tx_id` 插入序（单调递增）；
 //! 随机流只用 `WirelessMacControl.rng`（`LS_WIRELESS_SEED` 独立流），与车流 RNG / M2 RNG 隔离。
@@ -160,8 +160,9 @@ impl PartialEq for MacFrame {
 
 impl MacFrame {
     /// 构造一帧并照 `MacFrame.setDuration`（固定 6e6 bps）计算 `duration`：
-    /// DATA/Beacon = `size/6e6+SIFS+896/6e6`；RTS = `2*size/6e6+2*SIFS+2*896/6e6`（`size` 为帧自身
-    /// 160 bit）；CTS = `2*size/6e6+2*SIFS+896/6e6`；ACK = 0。
+    /// DATA/Beacon = `size/6e6+SIFS+896/6e6`；RTS = `2*size/6e6+3*SIFS+2*896/6e6`（`size` 为帧自身
+    /// 160 bit；`MacFrame.java:41` 的 `txTime+SIFS+CTS+SIFS+txTime+SIFS+ACK`）；CTS =
+    /// `2*size/6e6+2*SIFS+896/6e6`；ACK = 0。
     pub(super) fn new(
         frame_type: FrameType,
         sender_id: &str,

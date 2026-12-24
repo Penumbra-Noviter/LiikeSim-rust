@@ -14,9 +14,8 @@
 //!   同口径）；Java `PriorityQueue` 同刻无稳定序 ⇒ Rust 显式 `(event_time, 插入序)`。周期续排照
 //!   `schedulePeriodic:41-52`：`time + interval` 重复加法；`start >= end_time` 不排（`:42-44`）。
 //!
-//! **本票不做（后续票）**：MAC 状态机/握手（T-1012）、应用交付/缓存/去重/统计（T-1013/T-1014）；
-//! T-1010 定时拍只入每节点记录与 `app_requests` 队列；T-1011（`channel` 子模块）接入共享信道/
-//! 全节点广播/接收判决/重叠干扰/NAV/物理载波侦听，`on_mac_receive` 先只记录（MAC 在 T-1012 接入）。
+//! **接线状态**：T-1012 已接 MAC 状态机/握手，T-1013 已接应用交付/缓存/去重/统计（见 `app_tests` 与
+//! `Simulator::phy_mac_stats`）；T-1010 的 `app_requests` 观察队列保留（生产交付走 `app_actions` outbox）。
 //! **默认路径零影响**：仅 `PhyMac` 激活（[`WirelessMacControl::is_active`]）；全部容器 `BTreeMap`/有序
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
 

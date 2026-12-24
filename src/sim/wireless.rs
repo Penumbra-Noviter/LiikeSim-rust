@@ -93,9 +93,8 @@ const VSL_ZONE_END_TEXT: &str = "1750.0";
 ///
 /// - `Ideal`（默认 = 现行行为）：圆内直接收、`receive_time == generation_time`、生成序编号。
 /// - `Phy`（M2a/M2b）：单 RSU 上下行 PHY 收包判决（`wireless.rs` 的 `WirelessControl`）。
-/// - `PhyMac`（M3，T-1010 起）：全节点共享信道 + 事件时钟（`wireless_mac.rs` 的
-///   `WirelessMacControl`）；T-1010 只落地模式值/节点注册/应用与 MAC 定时/事件时钟底座，
-///   PHY/MAC 状态机在 T-1011/T-1012 接入。`is_phy()` 仍只代表 `Phy`（不改变 M2 行为）。
+/// - `PhyMac`（M3，T-1010–T-1013 已接线）：全节点共享信道 + 事件时钟 + MAC 状态机 + 应用交付
+///   （`wireless_mac.rs` 的 `WirelessMacControl`）。`is_phy()` 仍只代表 `Phy`（不改变 M2 行为）。
 ///
 /// 调研报告的 `statistical` / `full` 名称**未实现**；未知值按 `ideal` 处理（与数值开关
 /// 坏输入回落默认同口径），`wireless_probe` 会打印生效模式。
