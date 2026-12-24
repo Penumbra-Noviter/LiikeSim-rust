@@ -70,6 +70,8 @@ python benchmarks/vsl/cross_engine.py record --root runs/vsl209 --engine java --
 python benchmarks/vsl/compare_engines.py runs/vsl209 runs/vsl209/cross_rust --out runs/vsl209/comparison
 # 108→60→108 短探针（smoke，不进入正式统计；区间 120 s，每 1 s 采样）
 python benchmarks/vsl/vsl_coverage.py --engine rust --out runs/vsl209/coverage_rust --port 7030
+# 重复波动判定：按任务汇总控制期出口，Welch 95% 区间 + 固定种子置换检验
+python benchmarks/vsl/repeat_stats.py runs/vsl209/comparison/cross_windows.csv --engine java --demand 100 --target 90 --reference 108
 ~~~
 
 - Java 原版每个正式回合独立 JVM 进程与独立工作目录；`--port 7000` 时使用原 jar，其它端口
@@ -80,6 +82,9 @@ python benchmarks/vsl/vsl_coverage.py --engine rust --out runs/vsl209/coverage_r
 - `compare_engines.py` 按窗口序号对齐 Java/Rust（不按种子），列出可比字段
   （限速/目标/广播、出口、路段 4 通行时间、奖励分解、区域速度、停车）与不可比字段
   （墙钟、种子配对、未落盘逐车轨迹等）。
+- `repeat_stats.py` 只做重复层面的统计：每个任务先汇总 114 个控制窗得到出口/奖励/停车，
+  再给每档 n/均值/样本 sd/极差、Welch 95% 区间与 20000 次固定种子置换检验；它不替代
+  正式逐窗校验（`compare_engines.py` 已校验）。
 - `vsl_coverage.py` 记录四层：目标下发、RSU 广播（`getRsuReceivedBsms` 批次状态）、
   控制区（路段 3 全部 + 路段 2 末 100 m）车辆、实际速度；按车道与车型聚合。
   原版 RSU 在首个仿真步之后才激活，探针先走一步再设初速——否则 `setRsuSpeedLimit`
