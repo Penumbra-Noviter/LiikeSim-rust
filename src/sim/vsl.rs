@@ -125,14 +125,6 @@ pub struct RsuStatus {
 /// BSM 缓存上限（原版 RSU 缓存 100000 条，docs/06）
 const BSM_CAP: usize = 100_000;
 
-/// 单车只读 VSL 诊断样本（`vsl_vehicle_state` 返回元组）的字段顺序：
-/// `(in_control_zone, latched, on_road_phase, leader_gap_m)`。
-///
-/// `latched` 与 [`Simulator::update_vsl_switch`] 的 `vsl_latched` 同一字段：它只说明
-/// 该车在「进区 apply / 出区 clear」开关上被 latch 住，不代表 OBU 实际收到下行命令
-/// （原版协议不暴露下行接收事件）。`leader_gap_m` 是同一 `(edge, lane, pos, id)` 排序
-/// 下前方最近车辆的车间距，用于把样本按跟驰状态分层。
-
 /// VSL 控制区路段表（原版：带**加速车道**的路段整幅受控），按 `edge` 升序去重。
 ///
 /// **全库唯一判据**：`build_vsl_zone`（运行期派生）与只读投影
@@ -417,7 +409,10 @@ impl Simulator {
     /// 返回 `(in_control_zone, latched, on_road_phase, leader_gap_m)`：
     /// 进区判据直接调用内核唯一 `in_vsl_zone`；latch 位读 `vsl_latched`；
     /// 前车按与 `LaneIndex` 相同的 `(edge, lane, pos, id)` 顺序取最近一辆。
-    /// 查不到车辆返回 `None`。
+    /// **`latched` 与 [`Self::update_vsl_switch`] 的 `vsl_latched` 同一字段**：它只说明
+    /// 该车在「进区 apply / 出区 clear」开关上被 latch 住，不代表 OBU 实际收到下行命令
+    /// （原版协议不暴露下行接收事件）。**`leader_gap_m`** 是同一 `(edge, lane, pos, id)`
+    /// 排序下前方最近车辆的车间距，用于按跟驰状态分层。查不到车辆返回 `None`。
     pub fn vsl_vehicle_state(&self, id: &str) -> Option<(bool, bool, bool, Option<f64>)> {
         let vehicle = self.vehicles.get(id)?;
         let mut leader: Option<&super::Vehicle> = None;

@@ -15,7 +15,6 @@ import math
 import statistics
 import sys
 from pathlib import Path
-from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
@@ -50,7 +49,7 @@ def load_run(path: str | Path) -> dict:
             "windows": windows, "trips": trips}
 
 
-def _which(mapping: dict, key: str, value: Any) -> None:
+def _which(mapping: dict, key: str) -> None:
     mapping[key] = mapping.get(key, 0) + 1
 
 
@@ -238,8 +237,12 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
         if index in duplicate_indices:
             continue
         if summary["scenario_id"] is None or not summary["valid"]:
-            invalid.append({"root": summary.get("root"), "errors": summary["errors"],
-                            "scenario_id": summary["scenario_id"]})
+            invalid.append({
+                "root": summary.get("root"), "errors": summary["errors"],
+                "scenario_id": summary["scenario_id"],
+                "reason": "missing_scenario_id" if summary["scenario_id"] is None
+                else "invalid_summary",
+            })
             continue
         valid[(summary["scenario_id"], summary["policy_id"],
                summary["repeat"])] = summary
@@ -261,8 +264,7 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
         for target, reference in pairs:
             tv, rv = target.get(metric), reference.get(metric)
             if tv is None or rv is None:
-                reason = "zero_exit_or_missing"
-                _which(excluded, reason, 1)
+                _which(excluded, "zero_exit_or_missing")
                 continue
             differences.append(float(tv) - float(rv))
         result = paired_stats(differences)
@@ -301,7 +303,9 @@ def main(argv: list[str] | None = None) -> int:
         print(text, flush=True)
         if args.command == "summary":
             return 0 if all(item["valid"] for item in payload) else 1
-        return 0 if not payload["invalid"] and not payload["duplicates"] else 1
+        ok = (not payload["invalid"] and not payload["duplicates"]
+              and not payload["unpaired"] and payload["n_pairs"] > 0)
+        return 0 if ok else 1
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr, flush=True)
         return 2

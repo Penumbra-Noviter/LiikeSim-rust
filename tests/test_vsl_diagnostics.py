@@ -149,16 +149,22 @@ class TestVslDiagnostics(TestCase):
     def test_trace_reader_rejects_bad_schema_and_non_monotonic_time(self) -> None:
         meta = _meta([{"start_s": 0.0, "end_s": 10.0, "limit_kmh": 108.0}])
         meta["end_s"] = 10.0
-        sample = _sample(1.0, 0, 108.0, 1.0, [])
+        samples = [_sample(float(t), 0, 108.0, 1.0, []) for t in range(1, 11)]
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "trace.jsonl"
-            path.write_text(json.dumps(meta) + "\n" + json.dumps(sample) + "\n", encoding="utf8")
-            self.assertEqual(len(vd.read_trace(path)[1]), 1)
-            path.write_text(json.dumps(meta) + "\n" + json.dumps(sample) + "\n"
-                            + json.dumps(sample) + "\n", encoding="utf8")
+            path.write_text(json.dumps(meta) + "\n" + "\n".join(
+                json.dumps(s) for s in samples) + "\n", encoding="utf8")
+            self.assertEqual(len(vd.read_trace(path)[1]), 10)
+            path.write_text(json.dumps(meta) + "\n" + "\n".join(
+                json.dumps(s) for s in samples + [samples[-1]]) + "\n", encoding="utf8")
+            with self.assertRaises(ValueError):
+                vd.read_trace(path)
+            path.write_text(json.dumps(meta) + "\n" + json.dumps(samples[0]) + "\n",
+                            encoding="utf8")
             with self.assertRaises(ValueError):
                 vd.read_trace(path)
             bad = dict(meta, sample_dt_s=0.05)
-            path.write_text(json.dumps(bad) + "\n" + json.dumps(sample) + "\n", encoding="utf8")
+            path.write_text(json.dumps(bad) + "\n" + "\n".join(
+                json.dumps(s) for s in samples) + "\n", encoding="utf8")
             with self.assertRaises(ValueError):
                 vd.read_trace(path)

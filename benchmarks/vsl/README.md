@@ -61,7 +61,7 @@ python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag --coverage-reference
 python benchmarks/vsl/vsl_diagnostics.py --out runs/my_diag_multi --multi-switch
 ~~~
 
-默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s。`latched` 记录来自 `Simulator::vsl_vehicle_state`（只读、非新协议命令）；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近前车间距。对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
+默认计划是 108→60→108（各 120 s，与既有短探针对账）；`--multi-switch` 是 108→60→108→90→108（各 120 s）。`--schedule` 可给任意连续 0.1 s 网格段；`--sample-dt` 默认 0.1 s，范围 [0.1, 1.0]（1 s 响应窗口径）且须整除计划末尾；trace 样本须为完整连续网格，缺行判错；`--coverage-reference` 对账不一致时 exit 1。`latched` 记录来自 `Simulator::vsl_vehicle_state`（只读、非新协议命令）；`leader_gap_m` 为同 `(edge,lane,pos,id)` 顺序最近前车间距。对账复用 `vsl_coverage` 的 1 s 网格与统计函数，协议 f32 速度差异容差 1e-4 m/s。`type_cap_ms` 为按车型共享上限：同型车仍 latch 时全局上限不恢复不代表单车 clear 未发生。诊断输出拒绝覆盖既有目录。
 
 ## 固定/反馈控制策略（T-978）
 
@@ -90,7 +90,7 @@ python benchmarks/vsl/trip_analysis.py summary runs/my_trip
 python benchmarks/vsl/trip_analysis.py compare runs/my_trip runs/my_fb_trip --target-policy feedback-14-17 --reference-policy fixed-108
 ~~~
 
-入口等待为 `deferred_total` 车辆秒（不逐车归属）；主线/匝道按首次出现边判定；`max_s` 为删失截尾；`completed_in_period_mean_s` 仅统计控制期内完成且控制期内停留，零出口时为 `None` 并排除出配对均值。
+入口等待为 `deferred_total` 车辆秒（不逐车归属）；主线/匝道按首次出现边判定；`max_s` 为删失截尾；`completed_in_period_mean_s` 仅统计控制期内完成且控制期内停留，零出口时为 `None` 并排除出配对均值。`compare` 在无效 run、重复键、缺配对或 `n_pairs=0` 时 exit 1；`--from-policy-log` 缺省取日志目录 config 的 `net`（无场景时）与 `max_s`，固定策略经 `control_policy.normalize_policy` 校验。
 
 ## 复跑
 

@@ -99,7 +99,10 @@ fn main() -> Result<(), String> {
     let mut window_s = 30.0_f64;
     let mut edge = 4;
     let mut index = 4;
-    while index + 1 < args.len() {
+    while index < args.len() {
+        if index + 1 >= args.len() {
+            return Err(format!("missing value for option {}", args[index]));
+        }
         let value = args[index + 1].clone();
         match args[index].as_str() {
             "--preheat" => preheat = value.parse().map_err(|_| "bad preheat")?,

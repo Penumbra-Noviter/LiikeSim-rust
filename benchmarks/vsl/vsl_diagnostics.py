@@ -117,8 +117,15 @@ def read_trace(path: str | Path) -> tuple[dict, list[dict]]:
         samples.append(row)
     if not samples:
         raise ValueError("trace has no samples")
-    if samples[-1]["t_s"] > segments[-1]["end_s"] + 1e-9:
-        raise ValueError("trace extends beyond schedule")
+    if abs(segments[-1]["end_s"] / sample_dt - round(segments[-1]["end_s"] / sample_dt)) > 1e-9:
+        raise ValueError("sample_dt must divide schedule end")
+    expected_t = sample_dt
+    for sample in samples:
+        if abs(float(sample["t_s"]) - expected_t) > 1e-6:
+            raise ValueError(f"missing/non-grid sample at {sample['t_s']} (expected {expected_t})")
+        expected_t += sample_dt
+    if abs(samples[-1]["t_s"] - segments[-1]["end_s"]) > 1e-6:
+        raise ValueError("trace does not reach schedule end")
     meta["segments"] = segments
     return meta, samples
 
@@ -470,6 +477,10 @@ def run_trace(net: str | Path, schedule: object, out: str | Path, *,
     """Run ``vsl_trace`` into a new directory and return its summary."""
     net = Path(net).resolve(strict=True)
     exe = Path(exe).resolve(strict=True)
+    if not 0.1 <= sample_dt <= 1.0:
+        raise ValueError("sample-dt must be in [0.1, 1.0] for the 1 s response horizon")
+    if not math.isfinite(sample_dt) or abs(sample_dt / 0.1 - round(sample_dt / 0.1)) > 1e-9:
+        raise ValueError("sample-dt must be a multiple of 0.1s")
     out = Path(out).resolve()
     if out.exists():
         raise FileExistsError(f"diagnostic output already exists: {out}")
@@ -532,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(payload["reconciliation"], ensure_ascii=False, indent=2),
             encoding="utf-8")
     print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+    if args.coverage_reference is not None and not payload["reconciliation"]["ok"]:
+        return 1
     return 0
 
 

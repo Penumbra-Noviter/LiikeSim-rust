@@ -87,10 +87,15 @@ def replay_decisions(windows: list[dict], reset_observation: object, policy: dic
         action, current = decide(policy, observation, current)
         expected.append(action)
         observation = record.get("observation")
-    actual = [int(record.get("action", -1)) for record in windows]
+    actual = []
+    for record in windows:
+        try:
+            actual.append(int(record.get("action", -1)))
+        except (TypeError, ValueError):
+            actual.append(-1)
     mismatches = [
         {"window": index, "expected": expected[index], "logged": actual[index]}
-        for index in range(len(windows)) if index >= len(actual) or expected[index] != actual[index]
+        for index in range(len(windows)) if expected[index] != actual[index]
     ]
     return {"ok": not mismatches and len(windows) > 0, "policy": policy,
             "windows": len(windows), "actions": expected, "mismatches": mismatches}
