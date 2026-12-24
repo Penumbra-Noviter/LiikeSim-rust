@@ -57,14 +57,14 @@ def _windows(speed: int, exits: int, reward: float, *, corrupt: str = "") -> lis
 
 
 def _write_run(root: Path, speed: int, *, exits: int = 1, reward: float = 1.0,
-               net: Path, corrupt: str = "") -> Path:
+               net: Path, corrupt: str = "", client_seed: int = 42) -> Path:
     folder = root / f"java_d100_suncontrolled_v{speed}_r1"
     run = folder / "main_out" / "20261224_000000_000000_fixed"
     run.mkdir(parents=True)
     config = {
         "mode": "fixed", "throughput_edge": 4, "time_step": 0.1, "preheat": 180,
         "ctr_period": 30, "max_sim_time": 3600, "fixed_speed_limit": speed,
-        "init_speed": 108, "seed": 42, "rsu_id": "RSU_1", "net": str(net),
+        "init_speed": 108, "seed": client_seed, "rsu_id": "RSU_1", "net": str(net),
         "simulator_seed_controlled": False, "socket_port": 7000,
     }
     (run / "config.json").write_text(json.dumps(config), encoding="utf8")
@@ -155,6 +155,49 @@ class TestCrossEngine(TestCase):
             self.assertEqual(windows[0]["target_kmh"], 108)
             self.assertEqual(windows[0]["broadcast_kmh"], 108)
             self.assertEqual(sum(w["exit_count"] for w in windows), 114)
+
+    def test_nondefault_client_seed_is_validated_consistently(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            net = root / "net.xml"
+            net.write_bytes(b"<net/>")
+            folder = _write_run(root, 108, net=net, client_seed=77)
+            record = xe.record_existing(folder, "java", 100)
+            self.assertEqual(record["config"]["client_seed"], 77)
+            self.assertEqual(record["status"], "done")
+            windows = ce.load_windows({"folder": folder, "record": record})
+            self.assertEqual(len(windows), 114)
+
+    def test_run_task_validates_with_plan_client_seed(self) -> None:
+        from argparse import Namespace
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            net = out / "net.xml"
+            net.write_bytes(b"<net/>")
+            (out / "d100.xml").write_bytes(b"<net/>")
+            args = Namespace(exe=net, python=net, trainer=net, simulator_dir=out, net=net)
+            task = {
+                "index": 1, "task_id": "rust_d100_s7_v108_r1",
+                "dir": "rust_d100_s7_v108_r1", "demand_pct": 100,
+                "seed": "7", "speed_kmh": 108, "repeat": 1,
+            }
+            with patch.object(xe.smoke, "_port_open", return_value=False), \
+                    patch.object(xe, "_wait_port", return_value=None), \
+                    patch.object(xe, "_kill"), \
+                    patch.object(xe, "_git_head", return_value="test-head"), \
+                    patch.object(xe.subprocess, "Popen") as server, \
+                    patch.object(xe.subprocess, "run") as client, \
+                    patch.object(xe.time, "sleep"), \
+                    patch.object(xe.sweep, "_validate",
+                                 return_value={"downstream_exit_count": 9}) as validate, \
+                    patch.object(xe.sweep, "_effective", return_value=({}, {"windows": 114})):
+                server.return_value.poll.return_value = None
+                client.return_value.returncode = 0
+                record = xe.run_task(out, task, "rust", 7100, args,
+                                     experiment_id="exp", client_seed=77)
+                self.assertEqual(validate.call_args.args, (out / task["dir"], 108, 77))
+                self.assertEqual(record["status"], "done")
+                self.assertEqual(record["config"]["client_seed"], 77)
 
     def test_record_existing_marks_invalid_run_failed(self) -> None:
         with TemporaryDirectory() as tmp:

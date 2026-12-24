@@ -116,7 +116,7 @@ def load_windows(task: dict) -> list[dict]:
     folder = task["folder"]
     rec = task["record"]
     speed = rec["config"]["speed_kmh"]
-    sweep._validate(folder, speed)
+    sweep._validate(folder, speed, rec["config"].get("client_seed", 42))
     log, = folder.rglob("windows.jsonl")
     records = [json.loads(line) for line in log.read_text(encoding="utf-8-sig").splitlines()]
     if len(records) != 115 or records[0].get("event") != "reset":

@@ -293,7 +293,7 @@ def run_task(
             raise RuntimeError(f"port {port} still open")
         publish("validating")
         try:
-            sweep._validate(folder, task["speed_kmh"])
+            sweep._validate(folder, task["speed_kmh"], client_seed)
         except Exception as exc:
             validation = {"ok": False, "errors": [str(exc)], "checked_at": tr.now_iso()}
             publish("failed", exit_code=client_rc, error=f"validation: {exc}",
@@ -368,7 +368,7 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
         task_path.unlink()
     tr.write_task_atomic(task_path, tr.set_status(record, "running", started_at=launch.get("started")))
     try:
-        sweep._validate(folder, speed)
+        sweep._validate(folder, speed, cfg["client_seed"])
         _, effective = sweep._effective(folder)
         rc = launch.get("client_exit_code")
         if rc is None:
