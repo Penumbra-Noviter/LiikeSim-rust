@@ -307,8 +307,16 @@ def _finite(value: object) -> float:
     return float(value) if _is_finite_number(value) else 0.0
 
 
-def summarize_effective(client_config: dict, windows: list[dict]) -> dict:
-    """Extract the values that actually took effect (planned vs effective)."""
+def summarize_effective(
+    client_config: dict, windows: list[dict], *, sim_seed_controlled: bool
+) -> dict:
+    """Extract the values that actually took effect (planned vs effective).
+
+    ``sim_seed_controlled`` comes from the task config (engine capability:
+    Rust controls LS_SEED, Java declares uncontrolled). The training client's
+    own ``simulator_seed_controlled`` key is hardcoded False and must not be
+    used as the task's seed-control verdict.
+    """
     if not windows:
         return {"windows": 0}
     actions = sorted({int(w.get("action", -1)) for w in windows})
@@ -345,5 +353,5 @@ def summarize_effective(client_config: dict, windows: list[dict]) -> dict:
         "init_speed": _finite(client_config.get("init_speed")),
         "client_seed": client_config.get("seed"),
         "rsu_id": client_config.get("rsu_id"),
-        "simulator_seed_controlled": bool(client_config.get("simulator_seed_controlled", False)),
+        "simulator_seed_controlled": bool(sim_seed_controlled),
     }

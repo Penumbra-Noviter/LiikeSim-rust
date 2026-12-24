@@ -300,7 +300,9 @@ def run_task(
                     validation=validation, ended_at=tr.now_iso(),
                     wall_seconds=time.perf_counter() - started)
             raise
-        _, effective = sweep._effective(folder)
+        _, effective = sweep._effective(
+            folder, sim_seed_controlled=config["sim_seed_controlled"]
+        )
         publish("done", exit_code=client_rc or 0,
                 validation={"ok": True, "errors": [], "checked_at": tr.now_iso()},
                 effective=effective, ended_at=tr.now_iso(),
@@ -369,7 +371,9 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
     tr.write_task_atomic(task_path, tr.set_status(record, "running", started_at=launch.get("started")))
     try:
         sweep._validate(folder, speed, cfg["client_seed"])
-        _, effective = sweep._effective(folder)
+        _, effective = sweep._effective(
+            folder, sim_seed_controlled=cfg["sim_seed_controlled"]
+        )
         rc = launch.get("client_exit_code")
         if rc is None:
             rows = list(folder.rglob("episodes.csv"))

@@ -156,6 +156,20 @@ class TestCrossEngine(TestCase):
             self.assertEqual(windows[0]["broadcast_kmh"], 108)
             self.assertEqual(sum(w["exit_count"] for w in windows), 114)
 
+            self.assertFalse(record["effective"]["simulator_seed_controlled"])
+
+    def test_record_existing_rust_keeps_controlled_sim_seed_effective(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            net = root / "net.xml"
+            net.write_bytes(b"<net/>")
+            folder = _write_run(root, 108, net=net)
+            record = xe.record_existing(folder, "rust", 100)
+            self.assertTrue(record["config"]["sim_seed_controlled"])
+            self.assertTrue(record["effective"]["simulator_seed_controlled"])
+            windows = ce.load_windows({"folder": folder, "record": record})
+            self.assertEqual(len(windows), 114)
+
     def test_nondefault_client_seed_is_validated_consistently(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -145,7 +145,7 @@ class TestTaskRecord(TestCase):
                 "rsu_status": {"lastBroadcastSpeedLimitKmh": 60},
             },
         ]
-        effective = tr.summarize_effective(config, windows)
+        effective = tr.summarize_effective(config, windows, sim_seed_controlled=False)
         self.assertEqual(effective["windows"], 2)
         self.assertEqual(effective["window_start_first"], 180.0)
         self.assertEqual(effective["window_end_last"], 240.0)
@@ -153,4 +153,7 @@ class TestTaskRecord(TestCase):
         self.assertEqual(effective["speed_limits_kmh"], [60.0])
         self.assertEqual(effective["target_speed_limits_kmh"], [60.0])
         self.assertEqual(effective["broadcast_speed_limits_kmh"], [60.0])
-        self.assertEqual(tr.summarize_effective(config, []), {"windows": 0})
+        self.assertFalse(effective["simulator_seed_controlled"])
+        rust = tr.summarize_effective(config, windows, sim_seed_controlled=True)
+        self.assertTrue(rust["simulator_seed_controlled"])
+        self.assertEqual(tr.summarize_effective(config, [], sim_seed_controlled=False), {"windows": 0})

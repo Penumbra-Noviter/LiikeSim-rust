@@ -260,13 +260,15 @@ def _validate(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
     return row
 
 
-def _effective(folder: Path) -> tuple[dict, dict]:
+def _effective(folder: Path, *, sim_seed_controlled: bool) -> tuple[dict, dict]:
     """Return (client config, effective summary) for a completed run folder."""
     status, = folder.rglob("status.json")
     run = status.parent
     config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
     records = [json.loads(line) for line in (run / "windows.jsonl").read_text(encoding="utf-8-sig").splitlines()]
-    return config, tr.summarize_effective(config, records[1:])
+    return config, tr.summarize_effective(
+        config, records[1:], sim_seed_controlled=sim_seed_controlled
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +391,9 @@ def _run_task(
             publish("failed", exit_code=client_rc, error=f"validation: {exc}", validation=validation,
                     ended_at=tr.now_iso())
             raise
-        config, effective = _effective(folder)
+        config, effective = _effective(
+            folder, sim_seed_controlled=record["config"]["sim_seed_controlled"]
+        )
         validation = {"ok": True, "errors": [], "checked_at": tr.now_iso()}
         publish("done", exit_code=client_rc or 0, validation=validation, effective=effective,
                 ended_at=tr.now_iso())
