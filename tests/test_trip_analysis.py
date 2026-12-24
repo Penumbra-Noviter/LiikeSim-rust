@@ -150,6 +150,30 @@ class TestTripAnalysis(TestCase):
         self.assertEqual(distinct["comparisons"]["vehicle_seconds"]["n"], 2)
         self.assertIsNotNone(distinct["comparisons"]["vehicle_seconds"]["low"])
 
+    def test_mismatched_analysis_periods_are_rejected(self) -> None:
+        ref = _run()
+        target = _run(policy_id="feedback-14-17")
+        target["windows"].append({
+            "start_s": 20.0, "end_s": 25.0, "exits": 0, "edge4_travel_time_sum_s": 0.0,
+            "entered": 0, "remaining": 0, "vehicle_seconds": 5.0,
+            "pending_vehicle_seconds": 0.0, "pending_peak": 0,
+            "queue_mean_m": None, "queue_p95_m": None, "queue_max_m": None,
+        })
+        target["config"]["max_s"] = 25.0
+        target["observer"]["max_s"] = 25.0
+        target["observer"]["vehicle_seconds_control"] += 5.0
+        self.assertTrue(ta.summarize_run(target)["valid"], ta.summarize_run(target)["errors"])
+        result = ta.compare_runs([ref, target], "feedback-14-17", "fixed-108")
+        self.assertEqual(result["n_pairs"], 0, "period mismatch must not pair")
+        self.assertEqual(result["comparisons"]["exits"]["n"], 0)
+        self.assertEqual(result["comparisons"]["exits"]["mean"], None)
+        self.assertEqual(len(result["period_mismatches"]), 1)
+        self.assertEqual(result["period_mismatches"][0]["reason"], "period_mismatch")
+        self.assertEqual(result["unpaired"][0]["reason"], "period_mismatch")
+        self.assertEqual(result["unpaired"][0]["missing"], [])
+        self.assertEqual(result["unpaired"][0]["target_period"]["max_s"], 25.0)
+        self.assertEqual(result["unpaired"][0]["reference_period"]["max_s"], 20.0)
+
     def test_zero_exit_does_not_fabricate_trip_time(self) -> None:
         trips = [_trip("u", "mainline", 1, None)]
         windows = _windows(vehicle=(5.0, 5.0), pending=(0.0, 0.0), exits=(0, 0),

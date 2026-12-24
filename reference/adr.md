@@ -639,7 +639,7 @@
 
 **选择**：新增 `examples/trip_observe.rs` 输出逐车 `trips.jsonl`（entry/exit tick、origin 主线/匝道、completed/unfinished）、`windows.jsonl`（30 s 出口/路段 4 通行时间、车辆秒、入口等待车辆秒、队列均值/p95/最大）与 `observer.json` 控制期汇聚。`benchmarks/vsl/trip_runner.py` 从固定策略或 T-978 策略日志生成新目录；`trip_analysis.py` 统一统计期 `(preheat_s, max_s]`，核对 `present_start + new_entries = exits + present_end` 及账本/窗口 vehicle-seconds；比较按 `(scenario_id, repeat)` 配对，重复键/无效/缺配对/零出口样本逐项排除，用配对差值给出 n 与配对 t 95% 区间（n=1 无区间）。
 
-**代价与边界**：入口等待只有总量（`deferred_total` 车辆秒）不能逐车归属；主线/匝道按首次出现的边 5 或 (2,3) 判匝道，其余主线；`max_s` 截尾使未完成为删失，不宣称完整行程；队列 p95 为控制期逐步最近秩；配对区间仅反映已匹配重复/场景的差值波动。**实现补充（T-1001 / TD-280）**：同一确定性输入（场景/策略/种子/统计期/路网与可执行文件指纹）只按最低 repeat 号保留一个样本，其余列入 `deterministic_duplicates`，不增加独立样本量。**证伪面**：预热门槛计入或截尾未完当完成、零出口伪造均值、缺配对回退均值、重复运行当独立样本均判错。
+**代价与边界**：入口等待只有总量（`deferred_total` 车辆秒）不能逐车归属；主线/匝道按首次出现的边 5 或 (2,3) 判匝道，其余主线；`max_s` 截尾使未完成为删失，不宣称完整行程；队列 p95 为控制期逐步最近秩；配对区间仅反映已匹配重复/场景的差值波动。**实现补充（T-1001 / TD-280）**：同一确定性输入（场景/策略/种子/统计期/路网与可执行文件指纹）只按最低 repeat 号保留一个样本，其余列入 `deterministic_duplicates`，不增加独立样本量。**实现补充（T-1002 / TD-281）**：配对前要求两侧 `(preheat_s, max_s]` 统计期一致，不一致记入 `period_mismatches`/`unpaired`（`period_mismatch`）且不配对。**证伪面**：预热门槛计入或截尾未完当完成、零出口伪造均值、缺配对回退均值、重复运行当独立样本均判错。
 
 <a id="adr-30"></a>
 

@@ -3,9 +3,11 @@
 Statistics period is ``(preheat_s, max_s]``; preheat is excluded and the end is
 a sampling truncation, never an absorbing state.  Vehicle conservation and
 vehicle-seconds are checked from the per-vehicle ledger against the aggregate
-observer.  Comparisons pair runs by ``(scenario_id, repeat)`` only; missing
-pairs, zero-exit trip-time samples, invalid runs and duplicate run keys are
-reported and excluded, never replaced by available means.
+observer.  Comparisons pair runs by ``(scenario_id, repeat)`` only, require the same
+``(preheat_s, max_s]`` analysis period, and collapse repeats with the same
+deterministic input.  Missing pairs, zero-exit trip-time samples, invalid runs,
+mismatched periods and duplicate run keys are reported and excluded, never
+replaced by available means.
 """
 from __future__ import annotations
 
@@ -290,7 +292,7 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
         })
         for repeat, _ in ignored:
             valid.pop((scenario_id, policy_id, repeat), None)
-    pairs, unpaired = [], []
+    pairs, unpaired, period_mismatches = [], [], []
     scenario_repeats = {(s, r) for (s, p, r) in valid}
     for scenario_id, repeat in sorted(scenario_repeats, key=str):
         target = valid.get((scenario_id, target_policy, repeat))
@@ -300,6 +302,18 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
                              "missing": [p for p, v in ((target_policy, target),
                                                         (reference_policy, reference))
                                          if v is None]})
+            continue
+        if (abs(target["preheat_s"] - reference["preheat_s"]) > 1e-9
+                or abs(target["max_s"] - reference["max_s"]) > 1e-9):
+            mismatch = {
+                "scenario_id": scenario_id, "repeat": repeat,
+                "reason": "period_mismatch",
+                "target_period": {"preheat_s": target["preheat_s"], "max_s": target["max_s"]},
+                "reference_period": {"preheat_s": reference["preheat_s"],
+                                     "max_s": reference["max_s"]},
+            }
+            period_mismatches.append(mismatch)
+            unpaired.append({**mismatch, "missing": []})
             continue
         pairs.append((target, reference))
     comparisons = {}
@@ -320,9 +334,10 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
             {"scenario_id": t["scenario_id"], "repeat": t["repeat"]} for t, _ in pairs],
         "unpaired": unpaired, "duplicates": duplicates,
         "deterministic_duplicates": deterministic_duplicates, "invalid": invalid,
+        "period_mismatches": period_mismatches,
         "comparisons": comparisons, "runs": summaries,
-        "note": "differences are target - reference; missing/zero-exit/duplicate runs "
-                "excluded; same-input repeats collapsed to one sample",
+        "note": "differences are target - reference; missing/zero-exit/duplicate/"
+                "period-mismatch runs excluded; same-input repeats collapsed to one sample",
     }
 
 
