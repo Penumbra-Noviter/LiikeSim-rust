@@ -158,6 +158,66 @@ class TestAnalysis(TestCase):
             with self.assertRaisesRegex(ValueError, "wrong demand_seed"):
                 analyze._row(root, task)
 
+    def test_client_seed_is_checked_against_plan_record_and_client_config(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = dict(_task(100, "default", 108), client_seed=77)
+            _manifest(root, [task])
+            (root / "manifest.json").write_text(
+                json.dumps({
+                    "schema_version": 1, "experiment_id": "exp-test", "engine": "rust",
+                    "profile": "formal", "expected": 1, "tasks": [task],
+                    "plan": {"client_seed": 77},
+                }), encoding="utf8")
+            tasks, meta = analyze._tasks(root)
+            self.assertEqual(tasks[0]["client_seed"], 77)
+            self.assertEqual(meta["client_seed"], 77)
+            stale = dict(task, client_seed=42)
+            (root / "manifest.json").write_text(
+                json.dumps({"tasks": [stale], "plan": {"client_seed": 77}}), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "client_seed"):
+                analyze._tasks(root)
+            folder = root / task["dir"]
+            folder.mkdir()
+            record = dict(status="done", validation={"ok": True},
+                          config={"demand_seed": "default", "client_seed": 42,
+                                  "demand_pct": 100, "sim_seed": "default",
+                                  "speed_kmh": 108, "repeat": 1})
+            (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "wrong client_seed"):
+                analyze._row(root, tasks[0])
+
+    def test_missing_replay_invalidates_row_and_is_not_complete(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = _task(100, "default", 108)
+            _manifest(root, [task])
+            folder = root / task["dir"]
+            folder.mkdir()
+            record = dict(status="done", validation={"ok": True},
+                          config={"demand_seed": "default", "client_seed": 42,
+                                  "demand_pct": 100, "sim_seed": "default",
+                                  "speed_kmh": 108, "repeat": 1,
+                                  "net_sha256": "x"})
+            (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
+            (root / "d100.xml").write_bytes(b"net")
+            record["config"]["net_sha256"] = analyze.sweep._hash(root / "d100.xml")
+            (folder / "task.json").write_text(json.dumps(record), encoding="utf8")
+            (folder / "windows.jsonl").write_text("", encoding="utf8")
+            ep = {"downstream_mean_travel_time_s": 1.0, "stop_event_count_sum": 0,
+                  "merge_speed_ms": 1.0, "vsl_speed_ms": 1.0, "mean_reward": 0.0,
+                  "congestion_penalty_sum": 0.0, "wall_seconds": 1.0}
+            with patch.object(analyze.sweep, "_validate", return_value=ep):
+                with self.assertRaises(FileNotFoundError):
+                    analyze._row(root, task)
+            with patch.object(sys, "argv", ["analyze", tmp]), \
+                    patch.object(analyze.sweep, "_validate", return_value=ep):
+                self.assertEqual(analyze.main(), 1)
+            analysis = json.loads((root / "analysis.json").read_text(encoding="utf8"))
+            self.assertFalse(analysis["complete"])
+            self.assertEqual(len(analysis["invalid"]), 1)
+            self.assertIn("jsonl", analysis["invalid"][0]["error"])
+
     def test_window_match(self) -> None:
         """Opposite errors cancel in totals but must fail per-window reconciliation."""
         obs = [dict(end=t, count=1, edge_s=12, trip_ticks=450, entered=1,

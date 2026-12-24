@@ -96,6 +96,64 @@ class TestSweep(TestCase):
                 self.assertEqual(manifest["expected"], 16)
                 self.assertEqual(len(manifest["plan"]["demands"]), 3 - 1)
                 self.assertTrue((Path(tmp) / "out" / "progress.jsonl").is_file())
+                self.assertEqual({t["client_seed"] for t in manifest["tasks"]}, {42})
+
+    def test_attempt_root_plan_with_fresh_data_subdir(self) -> None:
+        """GUI keeps plan.json in the attempt root and gives sweep an uncreated data/ dir."""
+        with TemporaryDirectory() as tmp:
+            attempt = Path(tmp) / "attempt-1"
+            attempt.mkdir()
+            net = Path(tmp) / "data.xml"
+            net.write_bytes(_fixture())
+            plan = _plan()
+            plan_path = attempt / "plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf8")
+            out = attempt / "data"
+            args = ["sweep", "--out", str(out), "--jobs", "1", "--plan", str(plan_path)]
+            for flag in ("--exe", "--python", "--trainer", "--net"):
+                args.extend([flag, str(net)])
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
+                self.assertEqual(sweep.main(), 0)
+                self.assertEqual(run.call_count, 1)
+                self.assertFalse(run.call_args.args[1]["dir"].startswith("data"))
+            self.assertTrue(plan_path.is_file())
+            self.assertTrue((out / "manifest.json").is_file())
+            self.assertFalse((attempt / "manifest.json").exists())
+
+    def test_plan_client_seed_reaches_client_and_records(self) -> None:
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "d100.xml").write_bytes(_fixture())
+            plan_path = out / "plan.json"
+            plan_path.write_text(json.dumps(_plan(
+                seeds=["7"], client_seed=77, demand_seed="0",
+            )), encoding="utf8")
+            task, = sweep.plan_tasks(sweep.load_plan(plan_path))
+            self.assertEqual(task["client_seed"], 77)
+            args = Namespace(exe=out, python=out, trainer=out, simulator_dir=out)
+            with patch.object(sweep.smoke, "_port_open", return_value=False), \
+                    patch.object(sweep.smoke, "_wait_port", return_value=True), \
+                    patch.object(sweep.smoke, "_kill_tree"), \
+                    patch.object(sweep.subprocess, "Popen") as server, \
+                    patch.object(sweep.subprocess, "run") as client, \
+                    patch.object(sweep, "_validate", return_value={
+                        "downstream_exit_count": 9, "mean_reward": 1,
+                    }), \
+                    patch.object(sweep, "_effective", return_value=({}, {"windows": 114})):
+                server.return_value.poll.return_value = None
+                client.return_value.returncode = 0
+                sweep._run_task(out, task, 7100, args)
+                cmd = client.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--seed") + 1], "77")
+                self.assertEqual(server.call_args.kwargs["env"]["LS_SEED"], "7")
+                self.assertEqual(server.call_args.kwargs["env"]["LS_DEMAND_SEED"], "0")
+                self.assertNotIn("LS_SEED", client.call_args.kwargs["env"])
+                self.assertNotIn("LS_DEMAND_SEED", client.call_args.kwargs["env"])
+                record = json.loads((out / task["dir"] / "task.json").read_text(encoding="utf8"))
+                self.assertEqual(record["config"]["client_seed"], 77)
+                self.assertEqual(record["config"]["demand_seed"], "0")
+                meta = json.loads((out / task["dir"] / "case.json").read_text(encoding="utf8"))
+                self.assertEqual(meta["client_seed"], 77)
 
     def test_scenario_catalog(self) -> None:
         """Each demand stream gets unique tasks and a fixed interaction seed."""
@@ -205,6 +263,16 @@ class TestSweep(TestCase):
                     sweep._validate(root, 108)
             with self.assertRaisesRegex(ValueError, "configuration"):
                 sweep._validate(root, 60)
+            config["seed"] = 77
+            (root / "config.json").write_text(json.dumps(config), encoding="utf8")
+            (root / "simulation_steps.csv").write_text(
+                "step,status,error,simulation_time_after_s\n1,ok,,nan\n", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "configuration"):
+                sweep._validate(root, 108)
+            with self.assertRaisesRegex(ValueError, "bad step"):
+                sweep._validate(root, 108, 77)
+            config["seed"] = 42
+            (root / "config.json").write_text(json.dumps(config), encoding="utf8")
             status.write_text('{"status":"failed"}', encoding="utf8")
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 sweep._validate(root, 108)

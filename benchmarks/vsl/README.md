@@ -40,7 +40,7 @@ python -m pytest -q tests/test_vsl_sweep.py tests/test_vsl_analysis.py
 ~~~
 
 - sweep.py 默认沿用 tools/e2e_restart_smoke.py 的本机位置。可用 --trainer、--python、--simulator-dir、--exe、--net 覆盖。--net 指原版 Base64 包装的 highM XML。输入序列应为 438、1650、438、150、500、150。只修改六项 carInput.volume，75% 取 329、1238、329、113、375、113，125% 取 548、2063、548、188、625、188。
-- 每个任务单独起服，训练客户端 fixed 模式、CPU、Python seed 42。清除继承的 LS_* 环境变量，仿真端按计划设置 LS_SEED 和 LS_DEMAND_SEED。多进程会争用 CPU，耗时列不可作性能基准。每个训练进程超时 600 秒。失败时保留目录并以非零退出，不会用零值填缺项；检查该任务的 client.log 和 server.log。修复后在新目录重新运行。
+- 每个任务单独起服，训练客户端 fixed 模式、CPU、Python seed 取计划 `client_seed`（默认 42，经 `--seed` 传入并记录在 `task.json`/`case.json`）。清除继承的 LS_* 环境变量，仿真端按计划设置 LS_SEED 和 LS_DEMAND_SEED。多进程会争用 CPU，耗时列不可作性能基准。每个训练进程超时 600 秒。失败时保留目录并以非零退出，不会用零值填缺项；检查该任务的 client.log 和 server.log。修复后在新目录重新运行。
 - 重放使用同一源码构建的观察程序，不改变仿真库。每窗口的出口辆数须完全一致、末段耗时之和差值不得超过 0.001 秒。还核对每窗口车辆守恒。逐步核对训练程序错误状态和时刻，逐窗核对目标限速。三种子只覆盖车辆交互变化。
 - manifest.json 记录输入文件指纹与矩阵。各任务的 case.json 记录服务、训练命令与路网指纹，含本机路径。原始数据留在本地。更换训练环境时需一并保留依赖版本及训练程序源码。
 
@@ -74,6 +74,8 @@ python benchmarks/vsl/analyze.py runs/my_subset
 - 每个任务目录同时写 `task.json`（planned `config` 与 `effective` 实测值分离；status =
   queued / running / validating / done / failed / cancelled；只有 `validation.ok=true` 且退出码 0
   才是 `done`）。`formal` 只给标准时序；短冒烟会标 `smoke`，不进正式统计。新目录键带 `_r<重复号>`。
+- `client_seed`、`seeds`、`demand_seed` 三者独立：分别传给训练客户端 `--seed`、仿真端 `LS_SEED`
+  与仿真端 `LS_DEMAND_SEED`；`task.json`/`case.json`、manifest 与分析校验都会核对三者一致。
 - 运行追加 `progress.jsonl` 结构化状态事件（`event=task|run`，含 index/total/status/exit_code），
   供 GUI 或脚本读取；任何失败保留目录并以非零退出，不用零值填缺项。
 - `analyze.py` 对部分矩阵写 `analysis.json`（expected / present / missing / invalid / complete），

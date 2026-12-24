@@ -38,12 +38,17 @@ def _tasks(root: Path) -> tuple[list[dict], dict]:
     )
     scenario = sweep.scenario_seed(manifest.get("plan") or {})
     meta["demand_seed"] = scenario
+    expected_client_seed = sweep.client_seed(manifest.get("plan") or {})
+    meta["client_seed"] = expected_client_seed
     if isinstance(manifest.get("tasks"), list):
         tasks = []
         for item in manifest["tasks"]:
             task = dict(item)
             if task.get("demand_seed", "default") != scenario:
                 raise ValueError("demand_seed differs from plan")
+            if task.get("client_seed", 42) != expected_client_seed:
+                raise ValueError("client_seed differs from plan")
+            task["client_seed"] = expected_client_seed
             task.setdefault("engine", meta["engine"])
             task.setdefault("profile", meta["profile"])
             tasks.append(task)
@@ -105,6 +110,7 @@ def _row(root: Path, task: dict) -> dict:
     demand, seed, speed = task["demand_pct"], task["seed"], task["speed_kmh"]
     repeat = task.get("repeat", 1)
     folder = root / task["dir"]
+    expected_client_seed = task.get("client_seed", 42)
     if (folder / "task.json").is_file():
         meta = json.loads((folder / "task.json").read_text(encoding="utf8"))
         if meta.get("status") != "done" or not meta.get("validation", {}).get("ok"):
@@ -112,6 +118,8 @@ def _row(root: Path, task: dict) -> dict:
         cfg = meta["config"]
         if cfg.get("demand_seed", "default") != task.get("demand_seed", "default"):
             raise ValueError(f"wrong demand_seed: {folder}")
+        if cfg.get("client_seed", 42) != expected_client_seed:
+            raise ValueError(f"wrong client_seed: {folder}")
         if (cfg.get("demand_pct"), cfg.get("sim_seed"), cfg.get("speed_kmh"),
                 cfg.get("repeat", 1)) != (demand, seed, speed, repeat):
             raise ValueError(f"wrong input: {folder}")
@@ -121,9 +129,11 @@ def _row(root: Path, task: dict) -> dict:
         meta = json.loads((folder / "case.json").read_text(encoding="utf8"))
         if meta.get("demand_seed", "default") != task.get("demand_seed", "default"):
             raise ValueError(f"wrong demand_seed: {folder}")
+        if meta.get("client_seed", 42) != expected_client_seed:
+            raise ValueError(f"wrong client_seed: {folder}")
         if tuple(meta["case"]) != (demand, seed, speed) or meta["net_sha256"] != sweep._hash(root / f"d{demand}.xml"):
             raise ValueError(f"wrong input: {folder}")
-    ep = sweep._validate(folder, speed)
+    ep = sweep._validate(folder, speed, expected_client_seed)
     log, = folder.rglob("windows.jsonl")
     measures = _join(_jsonl(root / "replay" / (folder.name + ".jsonl")), _jsonl(log)[1:])
     return dict(demand_pct=demand, speed_kmh=speed, seed=seed, repeat=repeat,

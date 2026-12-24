@@ -11,18 +11,40 @@
         };
         let dir = PathBuf::from(std::env::var("LIIKESIM_EXP_DIR").unwrap_or_default());
         match action.as_str() {
+            "sweep_guard" => {
+                // sweep.py --out 必须是一个尚未存在的目录；旧布局（attempt 根已有 plan.json）
+                // 会命中 FileExistsError / WinError 183，这里用退出码 9 复现同一契约。
+                if dir.exists() {
+                    eprintln!("output already exists: {}", dir.display());
+                    std::process::exit(9);
+                }
+                if fs::create_dir_all(&dir).is_err() {
+                    std::process::exit(8);
+                }
+                let _ = fs::write(
+                    dir.join("progress.jsonl"),
+                    "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n",
+                );
+            }
             "progress" => {
+                let _ = fs::create_dir_all(&dir);
                 let _ = fs::write(
                     dir.join("progress.jsonl"),
                     "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n",
                 );
             }
             "done" => {
+                let _ = fs::create_dir_all(&dir);
                 let _ = fs::write(
                     dir.join("progress.jsonl"),
                     "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n",
                 );
-                let _ = fs::write(dir.join("analysis.json"), "{}");
+                let _ = fs::write(dir.join("analysis.json"), "{\"complete\":true}");
+                let _ = fs::write(dir.join("dashboard.html"), "ok");
+            }
+            "incomplete" => {
+                let _ = fs::create_dir_all(&dir);
+                let _ = fs::write(dir.join("analysis.json"), "{\"complete\":false}");
                 let _ = fs::write(dir.join("dashboard.html"), "ok");
             }
             "fail" => {
@@ -33,14 +55,21 @@
                 thread::sleep(Duration::from_secs(30));
             }
             "nodash" => {
-                let _ = fs::write(dir.join("analysis.json"), "{}");
+                let _ = fs::create_dir_all(&dir);
+                let _ = fs::write(dir.join("analysis.json"), "{\"complete\":true}");
             }
             _ => {}
         }
         std::process::exit(0);
     }
 
-    fn helper_launch(dir: &Path, attempt: u64, sweep_action: &str, analyze_action: &str) -> ExperimentLaunch {
+    fn helper_launch(
+        dir: &Path,
+        attempt: u64,
+        sweep_action: &str,
+        replay_action: &str,
+        analyze_action: &str,
+    ) -> ExperimentLaunch {
         let exe = std::env::current_exe().unwrap();
         let args = || {
             vec![
@@ -49,21 +78,29 @@
                 "--nocapture".to_string(),
             ]
         };
+        let data_dir = dir.join("data");
         ExperimentLaunch {
             attempt,
             attempt_dir: dir.to_path_buf(),
+            data_dir: data_dir.clone(),
             plan_json: "{}".to_string(),
             sweep_program: exe.display().to_string(),
             sweep_args: args(),
+            replay_program: exe.display().to_string(),
+            replay_args: args(),
             analyze_program: exe.display().to_string(),
             analyze_args: args(),
             sweep_env: vec![
                 ("LIIKESIM_EXP_HELPER".into(), sweep_action.into()),
-                ("LIIKESIM_EXP_DIR".into(), dir.display().to_string()),
+                ("LIIKESIM_EXP_DIR".into(), data_dir.display().to_string()),
+            ],
+            replay_env: vec![
+                ("LIIKESIM_EXP_HELPER".into(), replay_action.into()),
+                ("LIIKESIM_EXP_DIR".into(), data_dir.display().to_string()),
             ],
             analyze_env: vec![
                 ("LIIKESIM_EXP_HELPER".into(), analyze_action.into()),
-                ("LIIKESIM_EXP_DIR".into(), dir.display().to_string()),
+                ("LIIKESIM_EXP_DIR".into(), data_dir.display().to_string()),
             ],
             cwd: dir.parent().unwrap_or_else(|| Path::new(".")).to_path_buf(),
             fallback_total: 2,
@@ -179,7 +216,7 @@
     fn runner_done_requires_analysis_and_dashboard_files() {
         let tmp = scratch("exp");
         let dir = tmp.join("attempt-1");
-        let launch = helper_launch(&dir, 1, "progress", "done");
+        let launch = helper_launch(&dir, 1, "progress", "progress", "done");
         let mut panel = ExperimentPanel::default();
         panel.start_launch(launch, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Done);
@@ -194,7 +231,7 @@
     fn runner_missing_dashboard_is_not_done() {
         let tmp = scratch("exp-nodash");
         let dir = tmp.join("attempt-1");
-        let launch = helper_launch(&dir, 1, "progress", "nodash");
+        let launch = helper_launch(&dir, 1, "progress", "progress", "nodash");
         let mut panel = ExperimentPanel::default();
         panel.start_launch(launch, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
@@ -207,7 +244,7 @@
     fn runner_failed_keeps_log_and_reports_exit_code() {
         let tmp = scratch("exp-fail");
         let dir = tmp.join("attempt-1");
-        let launch = helper_launch(&dir, 1, "fail", "done");
+        let launch = helper_launch(&dir, 1, "fail", "progress", "done");
         let mut panel = ExperimentPanel::default();
         panel.start_launch(launch, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
@@ -222,7 +259,7 @@
     fn runner_analyze_failure_is_not_done() {
         let tmp = scratch("exp-analyze-fail");
         let dir = tmp.join("attempt-1");
-        let launch = helper_launch(&dir, 1, "progress", "fail");
+        let launch = helper_launch(&dir, 1, "progress", "progress", "fail");
         let mut panel = ExperimentPanel::default();
         panel.start_launch(launch, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
@@ -235,7 +272,7 @@
     fn cancel_kills_child_and_reports_cancelled() {
         let tmp = scratch("exp-cancel");
         let dir = tmp.join("attempt-1");
-        let launch = helper_launch(&dir, 1, "sleep", "done");
+        let launch = helper_launch(&dir, 1, "sleep", "progress", "done");
         let mut panel = ExperimentPanel::default();
         panel.start_launch(launch, None).unwrap();
         let started = Instant::now();
@@ -279,17 +316,160 @@
     fn retry_uses_new_attempt_directory_and_keeps_old_attempt() {
         let tmp = scratch("exp-retry");
         let dir1 = tmp.join("attempt-1");
-        let launch1 = helper_launch(&dir1, 1, "fail", "done");
+        let launch1 = helper_launch(&dir1, 1, "fail", "progress", "done");
         let mut panel = ExperimentPanel::default();
         panel.config.output_dir = tmp.display().to_string();
         panel.start_launch(launch1, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
         assert!(dir1.join("plan.json").is_file());
         let dir2 = tmp.join("attempt-2");
-        let launch2 = helper_launch(&dir2, 2, "progress", "done");
+        let launch2 = helper_launch(&dir2, 2, "progress", "progress", "done");
         panel.start_launch(launch2, None).unwrap();
         assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Done);
         assert!(dir1.join("plan.json").is_file());
         assert!(dir2.join("plan.json").is_file());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn client_and_demand_seeds_are_validated_and_planned() {
+        let mut config = ExperimentConfig::default();
+        assert_eq!(config.plan_json("e")["client_seed"], 42);
+        assert_eq!(config.plan_json("e")["demand_seed"], "default");
+        assert!(valid_demand_seed("default"));
+        assert!(valid_demand_seed("0"));
+        assert!(valid_demand_seed("7"));
+        assert!(valid_demand_seed("18446744073709551615"));
+        for bad in ["", "00", "07", "-1", " 1", "1 ", "１", "+1",
+                    "18446744073709551616", "default ", "Default"] {
+            assert!(!valid_demand_seed(bad), "should reject {bad:?}");
+            config.demand_seed = bad.to_string();
+            assert!(config.validate().is_err(), "validate should reject {bad:?}");
+        }
+        config.demand_seed = "0".into();
+        config.python_seed = 77;
+        config.validate().unwrap();
+        config.python_seed = -1;
+        assert!(config.validate().is_err());
+        config.python_seed = u32::MAX as i64 + 1;
+        assert!(config.validate().is_err());
+        config.python_seed = 77;
+        let plan = config.plan_json("e");
+        assert_eq!(plan["client_seed"], 77);
+        assert_eq!(plan["demand_seed"], "0");
+    }
+
+    #[test]
+    fn build_launch_separates_plan_log_data_and_replay_phase() {
+        let config = ExperimentConfig {
+            demands: vec![100],
+            speeds: vec![108],
+            seeds: vec!["7".into()],
+            python_seed: 77,
+            demand_seed: "17".into(),
+            output_dir: "runs/实验 目录".into(),
+            ..ExperimentConfig::default()
+        };
+        let launch = build_launch(&config, 3).unwrap();
+        assert!(launch.attempt_dir.ends_with("attempt-3"));
+        assert_eq!(launch.data_dir, launch.attempt_dir.join("data"));
+        let out_at = launch.sweep_args.iter().position(|a| a == "--out").unwrap();
+        assert_eq!(launch.sweep_args[out_at + 1], launch.data_dir.display().to_string());
+        let plan_at = launch.sweep_args.iter().position(|a| a == "--plan").unwrap();
+        assert_eq!(
+            launch.sweep_args[plan_at + 1],
+            launch.attempt_dir.join("plan.json").display().to_string()
+        );
+        assert_eq!(launch.replay_args.last().map(String::as_str), Some("--replay"));
+        assert!(launch.replay_args.iter().any(|a| a == &launch.data_dir.display().to_string()));
+        assert_eq!(launch.analyze_args.last(), Some(&launch.data_dir.display().to_string()));
+        assert!(!launch.analyze_args.iter().any(|a| a == "--replay"));
+        let plan: Value = serde_json::from_str(&launch.plan_json).unwrap();
+        assert_eq!(plan["client_seed"], 77);
+        assert_eq!(plan["demand_seed"], "17");
+        assert_eq!(plan["seeds"], json!(["7"]));
+    }
+
+    #[test]
+    fn sweep_gets_a_fresh_data_dir_and_full_three_phase_flow_reaches_done() {
+        let tmp = scratch("exp-sweep-guard");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sweep_guard", "progress", "done");
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Done);
+        assert!(dir.join("plan.json").is_file());
+        assert!(data_dir.join("analysis.json").is_file());
+        assert_eq!(panel.result_path(), Some(data_dir.join("dashboard.html")));
+        assert_eq!(panel.progress.done, 1);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn replay_failure_never_reaches_done_or_runs_analyze() {
+        let tmp = scratch("exp-replay-fail");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sweep_guard", "fail", "done");
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
+        assert!(panel.detail.contains("replay 退出码 3"), "{}", panel.detail);
+        assert!(panel.result_path().is_none());
+        assert!(!data_dir.join("analysis.json").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn incomplete_analysis_is_not_done() {
+        let tmp = scratch("exp-incomplete");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sweep_guard", "progress", "incomplete");
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
+        assert!(panel.detail.contains("complete"), "{}", panel.detail);
+        assert!(panel.result_path().is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cancel_during_replay_is_cancelled_without_analysis() {
+        let tmp = scratch("exp-cancel-replay");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sweep_guard", "sleep", "done");
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            panel.poll();
+            if panel.state == ExperimentState::Replaying {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.state, ExperimentState::Replaying);
+        panel.cancel();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Cancelled);
+        assert!(!data_dir.join("analysis.json").exists());
+        assert!(panel.result_path().is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn existing_attempt_directory_is_never_overwritten() {
+        let tmp = scratch("exp-existing");
+        let dir = tmp.join("attempt-1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("plan.json"), "original").unwrap();
+        let launch = helper_launch(&dir, 1, "sweep_guard", "progress", "done");
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Failed);
+        assert!(panel.detail.contains("拒绝覆盖"), "{}", panel.detail);
+        assert_eq!(fs::read_to_string(dir.join("plan.json")).unwrap(), "original");
+        assert!(!dir.join("data").exists());
         let _ = fs::remove_dir_all(&tmp);
     }

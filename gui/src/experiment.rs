@@ -1,10 +1,13 @@
 //! 实验任务面板：配置 highM 固定限速实验、在后台启动训练脚本并显示进度。
 //!
 //! 配置只读时序与 `benchmarks/vsl/sweep.py` 的校验/重放口径一致（0.1 s / 180 s /
-//! 30 s / 3600 s / 出口 4 / 初速 108）。执行分两段：`sweep.py --plan` 产出逐任务
-//! `task.json` 与 `progress.jsonl`，随后 `analyze.py` 做逐窗校验并写 `analysis.json`
-//! 与 `dashboard.html`。只有两段都成功且产物存在才进入 `Done`——GUI 不把退出码 0
-//! 当作「已验证」。取消只杀本任务启动的进程树；重试写新的 `attempt-N` 目录。
+//! 30 s / 3600 s / 出口 4 / 初速 108）。执行分三段：`sweep.py --plan` 产出逐任务
+//! `task.json` 与 `progress.jsonl`；`analyze.py --replay` 逐任务回放观察器输出；
+//! 随后 `analyze.py` 做逐窗校验并写 `analysis.json` 与 `dashboard.html`。只有三段
+//! 都成功且 `analysis.json.complete=true` 才进入 `Done`——GUI 不把退出码 0 当作
+//! 「已验证」。计划与日志留在 `attempt-N` 根，sweep 数据写在未创建的
+//! `attempt-N/data` 子目录（sweep 拒绝覆盖已有输出，也拒绝创建已存在目录）。
+//! 取消只杀本任务启动的进程树；重试写新的 `attempt-N` 目录。
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -33,6 +36,7 @@ pub struct ExperimentConfig {
     pub speeds: Vec<i32>,
     pub seeds: Vec<String>,
     pub python_seed: i64,
+    pub demand_seed: String,
     pub repeats: u32,
     pub output_dir: String,
     pub jobs: u32,
@@ -46,6 +50,7 @@ impl Default for ExperimentConfig {
             speeds: SPEEDS.to_vec(),
             seeds: SEEDS.iter().map(|s| s.to_string()).collect(),
             python_seed: 42,
+            demand_seed: "default".to_string(),
             repeats: 1,
             output_dir: "runs/vsl-gui".to_string(),
             jobs: 1,
@@ -89,6 +94,9 @@ impl ExperimentConfig {
         if self.repeats == 0 || self.repeats > 20 {
             return Err("重复数须在 1..20".into());
         }
+        if self.python_seed < 0 || self.python_seed > u32::MAX as i64 {
+            return Err("Python 种子须在 0..=4294967295".into());
+        }
         if self.jobs == 0 || self.jobs > 12 {
             return Err("并发上限须在 1..12".into());
         }
@@ -97,6 +105,11 @@ impl ExperimentConfig {
         }
         if self.output_dir.trim().is_empty() {
             return Err("输出目录不能为空".into());
+        }
+        if !valid_demand_seed(&self.demand_seed) {
+            return Err(
+                "需求种子须为 default 或无前导零的十进制 u64（0..=18446744073709551615）".into(),
+            );
         }
         Ok(())
     }
@@ -113,6 +126,7 @@ impl ExperimentConfig {
             "speeds": self.speeds,
             "repeats": self.repeats,
             "client_seed": self.python_seed,
+            "demand_seed": self.demand_seed,
             "timing": {
                 "time_step": 0.1,
                 "preheat": 180,
@@ -126,12 +140,24 @@ impl ExperimentConfig {
     }
 }
 
+/// ADR-23：需求种子只接受 `"default"` 或规范十进制 u64 字符串（保留 `"0"` 与 default 的区别）。
+pub fn valid_demand_seed(value: &str) -> bool {
+    if value == "default" || value == "0" {
+        return true;
+    }
+    if value.is_empty() || value.len() > 20 || value.starts_with('0') {
+        return false;
+    }
+    value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
+}
+
 /// 任务队列状态（与 task.json 的队列语义对齐）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExperimentState {
     Idle,
     Queued,
     Running,
+    Replaying,
     Validating,
     Done,
     Failed,
@@ -144,6 +170,7 @@ impl ExperimentState {
             Self::Idle => "空闲",
             Self::Queued => "排队",
             Self::Running => "运行",
+            Self::Replaying => "回放",
             Self::Validating => "校验",
             Self::Done => "完成",
             Self::Failed => "失败",
@@ -156,7 +183,10 @@ impl ExperimentState {
     }
 
     pub fn is_active(self) -> bool {
-        matches!(self, Self::Queued | Self::Running | Self::Validating)
+        matches!(
+            self,
+            Self::Queued | Self::Running | Self::Replaying | Self::Validating
+        )
     }
 }
 
@@ -184,12 +214,16 @@ pub struct ExperimentEvent {
 pub struct ExperimentLaunch {
     pub attempt: u64,
     pub attempt_dir: PathBuf,
+    pub data_dir: PathBuf,
     pub plan_json: String,
     pub sweep_program: String,
     pub sweep_args: Vec<String>,
+    pub replay_program: String,
+    pub replay_args: Vec<String>,
     pub analyze_program: String,
     pub analyze_args: Vec<String>,
     pub sweep_env: Vec<(String, String)>,
+    pub replay_env: Vec<(String, String)>,
     pub analyze_env: Vec<(String, String)>,
     pub cwd: PathBuf,
     pub fallback_total: usize,
@@ -208,7 +242,7 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// 生产启动描述：写计划后依次调用 `sweep.py --plan` 与 `analyze.py`。
+/// 生产启动描述：写计划后依次调用 `sweep.py --plan`、`analyze.py --replay` 与 `analyze.py`。
 pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<ExperimentLaunch, String> {
     config.validate()?;
     let root = repo_root();
@@ -227,19 +261,21 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
         root.join(&config.output_dir)
     };
     let attempt_dir = base.join(format!("attempt-{attempt}"));
+    let data_dir = attempt_dir.join("data");
     let plan_path = attempt_dir.join("plan.json");
     let python = std::env::var("LIIKESIM_GUI_PYTHON").unwrap_or_else(|_| "python".to_string());
     let plan_json = config.plan_json(&format!("gui-attempt-{attempt}")).to_string();
     Ok(ExperimentLaunch {
         attempt,
         attempt_dir: attempt_dir.clone(),
+        data_dir: data_dir.clone(),
         plan_json,
         sweep_program: python.clone(),
         sweep_args: vec![
             "-u".into(),
             sweep_script.display().to_string(),
             "--out".into(),
-            attempt_dir.display().to_string(),
+            data_dir.display().to_string(),
             "--plan".into(),
             plan_path.display().to_string(),
             "--jobs".into(),
@@ -247,13 +283,21 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
             "--port".into(),
             config.port.to_string(),
         ],
+        replay_program: python.clone(),
+        replay_args: vec![
+            "-u".into(),
+            analyze_script.display().to_string(),
+            data_dir.display().to_string(),
+            "--replay".into(),
+        ],
         analyze_program: python,
         analyze_args: vec![
             "-u".into(),
             analyze_script.display().to_string(),
-            attempt_dir.display().to_string(),
+            data_dir.display().to_string(),
         ],
         sweep_env: Vec::new(),
+        replay_env: Vec::new(),
         analyze_env: Vec::new(),
         cwd: root,
         fallback_total: config.task_count(),
@@ -359,6 +403,12 @@ fn prepare(launch: &ExperimentLaunch) -> Result<(), String> {
             launch.attempt_dir.display()
         ));
     }
+    if launch.data_dir.exists() {
+        return Err(format!(
+            "数据目录已存在，拒绝覆盖：{}",
+            launch.data_dir.display()
+        ));
+    }
     if let Some(parent) = launch.attempt_dir.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("创建输出目录失败 {}：{err}", parent.display()))?;
@@ -370,19 +420,19 @@ fn prepare(launch: &ExperimentLaunch) -> Result<(), String> {
     Ok(())
 }
 
-fn read_progress(attempt_dir: &Path, fallback_total: usize) -> ExperimentProgress {
+fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
     let mut progress = ExperimentProgress {
         total: fallback_total,
         ..ExperimentProgress::default()
     };
-    if let Ok(text) = fs::read_to_string(attempt_dir.join("manifest.json")) {
+    if let Ok(text) = fs::read_to_string(data_dir.join("manifest.json")) {
         if let Ok(manifest) = serde_json::from_str::<Value>(&text) {
             if let Some(expected) = manifest.get("expected").and_then(Value::as_u64) {
                 progress.total = expected as usize;
             }
         }
     }
-    let Ok(text) = fs::read_to_string(attempt_dir.join("progress.jsonl")) else {
+    let Ok(text) = fs::read_to_string(data_dir.join("progress.jsonl")) else {
         return progress;
     };
     let mut statuses: HashMap<String, String> = HashMap::new();
@@ -447,7 +497,7 @@ fn refresh_progress(
     last: &mut Option<ExperimentProgress>,
     detail: &str,
 ) {
-    let progress = read_progress(&launch.attempt_dir, launch.fallback_total);
+    let progress = read_progress(&launch.data_dir, launch.fallback_total);
     if last.as_ref() != Some(&progress) {
         *last = Some(progress.clone());
         send_event(tx, attempt, state, progress, detail, notify);
@@ -520,6 +570,16 @@ fn run_phase(
     }
 }
 
+fn analysis_complete(data_dir: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(data_dir.join("analysis.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    value.get("complete").and_then(Value::as_bool) == Some(true)
+}
+
 fn runner_main(
     launch: ExperimentLaunch,
     tx: Sender<ExperimentEvent>,
@@ -537,7 +597,7 @@ fn runner_main(
     );
     if let Err(err) = prepare(&launch) {
         send_event(&tx, attempt, ExperimentState::Failed,
-                   read_progress(&launch.attempt_dir, launch.fallback_total), err, &notify);
+                   read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
         return;
     }
     send_event(
@@ -563,17 +623,17 @@ fn runner_main(
     ) {
         PhaseOutcome::Cancelled => {
             send_event(&tx, attempt, ExperimentState::Cancelled,
-                       read_progress(&launch.attempt_dir, launch.fallback_total), "已取消", &notify);
+                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
             return;
         }
         PhaseOutcome::SpawnFailed(err) => {
             send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.attempt_dir, launch.fallback_total), err, &notify);
+                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
             return;
         }
         PhaseOutcome::Exited(code) if code != 0 => {
             send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.attempt_dir, launch.fallback_total),
+                       read_progress(&launch.data_dir, launch.fallback_total),
                        format!("sweep 退出码 {code}"), &notify);
             return;
         }
@@ -582,8 +642,47 @@ fn runner_main(
     send_event(
         &tx,
         attempt,
+        ExperimentState::Replaying,
+        read_progress(&launch.data_dir, launch.fallback_total),
+        "回放观察器（逐窗）",
+        &notify,
+    );
+    match run_phase(
+        &launch.replay_program,
+        &launch.replay_args,
+        &launch.replay_env,
+        &launch.cwd,
+        &launch.attempt_dir,
+        attempt,
+        ExperimentState::Replaying,
+        &tx,
+        &rx,
+        &notify,
+        &launch,
+    ) {
+        PhaseOutcome::Cancelled => {
+            send_event(&tx, attempt, ExperimentState::Cancelled,
+                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
+            return;
+        }
+        PhaseOutcome::SpawnFailed(err) => {
+            send_event(&tx, attempt, ExperimentState::Failed,
+                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
+            return;
+        }
+        PhaseOutcome::Exited(code) if code != 0 => {
+            send_event(&tx, attempt, ExperimentState::Failed,
+                       read_progress(&launch.data_dir, launch.fallback_total),
+                       format!("replay 退出码 {code}"), &notify);
+            return;
+        }
+        PhaseOutcome::Exited(_) => {}
+    }
+    send_event(
+        &tx,
+        attempt,
         ExperimentState::Validating,
-        read_progress(&launch.attempt_dir, launch.fallback_total),
+        read_progress(&launch.data_dir, launch.fallback_total),
         "逐窗校验与汇总",
         &notify,
     );
@@ -602,28 +701,32 @@ fn runner_main(
     ) {
         PhaseOutcome::Cancelled => {
             send_event(&tx, attempt, ExperimentState::Cancelled,
-                       read_progress(&launch.attempt_dir, launch.fallback_total), "已取消", &notify);
+                       read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
         }
         PhaseOutcome::SpawnFailed(err) => {
             send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.attempt_dir, launch.fallback_total), err, &notify);
+                       read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
         }
         PhaseOutcome::Exited(code) if code != 0 => {
             send_event(&tx, attempt, ExperimentState::Failed,
-                       read_progress(&launch.attempt_dir, launch.fallback_total),
+                       read_progress(&launch.data_dir, launch.fallback_total),
                        format!("analyze 退出码 {code}"), &notify);
         }
         PhaseOutcome::Exited(_) => {
-            let dashboard = launch.attempt_dir.join("dashboard.html").is_file();
-            let analysis = launch.attempt_dir.join("analysis.json").is_file();
+            let dashboard = launch.data_dir.join("dashboard.html").is_file();
+            let analysis = analysis_complete(&launch.data_dir);
             if dashboard && analysis {
                 send_event(&tx, attempt, ExperimentState::Done,
-                           read_progress(&launch.attempt_dir, launch.fallback_total),
+                           read_progress(&launch.data_dir, launch.fallback_total),
                            "校验通过", &notify);
+            } else if !dashboard {
+                send_event(&tx, attempt, ExperimentState::Failed,
+                           read_progress(&launch.data_dir, launch.fallback_total),
+                           "缺少分析产物（analysis.json / dashboard.html），不判成功", &notify);
             } else {
                 send_event(&tx, attempt, ExperimentState::Failed,
-                           read_progress(&launch.attempt_dir, launch.fallback_total),
-                           "缺少分析产物（analysis.json / dashboard.html），不判成功", &notify);
+                           read_progress(&launch.data_dir, launch.fallback_total),
+                           "analysis.json 未通过校验（complete 不为 true），不判成功", &notify);
             }
         }
     }
@@ -754,7 +857,7 @@ impl ExperimentPanel {
         if self.state != ExperimentState::Done {
             return None;
         }
-        let path = self.attempt_dir.as_ref()?.join("dashboard.html");
+        let path = self.attempt_dir.as_ref()?.join("data").join("dashboard.html");
         path.is_file().then_some(path)
     }
 
@@ -837,6 +940,12 @@ impl ExperimentPanel {
                         ui.label("Python 种子");
                         ui.add(egui::DragValue::new(&mut self.config.python_seed).range(0..=u32::MAX));
                         ui.end_row();
+                        ui.label("需求种子");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.config.demand_seed)
+                                .desired_width(200.0),
+                        );
+                        ui.end_row();
                         ui.label("重复数");
                         ui.add(egui::DragValue::new(&mut self.config.repeats).range(1..=20));
                         ui.end_row();
@@ -856,6 +965,8 @@ impl ExperimentPanel {
                 ui.label(format!("任务数预览：{}", self.config.task_count()));
                 ui.label(format!("只读时序（执行与校验一致）：{TIMING_LABEL}"));
                 ui.label("说明：sweep.py 的逐窗校验与 vsl_observe 重放只支持该标准时序，故此处不可改。");
+                ui.label("说明：需求种子 default 或十进制 u64（如 0 与 default 不同）；交互种子与 Python 种子分别独立。");
+                ui.label("流程：sweep → analyze --replay → analyze；计划与日志在 attempt 根，数据在 data/ 子目录。");
                 ui.label("预计产物：每个任务 task.json + 日志；汇总 cases.csv / summary.csv / analysis.json / dashboard.html");
                 ui.separator();
                 ui.horizontal(|ui| {

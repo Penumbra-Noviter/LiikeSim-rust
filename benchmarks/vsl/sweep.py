@@ -29,7 +29,8 @@ from _spawn import no_window
 
 import task_record as tr
 
-__all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed"]
+__all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed",
+           "client_seed"]
 SPEEDS = (108, 60, 70, 80, 90, 100)
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
 Case = tuple[int, str, int]
@@ -82,6 +83,14 @@ def _default_timing() -> dict:
         time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
         throughput_edge=4, init_speed=108, fixed=True,
     )
+
+
+def client_seed(plan: dict) -> int:
+    """Return the training-client PRNG seed from a plan (default 42)."""
+    value = plan.get("client_seed", 42)
+    if not _is_int(value) or value < 0:
+        raise ValueError("plan.client_seed must be a non-negative integer")
+    return value
 
 
 def scenario_seed(plan: dict) -> str:
@@ -194,6 +203,7 @@ def plan_tasks(plan: dict) -> list[dict]:
         tasks.append({
             "index": index,
             "demand_seed": scenario,
+            "client_seed": client_seed(plan),
             "task_id": task_id + suffix,
             "dir": f"d{demand}_s{seed}_v{speed}_r{repeat}{suffix}",
             "demand_pct": demand,
@@ -209,14 +219,14 @@ def plan_tasks(plan: dict) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _validate(folder: Path, speed: int) -> dict:
+def _validate(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
     status, = folder.rglob("status.json")
     run = status.parent
     info = json.loads(status.read_text(encoding="utf-8-sig"))
     config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
     required = dict(mode="fixed", throughput_edge=4, time_step=0.1, preheat=180,
                     ctr_period=30, max_sim_time=3600, fixed_speed_limit=speed,
-                    init_speed=108, seed=42, rsu_id="RSU_1")
+                    init_speed=108, seed=expected_client_seed, rsu_id="RSU_1")
     if any(config.get(k) != v for k, v in required.items()):
         raise ValueError("wrong client configuration")
     if info["status"] != "complete" or info["episodes"] != 1 or info["episodes_total"] != 1:
@@ -297,7 +307,7 @@ def _task_record(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
         demand_seed=task.get("demand_seed", "default"),
-        client_seed=42, sim_seed=task["seed"], sim_seed_controlled=True,
+        client_seed=task.get("client_seed", 42), sim_seed=task["seed"], sim_seed_controlled=True,
         repeat=task.get("repeat", 1), port=port,
         time_step=0.1, preheat=180, ctr_period=30, max_sim_time=3600,
         throughput_edge=4, init_speed=108, fixed_speed_limit=task["speed_kmh"],
@@ -345,10 +355,12 @@ def _run_task(
         client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed", "--net", str(net),
                   "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
                   "--fixed_speed_limit", str(speed), "--throughput_edge", "4", "--device", "cpu",
-                  "--seed", "42", "--max_episode", "1", "--max_sim_time", "3600", "--preheat", "180",
+                  "--seed", str(record["config"]["client_seed"]), "--max_episode", "1",
+                  "--max_sim_time", "3600", "--preheat", "180",
                   "--ctr_period", "30", "--init_speed", "108", "--output", str(folder)]
         meta = dict(
             demand_seed=record["config"]["demand_seed"],
+            client_seed=record["config"]["client_seed"],
             case=[demand, seed, speed], repeat=repeat, task_id=task["task_id"],
             server=server, client=client, net_sha256=_hash(net),
         )
@@ -371,7 +383,7 @@ def _run_task(
             raise RuntimeError(f"port {port} still open")
         publish("validating")
         try:
-            row = _validate(folder, speed)
+            row = _validate(folder, speed, record["config"]["client_seed"])
         except Exception as exc:
             validation = {"ok": False, "errors": [str(exc)], "checked_at": tr.now_iso()}
             publish("failed", exit_code=client_rc, error=f"validation: {exc}", validation=validation,
@@ -448,11 +460,12 @@ def main() -> int:
     out.mkdir(parents=True)
     for task in tasks:
         task.setdefault("demand_seed", "default")
+        task.setdefault("client_seed", 42)
     manifest = dict(
         schema_version=1, experiment_id=experiment_id, template=TEMPLATE,
         engine="rust", profile="formal", hashes=paths,
         cases=[c for c, _ in cases],
-        tasks=[{k: t.get(k) for k in ("index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat", "demand_seed")}
+        tasks=[{k: t.get(k) for k in ("index", "task_id", "dir", "demand_pct", "seed", "speed_kmh", "repeat", "demand_seed", "client_seed")}
                for t in tasks],
         expected=len(tasks), plan=plan,
     )
