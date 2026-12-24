@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::geom::{lane_center_offset, seg_normal};
-use crate::network::{Connector, Network, Road, VehicleType};
+use crate::network::{Connector, Network, RadioConfig, Road, VehicleType};
 
 /// 车辆动力学参数（来自路网 XML <vehicleProperty>，默认取家用小轿车真实值）
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +34,8 @@ pub struct VehicleParams {
     pub min_gap: f64,
     pub tau: f64,
     pub load_obu: bool,
+    /// 该车 OBU 的无线电参数（`VehicleType.obu_radio` 的逐车只读副本；M2a 发送功率/帧时长）。
+    pub obu_radio: RadioConfig,
 }
 
 impl Default for VehicleParams {
@@ -60,6 +62,7 @@ impl VehicleParams {
             min_gap: t.min_gap,
             tau: t.tau,
             load_obu: t.load_obu,
+            obu_radio: t.obu_radio,
         }
     }
 }

@@ -4435,6 +4435,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
             radius: 100.0,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         assert!(sim.step_ids.is_empty(), "前置：未跑 step() ⇒ 字段为空");
 

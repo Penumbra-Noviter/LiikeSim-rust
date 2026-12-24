@@ -408,6 +408,7 @@
             radius: 300.0,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         if let Some(road) = net.roads.get_mut(&1) {
             if let Some(lane) = road.lanes.iter_mut().find(|l| l.no == 1) {
@@ -1449,8 +1450,8 @@
                 ("enabled", "enabled"),
             ],
             nested: &[],
-            // 源有、视图有意不投影：RSU 内部编号与几何位置（视图只用名字/覆盖半径/路段/开关）。
-            ignored: &["rsu_no", "x", "y"],
+            // 源有、视图有意不投影：RSU 内部编号、几何位置与无线电参数（视图只用名字/覆盖半径/路段/开关）。
+            ignored: &["rsu_no", "x", "y", "radio"],
             // 由 `vsl::has_vsl_zone` 唯一 owner 判据派生（`rsu_view` 生产段；T-147B）。
             derived: &["has_vsl_zone"],
         },
@@ -1466,8 +1467,8 @@
                 ("width", "width"),
             ],
             nested: &[],
-            // 源有、视图有意不投影：除 id/class_name/max_speed/length/width 之外的 12 个字段
-            // （加速度/速度/间距等动力学参数 + load_obu）。
+            // 源有、视图有意不投影：除 id/class_name/max_speed/length/width 之外的 13 个字段
+            // （加速度/速度/间距等动力学参数 + load_obu + 批次 224 / ADR-30 的 obu_radio）。
             ignored: &[
                 "max_accel",
                 "norm_accel",
@@ -1481,6 +1482,7 @@
                 "tau",
                 "ratio",
                 "load_obu",
+                "obu_radio",
             ],
             derived: &[],
         },
@@ -1576,7 +1578,7 @@
             view: "VehicleFrame",
             projected: &[("type_id", "type_id"), ("length", "length"), ("width", "width")],
             nested: &[],
-            // 动力学参数其余 11 个字段：帧侧不投影（只画车身与车型）。
+            // 动力学参数其余 12 个字段：帧侧不投影（只画车身与车型）；含批次 224 / ADR-30 的 radio。
             ignored: &[
                 "max_speed",
                 "norm_speed",
@@ -1589,6 +1591,7 @@
                 "min_gap",
                 "tau",
                 "load_obu",
+                "obu_radio",
             ],
             derived: &[],
         },

@@ -371,7 +371,9 @@ impl Simulator {
         self.vsl.last_broadcast_time = self.current_time();
     }
 
-    /// BSM 发射：RSU 圆内每步一条（docs/06：BSM 10 Hz，迟到 >0.1 s 丢弃；headless 不模拟丢包）
+    /// BSM 发射：Ideal = RSU 圆内每步一条（docs/06：BSM 10 Hz，迟到 >0.1 s 丢弃；headless 不模拟丢包）；
+    /// PHY = 有 OBU 的在网车全部广播，经 `wireless` 单 RSU 上行传播/收包判决后由到达事件交付
+    /// （批次 224 / ADR-30；默认 Ideal 逐字节不变）。
     ///
     /// 入参 `ids` = 本步 `update_vehicles` 产出的有序车队快照（同一步显式传值，
     /// TD-199 / 批次 129；**不读 `self.step_ids` 字段**）。
@@ -381,15 +383,46 @@ impl Simulator {
             _ => return,
         };
         let now = self.current_time();
-        // 直接复用 `update_vehicles` 已按字典序收集好的有序快照（批次 117 / TD-183）：
-        // 不再每步克隆 + 排序全部 `vehicles` keys；只有落在 RSU 圆内、真要入缓存的
-        // 车才克隆一次 id 进 `Bsm.vehicle_id`。已驶出（本步被移除）的 id 按 get 跳过，
-        // 与旧实现只遍历在网车同序等价。
+        let phy = self.wireless.is_phy();
         for id in ids {
             let Some(sample) = self.vehicle_sample(id) else { continue };
             let (x, y) = sample.x_y();
             let veh = sample.vehicle;
             let (speed, accel) = (veh.speed, veh.accel);
+            if phy {
+                // PHY（M2a）：在网且装 OBU 的每车每步广播一条；收包判决与到达时延见 wireless.rs。
+                // `sequence` 留到到达交付时按到达序分配（与 RSUAppLayer.lastSequence 同口径）。
+                let params = veh.params;
+                if !params.load_obu {
+                    continue;
+                }
+                // 航向 = 本车所在路段折线的纵向角（`geom::segment_longitudinal_radian`）。
+                // 这在单段直线上与真实位移方向一致；多段折线在段交界处是**段角**而非位移角
+                // （原版 `VehicleDto.setCurrentPoint` 用相邻帧坐标差 ⇒ 位移角）。
+                // 本路网 5 条路全为单段直线 ⇒ 两口径不可判别（U1）；连接器内没有形状点，
+                // 按首段方向兜底（U2）。见 `geom.rs::segment_longitudinal_radian` 的 U1/U2 注记。
+                let heading = sample.heading_radian();
+                self.wireless.submit_uplink_bsm(
+                    Bsm {
+                        sequence: 0,
+                        vehicle_id: id.clone(),
+                        generation_time: now,
+                        receive_time: now,
+                        x,
+                        y,
+                        speed_ms: speed,
+                        vx: speed * heading.cos(),
+                        vy: speed * heading.sin(),
+                        heading,
+                        accel,
+                    },
+                    &params.obu_radio,
+                    &rsu.radio,
+                    (rsu.x, rsu.y),
+                );
+                continue;
+            }
+            // Ideal（原实现逐行保留）：圆内直接入缓存，生成 = 接收时刻，按生成序自增序号。
             let dx = x - rsu.x;
             let dy = y - rsu.y;
             if dx * dx + dy * dy <= rsu.radius * rsu.radius {
@@ -415,6 +448,17 @@ impl Simulator {
                 });
             }
         }
+        if !phy {
+            self.trim_bsms();
+        }
+    }
+
+    /// 交付一条已到达的 BSM（PHY 模式由 `wireless` 到达事件调用）：按到达序分配 `sequence`、
+    /// 入缓存并维持容量淘汰（与 Ideal 的 `next_bsm_seq`/`trim_bsms` 同口径）。
+    pub(super) fn deliver_bsm(&mut self, mut bsm: Bsm) {
+        self.vsl.next_bsm_seq += 1;
+        bsm.sequence = self.vsl.next_bsm_seq;
+        self.vsl.bsms.push_back(bsm);
         self.trim_bsms();
     }
 
@@ -815,6 +859,7 @@ mod tests {
             radius: 1000.0,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         }
     }
 
@@ -930,6 +975,7 @@ mod tests {
             radius: 1.0e9,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         let mut sim = Simulator::new(net, 0.1);
         assert!(sim.try_spawn(0, 1), "前置：投放应成功");
@@ -993,6 +1039,7 @@ mod tests {
             radius: 1.0e9,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         let mut sim = Simulator::new(net, 0.1);
         // 本合成网无加速车道 ⇒ 手工声明 VSL 控制区（原版 `zoneProvider.isVslEnabled()`）

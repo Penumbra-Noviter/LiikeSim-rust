@@ -398,6 +398,7 @@ mod tests {
             radius: 1000.0,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         net
     }

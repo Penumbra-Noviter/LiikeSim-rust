@@ -335,6 +335,7 @@ mod tests {
             radius: 100.0,
             road_no: 1,
             enabled: true,
+            radio: crate::network::RadioConfig::default(),
         });
         assert!(sim.protocol_rsu_active("RSU_1"));
         assert!(!sim.protocol_rsu_active("RSU_2"));

@@ -22,6 +22,7 @@ use super::{
     DEFAULT_MIN_GAP_EXTRA, INJECT_SPAWN_HOLD_STEPS, WHOLE_SECOND_EPS, ZIP_APPROACH_ZONE,
     ZIP_EXTRA_GAP, ZIP_ZONE,
 };
+use super::wireless::{DEFAULT_WIRELESS_SEED, WirelessMode};
 
 /// 主随机源 [`Simulator::rng`] 的**默认初值**（T-003 之前是散落在 `new_with_config` 与
 /// `reset()` 两处的同一字面量；提成常量后两侧同源，避免「构造用 A、复位用 B」的口径漂移）。
@@ -443,6 +444,12 @@ pub struct SimConfig {
     pub seed: u64,
     /// ADR-23：可选需求场景。None 保持旧的逐来源初态，Some(0) 是显式场景。
     pub demand_seed: Option<u64>,
+    /// 无线通信模型（`LS_WIRELESS_MODE`，ADR-30）：默认 `WirelessMode::Ideal`（现行为）；
+    /// `phy` 启用单 RSU 上行 PHY 收包判决（M2a）。未知值/缺省回落 `Ideal`。
+    pub wireless_mode: WirelessMode,
+    /// 无线信道独立随机种子（`LS_WIRELESS_SEED`，ADR-30）：十进制或 `0x` 十六进制；
+    /// 未设/非法回落 [`DEFAULT_WIRELESS_SEED`]。只驱动无线 RNG，不消费 `rng`/`LS_SEED`。
+    pub wireless_seed: u64,
 }
 
 impl Default for SimConfig {
@@ -525,6 +532,10 @@ impl SimConfig {
             demand_merge_carinput: env_flag(&get, "LS_DEMAND_MERGE_CARINPUT"),
             demand_seed: get("LS_DEMAND_SEED").and_then(|s| parse_seed(&s)),
             seed: get("LS_SEED").and_then(|s| parse_seed(&s)).unwrap_or(DEFAULT_SIM_SEED),
+            wireless_mode: WirelessMode::parse(get("LS_WIRELESS_MODE").as_deref()),
+            wireless_seed: get("LS_WIRELESS_SEED")
+                .and_then(|s| parse_seed(&s))
+                .unwrap_or(DEFAULT_WIRELESS_SEED),
         }
     }
 }

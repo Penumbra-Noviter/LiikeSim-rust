@@ -184,6 +184,69 @@ pub struct CarInput {
     pub vehicle_types: Vec<VehicleType>,
 }
 
+/// 无线节点无线电参数（Java `OBUType` / RSU XML 属性 → `NodeV2X` 构造实参）。
+///
+/// 源码锚：`OBU.java:24` / `RSU.java:33` 把 `phyRate` / `txPower` / `sensitivityr` /
+/// `minSIR` / `noiseFloor` / `interferenceDistance` 传给 `NodeOBU` / `NodeRSU` → `PhyLayer`
+/// （`PhyLayer.java:45-53` 构造器）。缺省值取 JAR `BOOT-INF/classes/config.properties` 的
+/// `NodeV2X.*` 默认（25.0 / -92.0 / 10.0 / -100.0 / 6e6 / 200.0）。
+///
+/// XML 缺属性、非数字或非有限值（`NaN`/`inf`）一律回落默认；`phyRate` 还必须为正（非正会让
+/// 发送时延变 +∞/负值，与「坏值回落」契约冲突）。沿用本文件 `attr_*` 的「坏值回落、不阻断
+/// 加载」纪律（原版 `parseDouble` 抛异常由 XML 工具层吞掉，见 §4 #50）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioConfig {
+    /// 发射功率（dBm，XML `txPower`；OBU/RSU 缺省 25.0）。
+    pub tx_power_dbm: f64,
+    /// 接收灵敏度（dBm，XML `sensitivityr`——原版属性名缺 `i` 的拼写，照抄）。
+    pub sensitivity_dbm: f64,
+    /// 最小 SIR 门限（dB，XML `minSIR`）。
+    pub min_sir_db: f64,
+    /// 噪声底（dBm，XML `noiseFloor`）。
+    pub noise_floor_dbm: f64,
+    /// 物理层速率（bps，XML `phyRate`；发送时延 = 帧 bit 数 / 本值）。
+    pub phy_rate_bps: f64,
+    /// 干扰距离（m，XML `interferenceDistance`；M2a 不用、M3 干扰面用）。
+    pub interference_distance_m: f64,
+}
+
+impl Default for RadioConfig {
+    fn default() -> Self {
+        Self {
+            tx_power_dbm: 25.0,
+            sensitivity_dbm: -92.0,
+            min_sir_db: 10.0,
+            noise_floor_dbm: -100.0,
+            phy_rate_bps: 6.0e6,
+            interference_distance_m: 200.0,
+        }
+    }
+}
+
+impl RadioConfig {
+    /// 从 XML 属性解析（缺省/坏值回落 `default` 对应字段；只接受有限浮点；`phyRate` 须 > 0）。
+    fn from_attrs(attrs: &[(Vec<u8>, Vec<u8>)], default: RadioConfig) -> Self {
+        let num = |name: &str, fallback: f64| {
+            attr_f64(attrs, name)
+                .filter(|v| v.is_finite())
+                .unwrap_or(fallback)
+        };
+        Self {
+            tx_power_dbm: num("txPower", default.tx_power_dbm),
+            sensitivity_dbm: num("sensitivityr", default.sensitivity_dbm),
+            min_sir_db: num("minSIR", default.min_sir_db),
+            noise_floor_dbm: num("noiseFloor", default.noise_floor_dbm),
+            phy_rate_bps: attr_f64(attrs, "phyRate")
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(default.phy_rate_bps),
+            interference_distance_m: num(
+                "interferenceDistance",
+                default.interference_distance_m,
+            ),
+        }
+    }
+}
+
 /// 车型动力学参数（来自 <carInput><vehicleProperties><vehicleProperty>）。
 /// 逆向事实（F:\rs docs/03 §8）：默认 car 长 4/6/10、宽 1.8/2.0/2.5、最高 40/25/20。
 #[derive(Debug, Clone)]
@@ -208,6 +271,8 @@ pub struct VehicleType {
     /// 抽样权重（ratio 百分比）
     pub ratio: f64,
     pub load_obu: bool,
+    /// 该车型 OBU 的无线电参数（XML 嵌套 `<obu>` 属性；缺省 `RadioConfig::default()`）。
+    pub obu_radio: RadioConfig,
 }
 
 impl Default for VehicleType {
@@ -231,6 +296,7 @@ impl Default for VehicleType {
             tau: 2.0,
             ratio: 100.0,
             load_obu: true,
+            obu_radio: RadioConfig::default(),
         }
     }
 }
@@ -280,6 +346,9 @@ pub struct Rsu {
     pub radius: f64,
     pub road_no: i32,
     pub enabled: bool,
+    /// RSU 侧无线电参数（XML `<rsu>` 的 `txPower` 等；缺省 `RadioConfig::default()`）。
+    /// M2a 只用接收侧 `sensitivity_dbm`/`min_sir_db`/`noise_floor_dbm`；`tx_power_dbm` 给 T-997 下行用。
+    pub radio: RadioConfig,
 }
 
 /// 采集点**定义**（路网 XML `<capturePoint>` 一条）。
@@ -553,6 +622,7 @@ impl<'a> NetworkBuilder<'a> {
             "carInput" => self.handle_car_input(&attrs),
             "nonMotorizedVehInput" => self.handle_nmv_input(&attrs),
             "vehicleProperty" => self.handle_vehicle_property(&attrs),
+            "obu" => self.handle_obu(&attrs),
             "staticCarRoutes" => self.handle_static_car_route(&attrs),
             "carRoute" => self.handle_car_route(&attrs),
             "node" => self.handle_node(&attrs),
@@ -718,9 +788,26 @@ impl<'a> NetworkBuilder<'a> {
             ratio: attr_val(attrs, "ratio")
                 .and_then(|s| s.trim_end_matches('%').parse().ok()).unwrap_or(100.0),
             load_obu: attr_bool(attrs, "loadOBU").unwrap_or(true),
+            // 嵌套 `<obu>` 子元素随后到达，由 `handle_obu` 覆写无线电参数。
+            obu_radio: RadioConfig::default(),
         };
         if let Some(ci) = self.net.car_inputs.last_mut() {
             ci.vehicle_types.push(vt);
+        }
+    }
+
+    /// `<obu>` 嵌套在 `<vehicleProperty>` 内：把无线电属性写入最近推入的车型。
+    ///
+    /// 归属口径：原版 `OBU` 由 `OBUType` 按车型属性构造（`OBU.java:19-25`），同一
+    /// `<vehicleProperty>` 下的 `<obu>` 即该车型的 OBU 配置。未知位置（无前序车型）忽略。
+    fn handle_obu(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
+        if let Some(vt) = self
+            .net
+            .car_inputs
+            .last_mut()
+            .and_then(|ci| ci.vehicle_types.last_mut())
+        {
+            vt.obu_radio = RadioConfig::from_attrs(attrs, RadioConfig::default());
         }
     }
 
@@ -793,6 +880,7 @@ impl<'a> NetworkBuilder<'a> {
                 name,
                 rsu_no: attr_i32(attrs, "rsuNo").unwrap_or(1),
                 x: xy[0], y: xy[1], radius, road_no, enabled,
+                radio: RadioConfig::from_attrs(attrs, RadioConfig::default()),
             });
         }
     }
@@ -1108,6 +1196,118 @@ mod tests {
         let with_leading_blanks = format!("  \n\t{xml}");
         let blank_net = parse_network_text(&with_leading_blanks).expect("开头有空白同样应能解析");
         assert_eq!(blank_net.roads.len(), 1, "trim_start 后才嗅探 '<'");
+    }
+
+    /// 批次 224 / ADR-30：`<obu>` 与 `<rsu>` 的无线电属性进入 `RadioConfig`；缺省/坏值回落默认。
+    ///
+    /// 判据是 JAR `config.properties` 的 `NodeV2X.*` 默认值（25.0/-92.0/10.0/-100.0/6e6/200.0），
+    /// 不是拿实现默认反抄；`sensitivityr` 保留原版缺 `i` 的拼写。
+    #[test]
+    fn radio_attrs_from_obu_and_rsu_with_defaults_and_bad_value_fallback() {
+        let xml = r#"<root>
+  <carInputs>
+    <carInput startTime="0" endTime="10" roadNo="1" cino="1" ciName="a" volume="1" nodeId="1">
+      <vehicleProperties>
+        <vehicleProperty id="3" className="c" ratio="100.0%" loadOBU="true">
+          <obu obuSequence="OBU1" brand="B" radius="500" status="true" phyRate="5000000.0" txPower="10.0" sensitivityr="-93.0" minSIR="12.0" noiseFloor="-101.0" interferenceDistance="180.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="0" endTime="10" roadNo="1" cino="2" ciName="b" volume="1" nodeId="1">
+      <vehicleProperties>
+        <vehicleProperty id="4" className="d" ratio="100.0%" loadOBU="true">
+          <obu txPower="5.0"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+    <carInput startTime="0" endTime="10" roadNo="1" cino="3" ciName="c" volume="1" nodeId="1">
+      <vehicleProperties>
+        <vehicleProperty id="5" className="e" ratio="100.0%" loadOBU="true">
+          <obu txPower="NaN" sensitivityr="abc"/>
+        </vehicleProperty>
+      </vehicleProperties>
+    </carInput>
+  </carInputs>
+  <rsus>
+    <rsu roadNo="3" rsuNo="1" rsuName="RSU_1" location="[2996.5,1982.5]" radius="200" status="true" height="10.0" phyRate="6000000.0" txPower="23.0" sensitivityr="-91.0" minSIR="9.0" noiseFloor="-99.0" interferenceDistance="150.0"/>
+  </rsus>
+</root>"#;
+        let net = parse_network_text(xml).expect("无线电属性 XML 应能解析");
+        let full = net.car_inputs[0].vehicle_types[0].obu_radio;
+        assert_eq!(
+            full,
+            RadioConfig {
+                tx_power_dbm: 10.0,
+                sensitivity_dbm: -93.0,
+                min_sir_db: 12.0,
+                noise_floor_dbm: -101.0,
+                phy_rate_bps: 5.0e6,
+                interference_distance_m: 180.0,
+            }
+        );
+        let partial = net.car_inputs[1].vehicle_types[0].obu_radio;
+        assert_eq!(partial.tx_power_dbm, 5.0, "只写 txPower 时其余字段回落默认");
+        assert_eq!(partial.sensitivity_dbm, -92.0);
+        assert_eq!(partial.min_sir_db, 10.0);
+        assert_eq!(partial.noise_floor_dbm, -100.0);
+        assert_eq!(partial.phy_rate_bps, 6.0e6);
+        assert_eq!(partial.interference_distance_m, 200.0);
+        let bad = net.car_inputs[2].vehicle_types[0].obu_radio;
+        assert_eq!(bad, RadioConfig::default(), "NaN/非数字坏值一律回落默认");
+        let rsu = net.rsu.expect("RSU 必须解析");
+        assert_eq!(
+            rsu.radio,
+            RadioConfig {
+                tx_power_dbm: 23.0,
+                sensitivity_dbm: -91.0,
+                min_sir_db: 9.0,
+                noise_floor_dbm: -99.0,
+                phy_rate_bps: 6.0e6,
+                interference_distance_m: 150.0,
+            }
+        );
+    }
+
+    /// 批次 224 评审 F1：`phyRate` 非正（0 / 负）或非有限必须回落默认 6e6（与其他坏值同口径），
+    /// 否则 PHY 时延 = 1872 / phyRate 变 +∞ 或负值 ⇒ 到达事件永不交付/时间倒流。
+    #[test]
+    fn radio_attrs_reject_non_positive_or_non_finite_phy_rate() {
+        let xml = r#"<root><carInputs>
+  <carInput startTime="0" endTime="10" roadNo="1" cino="1" ciName="a" volume="1" nodeId="1">
+    <vehicleProperties><vehicleProperty id="3" className="c" ratio="100.0%" loadOBU="true">
+      <obu phyRate="0" txPower="10.0"/>
+    </vehicleProperty></vehicleProperties>
+  </carInput>
+  <carInput startTime="0" endTime="10" roadNo="1" cino="2" ciName="b" volume="1" nodeId="1">
+    <vehicleProperties><vehicleProperty id="4" className="d" ratio="100.0%" loadOBU="true">
+      <obu phyRate="-6000000.0"/>
+    </vehicleProperty></vehicleProperties>
+  </carInput>
+  <carInput startTime="0" endTime="10" roadNo="1" cino="3" ciName="c" volume="1" nodeId="1">
+    <vehicleProperties><vehicleProperty id="5" className="e" ratio="100.0%" loadOBU="true">
+      <obu phyRate="inf" minSIR="inf"/>
+    </vehicleProperty></vehicleProperties>
+  </carInput>
+</carInputs></root>"#;
+        let net = parse_network_text(xml).expect("XML 应能解析");
+        assert_eq!(
+            net.car_inputs[0].vehicle_types[0].obu_radio.phy_rate_bps,
+            6.0e6,
+            "phyRate=0 回落默认 6e6"
+        );
+        assert_eq!(
+            net.car_inputs[0].vehicle_types[0].obu_radio.tx_power_dbm,
+            10.0,
+            "同元素的好属性仍生效"
+        );
+        assert_eq!(
+            net.car_inputs[1].vehicle_types[0].obu_radio.phy_rate_bps,
+            6.0e6,
+            "负 phyRate 回落默认"
+        );
+        let third = net.car_inputs[2].vehicle_types[0].obu_radio;
+        assert_eq!(third.phy_rate_bps, 6.0e6, "inf phyRate 回落默认");
+        assert_eq!(third.min_sir_db, 10.0, "inf minSIR 回落默认");
     }
 
     /// `<route name="...">` 的 `name` 属性必须被保留到 [`Road::name`]（原版

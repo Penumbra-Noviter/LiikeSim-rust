@@ -19,12 +19,18 @@ use crate::signal::{IntersectionTable, Light};
 
 use self::demand::DemandSource;
 use self::vsl::VslControl;
+use self::wireless::WirelessControl;
 
 /// 需求/投放子系统（`src/sim/demand.rs`，TD-161 / T-110A 整块搬入的子模块；详见该文件头）。
 mod demand;
 
 /// RSU / VSL / BSM 子系统（`src/sim/vsl.rs`，TD-162 / T-110B 整块搬入的子模块；详见该文件头）。
 mod vsl;
+
+/// 无线信道子系统（`src/sim/wireless.rs`，批次 224 / ADR-30：模式/独立随机流/事件时钟/PHY 上行判决；
+/// 默认 Ideal 不进入 ⇒ 默认路径逐字节不变）。
+mod wireless;
+pub use self::wireless::WirelessMode;
 
 /// LC2013 换道子系统（`src/sim/lane_change.rs`，TD-186 整块搬入的后代模块；详见该文件头）。
 mod lane_change;
@@ -307,6 +313,11 @@ pub struct Simulator {
     /// [`Self::has_vsl_zone`] / [`Self::type_max_speed`] 等方法读写，**不伸手改字段**
     /// （`VslControl` 的字段是 `pub(super)`，同 crate 其它模块读不到）。子结构本身不新开 `pub` 面。
     vsl: VslControl,
+    /// 无线通信子系统状态（批次 224 / ADR-30：模式、独立 RNG、在途到达事件、阴影缓存）。
+    ///
+    /// 构造来自 `SimConfig.wireless_mode` / `wireless_seed`；`reset()` 走整对象重建 ⇒
+    /// 在途事件/缓存与 RNG 自动复位。默认 `Ideal` 下 `emit_bsms` 不进入本结构。
+    wireless: WirelessControl,
     demands: Vec<DemandSource>,
     rng: u64,
     /// 合流控制状态（批次 126 / T-126C，TD-195）：`merges`（合流点表）与 `conn_index`
@@ -517,6 +528,7 @@ impl Simulator {
             // `VslControl::default()` 唯一持有（TD-167）—— 取值与搬移时的构造字面量逐项相同
             //（含 `bsm_first_seq: 1` 而非 0 —— 空缓存时首可读序号是 1）。
             vsl: VslControl::default(),
+            wireless: WirelessControl::new(cfg.wireless_mode, cfg.wireless_seed),
             demands: Vec::new(),
             rng: cfg.seed,
             merge_control,
@@ -742,6 +754,9 @@ impl Simulator {
             let _g = crate::prof::guard(crate::prof::EMIT_BSMS);
             self.emit_bsms(&fleet_ids);
         }
+        // 无线事件时钟（批次 224 / ADR-30）：PHY 模式下把本步到达的 BSM 事件按到达序交付；
+        // Ideal 模式为空操作（`is_phy()` 早退），默认路径逐字节不变。
+        self.flush_wireless();
         // 最后一步写每步的速度/加速度时间序列（原版 `SimulationScene.simulationStep:157`
         // 在 `director.vehicleCalculate()` 之后调 `vehicleCountStatistics()`，顺序同此）。
         // 放在 `update_vehicles` 之后：统计的是**本步位移后**的在网车状态。
