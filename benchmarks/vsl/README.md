@@ -82,7 +82,7 @@ python benchmarks/vsl/policy_runner.py --replay-log runs/my_feedback/windows.jso
 
 ## 旅行成本与跨场景统计（T-979）
 
-`examples/trip_observe.rs` 跑固定或日志动作计划，写逐车 `trips.jsonl`（入口/出口 tick、主线/匝道、完成/未完）、30 s `windows.jsonl`（出口、路段 4 通行时间、车辆秒、入口等待、队列）与控制期 `observer.json`。`trip_runner.py` 生成新目录；`trip_analysis.py` 以 `(preheat_s, max_s]` 为统一统计期核对车辆守恒/车辆秒并按 `(scenario_id, repeat)` 配对比较（重复键、无效、缺配对、零出口均排除；n≥2 才给配对 t 区间）。
+`examples/trip_observe.rs` 跑固定或日志动作计划，写逐车 `trips.jsonl`（入口/出口 tick、主线/匝道、完成/未完）、30 s `windows.jsonl`（出口、路段 4 通行时间、车辆秒、入口等待、队列）与控制期 `observer.json`。`trip_runner.py` 生成新目录；`trip_analysis.py` 以 `(preheat_s, max_s]` 为统一统计期核对车辆守恒/车辆秒并按 `(scenario_id, repeat)` 配对比较（重复键、无效、缺配对、零出口均排除；n≥2 才给配对 t 区间）。同一场景/策略/种子/统计期的不同 `repeat` 是**确定性重复**，只保留最低 repeat 号并记入 `deterministic_duplicates`，不增加独立样本量（T-1001 / TD-280）。
 
 ~~~powershell
 cargo build --release --locked --example trip_observe

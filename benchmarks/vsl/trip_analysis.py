@@ -218,9 +218,29 @@ def paired_stats(differences: list[float]) -> dict:
             "note": "paired 95% t interval"}
 
 
+_DETERMINISTIC_CONFIG_KEYS = (
+    "scenario_id", "scenario", "policy_id", "policy", "ls_seed", "demand_seed",
+    "preheat_s", "max_s", "window_s", "throughput_edge", "net_sha256", "exe_sha256",
+    "source_policy_log",
+)
+
+
+def _deterministic_input(run: dict) -> str:
+    """Identity of all inputs that make a Rust replay deterministic (repeat label excluded)."""
+    config = run.get("config", {})
+    return json.dumps({key: config.get(key) for key in _DETERMINISTIC_CONFIG_KEYS},
+                      sort_keys=True, ensure_ascii=False)
+
+
 def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) -> dict:
-    """Pair by scenario/repeat; exclude duplicates, invalid and zero-exit pairs."""
+    """Pair by scenario/repeat; exclude duplicates, invalid and zero-exit pairs.
+
+    Repeats with the same deterministic input (same scenario, policy, seeds and
+    statistical window) are collapsed to the lowest repeat label: a deterministic
+    replay with a new repeat number does not add an independent sample.
+    """
     summaries = [summarize_run(run) for run in runs]
+    signatures = [_deterministic_input(run) for run in runs]
     keys: dict[tuple, list[int]] = {}
     for index, summary in enumerate(summaries):
         key = (summary.get("scenario_id"), summary.get("policy_id"),
@@ -232,6 +252,7 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
     duplicate_indices = {i for indices in keys.values() if len(indices) > 1
                          for i in indices}
     valid = {}
+    valid_signatures = {}
     invalid = []
     for index, summary in enumerate(summaries):
         if index in duplicate_indices:
@@ -244,8 +265,31 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
                 else "invalid_summary",
             })
             continue
-        valid[(summary["scenario_id"], summary["policy_id"],
-               summary["repeat"])] = summary
+        key = (summary["scenario_id"], summary["policy_id"], summary["repeat"])
+        valid[key] = summary
+        valid_signatures[key] = signatures[index]
+    deterministic_groups: dict[tuple, list[tuple]] = {}
+    for key, summary in valid.items():
+        deterministic_key = (key[0], key[1], valid_signatures[key])
+        deterministic_groups.setdefault(deterministic_key, []).append((key[2], summary))
+    deterministic_duplicates = []
+    for (scenario_id, policy_id, _signature), group in sorted(
+            deterministic_groups.items(),
+            key=lambda item: (str(item[0][0]), str(item[0][1]), item[0][2])):
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda item: item[0])
+        kept_repeat = group[0][0]
+        ignored = group[1:]
+        deterministic_duplicates.append({
+            "scenario_id": scenario_id, "policy_id": policy_id,
+            "kept_repeat": kept_repeat,
+            "ignored_repeats": [repeat for repeat, _ in ignored],
+            "runs": [summary["root"] for _, summary in group],
+            "reason": "same deterministic input; repeat label is not an independent sample",
+        })
+        for repeat, _ in ignored:
+            valid.pop((scenario_id, policy_id, repeat), None)
     pairs, unpaired = [], []
     scenario_repeats = {(s, r) for (s, p, r) in valid}
     for scenario_id, repeat in sorted(scenario_repeats, key=str):
@@ -274,9 +318,11 @@ def compare_runs(runs: list[dict], target_policy: str, reference_policy: str) ->
         "target_policy": target_policy, "reference_policy": reference_policy,
         "n_pairs": len(pairs), "pairs": [
             {"scenario_id": t["scenario_id"], "repeat": t["repeat"]} for t, _ in pairs],
-        "unpaired": unpaired, "duplicates": duplicates, "invalid": invalid,
+        "unpaired": unpaired, "duplicates": duplicates,
+        "deterministic_duplicates": deterministic_duplicates, "invalid": invalid,
         "comparisons": comparisons, "runs": summaries,
-        "note": "differences are target - reference; missing/zero-exit/duplicate runs excluded",
+        "note": "differences are target - reference; missing/zero-exit/duplicate runs "
+                "excluded; same-input repeats collapsed to one sample",
     }
 
 

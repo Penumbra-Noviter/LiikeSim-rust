@@ -128,6 +128,28 @@ class TestTripAnalysis(TestCase):
         self.assertIsNone(missing["comparisons"]["exits"]["mean"])
         self.assertEqual(missing["unpaired"][0]["missing"], ["fixed-108"])
 
+    def test_deterministic_repeats_do_not_increase_independent_samples(self) -> None:
+        target_policy = "feedback-14-17"
+        ref1, ref2 = _run(scenario="s1", repeat=1), _run(scenario="s1", repeat=2)
+        tar1 = _run(policy_id=target_policy, scenario="s1", repeat=1)
+        tar2 = _run(policy_id=target_policy, scenario="s1", repeat=2)
+        result = ta.compare_runs([ref1, ref2, tar1, tar2], target_policy, "fixed-108")
+        self.assertEqual(result["n_pairs"], 1, "same-input repeats collapse to one pair")
+        metric = result["comparisons"]["vehicle_seconds"]
+        self.assertEqual(metric["n"], 1)
+        self.assertIsNone(metric["low"], "n=1 has no interval")
+        self.assertIsNone(metric["high"])
+        self.assertEqual(len(result["deterministic_duplicates"]), 2)
+        self.assertEqual({item["kept_repeat"] for item in result["deterministic_duplicates"]}, {1})
+        # Different seeds are genuinely independent runs even with different repeat labels.
+        ref2["config"]["ls_seed"] = "2"
+        tar2["config"]["ls_seed"] = "2"
+        distinct = ta.compare_runs([ref1, ref2, tar1, tar2], target_policy, "fixed-108")
+        self.assertEqual(distinct["n_pairs"], 2)
+        self.assertEqual(distinct["deterministic_duplicates"], [])
+        self.assertEqual(distinct["comparisons"]["vehicle_seconds"]["n"], 2)
+        self.assertIsNotNone(distinct["comparisons"]["vehicle_seconds"]["low"])
+
     def test_zero_exit_does_not_fabricate_trip_time(self) -> None:
         trips = [_trip("u", "mainline", 1, None)]
         windows = _windows(vehicle=(5.0, 5.0), pending=(0.0, 0.0), exits=(0, 0),
