@@ -1149,35 +1149,47 @@
 
 #### `src/sim/wireless_mac/channel.rs`
 
-- 630 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
-- 662 `on_rx_start_rx_busy_when_already_receiving`
-- 686 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
-- 724 `interference_outside_range_is_not_counted`
-- 749 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 787 `nav_is_written_only_for_tx_reachable_nodes`
-- 812 `physical_carrier_sense_uses_energy_detection_threshold_zero`
-- 845 `shadow_cache_reuses_until_positions_move`
-- 869 `deterministic_replay_and_seed_isolation_for_channel`
-- 891 `unicast_only_schedules_target_and_missing_target_is_not_sent`
-- 915 `frame_duration_matches_fixed_six_mbps_java_formula`
+- 646 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
+- 678 `on_rx_start_rx_busy_when_already_receiving`
+- 702 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
+- 740 `interference_outside_range_is_not_counted`
+- 765 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 803 `nav_is_written_only_for_tx_reachable_nodes`
+- 828 `physical_carrier_sense_uses_energy_detection_threshold_zero`
+- 861 `shadow_cache_reuses_until_positions_move`
+- 885 `deterministic_replay_and_seed_isolation_for_channel`
+- 907 `unicast_only_schedules_target_and_missing_target_is_not_sent`
+- 931 `frame_duration_matches_fixed_six_mbps_java_formula`
 
 #### `src/sim/wireless_mac.rs`
 
-- 553 `advance_to_uses_strict_less_than_boundary`
-- 571 `same_instant_events_dispatch_in_insertion_order`
-- 598 `application_and_mac_periodic_timers_match_java_schedule`
-- 649 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
-- 678 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
-- 703 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
-- 733 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
-- 761 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
-- 792 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
-- 833 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
-- 864 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
-- 888 `reset_restores_initial_state_and_replay_matches_fresh_sim`
-- 935 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
-- 958 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 1007 `empty_node_set_steps_are_harmless`
+- 1151 `advance_to_uses_strict_less_than_boundary`
+- 1169 `same_instant_events_dispatch_in_insertion_order`
+- 1196 `application_and_mac_periodic_timers_match_java_schedule`
+- 1247 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
+- 1276 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
+- 1301 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
+- 1331 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
+- 1359 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
+- 1390 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
+- 1431 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
+- 1462 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
+- 1486 `reset_restores_initial_state_and_replay_matches_fresh_sim`
+- 1533 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
+- 1556 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
+- 1605 `empty_node_set_steps_are_harmless`
+- 1674 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
+- 1698 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
+- 1729 `unicast_small_data_direct_and_ack_completes`
+- 1746 `unicast_large_data_uses_rts_cts_ack_handshake`
+- 1766 `rts_threshold_is_strictly_greater_than_1500_bits`
+- 1777 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
+- 1801 `retry_exhaustion_drops_unicast_data_after_four_attempts`
+- 1824 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
+- 1845 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
+- 1869 `ack_is_scheduled_sifs_after_data_reception_end`
+- 1886 `broadcast_queue_chains_next_frame_after_first_tx_end`
+- 1901 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
 
 #### `src/vehicle_api.rs`
 
@@ -1249,5 +1261,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1068** 个测试。
+共 **1080** 个测试。
 <!-- doc_sync:end -->

@@ -21,14 +21,27 @@
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use self::channel::{ActiveTx, ChannelState, DeliveredRx, MacFrame, NodeState};
+use self::channel::{
+    ActiveTx, CHANNEL_ID, ChannelState, DIFS_SECS, DeliveredRx, FrameType, MacFrame, NodeState,
+    ReceiverSelector, SIFS_SECS, SLOT_TIME_SECS,
+};
 use super::wireless::WirelessMode;
 use super::Simulator;
 
 mod channel;
+
+/// `Phy80211p` 物理层/MAC 常量（`Phy80211p.java:13-59`、`ProtocolConfig.java:11`、`MacLayer.java:30-34`）。
+const CW_MIN: u32 = 15;
+const CW_MAX: u32 = 1023;
+const RTS_CTS_THRESHOLD_BITS: u32 = 1500;
+const RETRY_LIMIT_RTS: u32 = 7;
+const RETRY_LIMIT_DATA: u32 = 4;
+const RESPONSE_FRAME_SIZE_BITS: f64 = 112.0;
+const MIN_TIMEOUT_GUARD_SECS: f64 = 2.0e-5;
+const TIMEOUT_GUARD_FRACTION: f64 = 0.05;
 
 /// MAC tick 周期（`NodeV2X.activate`: `schedulePeriodic(..., 0.01, ...)`）。
 pub(super) const MAC_TICK_PERIOD_SECS: f64 = 0.01;
@@ -58,9 +71,6 @@ pub(super) enum EventKind {
     /// RSU 1 Hz VSL 广播周期拍（`RSUAppLayer.startVSLControl` → `updateAndBroadcastVsl`）。
     RsuVsl,
     /// `PhyLayer.broadcast/unicast` 的 `scheduleAt(time, alive, performSend*)`（`PhyLayer.java:156-166`）。
-    /// T-1011A 的 PHY 发送入口 `send_frame` 在 T-1012 由 MAC 队列接线前只有测试调用
-    /// （`channel` 模块整体 `#![allow(dead_code)]`，T-1012 接线后移除）。
-    #[cfg_attr(not(test), allow(dead_code))]
     TxStart,
     /// `onRxStart` 事件（接收开始时刻；`PhyLayer.java:194,221`）。
     RxStart,
@@ -68,8 +78,20 @@ pub(super) enum EventKind {
     RxEnd,
     /// 发送结束任务：清 `isTransmitting` + `phyChangeState`（`PhyLayer.java:189-193,211-215`）。
     TxEnd,
-    /// NAV 写入事件（`updateAllNAV` 在 `receiveTime` 调度；`PhyLayer.java:260-264`）。
+/// NAV 写入事件（`updateAllNAV` 在 `receiveTime` 调度；`PhyLayer.java:260-264`）。
     NavUpdate,
+    /// `waitDIFS` 续拍（`MacLayer.java:223-239`；载荷 `Difs`）。
+    MacDifs,
+    /// `countdownBackoff` 续拍（`MacLayer.java:241-251`；载荷 `Backoff`）。
+    MacBackoff,
+    /// MAC 发送超时（`MacLayer.java:262-273,185-193`；载荷 `Timeout`）。
+    MacTimeout,
+    /// 收到单播 DATA 后 SIFS 到点发 ACK（`MacLayer.java:109-118`；载荷 `Frame`）。
+    MacSendAck,
+    /// 收到 RTS 后 SIFS 到点发 CTS（`MacLayer.java:142-154`；载荷 `Frame`）。
+    MacSendCts,
+    /// 收到 CTS 后 SIFS 到点发 DATA（`MacLayer.java:175-194`；载荷 `None`）。
+    MacSendData,
 }
 
 impl EventKind {
@@ -83,22 +105,102 @@ impl EventKind {
             | EventKind::RxStart
             | EventKind::RxEnd
             | EventKind::TxEnd
-            | EventKind::NavUpdate => None,
+            | EventKind::NavUpdate
+            | EventKind::MacDifs
+            | EventKind::MacBackoff
+            | EventKind::MacTimeout
+            | EventKind::MacSendAck
+            | EventKind::MacSendCts
+            | EventKind::MacSendData => None,
         }
     }
 }
 
-/// 一次性事件的附加载荷（周期拍为 `None`；PHY 事件携带帧/传输/接收功率/NAV 时刻）。
+/// 一次性事件的附加载荷（周期拍为 `None`）。
 #[derive(Debug, Clone)]
 enum EventPayload {
-    /// 无载荷（周期拍）。
+    /// 无载荷（周期拍 / `MacSendData`）。
     None,
-    /// `TxStart` 或 `TxEnd` 携带的帧。
+    /// `TxStart` / `TxEnd` / `MacSendAck` / `MacSendCts` 携带的帧。
     Frame { frame: MacFrame },
     /// `RxStart`（`rx_power` 未算、`receive_end` 为发送时算好的接收结束时刻）或 `RxEnd`（带 `rx_power`）。
     Rx { tx: Arc<ActiveTx>, rx_power: f64, receive_end: f64 },
     /// `NavUpdate`：`navTable[channel] = max(old, until)`。
     Nav { until: f64 },
+    /// `MacDifs`：`waitDIFS` 续拍参数。
+    Difs { backoff_counter: u32, slot_times_for_difs: f64 },
+    /// `MacBackoff`：`countdownBackoff` 续拍参数。
+    Backoff { backoff_counter: u32 },
+    /// `MacTimeout`：`cts_path = true` 走 `MacLayer.java:185-193`（切回 RTS 且不增重试计数），
+    /// `false` 走 `MacLayer.java:262-273`（RTS/DATA 重试 +1）。
+    Timeout { cts_path: bool },
+}
+
+/// `MacLayer.MacState`（`MacLayer.java:389-398`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MacState {
+    Idle,
+    DifsWait,
+    Backoff,
+    Transmitting,
+    WaitCts,
+    SifsWait,
+    WaitAck,
+}
+
+/// `MacLayer.ProcessingMacFrame`（`MacLayer.java:350-387`）：本次尝试的帧、超时与退避/重试状态。
+#[derive(Debug, Clone)]
+pub(super) struct ProcessingMacFrame {
+    /// 当前尝试帧（初始 RTS 或 DATA；CTS 到达后 `switch_frame` 成 DATA；ACK 超时切回 RTS）。
+    frame: MacFrame,
+    rts_timeout_duration: f64,
+    data_timeout_duration: f64,
+    retry_count: u32,
+    current_cw: u32,
+    is_cts_received: bool,
+    is_data_broadcast: bool,
+    /// `MacLayer.java:361` 传 false（`tick` 两分支均传 false）⇒ `retry_limit()` 实际恒为 DATA 上限 4。
+    need_rts_cts: bool,
+}
+
+impl ProcessingMacFrame {
+    fn new(
+        frame: MacFrame,
+        rts_timeout_duration: f64,
+        data_timeout_duration: f64,
+        is_data_broadcast: bool,
+        need_rts_cts: bool,
+    ) -> Self {
+        Self {
+            frame,
+            rts_timeout_duration,
+            data_timeout_duration,
+            retry_count: 0,
+            current_cw: CW_MIN,
+            is_cts_received: false,
+            is_data_broadcast,
+            need_rts_cts,
+        }
+    }
+
+    /// `getRetryCountLimit`（`MacLayer.java:377-382`）：`!needRtsCts || isCtsReceived ⇒ DATA 上限 4，
+    /// 否则 RTS 上限 7`。源码 `tick` 恒传 `needRtsCts = false` ⇒ 实际恒取 DATA 上限（源码行为保留）。
+    fn retry_limit(&self) -> u32 {
+        if !self.need_rts_cts || self.is_cts_received {
+            RETRY_LIMIT_DATA
+        } else {
+            RETRY_LIMIT_RTS
+        }
+    }
+
+    /// `getTimeoutDuration`（`MacLayer.java:384-386`）。
+    fn timeout_duration(&self) -> f64 {
+        if self.frame.frame_type == FrameType::Rts {
+            self.rts_timeout_duration
+        } else {
+            self.data_timeout_duration
+        }
+    }
 }
 
 /// 应用层定时拍产生的请求（T-1010 只入每节点队列记录；T-1012/T-1013 接线后由 MAC/交付消费）。
@@ -163,6 +265,17 @@ pub(super) struct MacNode {
     /// 最近一次成功交付的接收记录（T-1011 观察面；T-1012/T-1013 消费）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) last_delivery: Option<DeliveredRx>,
+    /// MAC 状态（`MacLayer.MacState`）。
+    pub(super) mac_state: MacState,
+    /// 待发帧队列（`MacLayer.pendingData`）。
+    pub(super) pending_data: VecDeque<MacFrame>,
+    /// 发送端帧序号计数（`MacLayer.sequenceCounter`；入队后自增）。T-1013 应用层接线前仅测试消费。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) sequence_counter: u32,
+    /// 当前正在发送的数据帧（`MacLayer.dataFrameInProgress`）。
+    pub(super) data_frame_in_progress: Option<MacFrame>,
+    /// 当前尝试的帧与退避/重试状态（`MacLayer.ProcessingMacFrame`）。
+    pub(super) processing_frame: Option<ProcessingMacFrame>,
 }
 
 /// 一条已排程事件的载荷。
@@ -302,6 +415,11 @@ impl WirelessMacControl {
             nav_table: BTreeMap::new(),
             rx_delivered: 0,
             last_delivery: None,
+            mac_state: MacState::Idle,
+            pending_data: VecDeque::new(),
+            sequence_counter: 0,
+            data_frame_in_progress: None,
+            processing_frame: None,
         };
         self.nodes.insert(node_id.clone(), node);
         match kind {
@@ -379,8 +497,9 @@ impl WirelessMacControl {
                 EventKind::MacTick { stream } => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.mac_ticks[stream].record(time);
-                        self.mac_tick_events += 1;
                     }
+                    self.mac_tick_events += 1;
+                    self.tick_mac(&node_id, time);
                 }
                 EventKind::ObuBsm => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
@@ -421,10 +540,489 @@ impl WirelessMacControl {
                         self.apply_nav(&node_id, until);
                     }
                 }
+                EventKind::MacDifs => {
+                    if let EventPayload::Difs { backoff_counter, slot_times_for_difs } = payload {
+                        self.wait_difs(&node_id, time, backoff_counter, slot_times_for_difs);
+                    }
+                }
+                EventKind::MacBackoff => {
+                    if let EventPayload::Backoff { backoff_counter } = payload {
+                        self.mac_backoff_continue(&node_id, time, backoff_counter);
+                    }
+                }
+                EventKind::MacTimeout => {
+                    if let EventPayload::Timeout { cts_path } = payload {
+                        self.mac_on_timeout(&node_id, time, cts_path);
+                    }
+                }
+                EventKind::MacSendAck => {
+                    if let EventPayload::Frame { frame } = payload {
+                        self.mac_send_after_sifs(&node_id, time, frame);
+                    }
+                }
+                EventKind::MacSendCts => {
+                    if let EventPayload::Frame { frame } = payload {
+                        self.mac_send_after_sifs(&node_id, time, frame);
+                    }
+                }
+                EventKind::MacSendData => {
+                    self.mac_send_data_after_cts(&node_id, time);
+                }
             }
             // 周期续排：`schedulePeriodic(startTime + interval)`（重复加法同 Java 式）；一次性事件不续排。
             if let Some(period) = kind.period_secs() {
                 self.schedule_periodic(node_id, generation, kind, time + period, end_time);
+            }
+        }
+    }
+}
+
+impl WirelessMacControl {
+    /// 独立均匀整数 `[0, bound)`（`ThreadLocalRandom.nextInt(bound)` 的确定性同分布替身）。
+    fn next_int(&mut self, bound: u32) -> u32 {
+        if bound <= 1 {
+            return 0;
+        }
+        let u = self.next_unit();
+        ((u * bound as f64).floor() as u32).min(bound - 1)
+    }
+
+    /// `MacLayer.enqueueDataFrame`（`MacLayer.java:41-47`）：分配节点序号、构造 DATA 帧并追加到队列。
+    /// T-1012 由测试驱动；T-1013 应用层（BSM/VSL）接线后去掉过渡 `allow`。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn enqueue_data_frame(
+        &mut self,
+        node_id: &str,
+        receiver: ReceiverSelector,
+        size_bits: u32,
+    ) -> Option<u32> {
+        let node = self.nodes.get_mut(node_id)?;
+        let seq = node.sequence_counter;
+        node.sequence_counter = node.sequence_counter.wrapping_add(1);
+        node.pending_data.push_back(MacFrame::new(FrameType::Data, node_id, receiver, size_bits, seq));
+        Some(seq)
+    }
+
+    /// `MacLayer.createRtsFrame`（`MacLayer.java:49-54`）：160 bit、序号沿用 DATA 帧。
+    fn create_rts_frame(owner_id: &str, data: &MacFrame) -> MacFrame {
+        MacFrame::new(FrameType::Rts, owner_id, data.receiver.clone(), 160, data.sequence)
+    }
+
+    /// `MacLayer.tick`（`MacLayer.java:56-81`）：仅 `IDLE` 且队列非空时启动一次 DIFS/退避。
+    pub(super) fn tick_mac(&mut self, node_id: &str, current_time: f64) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        if node.mac_state != MacState::Idle || node.pending_data.is_empty() {
+            return;
+        }
+        let data = node.pending_data.front().cloned().expect("non-empty");
+        let phy_rate = node.state.radio.phy_rate_bps;
+        let is_unicast = matches!(data.receiver, ReceiverSelector::Unicast(_));
+        if is_unicast && data.size_bits > RTS_CTS_THRESHOLD_BITS {
+            let rts = Self::create_rts_frame(node_id, &data);
+            let tx_time = rts.size_bits as f64 / phy_rate;
+            let response_time = RESPONSE_FRAME_SIZE_BITS / phy_rate;
+            let margin = MIN_TIMEOUT_GUARD_SECS.max(TIMEOUT_GUARD_FRACTION * tx_time);
+            let timeout = tx_time + SIFS_SECS + response_time + margin;
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.data_frame_in_progress = Some(data);
+                node.processing_frame = Some(ProcessingMacFrame::new(rts, timeout, 0.0, false, false));
+            }
+            self.schedule_backoff(node_id, current_time, true);
+            return;
+        }
+        let tx_time = data.size_bits as f64 / phy_rate;
+        let response_time = RESPONSE_FRAME_SIZE_BITS / phy_rate;
+        let margin = MIN_TIMEOUT_GUARD_SECS.max(TIMEOUT_GUARD_FRACTION * tx_time);
+        let timeout = tx_time + SIFS_SECS + response_time + margin;
+        let is_broadcast = !is_unicast;
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            let data_frame = node.pending_data.front().cloned().expect("non-empty");
+            node.data_frame_in_progress = Some(data);
+            node.processing_frame =
+                Some(ProcessingMacFrame::new(data_frame, 0.0, timeout, is_broadcast, false));
+        }
+        self.schedule_backoff(node_id, current_time, true);
+    }
+
+    /// `MacLayer.scheduleBackoff`（`MacLayer.java:205-221`）：重试耗尽 ⇒ 按 sequence 丢帧并清引用
+    /// （源码不重置 `macState`）；否则按 CW 公式抽退避计数并进入 DIFS 等待。
+    fn schedule_backoff(&mut self, node_id: &str, start_time: f64, is_start: bool) {
+        let Some((retry_count, limit, seq)) = self
+            .nodes
+            .get(node_id)
+            .and_then(|n| n.processing_frame.as_ref())
+            .map(|pf| (pf.retry_count, pf.retry_limit(), pf.frame.sequence))
+        else {
+            return;
+        };
+        if retry_count >= limit {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.pending_data.retain(|f| f.sequence != seq);
+                node.data_frame_in_progress = None;
+                node.processing_frame = None;
+            }
+            self.channel.counters.mac_dropped_retry += 1;
+            return;
+        }
+        let cw = if is_start {
+            CW_MIN
+        } else {
+            let shift = retry_count.min(20);
+            (((CW_MIN as u64 + 1) << shift).saturating_sub(1)).min(CW_MAX as u64) as u32
+        };
+        let counter = self.next_int(cw + 1);
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            if let Some(pf) = node.processing_frame.as_mut() {
+                pf.current_cw = cw;
+            }
+            node.mac_state = MacState::DifsWait;
+        }
+        self.wait_difs(node_id, start_time, counter, 0.0);
+    }
+
+    /// `MacLayer.waitDIFS`（`MacLayer.java:223-239`）：逐 slot 累计到 DIFS；信道忙则每 slot 重试且
+    /// `slotTimesForDifs` 归零。
+    fn wait_difs(
+        &mut self,
+        node_id: &str,
+        current_time: f64,
+        backoff_counter: u32,
+        slot_times_for_difs: f64,
+    ) {
+        if self.is_channel_idle(node_id, current_time) {
+            if slot_times_for_difs < DIFS_SECS - SLOT_TIME_SECS {
+                let next = current_time + SLOT_TIME_SECS;
+                let payload = EventPayload::Difs {
+                    backoff_counter,
+                    slot_times_for_difs: slot_times_for_difs + SLOT_TIME_SECS,
+                };
+                self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+            } else if slot_times_for_difs < DIFS_SECS {
+                let next = current_time + DIFS_SECS - slot_times_for_difs;
+                let payload = EventPayload::Difs {
+                    backoff_counter,
+                    slot_times_for_difs: slot_times_for_difs + SLOT_TIME_SECS,
+                };
+                self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+            } else {
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::Backoff;
+                }
+                self.countdown_backoff(node_id, current_time, backoff_counter);
+            }
+        } else {
+            let next = current_time + SLOT_TIME_SECS;
+            let payload =
+                EventPayload::Difs { backoff_counter, slot_times_for_difs: 0.0 };
+            self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+        }
+    }
+
+    /// `MacLayer.countdownBackoff`（`MacLayer.java:241-287`）：空闲才递减；计数为 0 时发帧，
+    /// 广播立即出队并清引用，非广播安排超时任务；忙则回 `DIFS_WAIT` 保留计数。
+    fn countdown_backoff(&mut self, node_id: &str, current_time: f64, backoff_counter: u32) {
+        if self.is_channel_idle(node_id, current_time) {
+            if backoff_counter > 0 {
+                let next = current_time + SLOT_TIME_SECS;
+                self.schedule_at(
+                    node_id,
+                    EventKind::MacBackoff,
+                    EventPayload::Backoff { backoff_counter: backoff_counter - 1 },
+                    next,
+                );
+            } else {
+                let Some(pf) = self.nodes.get(node_id).and_then(|n| n.processing_frame.clone())
+                else {
+                    return;
+                };
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::Transmitting;
+                }
+                let sent = self.send_frame(node_id, current_time, pf.frame.clone());
+                if !pf.is_data_broadcast {
+                    if sent {
+                        let timeout = current_time + pf.timeout_duration();
+                        self.schedule_at(
+                            node_id,
+                            EventKind::MacTimeout,
+                            EventPayload::Timeout { cts_path: false },
+                            timeout,
+                        );
+                    }
+                } else if let Some(node) = self.nodes.get_mut(node_id) {
+                    if !node.pending_data.is_empty() {
+                        node.pending_data.pop_front();
+                    }
+                    node.data_frame_in_progress = None;
+                    node.processing_frame = None;
+                }
+            }
+        } else {
+            let next = current_time + SLOT_TIME_SECS;
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::DifsWait;
+            }
+            let payload =
+                EventPayload::Difs { backoff_counter, slot_times_for_difs: 0.0 };
+            self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+        }
+    }
+
+    /// `countdownBackoff` 续拍回调（`MacLayer.java:245-251`）：`processingFrame == null ⇒ IDLE`。
+    fn mac_backoff_continue(&mut self, node_id: &str, time: f64, backoff_counter: u32) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        if node.processing_frame.is_none() {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::Idle;
+            }
+            return;
+        }
+        self.countdown_backoff(node_id, time, backoff_counter);
+    }
+
+    /// MAC 发送超时任务（`MacLayer.java:185-193` 的 CTS 路径 / `:262-273` 的 RTS、DATA 路径）。
+    fn mac_on_timeout(&mut self, node_id: &str, time: f64, cts_path: bool) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        let has_pf = node.processing_frame.is_some();
+        if cts_path {
+            if !has_pf {
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::Idle;
+                }
+                return;
+            }
+            if node.mac_state == MacState::WaitAck {
+                let data = node.data_frame_in_progress.clone();
+                if let (Some(data), Some(node)) = (data, self.nodes.get_mut(node_id)) {
+                    if let Some(pf) = node.processing_frame.as_mut() {
+                        pf.is_cts_received = false;
+                        pf.frame = Self::create_rts_frame(node_id, &data);
+                    }
+                }
+                self.schedule_backoff(node_id, time, false);
+            }
+            return;
+        }
+        let Some(pf) = node.processing_frame.as_ref() else { return };
+        let frame_type = pf.frame.frame_type;
+        let state = node.mac_state;
+        let retry = (frame_type == FrameType::Rts && state == MacState::WaitCts)
+            || (frame_type == FrameType::Data && state == MacState::WaitAck);
+        if retry {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                if let Some(pf) = node.processing_frame.as_mut() {
+                    pf.retry_count += 1;
+                }
+            }
+            self.schedule_backoff(node_id, time, false);
+        }
+    }
+
+    /// SIFS 到点发 ACK/CTS（`MacLayer.java:112-117,148-153`）：先置 `TRANSMITTING` 再 `phy.send`。
+    fn mac_send_after_sifs(&mut self, node_id: &str, time: f64, frame: MacFrame) {
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            node.mac_state = MacState::Transmitting;
+        }
+        self.send_frame(node_id, time, frame);
+    }
+
+    /// CTS 到达后 SIFS 到点发 DATA 并安排 ACK 超时（`MacLayer.java:175-194`）。
+    fn mac_send_data_after_cts(&mut self, node_id: &str, time: f64) {
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            node.mac_state = MacState::Transmitting;
+        }
+        let Some(pf) = self.nodes.get(node_id).and_then(|n| n.processing_frame.clone()) else {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::Idle;
+            }
+            return;
+        };
+        let timeout = time + pf.data_timeout_duration;
+        if self.send_frame(node_id, time, pf.frame.clone()) {
+            self.schedule_at(
+                node_id,
+                EventKind::MacTimeout,
+                EventPayload::Timeout { cts_path: true },
+                timeout,
+            );
+        }
+    }
+
+    /// `MacLayer.isChannelIdle`（`MacLayer.java:328-332`）：物理载波空闲 + 不在收发 + `time >= navTable`。
+    fn is_channel_idle(&mut self, node_id: &str, time: f64) -> bool {
+        let Some(node) = self.nodes.get(node_id) else { return false };
+        let receiving = node.receiving.is_some();
+        let transmitting = node.is_transmitting;
+        let nav = node.nav_table.get(CHANNEL_ID).copied().unwrap_or(0.0);
+        let phy_idle = self.is_physical_carrier_idle_at(node_id, time) && !receiving && !transmitting;
+        phy_idle && time >= nav
+    }
+
+    /// `MacLayer.onReceive`（`MacLayer.java:83-104`）：按帧类型分派。
+    fn mac_on_receive(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
+        match frame.frame_type {
+            FrameType::Data => self.handle_data_frame(node_id, frame, processing_time),
+            FrameType::Ack => self.handle_ack_frame(node_id, frame, processing_time),
+            FrameType::Rts => self.handle_rts_frame(node_id, frame, processing_time),
+            FrameType::Cts => self.handle_cts_frame(node_id, frame, processing_time),
+        }
+    }
+
+    /// `MacLayer.handleDataFrame`（`:106-123`）：单播 DATA ⇒ `SIFS_WAIT` 并 SIFS 后回 ACK；
+    /// 网络层交付在 T-1013 接入（本票只记 `channel::on_mac_receive` 的观察面）。
+    fn handle_data_frame(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
+        if !frame.receiver.receives(&frame.sender_id, node_id) {
+            return;
+        }
+        if matches!(frame.receiver, ReceiverSelector::Unicast(_)) {
+            // 源码 `new MacFrame(owner, Unicast(frame.getSender()), ACK, null, 160)` 未设 sequence
+            // ⇒ ACK sequence = 0（`MacLayer.java:110`）；仅首帧（seq 0）能通过发送端 seq 匹配。
+            let ack = MacFrame::new(
+                FrameType::Ack,
+                node_id,
+                ReceiverSelector::Unicast(frame.sender_id.clone()),
+                160,
+                0,
+            );
+            let send_ack_time = processing_time + SIFS_SECS;
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::SifsWait;
+            }
+            self.schedule_at(
+                node_id,
+                EventKind::MacSendAck,
+                EventPayload::Frame { frame: ack },
+                send_ack_time,
+            );
+        }
+    }
+
+    /// `MacLayer.handleAckFrame`（`:125-140`）。
+    fn handle_ack_frame(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        let Some(data) = node.data_frame_in_progress.as_ref() else { return };
+        if !(frame.receiver.receives(&frame.sender_id, node_id)
+            && node.mac_state == MacState::WaitAck
+            && data.sequence == frame.sequence)
+        {
+            return;
+        }
+        if node.processing_frame.is_none() {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::Idle;
+            }
+            return;
+        }
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            if !node.pending_data.is_empty() {
+                node.pending_data.pop_front();
+            }
+            node.data_frame_in_progress = None;
+            node.processing_frame = None;
+            node.mac_state = MacState::Idle;
+        }
+        self.tick_mac(node_id, processing_time);
+    }
+
+    /// `MacLayer.handleRtsFrame`（`:142-155`）：IDLE 且是接收者 ⇒ `SIFS_WAIT` 并 SIFS 后回 CTS。
+    fn handle_rts_frame(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        if !(frame.receiver.receives(&frame.sender_id, node_id) && node.mac_state == MacState::Idle) {
+            return;
+        }
+        let cts = MacFrame::new(
+            FrameType::Cts,
+            node_id,
+            ReceiverSelector::Unicast(frame.sender_id.clone()),
+            160,
+            frame.sequence,
+        );
+        let send_cts_time = processing_time + SIFS_SECS;
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            node.mac_state = MacState::SifsWait;
+        }
+        self.schedule_at(
+            node_id,
+            EventKind::MacSendCts,
+            EventPayload::Frame { frame: cts },
+            send_cts_time,
+        );
+    }
+
+    /// `MacLayer.handleCtsFrame`（`:157-196`）：切到 DATA、重置重试/CW、SIFS 后发 DATA 并安排 ACK 超时。
+    fn handle_cts_frame(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
+        let Some(node) = self.nodes.get(node_id) else { return };
+        let Some(pf) = node.processing_frame.as_ref() else { return };
+        if !(frame.sequence == pf.frame.sequence
+            && frame.receiver.receives(&frame.sender_id, node_id)
+            && node.mac_state == MacState::WaitCts)
+        {
+            return;
+        }
+        let Some(data) = node.data_frame_in_progress.clone() else {
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                node.mac_state = MacState::Idle;
+            }
+            return;
+        };
+        let phy_rate = node.state.radio.phy_rate_bps;
+        let tx_time = data.size_bits as f64 / phy_rate;
+        let response_time = RESPONSE_FRAME_SIZE_BITS / phy_rate;
+        let margin = MIN_TIMEOUT_GUARD_SECS.max(TIMEOUT_GUARD_FRACTION * tx_time);
+        let timeout = tx_time + SIFS_SECS + response_time + margin;
+        let send_data_time = processing_time + SIFS_SECS;
+        if let Some(node) = self.nodes.get_mut(node_id) {
+            if let Some(pf) = node.processing_frame.as_mut() {
+                pf.frame = data;
+                if !pf.is_cts_received {
+                    pf.is_cts_received = true;
+                    pf.retry_count = 0;
+                    pf.current_cw = CW_MIN;
+                }
+                pf.data_timeout_duration = timeout;
+            }
+            node.mac_state = MacState::SifsWait;
+        }
+        self.schedule_at(node_id, EventKind::MacSendData, EventPayload::None, send_data_time);
+    }
+
+    /// `MacLayer.phyChangeState`（`:289-326`）：由 `channel.rs::on_tx_end` 在发送结束时回调。
+    fn mac_phy_change_state(&mut self, node_id: &str, frame: &MacFrame, current_time: f64) {
+        if !self.nodes.contains_key(node_id) {
+            return;
+        }
+        match frame.frame_type {
+            FrameType::Rts => {
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::WaitCts;
+                }
+            }
+            FrameType::Data => {
+                if !matches!(frame.receiver, ReceiverSelector::Unicast(_)) {
+                    let should_pop = {
+                        let node = &self.nodes[node_id];
+                        node.data_frame_in_progress.is_some()
+                            && node.pending_data.front().is_some_and(|front| {
+                                node.data_frame_in_progress.as_ref().is_some_and(|d| front == d)
+                            })
+                    };
+                    if let Some(node) = self.nodes.get_mut(node_id) {
+                        node.mac_state = MacState::Idle;
+                        if should_pop {
+                            node.pending_data.pop_front();
+                        }
+                        node.data_frame_in_progress = None;
+                        node.processing_frame = None;
+                    }
+                    self.tick_mac(node_id, current_time);
+                } else if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::WaitAck;
+                }
+            }
+            FrameType::Ack | FrameType::Cts => {
+                if let Some(node) = self.nodes.get_mut(node_id) {
+                    node.mac_state = MacState::Idle;
+                }
             }
         }
     }
@@ -1015,5 +1613,305 @@ mod tests {
         assert_eq!(sim.wireless_mac.bsm_request_events, 0);
         assert_eq!(sim.wireless_mac.vsl_tick_events, 0);
         assert_eq!(sim.wireless_mac.rng, DEFAULT_WIRELESS_SEED, "无节点 ⇒ 不消费无线 RNG");
+    }
+}
+
+#[cfg(test)]
+mod mac_tests {
+    use super::channel::NodeState;
+    use super::*;
+    use crate::network::RadioConfig;
+    use crate::sim::wireless::{DEFAULT_WIRELESS_SEED, SPEED_OF_LIGHT_MPS, WirelessMode};
+
+    fn strong_radio() -> RadioConfig {
+        RadioConfig {
+            tx_power_dbm: 100.0,
+            sensitivity_dbm: -1000.0,
+            min_sir_db: -1000.0,
+            noise_floor_dbm: -100.0,
+            phy_rate_bps: 6.0e6,
+            interference_distance_m: 200.0,
+        }
+    }
+
+    fn deaf_radio() -> RadioConfig {
+        RadioConfig { tx_power_dbm: 100.0, sensitivity_dbm: 1000.0, ..strong_radio() }
+    }
+
+    fn state(x: f64, y: f64, radio: RadioConfig) -> NodeState {
+        NodeState { x, y, vx: 0.0, vy: 0.0, radio }
+    }
+
+    fn control_with(nodes: &[(&str, NodeKind, NodeState)], seed: u64) -> WirelessMacControl {
+        let mut c = WirelessMacControl::new(WirelessMode::PhyMac, seed);
+        let active: Vec<(String, NodeKind)> =
+            nodes.iter().map(|(id, kind, _)| (id.to_string(), *kind)).collect();
+        c.sync(&active, 0.0, 0.0);
+        for (id, _, st) in nodes {
+            c.update_node_state(id, *st);
+        }
+        c
+    }
+
+    fn enqueue(c: &mut WirelessMacControl, sender: &str, receiver: ReceiverSelector, size_bits: u32) -> u32 {
+        c.enqueue_data_frame(sender, receiver, size_bits).expect("registered node")
+    }
+
+    fn two_nodes() -> WirelessMacControl {
+        control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, strong_radio())),
+                ("B", NodeKind::Obu, state(10.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        )
+    }
+
+    fn trace_times(c: &WirelessMacControl, node: &str, kind: EventKind) -> Vec<f64> {
+        c.trace.iter().filter(|(_, id, k)| id == node && *k == kind).map(|(t, _, _)| *t).collect()
+    }
+
+    #[test]
+    fn enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy() {
+        let mut c = control_with(&[("A", NodeKind::Obu, state(0.0, 0.0, strong_radio()))], 7);
+        c.tick_mac("A", 0.0);
+        assert_eq!(c.nodes["A"].mac_state, MacState::Idle);
+        assert!(c.events.is_empty());
+        assert_eq!(enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872), 0);
+        assert_eq!(enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872), 1);
+        assert_eq!(c.nodes["A"].sequence_counter, 2);
+        assert_eq!(c.nodes["A"].pending_data.len(), 2);
+        let first = c.nodes["A"].pending_data.front().expect("queued");
+        assert_eq!(first.frame_type, FrameType::Data);
+        assert_eq!(first.sender_id, "A");
+        assert_eq!(first.size_bits, 1872);
+        let expected = 1872.0 / 6.0e6 + SIFS_SECS + 896.0 / 6.0e6;
+        assert!((first.duration - expected).abs() < 1e-15, "帧 duration 固定 6e6 口径");
+        c.tick_mac("A", 0.0);
+        assert_eq!(c.nodes["A"].mac_state, MacState::DifsWait);
+        let events_after_first = c.events.len();
+        c.tick_mac("A", 0.0);
+        assert_eq!(c.events.len(), events_after_first, "非 IDLE 时 tick 不得重启退避");
+        assert_eq!(c.nodes["A"].processing_frame.as_ref().expect("pf").current_cw, CW_MIN);
+    }
+
+    #[test]
+    fn broadcast_transmits_after_difs_plus_backoff_then_returns_idle() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872);
+        c.tick_mac("A", 0.0);
+        let counter = c
+            .events
+            .values()
+            .find_map(|e| match e.payload {
+                EventPayload::Difs { backoff_counter, .. } => Some(backoff_counter),
+                _ => None,
+            })
+            .expect("首个 MacDifs 事件带退避计数");
+        c.advance_to(0.01, 0.0);
+        let tx = trace_times(&c, "A", EventKind::TxStart);
+        assert_eq!(tx.len(), 1, "一条广播只发一次");
+        let expected_tx = DIFS_SECS + counter as f64 * SLOT_TIME_SECS;
+        assert!((tx[0] - expected_tx).abs() < 1e-12, "发送时刻 = DIFS + counter*slot：{} vs {expected_tx}", tx[0]);
+        let a = &c.nodes["A"];
+        assert_eq!(a.mac_state, MacState::Idle);
+        assert!(a.pending_data.is_empty());
+        assert!(a.data_frame_in_progress.is_none());
+        assert!(a.processing_frame.is_none());
+        assert_eq!(c.channel.counters.tx_started, 1, "广播无 ACK ⇒ 只发 DATA");
+        assert_eq!(c.nodes["B"].rx_delivered, 1);
+        let d = c.nodes["B"].last_delivery.as_ref().expect("delivery");
+        assert_eq!(d.frame.frame_type, FrameType::Data);
+        assert_eq!(d.frame.receiver, ReceiverSelector::Broadcast);
+        assert_eq!(d.frame.sequence, 0);
+    }
+
+    #[test]
+    fn unicast_small_data_direct_and_ack_completes() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        c.tick_mac("A", 0.0);
+        c.advance_to(0.01, 0.0);
+        assert_eq!(c.channel.counters.tx_started, 2, "≤1500 bit 单播：DATA + ACK，无 RTS/CTS");
+        let a = &c.nodes["A"];
+        assert_eq!(a.mac_state, MacState::Idle);
+        assert!(a.pending_data.is_empty());
+        assert!(a.data_frame_in_progress.is_none());
+        assert!(a.processing_frame.is_none());
+        assert_eq!(a.last_delivery.as_ref().expect("ACK").frame.frame_type, FrameType::Ack);
+        assert_eq!(c.nodes["B"].last_delivery.as_ref().expect("DATA").frame.frame_type, FrameType::Data);
+        assert_eq!(c.nodes["B"].mac_state, MacState::Idle);
+    }
+
+    #[test]
+    fn unicast_large_data_uses_rts_cts_ack_handshake() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 2000);
+        c.tick_mac("A", 0.0);
+        c.advance_to(0.01, 0.0);
+        assert_eq!(c.channel.counters.tx_started, 4, ">1500 bit 单播：RTS + CTS + DATA + ACK");
+        let a = &c.nodes["A"];
+        assert_eq!(a.mac_state, MacState::Idle);
+        assert!(a.pending_data.is_empty());
+        assert!(a.data_frame_in_progress.is_none());
+        assert!(a.processing_frame.is_none());
+        assert_eq!(a.last_delivery.as_ref().expect("ACK").frame.frame_type, FrameType::Ack);
+        assert_eq!(c.nodes["B"].last_delivery.as_ref().expect("DATA").frame.frame_type, FrameType::Data);
+        assert_eq!(c.nodes["B"].mac_state, MacState::Idle);
+        // A 收到 CTS 与 ACK 两帧；B 收到 RTS 与 DATA 两帧。
+        assert_eq!(a.rx_delivered, 2);
+        assert_eq!(c.nodes["B"].rx_delivered, 2);
+    }
+
+    #[test]
+    fn rts_threshold_is_strictly_greater_than_1500_bits() {
+        for (size_bits, expect_tx) in [(1500u32, 2u64), (1501u32, 4u64)] {
+            let mut c = two_nodes();
+            enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), size_bits);
+            c.tick_mac("A", 0.0);
+            c.advance_to(0.01, 0.0);
+            assert_eq!(c.channel.counters.tx_started, expect_tx, "size_bits={size_bits}");
+        }
+    }
+
+    #[test]
+    fn nav_busy_delays_difs_and_backoff_starts_only_after_idle() {
+        let mut c = control_with(&[("A", NodeKind::Obu, state(0.0, 0.0, strong_radio()))], 3);
+        c.nodes.get_mut("A").unwrap().nav_table.insert(CHANNEL_ID.to_string(), 0.0005);
+        assert!(!c.is_channel_idle("A", 0.0));
+        assert!(c.is_channel_idle("A", 0.0005), "time >= nav 即空闲（>= 边界）");
+        enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872);
+        c.tick_mac("A", 0.0);
+        let counter = c
+            .events
+            .values()
+            .find_map(|e| match e.payload {
+                EventPayload::Difs { backoff_counter, .. } => Some(backoff_counter),
+                _ => None,
+            })
+            .expect("Difs");
+        c.advance_to(0.01, 0.0);
+        let tx = trace_times(&c, "A", EventKind::TxStart);
+        assert_eq!(tx.len(), 1);
+        let lower = 0.0005 + DIFS_SECS + counter as f64 * SLOT_TIME_SECS - 1e-12;
+        assert!(tx[0] >= lower, "NAV 未到期不得发送：{} < {lower}", tx[0]);
+        assert!(tx[0] <= lower + SLOT_TIME_SECS + 1e-12, "NAV 到期后应尽快启动 DIFS：{}", tx[0]);
+    }
+
+    #[test]
+    fn retry_exhaustion_drops_unicast_data_after_four_attempts() {
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, strong_radio())),
+                ("B", NodeKind::Obu, state(500.0, 0.0, deaf_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        c.tick_mac("A", 0.0);
+        c.advance_to(1.0, 1.0);
+        assert_eq!(c.channel.counters.tx_started, 4, "初始 + 3 次重试后耗尽（DATA 上限 4）");
+        assert_eq!(c.channel.counters.mac_dropped_retry, 1);
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty(), "按 sequence 从 pending 移除");
+        assert!(a.data_frame_in_progress.is_none());
+        assert!(a.processing_frame.is_none());
+        // 源码 `scheduleBackoff` 耗尽分支不重置 macState（MacLayer.java:205-211）。
+        assert_eq!(a.mac_state, MacState::WaitAck);
+        assert_eq!(c.nodes["B"].rx_delivered, 0);
+    }
+
+    #[test]
+    fn rts_timeout_retries_and_drops_at_data_limit_source_quirk() {
+        // 源码 tick 恒传 needRtsCts=false ⇒ RTS 重试也按 DATA 上限 4（MacLayer.java:71,377-382）。
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, strong_radio())),
+                ("B", NodeKind::Obu, state(500.0, 0.0, deaf_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 2000);
+        c.tick_mac("A", 0.0);
+        c.advance_to(1.0, 1.0);
+        assert_eq!(c.channel.counters.tx_started, 4, "4 次 RTS 尝试后丢弃（DATA 上限 4，非 RTS 7）");
+        assert_eq!(c.channel.counters.mac_dropped_retry, 1);
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty());
+        assert!(a.processing_frame.is_none());
+        assert_eq!(a.mac_state, MacState::WaitCts, "源码耗尽分支不重置 macState");
+    }
+
+    #[test]
+    fn ack_timeout_after_cts_switches_back_to_rts_without_retry_increment() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 2000);
+        c.tick_mac("A", 0.0);
+        // 手工把 A 放到「CTS 已收到、DATA 已发、等 ACK」态（等价 MacLayer.java:175-194 之后）。
+        let data = c.nodes["A"].data_frame_in_progress.clone().expect("data");
+        {
+            let a = c.nodes.get_mut("A").unwrap();
+            a.mac_state = MacState::WaitAck;
+            let pf = a.processing_frame.as_mut().expect("pf");
+            pf.frame = data;
+            pf.is_cts_received = true;
+            pf.retry_count = 2;
+        }
+        c.mac_on_timeout("A", 0.001, true);
+        let a = &c.nodes["A"];
+        let pf = a.processing_frame.as_ref().expect("pf retained");
+        assert_eq!(pf.frame.frame_type, FrameType::Rts, "ACK 超时切回 RTS（createRtsFrame）");
+        assert_eq!(pf.retry_count, 2, "CTS 路径不增重试计数（源码 MacLayer.java:185-193）");
+        assert!(!pf.is_cts_received);
+        assert_eq!(a.mac_state, MacState::DifsWait, "scheduleBackoff 进入 DIFS_WAIT");
+    }
+
+    #[test]
+    fn ack_is_scheduled_sifs_after_data_reception_end() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        c.tick_mac("A", 0.0);
+        c.advance_to(0.01, 0.0);
+        let a_tx = trace_times(&c, "A", EventKind::TxStart)[0];
+        let b_tx = trace_times(&c, "B", EventKind::TxStart)[0];
+        let tx_time = 800.0 / 6.0e6;
+        let prop = 10.0 / SPEED_OF_LIGHT_MPS;
+        let expected_ack_tx = a_tx + tx_time + prop + SIFS_SECS;
+        assert!(
+            (b_tx - expected_ack_tx).abs() < 1e-12,
+            "ACK 发送时刻 = DATA 接收结束 + SIFS：{b_tx} vs {expected_ack_tx}"
+        );
+    }
+
+    #[test]
+    fn broadcast_queue_chains_next_frame_after_first_tx_end() {
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872);
+        enqueue(&mut c, "A", ReceiverSelector::Broadcast, 1872);
+        c.tick_mac("A", 0.0);
+        c.advance_to(0.05, 0.0);
+        assert_eq!(c.channel.counters.tx_started, 2, "两帧广播都发出（TxEnd 后 tick 续发）");
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty());
+        assert_eq!(a.mac_state, MacState::Idle);
+        assert_eq!(c.nodes["B"].rx_delivered, 2);
+        assert_eq!(c.nodes["B"].last_delivery.as_ref().expect("second").frame.sequence, 1);
+    }
+
+    #[test]
+    fn second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk() {
+        // MacLayer.java:110 的 ACK 未设 sequence（恒 0）⇒ 仅 seq 0 的首帧能通过发送端 seq 匹配；
+        // 第二帧 seq 1 的 ACK(seq 0) 被忽略 → 超时重试 4 次后丢弃（源码行为，M4 前须决策）。
+        let mut c = two_nodes();
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        c.tick_mac("A", 0.0);
+        c.advance_to(1.0, 1.0);
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty());
+        assert!(a.processing_frame.is_none());
+        assert_eq!(c.channel.counters.mac_dropped_retry, 1, "第二帧（seq 1）重试耗尽被丢弃");
+        // 首帧 DATA + ACK = 2 次发送；第二帧 DATA 尝试 4 次（每次 B 都回 ACK seq 0）= 8 次 ⇒ 共 10 次。
+        assert_eq!(c.channel.counters.tx_started, 10);
     }
 }

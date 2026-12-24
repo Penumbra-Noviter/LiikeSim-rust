@@ -33,8 +33,6 @@
 //! Java `ThreadLocalRandom` 未播种 ⇒ 同分布复刻，不逐值对齐；`CommClock` 同刻事件无稳定序 ⇒ 本实现显式
 //! `(event_time, 插入序)`（见 `wireless_mac.rs`）。
 
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -88,11 +86,23 @@ impl Default for NodeState {
 
 /// `ReceiverSelector` 的子集：广播（除发送者外全部当前节点）或单播（指定节点）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ReceiverSelector {
+pub(in crate::sim) enum ReceiverSelector {
     /// `BroadcastSelector(sender)`：接收者 = 除 `sender` 外全部节点（`ReceiverSelector.java:93-105`）。
+    /// T-1013 应用层（BSM/VSL 广播入队）接线前仅测试构造。
+    #[cfg_attr(not(test), allow(dead_code))]
     Broadcast,
     /// `UnicastSelector(target)`：接收者 = 指定节点（`ReceiverSelector.java:107-123`）。
     Unicast(String),
+}
+
+impl ReceiverSelector {
+    /// `isReceiver(node)`（`ReceiverSelector.java:101-118`）。
+    pub(super) fn receives(&self, sender_id: &str, node_id: &str) -> bool {
+        match self {
+            Self::Broadcast => node_id != sender_id,
+            Self::Unicast(target) => target == node_id,
+        }
+    }
 }
 
 /// `MacFrame.FrameType`（`MacFrame.java:95-102`）；DATA 之外的 RTS/CTS/ACK 由 T-1012 使用。
@@ -109,8 +119,8 @@ pub(super) enum FrameType {
 }
 
 /// MAC 帧（`MacFrame.java:11-104` 的最小承载；应用载荷在 T-1013 补）。
-#[derive(Debug, Clone)]
-pub(super) struct MacFrame {
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::sim) struct MacFrame {
     /// 帧类型（T-1012 状态机消费）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) frame_type: FrameType,
@@ -207,6 +217,8 @@ pub(super) struct PhyMacCounters {
     pub(super) rx_delivered: u64,
     /// NAV 表成功写入次数（每通过 alive 守卫的 NavUpdate 一次）。
     pub(super) nav_updates: u64,
+    /// 重试耗尽被丢弃的帧数（`MacLayer.scheduleBackoff:206-210`）。
+    pub(super) mac_dropped_retry: u64,
 }
 
 impl PhyMacCounters {
@@ -230,8 +242,9 @@ pub(super) struct ChannelState {
     pub(super) counters: PhyMacCounters,
 }
 
-/// 一条成功交付给 MAC 的接收记录（T-1011 观察面；T-1012 MAC / T-1013 应用消费）。
+/// 一条成功交付给 MAC 的接收记录（T-1011 观察面；T-1013 应用交付消费）。
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::sim) struct DeliveredRx {
     /// 收到的帧。
     pub(super) frame: MacFrame,
@@ -505,8 +518,9 @@ impl WirelessMacControl {
         self.channel.counters.rx_delivered += 1;
         if let Some(node) = self.nodes.get_mut(receiver_id) {
             node.rx_delivered += 1;
-            node.last_delivery = Some(DeliveredRx { frame, rx_power, time });
+            node.last_delivery = Some(DeliveredRx { frame: frame.clone(), rx_power, time });
         }
+        self.mac_on_receive(receiver_id, &frame, time);
     }
 
     /// 发送结束任务（`PhyLayer.performSend*.scheduleAt(sendEndTime, ...)`，`:189-193,211-215`）：
@@ -518,8 +532,10 @@ impl WirelessMacControl {
         self.on_phy_change_state(sender_id, frame, time);
     }
 
-    /// `MacLayer.phyChangeState` 回调（`MacLayer.java:289-326`）；T-1012 在此实现 MAC 状态转移。
-    fn on_phy_change_state(&mut self, _sender_id: &str, _frame: &MacFrame, _time: f64) {}
+    /// `MacLayer.phyChangeState` 回调（`MacLayer.java:289-326`）：发送结束时由 `on_tx_end` 调用。
+    fn on_phy_change_state(&mut self, sender_id: &str, frame: &MacFrame, time: f64) {
+        self.mac_phy_change_state(sender_id, frame, time);
+    }
 
     /// 写入 NAV 表（`PhyLayer.updateAllNAV` 的任务体，`:262-263`）：`max(old, until)`。
     pub(super) fn apply_nav(&mut self, node_id: &str, until: f64) {
