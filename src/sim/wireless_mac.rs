@@ -14,16 +14,21 @@
 //!   同口径）；Java `PriorityQueue` 同刻无稳定序 ⇒ Rust 显式 `(event_time, 插入序)`。周期续排照
 //!   `schedulePeriodic:41-52`：`time + interval` 重复加法；`start >= end_time` 不排（`:42-44`）。
 //!
-//! **本票不做（后续票）**：PHY 共享信道/重叠干扰/NAV（T-1011）、MAC 状态机/握手（T-1012）、应用交付/
-//! 缓存/去重/统计（T-1013/T-1014）；T-1010 定时拍只入每节点记录与 `app_requests` 队列。
+//! **本票不做（后续票）**：MAC 状态机/握手（T-1012）、应用交付/缓存/去重/统计（T-1013/T-1014）；
+//! T-1010 定时拍只入每节点记录与 `app_requests` 队列；T-1011（`channel` 子模块）接入共享信道/
+//! 全节点广播/接收判决/重叠干扰/NAV/物理载波侦听，`on_mac_receive` 先只记录（MAC 在 T-1012 接入）。
 //! **默认路径零影响**：仅 `PhyMac` 激活（[`WirelessMacControl::is_active`]）；全部容器 `BTreeMap`/有序
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use self::channel::{ActiveTx, ChannelState, DeliveredRx, MacFrame, NodeState};
 use super::wireless::WirelessMode;
 use super::Simulator;
+
+mod channel;
 
 /// MAC tick 周期（`NodeV2X.activate`: `schedulePeriodic(..., 0.01, ...)`）。
 pub(super) const MAC_TICK_PERIOD_SECS: f64 = 0.01;
@@ -43,7 +48,7 @@ pub(super) enum NodeKind {
     Rsu,
 }
 
-/// 定时拍事件种类（T-1011/T-1012 在此追加 PHY/MAC 收发事件）。
+/// 事件种类（周期拍 + 一次性 PHY/MAC 收发事件）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EventKind {
     /// MAC tick 定时拍（`NodeV2X.activate` → `MacLayer.tick`）；`stream ∈ {0, 1}` 对应两次 `activate`。
@@ -52,17 +57,40 @@ pub(super) enum EventKind {
     ObuBsm,
     /// RSU 1 Hz VSL 广播周期拍（`RSUAppLayer.startVSLControl` → `updateAndBroadcastVsl`）。
     RsuVsl,
+    /// `PhyLayer.broadcast/unicast` 的 `scheduleAt(time, alive, performSend*)`（`PhyLayer.java:156-166`）。
+    /// T-1011A 的 PHY 发送入口 `send_frame` 在 T-1012 由 MAC 队列接线前只有测试调用
+    /// （`channel` 模块整体 `#![allow(dead_code)]`，T-1012 接线后移除）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    TxStart,
+    /// `onRxStart` 事件（接收开始时刻；`PhyLayer.java:194,221`）。
+    RxStart,
+    /// `onRxEnd` 事件（接收结束时刻；`PhyLayer.java:67`）。
+    RxEnd,
+    /// 发送结束任务：清 `isTransmitting` + `phyChangeState`（`PhyLayer.java:189-193,211-215`）。
+    TxEnd,
 }
 
 impl EventKind {
-    /// 周期（秒）；续排照 `CommClock.schedulePeriodic(startTime + interval)`。
-    fn period_secs(self) -> f64 {
+    /// 周期（秒）；续排照 `CommClock.schedulePeriodic(startTime + interval)`。一次性事件返回 `None`。
+    fn period_secs(self) -> Option<f64> {
         match self {
-            EventKind::MacTick { .. } => MAC_TICK_PERIOD_SECS,
-            EventKind::ObuBsm => OBU_BSM_PERIOD_SECS,
-            EventKind::RsuVsl => RSU_VSL_PERIOD_SECS,
+            EventKind::MacTick { .. } => Some(MAC_TICK_PERIOD_SECS),
+            EventKind::ObuBsm => Some(OBU_BSM_PERIOD_SECS),
+            EventKind::RsuVsl => Some(RSU_VSL_PERIOD_SECS),
+            EventKind::TxStart | EventKind::RxStart | EventKind::RxEnd | EventKind::TxEnd => None,
         }
     }
+}
+
+/// 一次性事件的附加载荷（周期拍为 `None`；PHY 事件携带帧/传输/接收功率）。
+#[derive(Debug, Clone)]
+enum EventPayload {
+    /// 无载荷（周期拍）。
+    None,
+    /// `TxStart` 或 `TxEnd` 携带的帧。
+    Frame { frame: MacFrame },
+    /// `RxStart`（`rx_power` 未算、`receive_end` 为发送时算好的接收结束时刻）或 `RxEnd`（带 `rx_power`）。
+    Rx { tx: Arc<ActiveTx>, rx_power: f64, receive_end: f64 },
 }
 
 /// 应用层定时拍产生的请求（T-1010 只入每节点队列记录；T-1012/T-1013 接线后由 MAC/交付消费）。
@@ -96,7 +124,7 @@ impl TimerRecord {
     }
 }
 
-/// 已注册的无线节点（T-1010 只持定时/记录；T-1011 起扩展位置/无线参数/MAC 状态）。
+/// 已注册的无线节点（T-1010 定时/记录；T-1011 起带位置/无线电快照与 PHY 接收/发送/NAV 状态）。
 pub(super) struct MacNode {
     /// 节点类别。
     pub(super) kind: NodeKind,
@@ -112,8 +140,19 @@ pub(super) struct MacNode {
     pub(super) bsm_requests: TimerRecord,
     /// RSU 1 Hz VSL 广播周期拍记录（OBU 恒 0）。
     pub(super) vsl_ticks: TimerRecord,
-    /// 应用请求队列（T-1010 只入队记录）。
+    /// 应用请求队列（T-1010 只入队记录；T-1012/T-1013 接线后由 MAC/交付消费）。
     pub(super) app_requests: Vec<AppRequest>,
+    /// 位置/速度/无线电快照（每步由 `sync_wireless_mac_nodes` 更新；`computeRxPower` 读它）。
+    pub(super) state: NodeState,
+    /// 当前正在接收的传输 id（`PhyLayer.receivingSignals` 的单信道特化）；`None` = 空闲。
+    pub(super) receiving: Option<u64>,
+    /// 是否正在发送（`PhyLayer.isTransmitting` 的单信道特化）。
+    pub(super) is_transmitting: bool,
+    /// 本节点成功交付给 MAC 的接收次数（T-1011 观察面；T-1013 起对外暴露）。
+    pub(super) rx_delivered: u64,
+    /// 最近一次成功交付的接收记录（T-1011 观察面；T-1012/T-1013 消费）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) last_delivery: Option<DeliveredRx>,
 }
 
 /// 一条已排程事件的载荷。
@@ -122,6 +161,7 @@ struct ScheduledEvent {
     node_id: String,
     generation: u64,
     kind: EventKind,
+    payload: EventPayload,
 }
 
 /// 事件时钟时间键：`total_cmp` 总序（`NaN` 排最后、`-0.0 < +0.0`），可直接做 `BTreeMap` 键。
@@ -162,6 +202,8 @@ pub(super) struct WirelessMacControl {
     /// 测试观察：实际派发顺序 `(time, node_id, kind)`（仅测试构建记录）。
     #[cfg(test)]
     trace: Vec<(f64, String, EventKind)>,
+    /// 共享信道状态（T-1011：活跃传输表、阴影缓存、失败原因计数）。
+    channel: ChannelState,
 }
 
 impl WirelessMacControl {
@@ -180,6 +222,7 @@ impl WirelessMacControl {
             dropped_events: 0,
             #[cfg(test)]
             trace: Vec::new(),
+            channel: ChannelState::default(),
         }
     }
 
@@ -207,7 +250,26 @@ impl WirelessMacControl {
         }
         let order = self.next_order;
         self.next_order += 1;
-        self.events.insert((EventTime(start), order), ScheduledEvent { node_id, generation, kind });
+        self.events.insert(
+            (EventTime(start), order),
+            ScheduledEvent { node_id, generation, kind, payload: EventPayload::None },
+        );
+    }
+
+    /// 照 `CommClock.scheduleAt` 排一条一次性事件（`CommClock.java:33-39`）：节点未注册则返回 `false`
+    /// （不排程）；事件派发时仍按 alive 守卫（代次）检查。
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn schedule_at(&mut self, node_id: &str, kind: EventKind, payload: EventPayload, time: f64) -> bool {
+        let Some(generation) = self.nodes.get(node_id).map(|node| node.generation) else {
+            return false;
+        };
+        let order = self.next_order;
+        self.next_order += 1;
+        self.events.insert(
+            (EventTime(time), order),
+            ScheduledEvent { node_id: node_id.to_string(), generation, kind, payload },
+        );
+        true
     }
 
     /// 激活一个新节点并排程它的全部定时流（`NodeV2XRegistry.java:26-70`）：OBU 顺序 = `activate` →
@@ -224,6 +286,11 @@ impl WirelessMacControl {
             bsm_requests: TimerRecord::default(),
             vsl_ticks: TimerRecord::default(),
             app_requests: Vec::new(),
+            state: NodeState::default(),
+            receiving: None,
+            is_transmitting: false,
+            rx_delivered: 0,
+            last_delivery: None,
         };
         self.nodes.insert(node_id.clone(), node);
         match kind {
@@ -282,6 +349,9 @@ impl WirelessMacControl {
             }
             let ((time, _order), event) = self.events.pop_first().expect("checked non-empty");
             let time = time.0;
+            // `CommClock.runUntil:28`：每个事件任务前执行 `ChannelManager.cleanupAll(currentTime)`
+            // （淘汰 `endTime < now` 的活跃传输；`endTime` 是发送者发送结束时刻）。
+            self.cleanup_channel(time);
             // alive 守卫：节点已注销或同 id 已重新注册为另一代次 ⇒ 丢弃本事件且不再续排。
             let alive = self
                 .nodes
@@ -293,26 +363,53 @@ impl WirelessMacControl {
             }
             #[cfg(test)]
             self.trace.push((time, event.node_id.clone(), event.kind));
-            let node = self.nodes.get_mut(&event.node_id).expect("checked alive");
-            match event.kind {
+            let ScheduledEvent { node_id, generation, kind, payload } = event;
+            match kind {
                 EventKind::MacTick { stream } => {
-                    node.mac_ticks[stream].record(time);
-                    self.mac_tick_events += 1;
+                    if let Some(node) = self.nodes.get_mut(&node_id) {
+                        node.mac_ticks[stream].record(time);
+                        self.mac_tick_events += 1;
+                    }
                 }
                 EventKind::ObuBsm => {
-                    node.bsm_requests.record(time);
-                    node.app_requests.push(AppRequest::Bsm { time });
-                    self.bsm_request_events += 1;
+                    if let Some(node) = self.nodes.get_mut(&node_id) {
+                        node.bsm_requests.record(time);
+                        node.app_requests.push(AppRequest::Bsm { time });
+                        self.bsm_request_events += 1;
+                    }
                 }
                 EventKind::RsuVsl => {
-                    node.vsl_ticks.record(time);
-                    node.app_requests.push(AppRequest::VslBroadcast { time });
-                    self.vsl_tick_events += 1;
+                    if let Some(node) = self.nodes.get_mut(&node_id) {
+                        node.vsl_ticks.record(time);
+                        node.app_requests.push(AppRequest::VslBroadcast { time });
+                        self.vsl_tick_events += 1;
+                    }
+                }
+                EventKind::TxStart => {
+                    if let EventPayload::Frame { frame, .. } = payload {
+                        self.perform_send_frame(&node_id, time, frame);
+                    }
+                }
+                EventKind::RxStart => {
+                    if let EventPayload::Rx { tx, receive_end, .. } = payload {
+                        self.on_rx_start(&node_id, tx, receive_end);
+                    }
+                }
+                EventKind::RxEnd => {
+                    if let EventPayload::Rx { tx, rx_power, .. } = payload {
+                        self.on_rx_end(&node_id, tx, rx_power, time);
+                    }
+                }
+                EventKind::TxEnd => {
+                    if let EventPayload::Frame { frame, .. } = payload {
+                        self.on_tx_end(&node_id, &frame, time);
+                    }
                 }
             }
-            // 周期续排：`schedulePeriodic(startTime + interval)`（重复加法同 Java 式）。
-            let next = time + event.kind.period_secs();
-            self.schedule_periodic(event.node_id, event.generation, event.kind, next, end_time);
+            // 周期续排：`schedulePeriodic(startTime + interval)`（重复加法同 Java 式）；一次性事件不续排。
+            if let Some(period) = kind.period_secs() {
+                self.schedule_periodic(node_id, generation, kind, time + period, end_time);
+            }
         }
     }
 }
@@ -332,9 +429,48 @@ impl Simulator {
         if let Some(rsu) = self.net.rsu.as_ref().filter(|r| r.enabled) {
             active.push((format!("RSU_{}", rsu.rsu_no), NodeKind::Rsu));
         }
+        // 位置/速度/无线电快照（T-1011）：OBU 取当前车辆样本（`x_y`/`heading_radian`/`speed`），
+        // RSU 静止（vx = vy = 0，`Node.java:10-11` 默认 0）。节点先 sync（注销/新代次）再写状态。
+        let mut states: Vec<(String, NodeState)> = Vec::with_capacity(active.len());
+        for (id, kind) in &active {
+            match kind {
+                NodeKind::Obu => {
+                    let Some(sample) = self.vehicle_sample(id) else { continue };
+                    let (x, y) = sample.x_y();
+                    let heading = sample.heading_radian();
+                    let speed = sample.vehicle.speed;
+                    states.push((
+                        id.clone(),
+                        NodeState {
+                            x,
+                            y,
+                            vx: speed * heading.cos(),
+                            vy: speed * heading.sin(),
+                            radio: sample.vehicle.params.obu_radio,
+                        },
+                    ));
+                }
+                NodeKind::Rsu => {
+                    let Some(rsu) = self.net.rsu.as_ref().filter(|r| r.enabled) else { continue };
+                    states.push((
+                        id.clone(),
+                        NodeState {
+                            x: rsu.x,
+                            y: rsu.y,
+                            vx: 0.0,
+                            vy: 0.0,
+                            radio: rsu.radio,
+                        },
+                    ));
+                }
+            }
+        }
         let now = self.current_time();
         let end_time = self.net.end_time;
         self.wireless_mac.sync(&active, now, end_time);
+        for (id, state) in states {
+            self.wireless_mac.update_node_state(&id, state);
+        }
     }
 
     /// 推进 `phy_mac` 事件时钟到本步 deadline（`current_time() + dt`，与 `flush_wireless` 同口径）。

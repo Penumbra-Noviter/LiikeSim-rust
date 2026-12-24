@@ -1121,49 +1121,57 @@
 
 #### `src/sim/wireless.rs`
 
-- 557 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
-- 569 `mode_parse_accepts_phy_mac_without_changing_phy_and_ideal`
-- 593 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
-- 604 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
-- 615 `radial_speed_matches_java_receiver_relative_to_sender`
-- 632 `phy_accepts_high_power_and_drops_below_sensitivity`
-- 649 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 697 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
-- 713 `drain_uses_strict_less_than_boundary`
-- 729 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
-- 758 `shadow_cache_is_reused_only_while_positions_are_unchanged`
-- 769 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
-- 782 `gamma_fading_has_unit_mean_for_default_parameters`
-- 793 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
-- 836 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
-- 870 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
-- 885 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
-- 931 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
-- 981 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
-- 995 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
-- 1029 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
-- 1054 `estimated_generation_order_does_not_leak_into_phy_sequence`
-- 1089 `downlink_vsl_frame_bits_matches_java_string_lengths`
-- 1103 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
-- 1128 `downlink_vsl_arrival_formula_and_drain_order`
+- 567 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
+- 579 `mode_parse_accepts_phy_mac_without_changing_phy_and_ideal`
+- 603 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
+- 614 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
+- 625 `radial_speed_matches_java_receiver_relative_to_sender`
+- 642 `phy_accepts_high_power_and_drops_below_sensitivity`
+- 659 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 707 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
+- 723 `drain_uses_strict_less_than_boundary`
+- 739 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
+- 768 `shadow_cache_is_reused_only_while_positions_are_unchanged`
+- 779 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
+- 792 `gamma_fading_has_unit_mean_for_default_parameters`
+- 803 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
+- 846 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
+- 880 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
+- 895 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
+- 941 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
+- 991 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
+- 1005 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
+- 1039 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
+- 1064 `estimated_generation_order_does_not_leak_into_phy_sequence`
+- 1099 `downlink_vsl_frame_bits_matches_java_string_lengths`
+- 1113 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
+- 1138 `downlink_vsl_arrival_formula_and_drain_order`
+
+#### `src/sim/wireless_mac/channel.rs`
+
+- 484 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
+- 516 `on_rx_start_rx_busy_when_already_receiving`
+- 540 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
+- 578 `interference_outside_range_is_not_counted`
+- 603 `sensitivity_and_sir_equality_boundaries_are_accepting`
 
 #### `src/sim/wireless_mac.rs`
 
-- 401 `advance_to_uses_strict_less_than_boundary`
-- 419 `same_instant_events_dispatch_in_insertion_order`
-- 446 `application_and_mac_periodic_timers_match_java_schedule`
-- 497 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
-- 526 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
-- 551 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
-- 581 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
-- 609 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
-- 640 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
-- 681 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
-- 712 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
-- 736 `reset_restores_initial_state_and_replay_matches_fresh_sim`
-- 783 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
-- 806 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 855 `empty_node_set_steps_are_harmless`
+- 537 `advance_to_uses_strict_less_than_boundary`
+- 555 `same_instant_events_dispatch_in_insertion_order`
+- 582 `application_and_mac_periodic_timers_match_java_schedule`
+- 633 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
+- 662 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
+- 687 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
+- 717 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
+- 745 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
+- 776 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
+- 817 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
+- 848 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
+- 872 `reset_restores_initial_state_and_replay_matches_fresh_sim`
+- 919 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
+- 942 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
+- 991 `empty_node_set_steps_are_harmless`
 
 #### `src/vehicle_api.rs`
 
@@ -1235,5 +1243,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1057** 个测试。
+共 **1062** 个测试。
 <!-- doc_sync:end -->

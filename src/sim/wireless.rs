@@ -60,24 +60,24 @@ use crate::network::RadioConfig;
 pub const DEFAULT_WIRELESS_SEED: u64 = 0x57A7_1C0F_F00D_2026;
 
 /// 光速（m/s，Java 源码同值 `2.99792458E8`）。
-const SPEED_OF_LIGHT_MPS: f64 = 2.997_924_58e8;
+pub(super) const SPEED_OF_LIGHT_MPS: f64 = 2.997_924_58e8;
 /// `PhyLayer.send` 构造 `Signal` 的载频实参（`PhyLayer.java:144` 的 `2400000000L`）。
-const CARRIER_FREQUENCY_HZ: f64 = 2.4e9;
+pub(super) const CARRIER_FREQUENCY_HZ: f64 = 2.4e9;
 /// `pathloss.d0` / `pathloss.n`（JAR `config.properties`）。
-const PATH_LOSS_D0: f64 = 1.0;
-const PATH_LOSS_EXPONENT: f64 = 3.0;
+pub(super) const PATH_LOSS_D0: f64 = 1.0;
+pub(super) const PATH_LOSS_EXPONENT: f64 = 3.0;
 /// `ShadowingModel.sigma`。
-const SHADOWING_SIGMA_DB: f64 = 4.0;
+pub(super) const SHADOWING_SIGMA_DB: f64 = 4.0;
 /// `Nakagami.m` / `Nakagami.omega`。
-const NAKAGAMI_M: f64 = 2.0;
-const NAKAGAMI_OMEGA: f64 = 1.0;
+pub(super) const NAKAGAMI_M: f64 = 2.0;
+pub(super) const NAKAGAMI_OMEGA: f64 = 1.0;
 /// `phy.DopplerNoiseSlope` / `phy.DopplerNoiseScale` / `phy.DopplerNoiseMaxFactor`。
-const DOPPLER_NOISE_SLOPE: f64 = 2.0;
-const DOPPLER_NOISE_SCALE: f64 = 0.02;
-const DOPPLER_NOISE_MAX_FACTOR: f64 = 100.0;
+pub(super) const DOPPLER_NOISE_SLOPE: f64 = 2.0;
+pub(super) const DOPPLER_NOISE_SCALE: f64 = 0.02;
+pub(super) const DOPPLER_NOISE_MAX_FACTOR: f64 = 100.0;
 /// BSM 帧 bit 数：`MacLayer.estimateSize` = `(20 + payloadBytes) * 8`，
 /// `payloadBytes = 214`（`BSMMessage.java:100-102` 的 `40 + 54 + 120`）。
-const BSM_FRAME_BITS: f64 = (20.0 + 214.0) * 8.0;
+pub(super) const BSM_FRAME_BITS: f64 = (20.0 + 214.0) * 8.0;
 
 /// 下行 VSL 文本消息的固定前缀与区边界文本。
 ///
@@ -193,52 +193,15 @@ impl WirelessControl {
         self.mode == WirelessMode::Phy
     }
 
-    /// 单位均匀数 `(0, 1]`：`1 - lcg`，避免 `ln(0)`（与 Java `nextDouble ∈ [0,1)` 的端点差异
-    /// 只影响概率为 2^-31 的零点，使抽样恒有限）。
-    fn unit(&mut self) -> f64 {
-        1.0 - super::lcg(&mut self.rng)
-    }
-
     /// 标准正态（Box-Muller；每次消费 2 个均匀数，不缓存备用值 ⇒ 流长固定）。
     /// 与 Java `ThreadLocalRandom.nextGaussian` 同分布，不逐值对齐（Java 种子不可控）。
     fn gaussian(&mut self) -> f64 {
-        let u1 = self.unit();
-        let u2 = super::lcg(&mut self.rng);
-        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+        wireless_gaussian(&mut self.rng)
     }
 
     /// `Gamma(shape, scale)` 抽样（照 `NakagamiModel.java:41-72` 的 `sampleGamma` 算法）。
     fn sample_gamma(&mut self, shape: f64, scale: f64) -> f64 {
-        if shape < 1.0 {
-            let c = 1.0 / shape;
-            let d = (1.0 - shape) * shape.powf(shape / (1.0 - shape));
-            loop {
-                let u = self.unit();
-                let v = self.unit();
-                let z = -u.ln();
-                let e = -v.ln();
-                if z + e >= d {
-                    return scale * z.powf(c);
-                }
-            }
-        }
-        let d = shape - 1.0 / 3.0;
-        let c = 1.0 / (9.0 * d).sqrt();
-        loop {
-            let x = self.gaussian();
-            let mut v = 1.0 + c * x;
-            if v <= 0.0 {
-                continue;
-            }
-            v = v * v * v;
-            let u = self.unit();
-            if u < 1.0 - 0.0331 * (x * x) * (x * x) {
-                return scale * d * v;
-            }
-            if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
-                return scale * d * v;
-            }
-        }
+        wireless_sample_gamma(&mut self.rng, shape, scale)
     }
 
     /// 阴影 dB：命中并位置相同（`1e-6` 容差，同 `ShadowingModel.java:64-70`）⇒ 复用；
@@ -470,8 +433,55 @@ impl Simulator {
 }
 
 /// 位置比较容差（`ShadowingModel.closeEnough`：`abs(a-b) < 1e-6`）。
-fn close_enough(a: f64, b: f64) -> bool {
+pub(super) fn close_enough(a: f64, b: f64) -> bool {
     (a - b).abs() < 1.0e-6
+}
+
+/// 独立无线随机流上的单位均匀数 `(0, 1]`（`1 - lcg`，避免 `ln(0)`）。
+/// M2 的 `WirelessControl` 与 M3 的 `WirelessMacControl` 共用同一抽样原语（各自持独立 `state`）。
+pub(super) fn wireless_unit(state: &mut u64) -> f64 {
+    1.0 - super::lcg(state)
+}
+
+/// 独立无线随机流上的标准正态（Box-Muller，每次消费 2 个均匀数、不缓存）。
+pub(super) fn wireless_gaussian(state: &mut u64) -> f64 {
+    let u1 = wireless_unit(state);
+    let u2 = super::lcg(state);
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+/// 独立无线随机流上的 `Gamma(shape, scale)`（照 `NakagamiModel.java:41-72` 的 `sampleGamma` 算法）。
+pub(super) fn wireless_sample_gamma(state: &mut u64, shape: f64, scale: f64) -> f64 {
+    if shape < 1.0 {
+        let c = 1.0 / shape;
+        let d = (1.0 - shape) * shape.powf(shape / (1.0 - shape));
+        loop {
+            let u = wireless_unit(state);
+            let v = wireless_unit(state);
+            let z = -u.ln();
+            let e = -v.ln();
+            if z + e >= d {
+                return scale * z.powf(c);
+            }
+        }
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        let x = wireless_gaussian(state);
+        let mut v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        v = v * v * v;
+        let u = wireless_unit(state);
+        if u < 1.0 - 0.0331 * (x * x) * (x * x) {
+            return scale * d * v;
+        }
+        if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+            return scale * d * v;
+        }
+    }
 }
 
 /// 下行 VSL 广播帧长（bit）：`"VSL_UPSTREAM:<limit>:800.0:1750.0"` 的 UTF-8 字节数
@@ -489,7 +499,7 @@ pub(super) fn vsl_frame_bits(limit_kmh: f64) -> f64 {
 
 /// 路径损耗（dB）：`PL_d0 + 10n·log10(d/d0)`；`d == 0` 时 `log10(0) = -inf`（与 Java 同：
 /// 功率 `+inf` 过门限；不 panic、不伪造有限值）。
-fn path_loss_db(d: f64, freq_hz: f64, d0: f64, n: f64) -> f64 {
+pub(super) fn path_loss_db(d: f64, freq_hz: f64, d0: f64, n: f64) -> f64 {
     let pl_d0 = 20.0 * d0.log10() + 20.0 * freq_hz.log10() - 147.55;
     pl_d0 + 10.0 * n * (d / d0).log10()
 }
@@ -508,7 +518,7 @@ fn radial_speed_mps(bsm: &Bsm, rsu: (f64, f64)) -> f64 {
 /// 车辆（接收方或发送方）相对静止 RSU 的径向速度：`v · (vehicle − rsu)/d`。
 /// 上行时接收方=RSU、下行时接收方=车辆，`Node.relativeSpeedTo` 的展开同为该点积（差一个负号
 /// 在 Doppler 取绝对值后等价）。
-fn radial_speed_xy(x: f64, y: f64, vx: f64, vy: f64, rsu: (f64, f64)) -> f64 {
+pub(super) fn radial_speed_xy(x: f64, y: f64, vx: f64, vy: f64, rsu: (f64, f64)) -> f64 {
     let d = (x - rsu.0).hypot(y - rsu.1);
     if d < 1.0e-6 {
         return 0.0;
@@ -518,7 +528,7 @@ fn radial_speed_xy(x: f64, y: f64, vx: f64, vy: f64, rsu: (f64, f64)) -> f64 {
 
 /// Doppler 噪声（mW）；照 `PhyLayer.estimateDopplerNoisePower`（`PhyLayer.java:98-113`）：
 /// `|v_radial| < 1e-9 ⇒ 0`；`noise_dB = 2·log10(1 + 0.02·2·dopplerHz)`；上限 `noiseFloor_mW×100`。
-fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm: f64) -> f64 {
+pub(super) fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm: f64) -> f64 {
     if radial_speed.abs() < 1.0e-9 {
         return 0.0;
     }
