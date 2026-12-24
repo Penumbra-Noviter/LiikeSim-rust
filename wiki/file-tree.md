@@ -67,6 +67,9 @@ src/
                  批次 197 增加只读查询 `EditXmlField::xml_attribute`，按 DTO 字段名反查 `ATTRS`。
                  `gui/src/road_editor.rs` 的 `draft_row!` 生成各族草稿与行编解码，`snapshot_families!`
                  按声明顺序生成快照表及新增表单的双向映射。静态路径随父行持久化。
+                 状态职责拆分（T-1005 / TD-284）：`road_editor.rs` 保留草稿/命令/保存状态机；
+                 `road_editor/history.rs` 管撤销/重做栈与脏语义；`persistence.rs` 管会话 payload/待写/恢复；
+                 `ui.rs` 管面板渲染（模块文档记录状态归属与 TD-278/TD-279 一致性约束）。
                  会话键沿用草稿字段名，跨 crate 映射由 `draft_fields_match_xml_attributes` 逐字段核对。
                  批次 198 起同一声明的 `[cmd list/single/manual …]` 子句生成 `EditorCommand` 表族变体、
                  `table_history_label` 与 `apply_table_family_command` 分派（特殊命令臂保持手写），

@@ -73,7 +73,7 @@
 LCG 本身是 `sim::lcg` 的 `pub(crate)` 单份实现）⇒ 无环；`obstacle_api` / `people_api` 才是反向依赖 `sim` 的那一层。
 `network.rs` 与 `geom.rs` **不依赖任何上层模块**（`geom` 只依赖 `network` 的类型）；
 `network_edit` 依赖 `network_doc`（原始 XML 文档模型）、`connector_geom`（折线/连接器几何）与 `network`（仅 `save_and_validate` 经 `load_network` 校验读回）；
-它只被独立 GUI crate 消费（`gui/src/road_editor.rs`），`sim` 不依赖它 ⇒ 与 `network_doc` 同属「G4 编辑面，不进默认仿真路径」；`connector_geom` 自 TD-232（批次 161）起另被 `nmv_path` 复用做 NMV 车道站位插值，**随 NMV 运行时进入仿真路径**（默认路网无 NMV 输入 ⇒ G1 不受影响）；
+它只被独立 GUI crate 消费（`gui/src/road_editor.rs`，T-1005 起状态职责拆分为 `road_editor/{history,persistence,ui}.rs`），`sim` 不依赖它 ⇒ 与 `network_doc` 同属「G4 编辑面，不进默认仿真路径」；`connector_geom` 自 TD-232（批次 161）起另被 `nmv_path` 复用做 NMV 车道站位插值，**随 NMV 运行时进入仿真路径**（默认路网无 NMV 输入 ⇒ G1 不受影响）；
 `vehicle_api` / `road_api` / `lane_api` / `detector_api` / `obstacle_api` / `people_api` / `result` 不反被 `sim` 依赖（方向永远是"协议层调内核"）；
 `nmv_api` 属「协议层调内核」：经 `Simulator::nmv()/nmv_mut()` 读写绑定的 `NmvRuntime`，不直接触达内核字段；
 `nmv_runtime` / `nmv_path` 与 `obstacle.rs` / `people.rs` 同层（内核依赖它们、它们不依赖内核），由 `Simulator` 持有并在 `step` 内推进；
