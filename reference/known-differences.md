@@ -163,11 +163,12 @@
     `|v| ∈ [1e-3, 1e7)` 内**逐字相同**（`fmtprobe` 实跑验证：`200.0` / `104.6015` / `205.0002` /
     `-12.5` / `34.25` 全对），但在 `|v| < 1e-3` 或 `|v| ≥ 1e7` 分叉：
     Gson 给 `1.0E-4` / `1.0E7`，`serde_json` 给 `0.0001` / `10000000.0`。
-    **与 #15 的影响面差异**：#15 只污染 `addVehicleXY`/`moveSingleVehicle` 的**错误串**里的数字文本；
-    本条污染的是 `getAllObstaclesInfo` 的**成功响应**（客户端要解析的三属性）。
+    **与 #15 的影响面差异**：#15 只污染 `addVehicleXY`/`moveSingleVehicle` 的**错误串**里的数字文本，
+    已由 T-1009 / TD-288 统一为完整 `Double.toString` 形态；本条污染的是 `getAllObstaclesInfo` 的
+    **成功响应**（客户端要解析的三属性），走 `serde_json` 序列化，T-1009 的 `java_double_text` 归并**不覆盖**本条。
     **可达性极低**：训练路网坐标在 0~2000 m 量级，该分叉带只在「坐标恰好落在 `(0, 1e-3)` 或
     `≥ 1e7`」时可达（例如 `x = 0.0001`）。
-    **为什么本批不修**：对齐需自写 `java_double_text`（复刻 Java 的十进制→科学计数切换规则），
+    **为什么本批不修**：对齐需让障碍物响应的数值序列化走 Java 数字文本实现（而非 `serde_json` 默认格式），
     成本远大于收益；对拍工具已按**数值语义**比这三属性（容差 0），不按文本比。
     依据：`.scratch/m5-obstacles/CONSENSUS.md` §3-h 末（含 `fmtprobe` 实测表）/
     `.scratch/m5-obstacles/evidence/T-501b.md` §7 第 ②③④ 行。

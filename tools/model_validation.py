@@ -13,6 +13,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -106,12 +107,14 @@ def _trajectory_rows(text: str) -> dict[str, list[tuple[float, float, float, flo
     buckets: dict[str, list[tuple[float, float, float, float]]] = {}
     reader = csv.DictReader(io.StringIO(text))
     for row in reader:
+        if not any(row.values()):
+            continue  # traj_diag writes a blank separator every 6000 steps
         try:
             buckets.setdefault(row["vehicle_id"], []).append(
                 (float(row["sim_time"]), float(row["x"]), float(row["speed"]), float(row["pos"]))
             )
-        except (KeyError, TypeError, ValueError):
-            continue
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"malformed trajectory row: {row!r}") from exc
     return buckets
 
 
@@ -164,15 +167,19 @@ def check_physical_invariants(stats: dict, route_length_m: float) -> tuple[bool,
     """Check implementation-independent geometric/kinematic bounds on a straight route."""
     if stats.get("rows", 0) == 0 or stats.get("vehicles", 0) == 0:
         return False, "empty trajectory"
-    max_speed, min_speed = stats.get("max_speed"), stats.get("min_speed")
-    if max_speed is None or min_speed is None or max_speed < 0.0 or min_speed < 0.0:
-        return False, f"non-finite or negative speed: {min_speed}..{max_speed}"
+    values = [stats.get(key) for key in
+              ("max_speed", "min_speed", "min_x", "max_x", "first_duration_s", "first_distance_m")]
+    if any(v is None or not math.isfinite(float(v)) for v in values):
+        return False, f"non-finite metric in trajectory stats: {values}"
+    max_speed, min_speed = stats["max_speed"], stats["min_speed"]
+    if max_speed < 0.0 or min_speed < 0.0:
+        return False, f"negative speed: {min_speed}..{max_speed}"
     if not stats.get("monotonic_first", False):
         return False, "first vehicle moved backwards"
-    min_x, max_x = stats.get("min_x"), stats.get("max_x")
-    if min_x is None or max_x is None or min_x < -1e-6 or max_x > route_length_m + 1.0:
+    min_x, max_x = stats["min_x"], stats["max_x"]
+    if min_x < -1e-6 or max_x > route_length_m + 1.0:
         return False, f"position outside route bounds: {min_x}..{max_x} > {route_length_m}"
-    if stats.get("first_duration_s", 0.0) <= 0.0 or stats.get("first_distance_m", 0.0) <= 0.0:
+    if stats["first_duration_s"] <= 0.0 or stats["first_distance_m"] <= 0.0:
         return False, "first vehicle did not advance over time"
     return True, f"位置在[0,{route_length_m:g}]内、车速有限非负、单车前进"
 

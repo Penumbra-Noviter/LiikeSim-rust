@@ -503,9 +503,9 @@ NMV 入口数值不窄化 f32（原版形参 `double`）；外部 add/move/remov
   ① U1「段方向角 vs 相邻采样点位移方向」在本路网**不可判别**（5 条路全是单段直线，两者实测差 1.2e-14，属发布文本舍入）；
   ② U2「连接器内的角度」未实测 —— 本实现的兜底是「`pos < 0` 取该路**首段**方向角」，与 `x_y` 的向后外推所用段一致。
   `radian` 的**数值**已与原版在线实测同路**逐位相同**（`-0.004922772450190918`），但那是「同值证据」不是「同源判别」。
-- **`Double.toString` 的指数形态不复刻**：`java_double_text` 在 `|v| < 1e-4` 或 `>= 1e16` 出 Rust 形态
-  （`1e-5` / `1e16`），Java 在 `|v| < 1e-3` 或 `>= 1e7` 就切 `1.0E-5` / `1.0E7`。本路网数据（坐标 `1e3`、
-  `radian` `1e-3`–`1e0`、`simTime` ≤ 3700）**不落该区间**；登记为 `PROJECT_REFERENCE.md` §4 #47。
+- **`Double.toString` 形态已对齐（T-1009 / TD-288）**：`java_double_text` 委托 `java_number::double_text`，
+  `[1e-3,1e7)` 定点、其余 `d.dddEexp`，非有限值为 `NaN`/`Infinity`。极端量级末位的 Rust 最短往返与
+  Java `FloatingDecimal` 极少概率差异记 `PROJECT_REFERENCE.md` §4 #47（不再有阈值形态分叉）。
 
 #### 记账挂点（默认轨迹零影响的结构原因）
 

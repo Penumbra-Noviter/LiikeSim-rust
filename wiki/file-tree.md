@@ -207,7 +207,8 @@ src/
   prof.rs        可选性能分段计时（`LIIKESIM_PROFILE=1` 开启、默认关闭；非 `LS_*` 开关，不改任何输出）
   proto_util.rs  TD-51 协议工具模块（`java_list` / `java_string_list` / `fail_with` / `REQUEST` /
                  `int_param` / `finite_f32_param` / `string_list` / `int_list` / `java_int_value` /
-                 `java_double_text`）；数值舍入/文本唯一定义在 `java_number.rs`（T-127E 起无再导出）；
+                 `java_double_text`）；数值舍入/文本唯一定义在 `java_number.rs`（`double_text` 自
+                 T-1009 起为 `Double.toString` 单一 owner，T-127E 起无再导出）；
                  当前消费者 = 各 `*_api` 协议族 + `result`（两份结果文件的数值文本）
   result.rs      T-801 结果记账容器（`ResultRecorder`：按车分组的轨迹采样表 + 队列表 + 两份 CSV 文本）；
                  **只读观察**——不进 `sim.rs`，由服务端构造期持有；每步同时驱动 `result_stats` 观察者

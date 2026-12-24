@@ -46,12 +46,19 @@ class TestModelValidation(TestCase):
         self.assertTrue(ok)
         for bad in (
             {**stats, "max_speed": -1.0},
+            {**stats, "max_speed": float("nan")},
+            {**stats, "min_x": float("nan")},
+            {**stats, "first_duration_s": float("nan")},
             {**stats, "monotonic_first": False},
             {**stats, "max_x": 600.0},
             {**stats, "rows": 0, "vehicles": 0},
         ):
             ok, _ = mv.check_physical_invariants(bad, 500.0)
             self.assertFalse(ok)
+        # 空行（traj_diag 每 6000 步写一个分隔空行）忽略；非空畸形行必须 fail loud。
+        self.assertEqual(mv.trajectory_stats(text + "\n\n")["rows"], 3)
+        with self.assertRaises(ValueError):
+            mv.trajectory_stats(text + "bad,row,without,columns\n")
 
     def test_validate_scenario_reproducibility_and_build_cross_checks(self) -> None:
         calls = []

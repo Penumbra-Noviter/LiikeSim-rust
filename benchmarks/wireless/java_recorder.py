@@ -66,7 +66,9 @@ def _validate_bsm_response(data: object, *, step: int, cursor: int,
 
     Returns ``(response, messages, next_sequence, truncated)``. Missing keys (including an
     empty dict), wrong types and discontinuous/gapped sequences fail loudly instead of
-    silently producing zero receptions.
+    silently producing zero receptions. ``firstAvailableSequence`` is monotone within one
+    recording run; restarting the simulation/cache mid-run is out of contract (``record_run``
+    starts a fresh JVM per run).
     """
     if not isinstance(data, dict):
         raise RuntimeError(f"getRsuReceivedBsms returned non-dict at step {step}")
