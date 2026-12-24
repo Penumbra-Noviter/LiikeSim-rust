@@ -493,6 +493,9 @@ impl Simulator {
     /// 交付一条到达的下行 VSL 消息（`OBUAppLayer.handleTextCommand`：
     /// 收到且在区内 ⇒ 值变化才 apply；否则若当前来源是本 RSU ⇒ clear）。
     ///
+    /// `active_vsl_source` 在单 RSU 下恒为 true（与 Java `activeVslSource` 字段对齐，
+    /// 多 RSU 时再泛化）；保留 `!active` 分支作为未来多来源语义的显式落点，
+    /// 当前状态存在即来源活跃（TD-288 已登记，不改变单 RSU 行为）。
     /// 到达时重查车辆存在/OBU 与当前区位置（接收方存活守卫；发送方 RSU 停用不撤回在途）。
     pub(super) fn deliver_vsl_downlink(&mut self, event: PendingVsl) {
         let id = event.vehicle_id.as_str();

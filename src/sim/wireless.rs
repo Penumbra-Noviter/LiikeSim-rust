@@ -447,49 +447,10 @@ fn close_enough(a: f64, b: f64) -> bool {
     (a - b).abs() < 1.0e-6
 }
 
-/// Java `Double.toString` 的常用范围等价文本（用于下行 VSL 消息长度）。
-///
-/// 常规量级与 `proto_util::java_double_text` 同形；这里按 Java 完整规则处理
-/// `<1e-3` / `>=1e7` 的指数形态（协议文本 helper 的已知偏差见已知差异 #15/#47），
-/// 避免消息帧长在阈值附近漂移。两处如需归一见 TECH_DEBT 候选。
-///
-/// Java 规范：`1e-3 <= |v| < 1e7` 用十进制且至少保留一位小数；其他有限值用 `d.dddEexp`
-/// （指数无 `+` 号、无前导零）。目标限速来自协议，通常是 `60.0` 这类值；这里保留完整
-/// 规则以免消息字节数在阈值附近漂移。
-fn java_double_string(v: f64) -> String {
-    if v.is_nan() {
-        return "NaN".to_string();
-    }
-    if v.is_infinite() {
-        return if v.is_sign_negative() { "-Infinity" } else { "Infinity" }.to_string();
-    }
-    if v == 0.0 {
-        return if v.is_sign_negative() { "-0.0" } else { "0.0" }.to_string();
-    }
-    let sign = if v.is_sign_negative() { "-" } else { "" };
-    let a = v.abs();
-    if (1.0e-3..1.0e7).contains(&a) {
-        let mut s = format!("{a}");
-        if !s.contains('.') {
-            s.push_str(".0");
-        }
-        format!("{sign}{s}")
-    } else {
-        let raw = format!("{a:e}");
-        let (mant, exp) = raw.split_once('e').unwrap_or((raw.as_str(), "0"));
-        let mut m = mant.to_string();
-        if !m.contains('.') {
-            m.push_str(".0");
-        }
-        let exp = exp.trim_start_matches('+');
-        format!("{sign}{m}E{exp}")
-    }
-}
-
 /// 下行 VSL 广播帧长（bit）：`"VSL_UPSTREAM:<limit>:800.0:1750.0"` 的 UTF-8 字节数
 /// + 54 字节 MAC/网络头（`AppDataPayload(String,..)`）+ 20 字节 IP 头（`MacLayer.estimateSize`）。
 pub(super) fn vsl_frame_bits(limit_kmh: f64) -> f64 {
-    let limit = java_double_string(limit_kmh);
+    let limit = crate::java_number::double_text(limit_kmh);
     let msg_bytes = VSL_UPSTREAM_PREFIX.len()
         + limit.len()
         + 1
@@ -1076,11 +1037,10 @@ mod tests {
 
     #[test]
     fn downlink_vsl_frame_bits_matches_java_string_lengths() {
-        assert_eq!(java_double_string(60.0), "60.0");
-        assert_eq!(java_double_string(0.0), "0.0");
-        assert_eq!(java_double_string(33.33), "33.33");
-        assert_eq!(java_double_string(1.0e7), "1.0E7");
-        assert_eq!(java_double_string(1.0e-4), "1.0E-4");
+        assert_eq!(crate::java_number::double_text(60.0), "60.0");
+        assert_eq!(crate::java_number::double_text(33.33), "33.33");
+        assert_eq!(crate::java_number::double_text(1.0e7), "1.0E7");
+        assert_eq!(crate::java_number::double_text(1.0e-4), "1.0E-4");
         // 13 + "60.0"(4) + 1 + "800.0"(5) + 1 + "1750.0"(6) = 30 B；+54+20 = 104 B = 832 bit。
         assert_eq!(vsl_frame_bits(60.0), 832.0);
         assert_eq!(vsl_frame_bits(0.0), (20 + 54 + 29) as f64 * 8.0);

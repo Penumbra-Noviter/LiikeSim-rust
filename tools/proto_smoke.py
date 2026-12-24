@@ -2197,7 +2197,7 @@ class Smoke:
         self._exact("PE_pending_after_remove_step", "getPeopleIdList", {}, "[]")
 
         # ---- 四属性数值判别：两个判别点合在一例（`CONSENSUS.md` §10 否证 12）
-        self.note("--- people 四属性：x=1000000.05 ⇒ 1000000.0625；y=1e9 ⇒ 1000000000.0 ---")
+        self.note("--- people 四属性：x=1000000.05 ⇒ 1000000.0625；y=1e9 ⇒ 1.0E9 ---")
         self._exact("PE_add_big", "addPeopleXY", _people_add("2", PEOPLE_BIG_X, PEOPLE_BIG_Y),
                     "添加行人成功")
         self.fixture("F14", "simulationStep", {}, "仿真步进成功")
@@ -2206,7 +2206,7 @@ class Smoke:
                          {"xCoordinate": 1000000.0625, "yCoordinate": 1000000000.0,
                           "zCoordinate": 0.0, "angle": 0.0},
                          '{"angle":0.0,"xCoordinate":1000000.0625,'
-                         '"yCoordinate":1000000000.0,"zCoordinate":0.0}'
+                         '"yCoordinate":1.0E9,"zCoordinate":0.0}'
                          "（f32 窄化 + round_double；键序不作判据）")
 
         # ---- 角度环绕：move{angle:270} ⇒ 回读 -90.0（不是 270.0）

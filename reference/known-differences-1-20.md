@@ -373,11 +373,12 @@
     依据：`.scratch/td-burndown/evidence/probe-orig.md` §TD-16（在线实测）+ 本票
     `.scratch/td-burndown/evidence/T-717.md`；对拍项 `getArrivedVehicleIdList.speed_trace` 已转为一致。
 
-15. **`java_double` 与 Java `Double.toString` 在 |x| ≥ 1e7 分叉**。本实现的浮点文本走 Rust 最短往返
-    （`1e7` 风格），Java 给 `1.0E7`。只影响 `addVehicleXY`/`moveSingleVehicle` **错误串里的数字文本**，
-    无客户端依赖；4 位四舍五入的硬契约不受影响（真正 4 位内的数字两侧一致）。
-    依据：波末审核判定「弱/不修」，见 `.scratch/parity-m1/evidence/T-108.md` §7.5 第 1 条。
-    **同源分叉、影响面更大的一处见 #33**（那一处污染的是**成功响应**而不是错误串）。
+15. **~~`java_double` 与 Java `Double.toString` 在 |x| ≥ 1e7 分叉~~（T-1009 / TD-288 已修）**。
+    原实现浮点文本走 Rust 最短往返（`1e7` 风格），Java 给 `1.0E7`；现 `proto_util::java_double_text`
+    与 `sim::wireless` 统一调用 `java_number::double_text`（完整 `Double.toString` 形态，含科学计数阈值）。
+    4 位四舍五入的硬契约不变；残留仅为极端量级末位由 Rust 最短往返与 Java `FloatingDecimal` 的极少概率差异（见 #47）。
+    原依据：波末审核判定「弱/不修」，见 `.scratch/parity-m1/evidence/T-108.md` §7.5 第 1 条。
+    **同源分叉、影响面更大的一处见 #33**（那一处污染的是**成功响应**而不是错误串；那条走 `serde_json`，不在本票范围）。
 
 16. **连接器相位车「自带 x/y 回填」被拒**。`x_y` 对 `pos < 0` 的分支是**沿上游路段首段向后外推**，
     与真实连接器走廊（斜向）可差约 9 m，因此把一辆连接器相位车的 x/y 原样回投给

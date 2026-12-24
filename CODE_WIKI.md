@@ -42,7 +42,7 @@
 | `src/detector_api.rs` | 1384 |
 | `src/geom.rs` | 1469 |
 | `src/halt.rs` | 124 |
-| `src/java_number.rs` | 668 |
+| `src/java_number.rs` | 727 |
 | `src/lane_api.rs` | 1530 |
 | `src/lane_state.rs` | 352 |
 | `src/legacy_api.rs` | 479 |
@@ -60,7 +60,7 @@
 | `src/people.rs` | 405 |
 | `src/people_api.rs` | 1611 |
 | `src/prof.rs` | 144 |
-| `src/proto_util.rs` | 949 |
+| `src/proto_util.rs` | 893 |
 | `src/protocol.rs` | 1037 |
 | `src/queue_stat.rs` | 429 |
 | `src/result.rs` | 639 |
@@ -100,13 +100,13 @@
 | `src/sim/vehicle.rs` | 560 |
 | `src/sim/view/tests.rs` | 2050 |
 | `src/sim/view.rs` | 1196 |
-| `src/sim/vsl.rs` | 1598 |
-| `src/sim/wireless.rs` | 1145 |
+| `src/sim/vsl.rs` | 1601 |
+| `src/sim/wireless.rs` | 1105 |
 | `src/sim/zipper.rs` | 330 |
 | `src/sim.rs` | 1190 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **70032** |
+| **合计** | **69998** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

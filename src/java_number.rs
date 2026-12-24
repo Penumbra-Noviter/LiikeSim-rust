@@ -8,6 +8,7 @@
 //! | [`round_double`] | `Utils.roundDouble(x, dp)`（`:15-21`） | 全程 `f64` | `long` | `±2^63` | **`1000000000.0`** |
 //! | [`round_float`] | `Utils.roundFloat(x, dp)`（`:7-13`） | 全程 `f32` | `int` | `±2^31` | **`214748.36`** |
 //! | [`float_text`] | `Float.toString()` | — | — | — | 文本 `"214748.36"` |
+//! | [`double_text`] | `Double.toString()` | — | — | — | 文本 `"1000000000.0"` |
 //!
 //! ## 为什么收成一个模块（本票的存在理由）
 //!
@@ -23,13 +24,11 @@
 //! （`detector_api` / `obstacle_api` / `people_api` / `result`）直接
 //! `use crate::java_number::…`。**定义处只有本模块**：改语义只能改这里。
 //!
-//! ## 不过已经不是本模块的
+//! ## double 文本的单一 owner
 //!
-//! `java_double_text`（`Double.toString` 的常规量级形态）**仍留在 `proto_util`**：
-//! 它与本模块的 [`float_text`] 在极端量级上有**已登记的已知差异**
-//! （`|v| >= 1e7` 本仓出定点、Java 出 `1.0E7`），统一它会改变 double 入口的输出文本
-//! ⇒ 属非零行为变化，不是 TD-53 的搬迁范围。两者共用的**非有限值文本**规则在
-//! 本模块的 [`special_text`] 里只有一份实现。
+//! `Double.toString()` 的完整规则（含 `|v| < 1e-3` / `>= 1e7` 科学计数切换）由本模块
+//! [`double_text`] 持有；`proto_util::java_double_text` 与 `sim::wireless` 的下行帧长
+//! 都只调用这一份（TD-288）。两者共用的非有限值文本规则也在本模块 [`special_text`]。
 
 /// Java `Integer.MAX_VALUE` 的 `f64` 值（`Math.round(float)` 的饱和上界）。
 const JAVA_INT_MAX_AS_F64: f64 = 2_147_483_647.0;
@@ -258,6 +257,43 @@ pub fn float_text(x: f32) -> String {
         text.push_str(".0");
     }
     text
+}
+
+/// Java `Double.toString()` 的完整文本规则（TD-288 单一 owner）。
+///
+/// - `NaN` / `±Infinity` 由 [`special_text`] 统一给出；
+/// - `1e-3 <= |v| < 1e7` 使用十进制且至少保留一位小数（`"60.0"` / `"33.33"`）；
+/// - 其他有限值使用 `d.dddEexp` 形态（指数无 `+`、无前导零；`1.0E7` / `1.0E-4`）。
+///
+/// 已知边界：极端量级的尾数/位数由 Rust `Display`/`e` 的最短往返给出，与 Java
+/// `FloatingDecimal` 在极少数末位可能不同（原已知差异 #47 的残留范围）；常规量级
+/// 与 Java 逐字一致。`proto_util::java_double_text` 与 `sim::wireless::vsl_frame_bits`
+/// 均调用本函数，禁止再写第二份。
+pub(crate) fn double_text(x: f64) -> String {
+    if let Some(special) = special_text(x) {
+        return special.to_string();
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0" } else { "0.0" }.to_string();
+    }
+    let sign = if x.is_sign_negative() { "-" } else { "" };
+    let a = x.abs();
+    if (1.0e-3..1.0e7).contains(&a) {
+        let mut s = format!("{a}");
+        if !s.contains('.') {
+            s.push_str(".0");
+        }
+        format!("{sign}{s}")
+    } else {
+        let raw = format!("{a:e}");
+        let (mant, exp) = raw.split_once('e').unwrap_or((raw.as_str(), "0"));
+        let mut m = mant.to_string();
+        if !m.contains('.') {
+            m.push_str(".0");
+        }
+        let exp = exp.trim_start_matches('+');
+        format!("{sign}{m}E{exp}")
+    }
 }
 
 #[cfg(test)]
@@ -664,5 +700,28 @@ mod tests {
             assert!(!text.contains("inf"), "{text} 不得含 Rust 专有的 `inf`");
             assert!(!text.ends_with(".0"), "{text} 不得带 `.0` 尾巴");
         }
+    }
+
+    /// TD-288：`double_text` 是 `Double.toString()` 的完整单一 owner（含 1e-3/1e7 阈值）。
+    #[test]
+    fn double_text_covers_java_scientific_thresholds_and_nonfinite() {
+        for (raw, want) in [
+            (0.0_f64, "0.0"),
+            (-0.0, "-0.0"),
+            (60.0, "60.0"),
+            (33.33, "33.33"),
+            (0.0049, "0.0049"),
+            (0.0004, "4.0E-4"),
+            (1.0e-4, "1.0E-4"),
+            (1.0e7, "1.0E7"),
+            (1.0e9, "1.0E9"),
+            (-1.0e9, "-1.0E9"),
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            assert_eq!(double_text(raw), want, "double_text({raw})");
+        }
+        assert_eq!(crate::proto_util::java_double_text(1.0e7), "1.0E7");
     }
 }
