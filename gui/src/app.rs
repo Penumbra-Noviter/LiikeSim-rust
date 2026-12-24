@@ -261,12 +261,21 @@ impl LoadTransaction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Workspace {
+    Observe,
+    Edit,
+    Analyze,
+}
+
 /// GUI 应用。
 pub struct GuiApp {
     handle: WorkerHandle,
     view: ViewState,
     camera: Camera,
-    fit_pending: bool,
+    /// 全图时跟随画布尺寸。用户平移、缩放或定位后保留其视角。
+    auto_fit: bool,
+    focus_pending: bool,
     fps: FpsCounter,
     draw_stats: DrawStats,
     /// 当前选中车辆（点击画布拾取；epoch 变化时清除）。
@@ -395,7 +404,8 @@ impl GuiApp {
             handle,
             view: ViewState::default(),
             camera: Camera::default(),
-            fit_pending: true,
+            auto_fit: true,
+            focus_pending: false,
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
             selection: Selection::default(),
@@ -523,18 +533,91 @@ impl GuiApp {
         let _ = self.handle.send(SimCommand::Reset);
     }
 
-    /// 切换「结果分析」面板；打开时立即请求一次结果快照（关闭不发）。
-    fn toggle_results_panel(&mut self) {
-        self.results.visible = !self.results.visible;
+    fn workspace(&self) -> Workspace {
+        if self.editor.visible {
+            Workspace::Edit
+        } else if self.results.visible {
+            Workspace::Analyze
+        } else {
+            Workspace::Observe
+        }
+    }
+
+    fn switch_workspace(&mut self, next: Workspace) {
+        if self.workspace() == next {
+            return;
+        }
+        if self.geo_drag.take().is_some() {
+            self.editor.end_geometry_drag();
+        }
+        if self.car_route_drag.take().is_some() {
+            self.editor.end_car_route_marker_drag();
+        }
+        self.results.visible = next == Workspace::Analyze;
+        self.editor.visible = next == Workspace::Edit;
+        if self.editor.visible && !self.editor.edits_net(&self.net_path) {
+            if self.editor.dirty() {
+                self.editor.error = Some("编辑草稿属于其他路网，地图联动已停用".into());
+            } else if let Err(error) = self.editor.open_path(&self.net_path) {
+                self.editor.error = Some(error);
+            }
+        }
         if self.results.visible {
             let _ = self.handle.send(SimCommand::RefreshResults);
         }
+        self.link_selected_road();
+    }
+
+    fn link_selected_road(&mut self) {
+        let Some(&Target::Road(edge)) = self.selection.target() else { return };
+        if self.editor.visible && self.editor.edits_net(&self.net_path) {
+            self.editor.select_edge(edge);
+        }
+        if self.results.visible && self.results.cycle_road_no() != Some(edge) {
+            self.results.cycle_road = edge.to_string();
+            self.results.cycle_lane.clear();
+        }
+    }
+
+    fn select_target(&mut self, target: Option<Target>, focus: bool) {
+        self.selection.select(target);
+        self.focus_pending = focus;
+        self.link_selected_road();
+    }
+
+    fn anchor(&self, target: &Target) -> Option<[f64; 2]> {
+        inspect::target_anchor(
+            target,
+            self.view.static_view.as_deref(),
+            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+        )
+    }
+
+    fn locate_editor_road(&mut self) {
+        if self.editor.edits_net(&self.net_path) {
+            if let Some(edge) = self.editor.selected_edge() {
+                let target = Target::Road(edge);
+                if self.anchor(&target).is_some() {
+                    self.select_target(Some(target), true);
+                }
+            }
+        }
+    }
+
+    fn locate_cycle_road(&mut self) -> bool {
+        let Some(edge) = self.results.cycle_road_no() else { return false };
+        let target = Target::Road(edge);
+        if self.anchor(&target).is_none() {
+            return false;
+        }
+        self.select_target(Some(target), true);
+        true
     }
 
     /// 数据列表点击结果写入选中态（`None` = 无点击，不改选中）。
     fn apply_data_list_click(&mut self, clicked: Option<Target>) {
         if let Some(target) = clicked {
-            self.selection.select(Some(target));
+            self.select_target(Some(target), true);
         }
     }
 
@@ -590,6 +673,9 @@ impl GuiApp {
         self.results.sync_epoch(self.view.epoch);
         // Reset / 新 epoch：旧选中态属于旧仿真，清除。
         self.selection.sync_epoch(self.view.epoch);
+        if self.selection.target().is_none() {
+            self.focus_pending = false;
+        }
         // 到达 end_time 或播放→暂停且结果面板打开：自动请求一次结果快照（不推进仿真/不改 seq）。
         let now_playing = self.view.status.is_some_and(|s| s.playing);
         if should_auto_refresh_results(
@@ -605,9 +691,12 @@ impl GuiApp {
             let _ = self.handle.send(SimCommand::RefreshResults);
         }
         if self.view.take_static_changed() {
-            self.fit_pending = true;
+            self.auto_fit = true;
             // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
-            let _ = self.complete_pending_load();
+            if self.complete_pending_load() {
+                self.results.cycle_road.clear();
+                self.results.cycle_lane.clear();
+            }
         }
     }
 
@@ -629,7 +718,17 @@ impl GuiApp {
     }
 
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (mode, label) in [
+                (Workspace::Observe, "观察"),
+                (Workspace::Edit, if self.editor.dirty() { "编辑 ●" } else { "编辑" }),
+                (Workspace::Analyze, "分析"),
+            ] {
+                if ui.selectable_label(self.workspace() == mode, label).clicked() {
+                    self.switch_workspace(mode);
+                }
+            }
+            ui.separator();
             let playing = self.view.status.map(|s| s.playing).unwrap_or(false);
             let label = if playing { "暂停" } else { "播放" };
             if ui.button(label).clicked() {
@@ -677,29 +776,8 @@ impl GuiApp {
             if ui.button("运行期控制").clicked() {
                 self.controls.visible = !self.controls.visible;
             }
-            if ui.button("结果分析").clicked() {
-                self.toggle_results_panel();
-            }
             if ui.button("实验任务").clicked() {
                 self.experiment.visible = !self.experiment.visible;
-            }
-            if ui.button("路网编辑").clicked() {
-                if self.editor.visible {
-                    if self.editor.request_close(EditorCloseIntent::HidePanel) {
-                        self.editor.visible = false;
-                    }
-                } else {
-                    self.editor.visible = true;
-                    let stale = !self.editor.edits_net(&self.net_path);
-                    if !self.editor.edits_net(&self.net_path) && !self.editor.dirty() {
-                        let _ = self.editor.open_path(&self.net_path);
-                    }
-                    if stale && self.editor.dirty() {
-                        self.editor.message = None;
-                        self.editor.error =
-                            Some("编辑中的路网与当前路网不同；请先保存/另存为或重新载入".into());
-                    }
-                }
             }
             ui.separator();
             ui.menu_button("图层/标注", |ui| {
@@ -808,6 +886,7 @@ impl GuiApp {
         rect: egui::Rect,
     ) -> bool {
         if double_clicked {
+            self.auto_fit = true;
             if self.editor.visible && self.editor.car_route_picking_enabled() {
                 self.editor.reset_car_route_pick_start();
             }
@@ -897,15 +976,35 @@ impl GuiApp {
         let rect = response.rect;
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(24, 26, 31));
 
-        if self.fit_pending {
+        if self.auto_fit {
             if let Some(static_view) = &self.view.static_view {
                 self.camera.fit(&static_view.bounds, rect, 24.0);
-                self.fit_pending = false;
             }
         }
 
+        let anchor = self.selection.target().and_then(|target| self.anchor(target));
+        if std::mem::take(&mut self.focus_pending) {
+            if let Some([x, y]) = anchor {
+                self.auto_fit = false;
+                self.camera.center_x = x;
+                self.camera.center_y = y;
+            }
+        }
         if let Some(static_view) = &self.view.static_view {
             let stats = render::draw_static(&painter, &self.camera, rect, static_view);
+            if let Some(Target::Road(edge)) = self.selection.target() {
+                if let Some(road) = static_view.roads.iter().find(|road| road.edge == *edge) {
+                    for lane in &road.lanes {
+                        for pair in lane.centerline.windows(2) {
+                            let a = self.camera.world_to_screen(pair[0], rect);
+                            let b = self.camera.world_to_screen(pair[1], rect);
+                            if a.is_finite() && b.is_finite() {
+                                painter.line_segment([a, b], (3.0, Color32::from_rgb(60, 215, 230)));
+                            }
+                        }
+                    }
+                }
+            }
             self.draw_stats.lanes_filled = stats.lanes_filled;
             self.draw_stats.lane_edges = stats.lane_edges;
             self.draw_stats.connectors_drawn = stats.connectors_drawn;
@@ -952,8 +1051,16 @@ impl GuiApp {
             }
         }
 
-        // 几何编辑覆盖层：仅在「路网编辑」可见且勾选「地图拖拽控制点」时显示/拾取。
-        let geo_drag_enabled = self.editor.visible && self.editor.geometry_edit_enabled();
+        if let Some(point) = anchor {
+            let center = self.camera.world_to_screen(point, rect);
+            if rect.contains(center) {
+                painter.circle_stroke(center, 10.0, (2.0, Color32::from_rgb(255, 205, 78)));
+            }
+        }
+        // 不把其他文件的草稿叠加到当前地图。
+        let geo_drag_enabled = self.editor.visible
+            && self.editor.edits_net(&self.net_path)
+            && self.editor.geometry_edit_enabled();
         let geo_points = if geo_drag_enabled {
             self.editor.geometry_draft().map(|(_, pts)| pts)
         } else {
@@ -1100,6 +1207,7 @@ impl GuiApp {
 
         // TD-244：拖拽互斥改由编辑器单点判定（几何 / 车辆路径标记两套拖拽统一在 `DragSession`）。
         if response.dragged() && !self.editor.canvas_drag_active() {
+            self.auto_fit = false;
             self.camera.pan_by_screen_delta(response.drag_delta());
         }
         if !self.canvas_click_action(
@@ -1110,19 +1218,21 @@ impl GuiApp {
         ) && response.clicked()
         {
             if let Some(pointer) = response.interact_pointer_pos() {
-                let picked = inspect::pick_target(
+                let picked = inspect::pick_for_map(
                     &self.camera,
                     rect,
                     self.view.static_view.as_deref(),
                     self.view.frame.as_ref().map(|f| f.view.as_ref()),
                     pointer,
+                    self.workspace() != Workspace::Observe,
                 );
-                self.selection.select(picked);
+                self.select_target(picked, false);
             }
         }
         if let Some(hover) = response.hover_pos() {
             let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
+                self.auto_fit = false;
                 let factor = (scroll as f64 * 0.0015).exp();
                 self.camera.zoom_at(hover, rect, factor);
             }
@@ -1209,22 +1319,55 @@ impl GuiApp {
                     }
                 }
             });
-        let editor_action = if self.editor.visible {
+        let max_side = (ui.available_width() * 0.55).max(100.0);
+        let before = self.editor.selected_edge();
+        let layout = self.workspace();
+        let editor_action = if layout == Workspace::Edit {
             egui::Panel::left("road_editor")
                 .resizable(true)
                 .default_size(620.0)
+                .max_size(max_side)
                 .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("关闭编辑").clicked()
+                            && self.editor.request_close(EditorCloseIntent::HidePanel)
+                        {
+                            self.switch_workspace(Workspace::Observe);
+                        }
+                        if !self.editor.edits_net(&self.net_path) {
+                            ui.colored_label(Color32::YELLOW, "路网不同，地图联动已停用");
+                        } else if ui.button("定位编辑路段").clicked() {
+                            self.locate_editor_road();
+                        }
+                    });
                     egui::ScrollArea::both().show(ui, |ui| self.editor.ui(ui)).inner
                 })
                 .inner
         } else {
             None
         };
+        if self.editor.visible && before != self.editor.selected_edge() {
+            self.locate_editor_road();
+        }
         let results_action = if self.results.visible {
             egui::Panel::right("results")
                 .resizable(true)
-                .default_size(360.0)
+                .default_size(440.0)
+                .max_size(max_side)
                 .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("周期图路段");
+                        ui.add(egui::TextEdit::singleline(&mut self.results.cycle_road)
+                            .desired_width(56.0).hint_text("编号"));
+                        let road = self.results.cycle_road_no().map(Target::Road);
+                        let valid = road.as_ref().and_then(|t| self.anchor(t)).is_some();
+                        if ui.add_enabled(valid, egui::Button::new("地图定位")).clicked() {
+                            self.locate_cycle_road();
+                        }
+                        if !valid {
+                            ui.small("点选地图路段或输入有效编号");
+                        }
+                    });
                     let current_time = self.view.status.map(|s| s.sim_time).unwrap_or(0.0);
                     results_panel::results_panel_ui(
                         ui,
@@ -1237,10 +1380,13 @@ impl GuiApp {
         } else {
             None
         };
-        egui::Panel::right("inspector")
-            .resizable(true)
-            .default_size(320.0)
-            .show(ui, |ui| self.inspector_panel_ui(ui));
+        if layout == Workspace::Observe {
+            egui::Panel::right("inspector")
+                .resizable(true)
+                .default_size(320.0)
+                .max_size(max_side)
+                .show(ui, |ui| self.inspector_panel_ui(ui));
+        }
         match editor_action {
             Some(RoadEditorAction::Reload(path)) => {
                 self.geo_drag = None;
@@ -1321,7 +1467,7 @@ impl GuiApp {
                     if let Some(path) = reload {
                         self.request_load(path);
                     }
-                    self.editor.visible = false;
+                    self.switch_workspace(Workspace::Observe);
                 }
                 EditorCloseOutcome::ExitApp => {
                     // 脏关闭确认走完后同样强制冲刷一次（失败只记 error，不阻止退出）。
@@ -2025,6 +2171,7 @@ mod tests {
         };
         // 先布局一帧：egui 需要 widget rect 才能在后续帧命中指针。
         let _ = crate::run_ui_headless(&ctx, raw(Vec::new(), 0.0), |ui| app.canvas_ui(ui));
+        app.auto_fit = false;
         app.camera = Camera {
             center_x: 100.0,
             center_y: 0.0,
@@ -2202,6 +2349,102 @@ mod tests {
     }
 
     #[test]
+    fn workspace_narrow_window_reserves_map_and_refits_until_user_locates() {
+        let ctx = Context::default();
+        let path = temp_network("workspace_size", TWO_ROAD_XML);
+        let mut app = GuiApp::new_headless(&ctx, path, 0.1);
+        app.editor = RoadEditor::default();
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        let draw = |app: &mut GuiApp, width| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 650.0))),
+                ..Default::default()
+            };
+            let output = crate::run_ui_headless(&ctx, raw, |ui| app.bench_frame(ui));
+            let map = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == Color32::from_rgb(24, 26, 31) => Some(r.rect),
+                _ => None,
+            }).expect("地图背景");
+            assert!(map.width() >= width * 0.40 && map.height() >= 220.0, "{map:?}");
+            map
+        };
+        draw(&mut app, 1280.0);
+        for mode in [Workspace::Edit, Workspace::Analyze, Workspace::Observe] {
+            app.switch_workspace(mode);
+            let map = draw(&mut app, 800.0);
+            for x in [0.0, 200.0] {
+                assert!(map.contains(app.camera.world_to_screen([x, 0.0], map)), "{mode:?}");
+            }
+        }
+        app.apply_data_list_click(Some(Target::Road(2)));
+        draw(&mut app, 800.0);
+        assert!((app.camera.center_x - 150.0).abs() < 0.01);
+        app.camera.center_x = 123.0;
+        app.switch_workspace(Workspace::Edit);
+        draw(&mut app, 1280.0);
+        assert_eq!(app.camera.center_x, 123.0);
+        app.editor.select_edge(1);
+        app.locate_editor_road();
+        draw(&mut app, 1280.0);
+        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        assert!((app.camera.center_x - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn workspace_rejects_same_edge_in_another_draft() {
+        let ctx = Context::default();
+        let path = temp_network("workspace_a", TWO_ROAD_XML);
+        let other = temp_network("workspace_b", TWO_ROAD_XML);
+        let mut app = GuiApp::new_headless(&ctx, path, 0.1);
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        app.editor.open_path(&other).unwrap();
+        app.editor.change_lane_num(1, 1).unwrap();
+        app.switch_workspace(Workspace::Edit);
+        app.select_target(Some(Target::Road(2)), false);
+        assert_eq!(app.editor.selected_edge(), Some(1));
+        app.locate_editor_road();
+        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+        assert!(app.editor.dirty() && app.editor.edits_net(&other));
+        assert!(!app.editor.request_close(EditorCloseIntent::HidePanel));
+    }
+
+    #[test]
+    fn workspace_links_roads_without_losing_drafts_or_moving_on_map_click() {
+        let path = temp_network("layouts", TWO_ROAD_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        app.editor = RoadEditor::default();
+        assert_eq!(app.workspace(), Workspace::Observe);
+        app.apply_data_list_click(Some(Target::Road(2)));
+        app.switch_workspace(Workspace::Edit);
+        assert_eq!(app.editor.selected_edge(), Some(2));
+        assert!(app.editor.visible && !app.results.visible);
+        app.editor.change_lane_num(2, 1).unwrap();
+        assert!(app.editor.dirty());
+        app.switch_workspace(Workspace::Analyze);
+        assert!(!app.editor.visible && app.results.visible);
+        assert_eq!(app.results.cycle_road_no(), Some(2));
+        assert!(app.editor.dirty() && app.editor.can_undo());
+        app.results.cycle_road = "999".into();
+        assert!(!app.locate_cycle_road());
+        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+        app.results.cycle_road = "1".into();
+        assert!(app.locate_cycle_road());
+        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        app.auto_fit = false;
+        app.focus_pending = false;
+        app.select_target(Some(Target::Road(2)), false);
+        assert_eq!(app.results.cycle_road_no(), Some(2));
+        assert!(!app.focus_pending);
+        app.switch_workspace(Workspace::Edit);
+        assert!(app.editor.undo());
+        app.switch_workspace(Workspace::Observe);
+        assert!(!app.results.visible && !app.editor.visible);
+        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+    }
+
+    #[test]
     fn bottom_tabs_default_events_and_objects_tab_selects_from_data_list() {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
         let path = std::env::temp_dir().join(format!(
@@ -2271,8 +2514,8 @@ mod tests {
             "初始路网加载超时"
         );
         assert!(!app.results.visible);
-        // 打开面板：toggle 发 RefreshResults ⇒ 快照到达（删除该 send 会超时失败）。
-        app.toggle_results_panel();
+        // 进入分析时发 RefreshResults ⇒ 快照到达（删除该 send 会超时失败）。
+        app.switch_workspace(Workspace::Analyze);
         assert!(app.results.visible);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
@@ -2299,7 +2542,7 @@ mod tests {
             "到达 end_time 应自动刷新结果"
         );
         // 关闭面板不再发刷新：清空快照后短等不应再有新快照。
-        app.toggle_results_panel();
+        app.switch_workspace(Workspace::Observe);
         assert!(!app.results.visible);
         app.results.snapshot = None;
         let deadline = Instant::now() + Duration::from_millis(200);

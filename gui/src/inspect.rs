@@ -136,6 +136,18 @@ pub fn pick_target(
     frame: Option<&FrameView>,
     pointer: Pos2,
 ) -> Option<Target> {
+    pick_for_map(cam, rect, static_view, frame, pointer, false)
+}
+
+/// 编辑和分析只拾取路段，避免车流和采集点遮住目标。观察沿用完整拾取优先级。
+pub(crate) fn pick_for_map(
+    cam: &Camera,
+    rect: Rect,
+    static_view: Option<&StaticView>,
+    frame: Option<&FrameView>,
+    pointer: Pos2,
+    roads_only: bool,
+) -> Option<Target> {
     if !pointer.x.is_finite() || !pointer.y.is_finite() {
         return None;
     }
@@ -148,6 +160,9 @@ pub fn pick_target(
         return None;
     }
     let tolerance = PICK_RADIUS_PX / scale;
+    if roads_only {
+        return pick_road(static_view?, world, tolerance);
+    }
     if let Some(frame) = frame {
         if let Some(id) = pick_vehicle(cam, rect, frame, pointer) {
             return Some(Target::Vehicle(id));
@@ -199,6 +214,17 @@ pub fn pick_target(
     if let Some((_, id)) = best_capture {
         return Some(Target::CapturePoint(id));
     }
+    if let Some(road) = pick_road(view, world, tolerance) {
+        return Some(road);
+    }
+    // RSU：覆盖圆内（圆心为近似锚点）。
+    let rsu = view.rsu.as_ref()?;
+    let anchor = rsu_anchor_world(view)?;
+    let distance = ((world[0] - anchor[0]).powi(2) + (world[1] - anchor[1]).powi(2)).sqrt();
+    (distance <= rsu.radius).then_some(Target::Rsu)
+}
+
+fn pick_road(view: &StaticView, world: [f64; 2], tolerance: f64) -> Option<Target> {
     // 路段：到任一车道中心线距离 ≤ 半车道宽 + 容差；平距取路段号小者（roads 按 edge 升序）。
     let mut best_road: Option<(f64, i32)> = None;
     for road in &view.roads {
@@ -222,20 +248,7 @@ pub fn pick_target(
             }
         }
     }
-    if let Some((_, edge)) = best_road {
-        return Some(Target::Road(edge));
-    }
-    // RSU：覆盖圆内（圆心为近似锚点）。
-    if let Some(rsu) = &view.rsu {
-        if let Some(anchor) = rsu_anchor_world(view) {
-            let distance =
-                ((world[0] - anchor[0]).powi(2) + (world[1] - anchor[1]).powi(2)).sqrt();
-            if distance <= rsu.radius {
-                return Some(Target::Rsu);
-            }
-        }
-    }
-    None
+    best_road.map(|(_, edge)| Target::Road(edge))
 }
 
 /// 选中态 + 所属 epoch：`sync_epoch` 在 epoch 变化（Reset / LoadNetwork）时清除选中。
@@ -433,6 +446,38 @@ pub enum InspectorReport {
 
 fn find_vehicle<'a>(frame: &'a FrameView, id: &str) -> Option<&'a VehicleFrame> {
     frame.vehicles.iter().find(|v| v.id == id)
+}
+
+/// 地图定位与高亮共用世界坐标。路段取第一条可用中心线的弧长中点。
+pub(crate) fn target_anchor(
+    target: &Target,
+    view: Option<&StaticView>,
+    frame: Option<&FrameView>,
+) -> Option<[f64; 2]> {
+    let point = match target {
+        Target::Vehicle(id) => {
+            let v = find_vehicle(frame?, id)?;
+            [v.x, v.y]
+        }
+        Target::Road(edge) => view?.roads.iter().find(|r| r.edge == *edge)?
+            .lanes.iter().find_map(|lane| line_midpoint(&lane.centerline))?,
+        Target::Signal(id) => view?.nodes.iter().find(|n| n.num == *id)?.position?,
+        Target::CapturePoint(id) => {
+            let view = view?;
+            capture_point_world(view, view.capture_points.iter().find(|p| p.id == *id)?)?
+        }
+        Target::Rsu => rsu_anchor_world(view?)?,
+    };
+    point.iter().all(|x| x.is_finite()).then_some(point)
+}
+
+fn line_midpoint(points: &[[f64; 2]]) -> Option<[f64; 2]> {
+    let length = crate::render::polyline_length(points);
+    if length > 0.0 && length.is_finite() {
+        crate::render::polyline_point_at(points, length * 0.5)
+    } else {
+        None
+    }
 }
 
 fn find_type<'a>(static_view: &'a StaticView, type_id: i32) -> Option<&'a VehicleTypeView> {
@@ -1103,6 +1148,11 @@ mod tests {
         let frame = frame_with(vec![vehicle("a", 0.0, 0.0)]);
         // 车辆优先：点在世界 (0,0)（车辆中心）。
         assert_eq!(
+            pick_for_map(&cam, rect(), Some(&view), Some(&frame), pos2(350.0, 300.0), true),
+            Some(Target::Road(1)),
+            "编辑/分析可选中车辆下面的路段"
+        );
+        assert_eq!(
             pick_target(&cam, rect(), Some(&view), Some(&frame), pos2(350.0, 300.0)),
             Some(Target::Vehicle("a".into()))
         );
@@ -1291,6 +1341,24 @@ mod tests {
         assert!(capture.vehicle_num.is_none());
         // 不存在的采集点 ⇒ None
         assert!(inspector_report(&Target::CapturePoint(99), Some(&view), None).is_none());
+    }
+
+    #[test]
+    fn target_anchors_follow_view_geometry_and_reject_missing_objects() {
+        let view = static_objects();
+        let frame = frame_with(vec![vehicle("v", 12.0, 7.0)]);
+        let anchor = |t| target_anchor(&t, Some(&view), Some(&frame));
+        assert_eq!(anchor(Target::Vehicle("v".into())), Some([12.0, 7.0]));
+        assert_eq!(anchor(Target::Vehicle("gone".into())), None);
+        assert_eq!(anchor(Target::Road(99)), None);
+        assert_eq!(anchor(Target::Signal(99)), None);
+        assert_eq!(anchor(Target::CapturePoint(99)), None);
+        assert_eq!(anchor(Target::Rsu), rsu_anchor_world(&view));
+        for t in [Target::Road(1), Target::CapturePoint(9), Target::Signal(7)] {
+            assert!(anchor(t).is_some());
+        }
+        let bad = frame_with(vec![vehicle("v", f64::NAN, 7.0)]);
+        assert_eq!(target_anchor(&Target::Vehicle("v".into()), None, Some(&bad)), None);
     }
 
     #[test]

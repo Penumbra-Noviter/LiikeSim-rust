@@ -4179,6 +4179,20 @@ impl RoadEditor {
         self.open_path(&path)
     }
 
+    /// 当前编辑路段，不复制几何草稿。
+    pub(crate) fn selected_edge(&self) -> Option<i32> {
+        self.session.as_ref()?.selected_route
+    }
+
+    /// 仅同步已有路段的选择，保留草稿与撤销栈。
+    pub(crate) fn select_edge(&mut self, edge: i32) {
+        if let Some(session) = &mut self.session {
+            if session.routes.iter().any(|row| row.road_no == edge) {
+                session.selected_route = Some(edge);
+            }
+        }
+    }
+
     /// 选中路段的几何控制点是否正在编辑（画布据此绘制/拖拽覆盖层）。
     pub fn geometry_edit_enabled(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.geometry_edit)

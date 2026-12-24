@@ -227,13 +227,9 @@ pub fn results_panel_ui(
         }
         ui.separator();
         let mut export_cycle_clicked = false;
-        ui.horizontal(|ui| {
-            ui.label("周期图 路段编号");
-            ui.add(
-                egui::TextEdit::singleline(&mut panel.cycle_road)
-                    .desired_width(48.0)
-                    .hint_text("路段"),
-            );
+        let edge_label = panel.cycle_road_no().map_or_else(|| "未选".to_string(), |edge| edge.to_string());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("周期图 · 路段 {edge_label}"));
             ui.label("车道编号");
             ui.add(
                 egui::TextEdit::singleline(&mut panel.cycle_lane)
@@ -525,7 +521,7 @@ mod tests {
         let mut panel = ResultsPanel::default();
         panel.visible = true;
         let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let action = results_panel_ui(ui, &mut panel, 0, 0.0);
                 assert!(action.is_none(), "无点击时不应有动作");
             });
@@ -533,14 +529,14 @@ mod tests {
         let mut panel = ResultsPanel::default();
         panel.push_snapshot(&snapshot(1));
         let _ = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = results_panel_ui(ui, &mut panel, 1, 1.5);
             });
         });
         assert_eq!(panel.history.len_for(5), 1);
         // 过期状态可无头渲染（区别于匹配状态，不改变面板历史）。
         let _ = crate::run_ui_headless(&ctx, raw, |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = results_panel_ui(ui, &mut panel, 2, 9.0);
             });
         });
