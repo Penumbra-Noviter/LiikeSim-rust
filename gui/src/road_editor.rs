@@ -5,7 +5,8 @@
 //!   阻断保存且不改磁盘（`save_and_validate` 先写临时文件再 `load_network` 校验）。
 //! - NMV 输入表的增删改直接落到模型（操作本身即校验），保存时与路由/车道一起写盘。
 //! - 保存成功后返回 [`RoadEditorAction::Reload`]，由 `GuiApp` 发 `LoadNetwork` 重载，
-//!   不假设运行中 worker 已自动感知磁盘变化。
+//!   不假设运行中 worker 已自动感知磁盘变化。保存/另存为前既有表格行草稿必须已应用到模型；
+//!   否则明确失败并保留草稿（T-999 / TD-278），不再静默写回旧值。
 //! - 会话持久化（ADR-19）：`persist_to`/`restore_from` 走显式路径，`persist_default`/
 //!   `restore_default` 走 `editor_session::session_path()`；`flush_persistence` 由 `GuiApp`
 //!   每帧防抖调用，退出路径 `flush_persistence_now` 强制写盘。
@@ -1185,8 +1186,64 @@ macro_rules! snapshot_families {
                 self.new_connector = snapshot.new_connector;
                 self.draft_dirty = snapshot.draft_dirty;
             }
+
+            /// 尚未应用到模型的既有表格行/嵌套行草稿（新表单不算：其默认值非空）。
+            fn unapplied_table_drafts(&self) -> Vec<&'static str> {
+                let mut dirty = Vec::new();
+                $(
+                    if !snapshot_families!(
+                        @matches $container, self, $table, $dm_acc
+                        $(children $dm_child_acc $($children)+)?
+                    ) {
+                        dirty.push(stringify!($table));
+                    }
+                )+
+                dirty
+            }
+
+            /// 保存/另存为前保证表格草稿已应用；否则明确阻止并保留草稿（TD-278）。
+            fn ensure_table_drafts_applied(&self) -> Result<(), String> {
+                let dirty = self.unapplied_table_drafts();
+                if dirty.is_empty() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "存在未应用的表格草稿（{}）；请先点击行内「应用」或撤销后再保存",
+                        dirty.join("、")
+                    ))
+                }
+            }
         }
     };
+    (@matches Vec, $self:ident, $table:ident, $dm_acc:ident children $dm_child_acc:ident $items:ident, $new:ident: $child:ident($child_edit:ident) by $key:ident) => {{
+        let current = $self.model.$dm_acc();
+        $self.$table.len() == current.len()
+            && $self.$table.iter().zip(current.iter()).enumerate().all(|(index, (draft, model))| {
+                draft.parse().map_or(false, |parsed| &parsed == model)
+                    && draft.$items.len() == $self.model.$dm_child_acc(index).unwrap_or(&[]).len()
+                    && draft.$items.iter().zip($self.model.$dm_child_acc(index).unwrap_or(&[])).all(
+                        |(child, child_model)| {
+                            child.parse().map_or(false, |parsed| &parsed == child_model)
+                        },
+                    )
+            })
+    }};
+    (@matches Vec, $self:ident, $table:ident, $dm_acc:ident) => {{
+        let current = $self.model.$dm_acc();
+        $self.$table.len() == current.len()
+            && $self.$table.iter().zip(current.iter()).all(|(draft, model)| {
+                draft.parse().map_or(false, |parsed| &parsed == model)
+            })
+    }};
+    (@matches Option, $self:ident, $table:ident, $dm_acc:ident) => {{
+        match (&$self.$table, $self.model.$dm_acc()) {
+            (None, None) => true,
+            (Some(draft), Some(model)) => {
+                draft.parse().map_or(false, |parsed| &parsed == model)
+            }
+            _ => false,
+        }
+    }};
     (@encode Vec, $value:expr) => { rows_to_json($value) };
     (@encode Option, $value:expr) => { optional_row_to_json($value) };
     (@decode Vec, $obj:expr, $key:expr) => { decode_rows($obj, "", $key) };
@@ -2290,6 +2347,7 @@ impl EditorSession {
     }
 
     fn save(&mut self) -> Result<PathBuf, String> {
+        self.ensure_table_drafts_applied()?;
         self.apply_drafts()?;
         let path = self.path.clone();
         self.model.save_and_validate(&path)?;
@@ -2304,6 +2362,7 @@ impl EditorSession {
         if target.is_empty() {
             return Err("另存为路径不能为空".into());
         }
+        self.ensure_table_drafts_applied()?;
         self.apply_drafts()?;
         let path = PathBuf::from(target);
         self.model.save_and_validate(&path)?;
@@ -6665,6 +6724,45 @@ mod tests {
             3
         );
         let _ = std::fs::remove_file(p);
+    }
+
+    /// TD-278：未点行内「应用」的表格草稿不得在保存/保存并继续时静默丢失。
+    /// 保存必须明确失败并把草稿、脏标志与磁盘原样保留；应用后才写出新值。
+    #[test]
+    fn save_blocks_unapplied_table_draft_and_close_preserves_it() {
+        let p = temp_file_with("table_draft_save", &snapshot_all_tables_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let disk = std::fs::read(&p).unwrap();
+        ed.session.as_mut().unwrap().car_inputs[0].volume = "400".into();
+        ed.session.as_mut().unwrap().draft_dirty = true;
+
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        assert!(
+            ed.resolve_close(EditorCloseChoice::Save).is_none(),
+            "未应用草稿必须阻止保存并继续关闭"
+        );
+        assert!(ed.dirty(), "失败后草稿仍脏");
+        assert_eq!(ed.session.as_ref().unwrap().car_inputs[0].volume, "400");
+        assert!(ed.error.as_deref().unwrap().contains("未应用"), "{:?}", ed.error);
+        assert_eq!(std::fs::read(&p).unwrap(), disk, "失败不得改磁盘");
+
+        assert!(ed.save().is_err(), "直接保存同样必须阻止");
+        assert_eq!(std::fs::read(&p).unwrap(), disk);
+        assert!(ed.apply_command(EditorCommand::UpdateCarInput(0)).mutated);
+        ed.save().expect("应用后保存成功");
+        let loaded = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(loaded.car_inputs()[0].volume, 400.0);
+        let _ = std::fs::remove_file(p);
+
+        // 嵌套子行（静态车辆路径）的未应用草稿同样被拦截。
+        let p2 = temp_file_with("nested_table_draft_save", &snapshot_all_tables_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        ed2.session.as_mut().unwrap().car_routes[0].statics[0].volume = "99".into();
+        assert!(ed2.save().is_err(), "嵌套子行未应用也必须阻止保存");
+        assert!(ed2.error.as_deref().unwrap().contains("car_routes"), "{:?}", ed2.error);
+        let _ = std::fs::remove_file(p2);
     }
 
     /// TD-238：NMV / 车辆输入 / 采集点 / 信号配时四张表的**未应用草稿**编辑必须标 `draft_dirty`

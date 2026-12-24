@@ -346,6 +346,7 @@ pub(crate) mod test_support {
             radius: 1000.0,
             road_no: 3,
             enabled: true,
+            radio: Default::default(),
         });
         net.roads.insert(
             3,
