@@ -1,7 +1,7 @@
 # Java 与 Rust 的车路无线通信差异
 
 2026-12-24 · [已知差异 #7](../reference/known-differences-1-20.md) · 研究候选 TD-268，**已立项**：
-[ADR-30](../reference/adr.md#adr-30) / T-995～T-998（批次 224；T-995+T-996 第一切片落地，T-997/T-998 待开工）。
+[ADR-30](../reference/adr.md#adr-30) / T-995～T-998（批次 224；T-995+T-996 第一切片落地，T-998 对拍完成，T-997 待开工）。
 
 立项参考可直接读[工作量与性能预算](#budget)、[实测依据](#measurements)和[分阶段方案](#stages)。
 
@@ -155,3 +155,11 @@ Full 用于全协议栈对照。各模式共用 BSM 和 VSL 应用接口。是�
 
 M5 的测量从 M1 开始，完整模式验收依赖 M4。若首轮研究只关心功率对观测的影响，
 可在 M2 结束时先评审结果。若误差随车流密度增大，优先用 M3 的竞争与干扰实验验证归因。
+
+## 实测结果（T-998，批次 225，2026-12-24）
+
+- 工具与完整分箱表见 [`benchmarks/wireless/REPORT.md`](../benchmarks/wireless/REPORT.md)（`variants.py` / `java_recorder.py` / `experiment.py`）；highM 300 s、10 m 箱、Java 每臂 3 次独立运行（未播种 `Math.random`，轨迹不可跨臂固定）。
+- Rust Ideal 三变体输出逐字节相同；Rust PHY `base` 与 `rsu_tx10` 逐字节相同、与 `obu_tx10` 不同 ⇒ 上行接收只受 OBU 发射功率影响。
+- Java 合并接受率：base 0.1301、obu_tx10 0.0519、rsu_tx10 0.1300（rsu 三次运行 0.1284–0.1316）；10–20 m 起 OBU 降功率逐箱下降。
+- Java/Rust PHY 衰减形状一致；Java 到达时延均值 2.7–4.2 ms（含 MAC 排队），Rust 312–313 µs（无 MAC）；`delay>0.1 s`=0、缓存 `truncated`=0。
+- 限制：Java 交通随机不可固定（独立重复按分布对照）；`match_mismatch` 5.8–8.5% 来自 Java 0.1 s 调度浮点漂移（≈3 m）；不把 MAC 未建模当传播模型错误。
