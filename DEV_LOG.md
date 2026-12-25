@@ -12,6 +12,24 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 253（2026-12-26）—— 性能报告与 GUI 发布回归（T-1054）
+
+基线 `3e0009d`；提交见 `git log --grep T-1054`。
+
+**实现/证据**
+- 新增 `benchmarks/alignment/T1054.md`：汇总 T-1044/T-1045/T-1046/T-1051/T-1052 既有性能与实验数字，不重复新口径、不设阈值。
+- 本地真实窗口：`python tools/gui_smoke_check.py --exe gui/target/release/liikesim-gui.exe --net runs/highM_decoded.xml --seconds 5 --json` exit 0；`avg_fps=53.3`、`accepted_frames=130`、`sim_time=20.1`、peak 107.02 MB、growth 0.24 MB。
+- CI 真实窗口 job 未新增：runner 桌面/GPU 能力未证，沿用本地复验边界；既有 CI（Rust gate --fast、Python 回归、GUI debug/release + 无窗 bench）未改。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| GUI 真实窗口冒烟 | exit 0，全部检查通过 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1054/final-gate.txt` |
+
+**否证清单 / 边界**
+- 不把本地窗口结果说成 CI 已覆盖；不把并行吞吐写成 N 倍承诺；未改生产代码/协议/G1。
+
 ## 批次 252（2026-12-26）—— 已知差异 #1–#65 处置矩阵（T-1053）
 
 基线 `7a23dfd`；提交见 `git log --grep T-1053`。
