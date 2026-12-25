@@ -1097,6 +1097,8 @@ mod tests {
     /// 口径（刻意收窄，避免恒真）：只查 `#[cfg(test)]` 之前的**生产段**，
     /// 且 needle 取 `.unwrap()` / `.expect(` 这两个**会 panic** 的形态 ——
     /// `unwrap_or(...)` 这类不可能 panic 的形态不在范围内（本文件的 `now_millis` 用它兜底）。
+    /// 扫描前先经 `src_scan::code_only` 掩掉注释与字符串（T-1029）⇒ 注释里提到 `.unwrap()`
+    /// 不会假红，注释里写 `#[cfg(test)]` 也不会把切分点提前（假绿）。
     ///
     /// 为什么这条能在 `?` 之外兜住：把落盘错误改成 `?` 上抛必须改函数签名（返回 `Result`），
     /// 而 `show_simulation_result` 的返回值形态（恒成功串）本身已由上面两条行为断言锁住；
@@ -1105,7 +1107,7 @@ mod tests {
     /// 可失败性：在 `write_result_file` 里写一句 `.unwrap()` ⇒ 红。
     #[test]
     fn write_path_contains_no_panicking_error_handling() {
-        let src = include_str!("result_api.rs");
+        let src = crate::src_scan::code_only(include_str!("result_api.rs"));
         let prod = src
             .split("#[cfg(test)]")
             .next()

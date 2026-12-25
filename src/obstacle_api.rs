@@ -1138,10 +1138,10 @@ mod tests {
     /// 验收 7（AC7·结构判据）：本文件对族入口的**字面命中数恰好为 1**。
     ///
     /// 同一文件内 `dispatch` 只能有一个（防有人再补一个入口）。
-    /// needle 用 `concat!` 拼 ⇒ 本测试不会匹配到自己。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）；needle 仍用 `concat!` 拼（双保险）。
     #[test]
     fn obstacle_family_entry_appears_exactly_once_this_file() {
-        let src = include_str!("obstacle_api.rs");
+        let src = crate::src_scan::code_only(include_str!("obstacle_api.rs"));
         assert_eq!(
             src.matches(concat!("pub fn dispatch", "(func: &str, params: &Value, sim: &mut Simulator)")).count(),
             1,

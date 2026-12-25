@@ -257,11 +257,12 @@ pub(crate) mod tests {
     ///
     /// 判据（对 `include_str!("protocol.rs")` 自扫）：`ALL` 的声明**必须**是
     /// `= match …` 形态（不是数组字面量），且从声明到 `\n    };` 收尾之间不得出现 `_ =>`。
-    /// `concat!` 拆分判据字面量 ⇒ 本测试不会数到自己；文档注释里**不得**写出完整注册
-    /// 声明串（否则声明退回数组时 `find` 会命中注释里的字面量，出现假绿 —— T-141B 自查）。
+    /// 扫描前先经 `src_scan::code_only` 把注释/字符串掩成空格（T-1029）⇒ 注释里写出注册
+    /// 声明串也不会假命中（旧的「注释不得写完整声明串」约束已由掩码兜住）；`concat!` 拆分
+    /// 判据字面量保留作第二道保险（新旧扫描器都不自数）。
     #[test]
     fn all_match_arm_lists_every_variant_not_wildcard() {
-        let src = include_str!("protocol.rs");
+        let src = crate::src_scan::code_only(include_str!("protocol.rs"));
         let start = src
             .find(concat!("pub(crate) const ALL: [Family; ", "10] = match"))
             .expect("`Family::ALL` 必须是穷尽 match 的产物（不是裸数组字面量）");
@@ -300,8 +301,11 @@ pub(crate) mod tests {
     ///
     /// 返回顺序 = 调用点顺序，**不去重**（同族写两遍由 `assert_family_wired_once` 的
     /// 「恰好 1 处」断言红，且 `unreachable_patterns` 会同时抬高 `^warning:` 计数）。
-    fn family_dispatch_wiring() -> Vec<(&'static str, &'static str)> {
-        let src = include_str!("protocol.rs");
+    ///
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）：注释里写一行 `Vehicle => x_api`
+    /// 不会再被当成接线声明（假红/假绿都被掩掉）。
+    fn family_dispatch_wiring() -> Vec<(String, String)> {
+        let src = crate::src_scan::code_only(include_str!("protocol.rs"));
         let head = src.find("\n    pub(crate) fn entry(self").expect("本文件里必须有一个 fn entry(self 定义");
         let body = &src[head..];
         let end = body
@@ -312,7 +316,7 @@ pub(crate) mod tests {
             body.contains("family_dispatch!("),
             "entry 必须经 family_dispatch! 接线（8 个实体族臂已宏化；把臂抄回去 = 回退成 8 行样板）"
         );
-        let mut wiring: Vec<(&'static str, &'static str)> = Vec::new();
+        let mut wiring: Vec<(String, String)> = Vec::new();
         for line in body.lines() {
             let line = line.trim();
             let Some((family, module)) = line.split_once(" => ") else {
@@ -325,7 +329,7 @@ pub(crate) mod tests {
             if !module.ends_with("_api") {
                 continue;
             }
-            wiring.push((family, module));
+            wiring.push((family.to_string(), module.to_string()));
         }
         wiring
     }
@@ -341,16 +345,16 @@ pub(crate) mod tests {
     /// needle 用 `format!` 在**运行期**拼出 ⇒ 源码里不出现 `<module>::dispatch` 全字面量，
     /// 本测试不会把自己数进去（旧版用 `concat!` 是同一目的）。
     fn assert_family_wired_once(family: &str, module: &str) {
-        let src = include_str!("protocol.rs");
+        let src = crate::src_scan::code_only(include_str!("protocol.rs"));
         let direct = format!("{module}::dispatch");
         assert_eq!(
             src.matches(direct.as_str()).count(),
             0,
             "{module} 入口在本文件里不得再有直调：实体族的接线只经 family_dispatch! 声明一处"
         );
-        let hits: Vec<&str> = family_dispatch_wiring()
+        let hits: Vec<String> = family_dispatch_wiring()
             .into_iter()
-            .filter(|(f, _)| *f == family)
+            .filter(|(f, _)| f == family)
             .map(|(_, m)| m)
             .collect();
         assert_eq!(
@@ -496,25 +500,25 @@ pub(crate) mod tests {
     /// 表级不变量：路由由族表派生（`dispatch` 体遍历 `Family::ALL` 并逐族 `claims`），
     /// 且顶层分派**不再**用平级 `or_else` 钩子链。
     ///
-    /// needle 用 `concat!` 在编译期拼出 ⇒ 源码里不出现该完整字面量，本测试不会数到自己
-    /// （本段注释同样刻意不写出完整形态，否则 `include_str!` 会把注释数进去）。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）：注释/字符串里写 needle
+    /// 既不会假红也不会假绿（旧版只靠 `concat!` 防自数，注释仍计进 `matches`）。
     ///
     /// 可失败性：把 `dispatch` 的兜底臂恢复成 7 个链式钩子 ⇒ 计数 7 ≠ 0 ⇒ 红；
     /// 把查表换成别处的手写路由表（函数体不再出现 `Family::ALL` / `claims(`）⇒ 第二、三条断言红。
     #[test]
     fn dispatch_uses_family_tables_and_has_no_or_else_chain() {
         let src = include_str!("protocol.rs");
-        let chain_marker = concat!(".or", "_else(");
         assert_eq!(
-            src.matches(chain_marker).count(),
+            or_else_chain_hits(src),
             0,
             "顶层分派不得再用平级 or_else 钩子链（表驱动分派取代它）"
         );
 
+        let code = crate::src_scan::code_only(src);
         let head = concat!("fn dispatch(", "req: &str");
-        let start = src.find(head).expect("本文件里找不到顶层 dispatch 定义");
-        let end = start + src[start..].find("\n}").expect("dispatch 之后没有顶格收尾括号");
-        let body = &src[start..end];
+        let start = code.find(head).expect("本文件里找不到顶层 dispatch 定义");
+        let end = start + code[start..].find("\n}").expect("dispatch 之后没有顶格收尾括号");
+        let body = &code[start..end];
         assert!(
             body.contains("Family::ALL"),
             "dispatch 函数体必须遍历 Family::ALL（族路由由族表派生，不能是摆设常量）"
@@ -525,15 +529,40 @@ pub(crate) mod tests {
         );
     }
 
+    /// 只数 `src` **代码**里 `.or_else(` 的出现次数（注释与字符串先经 `src_scan::code_only`
+    /// 掩成空格）。
+    fn or_else_chain_hits(src: &str) -> usize {
+        crate::src_scan::code_only(src).matches(concat!(".or", "_else(")).count()
+    }
+
+    /// T-1029：`or_else` 链扫描器只认**代码**里的 needle —— 注释/字符串里的同形文本
+    /// 既不假红（旧扫描把注释数进去），也不假绿（拿注释/串里的文本冒充违规）。
+    ///
+    /// 本测试源码自身就写着 `.or_else(` 字面量：它必须仍让
+    /// `dispatch_uses_family_tables_and_has_no_or_else_chain` 全身而退（掩码生效）。
+    #[test]
+    fn or_else_chain_scan_ignores_comments_and_strings_but_catches_code() {
+        assert_eq!(
+            or_else_chain_hits("// x.or_else(|| y)\n/* .or_else( */ let s = \".or_else(\";"),
+            0,
+            "注释与字符串里的 .or_else( 不得计入（否则改注释就假红）"
+        );
+        assert_eq!(
+            or_else_chain_hits("result\n    .or_else(|| hook())\n    .or_else(|| other())"),
+            2,
+            "真代码里的 .or_else( 必须照旧计入（判据不恒绿）"
+        );
+    }
+
     /// AC2 第 2 条：本文件对结果族入口的**字面命中数必须恰好为 1**。
     ///
     /// 口径同前 8 个族（M2 T-204 起）：防有人为了「确保生效」再补一个钩子/分支。
-    /// needle 用 `concat!` 在编译期拼出来 ⇒ 源码里**不出现**该完整字面量，
-    /// 否则本测试会把自己数成第 2 处（假命中）。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）⇒ 注释/字符串里提到入口名
+    /// 不会虚增命中；needle 仍用 `concat!` 拼出（双保险）。
     #[test]
     fn result_family_entry_appears_exactly_once_this_file() {
         let needle = concat!("result_api", "::dispatch");
-        let src = include_str!("protocol.rs");
+        let src = crate::src_scan::code_only(include_str!("protocol.rs"));
         assert_eq!(
             src.matches(needle).count(),
             1,
@@ -966,7 +995,9 @@ pub(crate) mod tests {
     /// 1. 生产段边界 = `#[cfg(test)]` + `mod tests` **行对**（不是字符串切分，见
     ///    [`production_lines`]）。
     /// 2. 跳过空行与 `//` 注释行（文档注释大量逐字引用失败串，不跳过全是假红）；注释**之后**
-    ///    的代码若还有字面量，照常判定。
+    ///    的代码若还有字面量，照常判定。扫描前先经 `src_scan::mask_comments` 把注释掩成空格
+    ///    （T-1029）⇒ 注释里的 `r#"` / `'"'` 形态不再触发下面两条盲区断言（假红），
+    ///    注释里的「失败」串也不会被当成生产字面量；字符串字面量**原样保留**供字面量扫描。
     /// 3. 字面量按逐字符扫提取，`concat!` 拆分同样被抓（见 [`string_literals`]）。
     /// 4. 合法归属 = 前缀表块内的 `pub const …: &str = "…";` 且文本已登记；其余「前缀形态」
     ///    字面量一律违规；内层正文豁免（见 [`is_prefix_shaped`]）。
@@ -981,8 +1012,9 @@ pub(crate) mod tests {
     fn no_production_failure_literal_outside_prefix_declarations() {
         let mut violations: Vec<String> = Vec::new();
 
-        for (file, src, table) in PREFIX_SCAN_TARGETS {
-            let lines = production_lines(file, src);
+        for (file, raw, table) in PREFIX_SCAN_TARGETS {
+            let masked = crate::src_scan::mask_comments(raw);
+            let lines = production_lines(file, &masked);
 
             let production: String =
                 lines.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");

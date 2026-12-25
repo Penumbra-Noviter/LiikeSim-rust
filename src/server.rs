@@ -2206,11 +2206,14 @@ mod tests {
     /// `accept_loop`，单测不拉起真实服务；审查实测过，把 `serve` 改成 `resolve_result_dir(None)`
     /// 既有单测仍全绿 —— 接线层外部由 `tools/proto_smoke.py --result-dir` 注入并读回落盘文件兜底。
     ///
+    /// 扫描面先经 `src_scan::code_only` 掩掉注释/字符串（T-1029）：这是正向 `.contains` 判据，
+    /// 注释里写一句同样的调用名不再能冒充接线（假绿已修）。
+    ///
     /// 可失败性：`serve` 改 `resolve_result_dir(None)` ⇒ 本测试红。
     #[test]
     fn serve_wires_result_dir_through_resolve_result_dir() {
         // 工作区是 CRLF、git 对象是 LF：先归一化换行，区间收尾才能用 `\n}\n` 匹配。
-        let src = include_str!("server.rs").replace("\r\n", "\n");
+        let src = crate::src_scan::code_only(include_str!("server.rs")).replace("\r\n", "\n");
         let start = src.find("pub fn serve(").expect("找不到 `pub fn serve(` 定义");
         let end = start
             + src[start..]

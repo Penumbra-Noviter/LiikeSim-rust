@@ -519,15 +519,17 @@
     #[test]
     fn production_source_has_no_unbounded_app_request_queue() {
         // TD-289 / T-1020；T-1024 拆分后扫描全部生产子模块（测试模块自身不在扫描面）。
-        // 构造字符串避免本测试自己命中字面量。
+        // 扫描前经 `src_scan::code_only` 掩掉注释/字符串（T-1029：注释里提到这两个名字不假红）；
+        // 构造字符串避免本测试自己命中字面量（双保险）。
         let forbidden_field = ["app_", "requests"].concat();
         let forbidden_enum = ["App", "Request"].concat();
-        for (name, src) in [
+        for (name, raw) in [
             ("wireless_mac.rs", include_str!("../wireless_mac.rs")),
             ("mac.rs", include_str!("mac.rs")),
             ("app.rs", include_str!("app.rs")),
             ("channel.rs", include_str!("channel.rs")),
         ] {
+            let src = crate::src_scan::code_only(raw);
             assert!(
                 !src.contains(&forbidden_field),
                 "{name} 不得保留无界请求队列字段 {forbidden_field}"

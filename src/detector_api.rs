@@ -1344,11 +1344,11 @@ mod tests {
     /// 这是 AC 抓不到的那一类错误（「列表为空就返回 `{}`、否则报错」这种**二分支**写法，
     /// 能让 mc1/mc2 全绿但结构已错）⇒ 只能靠源码计数钉住。
     ///
-    /// needle 全部用 `concat!` 拼，且**本注释不得出现那条判据的完整字面量** ——
-    /// `include_str!` 会把注释也读进来，否则测试会匹配到自己（自数 ⇒ 假红）。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）⇒ 注释/字符串里写到 needle
+    /// 不再虚增命中；needle 仍用 `concat!` 拼出（双保险）。
     #[test]
     fn degenerate_commands_share_exactly_one_empty_speed_table() {
-        let src = include_str!("detector_api.rs");
+        let src = crate::src_scan::code_only(include_str!("detector_api.rs"));
         assert_eq!(
             src.matches(concat!("static SPEED_SAMPLE", "_TABLE: BTreeMap")).count(),
             1,
@@ -1370,7 +1370,7 @@ mod tests {
             "getAll 必须经唯一入口读一次"
         );
         // 反向判据：不得用「列表空否」直接分支（那正是票面点名的错误形态）。
-        // needle 同样用 `concat!` 拼 —— 否则本测试会匹配到**自己源码里的这个字面量**（自数）。
+        // needle 仍用 `concat!` 拼（掩码之外的第二道保险，防实现回退时自数）。
         assert!(
             !src.contains(concat!("if list", ".is_empty()")),
             "不得用「列表是否为空」直接分支实现两条退化命令"

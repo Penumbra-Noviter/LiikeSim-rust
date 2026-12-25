@@ -171,6 +171,12 @@
 - `get_rsu_received_bsms_projects_messages_attributes_and_status`
 - `bsm_cursor_is_exclusive_and_next_sequence_holds_when_no_new_messages`
 
+#### `src/lib.rs`
+
+- `mask_comments_blanks_comments_but_keeps_strings_and_offsets`
+- `code_only_blanks_comments_and_every_string_literal_form`
+- `mask_handles_crlf_and_unterminated_comments_at_eof`
+
 #### `src/main.rs`
 
 - `serve_args_missing_value_is_rejected_for_every_valued_flag`
@@ -512,6 +518,7 @@
 - `family_command_tables_have_no_duplicate_command_names`
 - `every_command_name_is_claimed_by_exactly_one_family`
 - `dispatch_uses_family_tables_and_has_no_or_else_chain`
+- `or_else_chain_scan_ignores_comments_and_strings_but_catches_code`
 - `result_family_entry_appears_exactly_once_this_file`
 - `every_protocol_failure_prefix_is_registered_and_verbatim`
 - `every_family_prefix_table_matches_its_constant`
@@ -1284,5 +1291,5 @@
 - `placement_keeps_upstream_edge_on_connector_phase`
 - `next_edge_id_falls_back_to_minus_one`
 
-共 **1097** 个测试。
+共 **1101** 个测试。
 <!-- doc_sync:end -->
