@@ -12,6 +12,24 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 251（2026-12-25）—— 多场景独立评价（T-1052，缩小范围）
+
+基线 `14c8c39`；提交见 `git log --grep T-1052`。用户拍板：先做多场景独立评价，不重训 DQN；多场景 RL/训练方法复验拆 T-1058。
+
+**实现**
+- 新增 `benchmarks/vsl/scenario_eval.py`：从 `scenarios/catalog.json` 选场景，调用现有 `policy_runner.py` 跑 `fixed:108` 与 `feedback:14:17`，输出逐场景 `summary.json` 与聚合 `mean_reward`；不覆盖已有输出。
+- 实测 `val-base-d0-i7`（validation，114 窗）：fixed108 `mean_reward=-6.685663736732272`；feedback 14-17 `-12.691692988088317`；单场景证据，不外推多场景结论。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python benchmarks/vsl/scenario_eval.py --out .scratch/t1052-eval --scenarios val-base-d0-i7 --port 7310` | exit 0；两策略各 1 回合、114 窗 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1052/final-gate.txt` |
+
+**否证清单 / 边界**
+- 仅 1 个 validation 场景、无 DQN 训练；feedback 在该场景低于 fixed108，不得外推“反馈无效”或“多场景 RL 无效”。
+- 未改训练程序/协议/内核；`scenario_eval.py` 只是独立评价编排，训练复验仍待 T-1058。
+
 ## 批次 250（2026-12-25）—— 当前地图+多场景实验模板（T-1051，缩小范围）
 
 基线 `a24ce16`；提交见 `git log --grep T-1051`。用户拍板：先做当前地图+多场景；任意路网接入后续扩展。
