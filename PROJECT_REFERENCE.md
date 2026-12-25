@@ -10,9 +10,10 @@
 ## 1. 项目定位
 
 LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：复刻 7000 端口 socket 协议，
-让 `训练程序/main.py` **零改动**接入，跑 baseline / train 闭环。当前以 socket 服务形态交付；
-**2026-12-19 起取消「不做 GUI」项目定位**：GUI（含编辑器类能力）不再作为项目排除项，
-当前尚未实现、后续按需演进。
+让 `训练程序/main.py` **零改动**接入，跑 baseline / train 闭环。交付形态 = **socket 服务 + 独立 GUI**
+（`gui/`：查看器、运行控制、结果分析、路网编辑器、实验任务面板）。
+**2026-12-19 起取消「不做 GUI」项目定位**（ADR-12）：GUI 主链已交付，剩余编辑/拓扑能力按需演进
+（现状与缺口见 `research/gui-gap-and-roadmap-2026-12-21.md`）。
 
 - **逆向事实源**：`<RS>`（外部逻辑根目录，映射与说明见 `wiki/reverse-map.md`；锚点见 §7）
 - **目标路网**：`ramp_merge_2_zadao_highM.xml`（主链 1→2→3→4 + 匝道 5，3 车道合流）
@@ -62,11 +63,11 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：复刻 700
 |---|---|---|---|
 | `VehiclePropertyService:575`、`CarInputService:482` | 强制 3 种基础车型（小/中/大按 ratio） | 读**自定义** `vehiclePropertyList` | **完整支持自定义车型**（多属性维度，按 XML 实际内容） |
 | `NodeEditController:249` | 连接器表**无**「左转区 / 左转区长」列 | 有 `leftTrunArea` / `leftTrunLength` | **完整支持**这两个路网字段及其转向行为 |
-| `RootController:403` | 无「路网文件加密/解密」菜单 | 有该菜单 | 加密/解密的**文件格式**照旧支持（`network.rs` 解包 base64 包装 XML 即此项）；**GUI 菜单本身当前未实现**——当前交付形态是无 GUI 的 socket 服务，GUI 不再作为排除项（后续按需补齐）；这不是「因限制砍功能」 |
-| `CarInputService:534` | 保存 XML **不写**车辆属性 | 写 | 当前交付形态是 **socket 服务**（读路网 + 跑仿真 + 应答 socket），路网编辑器/保存 XML 尚未实现 ⇒ 无「保存 XML」命令面；GUI/编辑器不再作为排除项，后续需要时按研究版口径写全 |
+| `RootController:403` | 无「路网文件加密/解密」菜单 | 有该菜单 | 加密/解密的**文件格式**与 **GUI 加密/解密对话框**均已实现（`network.rs` 解包 base64 包装 XML + `gui/src/netfile.rs` 复刻原版对话框语义）；这不是「因限制砍功能」 |
+| `CarInputService:534` | 保存 XML **不写**车辆属性 | 写 | GUI 路网编辑器已实现保存/另存为（`NetworkEditModel` 校验写回）；车辆输入 `<carInput>` 十属性可编辑，嵌套 `<vehicleProperties>` 原样保留并随 XML 写回（不编辑/不重建）；独立车型模板与「保存/重置车型参数配置」不实现（产品裁决，见 `research/gui-gap-and-roadmap-2026-12-21.md` §八） |
 
-> **第 3、4 行的判据**：它们当前「未实现」是**交付形态**（当前仅 socket 服务，GUI/编辑器尚未提供）所致，
-> **不是**「因为教育版没有所以不做」；**2026-12-19 起 GUI 不再作为项目排除项**，若后续补齐 GUI/编辑器，须按研究版能力实现。
+> **第 3、4 行的现状**：第 3 行已由 GUI 加密/解密对话框实现（`gui/src/netfile.rs`）；第 4 行已有 GUI 路网编辑器与保存 XML，车辆输入十属性可编辑、嵌套 `<vehicleProperties>` 原样保留（独立车型模板/全局车型参数配置不实现，见 `research/gui-gap-and-roadmap-2026-12-21.md` §八）。
+> 两项均**不是**「因为教育版没有所以不做」；**2026-12-19 ADR-12 起 GUI/编辑器已不再作为项目排除项，主链已交付，剩余能力按需演进**。
 
 **功能范围不因本节收缩**：socket 协议面仍是 §2.3 的 68 条命令全集；
 M2–M6 路线图（31 条）按原计划推进，**不得**以「教育版没有」为由跳过任何一条。
@@ -292,7 +293,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 | 61 | 合流队列收录「已落地下游 0–30 m 车」（比源码宽；批次 34 判负，仅补记账；`LS_ZIP_ZONE` 的「源码字面」只对上游成立） |
 | 62 | 换道安全闸门前车侧减速能力取前车 `maxDecel`（源码取本车；单车型零绑定，latent） |
 | 63 | 投放初速未按车道限速封顶（源码 `desSpeed=30`；频率极低、方向不可测 ⇒ 登记不实现） |
-| 64 | 需求/投放/入口层 6 处 latent 差异（连接器相位占位、多 `carInput` 覆盖、车长硬编码 5.0、`duration.max(1.0)`、投放抽样与 LC 共流 RNG、应急车道未建模）——本路网绑定 0；**第 6 子项（应急车道）当前「XML 装载不可达」**：`emergency` 属性只存在于 GUI 内存模型、从不落盘（`XMLUtils` 读写零命中、`TollStationService` 不写），当前 XML/无 GUI 装载读回 false；2026-12-19 起 GUI 不再排除，补齐 GUI/编辑器时须按原版实现该内存属性通道；前 3 项已有默认关开关并按批次 107 合成网 A/B 复核保持默认关（详见 `reference/known-differences.md` #64） |
+| 64 | 需求/投放/入口层 6 处 latent 差异（连接器相位占位、多 `carInput` 覆盖、车长硬编码 5.0、`duration.max(1.0)`、投放抽样与 LC 共流 RNG、应急车道 XML 不落盘）——本路网绑定 0；**第 6 子项（应急车道）**：`emergency` 属性只存在于 GUI 内存模型、从不落盘（`XMLUtils` 读写零命中、`TollStationService` 不写）；**GUI 路网编辑器已实现该内存通道**（勾选时写 `inputLeftLine/inputRightLine` 并即时驱动仿真核；XML 重载读回 false 与原版同构）；仿真核「当前车道关/应急」闸门已在批次 87 / TD-150 落地；前 3 项已有默认关开关并按批次 107 合成网 A/B 复核保持默认关（详见 `reference/known-differences.md` #64） |
 | 65 | 通信/统计层 2 处口径差（VSL 目标变化不向在区车重施=亚秒迟滞；BSM `speedMs`=纵向链速≠位移差分）——对 7 项轨迹零影响 |
 
 ## 5. 基准数据

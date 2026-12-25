@@ -524,8 +524,8 @@
       批次 87（TD-150）落地（`lane_open` 只查开闭覆盖层，默认无覆盖层 ⇒ 与 `emergency` 恒 `false` 等价）。
       **判据**：`git grep -n emergency <RS>\decompiled` 里仿真核命中只在 `LaneDto` / `VehicleManagement` /
       仿真实体 `Lane`，落盘路径（`XMLUtils` / `TollStationService`）零命中。
-      ⇒ **当前实现登记为「XML 装载不可达」**（当前仅 socket 服务、无 GUI 输入路径，flag 恒 false），不是 latent 行为差、当前无 A/B 意义。
-      **2026-12-19 起 GUI 不再作为项目排除项**：若后续补齐 GUI/收费站编辑器，须按原版实现「应急车道」内存属性及仿真核消费路径（见 `PROJECT_REFERENCE.md` §2.0.2 / ADR-12）。
+      ⇒ **当前实现登记为「XML 装载不可达」**：XML 装载路径的 `emergency` 恒 false，不是 latent 行为差、XML 装载路径无 A/B 意义。
+      **GUI 路网编辑器已实现该内存通道**（`gui/src/road_editor.rs` 的应急车道勾选：写 `inputLeftLine`/`inputRightLine` 并即时驱动仿真核，`emergency` 不落盘）；这是原版同构行为（见 `PROJECT_REFERENCE.md` §2.0.2 / #64 / ADR-12）。
 
 65. **通信 / 统计层 2 处口径差（对 7 项轨迹零影响）**（批次 88 第二轮审计 audit-rsu，只读）：
     - **VSL 目标「变化」不向已在区车重施**：源码 `OBUAppLayer.java:53-58` 每 1 s 广播按「值变化」重施；

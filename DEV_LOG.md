@@ -12,6 +12,27 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 237（2026-12-25）—— GUI 文档口径修正（T-1041）
+
+基线 `0d1dc68`；提交见 `git log --grep T-1041`。
+
+**动机与改动**
+- 用户指出 `PROJECT_REFERENCE.md` §2.0.2 第 3/4 行仍写「GUI 菜单未实现 / 路网编辑器尚未实现 / 当前交付形态是无 GUI 的 socket 服务」，与 ADR-12 及当前 `gui/` 实现不一致。
+- 修正当前事实口径：`PROJECT_REFERENCE.md` §1（交付形态 = socket 服务 + 独立 GUI）、§2.0.2 第 3/4 行及说明（加密/解密对话框、路网编辑器/保存 XML、车辆输入十属性可编辑且 `<vehicleProperties>` 原样保留；独立车型模板/全局参数配置按产品裁决不实现）、§4 #64（应急车道 GUI 内存通道已实现，XML 不落盘与原版同构）。
+- 同步 `reference/known-differences.md` #64 与 `reference/known-differences-1-20.md` #8（信号灯色 GUI 渲染已实现）；ADR-12 决策记录保留当时语境，不改历史正文。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python scripts/doc_sync.py --check` | exit 0 |
+| `python scripts/doc_standards_check.py --check` | exit 0 |
+| `python scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | exit 0 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/gui-doc-consistency-20261225/final-gate.txt` |
+
+**否证清单 / 边界**
+- 仅改文档事实口径，不改代码/测试/门禁/验收数字；ADR-12 历史决策记录不改写，仅更新现行事实文档。
+- 不扩大范围：未处理 `research/experiment-readiness-2026-12-24.md` 等带「立项时快照」声明的历史研究记录。
+
 ## 批次 236（2026-12-25）—— TD-303 消费：AGENTS.md §4/§6 历史外迁（T-1040）
 
 基线 `f8c6049`；提交见 `git log --grep T-1040`。
