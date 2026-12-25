@@ -12,6 +12,25 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 257（2026-12-26）—— 信号灯头派生只读表（T-1062，缩小范围）
+
+基线 `b449882`；提交见 `git log --grep T-1062`。
+
+**实现**
+- `road_editor.rs` 抽出 `phase_state_light(state, link_index)`（字符越界/非法返回 None），`phase_state_preview` 复用。
+- 连接器面板新增「信号灯头表（派生只读，不写 XML）」：遍历 model connectors（nodeId>0、linkIndex>0），按同节点 signalTimings 列出各相位 `phaseNo:color`；无相位提示。
+- 原版 `SignalHeadSign` 为运行期挂在 connector 上的视图对象，无独立 `signalHeads` XML；本票不新增 XML 契约/模型，不改协议/G1。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 295 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1062/final-gate.txt` |
+
+**否证清单 / 边界**
+- 派生只读不等于「独立 signalHeads XML 增删改查」；若未来产品要求新增 XML 段，须另立 ADR。
+- 不改模型/信号/协议/G1；非法 nodeId/缺失字符不 panic。
+
 ## 批次 256（2026-12-26）—— PhaseState 灯头只读预览（T-1060，缩小范围）
 
 基线 `1bcfaf2`；提交见 `git log --grep T-1060`。用户选择先做 PhaseState 只读预览；独立信号灯头实体表拆 T-1062。

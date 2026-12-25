@@ -4732,6 +4732,20 @@ impl RoadEditor {
 
 }
 
+/// 单个 `phaseState` 字符 → 灯头颜色（派生只读）。
+pub(crate) fn phase_state_light(state: &str, link_index: i32) -> Option<&'static str> {
+    if link_index <= 0 {
+        return None;
+    }
+    let ch = state.chars().nth((link_index - 1) as usize)?;
+    Some(match ch {
+        'G' => "green",
+        'Y' => "yellow",
+        'R' => "red",
+        _ => "off",
+    })
+}
+
 /// PhaseState 灯头只读预览：按同节点 connector 的 `linkIndex` 升序取 `phaseState` 对应字符。
 pub(crate) fn phase_state_preview(
     model: &liikesim_rs::network_edit::NetworkEditModel,
@@ -4748,17 +4762,10 @@ pub(crate) fn phase_state_preview(
         .collect();
     links.sort_unstable();
     links.dedup();
-    let chars: Vec<char> = timing.phase_state.chars().collect();
     let mut out = Vec::new();
     for link in links {
-        let Some(&ch) = chars.get((link - 1) as usize) else {
+        let Some(color) = phase_state_light(&timing.phase_state, link) else {
             continue;
-        };
-        let color = match ch {
-            'G' => "green",
-            'Y' => "yellow",
-            'R' => "red",
-            _ => "off",
         };
         out.push((link, color));
     }

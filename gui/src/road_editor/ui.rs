@@ -559,6 +559,55 @@ impl RoadEditor {
                         });
                     }
                 }
+                if !session.model.connectors().is_empty() && !session.signal_timings.is_empty() {
+                    ui.separator();
+                    egui::CollapsingHeader::new("信号灯头表（派生只读，不写 XML）")
+                        .id_salt("road_editor_signal_heads")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            for conn in session.model.connectors() {
+                                if conn.node_id <= 0 || conn.link_index <= 0 {
+                                    continue;
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(format!(
+                                        "节点{} L{}: {}:{}→{}:{}",
+                                        conn.node_id,
+                                        conn.link_index,
+                                        conn.from_edge,
+                                        conn.from_lane,
+                                        conn.to_edge,
+                                        conn.to_lane
+                                    ));
+                                    let mut shown = false;
+                                    for timing in &session.signal_timings {
+                                        let Ok(node_id) = timing.node_id.trim().parse::<i32>() else {
+                                            continue;
+                                        };
+                                        if node_id != conn.node_id {
+                                            continue;
+                                        }
+                                        let color =
+                                            crate::road_editor::phase_state_light(&timing.phase_state, conn.link_index);
+                                        let rgb = match color {
+                                            Some("green") => egui::Color32::from_rgb(70, 210, 120),
+                                            Some("yellow") => egui::Color32::from_rgb(240, 200, 60),
+                                            Some("red") => egui::Color32::from_rgb(235, 80, 80),
+                                            _ => egui::Color32::GRAY,
+                                        };
+                                        ui.colored_label(
+                                            rgb,
+                                            format!("相位{}:{}", timing.phase_no, color.unwrap_or("off")),
+                                        );
+                                        shown = true;
+                                    }
+                                    if !shown {
+                                        ui.small("无同节点相位");
+                                    }
+                                });
+                            }
+                        });
+                }
             });
 
             session.ui_nmv(ui, &mut table_flags, &mut draft_table_changed);
