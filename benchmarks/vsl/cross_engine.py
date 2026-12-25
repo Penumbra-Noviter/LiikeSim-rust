@@ -170,27 +170,21 @@ def run_task(
                           "-jar", str(jar)]
             server_env = env
             client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), "--time_step", str(timing["time_step"]),
+                      "--net", str(net), *pc.timing_cli_args(),
                       "--simulator_dir", str(jar.parent), "--simulator_jar", str(jar),
                       "--socket_port", str(port), "--fixed_speed_limit", str(task["speed_kmh"]),
-                      "--throughput_edge", str(timing["throughput_edge"]), "--device", "cpu",
-                      "--seed", str(client_seed), "--max_episode", "1",
-                      "--max_sim_time", str(timing["max_sim_time"]),
-                      "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
-                      "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
+                      "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
+                      "--output", str(folder)]
         else:
             server_cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
                           "--dt", str(timing["time_step"])]
             server_env = env if task["seed"] == "default" else dict(env, LS_SEED=task["seed"])
             client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), "--time_step", str(timing["time_step"]),
+                      "--net", str(net), *pc.timing_cli_args(),
                       "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
                       "--fixed_speed_limit", str(task["speed_kmh"]),
-                      "--throughput_edge", str(timing["throughput_edge"]), "--device", "cpu",
-                      "--seed", str(client_seed), "--max_episode", "1",
-                      "--max_sim_time", str(timing["max_sim_time"]),
-                      "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
-                      "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
+                      "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
+                      "--output", str(folder)]
         meta = dict(case=[task["demand_pct"], task["seed"], task["speed_kmh"]],
                     repeat=task.get("repeat", 1), task_id=task["task_id"], engine=engine,
                     server=server_cmd, client=client, net_sha256=_hash(net))

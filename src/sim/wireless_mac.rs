@@ -2189,6 +2189,7 @@ mod app_tests {
     use super::*;
     use crate::network::{Network, RadioConfig};
     use crate::sim::test_support::*;
+    use crate::sim::vsl::PhyVslState;
     use crate::sim::wireless::DEFAULT_WIRELESS_SEED;
     use crate::sim::{Landing, SimConfig, VehicleParams, DEFAULT_SIM_SEED};
 
@@ -2358,6 +2359,18 @@ mod app_tests {
         assert!(sim.vsl.phy_vsl.get("v1").is_none(), "出区后 10 Hz 回调清出逐车 VSL 状态");
         assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&30.0), "共享车型上限恢复 base");
         assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_obu_vsl, 1, "清出不计新交付");
+    }
+
+    #[test]
+    fn phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu() {
+        let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+        sim.vsl.phy_vsl.insert(
+            "v1".to_string(),
+            PhyVslState { current_vsl_limit_kmh: Some(60.0), active_vsl_source: true },
+        );
+        sim.vehicles.get_mut("v1").expect("vehicle").params.load_obu = false;
+        sim.sync_wireless_mac_nodes();
+        assert!(sim.vsl.phy_vsl.is_empty(), "M3 同步时离网/无 OBU 车必须清出逐车 VSL 状态");
     }
 
     #[test]

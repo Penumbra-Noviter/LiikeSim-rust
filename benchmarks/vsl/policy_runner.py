@@ -165,12 +165,8 @@ def _trainer_env(net_path: Path, port: int, out: Path, args: argparse.Namespace)
     from env.LiikesimEnv import LiikeSimEnv
     argv = [
         "--mode", "fixed", "--net", str(net_path), "--socket_port", str(port),
-        "--socket_timeout", "100", "--time_step", str(DEFAULT_TIMING["time_step"]),
-        "--sample_interval", "1", "--ctr_period", str(DEFAULT_TIMING["ctr_period"]),
-        "--max_sim_time", str(DEFAULT_TIMING["max_sim_time"]),
-        "--preheat", str(DEFAULT_TIMING["preheat"]),
-        "--init_speed", str(DEFAULT_TIMING["init_speed"]), "--fixed_speed_limit", "108",
-        "--throughput_edge", str(DEFAULT_TIMING["throughput_edge"]), "--device", "cpu",
+        "--socket_timeout", "100", *pc.timing_cli_args(),
+        "--sample_interval", "1", "--fixed_speed_limit", "108", "--device", "cpu",
         "--seed", str(args.client_seed),
         "--simulator_dir", str(Path(args.simulator_dir).resolve(strict=True)),
         "--output", str(out), "--max_episode", "1",

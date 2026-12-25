@@ -267,13 +267,10 @@ def _run_task(
         server = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
                   "--dt", str(timing["time_step"])]
         client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed", "--net", str(net),
-                  "--time_step", str(timing["time_step"]), "--simulator_dir", str(args.simulator_dir),
-                  "--socket_port", str(port),
-                  "--fixed_speed_limit", str(speed), "--throughput_edge", str(timing["throughput_edge"]),
+                  *pc.timing_cli_args(), "--simulator_dir", str(args.simulator_dir),
+                  "--socket_port", str(port), "--fixed_speed_limit", str(speed),
                   "--device", "cpu", "--seed", str(record["config"]["client_seed"]),
-                  "--max_episode", "1", "--max_sim_time", str(timing["max_sim_time"]),
-                  "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
-                  "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
+                  "--max_episode", "1", "--output", str(folder)]
         meta = dict(
             demand_seed=record["config"]["demand_seed"],
             client_seed=record["config"]["client_seed"],
@@ -335,7 +332,8 @@ def main() -> int:
     """Start an isolated matrix. Refuse to overwrite any previous output."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--jobs", type=int, default=3, choices=range(1, 13))
+    jobs_low, jobs_high = pc.integer_bounds("jobs")
+    p.add_argument("--jobs", type=int, default=3, choices=range(jobs_low, jobs_high + 1))
     p.add_argument("--port", type=int, default=7210)
     p.add_argument("--plan", type=Path, default=None,
                    help="JSON plan selecting a subset of tasks (ADR-22)")

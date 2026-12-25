@@ -51,10 +51,18 @@ class TestRunContract(TestCase):
                 self.waited = True
                 return 0
 
+        class _Log:
+            def __init__(self) -> None:
+                self.closed = False
+            def close(self) -> None:
+                self.closed = True
+
         proc = _Proc()
+        log = _Log()
         with TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "server.log"
-            with patch.object(rc, "port_open", return_value=False), \
+            with patch.object(Path, "open", return_value=log), \
+                    patch.object(rc, "port_open", return_value=False), \
                     patch.object(rc, "wait_for_server", side_effect=RuntimeError("not ready")), \
                     patch.object(rc, "kill_tree") as kill, \
                     patch.object(rc.subprocess, "Popen", return_value=proc):
@@ -63,8 +71,7 @@ class TestRunContract(TestCase):
                                     log_path=log_path)
                 kill.assert_called_once_with(proc)
                 self.assertTrue(proc.waited)
-            with log_path.open("rb"):
-                pass
+                self.assertTrue(log.closed, "启动失败时必须关闭日志句柄")
 
     def test_running_server_starts_and_stops_through_the_shared_seam(self) -> None:
         class _Proc:

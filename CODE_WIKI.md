@@ -103,12 +103,12 @@
 | `src/sim/vsl.rs` | 1675 |
 | `src/sim/wireless.rs` | 1203 |
 | `src/sim/wireless_mac/channel.rs` | 953 |
-| `src/sim/wireless_mac.rs` | 2432 |
+| `src/sim/wireless_mac.rs` | 2445 |
 | `src/sim/zipper.rs` | 330 |
 | `src/sim.rs` | 1203 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **73568** |
+| **合计** | **73581** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

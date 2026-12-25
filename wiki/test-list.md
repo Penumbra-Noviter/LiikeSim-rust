@@ -1192,13 +1192,14 @@
 - 2137 `ack_is_scheduled_sifs_after_data_reception_end`
 - 2154 `broadcast_queue_chains_next_frame_after_first_tx_end`
 - 2169 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
-- 2245 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
-- 2273 `network_dedup_drops_repeated_source_sequence`
-- 2294 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
-- 2330 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
-- 2363 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
-- 2392 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
-- 2410 `defer_nav_and_tx_counters_visible_through_stats_accessor`
+- 2246 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
+- 2274 `network_dedup_drops_repeated_source_sequence`
+- 2295 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
+- 2331 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
+- 2364 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
+- 2376 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
+- 2405 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
+- 2423 `defer_nav_and_tx_counters_visible_through_stats_accessor`
 
 #### `src/vehicle_api.rs`
 
@@ -1270,5 +1271,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1089** 个测试。
+共 **1090** 个测试。
 <!-- doc_sync:end -->

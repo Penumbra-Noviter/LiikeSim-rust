@@ -20,10 +20,12 @@ __all__ = [
     "TEMPLATE",
     "ENGINES",
     "SPEEDS",
+    "integer_bounds",
     "HIGHM_VOLUMES",
     "SCENARIO_SPLITS",
     "SCENARIO_ID_RE",
     "default_timing",
+    "timing_cli_args",
     "validate_timing",
     "seed_value",
     "demand_seed_value",
@@ -57,6 +59,25 @@ def _is_int(value: object) -> bool:
 def default_timing() -> dict:
     """Return the one frozen formal timing shared by plans and task records."""
     return dict(_DEFAULTS["timing"])
+
+
+def integer_bounds(name: str) -> tuple[int, int]:
+    """Return one inclusive integer bound declared in plan_defaults.json."""
+    bound = _DEFAULTS[name]
+    return int(bound["min"]), int(bound["max"])
+
+
+def timing_cli_args() -> list[str]:
+    """Return the frozen formal timing flags shared by training-client commands."""
+    timing = default_timing()
+    return [
+        "--time_step", str(timing["time_step"]),
+        "--max_sim_time", str(timing["max_sim_time"]),
+        "--preheat", str(timing["preheat"]),
+        "--ctr_period", str(timing["ctr_period"]),
+        "--init_speed", str(timing["init_speed"]),
+        "--throughput_edge", str(timing["throughput_edge"]),
+    ]
 
 
 def validate_timing(raw: object) -> dict:
@@ -108,8 +129,9 @@ def demand_seed_value(value: object, name: str) -> str:
 def client_seed(plan: dict) -> int:
     """Return the training-client PRNG seed from a plan (default 42)."""
     value = plan.get("client_seed", 42)
-    if not _is_int(value) or value < 0:
-        raise ValueError("plan.client_seed must be a non-negative integer")
+    low, high = integer_bounds("client_seed")
+    if not _is_int(value) or not low <= value <= high:
+        raise ValueError(f"plan.client_seed must be an integer in {low}..{high}")
     return value
 
 
@@ -232,9 +254,10 @@ def normalize_plan(payload: object) -> dict:
         raise ValueError(f"plan.speeds must be a non-empty subset of {SPEEDS}")
     if len(set(speeds)) != len(speeds):
         raise ValueError("plan.speeds must not repeat")
+    repeats_low, repeats_high = integer_bounds("repeats")
     repeats = payload.get("repeats", 1)
-    if not _is_int(repeats) or not 1 <= repeats <= 20:
-        raise ValueError("plan.repeats must be an integer in 1..20")
+    if not _is_int(repeats) or not repeats_low <= repeats <= repeats_high:
+        raise ValueError(f"plan.repeats must be an integer in {repeats_low}..{repeats_high}")
     client = client_seed(payload)
     timing = validate_timing(payload.get("timing", default_timing()))
 

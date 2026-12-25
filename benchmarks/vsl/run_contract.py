@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import logging
 import math
 import subprocess
 import sys
@@ -26,6 +27,8 @@ import e2e_restart_smoke as smoke
 from _spawn import no_window
 import plan_contract as pc
 import task_record as tr
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "hash_file",
@@ -176,12 +179,12 @@ class ServerProcess:
         kill_tree(self.proc)
         try:
             self.proc.wait(timeout=timeout)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("server process did not reap cleanly: %s", exc)
         try:
             self.log.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("failed to close server log: %s", exc)
         if not wait_port(self.port, False, timeout):
             raise RuntimeError(f"port {self.port} still open")
 
@@ -224,12 +227,12 @@ def start_server(
             kill_tree(proc)
             try:
                 proc.wait(timeout=10)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("server process did not reap after startup failure: %s", exc)
         try:
             log.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("failed to close server log after startup failure: %s", exc)
         raise
     return ServerProcess(proc, log, port)
 
@@ -255,8 +258,8 @@ def running_server(
     except BaseException:
         try:
             server.stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("failed to stop server after body error: %s", exc)
         raise
     else:
         server.stop()
