@@ -1799,6 +1799,9 @@ mod tests {
             DEFAULT_WIRELESS_SEED + 1,
             DEFAULT_SIM_SEED,
         );
+        // 前提（TD-291 / T-1022）：本场景无 VSL 有效区且无目标限速 ⇒ 无线种子只影响无线时序，
+        // 不触发 apply/clear 改车流轨迹；下方只比较车流轨迹字段（edge/lane/pos/speed）。
+        assert!(!a.vsl.has_zone() && a.vsl.rsu_speed_limit_kmh.is_none(), "本测试前提：VSL 不可送达");
         for _ in 0..10 {
             a.step();
             b.step();
@@ -1871,6 +1874,96 @@ mod mac_tests {
     use super::*;
     use crate::network::RadioConfig;
     use crate::sim::wireless::{DEFAULT_WIRELESS_SEED, SPEED_OF_LIGHT_MPS, WirelessMode};
+
+    fn advance_until(
+        c: &mut WirelessMacControl,
+        mut predicate: impl FnMut(&WirelessMacControl) -> bool,
+    ) -> bool {
+        for _ in 0..1000 {
+            if predicate(c) {
+                return true;
+            }
+            let Some(next) = c.events.first_key_value().map(|(&(t, _), _)| t.0) else {
+                return predicate(c);
+            };
+            c.advance_to(next + 1e-12, 0.0);
+        }
+        false
+    }
+
+    #[test]
+    fn data_retry_after_lost_ack_succeeds() {
+        // 首次 DATA 的 ACK 因 A 暂时不可闻而丢失；超时重试后恢复 A 的接收，重试帧成功完成。
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, deaf_radio())),
+                ("B", NodeKind::Obu, state(10.0, 0.0, strong_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 800);
+        c.tick_mac("A", 0.0);
+        let retry_waiting = advance_until(&mut c, |c| {
+            c.nodes["A"].mac_state == MacState::DifsWait
+                && c.nodes["A"]
+                    .processing_frame
+                    .as_ref()
+                    .is_some_and(|pf| pf.retry_count == 1)
+        });
+        assert!(retry_waiting, "必须观察到首次 ACK 丢失后的重试等待态");
+        assert_eq!(c.channel.counters.tx_started, 2, "首次 DATA + B 的 ACK 都已发送");
+        c.update_node_state("A", state(0.0, 0.0, strong_radio()));
+        c.advance_to(1.0, 0.0);
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty(), "重试成功后队列清空");
+        assert!(a.processing_frame.is_none(), "重试成功后无在途尝试");
+        assert_eq!(a.mac_state, MacState::Idle, "ACK 到达后回到 IDLE");
+        assert_eq!(
+            a.last_delivery.as_ref().expect("ACK delivery").frame.frame_type,
+            FrameType::Ack,
+            "A 最终收到 ACK"
+        );
+        assert_eq!(c.channel.counters.mac_dropped_retry, 0, "不得重试耗尽");
+        assert_eq!(c.channel.counters.tx_started, 4, "首次 DATA/ACK + 重试 DATA/ACK");
+        assert_eq!(c.nodes["B"].rx_delivered, 2, "B 两次收到 DATA");
+    }
+
+    #[test]
+    fn rts_retry_after_lost_cts_succeeds() {
+        // >1500 bit 单播走 RTS/CTS；首次 RTS 因 B 暂时不可闻而没有 CTS，恢复后重试完成整条握手。
+        let mut c = control_with(
+            &[
+                ("A", NodeKind::Obu, state(0.0, 0.0, strong_radio())),
+                ("B", NodeKind::Obu, state(10.0, 0.0, deaf_radio())),
+            ],
+            DEFAULT_WIRELESS_SEED,
+        );
+        enqueue(&mut c, "A", ReceiverSelector::Unicast("B".to_string()), 2000);
+        c.tick_mac("A", 0.0);
+        let retry_waiting = advance_until(&mut c, |c| {
+            c.nodes["A"].mac_state == MacState::DifsWait
+                && c.nodes["A"]
+                    .processing_frame
+                    .as_ref()
+                    .is_some_and(|pf| pf.retry_count == 1)
+        });
+        assert!(retry_waiting, "必须观察到首次 RTS 超时后的重试等待态");
+        assert_eq!(c.channel.counters.tx_started, 1, "只发出了首次 RTS（B 未收到 ⇒ 无 CTS）");
+        c.update_node_state("B", state(10.0, 0.0, strong_radio()));
+        c.advance_to(1.0, 0.0);
+        let a = &c.nodes["A"];
+        assert!(a.pending_data.is_empty(), "重试握手成功后队列清空");
+        assert!(a.processing_frame.is_none());
+        assert_eq!(a.mac_state, MacState::Idle);
+        assert_eq!(
+            a.last_delivery.as_ref().expect("ACK delivery").frame.frame_type,
+            FrameType::Ack
+        );
+        assert_eq!(c.channel.counters.mac_dropped_retry, 0);
+        assert_eq!(c.channel.counters.tx_started, 5, "两次 RTS + CTS + DATA + ACK");
+        assert_eq!(c.nodes["B"].rx_delivered, 2, "B 收到重试 RTS 与 DATA");
+    }
+
 
     fn strong_radio() -> RadioConfig {
         RadioConfig {
@@ -2414,6 +2507,12 @@ mod app_tests {
     fn phy_mac_seed_replays_identically_and_never_moves_trajectory() {
         let run = |seed: u64| {
             let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], seed);
+            // 前提（TD-291 / T-1022）：无 VSL 有效区且无目标限速 ⇒ 无线种子只改无线时序；
+            // 若 VSL 可送达，无线种子会经 apply/clear 改车辆行为，不能断言轨迹相同。
+            assert!(
+                !sim.vsl.has_zone() && sim.vsl.rsu_speed_limit_kmh.is_none(),
+                "本测试前提：VSL 不可送达，仅比较车流轨迹字段"
+            );
             for _ in 0..4 {
                 sim.step();
             }

@@ -1179,30 +1179,32 @@
 - 1723 `reset_restores_initial_state_and_replay_matches_fresh_sim`
 - 1770 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
 - 1793 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 1842 `empty_node_set_steps_are_harmless`
-- 1855 `production_source_has_no_unbounded_app_request_queue`
-- 1923 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
-- 1947 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
-- 1978 `unicast_small_data_direct_and_ack_completes`
-- 1995 `unicast_large_data_uses_rts_cts_ack_handshake`
-- 2015 `rts_threshold_is_strictly_greater_than_1500_bits`
-- 2026 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
-- 2050 `retry_exhaustion_drops_unicast_data_after_four_attempts`
-- 2073 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
-- 2094 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
-- 2118 `ack_is_scheduled_sifs_after_data_reception_end`
-- 2135 `broadcast_queue_chains_next_frame_after_first_tx_end`
-- 2150 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
-- 2167 `update_node_state_normalizes_bad_phy_rate_like_xml_fallback`
-- 2254 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
-- 2282 `network_dedup_drops_repeated_source_sequence`
-- 2303 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
-- 2339 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
-- 2372 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
-- 2384 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
-- 2413 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
-- 2431 `bad_phy_rate_programmatic_network_still_transmits_bsm`
-- 2458 `defer_nav_and_tx_counters_visible_through_stats_accessor`
+- 1845 `empty_node_set_steps_are_harmless`
+- 1858 `production_source_has_no_unbounded_app_request_queue`
+- 1894 `data_retry_after_lost_ack_succeeds`
+- 1931 `rts_retry_after_lost_cts_succeeds`
+- 2016 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
+- 2040 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
+- 2071 `unicast_small_data_direct_and_ack_completes`
+- 2088 `unicast_large_data_uses_rts_cts_ack_handshake`
+- 2108 `rts_threshold_is_strictly_greater_than_1500_bits`
+- 2119 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
+- 2143 `retry_exhaustion_drops_unicast_data_after_four_attempts`
+- 2166 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
+- 2187 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
+- 2211 `ack_is_scheduled_sifs_after_data_reception_end`
+- 2228 `broadcast_queue_chains_next_frame_after_first_tx_end`
+- 2243 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
+- 2260 `update_node_state_normalizes_bad_phy_rate_like_xml_fallback`
+- 2347 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
+- 2375 `network_dedup_drops_repeated_source_sequence`
+- 2396 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
+- 2432 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
+- 2465 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
+- 2477 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
+- 2506 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
+- 2530 `bad_phy_rate_programmatic_network_still_transmits_bsm`
+- 2557 `defer_nav_and_tx_counters_visible_through_stats_accessor`
 
 #### `src/vehicle_api.rs`
 
@@ -1274,5 +1276,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1093** 个测试。
+共 **1095** 个测试。
 <!-- doc_sync:end -->
