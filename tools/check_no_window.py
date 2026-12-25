@@ -37,6 +37,7 @@ from pathlib import Path
 __all__ = [
     "CALLS",
     "SELF_TEST_BLIND",
+    "SELF_TEST_ANNOTATION",
     "SELF_TEST_BLIND_CLEAN",
     "SELF_TEST_BLIND_WANT",
     "SELF_TEST_NESTED",
@@ -162,13 +163,28 @@ def _blind_spots(text: str) -> list[tuple[int, str]]:
             if is_call_func(node):
                 continue  # 本工具认得的标准调用点，交给 [`scan`] 判 `**no_window()`
             # **类型注解不算逃逸**：`-> tuple[subprocess.Popen[bytes], …]` /
-            # `x: subprocess.Popen[str] | None` 只是标注，既不是调用点也不产生别名。
-            # 真仓多个工具这么写（`m1_parity_diff` / `proto_smoke` …），误报会把门禁逼红。
-            p = parent.get(id(node))
-            if isinstance(p, ast.Subscript) and p.value is node:
+            # `x: subprocess.Popen[str] | None` / 裸 `proc: subprocess.Popen` 只是标注，
+            # 既不是调用点也不产生别名。真仓多个工具这么写（`m1_parity_diff` / `proto_smoke` …），
+            # 误报会把门禁逼红。
+            if _in_annotation(node, parent):
                 continue
             found.append((node.lineno, _seg(text, node)))
     return found
+
+
+def _in_annotation(node: ast.AST, parent: dict[int, ast.AST]) -> bool:
+    """`node` 是否位于某个类型注解内部（含下标/联合/返回注解）。"""
+    cur: ast.AST | None = node
+    while cur is not None and id(cur) in parent:
+        p = parent[id(cur)]
+        if isinstance(p, ast.arg) and p.annotation is cur:
+            return True
+        if isinstance(p, ast.AnnAssign) and p.annotation is cur:
+            return True
+        if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)) and p.returns is cur:
+            return True
+        cur = p
+    return False
 
 
 #: 判据自检样本。**运行时拼接**而非字面量：本文件必须能通过 AC2 的自指 grep
@@ -214,6 +230,16 @@ SELF_TEST_BLIND_CLEAN = (
     f'flags = getattr({_S}, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0\n'
     f"err = {_S}.STDOUT\n"
     f"proc = {_S}.Popen(cmd, stderr=err, **no_window())\n"
+)
+
+#: **必须判绿**的注解样本：裸 `Popen` 与下标/返回注解只是类型标注，不是调用点。
+SELF_TEST_ANNOTATION = (
+    f"import {_S}\n"
+    f"def f(proc: {_S}.Popen, other: list[{_S}.Popen]) -> None:\n"
+    f"    pass\n"
+    f"x: {_S}.Popen\n"
+    f"def g() -> {_S}.Popen:\n"
+    f"    pass\n"
 )
 
 #: **嵌套形态**自检样本（期末审核 Falsify #2）：`**no_window()` 挂在**内层**调用上时，
@@ -346,6 +372,18 @@ def _self_check() -> int:
     if clean != []:
         print(
             f"[FAIL] 假绿面检测过度报告：干净样本实测 {clean}，期望 []（真仓会被误判 exit 2）",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        annotated = _blind_spots(SELF_TEST_ANNOTATION)
+    except SyntaxError as exc:
+        print(f"[FAIL] 注解样本无法解析: {exc}", file=sys.stderr)
+        return 1
+    if annotated != []:
+        print(
+            f"[FAIL] 类型注解被误报为逃逸：样本实测 {annotated}，期望 []",
             file=sys.stderr,
         )
         return 1
