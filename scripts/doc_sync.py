@@ -4,7 +4,7 @@
 只维护**机械标记**（可机器复算的事实），不生成任何叙述：
 
     src_size           src/ 各文件行数（CODE_WIKI.md §1）
-    test_list          测试函数清单与位置（CODE_WIKI.md §9）
+    test_list          测试函数清单（按文件分组、不记行号；CODE_WIKI.md §9）
     env_switch_count   源码里的 `LS_*` 开关与文档登记的差异（CODE_WIKI.md §6）
     tools_count        tools/ 脚本数与文档登记的差异（CODE_WIKI.md §7）
 
@@ -49,7 +49,7 @@ MARKER_BEGIN = "<!-- doc_sync:begin {name} -->"
 MARKER_END = "<!-- doc_sync:end -->"
 
 #: 机械标记的**宿主文件**（相对仓库根）。
-#: `test_list` 单独成文件：逐项列出的函数位置会把 CODE_WIKI 正文淹没
+#: `test_list` 单独成文件：逐项列出的测试清单会把 CODE_WIKI 正文淹没
 #: （2026-12-10 文档治理分卷，见 `DOCUMENTATION_STANDARDS.md` §二）。
 MARKER_FILES = {
     "src_size": "CODE_WIKI.md",
@@ -187,7 +187,7 @@ class DocSync:
         return out
 
     def tests(self) -> list[tuple[str, str]]:
-        """返回 `[(测试函数名, "文件:行号")]`。"""
+        """返回 `[(测试函数名, "文件:行号")]`（行号仅内部用来取文件分组；持久清单不写行号）。"""
         out: list[tuple[str, str]] = []
         pat = re.compile(r"#\[test\]\s*\n\s*(?:async\s+)?fn\s+(\w+)")
         for p in sorted((self.root / "src").rglob("*.rs")):
@@ -262,14 +262,15 @@ class DocSync:
             rows = self.tests()
             if not rows:
                 return "_（当前没有测试）_"
-            lines = ["行号指向 `#[test]` 标记。"]
+            # 行号不入持久清单（按需从源码/工具查询）：注释/搬移不应造成清单机械位移。
+            lines = ["按源文件分组列出 `#[test]` 函数名；行号不入持久清单（按需从源码/工具查询）。"]
             previous = None
             for test, location in rows:
-                path, line = location.rsplit(":", 1)
+                path = location.rsplit(":", 1)[0]
                 if path != previous:
                     lines.extend(["", f"#### `{path}`", ""])
                     previous = path
-                lines.append(f"- {line} `{test}`")
+                lines.append(f"- `{test}`")
             lines.extend(["", f"共 **{len(rows)}** 个测试。"])
             return "\n".join(lines)
 

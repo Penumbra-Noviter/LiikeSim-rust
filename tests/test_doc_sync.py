@@ -32,7 +32,7 @@ class TestWiki(TestCase):
             self.assertEqual(doc_sync.main(["--check"]), 1)
 
     def test_grouped_locations(self) -> None:
-        """Keep identically named functions in separate files and retain line numbers."""
+        """Keep identically named functions in separate files and omit line numbers from the marker."""
         with TemporaryDirectory() as temp:
             root = Path(temp)
             src = root / "src"
@@ -43,9 +43,50 @@ class TestWiki(TestCase):
             (src / "a.rs").write_text(sample + "#[test]\nasync fn other() {}", encoding="utf8")
             (src / "b.rs").write_text("\n" + sample, encoding="utf8")
             listing = sync.render("test_list")
-            self.assertIn("#### `src/a.rs`\n\n- 1 `same`\n- 3 `other`", listing)
-            self.assertIn("#### `src/b.rs`\n\n- 2 `same`", listing)
+            self.assertIn("行号不入持久清单", listing)
+            self.assertIn("#### `src/a.rs`\n\n- `same`\n- `other`", listing)
+            self.assertIn("#### `src/b.rs`\n\n- `same`", listing)
             self.assertIn("共 **3** 个测试", listing)
+            self.assertNotIn("1 `same`", listing)
+            self.assertNotIn("2 `same`", listing)
+            # 注释/空行移动行号不应改变持久清单
+            (src / "a.rs").write_text(
+                "// shifted\n" + sample + "#[test]\nasync fn other() {}", encoding="utf8")
+            self.assertEqual(sync.render("test_list"), listing)
+
+    def test_test_list_marker_catches_name_changes(self) -> None:
+        """Renaming/adding/removing tests changes the marker and is caught by check()."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "src"
+            src.mkdir()
+            (root / "wiki").mkdir()
+            marker = "<!-- doc_sync:begin {0} -->\n<!-- doc_sync:end -->\n"
+            (root / "CODE_WIKI.md").write_text(
+                "".join(marker.format(n) for n in ("src_size", "env_switch_count", "tools_count")),
+                encoding="utf8")
+            (root / "wiki/test-list.md").write_text(marker.format("test_list"), encoding="utf8")
+            source = src / "a.rs"
+            source.write_text("#[test]\nfn same() {}\n", encoding="utf8")
+            sync = DocSync(root)
+            sync.write()
+            problems = sync.check()
+            self.assertFalse(any(p.startswith("标记 `test_list` 漂移") for p in problems))
+            for change, kind in (
+                ("#[test]\nfn renamed() {}\n", "rename"),
+                ("#[test]\nfn same() {}\n#[test]\nfn extra() {}\n", "add"),
+                ("#[test]\nfn other() {}\n", "remove"),
+            ):
+                source.write_text(change, encoding="utf8")
+                problems = sync.check()
+                self.assertTrue(
+                    any(p.startswith("标记 `test_list` 漂移") for p in problems),
+                    f"{kind} change must drift the test_list marker: {problems}",
+                )
+                sync.write()
+                self.assertFalse(
+                    any(p.startswith("标记 `test_list` 漂移") for p in sync.check())
+                )
 
     def test_tool_sources(self) -> None:
         """Count shared names once, ignore generated blocks and unrelated volumes."""

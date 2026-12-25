@@ -56,7 +56,7 @@
 ### 2.3 `CODE_WIKI.md`
 
 - 机械标记的**宿主映射**以 `scripts/doc_sync.py` 的 `MARKER_FILES` 为准：`src_size` / `env_switch_count` /
-  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（按源文件分组，每项保留标记行号与函数名）。
+  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（按源文件分组，每项保留测试函数名与计数；行号不入持久清单，按需从源码/工具查询）。
 - 手改标记区会被 `--check` 判漂移；必须 `python scripts/doc_sync.py --write` 重算。
 - `tools_count` 的登记集合取 `CODE_WIKI.md` 与 `wiki/tools.md` 正文的并集，分别排除机械标记。主文档保留 §7 索引与计数，工具说明写入分册。
 - `env_switch_count` 的 `doc_switches()` 只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**
