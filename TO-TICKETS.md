@@ -13,7 +13,7 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1055 | 编辑器节点连接器生成、信号灯头/PhaseState、画布绘制/框选（T-1049 剩余范围） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
-| T-1051 | 任意路网/当前地图实验模板与多场景实验平台 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
+| T-1051 | 当前地图+多场景实验模板（任意路网后续扩展；2026-12-25 用户拍板缩小范围） | 🔄 进行中 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 | T-1052 | 多场景 RL、独立评价与训练方法复验 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 | T-1053 | 已知差异 #1–#65 处置矩阵与高价值对齐（ADR-11 维持 6/8） | 📝 已录入 | ADR-32 / `PROJECT_REFERENCE.md` §4 | 协议/行为对齐 |
 | T-1054 | 真实窗口 CI、GUI 发布回归与性能报告入库 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | 工程/发布 |
