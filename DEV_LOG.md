@@ -12,13 +12,37 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 240（2026-12-25）—— 并行 episode 训练 runner 与吞吐验收（T-1045）
+
+基线 `d863c56`；提交见 `git log --grep T-1045`。
+
+**动机与改动**
+- 新增 `benchmarks/alignment/parallel_episodes.py`：复用 `episode_runner.run_parallel`，CLI 支持 `--episodes/--parallel/--mode baseline|fixed|train`、端口区间校验、每回合结果 CSV 聚合、`summary.json`、失败清理与 `ports_free_after` 复核；默认要求每回合确定，`--allow-nondeterministic` 仅用于诊断。
+- 新增 `benchmarks/alignment/THROUGHPUT.md`：N=1/2/4/8 的吞吐/墙钟/内存/确定性实测与超时失败清理验收；结论与边界见报告（数字唯一权威处）。
+- 新增 `tests/test_parallel_episodes.py`（7 项）：参数校验、聚合 CSV、报告章节、成功/非确定/校验失败退出码、并行兄弟失败隔离。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python -m pytest -q tests/test_parallel_episodes.py` | 7 passed |
+| `python benchmarks/alignment/parallel_episodes.py --out .scratch/alignment-throughput-20261225/n{1,2,4,8} ...` | 四次 exit 0；全部完成/确定/端口释放 |
+| 超时清理：`--timeout 1` | exit 1；失败记录保留、端口 7470 释放、无残留 |
+| `python scripts/doc_sync.py --check` | exit 0 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/alignment-roadmap-2026-12-25/final-gate-t1045.txt` |
+
+**否证清单 / 边界**
+- N=8 实测 3.98× 非线性；与 T-1043 同机基线（4.48×）存在运行波动，不能把 N 倍当承诺。
+- 默认验收负载是 `baseline`（无学习），不是 DQN 训练收益；`--mode train` 可运行但训练方法评价归 T-1052。
+- 失败清理覆盖“超时杀进程树 + 端口释放 + 失败结果保留”；不包含恶意进程/端口被外部占用等环境级恢复。
+- 不把吞吐阈值写进阻断门禁；原始 episode 目录在 `.scratch/`，不入库。
+
 ## 批次 239（2026-12-25）—— 对齐基线：单步/单回合/N 路并行/内存/GUI（T-1043）
 
 基线 `2cbda9c`；提交见 `git log --grep T-1043`。
 
 **动机与改动**
 - 按 ADR-32 的固定基准口径，新增 `benchmarks/alignment/episode_runner.py`（独立端口/输出/result-dir 的回合执行、进程树内存采样、并行聚合与确定性签名）与 `benchmark.py`（单步/单回合/N=1/2/4/8 并行/GUI 冒烟+无窗 bench 的固定入口）；结果写入 `benchmarks/alignment/BASELINE.md`（数字唯一权威处）。
-- 能力矩阵按当前代码/文档复核，结论见 `BASELINE.md` 末节；未改仿真/协议/测试/依赖。
+- 能力矩阵按当前代码/文档复核，结论见 `BASELINE.md` 末节；只新增基准脚本/测试，未改仿真/协议/生产代码/既有测试/依赖。
 - 修复点：训练程序输出目录必须绝对路径（否则相对路径会落到训练程序 CWD）；venv `python.exe` 是启动器，内存必须采样进程树，不能只采启动器。
 
 **验证**
