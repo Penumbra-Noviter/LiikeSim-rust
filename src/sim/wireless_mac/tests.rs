@@ -526,6 +526,7 @@
             ("wireless_mac.rs", include_str!("../wireless_mac.rs")),
             ("mac.rs", include_str!("mac.rs")),
             ("app.rs", include_str!("app.rs")),
+            ("channel.rs", include_str!("channel.rs")),
         ] {
             assert!(
                 !src.contains(&forbidden_field),

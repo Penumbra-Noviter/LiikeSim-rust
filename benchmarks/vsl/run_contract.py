@@ -192,9 +192,10 @@ class ServerProcess:
     def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
         try:
             self.stop()
-        except Exception:
+        except Exception as exc:
             if exc_type is None:
                 raise
+            logger.warning("failed to stop server after body error: %s", exc)
         return False
 
 

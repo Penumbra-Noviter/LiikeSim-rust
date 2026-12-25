@@ -101,9 +101,14 @@ class TestRunContract(TestCase):
             raise RuntimeError("stop failed")
 
         server.stop = _fail  # type: ignore[method-assign]
-        with self.assertRaisesRegex(ValueError, "body failed"):
-            with server:
-                raise ValueError("body failed")
+        with self.assertLogs(rc.logger, level="WARNING") as captured:
+            with self.assertRaisesRegex(ValueError, "body failed"):
+                with server:
+                    raise ValueError("body failed")
+        self.assertTrue(
+            any("failed to stop server after body error: stop failed" in line for line in captured.output),
+            captured.output,
+        )
 
     def test_server_process_exit_raises_stop_failure_when_body_is_clean(self) -> None:
         server = rc.ServerProcess(object(), object(), 7100)  # type: ignore[arg-type]

@@ -125,11 +125,12 @@
         assert_eq!(config.task_count(), 54);
         config.validate().unwrap();
         let plan = config.plan_json("exp");
-        let defaults = plan_defaults();
-        assert_eq!(plan["schema_version"], json!(defaults.schema_version));
-        assert_eq!(plan["template"], json!(defaults.template.as_str()));
-        assert_eq!(plan["engine"], json!(defaults.engine.as_str()));
-        assert_eq!(plan["timing"], defaults.timing.to_json());
+        // 锚点必须是 plan_defaults.json 原始对象，而不是同一 to_json() 重建（否则字段缺失/改名的变异存活）。
+        let raw: Value = serde_json::from_str(PLAN_DEFAULTS_JSON).unwrap();
+        assert_eq!(plan["schema_version"], raw["schema_version"]);
+        assert_eq!(plan["template"], raw["template"]);
+        assert_eq!(plan["engine"], raw["engine"]);
+        assert_eq!(plan["timing"], raw["timing"], "plan_json.timing 必须逐字段等于默认值文件原始对象");
         assert_eq!(plan["engine"], "rust");
         assert_eq!(plan["timing"]["max_sim_time"], 3600);
         assert_eq!(plan["timing"]["fixed"], true);

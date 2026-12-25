@@ -49,6 +49,8 @@ class TestVslCoverage(TestCase):
             self.assertEqual(cmd[cmd.index("--dt") + 1],
                              str(vc.pc.default_timing()["time_step"]))
             self.assertEqual(start.call_args.kwargs["port"], 7100)
+            self.assertEqual(Path(start.call_args.kwargs["log_path"]), out / "server.log")
+            self.assertEqual(Path(start.call_args.kwargs["cwd"]), out)
 
     def test_server_start_propagates_body_error_after_exiting_lifecycle(self) -> None:
         from argparse import Namespace

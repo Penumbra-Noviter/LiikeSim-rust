@@ -331,7 +331,7 @@ enum AppAction {
     DeliverBsm(Bsm),
     /// OBU 收到 VSL：`deliver_vsl_downlink`（入区 apply / 区外 clear 语义）。
     DeliverVsl { vehicle_id: String, limit_kmh: f64 },
-    /// OBU 10 Hz 回调 `checkAndClearExpiredVsl`（由 `EventKind::ObuBsm` 触发）。
+    /// OBU 10 Hz 回调 `checkAndClearExpiredVsl`（由 `Event::ObuBsm` 触发）。
     CheckClearVsl { vehicle_id: String },
     /// RSU VSL 入队记账（`updateAndBroadcastVsl:128`：入队时刻回写 has_broadcast/last_kmh/last_time）。
     RsuBroadcast { time: f64, kmh: f64 },
