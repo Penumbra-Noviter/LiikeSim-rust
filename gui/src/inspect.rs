@@ -24,6 +24,8 @@ pub const PICK_RADIUS_PX: f64 = 14.0;
 pub enum Target {
     /// 车辆（id）。
     Vehicle(String),
+    /// 非机动车（NMV id）。
+    Nmv(i32),
     /// 路段（`edge`）。
     Road(i32),
     /// 信控节点（`node_id`）。
@@ -167,6 +169,9 @@ pub(crate) fn pick_for_map(
         if let Some(id) = pick_vehicle(cam, rect, frame, pointer) {
             return Some(Target::Vehicle(id));
         }
+        if let Some(id) = pick_nmv(cam, rect, frame, pointer, tolerance) {
+            return Some(Target::Nmv(id));
+        }
     }
     let Some(view) = static_view else {
         return None;
@@ -222,6 +227,24 @@ pub(crate) fn pick_for_map(
     let anchor = rsu_anchor_world(view)?;
     let distance = ((world[0] - anchor[0]).powi(2) + (world[1] - anchor[1]).powi(2)).sqrt();
     (distance <= rsu.radius).then_some(Target::Rsu)
+}
+
+fn pick_nmv(cam: &Camera, rect: Rect, frame: &FrameView, pointer: Pos2, tolerance: f64) -> Option<i32> {
+    let mut best: Option<(f64, i32)> = None;
+    for agent in &frame.nmv {
+        if !(agent.x.is_finite() && agent.y.is_finite()) {
+            continue;
+        }
+        let screen = cam.world_to_screen([agent.x, agent.y], rect);
+        let distance = screen.distance(pointer) as f64;
+        if distance > tolerance * cam.effective_scale() {
+            continue;
+        }
+        if best.is_none_or(|(best_d, best_id)| (distance, agent.id) < (best_d, best_id)) {
+            best = Some((distance, agent.id));
+        }
+    }
+    best.map(|(_, id)| id)
 }
 
 fn pick_road(view: &StaticView, world: [f64; 2], tolerance: f64) -> Option<Target> {
@@ -395,6 +418,25 @@ pub struct SignalReport {
     pub runtime: Option<SignalRuntime>,
 }
 
+/// 选中 NMV 的检查器报告。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NmvReport {
+    /// NMV 个体 id。
+    pub id: i32,
+    /// 类型 id（1=Young / 2=Middle / 3=Old）。
+    pub type_id: i32,
+    /// 位置。
+    pub x: f64,
+    /// 位置。
+    pub y: f64,
+    /// 朝向（度）。
+    pub angle: f64,
+    /// 速度（m/s）。
+    pub speed: f64,
+    /// 是否外部控制。
+    pub external_controlled: bool,
+}
+
 /// 主 RSU 的检查器报告。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RsuReport {
@@ -434,6 +476,8 @@ pub struct CapturePointReport {
 pub enum InspectorReport {
     /// 车辆。
     Vehicle(VehicleReport),
+    /// 非机动车。
+    Nmv(NmvReport),
     /// 路段。
     Road(RoadReport),
     /// 信号灯节点。
@@ -458,6 +502,10 @@ pub(crate) fn target_anchor(
         Target::Vehicle(id) => {
             let v = find_vehicle(frame?, id)?;
             [v.x, v.y]
+        }
+        Target::Nmv(id) => {
+            let agent = frame?.nmv.iter().find(|a| a.id == *id)?;
+            [agent.x, agent.y]
         }
         Target::Road(edge) => view?.roads.iter().find(|r| r.edge == *edge)?
             .lanes.iter().find_map(|lane| line_midpoint(&lane.centerline))?,
@@ -529,6 +577,18 @@ pub fn inspector_report(
                 vehicle,
                 type_class,
                 connector,
+            }))
+        }
+        Target::Nmv(id) => {
+            let agent = frame?.nmv.iter().find(|a| a.id == *id)?;
+            Some(InspectorReport::Nmv(NmvReport {
+                id: agent.id,
+                type_id: agent.type_id,
+                x: agent.x,
+                y: agent.y,
+                angle: agent.angle,
+                speed: agent.speed,
+                external_controlled: agent.external_controlled,
             }))
         }
         Target::Road(edge) => {
@@ -622,7 +682,7 @@ pub fn inspector_report(
 pub fn inspector_ui(ui: &mut egui::Ui, report: Option<&InspectorReport>) {
     ui.heading("对象检查器");
     let Some(report) = report else {
-        ui.label("点击地图上的车辆 / 路段 / 信号灯 / 采集点 / RSU 查看状态");
+        ui.label("点击地图上的车辆 / NMV / 路段 / 信号灯 / 采集点 / RSU 查看状态");
         return;
     };
     let row = |ui: &mut egui::Ui, key: &str, value: String| {
@@ -686,6 +746,17 @@ pub fn inspector_ui(ui: &mut egui::Ui, report: Option<&InspectorReport>) {
                         );
                     }
                 });
+        }
+        InspectorReport::Nmv(report) => {
+            egui::Grid::new("inspector_grid").num_columns(2).striped(true).show(ui, |ui| {
+                row(ui, "类型", "非机动车（NMV）".to_string());
+                row(ui, "id", report.id.to_string());
+                row(ui, "类型 id", report.type_id.to_string());
+                row(ui, "位置 (x, y)", format!("({:.2}, {:.2}) m", report.x, report.y));
+                row(ui, "朝向", format!("{:.1}°", report.angle));
+                row(ui, "速度", format!("{:.2} m/s", report.speed));
+                row(ui, "外部控制", if report.external_controlled { "是" } else { "否" }.to_string());
+            });
         }
         InspectorReport::Road(report) => {
             egui::Grid::new("inspector_grid").num_columns(2).striped(true).show(ui, |ui| {

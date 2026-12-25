@@ -518,6 +518,16 @@ pub fn nmv_tip_world(agent: &NmvView) -> [f64; 2] {
 /// 非机动车（NMV）：圆点 + 朝向短线（`angle` 为**度**口径，取速度方向）；外部控制个体加外圈。
 ///
 /// 非有限 `x` / `y` / `angle` 或屏幕坐标非有限的个体跳过并计 skipped（不画假点）。
+/// NMV 按类型着色：1=Young 绿、2=Middle 橙、3=Old 蓝，未知类型灰。
+pub fn nmv_color(type_id: i32) -> Color32 {
+    match type_id {
+        1 => Color32::from_rgb(120, 220, 140),
+        2 => Color32::from_rgb(255, 190, 90),
+        3 => Color32::from_rgb(130, 170, 255),
+        _ => NMV_COLOR,
+    }
+}
+
 pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) -> (usize, usize) {
     let (mut drawn, mut skipped) = (0usize, 0usize);
     for agent in &frame.nmv {
@@ -530,10 +540,11 @@ pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) 
             skipped += 1;
             continue;
         }
-        painter.circle_filled(screen, 4.0, NMV_COLOR);
+        let color = nmv_color(agent.type_id);
+        painter.circle_filled(screen, 4.0, color);
         painter.circle_stroke(screen, 4.0, Stroke::new(1.0, VEHICLE_STROKE));
         if agent.external_controlled {
-            painter.circle_stroke(screen, 6.5, Stroke::new(1.2, NMV_COLOR));
+            painter.circle_stroke(screen, 6.5, Stroke::new(1.2, color));
         }
         // `angle` 是度口径；朝向短线端点由纯函数换算。
         let tip = cam.world_to_screen(nmv_tip_world(agent), rect);
@@ -541,7 +552,7 @@ pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) 
             && tip.y.is_finite()
             && (tip.x - screen.x).abs() + (tip.y - screen.y).abs() > 0.5
         {
-            painter.line_segment([screen, tip], Stroke::new(1.2, NMV_COLOR));
+            painter.line_segment([screen, tip], Stroke::new(1.2, color));
         }
         drawn += 1;
     }
@@ -1560,5 +1571,12 @@ mod tests {
             (0, 0)
         );
         assert!(!texts.iter().any(|t| t.contains("辆")), "实得 {texts:?}");
+    }
+
+    #[test]
+    fn nmv_colors_distinguish_types_and_fall_back() {
+        assert_ne!(nmv_color(1), nmv_color(2));
+        assert_ne!(nmv_color(2), nmv_color(3));
+        assert_eq!(nmv_color(99), NMV_COLOR);
     }
 }

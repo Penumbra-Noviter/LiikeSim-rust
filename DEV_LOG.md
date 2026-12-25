@@ -12,6 +12,25 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 246（2026-12-25）—— 查看器 NMV 分色与检查器（T-1050）
+
+基线 `88fe5ec`；提交见 `git log --grep T-1050`。T-1050 原范围含 RSU 精确坐标/NMV 轨迹；本票先交付 GUI 只读部分（无 schema 变更），剩余拆 T-1056。
+
+**实现**
+- `render::nmv_color(type_id)`：1=Young 绿、2=Middle 橙、3=Old 蓝、未知灰；`draw_nmv` 的圆点/外圈/朝向线统一按类型着色。
+- `inspect`：新增 `Target::Nmv(i32)`、`NmvReport`、`InspectorReport::Nmv`；观察模式在车辆之后、信号/路段之前拾取容差内最近 NMV（按 id 破平）；检查器显示 id/类型/位置/朝向/速度/外部控制。
+- 新增 `nmv_colors_distinguish_types_and_fall_back` 测试。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 293 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1050/final-gate.txt` |
+
+**否证清单 / 边界**
+- 未改 `src/sim/view.rs` schema / 未改协议；RSU 精确坐标需 `RsuView` 新字段与 schema 升级，已拆 T-1056；NMV 轨迹未做，拆 T-1056。
+- 检查器拾取只影响观察模式；编辑/分析 `roads_only` 仍只拾取路段。
+
 ## 批次 245（2026-12-25）—— 编辑器 route/lane 字段补全（T-1049）
 
 基线 `dd6ef14`；提交见 `git log --grep T-1049`。T-1049 原范围含节点连接器生成/信号灯头/画布绘制，范围过大；本票只做可验证的 route/lane 字段补全，剩余拆为 T-1055（避免一票超 1000 行与夹带未验证大功能）。

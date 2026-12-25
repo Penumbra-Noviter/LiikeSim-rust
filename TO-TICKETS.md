@@ -13,7 +13,7 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1055 | 编辑器节点连接器生成、信号灯头/PhaseState、画布绘制/框选（T-1049 剩余范围） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
-| T-1050 | 查看器补齐：RSU 精确坐标、NMV 分色/轨迹/检查器 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/查看器 |
+| T-1056 | 查看器 RSU 精确坐标与 NMV 轨迹（T-1050 剩余范围） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/查看器 |
 | T-1051 | 任意路网/当前地图实验模板与多场景实验平台 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 | T-1052 | 多场景 RL、独立评价与训练方法复验 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 | T-1053 | 已知差异 #1–#65 处置矩阵与高价值对齐（ADR-11 维持 6/8） | 📝 已录入 | ADR-32 / `PROJECT_REFERENCE.md` §4 | 协议/行为对齐 |
@@ -23,6 +23,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 246（2026-12-25）—— 查看器 NMV 分色与检查器（T-1050）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1050 | NMV 按 `type_id` 分色（1 绿/2 橙/3 蓝/未知灰）；`Target::Nmv` 拾取与 `NmvReport` 检查器；RSU 精确坐标/NMV 轨迹拆为 T-1056；提交见 `git log --grep T-1050` |
 
 ### 批次 245（2026-12-25）—— 编辑器 route/lane 字段补全（T-1049）
 
