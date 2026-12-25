@@ -12,6 +12,25 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 256（2026-12-26）—— PhaseState 灯头只读预览（T-1060，缩小范围）
+
+基线 `1bcfaf2`；提交见 `git log --grep T-1060`。用户选择先做 PhaseState 只读预览；独立信号灯头实体表拆 T-1062。
+
+**实现**
+- `gui/src/road_editor.rs::phase_state_preview`：按同节点 `connector.node_id` 匹配、`linkIndex` 升序去重，取 `phaseState` 第 `linkIndex-1` 字符映射 `G=green/Y=yellow/R=red/其它=off`；非法数值/缺字符跳过；只读不改模型。
+- 连接器面板新增「PhaseState 灯头预览（只读）」：逐 signalTimings 行显示节点/相位与 `L<link>:color` 标签。
+- 新增 GUI 测试 `phase_state_preview_maps_sorted_link_index_to_lights`（含 off 映射）；GUI 295 passed。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 295 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1060/final-gate.txt` |
+
+**否证清单 / 边界**
+- 只读预览，不写 signalHeads/不改运行期信号/协议/G1；独立信号灯头实体表与 `PhaseStateEdit` 编辑能力未做，拆 T-1062。
+- 字符越界/未知字符按跳过/off，不 panic。
+
 ## 批次 255（2026-12-26）—— 节点缺失连接器生成（T-1059）
 
 基线 `7ec8174`；提交见 `git log --grep T-1059`。

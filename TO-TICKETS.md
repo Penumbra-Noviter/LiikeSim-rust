@@ -13,7 +13,7 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 
-| T-1060 | 编辑器信号灯头/PhaseState（T-1055 拆分） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1062 | 编辑器信号灯头实体表（T-1060 剩余；独立 signalHeads XML 增删改查） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1061 | 编辑器画布绘制/框选（T-1055 拆分） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -21,6 +21,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 256（2026-12-26）—— PhaseState 灯头只读预览（T-1060，缩小范围）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1060 | GUI 连接器面板新增 PhaseState 灯头只读预览：按同节点连接器 `linkIndex` 升序取 phaseState 字符映射 green/yellow/red/off；不改模型/信号；独立信号灯头实体表拆 T-1062；提交见 `git log --grep T-1060` |
 
 ### 批次 255（2026-12-26）—— 节点缺失连接器生成（T-1059）
 

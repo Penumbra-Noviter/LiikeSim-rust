@@ -4732,6 +4732,39 @@ impl RoadEditor {
 
 }
 
+/// PhaseState 灯头只读预览：按同节点 connector 的 `linkIndex` 升序取 `phaseState` 对应字符。
+pub(crate) fn phase_state_preview(
+    model: &liikesim_rs::network_edit::NetworkEditModel,
+    timing: &SignalTimingRow,
+) -> Vec<(i32, &'static str)> {
+    let Ok(node_id) = timing.node_id.trim().parse::<i32>() else {
+        return Vec::new();
+    };
+    let mut links: Vec<i32> = model
+        .connectors()
+        .iter()
+        .filter(|conn| conn.node_id == node_id && conn.link_index > 0)
+        .map(|conn| conn.link_index)
+        .collect();
+    links.sort_unstable();
+    links.dedup();
+    let chars: Vec<char> = timing.phase_state.chars().collect();
+    let mut out = Vec::new();
+    for link in links {
+        let Some(&ch) = chars.get((link - 1) as usize) else {
+            continue;
+        };
+        let color = match ch {
+            'G' => "green",
+            'Y' => "yellow",
+            'R' => "red",
+            _ => "off",
+        };
+        out.push((link, color));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -10453,5 +10486,27 @@ mod tests {
         ed.open_path(&p).unwrap();
         assert!(ed.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 6));
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn phase_state_preview_maps_sorted_link_index_to_lights() {
+        let xml = r#"<root><connectors>
+            <connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="2" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+            <connector nodeId="2" fromEdge="2" fromLane="1" toEdge="3" toLane="1" linkIndex="1" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+        </connectors></root>"#;
+        let model = NetworkEditModel::from_text(xml).expect("connectors fixture");
+        let mut timing = SignalTimingRow {
+            node_id: "2".into(),
+            phase_no: "1".into(),
+            phase_name: "p".into(),
+            phase_state: "GR".into(),
+            ped_phase_state: String::new(),
+            next_phase: "1".into(),
+            phase_duration: "10".into(),
+            offset: "0".into(),
+        };
+        assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "red")]);
+        timing.phase_state = "Gx".into();
+        assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "off")]);
     }
 }

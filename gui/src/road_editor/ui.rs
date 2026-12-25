@@ -537,6 +537,28 @@ impl RoadEditor {
                 if ui.button("重建 shape/length").clicked() {
                     want_rebuild_connectors = true;
                 }
+                if !session.signal_timings.is_empty() {
+                    ui.separator();
+                    ui.label("PhaseState 灯头预览（只读：linkIndex → 字符；不改模型/信号）");
+                    for timing in &session.signal_timings {
+                        let lights = crate::road_editor::phase_state_preview(&session.model, timing);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("节点{} 相位{}", timing.node_id, timing.phase_no));
+                            if lights.is_empty() {
+                                ui.small("无同节点连接器或无对应字符");
+                            }
+                            for (link, color) in lights {
+                                let rgb = match color {
+                                    "green" => egui::Color32::from_rgb(70, 210, 120),
+                                    "yellow" => egui::Color32::from_rgb(240, 200, 60),
+                                    "red" => egui::Color32::from_rgb(235, 80, 80),
+                                    _ => egui::Color32::GRAY,
+                                };
+                                ui.colored_label(rgb, format!("L{link}:{color}"));
+                            }
+                        });
+                    }
+                }
             });
 
             session.ui_nmv(ui, &mut table_flags, &mut draft_table_changed);
