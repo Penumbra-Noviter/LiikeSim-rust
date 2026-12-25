@@ -1450,10 +1450,10 @@
                 ("enabled", "enabled"),
             ],
             nested: &[],
-            // 源有、视图有意不投影：RSU 内部编号、几何位置与无线电参数（视图只用名字/覆盖半径/路段/开关）。
+            // 源有、视图有意不单独投影：RSU 内部编号、x/y（合成 position）与无线电参数。
             ignored: &["rsu_no", "x", "y", "radio"],
-            // 由 `vsl::has_vsl_zone` 唯一 owner 判据派生（`rsu_view` 生产段）。
-            derived: &["has_vsl_zone"],
+            // 由 `x/y` 合成精确位置、`vsl::has_vsl_zone` 判据派生（`rsu_view` 生产段）。
+            derived: &["has_vsl_zone", "position"],
         },
         FieldBinding {
             source: "VehicleType",

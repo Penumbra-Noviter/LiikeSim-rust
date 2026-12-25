@@ -568,6 +568,11 @@ pub fn rsu_anchor_world(view: &StaticView) -> Option<[f64; 2]> {
     if !rsu.radius.is_finite() || rsu.radius <= 0.0 {
         return None;
     }
+    if let Some(position) = rsu.position {
+        if position[0].is_finite() && position[1].is_finite() {
+            return Some(position);
+        }
+    }
     let road = view.roads.iter().find(|road| road.edge == rsu.road_no)?;
     let lane = road.lanes.first()?;
     let half = polyline_length(&lane.centerline) * 0.5;
@@ -1189,6 +1194,7 @@ mod tests {
                 road_no: 1,
                 enabled: true,
                 has_vsl_zone: false,
+                position: None,
             }),
             vehicle_types: Vec::new(),
             capture_points: vec![CapturePointView {

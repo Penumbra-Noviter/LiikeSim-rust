@@ -277,6 +277,7 @@ mod tests {
                 road_no: 1,
                 enabled: true,
                 has_vsl_zone: false,
+                position: None,
             }),
             vehicle_types: vec![],
             capture_points: vec![CapturePointView {

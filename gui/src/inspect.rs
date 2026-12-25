@@ -1100,6 +1100,7 @@ mod tests {
             road_no: 1,
             enabled: true,
             has_vsl_zone: false,
+            position: None,
         });
         view.capture_points = vec![CapturePointView {
             id: 9,

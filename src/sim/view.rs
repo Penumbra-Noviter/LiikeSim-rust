@@ -58,8 +58,9 @@ use crate::network::{ConnKind, Network};
 /// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）；
 /// `4` = ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）；
 /// `5` = ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）；
-/// `6` = ADR-18 —— `NodeView` 补 `position: Option<[f64; 2]>`（字段集不兼容变更）。
-pub const VIEW_SCHEMA_VERSION: u32 = 6;
+/// `6` = ADR-18 —— `NodeView` 补 `position: Option<[f64; 2]>`（字段集不兼容变更）；
+/// `7` = ADR-33 —— `RsuView` 补 `position: Option<[f64; 2]>`（RSU 精确坐标）。
+pub const VIEW_SCHEMA_VERSION: u32 = 7;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
 ///
@@ -277,6 +278,8 @@ pub struct RsuView {
     /// 本路网**有没有 VSL 控制区**（判据 = 是否存在加速车道；
     /// 与内核 `Simulator::has_vsl_zone()` 共用唯一 owner `sim::vsl::has_vsl_zone`）。
     pub has_vsl_zone: bool,
+    /// XML `location` 的精确 `[x, y]`（非有限/缺失时为 `None`；ADR-33）。
+    pub position: Option<[f64; 2]>,
 }
 
 /// 一个车型的静态参数。
@@ -658,6 +661,7 @@ fn rsu_view(net: &Network) -> Option<RsuView> {
         road_no: rsu.road_no,
         enabled: rsu.enabled,
         has_vsl_zone: crate::sim::vsl::has_vsl_zone(net),
+        position: (rsu.x.is_finite() && rsu.y.is_finite()).then_some([rsu.x, rsu.y]),
     })
 }
 

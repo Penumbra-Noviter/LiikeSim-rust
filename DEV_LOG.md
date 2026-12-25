@@ -12,6 +12,26 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 247（2026-12-25）—— 查看器 RSU 精确坐标（T-1056）
+
+基线 `d5aeeb4`；提交见 `git log --grep T-1056`。ADR-33：`RsuView` 增 `position`、`VIEW_SCHEMA_VERSION` 6→7。
+
+**实现**
+- `src/sim/view.rs`：`RsuView.position: Option<[f64;2]>`；`rsu_view` 用 `Network.rsu.x/y`（非有限为 `None`）；schema 升 7。
+- `gui/src/render.rs::rsu_anchor_world` 优先精确 `position`，缺失/非有限回退原「路段首条车道中点」近似；`inspect` 拾取经同一函数自动使用精确圆心。
+- 测试夹具三处 `RsuView` 构造补 `position: None`；NMV 轨迹拆 T-1057。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --release` | 全绿（gate 内） |
+| `cargo test --manifest-path gui/Cargo.toml --release` | 全绿 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1056/final-gate.txt` |
+
+**否证清单 / 边界**
+- schema 6→7 为不兼容字段集变更；旧视图消费者按既有约定拒绝。
+- `position=None` 仍走旧近似，兼容无坐标/非有限 RSU 夹具；G1/协议/仿真内核未改。
+
 ## 批次 246（2026-12-25）—— 查看器 NMV 分色与检查器（T-1050）
 
 基线 `88fe5ec`；提交见 `git log --grep T-1050`。T-1050 原范围含 RSU 精确坐标/NMV 轨迹；本票先交付 GUI 只读部分（无 schema 变更），剩余拆 T-1056。
