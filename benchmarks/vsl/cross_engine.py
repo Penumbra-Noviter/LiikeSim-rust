@@ -75,14 +75,6 @@ def ensure_jar(source: Path, out_dir: Path, port: int) -> Path:
     return target
 
 
-def _wait_port(port: int, proc: subprocess.Popen[bytes], timeout: float) -> None:
-    rc.wait_for_server(port, proc, timeout)
-
-
-def _kill(proc: subprocess.Popen[bytes]) -> None:
-    rc.kill_tree(proc)
-
-
 def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namespace,
                          engine: str, client_seed: int, *, net: Path | None = None) -> dict:
     net = net if net is not None else out / f"d{task['demand_pct']}.xml"
@@ -169,10 +161,8 @@ def run_task(
     env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONUTF8="1")
     started = time.perf_counter()
     client_rc: int | None = None
-    server: subprocess.Popen[bytes] | None = None
     try:
-        if rc.port_open(port):
-            raise RuntimeError(f"busy port {port}")
+        timing = pc.default_timing()
         if engine == "java":
             jar = java_jar
             server_cmd = [str(getattr(args, "java", JAVA)),
@@ -180,46 +170,41 @@ def run_task(
                           "-jar", str(jar)]
             server_env = env
             client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), "--simulator_dir", str(jar.parent),
-                      "--simulator_jar", str(jar), "--socket_port", str(port),
-                      "--fixed_speed_limit", str(task["speed_kmh"]), "--throughput_edge", "4",
-                      "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
-                      "--max_sim_time", "3600", "--preheat", "180", "--ctr_period", "30",
-                      "--init_speed", "108", "--output", str(folder)]
+                      "--net", str(net), "--time_step", str(timing["time_step"]),
+                      "--simulator_dir", str(jar.parent), "--simulator_jar", str(jar),
+                      "--socket_port", str(port), "--fixed_speed_limit", str(task["speed_kmh"]),
+                      "--throughput_edge", str(timing["throughput_edge"]), "--device", "cpu",
+                      "--seed", str(client_seed), "--max_episode", "1",
+                      "--max_sim_time", str(timing["max_sim_time"]),
+                      "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
+                      "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
         else:
-            server_cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port), "--dt", "0.1"]
+            server_cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
+                          "--dt", str(timing["time_step"])]
             server_env = env if task["seed"] == "default" else dict(env, LS_SEED=task["seed"])
             client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), "--simulator_dir", str(args.simulator_dir),
-                      "--socket_port", str(port), "--fixed_speed_limit", str(task["speed_kmh"]),
-                      "--throughput_edge", "4", "--device", "cpu", "--seed", str(client_seed),
-                      "--max_episode", "1", "--max_sim_time", "3600", "--preheat", "180",
-                      "--ctr_period", "30", "--init_speed", "108", "--output", str(folder)]
-            if task["seed"] != "default":
-                client_env = env
-            else:
-                client_env = env
+                      "--net", str(net), "--time_step", str(timing["time_step"]),
+                      "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
+                      "--fixed_speed_limit", str(task["speed_kmh"]),
+                      "--throughput_edge", str(timing["throughput_edge"]), "--device", "cpu",
+                      "--seed", str(client_seed), "--max_episode", "1",
+                      "--max_sim_time", str(timing["max_sim_time"]),
+                      "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
+                      "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
         meta = dict(case=[task["demand_pct"], task["seed"], task["speed_kmh"]],
                     repeat=task.get("repeat", 1), task_id=task["task_id"], engine=engine,
                     server=server_cmd, client=client, net_sha256=_hash(net))
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
-        with (folder / "server.log").open("wb") as slog, (folder / "client.log").open("wb") as clog:
-            server = subprocess.Popen(server_cmd, cwd=folder, env=server_env,
-                                      stdout=slog, stderr=subprocess.STDOUT, **no_window())
-            _wait_port(port, server, 90 if engine == "java" else 15)
-            time.sleep(0.8 if engine == "java" else 0.2)
-            done = subprocess.run(client, cwd=Path(args.trainer).parent, env=env, stdout=clog,
-                                  stderr=subprocess.STDOUT, timeout=DEFAULT_TIMEOUT[engine], **no_window())
-            client_rc = done.returncode
-        if server is not None:
-            _kill(server)
-            try:
-                server.wait(timeout=10)
-            except Exception:
-                pass
-            server = None
-        if not rc.wait_port(port, False, 30):
-            raise RuntimeError(f"port {port} still open")
+        with (folder / "client.log").open("wb") as clog:
+            with rc.running_server(
+                server_cmd, cwd=folder, env=server_env, port=port,
+                timeout=90 if engine == "java" else 15,
+                settle_secs=0.8 if engine == "java" else 0.2,
+                log_path=folder / "server.log",
+            ):
+                done = subprocess.run(client, cwd=Path(args.trainer).parent, env=env, stdout=clog,
+                                      stderr=subprocess.STDOUT, timeout=DEFAULT_TIMEOUT[engine], **no_window())
+                client_rc = done.returncode
         publish("validating")
         try:
             rc.validate_run_folder(folder, task["speed_kmh"], client_seed)
@@ -243,13 +228,6 @@ def run_task(
                     validation={"ok": False, "errors": [repr(exc)], "checked_at": tr.now_iso()},
                     wall_seconds=time.perf_counter() - started)
         raise
-    finally:
-        if server is not None:
-            _kill(server)
-            try:
-                server.wait(timeout=10)
-            except Exception:
-                pass
 
 
 def record_existing(folder: Path, engine: str, demand: int, *, port: int | None = None) -> dict:

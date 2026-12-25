@@ -144,7 +144,12 @@ class TestSweep(TestCase):
                 client.return_value.returncode = 0
                 sweep._run_task(out, task, 7100, args)
                 cmd = client.call_args.args[0]
+                timing = sweep.pc.default_timing()
                 self.assertEqual(cmd[cmd.index("--seed") + 1], "77")
+                self.assertEqual(cmd[cmd.index("--time_step") + 1], str(timing["time_step"]))
+                self.assertEqual(cmd[cmd.index("--max_sim_time") + 1], str(timing["max_sim_time"]))
+                self.assertEqual(server.call_args.args[0][server.call_args.args[0].index("--dt") + 1],
+                                 str(timing["time_step"]))
                 self.assertEqual(server.call_args.kwargs["env"]["LS_SEED"], "7")
                 self.assertEqual(server.call_args.kwargs["env"]["LS_DEMAND_SEED"], "0")
                 self.assertNotIn("LS_SEED", client.call_args.kwargs["env"])

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks/vsl"))
@@ -24,6 +25,61 @@ class TestRunContract(TestCase):
                 if pattern.search(line):
                     offenders.append(f"{path.name}:{number}: {line.strip()}")
         self.assertEqual(offenders, [])
+
+    def test_start_server_rejects_busy_port_before_spawning(self) -> None:
+        with TemporaryDirectory() as tmp, \
+                patch.object(rc, "port_open", return_value=True), \
+                patch.object(rc.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(RuntimeError, "busy port"):
+                rc.start_server(["server"], cwd=tmp, env={}, port=7100, timeout=1,
+                                log_path=Path(tmp) / "server.log")
+            popen.assert_not_called()
+
+    def test_start_server_cleans_up_and_closes_log_on_readiness_failure(self) -> None:
+        class _Proc:
+            def __init__(self) -> None:
+                self.waited = False
+            def poll(self) -> None:
+                return None
+            def wait(self, timeout: float | None = None) -> int:
+                self.waited = True
+                return 0
+
+        proc = _Proc()
+        with TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "server.log"
+            with patch.object(rc, "port_open", return_value=False), \
+                    patch.object(rc, "wait_for_server", side_effect=RuntimeError("not ready")), \
+                    patch.object(rc, "kill_tree") as kill, \
+                    patch.object(rc.subprocess, "Popen", return_value=proc):
+                with self.assertRaisesRegex(RuntimeError, "not ready"):
+                    rc.start_server(["server"], cwd=tmp, env={}, port=7100, timeout=1,
+                                    log_path=log_path)
+                kill.assert_called_once_with(proc)
+                self.assertTrue(proc.waited)
+            with log_path.open("rb"):
+                pass
+
+    def test_running_server_starts_and_stops_through_the_shared_seam(self) -> None:
+        class _Proc:
+            def poll(self) -> None:
+                return None
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+        proc = _Proc()
+        with TemporaryDirectory() as tmp:
+            with patch.object(rc, "port_open", return_value=False), \
+                    patch.object(rc, "wait_for_server", return_value=None), \
+                    patch.object(rc, "kill_tree") as kill, \
+                    patch.object(rc, "wait_port", return_value=True), \
+                    patch.object(rc.subprocess, "Popen", return_value=proc):
+                with rc.running_server(["server"], cwd=tmp, env={}, port=7100, timeout=1,
+                                       log_path=Path(tmp) / "server.log") as server:
+                    self.assertIs(server.proc, proc)
+                    self.assertFalse(server.log.closed)
+                kill.assert_called_once_with(proc)
+                self.assertTrue(server.log.closed)
 
     def test_write_task_status_publishes_transitions_atomically(self) -> None:
         config = {

@@ -14,13 +14,16 @@ import math
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import e2e_restart_smoke as smoke
+from _spawn import no_window
 import plan_contract as pc
 import task_record as tr
 
@@ -35,6 +38,9 @@ __all__ = [
     "wait_port",
     "kill_tree",
     "wait_for_server",
+    "ServerProcess",
+    "start_server",
+    "running_server",
 ]
 
 
@@ -143,11 +149,114 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
 def wait_for_server(port: int, proc: subprocess.Popen, timeout: float) -> None:
     """Wait until the spawned server accepts connections; fail if it exits."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"server exited with {proc.returncode}")
-        if port_open(port):
+        remaining = max(0.0, deadline - time.monotonic())
+        if wait_port(port, True, min(0.25, remaining)):
             return
-        time.sleep(0.25)
     raise RuntimeError(f"port {port} not ready after {timeout}s")
+
+
+class ServerProcess:
+    """A started local server process and its log handle."""
+
+    def __init__(self, proc: subprocess.Popen[bytes], log: BinaryIO, port: int) -> None:
+        self.proc = proc
+        self.log = log
+        self.port = port
+        self._stopped = False
+
+    def stop(self, timeout: float = 10.0) -> None:
+        """Kill the process tree, close its log, and wait for the port to close."""
+        if self._stopped:
+            return
+        self._stopped = True
+        kill_tree(self.proc)
+        try:
+            self.proc.wait(timeout=timeout)
+        except Exception:
+            pass
+        try:
+            self.log.close()
+        except Exception:
+            pass
+        if not wait_port(self.port, False, timeout):
+            raise RuntimeError(f"port {self.port} still open")
+
+    def __enter__(self) -> "ServerProcess":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
+        try:
+            self.stop()
+        except Exception:
+            if exc_type is None:
+                raise
+        return False
+
+
+def start_server(
+    command: list[str],
+    *,
+    cwd: str | Path,
+    env: dict[str, str],
+    port: int,
+    timeout: float,
+    log_path: str | Path,
+    settle_secs: float = 0.0,
+) -> ServerProcess:
+    """Start one server, wait for readiness, and clean up on startup failure."""
+    if port_open(port):
+        raise RuntimeError(f"busy port {port}")
+    log = Path(log_path).open("wb")
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        proc = subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, **no_window()
+        )
+        wait_for_server(port, proc, timeout)
+        if settle_secs > 0:
+            time.sleep(settle_secs)
+    except BaseException:
+        if proc is not None:
+            kill_tree(proc)
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+        try:
+            log.close()
+        except Exception:
+            pass
+        raise
+    return ServerProcess(proc, log, port)
+
+
+@contextmanager
+def running_server(
+    command: list[str],
+    *,
+    cwd: str | Path,
+    env: dict[str, str],
+    port: int,
+    timeout: float,
+    log_path: str | Path,
+    settle_secs: float = 0.0,
+) -> Iterator[ServerProcess]:
+    """Context manager for one server lifetime (start, yield, stop)."""
+    server = start_server(
+        command, cwd=cwd, env=env, port=port, timeout=timeout,
+        log_path=log_path, settle_secs=settle_secs,
+    )
+    try:
+        yield server
+    except BaseException:
+        try:
+            server.stop()
+        except Exception:
+            pass
+        raise
+    else:
+        server.stop()

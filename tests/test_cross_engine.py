@@ -195,9 +195,9 @@ class TestCrossEngine(TestCase):
                 "dir": "rust_d100_s7_v108_r1", "demand_pct": 100,
                 "seed": "7", "speed_kmh": 108, "repeat": 1,
             }
-            with patch.object(xe.smoke, "_port_open", return_value=False), \
-                    patch.object(xe, "_wait_port", return_value=None), \
-                    patch.object(xe, "_kill"), \
+            with patch.object(xe.rc, "port_open", return_value=False), \
+                    patch.object(xe.rc, "wait_for_server", return_value=None), \
+                    patch.object(xe.rc, "kill_tree"), \
                     patch.object(xe, "_git_head", return_value="test-head"), \
                     patch.object(xe.subprocess, "Popen") as server, \
                     patch.object(xe.subprocess, "run") as client, \

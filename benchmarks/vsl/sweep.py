@@ -263,13 +263,17 @@ def _run_task(
     try:
         env = clean_env()
         env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONUTF8="1")
-        server = [str(args.exe), "serve", "--net", str(net), "--port", str(port), "--dt", "0.1"]
+        timing = pc.default_timing()
+        server = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
+                  "--dt", str(timing["time_step"])]
         client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed", "--net", str(net),
-                  "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
-                  "--fixed_speed_limit", str(speed), "--throughput_edge", "4", "--device", "cpu",
-                  "--seed", str(record["config"]["client_seed"]), "--max_episode", "1",
-                  "--max_sim_time", "3600", "--preheat", "180",
-                  "--ctr_period", "30", "--init_speed", "108", "--output", str(folder)]
+                  "--time_step", str(timing["time_step"]), "--simulator_dir", str(args.simulator_dir),
+                  "--socket_port", str(port),
+                  "--fixed_speed_limit", str(speed), "--throughput_edge", str(timing["throughput_edge"]),
+                  "--device", "cpu", "--seed", str(record["config"]["client_seed"]),
+                  "--max_episode", "1", "--max_sim_time", str(timing["max_sim_time"]),
+                  "--preheat", str(timing["preheat"]), "--ctr_period", str(timing["ctr_period"]),
+                  "--init_speed", str(timing["init_speed"]), "--output", str(folder)]
         meta = dict(
             demand_seed=record["config"]["demand_seed"],
             client_seed=record["config"]["client_seed"],
@@ -282,22 +286,13 @@ def _run_task(
                 mainline_pct=list(task["mainline_pct"]), ramp_pct=list(task["ramp_pct"]),
             )
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
-        if rc.port_open(port):
-            raise RuntimeError(f"busy port {port}")
         server_env = dict(env, **seed_env(task))
-        with (folder / "server.log").open("wb") as log, (folder / "client.log").open("wb") as output:
-            proc = subprocess.Popen(server, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
-                                    env=server_env, **no_window())
-            try:
-                if not rc.wait_port(port, True, 10) or proc.poll() is not None:
-                    raise RuntimeError("server startup")
+        with (folder / "client.log").open("wb") as output:
+            with rc.running_server(server, cwd=folder, env=server_env, port=port, timeout=10,
+                                   log_path=folder / "server.log"):
                 done = subprocess.run(client, cwd=args.trainer.parent, stdout=output,
                                       stderr=subprocess.STDOUT, timeout=600, check=True, env=env, **no_window())
                 client_rc = done.returncode
-            finally:
-                rc.kill_tree(proc)
-        if not rc.wait_port(port, False, 10):
-            raise RuntimeError(f"port {port} still open")
         publish("validating")
         try:
             row = _validate(folder, speed, record["config"]["client_seed"])
