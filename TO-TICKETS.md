@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1046 | 训练侧低开销路径 spike（原生/优化客户端/批量接口） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/训练吞吐 |
 | T-1047 | 主库拓扑编辑：`add_route` / `remove_route(DeletePolicy)` / `move_node_linked` | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
 | T-1048 | GUI 拓扑编辑：新增/删除路段、节点拖拽、撤销/保存闭环 | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
 | T-1049 | 编辑器字段与画布补全（route/lane、节点连接器、信号、画布绘制） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
@@ -26,6 +25,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 242（2026-12-25）—— 训练侧低开销路径 spike（T-1046）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1046 | 新增 `client_probe.py` + `T1046.md`：协议地板 12.30 s/292.8 ep/h；cProfile 显示最大开销是 BSM 对象化/属性访问（903,627 条）；决定暂不实现 native/batch，保留并行 runner；若允许改训练程序优先优化 Python BSM 解析；提交见 `git log --grep T-1046` |
 
 ### 批次 241（2026-12-25）—— 服务端热路径剖析与优化（T-1044）
 

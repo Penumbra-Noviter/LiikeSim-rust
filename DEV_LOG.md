@@ -12,6 +12,28 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 242（2026-12-25）—— 训练侧低开销路径 spike（T-1046）
+
+基线 `80afcef`；提交见 `git log --grep T-1046`。
+
+**动机与改动**
+- 新增 `benchmarks/alignment/client_probe.py`：用与训练程序 baseline 相同的请求形状（36,000 次 `simulationStep` + 每 1 s 一次 time/BSM/traffic）测最小 Python 协议地板；新增 `tests/test_client_probe.py`（3 项）。
+- 报告 `benchmarks/alignment/T1046.md`：协议地板 12.297 s（292.76 ep/h）；训练回合 33.1 s 中约 20.8 s 是训练程序 collector/reward/numpy/对象构造；cProfile 显示 `_sample_communication` 30.7 s、`rsu_collector.poll` 29.7 s、`get_rsu_received_bsms` 18.1 s、`ReceivedBsmRecord` 构造 13.4 s（903,627 条 BSM；profiler 会放大绝对时间）。
+- 决定：T-1046 **不实现** native/batch 生产路径、不新增依赖/协议命令；继续用并行 runner。若后续允许改训练程序，优先优化 Python BSM 解析（A）> 批量协议（B）> 原生环境（C）；任何实现先单独立项并对拍 `episodes.csv`/`windows.jsonl`。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python -m pytest -q tests/test_client_probe.py` | 3 passed |
+| `python benchmarks/alignment/client_probe.py --out .scratch/t1046-client-probe ...` | exit 0；12.297 s；903,627 BSM；36,000 步 |
+| `python -m cProfile ... main.py --mode baseline ...` | exit 0；报告见 `.scratch/t1046-profile/` |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1046-profile/final-gate.txt` |
+
+**否证清单 / 边界**
+- 协议地板探针不做 collector/reward/numpy，不代表训练程序可直接替换；cProfile 绝对时间受 profiler 放大，仅用于排序。
+- 结论是“暂不实现”，不是“native 不可行”；纯仿真约 2 s 是上限参考，但重写 observation/reward/训练接入的成本与 DQN 有效性未证明。
+- 未改训练程序/协议/依赖/`LS_*`；训练程序仍零改动接入 socket。
+
 ## 批次 241（2026-12-25）—— 服务端热路径剖析与优化（T-1044）
 
 基线 `7e77a23`；提交见 `git log --grep T-1044`。
