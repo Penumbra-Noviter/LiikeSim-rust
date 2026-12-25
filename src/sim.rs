@@ -22,10 +22,10 @@ use self::vsl::VslControl;
 use self::wireless::WirelessControl;
 use self::wireless_mac::WirelessMacControl;
 
-/// 需求/投放子系统（`src/sim/demand.rs` 的子模块；详见该文件头）。
+/// 需求/投放子系统（`mod demand`；定义在 `src/sim/demand.rs`，详见该文件头）。
 mod demand;
 
-/// RSU / VSL / BSM 子系统（`src/sim/vsl.rs` 的子模块；详见该文件头）。
+/// RSU / VSL / BSM 子系统（`mod vsl`；定义在 `src/sim/vsl.rs`，详见该文件头）。
 mod vsl;
 
 /// 无线信道子系统（`src/sim/wireless.rs`，批次 224 / ADR-30：模式/独立随机流/事件时钟/PHY 上行判决；
@@ -38,7 +38,7 @@ pub use self::wireless::WirelessMode;
 mod wireless_mac;
 pub use self::wireless_mac::PhyMacStats;
 
-/// LC2013 换道子系统（`src/sim/lane_change.rs` 的后代模块；详见该文件头）。
+/// LC2013 换道子系统（`mod lane_change`；定义在 `src/sim/lane_change.rs`，详见该文件头）。
 mod lane_change;
 
 /// 内核协议视图 / 命令 seam（`src/sim/protocol.rs`，TD-187 整块收口；详见该文件头）。
@@ -68,7 +68,7 @@ mod motion;
 /// 车辆/边历史统计（`src/sim/history.rs`；详见该文件头）。
 mod history;
 
-/// 车辆实体类型（`src/sim/vehicle.rs` 的子模块；详见该文件头）。
+/// 车辆实体类型（`mod vehicle`；定义在 `src/sim/vehicle.rs`，详见该文件头）。
 mod vehicle;
 pub use self::vehicle::{
     Bsm, Conn, Landing, LaneChange, RouteEdge, SpawnHold, Vehicle, VehicleParams,
