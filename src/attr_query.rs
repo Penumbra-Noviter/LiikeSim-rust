@@ -1,6 +1,6 @@
-//! 协议层 `attributes` 查询契约的唯一实现（批次 127 / T-127A）。
+//! 协议层 `attributes` 查询契约的唯一实现（全仓之内仅此一份的契约实现位置）。
 //!
-//! 7 个命令族此前各自重写「形态校验 + 全量字符串预检 + 白名单 + 未知属性消息」。
+//! 7 个命令族无需各自重写「形态校验 + 全量字符串预检 + 白名单 + 未知属性消息」。
 //! 本模块只拥有这一份契约，族模块保留自己的白名单数据与属性投影：
 //!
 //! - **形态 + 全量预检**复用 [`crate::proto_util::string_list`]：
@@ -14,7 +14,7 @@
 //!
 //! 源码锚点：七个 `*ValueRetrieval` 的 Impl 均先 `instanceof List` 再
 //! `stream().allMatch(String.class::isInstance)`，最后才进入各自 `switch`；
-//! 例如 `TrafficLightsValueRetrieval.java:91-103`（T-127A 实测）。
+//! 例如 `TrafficLightsValueRetrieval.java:91-103`（原版源码的实测依据）。
 
 use serde_json::Value;
 

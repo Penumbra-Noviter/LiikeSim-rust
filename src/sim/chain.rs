@@ -1,6 +1,6 @@
 //! 单车速度链（`update_vehicles` 第 3 阶段的逐车部分）：⓪–⑧ 九站的固定次序、三类早退、记账与写回。
 //!
-//! 批次 128 / T-128A（TD-196 前半）从 `sim.rs::update_vehicles` 整块搬入：
+//! 速度链的站方法与逐车求值逻辑当前都统一归本模块持有（`sim.rs::update_vehicles` 只负责编排）：
 //! - **站方法**：`speed_base` / `cap_lookahead` / `cap_lc_target` / `cap_lc_yield` /
 //!   `cap_signal_stop` / `cap_conn_admission`（`impl Simulator`，各自保留文档注释与源码依据）；
 //! - **逐车部分**：[`Simulator::evaluate_speed_chain`] —— 冻结 / 受控一步 / 启动保持期三类早退、
@@ -8,13 +8,13 @@
 //!   hold cap 应用、`next_pedestrian_stop_hold` / `stop_hold` 覆写、速度链诊断计数、
 //!   `next_speed[idx] = Some(final_speed)`、写回 `spawn_hold.decrement()` / `ped_stopped_frame_count`。
 //!
-//! **纯搬移**：算术表达式、比较方向、阈值、常量、统计字段含义、prof guard 名称与嵌套关系逐字未动（`SL_*` 随本段搬入本模块）；
-//! 判据是默认路径 G1 逐字节相同。搬的只是「归属文件」——「单车一步速度链」现在有单一归处，
+//! **行为等价**：算术表达式、比较方向、阈值、常量、统计字段含义、prof guard 名称与嵌套关系逐字未动（`SL_*` 也归本模块维护）；
+//! 判据是默认路径 G1 逐字节相同。变化的只是「归属文件」——「单车一步速度链」已有单一归处，
 //! `sim.rs::update_vehicles` 只保留编排（遍历 `ids`、建表、调链、`merge_stats`）。
 //!
-//! **不搬的站**（各归原 owner 模块，本模块只调用）：④ 合流 `cap_zip` 与 ⑧ 驻留 `conn_hold_hit`
+//! **非本模块的站**（各归 owner 模块，本模块只调用）：④合流 `cap_zip` 与 ⑧ 驻留 `conn_hold_hit`
 //! 住 `sim/zipper.rs`；⑤ 让行减速 `mandatory_slow_constraint` 住 `sim/lane_change.rs`。
-//! 位移/运动转移住 `sim/motion.rs`（T-128B）。
+//! 位移/运动转移住 `sim/motion.rs`（由该模块负责）。
 
 use std::collections::HashMap;
 
@@ -43,7 +43,7 @@ impl Simulator {
         // 直接借用 `&Vehicle` 快照，不再每车每步 `clone()` 整辆（`id`/`route` 堆分配）：
         // 本循环中所有速度链辅助方法都是 `&self`，只需把对 `vehicles` 的写回延迟到
         // 本车计算结束（`spawn_hold` 递减与 `ped_stopped_frame_count` 统一在尾部写）。
-        // 批次 119（TD-183）。
+        // 只借用车辆快照，写回统一延后。
         let Some(v) = self.vehicles.get(id) else { return };
         let params = v.params;
         let road = {
@@ -91,10 +91,10 @@ impl Simulator {
             }
             return;
         }
-        // 启动保持期（TD-16 外部注入车 + TD-78 自然投放车，**两侧共用同一分支与同一常量**）：
+        // 启动保持期（外部注入车与自然投放车这两类来源不同的车都共用，**两侧都共用同一条分支与同一常量**）：
         // 源码 `PedestrianYieldAdvisorImpl:44-50` 返回**当前速度**，消费点
         // `VehicleFollower:83-84` 是 `if (cap < nextSpeed) nextSpeed = cap`
-        // ⇒ **只禁加速、允许减速**（批次 88 审计 m5m6-A）。
+        // ⇒ **只禁加速、允许减速**（与源码的 cap 语义保持一致）。
         // 旧实现（`LS_SPAWN_HOLD_FREEZE=1` 可复现）直接 `next_speed = v.speed` 并把整条
         // 速度链短路 ⇒ 头 4 步连刹车都不允许；原版 4.94% 的车在这 4 步净减速（median −0.40 m/s）。
         // 自然投放车默认**也**进入本分支（`spawn_hold_steps` 默认 = `INJECT_SPAWN_HOLD_STEPS`）；
@@ -138,7 +138,7 @@ impl Simulator {
                 self.leader_of(index, v)
             }
         };
-        // ── 速度约束链（**次序即语义**，TD-45）────────────────────────────────────
+        // ── 速度约束链（**次序即语义**，是行为的契约）────────────────────────────────────
         // 下面 9 站**按固定次序**依次对 `speed` 取 min（第 ⑨ 站直接置 0）。次序不是行文顺序，
         // 而是复刻原版调用链的产物：每一站都只能进一步**降低**速度，且某些站的输入依赖
         // 前面站的结果（例如 zipper 取 min 之后才轮到 adjustSpeed）。**改次序 = 改行为**，
@@ -205,7 +205,7 @@ impl Simulator {
             }
         }
         // dwell 深度诊断（连接器内跟驰）：真在连接器内且速度链终值低于停驶谓词口径
-        // （f32 收窄，TD-171）记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。默认路径下 ⑦⑧ 两站都关，
+        // （f32 收窄，同一判定口径）记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。默认路径下 ⑦⑧ 两站都关，
         // 连接器内唯一会作用的速度约束是跟驰（own_leader 经 conn_leader 选缺口）。
         if v.conn.is_some() && crate::halt::is_halted(speed) {
             stats_delta.conn_follow_sub_tenth += 1;
@@ -218,11 +218,11 @@ impl Simulator {
             speed = speed.min(c);
         }
         let _commit_guard = crate::prof::guard(crate::prof::SL_POST);
-        // 行人停稳计时器：用纯计算版代替 `v.clone()` 整辆克隆（批次 117 / TD-183）。
+        // 行人停稳计时器：用纯计算版代替 `v.clone()` 整辆克隆（避免每步做整辆克隆的堆分配开销）。
         let (next_ped, stop_hold) =
             Vehicle::next_pedestrian_stop_hold(v.speed, v.ped_stopped_frame_count);
         let final_speed = if stop_hold { 0.0 } else { speed.max(0.0) };
-        // 速度链诊断（批次 57）：把「⓪ 基准」与「终值」分别累加，用来回答
+        // 速度链诊断（仅作诊断用）：把「⓪ 基准」与「终值」分别累加，用来回答
         // 「0.67 m/s 的落差是链上某站压的，还是基准本身就不是这条公式」。
         // **纯计数、不参与任何分支** ⇒ 默认轨迹逐字节不变（G1 背书）；不是开关。
         stats_delta.chain_steps += 1;
@@ -303,7 +303,7 @@ impl Simulator {
         Some(cap)
     }
 
-    /// ⑥ **信号停线**（T-209）。原版这条分支**整体取代**自由流/跟驰结果
+    /// ⑥ **信号停线**（第六站约束）。原版这条分支**整体取代**自由流/跟驰结果
     /// （`CalculateSpeed:83-85`：`haveStopLine` 时用 `stopSpeed` 顶替）；本实现取 `min`，
     /// 在本步速度上与「顶替」等价，但不会掩盖别的约束。
     ///
@@ -342,7 +342,7 @@ impl Simulator {
         let capped = ((remaining - 0.05).max(0.0) / self.dt).min(cur);
         if capped < cur - 1e-9 {
             stats.conn_blocked += 1;
-            // dwell 深度诊断：准入压到停驶谓词口径（f32 收窄，TD-171）记一笔。只数不行为。
+            // dwell 深度诊断：准入压到停驶谓词口径（f32 收窄，同一判定口径）记一笔。只数不行为。
             // 默认路径本站恒不触发（`conn_entry_clear` 默认 0）⇒ 本字段预期恒 0。
             if crate::halt::is_halted(capped) {
                 stats.conn_adm_sub_tenth += 1;

@@ -179,7 +179,7 @@ impl ObstacleTable {
     /// `two_rocks_grow_list_but_share_one_map_key` —— 查表看不到列表长度，这条断言
     /// 只能由单测承载，票面 R4 明确要求它存在）。故按方法粒度标注
     /// `#[cfg_attr(not(test), allow(dead_code))]`：既保住 AC4 的判据，又不让 bin 侧
-    /// 多出一条 `^warning:`（模块级宽 allow 已于 T-501b 回收，见 `src/main.rs` 注释）。
+    /// 多出一条 `^warning:`（模块级宽 allow 现在已经被彻底地回收掉了，见 `src/main.rs` 注释）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn len(&self) -> usize {
         self.list.len()
@@ -191,7 +191,7 @@ impl ObstacleTable {
     ///
     /// **bin target 里没有消费者**：协议层的读侧走 [`Self::iter`]（逐块 `put` 天然覆盖，
     /// 一个循环同时表达「列表多块」与「视图单键」），本函数是**契约可观测面**
-    /// （T-501a 契约 A 声明的「视图按 id 取三属性」），供 `view_returns_the_latest_rock_for_
+    /// （本模块所守的契约 A 所声明的「视图按 id 取三属性」），供 `view_returns_the_latest_rock_for_
     /// the_same_id` 等定点测试断言顶替方向。故与方法 `len` 同口径标注。
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn view(&self, id: &str) -> Option<&Obstacle> {

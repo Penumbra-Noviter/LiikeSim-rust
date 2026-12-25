@@ -76,7 +76,7 @@
             let (x, y) = positions[i];
             assert!((b.x - x).abs() < 1e-6 && (b.y - y).abs() < 1e-6, "BSM 坐标取本步车辆快照");
             assert!(b.speed_ms.is_finite() && b.heading.is_finite());
-            // TD-292c：x/y/vx/vy 来自同一个 MacNode.state，速度和航向必须与快照一致。
+            // x/y/vx/vy 四个量均来自同一个 MacNode.state，速度和航向也都必须与快照完全一致。
             assert!((b.vx - b.speed_ms * b.heading.cos()).abs() < 1e-9, "BSM vx 与速度/航向一致");
             assert!((b.vy - b.speed_ms * b.heading.sin()).abs() < 1e-9, "BSM vy 与速度/航向一致");
         }
@@ -222,7 +222,7 @@
     fn phy_mac_seed_replays_identically_and_never_moves_trajectory() {
         let run = |seed: u64| {
             let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], seed);
-            // 前提（TD-291 / T-1022）：无 VSL 有效区且无目标限速 ⇒ 无线种子只改无线时序；
+            // 前提（本测试成立所依赖的全部边界条件）：无 VSL 有效区且无目标限速 ⇒ 无线种子只改无线时序；
             // 若 VSL 可送达，无线种子会经 apply/clear 改车辆行为，不能断言轨迹相同。
             assert!(
                 !sim.vsl.has_zone() && sim.vsl.rsu_speed_limit_kmh.is_none(),
@@ -244,7 +244,7 @@
 
     #[test]
     fn bad_phy_rate_programmatic_network_still_transmits_bsm() {
-        // TD-290 / T-1021：坏 phyRate 经程序化构造的 Network 进入 M3 时不得让 MAC 卡在 Transmitting。
+        // 坏 phyRate 经程序化构造出来的 Network 进入 M3 之时，同步回落逻辑必须保证 MAC 都不会一直卡在 Transmitting。
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
             sim.vehicles.get_mut("v1").expect("vehicle").params.obu_radio.phy_rate_bps = bad;

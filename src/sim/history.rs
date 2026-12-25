@@ -1,4 +1,4 @@
-//! 车辆与路段历史统计的唯一 owner（`sim` 的后代模块，批次 130 / T-130C）。
+//! 车辆与路段历史统计的唯一 owner（`sim` 的后代模块，历史统计全部写入的唯一入口所在处）。
 //!
 //! 本模块承接 `Simulator` 上两张**历史表**的全部写入与读面：
 //! - 车辆逐边统计 `veh_stats`：出生建条目（`record_birth`）、每步每车一次采样
@@ -43,7 +43,7 @@ impl Simulator {
     ///
     /// **口径偏差留痕（A4，中置信）**：原版在「静止分支」与「每段跨过」各自追加一次样本，
     /// 边界步可能**双计**；本实现严格「每车每步一次」。两者只影响 `edgeAverageSpeed` /
-    /// `edgeAverageAcceleration` 的均值（样本数差 ≤ 跨界次数），由 T-110 的
+    /// `edgeAverageAcceleration` 的均值（样本数差 ≤ 跨界次数），经与原版接口实测的
     /// `getAllVehiclesStatistics` 对拍（容差 5%）裁定；不影响任何仿真位移。
     ///
     /// 三条实现口径：
@@ -85,7 +85,7 @@ impl Simulator {
     /// 记一次「驶离某边」：`edgeTravelTime = 离开时刻 − 进入时刻`。
     /// 没有进入时刻（外部添加车辆的首条边）时不写，与原版一致。
     ///
-    /// **T-303 追加**：同一时点、同一个 `travelTime` 也追加进
+    /// **原版同段一并写入**：同一时点、同一个 `travelTime` 也追加进
     /// `timeExitVehicleTravelTimeList` 的当前时间桶（源码 `UpdateVehicleLocation:191-201`
     /// 两件事写在同一段代码里：先写该车 `edgeTravelTime`，再往边的
     /// `timeExitVehicleTravelTimeList` 按其 `ArrayList.add` 追加）。
@@ -204,7 +204,7 @@ impl Simulator {
     /// 逐字节不变（G1 护栏）。
     ///
     /// 入参 `ids` = 本步 `update_vehicles` 产出的有序车队快照（同一步显式传值，
-    /// TD-199 / 批次 129；不再读 `self.step_ids` 字段）。
+    /// 现在改为由调用处显式传入该快照；不再读 `self.step_ids` 字段）。
     pub(super) fn stat_edge_time_series(&mut self, ids: &[String]) {
         let b = Self::time_bucket(self.current_time());
         // 一遍遍历车辆表、按边分流累加（避免对每条边各扫一遍车表 ⇒ O(E×V)）。

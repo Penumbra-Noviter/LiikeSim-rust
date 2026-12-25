@@ -1,4 +1,4 @@
-//! **Java 数值语义的唯一入口**（TD-53）：舍入两套 + float 文本一套，别再写第 N 份副本。
+//! **Java 数值语义的唯一入口**（全仓唯一处）：舍入两套 + float 文本一套，别再写第 N 份副本。
 //!
 //! 原版 `Interface/Utils.java` 里是**三个不同的 Java 函数**，各自返回类型不同
 //! ⇒ 三套语义必须同时保留，**合并任何两套都是造错**：
@@ -10,17 +10,17 @@
 //! | [`float_text`] | `Float.toString()` | — | — | — | 文本 `"214748.36"` |
 //! | [`double_text`] | `Double.toString()` | — | — | — | 文本 `"1000000000.0"` |
 //!
-//! ## 为什么收成一个模块（本票的存在理由）
+//! ## 为什么收成一个模块（收敛的存在理由）
 //!
 //! 收敛前这套语义在协议层散成 **6 份副本**（其中两份同名不同义：`vehicle_api::round4`
 //! 是 long 饱和、`lane_api::round4_f32` 是 int 饱和），后来者极易把一份当成另一份用
 //! —— `1e9` 上两者差 4 个数量级。本模块把这 6 份副本收成 3 个具名入口。
 //! （**判据命令不写在这里**：注释里出现判据字面量会给命令本身制造假阳性 —— 见
-//! `crate::proto_util` 模块头同一处注记。副本名的清单见 `TECH_DEBT.md` 的 TD-53 条目。）
+//! `crate::proto_util` 模块头同一处注记。副本名的完整清单见 `TECH_DEBT.md` 的相关技术债条目。）
 //!
 //! ## 谁还在用旧名字
 //!
-//! 批次 127 / T-127E 起 `crate::proto_util` 不再保留三个**同名再导出**；调用方
+//! 当前实现中，本模块是唯一的一处定义：`crate::proto_util` 不再保留三个**同名再导出**；调用方
 //! （`detector_api` / `obstacle_api` / `people_api` / `result`）直接
 //! `use crate::java_number::…`。**定义处只有本模块**：改语义只能改这里。
 //!
@@ -28,7 +28,7 @@
 //!
 //! `Double.toString()` 的完整规则（含 `|v| < 1e-3` / `>= 1e7` 科学计数切换）由本模块
 //! [`double_text`] 持有；`proto_util::java_double_text` 与 `sim::wireless` 的下行帧长
-//! 都只调用这一份（TD-288）。两者共用的非有限值文本规则也在本模块 [`special_text`]。
+//! 都只调用这一份（由本模块持有）。两者共用的非有限值文本规则也在本模块 [`special_text`]。
 
 /// Java `Integer.MAX_VALUE` 的 `f64` 值（`Math.round(float)` 的饱和上界）。
 const JAVA_INT_MAX_AS_F64: f64 = 2_147_483_647.0;
@@ -55,7 +55,7 @@ const JAVA_LONG_MIN_AS_F64: f64 = -9_223_372_036_854_775_808.0;
 /// 三个必须照抄的点（`spec.md` §5.4）：
 /// 1. **先转 `f32`**：`value.floatValue()` 之后算术都在 `float` 里；
 /// 2. **乘法也在 `f32`**：`(value as f32) * scale`，**不得**提到 `f64` 做
-///    （T-312 犯过这个错：`1e9f * 1e4f` 会先舍到 f32）；
+///    （一种典型实现会犯这个错：`1e9f * 1e4f` 会先舍到 f32）；
 /// 3. **`Math.round(float)` 返回 `int`** ⇒ 饱和到 `±2^31`，不是 `long`。
 ///
 /// 返回值另有一步**文本口径**：把 `f32` 结果按 Rust 的 `f32` 最短往返串
@@ -69,7 +69,7 @@ const JAVA_LONG_MIN_AS_F64: f64 = -9_223_372_036_854_775_808.0;
 /// 只以 `decimal_places = 4` 调用；原版对 `decimal_places < 0` 抛
 /// `小数位数不能为负数`，本模块不暴露该路径（无调用方 ⇒ 不实现，避免投机面）。
 ///
-/// ## 精确复刻 `Utils.roundFloat`（T-312 / TD-50，随实现从 `road_api` 迁入）
+/// ## 精确复刻 `Utils.roundFloat`（逐字复刻原版，其实现现在只在本模块内维护，别处也不再保留任何副本）
 ///
 /// 源码 `Utils.java:11-12`：
 /// ```java
@@ -121,7 +121,7 @@ pub fn round_float(value: f64, decimal_places: i32) -> f64 {
 /// return Double.valueOf(Math.round(value * scale) / scale);
 /// ```
 ///
-/// ## ⚠ 它不是 [`round_float`]（本批第一号 Critical 风险）
+/// ## ⚠ 它不是 [`round_float`]（本模块头号 Critical 风险）
 ///
 /// 两者是**原版的两个不同函数**，不可互换：
 ///
@@ -157,7 +157,7 @@ pub fn round_float(value: f64, decimal_places: i32) -> f64 {
 /// Gson `Double.toString` 逐字相同（`fmtprobe` 实跑验证）。该区间外的科学计数分叉
 /// 是**已登记的已知差异 ③**，本模块不修（`CONSENSUS.md` §3-h）。
 ///
-/// 只以 `decimal_places = 4` 调用（本批唯一消费者是三属性回读）；不实现
+/// 只以 `decimal_places = 4` 调用（本模块的消费者是三属性回读）；不实现
 /// `decimal_places < 0` 的抛错路径（无调用方 ⇒ 不造投机面）。
 pub fn round_double(value: f64, decimal_places: i32) -> f64 {
     // `double scale = Math.pow(10.0, decimalPlaces);` —— 全程 f64（**不得**降到 f32）
@@ -195,9 +195,9 @@ pub(crate) fn special_text(x: f64) -> Option<&'static str> {
 
 /// `f32` 的 Java `Float.toString()` 文本：最短可回读表示，**整数值必须带 `.0`**。
 ///
-/// 本函数是**全库唯一的 float 文本入口**（T-801-02 升格，T-801-11 随 TD-53 迁入本模块）：
-/// 原 `road_api::f32_text` 私有副本已删除；结果文件（T-801-04/05 的 `simTime` / `speed` /
-/// `排队长度`）也走这里，**不得**再写出第 3 份副本（TD-51/53/82 同族债）。
+/// 本函数是**全库唯一的 float 文本入口**（全仓唯一实现，协议面与结果文件现在都只调这一份，别处都不再另写新副本）：
+/// 原 `road_api::f32_text` 私有副本已删除；结果文件（落盘后的 CSV 文件中的 `simTime` / `speed` /
+/// `排队长度`）也走这里，**不得**再写出第 3 份副本（避免再增一份同族重复实现的副本）。
 /// 调用方（`result.rs` 的本地别名 `java_float_text` 等）直接引用本函数。
 ///
 /// ## 语义
@@ -238,9 +238,9 @@ pub(crate) fn special_text(x: f64) -> Option<&'static str> {
 ///    与 `queue_csv_text` 送进来的 `sim_time` / `queue_length` 来自 `Simulator` 的 f32 状态，
 ///    **不经过** [`round_float`] ⇒ 本入口在结果文件面上是**真实出口**，不是「防畸形输出」的
 ///    死分支。非有限值到底会不会出现取决于仿真的数值域 —— 本注释**不**声称它不会发生
-///    （要这么声称得先有实测，T-801-11 没做这个实验）。
+///    （要这么声称得先有实测，这样的实测本仓目前都还没有做过）。
 ///
-/// ## 与 `geom::java_float` 的关系（批次 131 / T-131C 收口）
+/// ## 与 `geom::java_float` 的关系（两者现在共用本模块实现，不再各自重复）
 ///
 /// [`crate::geom::java_float`] 已改为调用本模块的 [`round_float`] + [`float_text`]
 /// （仅保留非有限值可读分支 [`special_text`]）；原先 f64 四舍五入副本已删除。
@@ -259,7 +259,7 @@ pub fn float_text(x: f32) -> String {
     text
 }
 
-/// Java `Double.toString()` 的完整文本规则（TD-288 单一 owner）。
+/// Java `Double.toString()` 的完整文本规则（本模块就是它的唯一 owner）。
 ///
 /// - `NaN` / `±Infinity` 由 [`special_text`] 统一给出；
 /// - `1e-3 <= |v| < 1e7` 使用十进制且至少保留一位小数（`"60.0"` / `"33.33"`）；
@@ -302,13 +302,13 @@ mod tests {
 
     // ============ round_float：`Utils.roundFloat`（f32 算术 + int 饱和 + f32 文本） ============
 
-    /// 验收 3 的序列化前提（T-414）：`round_float` 的**文本**必须与 Java
+    /// 验收 3 的序列化前提（文本序列化）：`round_float` 的**文本**必须与 Java
     /// `Float.toString` 一致 —— `-1.0` 带 `.0`，其余按 f32 最短往返串。
     ///
     /// 可失败性：
     /// - 直接把 `f32` 结果宽化成 `f64`（不做文本收敛）⇒ `29.12931234` 会得到
     ///   `29.12929916381836` ⇒ 红；
-    /// - 把乘法提到 `f64`（T-312 的错误）⇒ `1e9` 用例的饱和路径不再一致；
+    /// - 把乘法提到 `f64`（禁止再犯的典型错误）⇒ `1e9` 用例的饱和路径不再一致；
     /// - 返回整数（`-1`）⇒ 红。
     #[test]
     fn round_float_uses_f32_arithmetic_and_f32_text() {
@@ -349,7 +349,7 @@ mod tests {
 
     /// `round_float` 的 **int 饱和**：`1e9 ⇒ 214748.359375 (f32) / 214748.36 (文本)`。
     ///
-    /// 本测试自 `lane_api::round4_f32_saturates_at_java_int_max` **迁入**（TD-53：副本删除，
+    /// 本测试自 `lane_api::round4_f32_saturates_at_java_int_max` **迁入**（原实现里旧副本已删除，
     /// 断言随实现走）。期望值来源是**独立复算**（不是拿实现反推）：
     /// `f32(1e9) * f32(1e4) = 9999999827968.0` → `Math.round` → 饱和 i32 `2147483647`
     /// → `/10000f` = `214748.359375`。golden O4 的回读 `214748.36` 就是这个 float 的
@@ -487,14 +487,14 @@ mod tests {
     ///
     /// 这条把「原版 `roundDouble` 与 `roundFloat` 是两个不同函数」这个**事实**钉在测试里，
     /// 而不只是写在文档注释里 —— 把 `round_double` 实现成 `round_float` 的别名或复制
-    /// ⇒ 第一条断言红（T-501b 的 TDD 第一轮就是这么演示的）。
+    /// ⇒ 第一条断言红（最早做过的那一轮 TDD 第一轮就是这么演示的）。
     ///
     /// `214748.36` 的来源：`Math.round(float)` 返回 `int` ⇒ `1e9*1e4` 溢出饱和到
     /// `Integer.MAX_VALUE = 2147483647`，再 `/1e4` 得 `214748.3647`，f32 除法舍到最近的
     /// f32（二进制值 `214748.359375`），`round_float` 末尾的 f32 文本收敛把它写回
     /// `214748.36`（同一函数对 `+∞` 也返回该值）。
     ///
-    /// **本票（TD-53）以此测试为「三套语义不许合并」的第一道闸**：迁移只搬位置与名字，
+    /// **本测试就是本仓「三套语义不许合并」原则的第一道闸**：本次迁移时只搬函数位置与名字，
     /// 语义一字不改 —— 若把两套并成一套，它必红。
     #[test]
     fn round_double_is_not_round_float() {
@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(round_double(301.868_946, 4), 301.8689, "正确侧：4 位小数");
     }
 
-    /// **TD-53 AC3 的契约断言**：`Math.round(x*1e4)/1e4` 的两种写法在**全域同值**，
+    /// **两种写法为全域等价性的契约断言**：`Math.round(x*1e4)/1e4` 的两种写法在**全域同值**，
     /// 饱和带**没有**分歧点 —— 「提前返回版」与「clamp 版」可互换不是侥幸，是算术事实。
     ///
     /// ## 票面的说法与实测
@@ -660,9 +660,9 @@ mod tests {
     /// 其余按 `f32` 最短往返串。
     ///
     /// 本测试自 `road_api::f32_text_keeps_java_float_to_string_shape` **迁入**
-    /// `proto_util`（T-801-02），本票（TD-53）随实现再迁入本模块。期望值全是
+    /// 本模块内，与 [`float_text`] 的实现同处（唯一实现入口，不需要副本）。期望值全是
     /// **写死的字面量**，来源两路：① 既有协议语料（`vehicleAverageSpeed:-1.0`、
-    /// 时间键 `"9.0"`、`20.3`、O4 实测的 `214748.36`）；② T-801 原版在线探针
+    /// 时间键 `"9.0"`、`20.3`、O4 实测的 `214748.36`）；② 最早做的那次原版在线探针
     /// （`CONSENSUS.md` F2 的轨迹首行：`simTime=11.0`、`speed=28.828125`）。
     ///
     /// 可失败性（突变 ①）：删掉「整值补 `.0`」⇒ `11.0` / `9.0` / `-1.0` 三条必红。
@@ -702,7 +702,7 @@ mod tests {
         }
     }
 
-    /// TD-288：`double_text` 是 `Double.toString()` 的完整单一 owner（含 1e-3/1e7 阈值）。
+    /// 本模块的约定：`double_text` 是 `Double.toString()` 的完整单一 owner（含 1e-3/1e7 阈值）。
     #[test]
     fn double_text_covers_java_scientific_thresholds_and_nonfinite() {
         for (raw, want) in [

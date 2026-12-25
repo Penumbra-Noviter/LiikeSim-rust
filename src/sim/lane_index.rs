@@ -1,15 +1,15 @@
-//! 车道占用索引与前车查询（仿真核 `sim` 的后代模块，批次 125 / T-125C）。
+//! 车道占用索引与前车查询（仿真核 `sim` 的后代模块，即 `sim` 的前车查询模块）。
 //!
 //! **为什么单独成模块**：`LaneIndex` 原本是 `update_vehicles` 的局部量，而「谁在本车道
 //! 前方」是全内核最基础的查询（跟驰 / 换道 / 信号门控 / 合流都调它）。作为局部量时它
-//! 只能靠跑完一整步才测得到；搬成模块后 `LaneIndex` 的构造与前车查询可以脱离
+//! 只能靠跑完一整步才测得到；单独成模块 `LaneIndex` 的构造与前车查询可以脱离
 //! `update_vehicles` 单独驱动。
 //!
-//! **纯搬移**：没有改任何算术表达式、项序、阈值或计数器归属。判据是默认路径 G1 逐字节相同。
+//! **行为等价**：未改任何算术表达式、项序、阈值或计数器归属。判据是默认路径 G1 逐字节相同。
 //!
 //! **可见性**：父模块 `sim` 与 `sim::tests` 需要访问的项为 `pub(super)`——`LaneIndex` 的
 //! 四个字段里只有 `ids`（`sim.rs` 的 `update_vehicles` 直接读）与 `lens`（`lane_change.rs`
-//! 读）被外部用到，`lists` / `conns` 仅本模块内使用故保持私有（批次 125 收尾复核收紧）；
+//! 读）被外部用到，`lists` / `conns` 仅本模块内使用故保持私有（仅本模块内部可见，不入公开）；
 //! 不新增对外 `pub` API。本模块作为 `sim` 后代，可直接访问父模块的私有字段与私有函数
 //! （`self.vehicles` / `self.cfg`）。
 
@@ -21,7 +21,7 @@ use crate::network::Road;
 
 /// 车道占用索引：每条车道按 `(pos, id)` 升序排列的车辆列表。
 ///
-/// 批次 117（TD-183）：列表元素存 `(pos, rank)`，`rank` 是 `ids` 按字典序升序的下标；
+/// 该索引采用的条目存储布局如下：列表元素存 `(pos, rank)`，`rank` 是 `ids` 按字典序升序的下标；
 /// `rank` 的大小顺序与 `id` 的字典序完全一致 ⇒ `(pos, rank)` 排序等价于 `(pos, id)`。
 /// 旧实现每个占位都克隆一份 `String` id（每车每步 1–2 次堆分配），并另有一遍
 /// `ids_collect_sort` 收集排序全部 id；现在 `ids` 只在此处收集一次（同时作为
@@ -29,7 +29,7 @@ use crate::network::Road;
 #[derive(Default)]
 pub(super) struct LaneIndex {
     lists: HashMap<(i32, i32), Vec<(f64, u32)>>,
-    /// 连接器相位占位（批次 128 / T-128F）：按 `(from_edge, from_lane)` 分组、按
+    /// 连接器相位占位（与车道占位分开的独立连接器表组）：按 `(from_edge, from_lane)` 分组、按
     /// `(progress, rank)` 升序；值是 `(progress, rank)`，`progress = conn_progress(pos, len)`。
     /// **只收录 `v.conn == Some(c)` 的车**（换道幽灵占位不属于连接器相位）。
     conn_lists: HashMap<(i32, i32), Vec<(f64, u32)>>,
@@ -67,11 +67,11 @@ impl LaneIndex {
 impl Simulator {
     /// 构建车道索引（含「换道中」车辆在目标车道的幽灵占位）。
     ///
-    /// 同时产出按字典序排序的 `index.ids`（批次 117 起取代独立的 `ids_collect_sort`：
-    /// 直接作为 `update_vehicles` 的确定性遍历序；批次 124 起从上一拍 `step_ids`
+    /// 同时产出按字典序排序的 `index.ids`（本模块直接产出，取代独立的 `ids_collect_sort`：
+    /// 直接作为 `update_vehicles` 的确定性遍历序；并且每次构建时都从上一拍 `step_ids`
     /// 回收仍存活车辆的 `String` 分配，只有新投放车辆克隆 id）。
     ///
-    /// 批次 128 / T-128F：同时产出**连接器相位占位** `conn_lists`（按 `(from_edge, from_lane)`
+    /// 构建索引时在同一遍扫描的过程之中同时产出**连接器相位占位** `conn_lists`（按 `(from_edge, from_lane)`
     /// 分组、按 `(progress, rank)` 升序），供 [`Self::conn_tail_progress`] / [`Self::conn_leader`]
     /// 查询 —— 两者不再全表扫描 `self.vehicles`。
     #[cfg(test)]
@@ -81,7 +81,7 @@ impl Simulator {
 
     /// 同 `build_lane_index`（测试包装），但从上一拍 `step_ids`（已按字典序）回收
     /// 仍存活车辆的 `String` 分配：命中则 `mem::take` 复用，只有新投放车辆克隆 id。
-    /// 排序/比较口径与原来 `ids.push((*id).clone())` 逐字一致（TD-185 / 批次 124）。
+    /// 排序/比较口径与原来 `ids.push((*id).clone())` 逐字一致（与旧实现逐条克隆的结果完全等价）。
     pub(super) fn build_lane_index_with_ids(&self, mut recycle: Vec<String>) -> LaneIndex {
         let mut entries: Vec<(&String, &Vehicle)> = self.vehicles.iter().collect();
         {
@@ -128,7 +128,7 @@ impl Simulator {
             list.sort_by(by_pos_rank);
         }
         for list in conn_lists.values_mut() {
-            // 连接器占位按 `(progress, rank)` 升序：**相等进度按 rank 升序**是 T-128F 选定的
+            // 连接器占位按 `(progress, rank)` 升序：**相等进度按 rank 升序**是本模块当前这一侧选定的
             // 平局语义（`conn_leader` 取第一个满足条件的条目 ⇒ 相等 p 取最低 rank = id 字典序最小）。
             list.sort_by(|a, b| {
                 a.0.partial_cmp(&b.0)
@@ -165,7 +165,7 @@ impl Simulator {
     /// 避免两处 `partition_point` 各自漂移）：车道索引按 `(pos, id)` 严格全序排序，
     /// 第一个 `(pos', id') > (pos, me)` 的元素即前车。
     ///
-    /// 存在的理由（T-209）：信号门控的「队首」判定要看前车**是不是还在连接器上**
+    /// 存在的理由（门控的判定）：信号门控的「队首」判定要看前车**是不是还在连接器上**
     /// （`VehicleDto.findStopLine:318/:324/:348` 的 `predVehicle.isTransfer`）
     /// 或**是不是在别的边**，这需要前车本体而不只是 `(gap, speed, decel)` 三元组。
     pub(super) fn leader_vehicle_in_lane(
@@ -225,7 +225,7 @@ impl Simulator {
     ///
     /// 另两处按数值读 `pos` 的地方同理（都不是「第二套约定」）：[`Self::x_y`] 要负值的**大小**
     /// 做向后外推（除了相位还要位移量），`pos_within_road`（`road_length` 边界的区间校验）
-    /// 只判「在不在 `[0, length]`」。台账 TD-102 记的就是这条：本函数读的是 `LaneIndex` 里
+    /// 只判「在不在 `[0, length]`」。这里有意保持的分工与边界就是这条：本函数读的是 `LaneIndex` 里
     /// **别的车**在**目标车道**上的进度，与相位谓词回答的「**本车**在不在路段相位」不同源，
     /// 故这几处**有意不收敛**到 `on_road_phase`；改动本函数的符号判据必须重跑 G1。
     pub(super) fn lookahead_leader(
@@ -272,11 +272,11 @@ impl Simulator {
         Some((gap, speed, decel))
     }
 
-    // ---------------------------------------------- 连接器前车查询（批次 126 / T-126A，TD-190）
+    // ---------------------------------------------- 连接器前车查询（连接器前车查询，与前车查询族同属本模块的职责）
     //
-    // 三个函数整块搬自 `sim.rs`（`conn_tail_progress` / `conn_leader`）与 `sim/zipper.rs`
-    // （`conn_progress`）：它们与 `leader_*` 同属「谁在本车前方」的查询族，按 TD-190 归位
-    // 到本模块。函数体逐字节未改，只把跨模块调用所需的可见性放宽到 `pub(super)`。
+    // 三个函数（`conn_tail_progress` / `conn_leader`）与本模块的 `conn_progress`：都归本模块维护，
+    // 它们与 `leader_*` 同属「谁在本车前方」的查询族，故当前这些查询全部都归本模块统一持有和维护，不再散落别处。
+    // 函数体逐字节未改，这里只把跨模块调用所需的可见性一并放宽到了 `pub(super)`。
 
     /// 连接器相位下车辆的已推进里程（0 = 刚进连接器，`len` = 已驶出）。
     ///
@@ -302,7 +302,7 @@ impl Simulator {
     /// 出口处的准入要看到它当前的尾部。仅统计**同一 (from_edge, from_lane) 连接器**上的车
     /// （原版 transfer 分支只比同一个 `nextConnection`，两股匝道车在连接器内互不可见）。
     ///
-    /// 批次 128 / T-128F：改走 `LaneIndex` 的连接器占位（`conn_list`：按 `(from_edge, from_lane)`
+    /// 现在的查询实现目前已全部统一一并改走 `LaneIndex` 的连接器占位（`conn_list`：按 `(from_edge, from_lane)`
     /// 分组、按 `(progress, rank)` 升序）—— 不再遍历 `self.vehicles` 全表。比较口径保持旧式
     /// `progress < best`：NaN 进度被跳过（旧实现同样跳过），相等进度取到同一个值（最小进度）。
     pub(super) fn conn_tail_progress(
@@ -332,7 +332,7 @@ impl Simulator {
     /// 原版 `findPredVehicle`（transfer 分支）：在 `intersectionVehicleNum[nodeId]` 里找
     /// `nextConnection` 相同、`transferPos` 更大且最近的车；没有则退到下游车道的第一辆。
     ///
-    /// 批次 128 / T-128F：改走 `LaneIndex` 的连接器占位（按 `(progress, rank)` 升序）——
+    /// 现在的查询实现目前已全部统一一并改走 `LaneIndex` 的连接器占位（按 `(progress, rank)` 升序）——
     /// 不再遍历 `self.vehicles` 全表。索引升序 ⇒ 第一个 `p > progress` 且不是 `me` 的条目
     /// 就是「`p > progress` 的最小 p 者」；**相等进度**时按索引序取最低 rank（= id 字典序
     /// 最小者）确定性地打破平局（旧实现按 HashMap 迭代序、相等 p 保留先遇到者）。

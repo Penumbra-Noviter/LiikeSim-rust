@@ -1,6 +1,6 @@
     // ============ 速度链站点的直接锁定（`src/sim/chain.rs`） ============
     //
-    // 批次 128 之前，⓪① ②③⑥⑦ 六站里的大部分只有 `update_vehicles` 的**间接**覆盖；
+    // 在直接驱动站点之前，⓪① ②③⑥⑦ 六站里的大部分只有 `update_vehicles` 的**间接**覆盖；
     // 下面三条直接驱动站点本身，期望值全部手算（不从实现表达式反推）。
 
     /// ⑦ **`cap_conn_admission`**：`LS_CONN_GAP` 闸门、可达性闸门、连接器尾部闸门与 capped 公式。
@@ -50,7 +50,7 @@
         let mut stats = SimStats::default();
         let call = |sim: &Simulator, stats: &mut SimStats, cur: f64| -> Option<f64> {
             let v = sim.vehicles.get("v").expect("车在网");
-            // T-128F：`conn_tail_progress` 走 `LaneIndex` 的连接器占位 ⇒ 每次按当前车表重建索引
+            // `conn_tail_progress` 现在统一直接改走 `LaneIndex` 的连接器占位 ⇒ 每次按当前车表重建索引
             // （判据 4 会改尾部车位置；旧实现每次全表扫描，天然看到最新位置）。
             let index = sim.build_lane_index();
             let ctx = SpeedChainCtx {
