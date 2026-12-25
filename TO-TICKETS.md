@@ -12,12 +12,29 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-（空 —— 批次 237 已完成，见下方「批次 237」；活跃工单 0）
+| T-1043 | 固定基准落地：单步/单回合/N 路并行/内存/GUI 帧率 + 能力矩阵复核 | 📝 已录入 | ADR-32 / `research/alignment-roadmap-2026-12-25.md` | 性能/基准 |
+| T-1044 | 服务端热路径剖析与优化（保 G1/确定性/协议） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/内核 |
+| T-1045 | 并行 episode 训练 runner 与吞吐验收（多端口/多实例） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/训练吞吐 |
+| T-1046 | 训练侧低开销路径 spike（原生/优化客户端/批量接口） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/训练吞吐 |
+| T-1047 | 主库拓扑编辑：`add_route` / `remove_route(DeletePolicy)` / `move_node_linked` | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
+| T-1048 | GUI 拓扑编辑：新增/删除路段、节点拖拽、撤销/保存闭环 | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
+| T-1049 | 编辑器字段与画布补全（route/lane、节点连接器、信号、画布绘制） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1050 | 查看器补齐：RSU 精确坐标、NMV 分色/轨迹/检查器 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/查看器 |
+| T-1051 | 任意路网/当前地图实验模板与多场景实验平台 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
+| T-1052 | 多场景 RL、独立评价与训练方法复验 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
+| T-1053 | 已知差异 #1–#65 处置矩阵与高价值对齐（ADR-11 维持 6/8） | 📝 已录入 | ADR-32 / `PROJECT_REFERENCE.md` §4 | 协议/行为对齐 |
+| T-1054 | 真实窗口 CI、GUI 发布回归与性能报告入库 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | 工程/发布 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 238（2026-12-25）—— 对齐路线图 + ADR-32 + 工单拆分（T-1042）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1042 | 新增 `research/alignment-roadmap-2026-12-25.md`（能力矩阵/差距/固定基准/阶段工单）与 ADR-32；TO-TICKETS 录入 T-1043–T-1054；提交见 `git log --grep T-1042` |
 
 ### 批次 237（2026-12-25）—— GUI 文档口径修正（T-1041）
 

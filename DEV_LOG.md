@@ -12,6 +12,28 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 238（2026-12-25）—— 对齐原版能力与训练吞吐路线图 + ADR-32 + 工单拆分（T-1042）
+
+基线 `52c53f6`；提交见 `git log --grep T-1042`。
+
+**动机与改动**
+- 用户拍板：ADR-11 维持 6/8 终态；保持 `Cargo.*` 零 diff；优先仿真/编辑器/实验核心，外部 HTTP/SUMO/激活/专有信号控制机等按价值取舍；"极大提升" = 训练吞吐/并行 episode，并建立单步/单回合/N 路并行/内存/GUI 帧率固定基准。
+- 新增 `research/alignment-roadmap-2026-12-25.md`：能力矩阵（已实现/部分/未做/不实现）、关键差距、固定基准定义与当前基线、分阶段路径与风险边界。
+- 新增 ADR-32（`reference/adr.md` + `PROJECT_REFERENCE.md` §6 索引）；`TO-TICKETS.md` 录入 T-1043–T-1054（性能/吞吐 → GUI 拓扑/编辑 → 实验/训练 → 行为对齐 → 工程/发布），本批 T-1042 归档。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python scripts/doc_sync.py --check` | exit 0 |
+| `python scripts/doc_standards_check.py --check` | exit 0 |
+| `python scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | exit 0 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/alignment-roadmap-2026-12-25/final-gate.txt` |
+
+**否证清单 / 边界**
+- 本批只落规划/决策/工单，不改代码/测试/依赖/验收数字；ADR-11 维持 6/8，不把精度攻关混入本轮。
+- 能力矩阵按当前源码与既有研究记录汇总；未拍板的拓扑开放问题（`gui-topology-decision.md` §7）留给 T-1047/T-1048 认领前确认。
+- 背景图片/XLS 等受 `Cargo.*` 零 diff 政策限制，本轮不立项；若政策改变须先补 ADR。
+
 ## 批次 237（2026-12-25）—— GUI 文档口径修正（T-1041）
 
 基线 `0d1dc68`；提交见 `git log --grep T-1041`。
