@@ -135,7 +135,8 @@ pub enum DeletePolicy {
     /// 默认：任一引用面存在引用 ⇒ Err（列出引用计数与段名），不改模型。
     BlockOnDependents,
     /// 显式：按原版 delRoute 语义级联删除连接器（普通/rd/ramp）、车路径（父+其静态）、车输入、NMV、断面、采集点；
-    /// 其余引用面（RSU/queueCounter/expectedSpeed/signalTiming/pedInput/zebraCrossing）仍阻断。
+    /// 其余直接引用面（RSU/queueCounter/expectedSpeed/zebraCrossing）仍阻断。`signalTiming`/`pedInput`
+    /// 实际 XML 只有 `nodeId`、无 `roadNo` 直接引用（删除路段不删节点），不阻断。
     Cascade,
 }
 ```
@@ -189,6 +190,13 @@ pub enum DeletePolicy {
 - 真实样例覆盖：`runs/highM_decoded.xml`（5 路段、3 rdConnector、2 节点）可作新增/删除/拖拽的往返样本。
 
 ## 7. 开放问题（需用户/产品裁决，拍板后才拆票）
+
+> **2026-12-25 用户拍板（批次 243，T-1047）**：五项全部采用推荐方案。
+> 1. 删除：`BlockOnDependents` 默认阻断 + 显式 `Cascade`（未覆盖引用仍阻断）。
+> 2. 新增：`type/typeId` 默认 1、车道方向默认 2、`width` 由模型按车道重算。
+> 3. 节点拖拽：`z` 不跟随；节点必须存在于 `<nodes>`；仅画布拖拽触发联动。
+> 4. `rdConnector`/`rampConnector` 维持只读保留，不重建。
+> 5. `trunkLine` 不自动改范围，只提示。
 
 1. 删除路段：原版静默级联 + 留悬空引用；推荐「默认阻断 + 显式级联（仍阻断未覆盖段）」——是否接受？
 2. 新增路段默认值：`typeId`/`type` 默认 1？车道方向默认 2？`width` 由模型按车道重算还是强制等于输入？

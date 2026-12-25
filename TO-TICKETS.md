@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1047 | 主库拓扑编辑：`add_route` / `remove_route(DeletePolicy)` / `move_node_linked` | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
 | T-1048 | GUI 拓扑编辑：新增/删除路段、节点拖拽、撤销/保存闭环 | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
 | T-1049 | 编辑器字段与画布补全（route/lane、节点连接器、信号、画布绘制） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1050 | 查看器补齐：RSU 精确坐标、NMV 分色/轨迹/检查器 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/查看器 |
@@ -25,6 +24,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 243（2026-12-25）—— 主库拓扑编辑（T-1047）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1047 | `NetworkEditModel::{add_route, remove_route(DeletePolicy), move_node_linked}`：新增路段自动车道/宽度、删除默认阻断+显式级联、节点拖拽联动端点；失败原子；`trunkLine` 仅提示；测试见 `src/network_edit.rs`，提交见 `git log --grep T-1047` |
 
 ### 批次 242（2026-12-25）—— 训练侧低开销路径 spike（T-1046）
 

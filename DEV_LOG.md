@@ -12,6 +12,32 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 243（2026-12-25）—— 主库拓扑编辑（T-1047）
+
+基线 `07a091a`；提交见 `git log --grep T-1047`。用户已拍板 `research/gui-topology-decision.md` §7 五项推荐：
+默认阻断 + 显式级联；`type/typeId=1`、车道方向 2、`width` 按车道重算；节点拖拽 z 不跟随、节点必须存在、仅画布触发；`rd/ramp` 只读保留不重建；`trunkLine` 不自动改只提示。
+
+**实现**
+- `NetworkEditModel::add_route(RouteCreateInput)`：校验编号/车道/宽度/几何/文本；创建 `<route>` 与 `1..=lane_num` 条 `<lane>`；`width` 恒为车道宽度和；`type=1`、`typeId` 取输入；不建连接器/节点；成功返回 `RouteChangeReport`，`trunkLine` 仅 warning。
+- `remove_route(road_no, DeletePolicy)`：`BlockOnDependents` 默认拒绝任何引用；`Cascade` 级联删普通/rd/ramp 连接器、carRoute 父+static、carInput、NMV、transect、capturePoint，并删路段与车道；RSU/queueCounter/expectedSpeed/zebraCrossing 在两种策略下都阻断；失败原子；`trunkLine` 仅 warning。
+- `move_node_linked(num, dx, dy)`：节点必须存在且坐标有限；同 `upNodeId` 路段首点、同 `downNodeId` 路段末点平移，重算 `length`，`z` 不变；退化/缺失节点/非有限位移拒绝且原子。
+- 说明：`signalTiming`/`pedInput` 实际 XML 只有 `nodeId`、无 `roadNo` 直接引用（删除路段不删节点），故不阻断；`rd/ramp` 的级联删除属于 `remove_route` 清理，不代表重建（重建仍不做）。
+- 新增测试 8 项：`add_route` 宽度/车道/类型、原子校验、highm 保存 `load_network`；删除阻断/级联、硬引用阻断、无引用删除、highm 级联保存；节点联动与退化原子。
+- 期末四轴评审：通过（无 Critical）；Recommended 已修：级联删除后按受影响节点重排普通/rd/ramp 连接器 `linkIndex`；`lane_num` 上限 1024；`move_node_linked` 拒绝 `num<=0`；补齐静态子项级联/`lane.nodeId`/route2 length 断言；`RouteCreateInput::Default`；模块/节点注释与文档同步。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --release --lib network_edit::tests::add_route` | 3 passed |
+| `cargo test --release --lib network_edit::tests::remove_route` | 4 passed |
+| `cargo test --release --lib network_edit::tests::move_node_linked` | 1 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1047/final-gate.txt` |
+
+**否证清单 / 边界**
+- 新增路段不强制 `up/downNodeId` 存在于 `<nodes>`（原版 0/任意），节点拖拽则强制节点存在；两者语义分开。
+- 级联不删 `signalTiming`/`pedInput`（无 roadNo 直接引用）；若未来表新增 roadNo 引用须补硬引用校验。
+- 未改 `src/network.rs`/`src/sim.rs`；默认 G1 不受影响。
+
 ## 批次 242（2026-12-25）—— 训练侧低开销路径 spike（T-1046）
 
 基线 `80afcef`；提交见 `git log --grep T-1046`。

@@ -5,7 +5,8 @@
 //! 设计边界：
 //! - 不重建整份 XML，未知元素/属性/顺序/注释/文本/CDATA 全部保留（见 `network_doc`）；
 //! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum` 外侧增减与
-//!   路宽同步在本层；节点元数据与连接器拓扑重建不在本层；
+//!   路宽同步在本层；拓扑编辑（`add_route` / `remove_route` / `move_node_linked`）在本层，
+//!   连接器几何重建仍归 `connector_geom`；
 //! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时；
 //! - 车辆输入只编辑 `<carInput>` 自身十个属性，嵌套 `<vehicleProperties>` 原样保留；
 //! - 采集点编辑 `<dataCapturePoints><capturePoint .../>` 六属性；
@@ -20,6 +21,8 @@ use crate::network_doc::{NetworkDoc, XmlElement, XmlNode, escape_attr};
 use table_family::{nth_child_element_mut, nth_child_element_position, remove_child_element};
 
 mod table_family;
+
+const MAX_NEW_ROUTE_LANES: i32 = 1024;
 
 /// 从表族编辑 DTO 的 Rust 字段名查询对应的 XML 属性，不暴露内部读写接口。
 pub trait EditXmlField {
@@ -54,6 +57,75 @@ pub struct RouteUpdate {
     pub road_level: Option<String>,
     /// `geom` 折线控制点（至少 2 点、有限且总长 > 0；写回时同步 `length` 属性）。
     pub geom: Option<Vec<RoutePoint>>,
+}
+
+/// 新增路段输入：编号由调用方指定（GUI 默认 `max(roadNo)+1`），模型只校验唯一性与字段。
+///
+/// 新路段不自动创建连接器或 `<node>`；`width` 恒由 `lane_widths` 求和，不接受外部 `width`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteCreateInput {
+    /// `roadNo`（正整数且当前模型中唯一）。
+    pub road_no: i32,
+    /// `capacity`（非负整数）。
+    pub capacity: i32,
+    /// `name`。
+    pub name: String,
+    /// `desp`。
+    pub desp: String,
+    /// `roadLevel`。
+    pub road_level: String,
+    /// `typeId`（`type` 固定写默认值 `1`）。
+    pub type_id: i32,
+    /// `upNodeId`（不要求存在于 `<nodes>`；0 表示不衔接）。
+    pub up_node_id: i32,
+    /// `downNodeId`（不要求存在于 `<nodes>`；0 表示不衔接）。
+    pub down_node_id: i32,
+    /// 车道数（`laneNo` 为 `1..=lane_num`）。
+    pub lane_num: i32,
+    /// 每条车道宽度；空表示全部取默认 `3.5`，非空时长度必须等于 `lane_num`。
+    pub lane_widths: Vec<f64>,
+    /// 新车道默认速度（有限正数，原版 `Lane` 默认 `30.0`）。
+    pub lane_speed: f64,
+    /// 折线控制点（至少 2 点、有限、总长 > 0）。
+    pub geom: Vec<RoutePoint>,
+}
+
+impl Default for RouteCreateInput {
+    fn default() -> Self {
+        Self {
+            road_no: 0,
+            capacity: 0,
+            name: String::new(),
+            desp: String::new(),
+            road_level: String::new(),
+            type_id: 1,
+            up_node_id: 0,
+            down_node_id: 0,
+            lane_num: 1,
+            lane_widths: Vec::new(),
+            lane_speed: 30.0,
+            geom: Vec::new(),
+        }
+    }
+}
+
+/// 删除路段的引用处置策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeletePolicy {
+    /// 任一引用面存在引用即拒绝，不改模型。
+    BlockOnDependents,
+    /// 显式级联删除连接器（普通/rd/ramp）、车路径（父+静态）、车输入、NMV、断面、采集点；
+    /// RSU/排队计数器/期望速度/斑马线仍阻断。
+    Cascade,
+}
+
+/// 路段拓扑变更报告：成功时返回的级联清单与不自动执行的提示。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RouteChangeReport {
+    /// 级联删除的引用面计数摘要（`add_route` / `move_node_linked` 为空）。
+    pub cascaded: Vec<String>,
+    /// 需要用户手动处理的提示（如 `trunkLine` 范围未自动同步）。
+    pub warnings: Vec<String>,
 }
 
 /// 车道可编辑标量（`(roadsegId, laneNo)` 为稳定键）。
@@ -182,8 +254,8 @@ pub struct LaneEdit {
 /// 节点可编辑视图：只暴露 `<node x/y/z>` 三个坐标属性。
 ///
 /// 语义边界（预研 §2，勿越界）：原版 `<node x/y/z>` 只是元数据——画布徽标位置取关联路段
-/// 端点平均，仿真只消费 `num/tl/type`。本视图只提供 XML 坐标编辑，**不**联动路段端点几何、
-/// 不重算 connector shape/length。
+/// 端点平均，仿真只消费 `num/tl/type`。`update_node_coords` 只改 XML 坐标、不联动端点；
+/// 画布拖拽走 [`NetworkEditModel::move_node_linked`]，由它显式平移关联路段端点并重算长度。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeEdit {
     /// `num`（稳定键）。
@@ -915,6 +987,333 @@ impl NetworkEditModel {
         }
         self.dirty = true;
         Ok(())
+    }
+
+    /// GUI 新增路段的默认编号：当前最大 `roadNo` + 1（无路段时为 1）。
+    pub fn next_route_no(&self) -> i32 {
+        self.routes
+            .iter()
+            .map(|route| route.road_no)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    /// 新增路段及其车道；不自动创建连接器/节点，`width` 由车道宽度求和。
+    ///
+    /// 失败时文档、视图与 `dirty` 均不变；成功时返回报告（`trunkLine` 范围只提示不改）。
+    pub fn add_route(&mut self, input: RouteCreateInput) -> Result<RouteChangeReport, String> {
+        if input.road_no <= 0 {
+            return Err(format!("新增路段 roadNo 必须为正整数: {}", input.road_no));
+        }
+        if self.routes.iter().any(|route| route.road_no == input.road_no) {
+            return Err(format!("路段编号重复: {}", input.road_no));
+        }
+        if input.capacity < 0 {
+            return Err(format!("路段 {} capacity 不能为负: {}", input.road_no, input.capacity));
+        }
+        if input.type_id < 0 {
+            return Err(format!("路段 {} typeId 不能为负: {}", input.road_no, input.type_id));
+        }
+        if input.up_node_id < 0 || input.down_node_id < 0 {
+            return Err(format!(
+                "路段 {} 的 upNodeId/downNodeId 不能为负: {}/{}",
+                input.road_no, input.up_node_id, input.down_node_id
+            ));
+        }
+        validate_xml_text(&input.name, "路段名称")?;
+        validate_xml_text(&input.desp, "路段描述")?;
+        validate_xml_text(&input.road_level, "道路等级")?;
+        validate_geom_points(&input.geom, input.road_no)?;
+        if input.lane_num <= 0 || input.lane_num > MAX_NEW_ROUTE_LANES {
+            return Err(format!(
+                "路段 {} laneNum 必须在 1..={MAX_NEW_ROUTE_LANES}: {}",
+                input.road_no, input.lane_num
+            ));
+        }
+        validate_positive_finite(input.lane_speed, &format!("路段 {} 车道速度", input.road_no))?;
+        let lane_widths = if input.lane_widths.is_empty() {
+            vec![3.5; input.lane_num as usize]
+        } else {
+            if input.lane_widths.len() != input.lane_num as usize {
+                return Err(format!(
+                    "路段 {} lane_widths 数量 {} 与 laneNum {} 不一致",
+                    input.road_no, input.lane_widths.len(), input.lane_num
+                ));
+            }
+            input.lane_widths.clone()
+        };
+        let mut width = 0.0;
+        for (index, lane_width) in lane_widths.iter().enumerate() {
+            validate_positive_finite(*lane_width, &format!("路段 {} 车道 {} width", input.road_no, index + 1))?;
+            width += *lane_width;
+        }
+        validate_positive_finite(width, &format!("路段 {} width", input.road_no))?;
+        let length = geom_length(&input.geom);
+        let mut doc = self.doc.clone();
+        let mut route = XmlElement::new("route");
+        for (name, value) in [
+            ("roadNo", input.road_no.to_string()),
+            ("capacity", input.capacity.to_string()),
+            ("name", input.name.clone()),
+            ("desp", input.desp.clone()),
+            ("laneNum", input.lane_num.to_string()),
+            ("length", format!("{length:?}")),
+            ("width", format!("{width:?}")),
+            ("roadLevel", input.road_level.clone()),
+            ("type", "1".to_string()),
+            ("upNodeId", input.up_node_id.to_string()),
+            ("downNodeId", input.down_node_id.to_string()),
+            ("typeId", input.type_id.to_string()),
+            ("geom", format_geom(&input.geom)),
+        ] {
+            route.set_attr(name, value);
+        }
+        ensure_section(&mut doc, "routes")?.children.push(XmlNode::Element(route));
+        let lanes_section = ensure_section(&mut doc, "lanes")?;
+        for (index, lane_width) in lane_widths.iter().enumerate() {
+            let mut lane = new_lane_element(
+                input.road_no,
+                index as i32 + 1,
+                &input.up_node_id.to_string(),
+                &input.down_node_id.to_string(),
+                "2",
+            );
+            lane.set_attr("width", format!("{lane_width:?}"));
+            lane.set_attr("speed", format!("{:?}", input.lane_speed));
+            lane.set_attr("laFunction", "直行");
+            lanes_section.children.push(XmlNode::Element(lane));
+        }
+        let mut next = Self::from_doc(doc)?;
+        next.dirty = true;
+        let mut report = RouteChangeReport::default();
+        if self.trunk_line.is_some() {
+            report.warnings.push(format!(
+                "trunkLine 的 minEdgeId/maxEdgeId 未自动调整（新增路段 {}），请按需手动更新",
+                input.road_no
+            ));
+        }
+        *self = next;
+        Ok(report)
+    }
+
+    /// 删除路段；`BlockOnDependents` 默认要求所有引用面为空，`Cascade` 只级联可安全删除的引用。
+    ///
+    /// 失败时文档、视图与 `dirty` 均不变；`trunkLine` 范围只提示不改。
+    pub fn remove_route(
+        &mut self,
+        road_no: i32,
+        policy: DeletePolicy,
+    ) -> Result<RouteChangeReport, String> {
+        if !self.routes.iter().any(|route| route.road_no == road_no) {
+            return Err(format!("路段不存在: {road_no}"));
+        }
+        let hard = self.route_hard_references(road_no);
+        let mut refs = self.route_cascade_reference_counts(road_no);
+        refs.extend(hard.iter().cloned());
+        if policy == DeletePolicy::BlockOnDependents {
+            if !refs.is_empty() {
+                return Err(format!("路段 {road_no} 仍被引用，已拒绝删除: {}", refs.join("、")));
+            }
+        } else if !hard.is_empty() {
+            return Err(format!(
+                "路段 {road_no} 存在不可级联引用，已拒绝删除: {}",
+                hard.join("、")
+            ));
+        }
+        let mut doc = self.doc.clone();
+        let mut cascaded = Vec::new();
+        if policy == DeletePolicy::Cascade {
+            let connector_counts = self.route_connector_reference_counts(road_no);
+            let mut affected_nodes = Vec::new();
+            for (section, tag) in [
+                ("connectors", "connector"),
+                ("rdConnectors", "rdConnector"),
+                ("rampConnectors", "rampConnector"),
+            ] {
+                for node_id in collect_connector_reference_nodes(&doc, section, tag, road_no) {
+                    if !affected_nodes.contains(&node_id) {
+                        affected_nodes.push(node_id);
+                    }
+                }
+            }
+            for ((section, tag), count) in [
+                (("connectors", "connector"), connector_counts[0]),
+                (("rdConnectors", "rdConnector"), connector_counts[1]),
+                (("rampConnectors", "rampConnector"), connector_counts[2]),
+            ] {
+                if count > 0 {
+                    let n = remove_connector_references(&mut doc, section, tag, road_no);
+                    cascaded.push(format!("{tag}: {n}"));
+                }
+            }
+            for (section, tag) in [
+                ("connectors", "connector"),
+                ("rdConnectors", "rdConnector"),
+                ("rampConnectors", "rampConnector"),
+            ] {
+                reindex_connector_nodes(&mut doc, section, tag, &affected_nodes);
+            }
+            let (parents, statics) = remove_car_route_references(&mut doc, road_no);
+            if parents > 0 {
+                cascaded.push(format!("carRoute: {parents}"));
+            }
+            if statics > 0 {
+                cascaded.push(format!("staticCarRoutes: {statics}"));
+            }
+            for (section, tag, label) in [
+                ("carInputs", "carInput", "carInput"),
+                ("nonMotorizedVehicles", "nonMotorizedVehInput", "nonMotorizedVehInput"),
+                ("transects", "transect", "transect"),
+                ("dataCapturePoints", "capturePoint", "capturePoint"),
+            ] {
+                let n = remove_road_attr_rows(&mut doc, section, tag, "roadNo", road_no);
+                if n > 0 {
+                    cascaded.push(format!("{label}: {n}"));
+                }
+            }
+        }
+        let lanes = remove_route_and_lanes(&mut doc, road_no)?;
+        let mut next = Self::from_doc(doc)?;
+        next.dirty = true;
+        let mut report = RouteChangeReport { cascaded, warnings: Vec::new() };
+        if lanes > 0 {
+            report.cascaded.push(format!("lane: {lanes}"));
+        }
+        if self.trunk_line.is_some() {
+            report.warnings.push(format!(
+                "trunkLine 的 minEdgeId/maxEdgeId 未自动调整（删除路段 {road_no}），请按需手动更新"
+            ));
+        }
+        *self = next;
+        Ok(report)
+    }
+
+    /// 节点拖拽联动：节点 `x/y` 平移 `(dx, dy)`，同 `upNodeId` 路段首点、同 `downNodeId` 路段末点跟随，
+    /// 并重算这些路段 `length`；`z` 不跟随，节点必须存在于 `<nodes>`，失败原子。
+    pub fn move_node_linked(
+        &mut self,
+        num: i32,
+        dx: f64,
+        dy: f64,
+    ) -> Result<RouteChangeReport, String> {
+        if num <= 0 {
+            return Err(format!("节点 num 必须为正整数（0 是路段不衔接哨兵）: {num}"));
+        }
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(format!("节点 {num} 拖拽位移必须为有限数: dx={dx}, dy={dy}"));
+        }
+        let node = self
+            .nodes
+            .iter()
+            .find(|node| node.num == num)
+            .ok_or_else(|| format!("节点不存在: {num}"))?;
+        if !node.x.is_finite() || !node.y.is_finite() {
+            return Err(format!("节点 {num} 坐标非有限: x={}, y={}", node.x, node.y));
+        }
+        if dx == 0.0 && dy == 0.0 {
+            return Ok(RouteChangeReport::default());
+        }
+        if !(node.x + dx).is_finite() || !(node.y + dy).is_finite() {
+            return Err(format!("节点 {num} 平移后坐标非有限"));
+        }
+        let mut updates = Vec::new();
+        for route in &self.routes {
+            if route.up_node_id != num && route.down_node_id != num {
+                continue;
+            }
+            if route.geom.len() < 2 {
+                return Err(format!("路段 {} 几何点数不足，无法联动节点 {num}", route.road_no));
+            }
+            let mut geom = route.geom.clone();
+            let last = geom.len() - 1;
+            if route.up_node_id == num {
+                geom[0].x += dx;
+                geom[0].y += dy;
+            }
+            if route.down_node_id == num {
+                geom[last].x += dx;
+                geom[last].y += dy;
+            }
+            validate_geom_points_labeled(&geom, &format!("路段 {} 联动节点 {num} 后 geom", route.road_no))?;
+            let length = geom_length(&geom);
+            if !length.is_finite() || length <= 0.0 {
+                return Err(format!("路段 {} 联动节点 {num} 后 length 退化: {length}", route.road_no));
+            }
+            updates.push((route.road_no, geom, length));
+        }
+        let mut doc = self.doc.clone();
+        let node_element = find_node_element_mut(&mut doc, num)
+            .ok_or_else(|| format!("文档中找不到节点 <node num=\"{num}\">"))?;
+        node_element.set_attr("x", format!("{:?}", node.x + dx));
+        node_element.set_attr("y", format!("{:?}", node.y + dy));
+        for (road_no, geom, length) in updates {
+            let route = find_route_element_mut(&mut doc, road_no)
+                .ok_or_else(|| format!("文档中找不到 <route roadNo=\"{road_no}\">"))?;
+            route.set_attr("geom", format_geom(&geom));
+            route.set_attr("length", format!("{length:?}"));
+        }
+        let mut next = Self::from_doc(doc)?;
+        next.dirty = true;
+        *self = next;
+        Ok(RouteChangeReport::default())
+    }
+
+    fn route_connector_reference_counts(&self, road_no: i32) -> [usize; 3] {
+        [
+            count_connector_references(&self.doc, "connectors", "connector", road_no),
+            count_connector_references(&self.doc, "rdConnectors", "rdConnector", road_no),
+            count_connector_references(&self.doc, "rampConnectors", "rampConnector", road_no),
+        ]
+    }
+
+    fn route_cascade_reference_counts(&self, road_no: i32) -> Vec<String> {
+        let mut refs = Vec::new();
+        let counts = self.route_connector_reference_counts(road_no);
+        for (count, label) in counts.iter().zip(["connector", "rdConnector", "rampConnector"]) {
+            if *count > 0 {
+                refs.push(format!("{label}: {count}"));
+            }
+        }
+        let (parents, statics) = count_car_route_references(&self.doc, road_no);
+        if parents > 0 {
+            refs.push(format!("carRoute: {parents}"));
+        }
+        if statics > 0 {
+            refs.push(format!("staticCarRoutes: {statics}"));
+        }
+        for (section, tag, label) in [
+            ("carInputs", "carInput", "carInput"),
+            ("nonMotorizedVehicles", "nonMotorizedVehInput", "nonMotorizedVehInput"),
+            ("transects", "transect", "transect"),
+            ("dataCapturePoints", "capturePoint", "capturePoint"),
+        ] {
+            let count = count_road_attr_rows(&self.doc, section, tag, "roadNo", road_no);
+            if count > 0 {
+                refs.push(format!("{label}: {count}"));
+            }
+        }
+        refs
+    }
+
+    fn route_hard_references(&self, road_no: i32) -> Vec<String> {
+        let mut refs = Vec::new();
+        for (section, tag, label) in [
+            ("rsus", "rsu", "rsu"),
+            ("queueCounters", "queueCounter", "queueCounter"),
+            ("expectedSpeeds", "expectedSpeed", "expectedSpeed"),
+            ("pedInfos", "zebraCrossing", "zebraCrossing"),
+        ] {
+            let count = if section == "pedInfos" {
+                count_nested_road_attr_rows(&self.doc, "pedInfos", "zebraCrossings", tag, "roadNo", road_no)
+            } else {
+                count_road_attr_rows(&self.doc, section, tag, "roadNo", road_no)
+            };
+            if count > 0 {
+                refs.push(format!("{label}: {count}"));
+            }
+        }
+        refs
     }
 
     /// 更新一条车道的标量字段；失败时文档与视图均不变。
@@ -2575,6 +2974,291 @@ fn find_lane_element_mut(
         }
         _ => None,
     })
+}
+
+fn attr_i32(element: &XmlElement, name: &str) -> Option<i32> {
+    element.attr(name).and_then(|value| value.parse::<i32>().ok())
+}
+
+fn count_road_attr_rows(doc: &NetworkDoc, section: &str, tag: &str, attr: &str, value: i32) -> usize {
+    let Some(section) = doc.section(section) else {
+        return 0;
+    };
+    section
+        .children
+        .iter()
+        .filter(|node| match node {
+            XmlNode::Element(element) => element.name == tag && attr_i32(element, attr) == Some(value),
+            _ => false,
+        })
+        .count()
+}
+
+fn count_nested_road_attr_rows(
+    doc: &NetworkDoc,
+    outer: &str,
+    inner: &str,
+    tag: &str,
+    attr: &str,
+    value: i32,
+) -> usize {
+    let Some(inner) = doc.section(outer).and_then(|section| section.child(inner)) else {
+        return 0;
+    };
+    inner
+        .children
+        .iter()
+        .filter(|node| match node {
+            XmlNode::Element(element) => element.name == tag && attr_i32(element, attr) == Some(value),
+            _ => false,
+        })
+        .count()
+}
+
+fn remove_road_attr_rows(
+    doc: &mut NetworkDoc,
+    section_name: &str,
+    tag: &str,
+    attr: &str,
+    value: i32,
+) -> usize {
+    let mut removed = 0;
+    if let Some(section) = doc.section_mut(section_name) {
+        section.children.retain(|node| match node {
+            XmlNode::Element(element) if element.name == tag && attr_i32(element, attr) == Some(value) => {
+                removed += 1;
+                false
+            }
+            _ => true,
+        });
+    }
+    if removed > 0 {
+        remove_section_if_empty(doc, section_name);
+    }
+    removed
+}
+
+fn count_connector_references(doc: &NetworkDoc, section: &str, tag: &str, road_no: i32) -> usize {
+    let Some(section) = doc.section(section) else {
+        return 0;
+    };
+    section
+        .children
+        .iter()
+        .filter(|node| match node {
+            XmlNode::Element(element) if element.name == tag => {
+                attr_i32(element, "fromEdge") == Some(road_no)
+                    || attr_i32(element, "toEdge") == Some(road_no)
+            }
+            _ => false,
+        })
+        .count()
+}
+
+fn remove_connector_references(
+    doc: &mut NetworkDoc,
+    section_name: &str,
+    tag: &str,
+    road_no: i32,
+) -> usize {
+    let mut removed = 0;
+    if let Some(section) = doc.section_mut(section_name) {
+        section.children.retain(|node| match node {
+            XmlNode::Element(element)
+                if element.name == tag
+                    && (attr_i32(element, "fromEdge") == Some(road_no)
+                        || attr_i32(element, "toEdge") == Some(road_no)) =>
+            {
+                removed += 1;
+                false
+            }
+            _ => true,
+        });
+    }
+    if removed > 0 {
+        remove_section_if_empty(doc, section_name);
+    }
+    removed
+}
+
+fn collect_connector_reference_nodes(
+    doc: &NetworkDoc,
+    section: &str,
+    tag: &str,
+    road_no: i32,
+) -> Vec<i32> {
+    let Some(section) = doc.section(section) else {
+        return Vec::new();
+    };
+    let mut nodes = Vec::new();
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name == tag
+            && (attr_i32(element, "fromEdge") == Some(road_no)
+                || attr_i32(element, "toEdge") == Some(road_no))
+        {
+            if let Some(node_id) = attr_i32(element, "nodeId") {
+                nodes.push(node_id);
+            }
+        }
+    }
+    nodes
+}
+
+fn reindex_connector_nodes(
+    doc: &mut NetworkDoc,
+    section_name: &str,
+    tag: &str,
+    nodes: &[i32],
+) {
+    if nodes.is_empty() {
+        return;
+    }
+    let Some(section) = doc.section_mut(section_name) else {
+        return;
+    };
+    let mut counts = vec![0_i32; nodes.len()];
+    for node in &mut section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != tag {
+            continue;
+        }
+        let Some(node_id) = attr_i32(element, "nodeId") else {
+            continue;
+        };
+        if let Some(position) = nodes.iter().position(|value| *value == node_id) {
+            counts[position] += 1;
+            element.set_attr("linkIndex", counts[position].to_string());
+        }
+    }
+}
+
+fn count_car_route_references(doc: &NetworkDoc, road_no: i32) -> (usize, usize) {
+    let Some(section) = doc.section("carRoutes") else {
+        return (0, 0);
+    };
+    let mut parents = 0;
+    let mut statics = 0;
+    for node in &section.children {
+        let XmlNode::Element(element) = node else {
+            continue;
+        };
+        if element.name != "carRoute" {
+            continue;
+        }
+        if attr_i32(element, "roadNo") == Some(road_no) {
+            parents += 1;
+        } else {
+            for child in &element.children {
+                if let XmlNode::Element(child) = child {
+                    if child.name == "staticCarRoutes"
+                        && attr_i32(child, "desRoadNo") == Some(road_no)
+                    {
+                        statics += 1;
+                    }
+                }
+            }
+        }
+    }
+    (parents, statics)
+}
+
+fn remove_car_route_references(doc: &mut NetworkDoc, road_no: i32) -> (usize, usize) {
+    let Some(section) = doc.section_mut("carRoutes") else {
+        return (0, 0);
+    };
+    let mut parents = 0;
+    let mut statics = 0;
+    let mut index = 0;
+    while index < section.children.len() {
+        let remove_parent = match &mut section.children[index] {
+            XmlNode::Element(element) if element.name == "carRoute" => {
+                if attr_i32(element, "roadNo") == Some(road_no) {
+                    parents += 1;
+                    true
+                } else {
+                    let mut child_index = 0;
+                    while child_index < element.children.len() {
+                        let remove_child = match &element.children[child_index] {
+                            XmlNode::Element(child) => {
+                                child.name == "staticCarRoutes"
+                                    && attr_i32(child, "desRoadNo") == Some(road_no)
+                            }
+                            _ => false,
+                        };
+                        if remove_child {
+                            element.children.remove(child_index);
+                            statics += 1;
+                        } else {
+                            child_index += 1;
+                        }
+                    }
+                    false
+                }
+            }
+            _ => false,
+        };
+        if remove_parent {
+            section.children.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+    let parents_and_statics = (parents, statics);
+    if parents > 0 || statics > 0 {
+        remove_section_if_empty(doc, "carRoutes");
+    }
+    parents_and_statics
+}
+
+fn remove_section_if_empty(doc: &mut NetworkDoc, name: &str) {
+    let empty = doc
+        .section(name)
+        .map(|section| section.children.is_empty())
+        .unwrap_or(false);
+    if empty {
+        remove_first_section(doc, name);
+    }
+}
+
+fn remove_route_and_lanes(doc: &mut NetworkDoc, road_no: i32) -> Result<usize, String> {
+    let removed_route = {
+        let section = doc
+            .section_mut("routes")
+            .ok_or_else(|| format!("文档缺少 <routes> 段，无法删除路段 {road_no}"))?;
+        let position = section.children.iter().position(|node| match node {
+            XmlNode::Element(element) if element.name == "route" => {
+                attr_i32(element, "roadNo") == Some(road_no)
+            }
+            _ => false,
+        });
+        let Some(position) = position else {
+            return Err(format!("文档中找不到 <route roadNo=\"{road_no}\">"));
+        };
+        section.children.remove(position);
+        true
+    };
+    if removed_route {
+        remove_section_if_empty(doc, "routes");
+    }
+    let mut removed_lanes = 0;
+    if let Some(section) = doc.section_mut("lanes") {
+        section.children.retain(|node| match node {
+            XmlNode::Element(element) if element.name == "lane" && attr_i32(element, "roadsegId") == Some(road_no) => {
+                removed_lanes += 1;
+                false
+            }
+            _ => true,
+        });
+    }
+    if removed_lanes > 0 {
+        remove_section_if_empty(doc, "lanes");
+    }
+    Ok(removed_lanes)
 }
 
 /// 返回第一条引用了 `road_no` 上 `lane_nos` 的拓扑元素摘要（`<section>/<tag>`）。
@@ -9601,5 +10285,268 @@ mod tests {
         assert_eq!(reread.zebra_crossings().len(), 1);
         assert_eq!(reread.zebra_crossings()[0].id, 5);
         assert_eq!(reread.zebra_crossings()[0].connected_areas, "1");
+    }
+
+    fn topology_xml() -> String {
+        SAMPLE
+            .replace(
+                r#"roadNo="1" capacity="1000""#,
+                r#"roadNo="1" upNodeId="10" downNodeId="20" capacity="1000""#,
+            )
+            .replace(
+                r#"roadNo="2" capacity="800""#,
+                r#"roadNo="2" upNodeId="20" downNodeId="0" capacity="800""#,
+            )
+            .replace(
+                "</lanes>",
+                r#"<lane roadsegId="2" laneNo="1" speed="30.0" width="3.5" acceleration="false" allow="" disallow="" changeLeft="1" changeRight="1" nodeId="20"/></lanes>"#,
+            )
+            .replace(
+                "</root>",
+                r#"  <nodes>
+    <node num="10" x="0" y="0" z="3"/>
+    <node num="20" x="100" y="0" z="5"/>
+  </nodes>
+  <connectors>
+    <connector nodeId="20" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/>
+    <connector nodeId="20" fromEdge="2" fromLane="1" toEdge="2" toLane="1" length="1.0" speed="30.0" linkIndex="2" shape="[0,0][0,0][0,0][0,0]"/>
+  </connectors>
+  <rdConnectors>
+    <rdConnector nodeId="20" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/>
+  </rdConnectors>
+  <rampConnectors>
+    <rampConnector nodeId="20" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/>
+  </rampConnectors>
+  <carRoutes>
+    <carRoute carRouteNo="1" crName="p1" roadNo="1" location="0" carClass="" allCarType="false" nodeId="10">
+      <staticCarRoutes staticCarRouteNo="1" scrName="s1" carRouteNo="1" desRoadNo="2" location="0" volume="100" nodeId="20"/>
+    </carRoute>
+    <carRoute carRouteNo="2" crName="p2" roadNo="2" location="0" carClass="" allCarType="false" nodeId="20">
+      <staticCarRoutes staticCarRouteNo="1" scrName="s2" carRouteNo="2" desRoadNo="1" location="0" volume="100" nodeId="10"/>
+    </carRoute>
+  </carRoutes>
+  <carInputs>
+    <carInput startTime="0" endTime="100" roadNo="1" cino="1" ciName="ci" volume="1" nodeId="10" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%"/>
+  </carInputs>
+  <transects>
+    <transect roadNo="1" transectNo="1" transectName="t" location="10" coordinates="0,0" sectionIndex="1"/>
+  </transects>
+  <dataCapturePoints>
+    <capturePoint dcNo="1" dcName="dc" location="10" nodeId="10" roadNo="1" laneNo="1"/>
+  </dataCapturePoints>
+  <trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="2" minEdgeClo="0" maxEdgeClo="0"/>
+</root>"#,
+            )
+    }
+
+    fn create_input(road_no: i32) -> RouteCreateInput {
+        RouteCreateInput {
+            road_no,
+            capacity: 0,
+            name: "新路".into(),
+            desp: "d".into(),
+            road_level: "一级".into(),
+            type_id: 7,
+            up_node_id: 0,
+            down_node_id: 0,
+            lane_num: 2,
+            lane_widths: Vec::new(),
+            lane_speed: 30.0,
+            geom: vec![
+                RoutePoint { x: 200.0, y: 0.0, z: 0.0 },
+                RoutePoint { x: 250.0, y: 0.0, z: 0.0 },
+            ],
+        }
+    }
+
+    #[test]
+    fn add_route_recomputes_width_and_writes_lanes() {
+        let mut model = model();
+        assert_eq!(model.next_route_no(), 3);
+        let mut input = create_input(3);
+        input.up_node_id = 10;
+        input.down_node_id = 7;
+        let report = model.add_route(input).expect("新增路段");
+        assert!(model.dirty());
+        assert!(report.warnings.is_empty());
+        let route = model.routes().iter().find(|route| route.road_no == 3).unwrap();
+        assert_eq!(route.width, 7.0);
+        assert_eq!(route.length, 50.0);
+        assert_eq!(route.lane_num, 2);
+        assert_eq!(route.type_id, 7);
+        let route_el = model.doc().section("routes").unwrap().child("route").unwrap();
+        assert_eq!(route_el.attr("roadNo"), Some("1"));
+        let new_route = model.doc().section("routes").unwrap().find_all("route").into_iter().find(|e| e.attr("roadNo") == Some("3")).unwrap();
+        assert_eq!(new_route.attr("type"), Some("1"));
+        assert_eq!(new_route.attr("typeId"), Some("7"));
+        let lanes: Vec<_> = model.lanes().iter().filter(|lane| lane.road_no == 3).collect();
+        assert_eq!(lanes.len(), 2);
+        assert_eq!(lanes[0].width, 3.5);
+        assert_eq!(lanes[0].node_id, 7);
+        let lane_el = model.doc().section("lanes").unwrap().find_all("lane").into_iter().find(|e| e.attr("roadsegId") == Some("3")).unwrap();
+        assert_eq!(lane_el.attr("direction"), Some("2"));
+        assert_eq!(lane_el.attr("adjacentNodeId"), Some("10"));
+        assert_eq!(lane_el.attr("nodeId"), Some("7"));
+        assert_eq!(lane_el.attr("laFunction"), Some("直行"));
+        let reread = NetworkEditModel::from_text(&model.doc().to_xml()).expect("重读");
+        assert_eq!(reread.routes().iter().find(|r| r.road_no == 3).unwrap().width, 7.0);
+    }
+
+    #[test]
+    fn add_route_is_atomic_and_validates_inputs() {
+        let mut model = model();
+        let before = model.doc().clone();
+        let mut bad = create_input(3);
+        bad.road_no = 1;
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.lane_num = 0;
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.lane_widths = vec![3.5];
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.geom = vec![RoutePoint { x: 0.0, y: 0.0, z: 0.0 }];
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.name = "\u{1}".into();
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.lane_speed = 0.0;
+        assert!(model.add_route(bad).is_err());
+        let mut bad = create_input(3);
+        bad.lane_num = MAX_NEW_ROUTE_LANES + 1;
+        assert!(model.add_route(bad).is_err());
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+        let mut custom = create_input(3);
+        custom.lane_widths = vec![4.0, 5.0];
+        model.add_route(custom).expect("自定义宽度");
+        assert_eq!(model.routes().iter().find(|r| r.road_no == 3).unwrap().width, 9.0);
+    }
+
+    #[test]
+    fn add_route_saves_and_validates_on_highm_fixture() {
+        let input = include_str!("network_edit/testdata/highm_decoded.xml");
+        let mut model = NetworkEditModel::from_text(input).expect("解析 highm");
+        let report = model.add_route(create_input(6)).expect("新增路段");
+        assert!(report.warnings.iter().any(|w| w.contains("trunkLine")));
+        let dir = std::env::temp_dir().join(format!("liikesim_t1047_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("临时目录");
+        let out = dir.join("added.xml");
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("保存并通过 load_network");
+        let loaded = NetworkEditModel::from_file(&out).expect("重读");
+        assert_eq!(loaded.routes().iter().find(|r| r.road_no == 6).unwrap().width, 7.0);
+        let _ = std::fs::remove_file(&out);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn remove_route_blocks_and_cascades_documented_surfaces() {
+        let mut model = NetworkEditModel::from_text(&topology_xml()).expect("解析拓扑夹具");
+        let before = model.doc().clone();
+        let err = model.remove_route(1, DeletePolicy::BlockOnDependents).unwrap_err();
+        assert!(err.contains("connector") && err.contains("carRoute"), "{err}");
+        assert_eq!(model.doc(), &before);
+        assert!(!model.dirty());
+
+        let report = model.remove_route(1, DeletePolicy::Cascade).expect("级联删除");
+        assert!(model.dirty());
+        assert!(report.warnings.iter().any(|w| w.contains("trunkLine")));
+        assert!(!model.routes().iter().any(|r| r.road_no == 1));
+        assert!(model.routes().iter().any(|r| r.road_no == 2));
+        assert!(!model.lanes().iter().any(|l| l.road_no == 1));
+        assert_eq!(model.connectors().len(), 1, "只保留不引用路段 1 的连接器");
+        assert_eq!(model.connectors()[0].link_index, 1, "级联后同节点 linkIndex 重排");
+        assert!(report.cascaded.iter().any(|line| line == "staticCarRoutes: 1"));
+        assert!(model.car_routes().iter().all(|r| r.car_route_no != 1));
+        assert_eq!(model.car_routes().len(), 1);
+        assert!(model.static_car_routes(0).expect("幸存父路径").is_empty(), "幸存父路径的静态子项应被级联删除");
+        assert!(model.car_inputs().is_empty());
+        assert!(model.nmv_inputs().is_empty());
+        assert!(model.transects().is_empty());
+        assert!(model.capture_points().is_empty());
+        assert!(model.doc().section("rdConnectors").is_none());
+        assert!(model.doc().section("rampConnectors").is_none());
+        assert!(model.doc().section("unknownSection").is_some());
+        let reread = NetworkEditModel::from_text(&model.doc().to_xml()).expect("重读");
+        assert_eq!(reread.routes().len(), 1);
+        assert!(reread.car_routes().is_empty() || reread.car_routes()[0].car_route_no == 2);
+    }
+
+    #[test]
+    fn remove_route_keeps_hard_references_blocked_under_cascade() {
+        let snippets = [
+            ("rsu", r#"<rsus><rsu rsuNo="1" rsuName="RSU_1" location="[0,0]" radius="10" roadNo="1" status="true"/></rsus>"#),
+            ("queueCounter", r#"<queueCounters><queueCounter id="1" roadNo="1" qcNo="1" qcName="q" location="0" nodeId="1"/></queueCounters>"#),
+            ("expectedSpeed", r#"<expectedSpeeds><expectedSpeed id="1" startTime="0" endTime="10" roadNo="1" laneNo="1" esNo="1" esName="e" location="0" esDistribution1="" esDistribution2="" esDistribution3="" esDistribution4="" esDistribution5="" esDistribution6="" nodeId="1"/></expectedSpeeds>"#),
+            ("zebraCrossing", r#"<pedInfos><zebraCrossings><zebraCrossing id="1" nodeId="1" roadNo="1" lightDurationsUpper="" lightDurationsLower="" lightColor="" connectedAreas="" area1Id="0" area2Id="0"/></zebraCrossings></pedInfos>"#),
+        ];
+        for (label, snippet) in snippets {
+            let xml = SAMPLE.replace("</root>", &format!("{snippet}</root>"));
+            let mut model = NetworkEditModel::from_text(&xml).expect("解析硬引用夹具");
+            let before = model.doc().clone();
+            let err = model.remove_route(1, DeletePolicy::Cascade).unwrap_err();
+            assert!(err.contains(label), "{label}: {err}");
+            assert_eq!(model.doc(), &before, "{label} 失败后文档不变");
+            assert!(!model.dirty());
+        }
+    }
+
+    #[test]
+    fn remove_route_without_references_removes_route_and_lanes() {
+        let mut model = model();
+        model.remove_route(2, DeletePolicy::BlockOnDependents).expect("无引用删除");
+        assert!(!model.routes().iter().any(|r| r.road_no == 2));
+        assert!(model.routes().iter().any(|r| r.road_no == 1));
+        assert!(model.dirty());
+        assert!(model.remove_route(99, DeletePolicy::BlockOnDependents).is_err());
+    }
+
+    #[test]
+    fn remove_route_cascade_saves_and_validates_on_highm_fixture() {
+        let input = include_str!("network_edit/testdata/highm_decoded.xml");
+        let mut model = NetworkEditModel::from_text(input).expect("解析 highm");
+        let report = model.remove_route(5, DeletePolicy::Cascade).expect("级联删除路段 5");
+        assert!(report.cascaded.iter().any(|line| line.starts_with("carRoute:")));
+        assert!(model.routes().iter().all(|route| route.road_no != 5));
+        let dir = std::env::temp_dir().join(format!("liikesim_t1047_del_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("临时目录");
+        let out = dir.join("removed.xml");
+        let _ = std::fs::remove_file(&out);
+        model.save_and_validate(&out).expect("删除后保存并通过 load_network");
+        let loaded = NetworkEditModel::from_file(&out).expect("重读");
+        assert!(loaded.routes().iter().all(|route| route.road_no != 5));
+        let _ = std::fs::remove_file(&out);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn move_node_linked_updates_endpoints_and_rejects_degenerate() {
+        let mut model = NetworkEditModel::from_text(&topology_xml()).expect("解析拓扑夹具");
+        model.move_node_linked(20, 5.0, -2.0).expect("联动");
+        assert!(model.dirty());
+        let node20 = model.nodes().iter().find(|n| n.num == 20).unwrap();
+        assert_eq!((node20.x, node20.y, node20.z), (105.0, -2.0, 5.0));
+        let route1 = model.routes().iter().find(|r| r.road_no == 1).unwrap();
+        assert_eq!((route1.geom[1].x, route1.geom[1].y, route1.geom[1].z), (105.0, -2.0, 0.0));
+        let route2 = model.routes().iter().find(|r| r.road_no == 2).unwrap();
+        assert_eq!((route2.geom[0].x, route2.geom[0].y), (105.0, -2.0));
+        assert!((route1.length - ((105.0_f64).powi(2) + 2.0_f64.powi(2)).sqrt()).abs() < 1e-9);
+        let expected_route2 = ((180.0_f64 - 105.0).powi(2) + 2.0_f64.powi(2)).sqrt();
+        assert!((route2.length - expected_route2).abs() < 1e-9, "route2 length 应重算");
+        let before = model.doc().clone();
+        assert!(model.move_node_linked(0, 1.0, 1.0).is_err());
+        assert!(model.move_node_linked(999, 1.0, 1.0).is_err());
+        assert!(model.move_node_linked(20, f64::NAN, 0.0).is_err());
+        assert_eq!(model.doc(), &before);
+
+        let bad_xml = topology_xml().replace("geom=\"[100,0,0;180,0,0]\"", "geom=\"[100,0,0]\"");
+        let mut bad = NetworkEditModel::from_text(&bad_xml).expect("解析退化夹具");
+        let bad_before = bad.doc().clone();
+        assert!(bad.move_node_linked(20, 1.0, 0.0).is_err());
+        assert_eq!(bad.doc(), &bad_before);
+        assert!(!bad.dirty());
     }
 }

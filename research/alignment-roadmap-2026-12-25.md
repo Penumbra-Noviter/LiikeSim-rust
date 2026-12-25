@@ -78,7 +78,7 @@
 | 1 | T-1044（已完成） | 服务端热路径剖析与优化；单步/单回合改善；G1、确定性、协议/语料不回归 | T-1043 |
 | 1 | T-1045（已完成） | 并行 episode 训练 runner（多端口/多实例、结果聚合、失败清理、每回合确定性）；吞吐扩展效率验收 | T-1043；核心目标 |
 | 1 | T-1046（已完成） | 训练侧低开销路径 spike（原生/优化客户端/批量接口）；结论：暂不实现 native/batch，优先并行；若允许改训练程序优先优化 Python BSM 解析；见 `benchmarks/alignment/T1046.md` | T-1043、T-1045 |
-| 2 GUI/编辑器 | T-1047 | 主库拓扑编辑：`add_route`、`remove_route(DeletePolicy)`、`move_node_linked`（含引用校验/失败原子/测试）；rd/ramp 先只读阻断 | 需拍板 topology §7；与 T-1048 串行 |
+| 2 GUI/编辑器 | T-1047（已完成） | 主库拓扑编辑：`add_route`、`remove_route(DeletePolicy)`、`move_node_linked`（含引用校验/失败原子/测试）；rd/ramp 先只读阻断；§7 五项已按推荐拍板 | topology §7 已拍板；与 T-1048 串行 |
 | 2 | T-1048 | GUI 拓扑编辑：新增/删除路段、节点拖拽、级联确认、撤销/重做、保存重载闭环 | T-1047 |
 | 2 | T-1049 | 编辑器字段/画布补全：route/lane 属性、节点连接器生成、信号灯头/PhaseState、画布绘制/框选 | T-1048 后避免 `road_editor.rs` 冲突 |
 | 2 | T-1050 | 查看器补齐：RSU 精确坐标、NMV 分色/轨迹/检查器；背景图保持不实现（零 diff） | — |
