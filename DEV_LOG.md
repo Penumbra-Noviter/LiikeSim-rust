@@ -12,6 +12,24 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 248（2026-12-25）—— 查看器 NMV 轨迹（T-1057）
+
+基线 `30f533d`；提交见 `git log --grep T-1057`。
+
+**实现**
+- `GuiApp.nmv_trails: HashMap<i32, Vec<[f64;2]>>`：每个被接受帧把有限位置追加到对应 id，保留最近 40 点；epoch 变化清空。
+- `render::draw_nmv_trails`：按当前帧 agent 的 `nmv_color(type_id)` 画相邻历史点折线；受 `LayerOptions.nmv` 开关控制，在叠加层之后绘制。
+- 纯 GUI 历史，不改 `src/sim/view.rs` schema、协议或内核。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 全绿 |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1057/final-gate.txt` |
+
+**否证清单 / 边界**
+- 轨迹不是内核状态，不参与仿真/协议；重载/复位清空；非有限坐标跳过。
+
 ## 批次 247（2026-12-25）—— 查看器 RSU 精确坐标（T-1056）
 
 基线 `d5aeeb4`；提交见 `git log --grep T-1056`。ADR-33：`RsuView` 增 `position`、`VIEW_SCHEMA_VERSION` 6→7。

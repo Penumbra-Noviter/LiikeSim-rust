@@ -559,6 +559,39 @@ pub fn draw_nmv(painter: &Painter, cam: &Camera, rect: Rect, frame: &FrameView) 
     (drawn, skipped)
 }
 
+/// NMV 轨迹：按 id 画最近若干历史位置折线，颜色取当前帧类型。
+pub fn draw_nmv_trails(
+    painter: &Painter,
+    cam: &Camera,
+    rect: Rect,
+    frame: &FrameView,
+    trails: &std::collections::HashMap<i32, Vec<[f64; 2]>>,
+) {
+    for agent in &frame.nmv {
+        let Some(points) = trails.get(&agent.id) else {
+            continue;
+        };
+        if points.len() < 2 {
+            continue;
+        }
+        let color = nmv_color(agent.type_id);
+        for pair in points.windows(2) {
+            if !(pair[0][0].is_finite()
+                && pair[0][1].is_finite()
+                && pair[1][0].is_finite()
+                && pair[1][1].is_finite())
+            {
+                continue;
+            }
+            let a = cam.world_to_screen(pair[0], rect);
+            let b = cam.world_to_screen(pair[1], rect);
+            if a.is_finite() && b.is_finite() {
+                painter.line_segment([a, b], Stroke::new(1.2, color));
+            }
+        }
+    }
+}
+
 /// RSU 覆盖圆：以所属路段首条车道中心线中点为圆心、`radius` 按相机比例换算像素半径。
 /// RSU 覆盖圆圆心（世界坐标）：原版不落盘精确坐标，本实现沿用「所属路段首条车道中点」近似。
 ///

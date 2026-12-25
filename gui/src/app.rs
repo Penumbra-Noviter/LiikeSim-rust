@@ -291,6 +291,8 @@ pub struct GuiApp {
     car_route_drag: Option<road_editor::CarRouteMarkerRef>,
     /// 正在拖拽的节点（节点号, 上一次世界坐标）。
     node_drag: Option<(i32, [f64; 2])>,
+    /// NMV 最近位置轨迹（按 id，最多 `NMV_TRAIL_LEN` 点；epoch 变化清空）。
+    nmv_trails: std::collections::HashMap<i32, Vec<[f64; 2]>>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
     events: EventLog,
     /// 底部面板当前页签（事件 / 路网对象）。
@@ -416,6 +418,7 @@ impl GuiApp {
             geo_drag: None,
             car_route_drag: None,
             node_drag: None,
+            nmv_trails: std::collections::HashMap::new(),
             events: EventLog::default(),
             bottom_tab: BottomTab::default(),
             interp: FrameInterpolator::default(),
@@ -668,7 +671,20 @@ impl GuiApp {
         for frame in &accepted {
             self.events.push_frame(frame.epoch, &frame.view);
             self.history.push_frame(frame.epoch, &frame.view);
+            for agent in &frame.view.nmv {
+                if !(agent.x.is_finite() && agent.y.is_finite()) {
+                    continue;
+                }
+                let trail = self.nmv_trails.entry(agent.id).or_default();
+                trail.push([agent.x, agent.y]);
+                if trail.len() > 40 {
+                    trail.remove(0);
+                }
+            }
             self.interp.on_frame(frame, Instant::now());
+        }
+        if was_epoch != self.view.epoch {
+            self.nmv_trails.clear();
         }
         self.smoke_accepted_frames = self
             .smoke_accepted_frames
@@ -1025,6 +1041,17 @@ impl GuiApp {
                 frame_view,
                 &self.layers,
             );
+            if self.layers.nmv {
+                if let Some(frame) = frame_view {
+                    render::draw_nmv_trails(
+                        &painter,
+                        &self.camera,
+                        rect,
+                        frame,
+                        &self.nmv_trails,
+                    );
+                }
+            }
         }
         if let (Some(static_view), Some(frame)) = (&self.view.static_view, &self.view.frame) {
             let stats = render::draw_signals(&painter, &self.camera, rect, static_view, &frame.view);
