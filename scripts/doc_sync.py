@@ -125,6 +125,9 @@ DOCS = (
     # devlog/ 批次分卷（2026-12-24 体量整理：DEV_LOG 批次 217–206；TO-TICKETS 批次 199–167）
     "devlog/2026-12-batches217-206.md",
     "devlog/2026-12-tickets-batches199-167.md",
+    # devlog/ 私有历史归档（2026-12-25 T-1032：DEV_LOG/TO-TICKETS 与 TECH_DEBT/AGENTS 迁出段，因 100 KB 硬顶拆两卷）
+    "devlog/2026-12-private-history.md",
+    "devlog/2026-12-private-history-2.md",
     # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
