@@ -1,7 +1,6 @@
-// 内核测试套件（从 `src/sim.rs` 整块搬出，批次 125 / T-125A；批次 134 / T-134E 后只剩
-// `sim` 核核心用例 115 条——lane_change / vehicle / demand / routing / zipper / config /
-// motion(capture_points) / chain(halt_counter) 的 owner 片段已搬到 `src/sim/tests/<owner>.rs`，
-// 由各 owner 模块的 `#[cfg(test)] mod tests` 原样 include）。
+// 内核测试套件：本文件持有 `sim` 核核心用例（lane_change / vehicle / demand / routing /
+// zipper / config / motion(capture_points) / chain(halt_counter) 的 owner 片段各在自己的
+// `src/sim/tests/<owner>.rs`，由各 owner 模块的 `#[cfg(test)] mod tests` 原样 include）。
 //
 // **这是文本片段，不是模块**：由 `src/sim.rs` 的 `mod tests { include!("sim/tests.rs"); }`
 // 原样插入。为什么用 `include!` 而不是 `#[path] mod tests;`：搬移行必须**逐字节相同**
@@ -219,7 +218,7 @@
         assert_eq!(interpolate(&r, 25.0, 2), (0.0, 0.0));
     }
 
-    // ============ M1 状态层（T-102）：4 个车辆字段 + 3 张表 + reset 补全 + 零 RNG ============
+    // ============ M1 状态层：4 个车辆字段 + 3 张表 + reset 补全 + 零 RNG ============
     //
     // 全部用合成路网（不碰真实路网）。期望值来自共识 §4.1 / §4.6 / §4.8 的语义契约与
     // 工单 §6 的验收条，不复用实现表达式。
@@ -946,7 +945,7 @@
                 "限速 5.0 后自由流末速必须 ≤ 5.0，实际 {capped}（修前与基线相同 ⇒ 必红）");
     }
 
-    // ============ T-105 目标车道钩子（LC2013 强制换道）============
+    // ============ 目标车道钩子（LC2013 强制换道）============
     //
     // 期望值来源：`LC2013ModelImpl.isWillingToChangeLane:156-164` / `getTargetLane:343-351`
     // （共识 §4.3 伪码）+ 线上实测 `spike-orig-online.md` §Q4(f)。
@@ -1029,13 +1028,13 @@
         }
     }
 
-    // ============ T-106 路径 2 条 + `route_map` + 确定性 BFS `refresh_route` ============
+    // ============ 路径 2 条 + `route_map` + 确定性 BFS `refresh_route` ============
     //
     // 期望值来源：`spike-orig-online.md` §Q7（权威实测：`4 → 3 → −1` 序列、`n<2` token 为 no-op、
     // 不校验边存在性）+ 工单 §6 验收条。断言只落在公共接口（`route_between` / `refresh_route` /
     // `step()` 后的车辆状态），不碰私有实现表达式。
 
-    // ============ TD-16（T-717）：注入车前 4 步保持初速 ============
+    // ============ 注入车前 4 步保持初速 ============
     //
     // 期望值来源：原版在线探针 `.scratch/td-burndown/evidence/probe-orig.md` §TD-16 的逐字响应
     // （`addVehicle` 注入 type3 车，前 4 步 `speed` 恒 16.67、第 5 步 17.37；`position`
@@ -1328,7 +1327,7 @@
                    "默认开：RdConnector 换段不得清增益（源码只对 Connection 清）");
     }
 
-    // ============ T-705 TD-09：宏清单生成的 AddAssign 等价性 ============
+    // ============ 宏清单生成的 AddAssign 等价性 ============
     //
     // 期望值来自「宏化前的旧实现」——`step()` 里手写的逐字段
     // `self.stats.f += delta.f` 汇总。这里把同一组期望值**独立写成一份显式台账**
@@ -1505,7 +1504,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(sim.stats.free, 0, "未触碰的字段保持 0");
     }
 
-    // ============ T-705 TD-13：逃逸概率闸门丢弃计数器 ============
+    // ============ 逃逸概率闸门丢弃计数器 ============
     //
     // 场景：三车道直路，lane3 是**有车的加速车道**，被测车在 lane2。
     // 逃逸规则（`LS_LC_ACCEL_ESCAPE=1`）把 lane2 的车抬成 willing 并选 lane1 为目标；
@@ -1517,7 +1516,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     //   `lc_try_gain == lc_nt_gain + lc_esc_unsafe + lc_esc_start + lc_esc_prob_drop`
     // ——每次「进入目标选择」必然落在且仅落在这四条出口之一。
 
-    // ============ T-712 / TD-03：四组数值口径单元测试 ============
+    // ============ 四组数值口径单元测试 ============
     //
     // 本节的三条口径原则：
     // 1. **期望值全部独立推导**，不来自「跑一遍再把输出抄进断言」——那样等于把当前实现
@@ -2020,7 +2019,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         }
     }
 
-    // ============ T-50B：合流硬钳的帧数上限（`LS_ZIP_RELEASE_FRAMES`，默认关） ============
+    // ============ 合流硬钳的帧数上限（`LS_ZIP_RELEASE_FRAMES`，默认关） ============
     //
     // 场景构造（两车都写死，手算写在注释里，**不用实现表达式重算期望值**）：
     // `zipper_net` 的 edge1/edge2 各 300 m、连接器各 10 m ⇒ 两车同 `pos = 290` 时到合流点的
@@ -2034,7 +2033,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     //（`VehicleType::default` 的 XML 值 7.0，`network.rs`）。
     // ⇒ 无释放时末速 = `min(0.7, 0) = 0`；释放后末速 = `min(0.7, 伙伴速度)`。
 
-    // ============ T-203：相位时钟接入（S2 纯逻辑 seam + 既有 step() seam） ============
+    // ============ 相位时钟接入（S2 纯逻辑 seam + 既有 step() seam） ============
     //
     // 期望值一律来自 `IntesectionControl.phaseChange` 的源码顺序（「先判等再自增」），
     // 手算写在每个测试注释里；不用实现表达式重算期望值。
@@ -2296,7 +2295,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
                 "now_lights 与初值逐元素相同：{:?}", inter.now_lights().collect::<Vec<_>>());
     }
 
-    // ================== T-209：信号门控（红/黄停线，G6） ==================
+    // ================== 信号门控（红/黄停线，G6） ==================
     //
     // 期望值来源：`VehicleDto.findStopLine` 的源码字面（停线 = 车道长 − 车长/2 − 3.0）
     // 与原版在线实测（`.scratch/m2-signals/evidence/probe-signals2.json` 的
@@ -2706,7 +2705,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    // ============ T-210：合流组只收录绿灯连接器（共识 §4.3 末段 / §5.3 第 2 处接入点） ============
+    // ============ 合流组只收录绿灯连接器（共识 §4.3 末段 / §5.3 第 2 处接入点） ============
     //
     // 语义唯一权威：`VehicleFollower.zipperMergeVehicles:96-107`（原版反编译源码）——
     //
@@ -2728,9 +2727,9 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     // 期望值口径（与既有 zipper 测试同源，不从实现反推）：
     // `s = (路段长 − pos) + 连接器长`；`gap = s_cur − s_pred − 半车长之和 − zip_extra_gap`。
 
-    // ============ T-726 / TD-46：连接器四元组索引 ============
+    // ============ 连接器四元组索引 ============
 
-    // ============ T-209 修复轮 1：绿灯 3 s 前瞻的 i32 溢出加固 ============
+    // ============ 绿灯 3 s 前瞻的 i32 溢出加固 ============
 
     /// **复现测试（修复前红、修复后绿）**：`setPhaseDuration(id, 1, i32::MAX)` 被协议接受
     /// （`signal_api.rs` 明文「极大值是合法正数，应被接受」）⇒ 建表期的 `saturating_add` 把
@@ -2781,7 +2780,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    // ============ T-303 时间序列属性（10 Hz 整数分桶）+ reset 清覆盖层 ============
+    // ============ 时间序列属性（10 Hz 整数分桶）+ reset 清覆盖层 ============
     //
     // 期望值来源（不复用实现表达式）：
     // - 桶粒度 = 10 Hz：开放项 O2 的 T-301 原版在线实测（`tools/golden/m3_roads.json`
@@ -3463,7 +3462,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         }
     }
 
-    // ============ T-306 车道可用性三层谓词 + 4 个消费点接线 ============
+    // ============ 车道可用性三层谓词 + 4 个消费点接线 ============
     //
     // 期望值来源（不复用实现表达式）：
     // - 三层拆分的依据：`LaneDto.java:89-111`（`isAvailableDepartureForVehicle` /
@@ -4071,7 +4070,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert!(v.pos > 50.0, "车辆必须继续沿原路径前进，实得 pos={}", v.pos);
     }
 
-    // ============ T-412 采集点接线：位移段钩子 + `reset()` 重建 ============
+    // ============ 采集点接线：位移段钩子 + `reset()` 重建 ============
     //
     // 期望值来源（不复用实现表达式）：
     // - 位移用**本步** `next_speed`、秒键 = 步后整秒：`spec.md` §6.5「速度值」/「秒键」两行；
@@ -4081,7 +4080,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     //
     // 全部 hermetic：内联合成路网 + 手搓采集点定义，**不读 `runs/`**、不连网络。
 
-    // ---- T-003 可控 seed（ADR-001 方案 B）：parse_seed 与 SimConfig::seed 三态 ----
+    // ---- 可控 seed（ADR-001 方案 B）：parse_seed 与 SimConfig::seed 三态 ----
 
     /// **TD-178 候选集锁**：`cars_on_edge` / `cars_on_lane` 是路段/车道停驶与数量统计的
     /// **唯一候选集定义**，且 `cars_on_lane` 必须**严格是** `cars_on_edge` 里同 lane 的子集。
@@ -4458,7 +4457,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(speed_b, 7.0, "只摆 bb 时选 bb");
     }
 
-    // ============ T-129A（TD-199）：步内快照显式传值 + `step_ids` 只作步后外读/回收 ============
+    // ============ 步内快照显式传值 + `step_ids` 只作步后外读/回收 ============
 
     /// **T-129A ①（BSM 消费者）**：`emit_bsms` 按**显式传入的 id 切片**发射，不读 `step_ids` 字段。
     ///

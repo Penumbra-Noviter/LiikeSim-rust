@@ -1714,7 +1714,7 @@ declare_table_family! {
     }
 }
 
-// ---- 批次 191（T-949C）：`queueCounter` 与 `expectedSpeed` 两族 ----
+// ---- `queueCounter` 与 `expectedSpeed` 两族 ----
 // 两族的校验策略刻意不同（`queueCounter` lets-own、`expectedSpeed` 不豁免自身），
 // 声明层只绑定校验器，策略留在各自的校验函数里。
 
@@ -1761,7 +1761,7 @@ declare_table_family! {
     }
 }
 
-// ---- 批次 195（T-949G）：`pedInfos/*` 嵌套三族 ----
+// ---- `pedInfos/*` 嵌套三族 ----
 // 形态：`<root><pedInfos><pedAreas|pedInputs|zebraCrossings><行/>…</…></pedInfos></root>`；
 // `under "pedInfos"` 声明嵌套外层。校验上下文按族声明：
 //   `pedAreas` 的校验器不读 ctx，仅删除钩子读 `ped_inputs`（引用保护）；
@@ -1819,7 +1819,7 @@ declare_table_family! {
     }
 }
 
-// ---- 批次 196（T-949I）：`carRoutes` / `staticCarRoutes` 父子级联两族 ----
+// ---- `carRoutes` / `staticCarRoutes` 父子级联两族 ----
 // 父族是顶层段；子族挂在每个父元素下（`shape: child_of`），`carRouteNo` 缺省时回落父
 // `car_route_no`（`parent_default`），父编号变更级联在模型层 `update_car_route` 里完成。
 // 原版依据：`CarRouteService.java#readCarRoute`。与原版读取的刻意差异：子行 `volume` 原样保留

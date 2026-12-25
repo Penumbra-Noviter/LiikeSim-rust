@@ -105,7 +105,7 @@ pub fn java_string_list(items: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-// ---------------------------------------------------------------- 参数与序列化小工具（T-414）
+// ---------------------------------------------------------------- 参数与序列化小工具
 
 /// **参数解析失败**的协议前缀：`请求失败：`（**全角**冒号，不带族前缀）。
 ///
@@ -119,14 +119,12 @@ pub fn java_string_list(items: &[String]) -> String {
 /// 全角冒号是契约的一部分（半角会静默改协议文本，`vehicle_api` 的
 /// `protocol_prefixes_are_locked_verbatim` 对族前缀锁了同一性质）。
 ///
-/// ## 迁移来源（T-801-09a，TD-51 第二阶段）
+/// ## 单一 owner（四族共享）
 ///
-/// 本常量原为 **4 份逐字副本**，分别在 `detector_api` / `obstacle_api` / `people_api` /
-/// `nmv_api` 各自的 `mod prefix` 里。现四族统一改为
-/// `pub use crate::proto_util::REQUEST;`（仍在各自的 `mod prefix` 内，故调用点
-/// `prefix::REQUEST` **一字不改**）。协议面**零漂移**：四条串逐字相同，本次是纯搬移。
-///
-/// 每新增一个协议族都要再复制一份的历史到此结束 —— 新族只需 `pub use`。
+/// 本常量只在本模块定义一处：`detector_api` / `obstacle_api` / `people_api` / `nmv_api`
+/// 各自的 `mod prefix` 用 `pub use crate::proto_util::REQUEST;` 复用（仍在各自的
+/// `mod prefix` 内，故调用点 `prefix::REQUEST` **一字不改**）。协议面**零漂移**：
+/// 四条串逐字相同。新族同样只需 `pub use`，不要再复制副本。
 ///
 /// 拼装例（`text` 围栏而非 `rust`：本仓 `src/` 零 doctest，加一条会改 `cargo test` 的
 /// 目标计数，而本票的硬门是测试数 +0）：
@@ -366,7 +364,7 @@ pub fn java_int_value(v: &Value) -> Option<i32> {
     None
 }
 
-// ---------------------------------------------------------------- Java 数值语义（TD-53 收口）
+// ---------------------------------------------------------------- Java 数值语义
 
 // 舍入两套 + float 文本的**唯一定义处是 [`crate::java_number`]**（TD-53；调用方直接
 // `use crate::java_number::{round_float, round_double, float_text}`）。两者不可互换：
@@ -374,15 +372,13 @@ pub fn java_int_value(v: &Value) -> Option<i32> {
 // `java_number::tests::round_double_is_not_round_float`。本模块不再保留同名再导出
 // （批次 127 / T-127E），避免同一语义出现两个导入路径。
 
-// ---------------------------------------------------------------- Java 数值文本（T-801-02）
+// ---------------------------------------------------------------- Java 数值文本
 
 // 非有限值文本（`NaN` / `Infinity` / `-Infinity`）的唯一实现是
-// [`crate::java_number::special_text`]（TD-53 迁出）：本模块原 `java_special_text` 已删除，
-// 下面的 [`java_double_text`] 直接调那一份 —— **不得**再写第 2 份
-// （「float 侧写 `Infinity`、double 侧写 `inf`」这类分叉正是它防的东西）。
+// [`crate::java_number::special_text`]；下面的 [`java_double_text`] 直接调那一份 ——
+// **不得**再写第 2 份（「float 侧写 `Infinity`、double 侧写 `inf`」这类分叉正是它防的东西）。
 //
-// `f32` 的 `Float.toString` 入口（`crate::java_number::float_text`）同样已随 TD-53 迁入
-// [`crate::java_number::float_text`]：语义表、
+// `f32` 的 `Float.toString` 入口是 [`crate::java_number::float_text`]：语义表、
 // 已知差异（`|v| >= 1e7` 或 `|v| < 1e-3` 起 Java 切科学计数法、本仓恒定点）与
 // 非有限值的**可达性登记**都记在那一处的表头上，此处不复制。
 
@@ -441,8 +437,8 @@ mod tests {
         );
     }
 
-    // `round_float` 的两条断言已随实现**迁入** `crate::java_number`（TD-53：副本删除，
-    // 断言随实现走，测试与实现同文件）。本模块只保留「协议面怎么用这些入口」的断言。
+    // `round_float` 的断言在 `crate::java_number`（测试与实现同文件，副本已删）；
+    // 本模块只保留「协议面怎么用这些入口」的断言。
 
     /// `int_param` 的取值面（T-414 的新消费者用它取 `dataCaptureId` / `interval`）。
     ///
@@ -679,11 +675,11 @@ mod tests {
         );
     }
 
-    // T-501b 的三条 `round_double` 断言（long 饱和 / 半值向 +∞ / **不是** `round_float`）
-    // 已随实现**迁入** `crate::java_number`（TD-53）。其中 `round_double_is_not_round_float`
-    // 是「三套语义不许合并」的第一道闸：原样搬走，语义一字未改。
+    // `round_double` 的三条断言（long 饱和 / 半值向 +∞ / **不是** `round_float`）在
+    // `crate::java_number`；其中 `round_double_is_not_round_float` 是「三套语义不许合并」
+    // 的第一道闸。
 
-    // ============ T-601b1：finite_f32_param（`Float.parseFloat` 的 f32 窄化面） ============
+    // ============ finite_f32_param（`Float.parseFloat` 的 f32 窄化面） ============
 
     /// 验收 7（AC7，T-601b1）：`finite_f32_param` 只做 `as f32 as f64` **窄化** ——
     /// 既不是舍入，也不是 [`round_float`]。
@@ -762,11 +758,11 @@ mod tests {
         );
     }
 
-    // ============ T-801-02：Java 数值文本双入口（float / double 不可互换） ============
+    // ============ Java 数值文本双入口（float / double 不可互换） ============
 
-    // `java_float_text_keeps_java_float_to_string_shape` 已随实现迁入
-    // `crate::java_number`（TD-53）。下面两条是**双入口对照**（float vs double），
-    // 仍属协议层数值文本的契约（本地别名 `java_float_text` 直接指向 `java_number::float_text`）。
+    // `java_float_text_keeps_java_float_to_string_shape` 在 `crate::java_number`。
+    // 下面两条是**双入口对照**（float vs double），仍属协议层数值文本的契约
+    //（本地别名 `java_float_text` 直接指向 `java_number::float_text`）。
 
     /// AC3/AC4：`java_double_text` 是 Java `Double.toString()` 的**常规量级**形态 ——
     /// 最短可回读表示，整数值带 `.0`（`format!("{x:?}")` 的既有口径，逐字搬迁）。

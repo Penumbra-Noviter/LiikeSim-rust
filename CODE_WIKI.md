@@ -60,7 +60,7 @@
 | `src/people.rs` | 405 |
 | `src/people_api.rs` | 1611 |
 | `src/prof.rs` | 144 |
-| `src/proto_util.rs` | 893 |
+| `src/proto_util.rs` | 889 |
 | `src/protocol.rs` | 1069 |
 | `src/queue_stat.rs` | 429 |
 | `src/result.rs` | 639 |
@@ -72,7 +72,7 @@
 | `src/signal.rs` | 2454 |
 | `src/signal_api.rs` | 1779 |
 | `src/sim/chain.rs` | 364 |
-| `src/sim/config.rs` | 667 |
+| `src/sim/config.rs` | 668 |
 | `src/sim/demand.rs` | 695 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
@@ -96,11 +96,11 @@
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4633 |
+| `src/sim/tests.rs` | 4632 |
 | `src/sim/vehicle.rs` | 560 |
 | `src/sim/view/tests.rs` | 2050 |
 | `src/sim/view.rs` | 1196 |
-| `src/sim/vsl.rs` | 1675 |
+| `src/sim/vsl.rs` | 1677 |
 | `src/sim/wireless.rs` | 1235 |
 | `src/sim/wireless_mac/app.rs` | 245 |
 | `src/sim/wireless_mac/app_tests.rs` | 293 |
@@ -113,7 +113,7 @@
 | `src/sim.rs` | 1203 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **74064** |
+| **合计** | **74062** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

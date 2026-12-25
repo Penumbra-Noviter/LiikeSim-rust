@@ -22,10 +22,10 @@ use self::vsl::VslControl;
 use self::wireless::WirelessControl;
 use self::wireless_mac::WirelessMacControl;
 
-/// 需求/投放子系统（`src/sim/demand.rs`，TD-161 / T-110A 整块搬入的子模块；详见该文件头）。
+/// 需求/投放子系统（`src/sim/demand.rs` 的子模块；详见该文件头）。
 mod demand;
 
-/// RSU / VSL / BSM 子系统（`src/sim/vsl.rs`，TD-162 / T-110B 整块搬入的子模块；详见该文件头）。
+/// RSU / VSL / BSM 子系统（`src/sim/vsl.rs` 的子模块；详见该文件头）。
 mod vsl;
 
 /// 无线信道子系统（`src/sim/wireless.rs`，批次 224 / ADR-30：模式/独立随机流/事件时钟/PHY 上行判决；
@@ -38,7 +38,7 @@ pub use self::wireless::WirelessMode;
 mod wireless_mac;
 pub use self::wireless_mac::PhyMacStats;
 
-/// LC2013 换道子系统（`src/sim/lane_change.rs`，TD-186 整块搬入的后代模块；详见该文件头）。
+/// LC2013 换道子系统（`src/sim/lane_change.rs` 的后代模块；详见该文件头）。
 mod lane_change;
 
 /// 内核协议视图 / 命令 seam（`src/sim/protocol.rs`，TD-187 整块收口；详见该文件头）。
@@ -47,28 +47,28 @@ mod protocol;
 /// 步观察者快照 seam（`src/sim/observer.rs`，TD-189 统一 x_y/方向角/排序；详见该文件头）。
 mod observer;
 
-/// 车道占用索引与前车查询（`src/sim/lane_index.rs`，批次 125 / T-125C 整块搬入；详见该文件头）。
+/// 车道占用索引与前车查询（`src/sim/lane_index.rs`；详见该文件头）。
 mod lane_index;
 
-/// 路径计划与下一跳选择（`src/sim/routing.rs`，批次 125 / T-125E 整块搬入；详见该文件头）。
+/// 路径计划与下一跳选择（`src/sim/routing.rs`；详见该文件头）。
 mod routing;
 
-/// 合流表与合流准入（`src/sim/zipper.rs`，批次 125 / T-125E 整块搬入；详见该文件头）。
+/// 合流表与合流准入（`src/sim/zipper.rs`；详见该文件头）。
 mod zipper;
 
-/// Krauss 跟驰原语（`src/sim/follow.rs`，批次 125 / T-125G 整块搬入；详见该文件头）。
+/// Krauss 跟驰原语（`src/sim/follow.rs`；详见该文件头）。
 mod follow;
 
-/// 单车速度链（`src/sim/chain.rs`，批次 128 / T-128A 整块搬入；详见该文件头）。
+/// 单车速度链（`src/sim/chain.rs`；详见该文件头）。
 mod chain;
 
-/// 运动转移（`src/sim/motion.rs`，批次 128 / T-128B 整块搬入；详见该文件头）。
+/// 运动转移（`src/sim/motion.rs`；详见该文件头）。
 mod motion;
 
-/// 车辆/边历史统计（`src/sim/history.rs`，批次 130 / T-130C 整块搬入；详见该文件头）。
+/// 车辆/边历史统计（`src/sim/history.rs`；详见该文件头）。
 mod history;
 
-/// 车辆实体类型（批次 134 / T-134B，TD-207 整块搬入的顶层纯搬移子模块；详见该文件头）。
+/// 车辆实体类型（`src/sim/vehicle.rs` 的子模块；详见该文件头）。
 mod vehicle;
 pub use self::vehicle::{
     Bsm, Conn, Landing, LaneChange, RouteEdge, SpawnHold, Vehicle, VehicleParams,
@@ -108,7 +108,6 @@ const GREEN_LOOKAHEAD_SECONDS: i32 = 3;
 /// 因此它既不是时长也不是距离、更不是可调标定量，故**不提供** `LS_*` 开关。
 /// 字段语义与生效点见 `Vehicle::spawn_hold`（来源判别见 `SpawnHold`）。
 const INJECT_SPAWN_HOLD_STEPS: u8 = 4;
-/// zipper merge 的额外间距（`zipperMergeVehicles` 里 `gap - 5.0`）
 /// zipper merge 的额外间距（`zipperMergeVehicles` 里 `gap - 5.0`）。
 /// **默认值 = 源码字面 5 m**；`LS_ZIP_GAP=<m>` 可覆盖（标定扫描用，见 `CODE_WIKI.md` §6.2 的
 /// `LS_ZIP_GAP` 条目）。
@@ -313,10 +312,11 @@ pub struct Simulator {
     next_id: u64,
     /// **RSU / VSL / BSM 三个互锁子系统的全部状态**（TD-162 / T-110B）。
     ///
-    /// 12 个字段（RSU 目标限速 / 是否广播 / 末次广播值 / 末次广播时刻、BSM 缓冲区 / 末序号 /
-    /// 首可读序号、VSL 区间边界 / 上游表、车型共享限速表 / 车型基础限速表 / VSL 锁存表）
-    /// 收进 [`VslControl`]（定义在 `src/sim/vsl.rs`），14 个方法（13 个原搬移方法 + 2 条 BSM 读面
-    /// − T-112A 删 1 个死方法）也在那个文件的 `impl Simulator` 块里。
+    /// 字段（RSU 目标限速 / 是否广播 / 末次广播值 / 末次广播时刻、BSM 缓冲区 / 末序号 /
+    /// 首可读序号、VSL 区间边界 / 上游表、车型共享限速表 / 车型基础限速表 / VSL 锁存表 /
+    /// PHY 逐车 VSL 接收状态）全部收进 [`VslControl`]（定义与字段清单在 `src/sim/vsl.rs`；
+    /// 字段数与方法数**以该文件为准**，此处不抄数字）；读写这些状态的方法也在那个文件的
+    /// `impl Simulator` 块里。
     ///
     /// 私有字段（T-134D / TD-208）：协议层只经 [`Self::rsu_status`] / [`Self::bsms_after`] /
     /// [`Self::has_vsl_zone`] / [`Self::type_max_speed`] 等方法读写，**不伸手改字段**
@@ -540,8 +540,8 @@ impl Simulator {
             vehicles: HashMap::new(),
             step_ids: Vec::new(),
             next_id: 0,
-            // RSU / VSL / BSM 状态整块交给子结构（TD-162 / T-110B）：12 个默认值由
-            // `VslControl::default()` 唯一持有（TD-167）—— 取值与搬移时的构造字面量逐项相同
+            // RSU / VSL / BSM 状态由子结构 `VslControl` 持有：全部字段的默认值由
+            // `VslControl::default()` 唯一持有 —— 与 `VslControl` 的字段清单逐项对应
             //（含 `bsm_first_seq: 1` 而非 0 —— 空缓存时首可读序号是 1）。
             vsl: VslControl::default(),
             wireless: WirelessControl::new(cfg.wireless_mode, cfg.wireless_seed),
@@ -819,7 +819,7 @@ impl Simulator {
         self.vehicles.remove(id).is_some()
     }
 
-    // ------------------------------------ 外部投放与摆位（T-107 / 共识 §1.3 #19–#23）
+    // ------------------------------------ 外部投放与摆位（共识 §1.3 #19–#23）
 
     /// 按车型 id 查车型（外部投放的 `vehicleTypeId` 校验）。
     ///
@@ -946,7 +946,7 @@ impl Simulator {
         true
     }
 
-    // ------------------------- 车道可用性三层谓词（T-306，`CONSENSUS.md` §3.5）
+    // ------------------------- 车道可用性三层谓词（`CONSENSUS.md` §3.5）
     //
     // 覆盖层（[`crate::lane_state::LaneOverlay`]）的三个读访问器本身是惰性求值的
     // 「有覆盖就用、否则用默认」，因此**默认路径（空覆盖层）下三个谓词恒 `true`** ——
@@ -1083,7 +1083,7 @@ impl Simulator {
         index.ids
     }
 
-    // ------------------------------------------------ 信号门控（T-209，共识 §4.3/§5.3）
+    // ------------------------------------------------ 信号门控（共识 §4.3/§5.3）
 
     /// 该车**下一个连接器**此刻的灯色；`None` = **不门控**。
     ///

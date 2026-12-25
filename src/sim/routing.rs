@@ -9,8 +9,8 @@
 //! 「那条车道是不是被关了」被绑在同一个函数上，调用方无法只问前者。函数体**本票不动**
 //! （零行为变更），分家的收益是 locality：两个概念各自有文件。
 //!
-//! 搬移约定：函数体逐字节原样搬入（缩进不变 ⇒ `--color-moved` 认得出），
-//! 只把可见性改为 `pub(super)`（子模块的私有项父模块读不到，E0624）。
+//! 可见性边界：子模块的私有项父模块读不到（E0624），故这些入口写 `pub(super)`；
+//! 函数体与调用次序保持 `sim` 既有行为不变。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,7 +47,7 @@ impl Simulator {
         }
         route
     }
-    // ------------------------------------------------- 路径计划（T-106 / 共识 §4.4）
+    // ------------------------------------------------- 路径计划（共识 §4.4）
     //
     // 源码依据：原版 `VehicleManagement.planVehicleNextRouteWhenRunning` 在**每次驶入新边**时用
     // `routeMap: HashMap<边, 目标边>` 重算下一跳，并把结果写进 `VehicleDto.routeEdgeId` 字段；
@@ -157,8 +157,8 @@ impl Simulator {
         }
     }
 
-    /// **跨入新边时的路径计划应用**（原版 `planVehicleNextRouteWhenRunning` 的唯一触发点，
-    /// 批次 131 / T-131A 从 `sim/motion.rs` 收回 routing）：先裁掉路径队首（刚进入的新边），
+    /// **跨入新边时的路径计划应用**（原版 `planVehicleNextRouteWhenRunning` 的唯一触发点；
+    /// 归 `routing` 所有，由 `sim/motion.rs` 在跨节点处调用）：先裁掉路径队首（刚进入的新边），
     /// 再按 `route_map` 决定 `route_edge` 并展开计划。
     ///
     /// 语义逐字保持：
@@ -235,7 +235,7 @@ impl Simulator {
             .any(|c| c.from_edge == edge && c.from_lane == lane && c.to_edge == next_edge)
     }
 
-    // ---------------------------------------------- 下一跳可达性（批次 126 / T-126B，TD-191）
+    // ---------------------------------------------- 下一跳可达性
 
     /// 「能不能选这条车道作**下一跳**」—— 开闭 + 限行**都查**。
     ///

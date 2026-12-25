@@ -10,7 +10,8 @@
 //! 选子模块而非平铺 `pub mod`：仿真核 `Simulator` 的其余状态字段是私有的，外部模块读不到；
 //! 但子模块是 `sim` 的**后代模块**，可直接访问父模块私有字段（`net` / `lanes` / `vehicles` /
 //! `whole_second_tick` / `dt` / `current_time()` 均经父模块私有可见性访问）。
-//! 因此 13 个方法搬进来后**调用点一个都没改名**，diff 面收到最小（后加 2 条 BSM 读面、T-112A 删 1 个死方法，现 14 个）。
+//! 因此搬进来的方法**调用点一个都没改名**，diff 面收到最小（此后有增有删 —— 方法数
+//! **以本文件 `impl Simulator` 为准**，不在此写死）。
 //!
 //! **搬移来源（TD-162 / T-110B）**：内容整块搬自 `src/sim.rs`，是纯搬移 ——
 //! 没有改任何算术表达式、项序、调用次序、阈值，也没有改注释里的数字与口径。
@@ -27,7 +28,7 @@
 //! 与 BSM 的**读面**（[`Simulator::last_bsm_sequence`] / [`Simulator::first_available_bsm_sequence`]，
 //! 与写面 `emit_bsms` / `trim_bsms` 相邻）都已内聚在本文件；`src/sim.rs` 只剩「持有 `pub(crate) vsl`
 //! 字段 + `new_with_config` 里 `VslControl::default()` + 调 `build_vsl_zone()` 重建派生字段」。
-//! 加第 13 个字段时，编译器会在 `Default` 的结构体字面量处点名；`Simulator::reset()` 为重建式
+//! 新增字段时，编译器会在 `Default` 的结构体字面量处点名；`Simulator::reset()` 为重建式
 //! （T-112D：`*self = Self::new_with_config(..)`）⇒ 自动复用同一默认值，新字段自动纳入复位，
 //! 不再靠人肉记得清（派生 4 字段仍由 `build_vsl_zone()` 重建）。
 
@@ -87,7 +88,7 @@ pub(crate) struct VslControl {
 }
 
 /// 构造默认状态（TD-167）：**唯一的构造入口** —— `Simulator::new_with_config` 走 `Default::default()`，
-/// 本文件之外不再有 `VslControl` 构造字面量。加第 13 个字段时只需改这里。
+/// 本文件之外不再有 `VslControl` 构造字面量。新增字段时只需改这里。
 ///
 /// 取值**逐项**等于搬移前 `src/sim.rs` 的构造字面量（TD-162 / T-110B 搬移时的原样），
 /// 每个字段的语义锚点见 [`VslControl`] 的字段注释。特别注意两处**非零**默认：
@@ -1235,14 +1236,15 @@ mod tests {
         assert_eq!(sim.first_available_bsm_sequence(), 1);
     }
 
-    /// **TD-167 / T-111A**：`VslControl` 的构造与复位由它自己持有 —— `Default` 的 12 个取值
-    /// 必须与搬移前 `sim.rs` 构造字面量**逐项相同**，`Simulator::reset()` 后 8 个有状态字段送回默认。
+    /// **TD-167 / T-111A**：`VslControl` 的构造与复位由它自己持有 —— `Default` 的 13 个取值
+    /// 必须与 `VslControl` 的字段清单**逐项相同**，`Simulator::reset()` 后本用例断言 8 个
+    /// 有状态字段送回默认（`phy_vsl` 由 PHY 用例覆盖）。
     ///
-    /// 期望值来源：搬移前 `Simulator::new_with_config` 的 12 行构造字面量（本用例已把它整块
-    /// 变成 `VslControl::default()`），以及 `Simulator::reset` 的 8 行逐字段清（T-111A 由
-    /// `VslControl::reset` 复用同一默认值；T-112D 起 `Simulator::reset` 改为重建式
+    /// 期望值来源：`Simulator::new_with_config` 的 13 行构造字面量（已整块变成
+    /// `VslControl::default()`，见本文件 `impl Default for VslControl`），以及 `Simulator::reset`
+    /// 的逐字段复位（旧 `VslControl::reset` API 已移除；现为重建式
     /// `*self = Self::new_with_config(..)`，同样经 `VslControl::default()` ⇒ 复位仍回默认）。字段语义见
-    /// `src/sim/vsl.rs` 的 `struct VslControl` 注释。另 4 个派生字段（`vsl_zone_edges` /
+    /// `struct VslControl` 的字段注释。另 4 个派生字段（`vsl_zone_edges` /
     /// `vsl_upstream` / `type_max_speed` / `type_base_max_speed`）由 `build_vsl_zone()` 重建，
     /// 故 `reset()` 后只断言 8 个有状态字段回到默认，不断言派生字段（它们在 `reset()` 内已归零、
     /// 随后由 `build_vsl_zone()` 填回）。
@@ -1252,7 +1254,7 @@ mod tests {
     /// 字段（漏 `vsl_latched`）⇒ 本用例红（构造侧 unaffected、复位侧被抓）。
     #[test]
     fn vsl_control_default_equals_a_fresh_round() {
-        // ---- 1) 12 个字段的默认值（逐项对照搬移前的构造字面量）----
+        // ---- 1) 13 个字段的默认值（逐项对照 `VslControl` 的字段清单）----
         let d = VslControl::default();
         assert_eq!(d.rsu_speed_limit_kmh, None, "从未提交目标（`Some(0.0)` 是合法目标，不是默认）");
         assert!(!d.rsu_has_broadcast, "未广播过");
@@ -1292,7 +1294,7 @@ mod tests {
         for _ in 0..10 {
             sim.step();
         }
-        // 前置断言：脏回合确实把 8 个有状态字段都推离了默认值（否则下面的断言无意义）
+        // 前置断言：脏回合确实把 7 个有状态字段推离了默认值（否则下面的断言无意义）
         assert!(sim.vsl.next_bsm_seq > 0, "前置：应已发出 BSM");
         assert!(!sim.vsl.bsms.is_empty(), "前置：BSM 缓存非空");
         assert_eq!(sim.vsl.rsu_speed_limit_kmh, Some(40.0), "前置：目标已提交");
