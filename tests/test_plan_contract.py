@@ -17,7 +17,7 @@ __all__ = []
 
 
 def _gui_plan() -> dict:
-    """The exact field set emitted by gui/src/experiment.rs::plan_json."""
+    """The user-selected fields emitted by gui/src/experiment.rs::plan_json."""
     return {
         "schema_version": 1,
         "experiment_id": "gui-attempt-3",
@@ -29,19 +29,24 @@ def _gui_plan() -> dict:
         "repeats": 1,
         "client_seed": 42,
         "demand_seed": "default",
-        "timing": {
-            "time_step": 0.1,
-            "preheat": 180,
-            "ctr_period": 30,
-            "max_sim_time": 3600,
-            "throughput_edge": 4,
-            "init_speed": 108,
-            "fixed": True,
-        },
     }
 
 
 class TestPlanContract(TestCase):
+    def test_shared_plan_defaults_json_is_the_owner(self) -> None:
+        defaults = json.loads(
+            (Path(__file__).resolve().parents[1] / "benchmarks/vsl/plan_defaults.json")
+            .read_text(encoding="utf-8")
+        )
+        self.assertEqual(pc.PLAN_SCHEMA_VERSION, defaults["schema_version"])
+        self.assertEqual(pc.TEMPLATE, defaults["template"])
+        self.assertEqual(tuple(pc.SPEEDS), tuple(defaults["speeds"]))
+        self.assertEqual(pc.default_timing(), defaults["timing"])
+        self.assertEqual(
+            tr.FORMAL_TIMING,
+            {key: value for key, value in defaults["timing"].items() if key != "fixed"},
+        )
+
     def test_gui_plan_shape_and_single_formal_timing(self) -> None:
         timing = pc.default_timing()
         self.assertEqual(
@@ -84,11 +89,12 @@ class TestPlanContract(TestCase):
 
     def test_timing_validation_is_identical_for_both_runners(self) -> None:
         base = _gui_plan()
+        timing = pc.default_timing()
         for timing in (
             "bad",
-            {**base["timing"], "extra": 1},
-            {**base["timing"], "preheat": 60},
-            {**base["timing"], "fixed": False},
+            {**timing, "extra": 1},
+            {**timing, "preheat": 60},
+            {**timing, "fixed": False},
         ):
             with self.subTest(timing=timing), TemporaryDirectory() as tmp:
                 path = Path(tmp) / "plan.json"

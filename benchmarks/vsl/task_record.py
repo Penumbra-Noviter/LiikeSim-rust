@@ -35,13 +35,11 @@ SCHEMA_VERSION = 1
 STATUSES = ("queued", "running", "validating", "done", "failed", "cancelled")
 PROFILES = ("formal", "smoke")
 ENGINES = ("rust", "java")
+_DEFAULTS = json.loads(
+    Path(__file__).with_name("plan_defaults.json").read_text(encoding="utf-8")
+)
 FORMAL_TIMING = {
-    "time_step": 0.1,
-    "preheat": 180.0,
-    "ctr_period": 30.0,
-    "max_sim_time": 3600.0,
-    "throughput_edge": 4,
-    "init_speed": 108.0,
+    key: value for key, value in _DEFAULTS["timing"].items() if key != "fixed"
 }
 _CONFIG_KEYS = (
     "net",

@@ -125,6 +125,11 @@
         assert_eq!(config.task_count(), 54);
         config.validate().unwrap();
         let plan = config.plan_json("exp");
+        let defaults = plan_defaults();
+        assert_eq!(plan["schema_version"], defaults["schema_version"]);
+        assert_eq!(plan["template"], defaults["template"]);
+        assert_eq!(plan["engine"], defaults["engine"]);
+        assert_eq!(plan["timing"], defaults["timing"]);
         assert_eq!(plan["engine"], "rust");
         assert_eq!(plan["timing"]["max_sim_time"], 3600);
         assert_eq!(plan["timing"]["fixed"], true);

@@ -36,10 +36,13 @@ __all__ = [
     "plan_tasks",
 ]
 
-PLAN_SCHEMA_VERSION = 1
-TEMPLATE = "highM"
-ENGINES = ("rust", "java")
-SPEEDS = (108, 60, 70, 80, 90, 100)
+_DEFAULTS = json.loads(
+    Path(__file__).with_name("plan_defaults.json").read_text(encoding="utf-8")
+)
+PLAN_SCHEMA_VERSION = _DEFAULTS["schema_version"]
+TEMPLATE = _DEFAULTS["template"]
+ENGINES = tuple(_DEFAULTS["engines"])
+SPEEDS = tuple(_DEFAULTS["speeds"])
 #: highM 六条 carInput 的基准容量，顺序 = 主线路段 1 的三个时段 + 匝道 5 的三个时段。
 HIGHM_VOLUMES = (438, 1650, 438, 150, 500, 150)
 SCENARIO_SPLITS = ("train", "validation", "test")
@@ -51,23 +54,9 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _plan_number(value: object) -> int | float:
-    number = float(value)
-    return int(number) if number.is_integer() else number
-
-
 def default_timing() -> dict:
     """Return the one frozen formal timing shared by plans and task records."""
-    timing = tr.FORMAL_TIMING
-    return {
-        "time_step": timing["time_step"],
-        "preheat": _plan_number(timing["preheat"]),
-        "ctr_period": _plan_number(timing["ctr_period"]),
-        "max_sim_time": _plan_number(timing["max_sim_time"]),
-        "throughput_edge": timing["throughput_edge"],
-        "init_speed": _plan_number(timing["init_speed"]),
-        "fixed": True,
-    }
+    return dict(_DEFAULTS["timing"])
 
 
 def validate_timing(raw: object) -> dict:

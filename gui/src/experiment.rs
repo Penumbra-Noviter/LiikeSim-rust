@@ -15,7 +15,7 @@ use std::io::Read;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -23,11 +23,70 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use serde_json::{Value, json};
 
-pub const DEMANDS: [i32; 3] = [75, 100, 125];
-pub const SPEEDS: [i32; 6] = [60, 70, 80, 90, 100, 108];
-pub const SEEDS: [&str; 3] = ["default", "7", "17"];
-pub const TIMING_LABEL: &str =
-    "预热 180 s · 步长 0.1 s · 控制周期 30 s · 总时长 3600 s · 统计出口 路段 4 · 初速 108 km/h";
+const PLAN_DEFAULTS_JSON: &str = include_str!("../../benchmarks/vsl/plan_defaults.json");
+
+fn plan_defaults() -> &'static Value {
+    static DEFAULTS: OnceLock<Value> = OnceLock::new();
+    DEFAULTS.get_or_init(|| {
+        serde_json::from_str(PLAN_DEFAULTS_JSON)
+            .expect("benchmarks/vsl/plan_defaults.json 必须是合法 JSON")
+    })
+}
+
+fn int_list(key: &str) -> Vec<i32> {
+    plan_defaults()[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("plan_defaults.{key} 必须是数组"))
+        .iter()
+        .map(|value| value.as_i64().expect("plan_defaults 选项必须是整数") as i32)
+        .collect()
+}
+
+fn default_demands() -> Vec<i32> {
+    int_list("demands")
+}
+
+fn default_speeds() -> Vec<i32> {
+    let mut values = int_list("speeds");
+    values.sort_unstable();
+    values
+}
+
+fn default_seeds() -> Vec<&'static str> {
+    plan_defaults()["seeds"]
+        .as_array()
+        .expect("plan_defaults.seeds 必须是数组")
+        .iter()
+        .map(|value| value.as_str().expect("plan_defaults.seeds 项必须是字符串"))
+        .collect()
+}
+
+fn int_bound(name: &str) -> (i64, i64) {
+    let bound = &plan_defaults()[name];
+    (
+        bound["min"].as_i64().unwrap_or_else(|| panic!("plan_defaults.{name}.min 必须是整数")),
+        bound["max"].as_i64().unwrap_or_else(|| panic!("plan_defaults.{name}.max 必须是整数")),
+    )
+}
+
+fn port_min() -> i64 {
+    plan_defaults()["port_min"]
+        .as_i64()
+        .expect("plan_defaults.port_min 必须是整数")
+}
+
+fn timing_label() -> String {
+    let timing = &plan_defaults()["timing"];
+    format!(
+        "预热 {} s · 步长 {} s · 控制周期 {} s · 总时长 {} s · 统计出口 路段 {} · 初速 {} km/h",
+        timing["preheat"],
+        timing["time_step"],
+        timing["ctr_period"],
+        timing["max_sim_time"],
+        timing["throughput_edge"],
+        timing["init_speed"],
+    )
+}
 
 /// 实验配置（GUI 表单 → plan.json）。
 #[derive(Debug, Clone, PartialEq)]
@@ -46,9 +105,9 @@ pub struct ExperimentConfig {
 impl Default for ExperimentConfig {
     fn default() -> Self {
         Self {
-            demands: DEMANDS.to_vec(),
-            speeds: SPEEDS.to_vec(),
-            seeds: SEEDS.iter().map(|s| s.to_string()).collect(),
+            demands: default_demands(),
+            speeds: default_speeds(),
+            seeds: default_seeds().into_iter().map(str::to_string).collect(),
             python_seed: 42,
             demand_seed: "default".to_string(),
             repeats: 1,
@@ -70,20 +129,26 @@ impl ExperimentConfig {
         if self.demands.is_empty() {
             return Err("至少选择一个需求倍率".into());
         }
-        if self.demands.iter().any(|d| !DEMANDS.contains(d)) {
-            return Err("需求倍率只能是 75 / 100 / 125".into());
+        let demands = default_demands();
+        if self.demands.iter().any(|d| !demands.contains(d)) {
+            return Err(format!("需求倍率只能是 {}", demands.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" / ")));
         }
         if self.speeds.is_empty() {
             return Err("至少选择一个限速档位".into());
         }
-        if self.speeds.iter().any(|v| !SPEEDS.contains(v)) {
-            return Err("限速档位只能是 60/70/80/90/100/108 km/h".into());
+        let speeds = default_speeds();
+        if self.speeds.iter().any(|v| !speeds.contains(v)) {
+            return Err(format!(
+                "限速档位只能是 {} km/h",
+                speeds.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("/")
+            ));
         }
         if self.seeds.is_empty() {
             return Err("至少选择一个交互种子".into());
         }
-        if self.seeds.iter().any(|s| !SEEDS.contains(&s.as_str())) {
-            return Err("交互种子只能是 default / 7 / 17".into());
+        let seeds = default_seeds();
+        if self.seeds.iter().any(|s| !seeds.contains(&s.as_str())) {
+            return Err(format!("交互种子只能是 {}", seeds.join(" / ")));
         }
         for (label, list) in [("需求", &self.demands), ("限速", &self.speeds)] {
             let mut seen = std::collections::BTreeSet::new();
@@ -91,17 +156,21 @@ impl ExperimentConfig {
                 return Err(format!("{label}存在重复选择"));
             }
         }
-        if self.repeats == 0 || self.repeats > 20 {
-            return Err("重复数须在 1..20".into());
+        let (repeat_min, repeat_max) = int_bound("repeats");
+        if (self.repeats as i64) < repeat_min || (self.repeats as i64) > repeat_max {
+            return Err(format!("重复数须在 {repeat_min}..{repeat_max}"));
         }
-        if self.python_seed < 0 || self.python_seed > u32::MAX as i64 {
-            return Err("Python 种子须在 0..=4294967295".into());
+        let (seed_min, seed_max) = int_bound("client_seed");
+        if self.python_seed < seed_min || self.python_seed > seed_max {
+            return Err(format!("Python 种子须在 {seed_min}..={seed_max}"));
         }
-        if self.jobs == 0 || self.jobs > 12 {
-            return Err("并发上限须在 1..12".into());
+        let (jobs_min, jobs_max) = int_bound("jobs");
+        if (self.jobs as i64) < jobs_min || (self.jobs as i64) > jobs_max {
+            return Err(format!("并发上限须在 {jobs_min}..{jobs_max}"));
         }
-        if self.port < 1024 {
-            return Err("端口须 ≥ 1024".into());
+        let port_min = port_min();
+        if (self.port as i64) < port_min {
+            return Err(format!("端口须 ≥ {port_min}"));
         }
         if self.output_dir.trim().is_empty() {
             return Err("输出目录不能为空".into());
@@ -116,26 +185,19 @@ impl ExperimentConfig {
 
     /// 与 `benchmarks/vsl/sweep.py::load_plan` 同字段的计划 JSON。
     pub fn plan_json(&self, experiment_id: &str) -> Value {
+        let defaults = plan_defaults();
         json!({
-            "schema_version": 1,
+            "schema_version": defaults["schema_version"],
             "experiment_id": experiment_id,
-            "template": "highM",
-            "engine": "rust",
+            "template": defaults["template"],
+            "engine": defaults["engine"],
             "demands": self.demands,
             "seeds": self.seeds,
             "speeds": self.speeds,
             "repeats": self.repeats,
             "client_seed": self.python_seed,
             "demand_seed": self.demand_seed,
-            "timing": {
-                "time_step": 0.1,
-                "preheat": 180,
-                "ctr_period": 30,
-                "max_sim_time": 3600,
-                "throughput_edge": 4,
-                "init_speed": 108,
-                "fixed": true
-            }
+            "timing": defaults["timing"],
         })
     }
 }
@@ -884,6 +946,13 @@ impl ExperimentPanel {
         let mut cancel_requested = false;
         let mut retry_requested = false;
         let mut open_requested = false;
+        let demands = default_demands();
+        let speeds = default_speeds();
+        let seeds = default_seeds();
+        let (seed_min, seed_max) = int_bound("client_seed");
+        let (repeat_min, repeat_max) = int_bound("repeats");
+        let (jobs_min, jobs_max) = int_bound("jobs");
+        let port_min = port_min();
         egui::Window::new("实验任务")
             .open(&mut open)
             .collapsible(false)
@@ -894,7 +963,7 @@ impl ExperimentPanel {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("需求倍率");
-                    for value in DEMANDS {
+                    for value in demands {
                         let selected = self.config.demands.contains(&value);
                         if ui.selectable_label(selected, format!("{value}%")).clicked() {
                             toggle_i32(&mut self.config.demands, value);
@@ -903,7 +972,7 @@ impl ExperimentPanel {
                 });
                 ui.horizontal(|ui| {
                     ui.label("限速档位");
-                    for value in SPEEDS {
+                    for value in speeds {
                         let selected = self.config.speeds.contains(&value);
                         if ui.selectable_label(selected, format!("{value} km/h")).clicked() {
                             toggle_i32(&mut self.config.speeds, value);
@@ -912,7 +981,7 @@ impl ExperimentPanel {
                 });
                 ui.horizontal(|ui| {
                     ui.label("交互种子");
-                    for value in SEEDS {
+                    for value in seeds {
                         let selected = self.config.seeds.iter().any(|s| s == value);
                         if ui.selectable_label(selected, value).clicked() {
                             toggle_seed(&mut self.config.seeds, value);
@@ -923,7 +992,7 @@ impl ExperimentPanel {
                     .num_columns(2)
                     .show(ui, |ui| {
                         ui.label("Python 种子");
-                        ui.add(egui::DragValue::new(&mut self.config.python_seed).range(0..=u32::MAX));
+                        ui.add(egui::DragValue::new(&mut self.config.python_seed).range(seed_min..=seed_max));
                         ui.end_row();
                         ui.label("需求种子");
                         ui.add(
@@ -932,13 +1001,13 @@ impl ExperimentPanel {
                         );
                         ui.end_row();
                         ui.label("重复数");
-                        ui.add(egui::DragValue::new(&mut self.config.repeats).range(1..=20));
+                        ui.add(egui::DragValue::new(&mut self.config.repeats).range(repeat_min as u32..=repeat_max as u32));
                         ui.end_row();
                         ui.label("并发上限");
-                        ui.add(egui::DragValue::new(&mut self.config.jobs).range(1..=12));
+                        ui.add(egui::DragValue::new(&mut self.config.jobs).range(jobs_min as u32..=jobs_max as u32));
                         ui.end_row();
                         ui.label("端口");
-                        ui.add(egui::DragValue::new(&mut self.config.port).range(1024..=65535));
+                        ui.add(egui::DragValue::new(&mut self.config.port).range(port_min as u16..=65535));
                         ui.end_row();
                         ui.label("输出目录");
                         ui.add(
@@ -948,7 +1017,7 @@ impl ExperimentPanel {
                         ui.end_row();
                     });
                 ui.label(format!("任务数预览：{}", self.config.task_count()));
-                ui.label(format!("只读时序（执行与校验一致）：{TIMING_LABEL}"));
+                ui.label(format!("只读时序（执行与校验一致）：{}", timing_label()));
                 ui.label("说明：sweep.py 的逐窗校验与 vsl_observe 重放只支持该标准时序，故此处不可改。");
                 ui.label("说明：需求种子 default 或十进制 u64（如 0 与 default 不同）；交互种子与 Python 种子分别独立。");
                 ui.label("流程：sweep → analyze --replay → analyze；计划与日志在 attempt 根，数据在 data/ 子目录。");
@@ -1040,7 +1109,8 @@ fn toggle_seed(list: &mut Vec<String>, value: &str) {
         list.remove(pos);
     } else {
         list.push(value.to_string());
-        let order = |seed: &str| SEEDS.iter().position(|s| *s == seed).unwrap_or(99);
+        let seed_order = default_seeds();
+        let order = |seed: &str| seed_order.iter().position(|s| *s == seed).unwrap_or(99);
         list.sort_by_key(|s| order(s));
     }
 }
