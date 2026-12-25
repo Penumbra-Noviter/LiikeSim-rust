@@ -31,11 +31,11 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use liikesim_rs::network_edit::{
-    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, DroneRouteEdit, ExpectedSpeedEdit,
-    GreenbeltEdit, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit, NodeEdit,
-    PedAreaEdit, PedInputEdit, QueueCounterEdit, RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit,
-    StaticCarRouteEdit, TransectEdit, TrunkLineEdit, ZebraCrossingEdit, format_geom,
-    parse_geom_text,
+    CapturePointEdit, CarInputEdit, CarRouteEdit, ConnectorKey, DeletePolicy, DroneRouteEdit,
+    ExpectedSpeedEdit, GreenbeltEdit, LaneChangeMode, LaneUpdate, NetworkEditModel, NmvInputEdit,
+    NodeEdit, PedAreaEdit, PedInputEdit, QueueCounterEdit, RouteChangeReport, RouteCreateInput,
+    RoutePoint, RouteUpdate, RsuEdit, SignalTimingEdit, StaticCarRouteEdit, TransectEdit,
+    TrunkLineEdit, ZebraCrossingEdit, format_geom, parse_geom_text,
 };
 
 use crate::camera::Camera;
@@ -147,6 +147,9 @@ impl EditorCommand {
             EditorCommand::Undo => "撤销",
             EditorCommand::Redo => "重做",
             EditorCommand::ChangeLaneNum { .. } => "改车道数",
+            EditorCommand::AddRoute => "新增路段",
+            EditorCommand::RequestRemoveRoute(_) => "删除路段",
+            EditorCommand::ConfirmRemoveRoute(_) => "级联删除路段",
             EditorCommand::SelectConnector(_) => "选择连接器",
             EditorCommand::AddConnector => "新增连接器",
             EditorCommand::RemoveConnector => "删除连接器",
@@ -186,6 +189,42 @@ struct CommandOutcome {
     history_barrier: bool,
     /// 模型/草稿状态已实际变更（用于帧末撤销压栈与操作历史记录；失败为 `false`）。
     mutated: bool,
+}
+
+/// 新增路段表单（UI 草稿；解析后交给 `NetworkEditModel::add_route`）。
+#[derive(Clone, Debug, PartialEq)]
+struct RouteCreateForm {
+    road_no: String,
+    name: String,
+    desp: String,
+    capacity: String,
+    road_level: String,
+    type_id: String,
+    up_node_id: String,
+    down_node_id: String,
+    lane_num: String,
+    lane_widths: String,
+    lane_speed: String,
+    geom: String,
+}
+
+impl Default for RouteCreateForm {
+    fn default() -> Self {
+        Self {
+            road_no: String::new(),
+            name: String::new(),
+            desp: String::new(),
+            capacity: "0".into(),
+            road_level: String::new(),
+            type_id: "1".into(),
+            up_node_id: "0".into(),
+            down_node_id: "0".into(),
+            lane_num: "1".into(),
+            lane_widths: String::new(),
+            lane_speed: "30.0".into(),
+            geom: "[0,0,0;100,0,0]".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -649,6 +688,9 @@ macro_rules! snapshot_families {
             Undo,
             Redo,
             ChangeLaneNum { road_no: i32, delta: i32 },
+            AddRoute,
+            RequestRemoveRoute(i32),
+            ConfirmRemoveRoute(i32),
             SelectConnector(usize),
             AddConnector,
             RemoveConnector,
@@ -1037,6 +1079,8 @@ macro_rules! snapshot_families {
             car_route_marker_edit: bool,
             /// 画布右键新增 RSU：UI 状态（不入撤销快照）。
             canvas_rsu_add: bool,
+            /// 画布拖拽节点联动：UI 状态（不入撤销快照）。
+            node_edit: bool,
             draft_dirty: bool,
             /// 恢复会话时从 payload 读入的「模型已修改未保存」标志（T-940B）。
             ///
@@ -1129,6 +1173,7 @@ macro_rules! snapshot_families {
                     car_route_pick_parent: None,
                     car_route_marker_edit: false,
                     canvas_rsu_add: false,
+                    node_edit: false,
                     draft_dirty: false,
                     restored_dirty: false,
                     selected_route,
@@ -1171,6 +1216,7 @@ macro_rules! snapshot_families {
                     car_route_pick_parent: None,
                     car_route_marker_edit: false,
                     canvas_rsu_add: false,
+                    node_edit: false,
                     draft_dirty: current.draft_dirty,
                     restored_dirty: model_dirty,
                     selected_route,
@@ -1206,6 +1252,17 @@ macro_rules! snapshot_families {
                 $( self.$table = snapshot.$table; self.$form = snapshot.$form; )+
                 self.new_connector = snapshot.new_connector;
                 self.draft_dirty = snapshot.draft_dirty;
+            }
+
+            /// 模型被拓扑命令改动后，按模型重建全部生成表族草稿（防止陈旧行阻断保存）。
+            fn refresh_table_drafts_from_model(&mut self) {
+                let model = self.model.clone();
+                $(
+                    self.$table = snapshot_families!(
+                        @from_model $container, $row, model, $dm_acc
+                        $(children $dm_child_acc)?
+                    );
+                )+
             }
 
             /// 尚未应用到模型的既有表格行/嵌套行草稿（新表单不算：其默认值非空）。
@@ -1775,6 +1832,75 @@ impl EditorSession {
                 row.width = updated.width.to_string();
             }
         }
+    }
+
+    /// 从模型重建路段/节点草稿并刷新车道草稿（拓扑增删/联动后调用）。
+    fn refresh_topology_drafts(&mut self) {
+        self.routes = self
+            .model
+            .routes()
+            .iter()
+            .map(|r| RouteRow {
+                road_no: r.road_no,
+                name: r.name.clone(),
+                desp: r.desp.clone(),
+                capacity: r.capacity.to_string(),
+                width: r.width.to_string(),
+                road_level: r.road_level.clone(),
+                lane_num: r.lane_num.to_string(),
+                length: r.length,
+                geom: r.geom.clone(),
+                geom_dirty: false,
+            })
+            .collect();
+        self.nodes = self.model.nodes().iter().map(NodeRow::from_edit).collect();
+        self.refresh_lane_drafts();
+        self.refresh_table_drafts_from_model();
+        if self
+            .selected_route
+            .is_none_or(|road_no| !self.model.routes().iter().any(|r| r.road_no == road_no))
+        {
+            self.selected_route = self.model.routes().first().map(|r| r.road_no);
+        }
+    }
+
+    /// 在已应用表格草稿的模型副本上新增路段，成功后刷新拓扑草稿。
+    fn add_route(&mut self, input: RouteCreateInput) -> Result<RouteChangeReport, String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
+        let report = model.add_route(input)?;
+        self.model = model;
+        self.refresh_topology_drafts();
+        Ok(report)
+    }
+
+    /// 在已应用表格草稿的模型副本上删除路段，成功后刷新拓扑草稿。
+    fn remove_route(
+        &mut self,
+        road_no: i32,
+        policy: DeletePolicy,
+    ) -> Result<RouteChangeReport, String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
+        let report = model.remove_route(road_no, policy)?;
+        self.model = model;
+        self.refresh_topology_drafts();
+        Ok(report)
+    }
+
+    /// 在已应用表格草稿的模型副本上联动节点，成功后刷新拓扑草稿。
+    fn move_node_linked(
+        &mut self,
+        num: i32,
+        dx: f64,
+        dy: f64,
+    ) -> Result<RouteChangeReport, String> {
+        let mut model = self.model.clone();
+        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
+        let report = model.move_node_linked(num, dx, dy)?;
+        self.model = model;
+        self.refresh_topology_drafts();
+        Ok(report)
     }
 
     /// 切换某条车道的应急标志，并按原版 `TollStationUtils` 写线属性：
@@ -2490,6 +2616,19 @@ fn apply_drafts_to(
     Ok(())
 }
 
+fn remove_route_message(road_no: i32, report: &RouteChangeReport) -> String {
+    let mut message = format!("已删除路段 {road_no}");
+    if !report.cascaded.is_empty() {
+        message.push_str("；级联: ");
+        message.push_str(&report.cascaded.join("、"));
+    }
+    if !report.warnings.is_empty() {
+        message.push_str("；");
+        message.push_str(&report.warnings.join("；"));
+    }
+    message
+}
+
 fn parse_i32(s: &str, label: &str) -> Result<i32, String> {
     s.trim()
         .parse::<i32>()
@@ -2504,6 +2643,64 @@ fn geom_polyline_len(points: &[RoutePoint]) -> f64 {
             ((pair[1].x - pair[0].x).powi(2) + (pair[1].y - pair[0].y).powi(2)).sqrt()
         })
         .sum()
+}
+
+/// 画布拾取节点：返回距 `pointer` 最近且在 `radius` 像素内的节点号。
+pub fn pick_node(
+    camera: &Camera,
+    rect: egui::Rect,
+    nodes: &[(i32, [f64; 2])],
+    pointer: egui::Pos2,
+    radius: f32,
+) -> Option<i32> {
+    let mut best: Option<(i32, f32)> = None;
+    for (num, position) in nodes {
+        if !(position[0].is_finite() && position[1].is_finite()) {
+            continue;
+        }
+        let screen = camera.world_to_screen(*position, rect);
+        let distance = screen.distance(pointer);
+        if distance <= radius && best.is_none_or(|(_, best_d)| distance < best_d) {
+            best = Some((*num, distance));
+        }
+    }
+    best.map(|(num, _)| num)
+}
+
+/// 画布叠加节点圆点与编号（节点拖拽联动时使用草稿坐标）。
+pub fn draw_node_overlay(
+    painter: &egui::Painter,
+    camera: &Camera,
+    rect: egui::Rect,
+    nodes: &[(i32, [f64; 2])],
+    active: Option<i32>,
+) {
+    for (num, position) in nodes {
+        if !(position[0].is_finite() && position[1].is_finite()) {
+            continue;
+        }
+        let center = camera.world_to_screen(*position, rect);
+        let is_active = active == Some(*num);
+        let radius = if is_active { 8.0 } else { 6.0 };
+        let fill = if is_active {
+            egui::Color32::from_rgb(120, 220, 255)
+        } else {
+            egui::Color32::from_rgb(24, 26, 31)
+        };
+        painter.circle_filled(center, radius, fill);
+        painter.circle_stroke(
+            center,
+            radius,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(160, 230, 255)),
+        );
+        painter.text(
+            center + egui::vec2(9.0, -9.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{num}"),
+            egui::FontId::proportional(12.0),
+            egui::Color32::from_rgb(160, 230, 255),
+        );
+    }
 }
 
 /// 画布拾取：返回距 `pointer` 最近且在 `radius` 像素内的控制点下标。
@@ -3049,6 +3246,12 @@ pub struct RoadEditor {
     geometry_drag: DragSession,
     /// 车辆路径标记拖拽会话（整次拖拽合并为一步撤销）。
     car_route_drag: DragSession,
+    /// 节点拖拽联动会话（整次拖拽合并为一步撤销）。
+    node_drag: DragSession,
+    /// 新增路段表单（UI 草稿）。
+    new_route: RouteCreateForm,
+    /// 待确认的级联删除路段（road_no, 阻断原因）。
+    pending_route_delete: Option<(i32, String)>,
     /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
@@ -3092,6 +3295,9 @@ impl Default for RoadEditor {
             pending_discard: None,
             geometry_drag: DragSession::default(),
             car_route_drag: DragSession::default(),
+            node_drag: DragSession::default(),
+            new_route: RouteCreateForm::default(),
+            pending_route_delete: None,
             close_intent: None,
             history: Vec::new(),
             edit_revision: 0,
@@ -3118,8 +3324,14 @@ impl RoadEditor {
                 self.session = Some(session);
                 self.save_preview = None;
                 self.pending_discard = None;
+                self.pending_route_delete = None;
                 self.geometry_drag.reset();
                 self.car_route_drag.reset();
+                self.node_drag.reset();
+                self.new_route = RouteCreateForm::default();
+                if let Some(session) = self.session.as_ref() {
+                    self.new_route.road_no = session.model.next_route_no().to_string();
+                }
                 self.close_intent = None;
                 self.record_recent(path);
                 self.mark_persist_pending();
@@ -3278,6 +3490,76 @@ impl RoadEditor {
                     ..Default::default()
                 }
             }
+            EditorCommand::AddRoute => {
+                let input = match self.parse_new_route() {
+                    Ok(input) => input,
+                    Err(err) => {
+                        self.error = Some(err);
+                        return CommandOutcome::default();
+                    }
+                };
+                let road_no = input.road_no;
+                let result = self.transact(
+                    |s| s.add_route(input),
+                    |report| {
+                        let mut msg = format!("已新增路段 {road_no}");
+                        if !report.warnings.is_empty() {
+                            msg.push_str("；");
+                            msg.push_str(&report.warnings.join("；"));
+                        }
+                        Some(msg)
+                    },
+                );
+                let ok = result.is_ok();
+                if ok {
+                    self.new_route = RouteCreateForm::default();
+                    if let Some(session) = self.session.as_ref() {
+                        self.new_route.road_no = session.model.next_route_no().to_string();
+                    }
+                }
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
+            EditorCommand::RequestRemoveRoute(road_no) => {
+                let result = self.transact(
+                    |s| s.remove_route(road_no, DeletePolicy::BlockOnDependents),
+                    |report| Some(remove_route_message(road_no, report)),
+                );
+                match result {
+                    Ok(_) => {
+                        self.pending_route_delete = None;
+                        CommandOutcome {
+                            history_barrier: true,
+                            mutated: true,
+                            ..Default::default()
+                        }
+                    }
+                    Err(err) => {
+                        if err.contains("仍被引用") {
+                            self.pending_route_delete = Some((road_no, err));
+                        } else {
+                            self.pending_route_delete = None;
+                        }
+                        CommandOutcome::default()
+                    }
+                }
+            }
+            EditorCommand::ConfirmRemoveRoute(road_no) => {
+                let result = self.transact(
+                    |s| s.remove_route(road_no, DeletePolicy::Cascade),
+                    |report| Some(remove_route_message(road_no, report)),
+                );
+                self.pending_route_delete = None;
+                let ok = result.is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
             EditorCommand::SelectConnector(index) => {
                 if let Some(session) = self.session.as_mut() {
                     session.selected_connector = Some(index);
@@ -3418,6 +3700,7 @@ impl RoadEditor {
                     Ok(path) => {
                         self.geometry_drag.reset();
                         self.car_route_drag.reset();
+                self.node_drag.reset();
                         CommandOutcome {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
@@ -3546,6 +3829,99 @@ impl RoadEditor {
             .unwrap_or_default()
     }
 
+    /// 解析新增路段表单（不修改模型）。
+    fn parse_new_route(&self) -> Result<RouteCreateInput, String> {
+        let form = &self.new_route;
+        let lane_widths = if form.lane_widths.trim().is_empty() {
+            Vec::new()
+        } else {
+            form.lane_widths
+                .split(',')
+                .map(|part| parse_f64(part.trim(), "新增路段车道宽度"))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(RouteCreateInput {
+            road_no: parse_i32(&form.road_no, "新增路段编号")?,
+            capacity: parse_i32(&form.capacity, "新增路段通行能力")?,
+            name: form.name.clone(),
+            desp: form.desp.clone(),
+            road_level: form.road_level.clone(),
+            type_id: parse_i32(&form.type_id, "新增路段 typeId")?,
+            up_node_id: parse_i32(&form.up_node_id, "新增路段上游节点")?,
+            down_node_id: parse_i32(&form.down_node_id, "新增路段下游节点")?,
+            lane_num: parse_i32(&form.lane_num, "新增路段车道数")?,
+            lane_widths,
+            lane_speed: parse_f64(&form.lane_speed, "新增路段车道速度")?,
+            geom: parse_geom_text(&form.geom, "新增路段 geom")?,
+        })
+    }
+
+    /// 节点拖拽联动开关（仅画布拖拽触发；表格编辑不联动）。
+    pub fn node_edit_enabled(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| session.node_edit)
+    }
+
+    /// 节点草稿坐标（用于画布拾取与叠加绘制）。
+    pub fn node_draft_positions(&self) -> Vec<(i32, [f64; 2])> {
+        self.session
+            .as_ref()
+            .map(|session| {
+                session
+                    .nodes
+                    .iter()
+                    .filter_map(|node| {
+                        Some((
+                            node.num,
+                            [parse_f64(&node.x, "节点 x").ok()?, parse_f64(&node.y, "节点 y").ok()?],
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 开始节点拖拽：整次拖拽合并为一步撤销。
+    pub fn begin_node_drag(&mut self) {
+        if let Some(session) = &self.session {
+            self.node_drag.begin(session);
+        }
+    }
+
+    /// 结束节点拖拽：实际移动过则压入一步撤销。
+    pub fn end_node_drag(&mut self) {
+        let Some(before) = self.node_drag.take() else {
+            return;
+        };
+        self.push_undo_mark_pending(before);
+    }
+
+    /// 拖拽中按世界坐标增量联动节点；失败恢复快照并记录错误。
+    pub fn move_node_linked(&mut self, num: i32, dx: f64, dy: f64) -> Result<(), String> {
+        let before = self.session.as_ref().map(EditorSession::snapshot);
+        let result = self
+            .session
+            .as_mut()
+            .ok_or_else(|| "尚未打开路网".to_string())
+            .and_then(|session| session.move_node_linked(num, dx, dy));
+        match result {
+            Ok(_) => {
+                self.error = None;
+                if let Some(session) = self.session.as_mut() {
+                    session.draft_dirty = true;
+                }
+                self.node_drag.mark_changed();
+                Ok(())
+            }
+            Err(err) => {
+                if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                    session.restore(before);
+                }
+                self.error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
     /// 画布开始拖拽控制点时调用：记录拖拽前快照，整次拖拽合并为一步撤销。
     pub fn begin_geometry_drag(&mut self) {
         if let Some(session) = &self.session {
@@ -3576,12 +3952,11 @@ impl RoadEditor {
         self.push_undo_mark_pending(before);
     }
 
-    /// 是否有画布拖拽正在进行（几何拖拽或车辆路径标记拖拽）。
+    /// 是否有画布拖拽正在进行（几何控制点 / 车辆路径标记 / 节点联动）。
     ///
-    /// TD-244：两套拖拽互斥原本由 `app.rs` 用两个字段的 `is_none()` 约定维持；
-    /// 统一收在这里后，调用方只需问「是否有拖拽」。
+    /// 三套拖拽互斥由 `app.rs` 的拖拽闸门 + 本方法共同维持，调用方只需问「是否有拖拽」。
     pub fn canvas_drag_active(&self) -> bool {
-        self.geometry_drag.is_active() || self.car_route_drag.is_active()
+        self.geometry_drag.is_active() || self.car_route_drag.is_active() || self.node_drag.is_active()
     }
 
     /// 画布右键删除标记：父标记删整条车辆路径（`RemoveCarRoute`），静态标记删该静态路径
@@ -3788,6 +4163,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.geometry_drag.reset();
                 self.car_route_drag.reset();
+                self.node_drag.reset();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -3812,6 +4188,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.geometry_drag.reset();
                 self.car_route_drag.reset();
+                self.node_drag.reset();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -9896,5 +10273,132 @@ mod tests {
         let _ = std::fs::remove_file(p);
         let _ = std::fs::remove_file(p2);
         let _ = std::fs::remove_file(p3);
+    }
+
+    #[test]
+    fn add_route_command_updates_model_and_undo_redo() {
+        let p = temp_file_with("add_route", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.new_route.road_no = "2".into();
+        ed.new_route.name = "新路".into();
+        ed.new_route.lane_num = "2".into();
+        ed.new_route.geom = "[200,0,0;250,0,0]".into();
+        let outcome = ed.apply_command(EditorCommand::AddRoute);
+        assert!(outcome.mutated, "{:?}", ed.error);
+        let session = ed.session.as_ref().unwrap();
+        let added = session.model.routes().iter().find(|r| r.road_no == 2).unwrap();
+        assert_eq!(added.width, 7.0);
+        assert_eq!(added.lane_num, 2);
+        assert_eq!(session.lanes.iter().filter(|l| l.road_no == 2).count(), 2);
+        assert_eq!(ed.new_route.road_no, "3");
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().model.routes().iter().all(|r| r.road_no != 2));
+        assert!(ed.redo());
+        assert!(ed.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 2));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn delete_route_requires_confirmation_when_referenced_and_cascade_undoes() {
+        let xml = multi_lane_xml().replace(
+            "</root>",
+            r#"<connectors><connector nodeId="2" fromEdge="1" fromLane="1" toEdge="1" toLane="2" length="1.0" speed="30.0" linkIndex="1" shape="[0,0][0,0][0,0][0,0]"/></connectors><carRoutes><carRoute carRouteNo="1" crName="p" roadNo="1" location="0" carClass="" allCarType="false" nodeId="2"><staticCarRoutes staticCarRouteNo="1" scrName="s" carRouteNo="1" desRoadNo="1" location="0" volume="100" nodeId="2"/></carRoute></carRoutes><carInputs><carInput startTime="0" endTime="10" roadNo="1" cino="1" ciName="ci" volume="1" nodeId="2" bigCarRatio="0%" midCarRatio="0%" smallCarRatio="100%"/></carInputs></root>"#,
+        );
+        let p = temp_file_with("delete_route", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let blocked = ed.apply_command(EditorCommand::RequestRemoveRoute(1));
+        assert!(!blocked.mutated);
+        assert!(ed.pending_route_delete.is_some(), "{:?}", ed.error);
+        assert!(ed.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 1));
+        let cascaded = ed.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(cascaded.mutated, "{:?}", ed.error);
+        assert!(ed.pending_route_delete.is_none());
+        assert!(ed.session.as_ref().unwrap().model.routes().is_empty());
+        assert!(ed.session.as_ref().unwrap().model.connectors().is_empty());
+        assert!(ed.session.as_ref().unwrap().car_routes.is_empty(), "car_routes 草稿应随级联清空");
+        assert!(ed.session.as_ref().unwrap().car_inputs.is_empty(), "car_inputs 草稿应随级联清空");
+        assert!(ed.session.as_ref().unwrap().unapplied_table_drafts().is_empty(), "级联后草稿必须与模型一致，保存不得被阻断");
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 1));
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+        assert_eq!(ed.session.as_ref().unwrap().car_routes.len(), 1);
+        assert_eq!(ed.session.as_ref().unwrap().car_inputs.len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn node_drag_updates_endpoints_as_one_undo_step() {
+        let xml = multi_lane_xml()
+            .replace(
+                r#"<route roadNo="1" capacity="10""#,
+                r#"<route roadNo="1" upNodeId="1" downNodeId="2" capacity="10""#,
+            )
+            .replace(
+                "</root>",
+                r#"<nodes><node num="1" x="0" y="0" z="3"/><node num="2" x="100" y="0" z="4"/></nodes></root>"#,
+            );
+        let p = temp_file_with("node_drag", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().node_edit = true;
+        ed.begin_node_drag();
+        ed.move_node_linked(2, 5.0, -2.0).unwrap();
+        ed.move_node_linked(2, 1.0, 0.0).unwrap();
+        ed.end_node_drag();
+        let route = ed.session.as_ref().unwrap().model.routes()[0].clone();
+        assert_eq!((route.geom[1].x, route.geom[1].y), (106.0, -2.0));
+        let node = ed.session.as_ref().unwrap().model.nodes()[1].clone();
+        assert_eq!((node.x, node.y, node.z), (106.0, -2.0, 4.0));
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.routes()[0].geom[1].x, 100.0);
+        assert_eq!(ed.session.as_ref().unwrap().model.nodes()[1].x, 100.0);
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().model.routes()[0].geom[1].x, 106.0);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn pick_node_prefers_nearest_within_radius() {
+        let camera = Camera::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let nodes = [(1, [0.0, 0.0]), (2, [100.0, 0.0])];
+        let pointer = camera.world_to_screen([100.0, 0.0], rect);
+        assert_eq!(pick_node(&camera, rect, &nodes, pointer, 12.0), Some(2));
+        assert_eq!(pick_node(&camera, rect, &nodes, pointer + egui::vec2(100.0, 0.0), 12.0), None);
+    }
+
+    #[test]
+    fn add_route_bad_form_does_not_mutate_or_push_undo() {
+        let p = temp_file_with("add_route_bad", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.new_route.road_no = "x".into();
+        let outcome = ed.apply_command(EditorCommand::AddRoute);
+        assert!(!outcome.mutated);
+        assert!(ed.error.is_some());
+        assert_eq!(ed.session.as_ref().unwrap().model.routes().len(), 1);
+        assert!(!ed.can_undo());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn add_route_save_reload_roundtrip_through_editor() {
+        let input = include_str!("../../src/network_edit/testdata/highm_decoded.xml");
+        let p = temp_file_with("add_route_roundtrip", input);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.new_route.road_no = "6".into();
+        ed.new_route.name = "roundtrip".into();
+        ed.new_route.lane_num = "1".into();
+        ed.new_route.geom = "[200,0,0;250,0,0]".into();
+        assert!(ed.apply_command(EditorCommand::AddRoute).mutated, "{:?}", ed.error);
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let outcome = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(matches!(outcome.action, Some(RoadEditorAction::Reload(_))), "{:?}", ed.error);
+        ed.open_path(&p).unwrap();
+        assert!(ed.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 6));
+        let _ = std::fs::remove_file(p);
     }
 }

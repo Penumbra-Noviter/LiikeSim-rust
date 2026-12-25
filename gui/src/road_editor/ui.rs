@@ -37,7 +37,9 @@ impl RoadEditor {
 
     /// 绘制面板；返回需由外层执行的动作。
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<RoadEditorAction> {
-        let modal_open = self.save_preview.is_some() || self.pending_discard.is_some();
+        let modal_open = self.save_preview.is_some()
+            || self.pending_discard.is_some()
+            || self.pending_route_delete.is_some();
         let (shortcut_undo, shortcut_redo, shortcut_save) =
             if modal_open || self.session.is_none() {
                 (false, false, false)
@@ -117,6 +119,8 @@ impl RoadEditor {
         let mut want_add_connector = false;
         let mut want_remove_connector = false;
         let mut want_rebuild_connectors = false;
+        let mut want_add_route = false;
+        let mut route_delete_request: Option<i32> = None;
         let mut geometry_error: Option<String> = None;
         let can_undo = self.can_undo();
         let can_redo = self.can_redo();
@@ -205,7 +209,7 @@ impl RoadEditor {
                     egui::Grid::new("road_editor_routes_grid")
                         .striped(true)
                         .show(ui, |ui| {
-                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级", "车道数"] {
+                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级", "车道数", "操作"] {
                                 ui.label(h);
                             }
                             ui.end_row();
@@ -235,6 +239,9 @@ impl RoadEditor {
                                     }
                                     if ui.small_button("－").on_hover_text("裁减尾部车道；仍被连接器引用时拒绝").clicked() {
                                         lane_num_action = Some((road_no, -1));
+                                    }
+                                    if ui.small_button("删除").on_hover_text("默认阻断；有引用时弹出级联确认").clicked() {
+                                        route_delete_request = Some(road_no);
                                     }
                                 });
                                 ui.end_row();
@@ -344,7 +351,14 @@ impl RoadEditor {
 
             ui.separator();
             ui.label("节点（x/y/z 元数据）");
-            ui.small("只改 XML 坐标；不联动路段端点与连接器（原版节点徽标位置取路段端点平均）");
+            let mut node_edit = session.node_edit;
+            if ui
+                .checkbox(&mut node_edit, "地图拖拽节点（联动路段端点与 length）")
+                .changed()
+            {
+                session.node_edit = node_edit;
+            }
+            ui.small("表格只改 XML 坐标；画布拖拽节点时按 up/downNodeId 联动路段首末点，z 不跟随；整次拖拽一步撤销");
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_nodes")
                 .max_height(140.0)
@@ -906,6 +920,36 @@ impl RoadEditor {
                 });
         }
 
+        egui::CollapsingHeader::new("新增路段（拓扑）")
+            .id_salt("road_editor_add_route")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.small("编号/名称/车道数/几何；width 按车道宽度重算，type=1，方向=2，不自动建连接器/节点");
+                let form = &mut self.new_route;
+                ui.horizontal_wrapped(|ui| {
+                    for (label, value, width) in [
+                        ("编号", &mut form.road_no, 36.0),
+                        ("名称", &mut form.name, 90.0),
+                        ("描述", &mut form.desp, 80.0),
+                        ("通行能力", &mut form.capacity, 50.0),
+                        ("等级", &mut form.road_level, 50.0),
+                        ("typeId", &mut form.type_id, 40.0),
+                        ("上游节点", &mut form.up_node_id, 40.0),
+                        ("下游节点", &mut form.down_node_id, 40.0),
+                        ("车道数", &mut form.lane_num, 36.0),
+                        ("车道宽度(逗号分隔，空=3.5)", &mut form.lane_widths, 110.0),
+                        ("车道速度", &mut form.lane_speed, 45.0),
+                        ("几何 [x,y,z;…]", &mut form.geom, 240.0),
+                    ] {
+                        ui.label(label);
+                        ui.add(egui::TextEdit::singleline(value).desired_width(width));
+                    }
+                    if ui.button("新增路段").clicked() {
+                        want_add_route = true;
+                    }
+                });
+            });
+
         if draft_table_changed {
             if let Some(session) = self.session.as_mut() {
                 session.draft_dirty = true;
@@ -943,6 +987,22 @@ impl RoadEditor {
         }
         if let Some(index) = connector_select {
             let _ = self.apply_command(EditorCommand::SelectConnector(index));
+        }
+        if let Some(road_no) = route_delete_request {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::RequestRemoveRoute(road_no)),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_add_route {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::AddRoute),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
         }
         if want_add_connector {
             Self::merge_outcome(
@@ -1136,6 +1196,33 @@ impl RoadEditor {
                 );
             } else if cancel {
                 self.save_preview = None;
+            }
+        }
+
+        // 删除路段级联确认（默认阻断失败后出现）。
+        if let Some((road_no, message)) = self.pending_route_delete.clone() {
+            let (mut cascade, mut cancel) = (false, false);
+            egui::Window::new("删除路段确认")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("路段 {road_no} 仍被引用：{message}"));
+                    ui.label("可确认级联删除连接器（普通/rd/ramp）、车路径、车输入、NMV、断面、采集点；RSU/排队计数器/期望速度/斑马线仍会阻断。");
+                    ui.horizontal(|ui| {
+                        cascade |= ui.button("级联删除").clicked();
+                        cancel |= ui.button("取消").clicked();
+                    });
+                });
+            if cascade {
+                Self::merge_outcome(
+                    self.apply_command(EditorCommand::ConfirmRemoveRoute(road_no)),
+                    &mut action,
+                    &mut history_barrier,
+                    &mut mutated,
+                );
+            } else if cancel {
+                self.pending_route_delete = None;
+                self.error = None;
             }
         }
 

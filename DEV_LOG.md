@@ -12,6 +12,28 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 244（2026-12-25）—— GUI 拓扑编辑（T-1048）
+
+基线 `0e9e451`；提交见 `git log --grep T-1048`。
+
+**实现**
+- `RoadEditor` 新增 `new_route: RouteCreateForm`、`pending_route_delete`、`node_drag`；`EditorCommand::{AddRoute, RequestRemoveRoute, ConfirmRemoveRoute}`；`EditorSession::{add_route, remove_route, move_node_linked, refresh_topology_drafts}`。
+- `gui/src/road_editor/ui.rs`：路段表加行内「删除」；新增「新增路段（拓扑）」折叠表单（编号/名称/描述/通行能力/等级/typeId/上下节点/车道数/车道宽度/速度/几何）；默认阻断失败弹「删除路段确认」级联确认窗；节点区加「地图拖拽节点（联动路段端点与 length）」开关。
+- `gui/src/app.rs`：节点拖拽与几何/车辆路径标记互斥；拾取用 `pick_node`（草稿坐标），拖拽按世界坐标增量调用 `move_node_linked`，整次拖拽 `begin_node_drag`/`end_node_drag` 合并一步撤销；叠加层 `draw_node_overlay`。
+- 新增 6 项 GUI 测试：新增路段+撤销/重做、引用删除确认+级联+撤销（含 carRoutes/carInputs 草稿同步）、节点拖拽一步撤销、节点拾取、新增路段表单解析失败不落盘、highm 新增路段保存重载闭环。
+- 期末四轴评审 Critical：级联删除后 `car_routes/car_inputs/nmv/transects/capture_points` 草稿未同步，保存被 `ensure_table_drafts_applied` 阻断。修复：宏生成 `refresh_table_drafts_from_model`，拓扑刷新时重建全部表族草稿；补多表级联断言。另修：节点拖拽首帧按指针偏移跳变（改用按下点世界坐标）、非引用错误误弹级联确认窗、`TO-TICKETS` 空行、`node_edit` 反向改写、重复 reset/注释同步。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 见 `.scratch/t1048-gui-test.txt` |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1048/final-gate.txt` |
+
+**否证清单 / 边界**
+- 节点拖拽只在画布触发；表格改 x/y 仍只改元数据（与主库 `update_node_coords` 语义一致）；`z` 不跟随。
+- 级联确认窗只在默认阻断失败后出现；确认走 `Cascade`，硬引用（RSU/queueCounter/expectedSpeed/zebraCrossing）仍会失败并留错误。
+- 未改协议/仿真/主库解析；G1 不变；GUI 独立 crate，不新增依赖。
+
 ## 批次 243（2026-12-25）—— 主库拓扑编辑（T-1047）
 
 基线 `07a091a`；提交见 `git log --grep T-1047`。用户已拍板 `research/gui-topology-decision.md` §7 五项推荐：

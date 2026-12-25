@@ -289,6 +289,8 @@ pub struct GuiApp {
     geo_drag: Option<usize>,
     /// 正在拖拽的车辆路径标记（画布标记编辑模式）。
     car_route_drag: Option<road_editor::CarRouteMarkerRef>,
+    /// 正在拖拽的节点（节点号, 上一次世界坐标）。
+    node_drag: Option<(i32, [f64; 2])>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
     events: EventLog,
     /// 底部面板当前页签（事件 / 路网对象）。
@@ -413,6 +415,7 @@ impl GuiApp {
             overlay_stats: render::OverlayStats::default(),
             geo_drag: None,
             car_route_drag: None,
+            node_drag: None,
             events: EventLog::default(),
             bottom_tab: BottomTab::default(),
             interp: FrameInterpolator::default(),
@@ -552,6 +555,9 @@ impl GuiApp {
         }
         if self.car_route_drag.take().is_some() {
             self.editor.end_car_route_marker_drag();
+        }
+        if self.node_drag.take().is_some() {
+            self.editor.end_node_drag();
         }
         self.results.visible = next == Workspace::Analyze;
         self.editor.visible = next == Workspace::Edit;
@@ -1173,6 +1179,58 @@ impl GuiApp {
             self.car_route_drag = None;
         }
 
+        // 节点拖拽联动：与几何控制点/车辆路径标记拖拽互斥；仅路网同源且勾选「地图拖拽节点」时生效。
+        let node_drag_enabled = self.editor.visible
+            && self.editor.edits_net(&self.net_path)
+            && self.editor.node_edit_enabled();
+        if node_drag_enabled
+            && marker_drag_allowed(self.node_drag.is_some(), self.editor.canvas_drag_active())
+        {
+            let pointer = response.interact_pointer_pos();
+            if response.drag_started() {
+                let press = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                if let Some(p) = press {
+                    let positions = self.editor.node_draft_positions();
+                    if let Some(num) = road_editor::pick_node(
+                        &self.camera, rect, &positions, p, 12.0,
+                    ) {
+                        let press_world = self.camera.screen_to_world(p, rect);
+                        self.node_drag = Some((num, press_world));
+                        self.editor.begin_node_drag();
+                    }
+                }
+            }
+            if response.dragged() {
+                if let (Some((num, last)), Some(p)) = (self.node_drag, pointer) {
+                    let world = self.camera.screen_to_world(p, rect);
+                    let (dx, dy) = (world[0] - last[0], world[1] - last[1]);
+                    if dx != 0.0 || dy != 0.0 {
+                        let _ = self.editor.move_node_linked(num, dx, dy);
+                        self.node_drag = Some((num, world));
+                    }
+                }
+            }
+            if response.drag_stopped() {
+                if self.node_drag.is_some() {
+                    self.editor.end_node_drag();
+                }
+                self.node_drag = None;
+            }
+        } else if self.node_drag.is_some() {
+            self.editor.end_node_drag();
+            self.node_drag = None;
+        }
+        if self.editor.visible && self.editor.edits_net(&self.net_path) && self.editor.node_edit_enabled()
+        {
+            road_editor::draw_node_overlay(
+                &painter,
+                &self.camera,
+                rect,
+                &self.editor.node_draft_positions(),
+                self.node_drag.map(|(num, _)| num),
+            );
+        }
+
         if self.editor.visible && self.editor.edits_net(&self.net_path) {
             if let (Some(static_view), Some(state)) =
                 (&self.view.static_view, self.editor.canvas_car_route_state())
@@ -1391,6 +1449,7 @@ impl GuiApp {
             Some(RoadEditorAction::Reload(path)) => {
                 self.geo_drag = None;
                 self.car_route_drag = None;
+                self.node_drag = None;
                 self.request_load(path);
             }
             Some(RoadEditorAction::SetLaneEmergency {
@@ -1464,6 +1523,7 @@ impl GuiApp {
                 EditorCloseOutcome::HidePanel { reload } => {
                     self.geo_drag = None;
                     self.car_route_drag = None;
+                    self.node_drag = None;
                     if let Some(path) = reload {
                         self.request_load(path);
                     }
