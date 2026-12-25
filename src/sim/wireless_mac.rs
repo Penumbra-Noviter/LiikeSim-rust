@@ -62,9 +62,10 @@ pub(super) enum NodeKind {
     Rsu,
 }
 
-/// 事件种类（周期拍 + 一次性 PHY/MAC 收发事件）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EventKind {
+/// 事件（周期拍 + 一次性 PHY/MAC 收发事件）单枚举：每个变体自带全部载荷，
+/// 结构上不存在「kind 与 payload 不匹配」的非法组合（TD-292b / T-1023）。
+#[derive(Debug, Clone)]
+enum Event {
     /// MAC tick 定时拍（`NodeV2X.activate` → `MacLayer.tick`）；`stream ∈ {0, 1}` 对应两次 `activate`。
     MacTick { stream: usize },
     /// OBU 10 Hz BSM 请求拍（`OBUAppLayer.startBSMBroadcast`：同拍先 `checkAndClearExpiredVsl` 再发 BSM）。
@@ -72,69 +73,91 @@ pub(super) enum EventKind {
     /// RSU 1 Hz VSL 广播周期拍（`RSUAppLayer.startVSLControl` → `updateAndBroadcastVsl`）。
     RsuVsl,
     /// `PhyLayer.broadcast/unicast` 的 `scheduleAt(time, alive, performSend*)`（`PhyLayer.java:156-166`）。
-    TxStart,
-    /// `onRxStart` 事件（接收开始时刻；`PhyLayer.java:194,221`）。
-    RxStart,
+    TxStart { frame: MacFrame },
+    /// `onRxStart` 事件（接收开始时刻；`PhyLayer.java:194,221`）；`receive_end` 为发送时算好的接收结束时刻。
+    RxStart { tx: Arc<ActiveTx>, receive_end: f64 },
     /// `onRxEnd` 事件（接收结束时刻；`PhyLayer.java:67`）。
-    RxEnd,
+    RxEnd { tx: Arc<ActiveTx>, rx_power: f64 },
     /// 发送结束任务：清 `isTransmitting` + `phyChangeState`（`PhyLayer.java:189-193,211-215`）。
-    TxEnd,
-/// NAV 写入事件（`updateAllNAV` 在 `receiveTime` 调度；`PhyLayer.java:260-264`）。
-    NavUpdate,
-    /// `waitDIFS` 续拍（`MacLayer.java:223-239`；载荷 `Difs`）。
-    MacDifs,
-    /// `countdownBackoff` 续拍（`MacLayer.java:241-251`；载荷 `Backoff`）。
-    MacBackoff,
-    /// MAC 发送超时（`MacLayer.java:262-273,185-193`；载荷 `Timeout`）。
-    MacTimeout,
-    /// 收到单播 DATA 后 SIFS 到点发 ACK（`MacLayer.java:109-118`；载荷 `Frame`）。
-    MacSendAck,
-    /// 收到 RTS 后 SIFS 到点发 CTS（`MacLayer.java:142-154`；载荷 `Frame`）。
-    MacSendCts,
-    /// 收到 CTS 后 SIFS 到点发 DATA（`MacLayer.java:175-194`；载荷 `None`）。
+    TxEnd { frame: MacFrame },
+    /// NAV 写入事件（`updateAllNAV` 在 `receiveTime` 调度；`PhyLayer.java:260-264`）：`navTable[channel] = max(old, until)`。
+    NavUpdate { until: f64 },
+    /// `waitDIFS` 续拍（`MacLayer.java:223-239`）。
+    MacDifs { backoff_counter: u32, slot_times_for_difs: f64 },
+    /// `countdownBackoff` 续拍（`MacLayer.java:241-251`）。
+    MacBackoff { backoff_counter: u32 },
+    /// MAC 发送超时（`MacLayer.java:262-273,185-193`）：`cts_path = true` 走 CTS 路径（切回 RTS 且不增重试计数），
+    /// `false` 走 RTS/DATA 重试 +1 路径。
+    MacTimeout { cts_path: bool },
+    /// 收到单播 DATA 后 SIFS 到点发 ACK（`MacLayer.java:109-118`）。
+    MacSendAck { frame: MacFrame },
+    /// 收到 RTS 后 SIFS 到点发 CTS（`MacLayer.java:142-154`）。
+    MacSendCts { frame: MacFrame },
+    /// 收到 CTS 后 SIFS 到点发 DATA（`MacLayer.java:175-194`）。
     MacSendData,
 }
 
-impl EventKind {
+impl Event {
     /// 周期（秒）；续排照 `CommClock.schedulePeriodic(startTime + interval)`。一次性事件返回 `None`。
-    fn period_secs(self) -> Option<f64> {
+    fn period_secs(&self) -> Option<f64> {
         match self {
-            EventKind::MacTick { .. } => Some(MAC_TICK_PERIOD_SECS),
-            EventKind::ObuBsm => Some(OBU_BSM_PERIOD_SECS),
-            EventKind::RsuVsl => Some(RSU_VSL_PERIOD_SECS),
-            EventKind::TxStart
-            | EventKind::RxStart
-            | EventKind::RxEnd
-            | EventKind::TxEnd
-            | EventKind::NavUpdate
-            | EventKind::MacDifs
-            | EventKind::MacBackoff
-            | EventKind::MacTimeout
-            | EventKind::MacSendAck
-            | EventKind::MacSendCts
-            | EventKind::MacSendData => None,
+            Event::MacTick { .. } => Some(MAC_TICK_PERIOD_SECS),
+            Event::ObuBsm => Some(OBU_BSM_PERIOD_SECS),
+            Event::RsuVsl => Some(RSU_VSL_PERIOD_SECS),
+            Event::TxStart { .. }
+            | Event::RxStart { .. }
+            | Event::RxEnd { .. }
+            | Event::TxEnd { .. }
+            | Event::NavUpdate { .. }
+            | Event::MacDifs { .. }
+            | Event::MacBackoff { .. }
+            | Event::MacTimeout { .. }
+            | Event::MacSendAck { .. }
+            | Event::MacSendCts { .. }
+            | Event::MacSendData => None,
+        }
+    }
+
+    /// 测试观察标签（`#[cfg(test)]` trace 过滤用；不参与派发）。
+    #[cfg(test)]
+    fn kind(&self) -> EventKind {
+        match self {
+            Event::MacTick { .. } => EventKind::MacTick,
+            Event::ObuBsm => EventKind::ObuBsm,
+            Event::RsuVsl => EventKind::RsuVsl,
+            Event::TxStart { .. } => EventKind::TxStart,
+            Event::RxStart { .. } => EventKind::RxStart,
+            Event::RxEnd { .. } => EventKind::RxEnd,
+            Event::TxEnd { .. } => EventKind::TxEnd,
+            Event::NavUpdate { .. } => EventKind::NavUpdate,
+            Event::MacDifs { .. } => EventKind::MacDifs,
+            Event::MacBackoff { .. } => EventKind::MacBackoff,
+            Event::MacTimeout { .. } => EventKind::MacTimeout,
+            Event::MacSendAck { .. } => EventKind::MacSendAck,
+            Event::MacSendCts { .. } => EventKind::MacSendCts,
+            Event::MacSendData => EventKind::MacSendData,
         }
     }
 }
 
-/// 一次性事件的附加载荷（周期拍为 `None`）。
-#[derive(Debug, Clone)]
-enum EventPayload {
-    /// 无载荷（周期拍 / `MacSendData`）。
-    None,
-    /// `TxStart` / `TxEnd` / `MacSendAck` / `MacSendCts` 携带的帧。
-    Frame { frame: MacFrame },
-    /// `RxStart`（`rx_power` 未算、`receive_end` 为发送时算好的接收结束时刻）或 `RxEnd`（带 `rx_power`）。
-    Rx { tx: Arc<ActiveTx>, rx_power: f64, receive_end: f64 },
-    /// `NavUpdate`：`navTable[channel] = max(old, until)`。
-    Nav { until: f64 },
-    /// `MacDifs`：`waitDIFS` 续拍参数。
-    Difs { backoff_counter: u32, slot_times_for_difs: f64 },
-    /// `MacBackoff`：`countdownBackoff` 续拍参数。
-    Backoff { backoff_counter: u32 },
-    /// `MacTimeout`：`cts_path = true` 走 `MacLayer.java:185-193`（切回 RTS 且不增重试计数），
-    /// `false` 走 `MacLayer.java:262-273`（RTS/DATA 重试 +1）。
-    Timeout { cts_path: bool },
+/// 测试观察标签（仅 `#[cfg(test)]` 编译）：`Event::kind()` 的投影。
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EventKind {
+    MacTick,
+    ObuBsm,
+    RsuVsl,
+    TxStart,
+    RxStart,
+    RxEnd,
+    TxEnd,
+    NavUpdate,
+    MacDifs,
+    MacBackoff,
+    MacTimeout,
+    MacSendAck,
+    MacSendCts,
+    MacSendData,
 }
 
 /// `MacLayer.MacState`（`MacLayer.java:389-398`）。
@@ -269,18 +292,24 @@ pub(super) struct MacNode {
     pub(super) seen_packets: BTreeMap<String, u32>,
 }
 
-/// 一条已排程事件的载荷。
+/// 一条已排程事件（节点、注册代次与单一 `Event` 载荷）。
 #[derive(Debug, Clone)]
 struct ScheduledEvent {
     node_id: String,
     generation: u64,
-    kind: EventKind,
-    payload: EventPayload,
+    event: Event,
 }
 
 /// 事件时钟时间键：`total_cmp` 总序（`NaN` 排最后、`-0.0 < +0.0`），可直接做 `BTreeMap` 键。
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// `PartialEq` 与 `Ord` 同用 `total_cmp`（TD-292a / T-1023）：`NaN == NaN`、`-0.0 != +0.0`。
+#[derive(Debug, Clone, Copy)]
 struct EventTime(f64);
+
+impl PartialEq for EventTime {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
 
 impl Eq for EventTime {}
 
@@ -310,14 +339,11 @@ enum AppAction {
     RsuBroadcast { time: f64, kmh: f64 },
 }
 
-/// 每步同步的车辆应用快照（OBU BSM 负载；`emit_obu_bsm` 用它构造 BSM）。
+/// 每步同步的车辆应用快照（OBU BSM 负载中不重复 `MacNode.state` 的坐标/速度分量：
+/// `x/y/vx/vy` 直接取 `MacNode.state`，本结构只存应用层字段，TD-292c / T-1023）。
 #[derive(Debug, Clone)]
 struct BsmSnapshot {
-    x: f64,
-    y: f64,
     speed_ms: f64,
-    vx: f64,
-    vy: f64,
     heading: f64,
     accel: f64,
     /// 车辆当前是否在 VSL 有效区（`Simulator::in_vsl_zone`）。
@@ -449,23 +475,20 @@ impl WirelessMacControl {
 
     /// 照 `CommClock.schedulePeriodic:41-52` 排一条周期事件：`start >= end_time` 不排（`:42-44`）；
     /// 触发后由 [`Self::advance_to`] 按 `time + period` 续排。
-    fn schedule_periodic(&mut self, node_id: String, generation: u64, kind: EventKind, start: f64, end_time: f64) {
+    fn schedule_periodic(&mut self, node_id: String, generation: u64, event: Event, start: f64, end_time: f64) {
         // 同 Java `if (startTime >= endTime) return;`（用 `!(start < end)` 让 NaN 也拒）。
         if !(start < end_time) {
             return;
         }
         let order = self.next_order;
         self.next_order += 1;
-        self.events.insert(
-            (EventTime(start), order),
-            ScheduledEvent { node_id, generation, kind, payload: EventPayload::None },
-        );
+        self.events.insert((EventTime(start), order), ScheduledEvent { node_id, generation, event });
     }
 
     /// 照 `CommClock.scheduleAt` 排一条一次性事件（`CommClock.java:33-39`）：节点未注册则返回 `false`
     /// （不排程）；事件派发时仍按 alive 守卫（代次）检查。
     #[cfg_attr(not(test), allow(dead_code))]
-    fn schedule_at(&mut self, node_id: &str, kind: EventKind, payload: EventPayload, time: f64) -> bool {
+    fn schedule_at(&mut self, node_id: &str, event: Event, time: f64) -> bool {
         let Some(generation) = self.nodes.get(node_id).map(|node| node.generation) else {
             return false;
         };
@@ -473,7 +496,7 @@ impl WirelessMacControl {
         self.next_order += 1;
         self.events.insert(
             (EventTime(time), order),
-            ScheduledEvent { node_id: node_id.to_string(), generation, kind, payload },
+            ScheduledEvent { node_id: node_id.to_string(), generation, event },
         );
         true
     }
@@ -509,19 +532,19 @@ impl WirelessMacControl {
             NodeKind::Obu => {
                 for stream in 0..2 {
                     let offset = self.next_tick_offset();
-                    let kind = EventKind::MacTick { stream };
-                    self.schedule_periodic(node_id.clone(), generation, kind, now + offset, end_time);
+                    let event = Event::MacTick { stream };
+                    self.schedule_periodic(node_id.clone(), generation, event, now + offset, end_time);
                 }
-                self.schedule_periodic(node_id, generation, EventKind::ObuBsm, now, end_time);
+                self.schedule_periodic(node_id, generation, Event::ObuBsm, now, end_time);
             }
             NodeKind::Rsu => {
                 let offset = self.next_tick_offset();
-                let kind = EventKind::MacTick { stream: 0 };
-                self.schedule_periodic(node_id.clone(), generation, kind, now + offset, end_time);
-                self.schedule_periodic(node_id.clone(), generation, EventKind::RsuVsl, now, end_time);
+                let event = Event::MacTick { stream: 0 };
+                self.schedule_periodic(node_id.clone(), generation, event, now + offset, end_time);
+                self.schedule_periodic(node_id.clone(), generation, Event::RsuVsl, now, end_time);
                 let offset = self.next_tick_offset();
-                let kind = EventKind::MacTick { stream: 1 };
-                self.schedule_periodic(node_id, generation, kind, now + offset, end_time);
+                let event = Event::MacTick { stream: 1 };
+                self.schedule_periodic(node_id, generation, event, now + offset, end_time);
             }
         }
     }
@@ -573,88 +596,53 @@ impl WirelessMacControl {
                 self.dropped_events += 1;
                 continue;
             }
+            let ScheduledEvent { node_id, generation, event } = event;
+            let period = event.period_secs();
+            let repeat_event = period.map(|_| event.clone());
             #[cfg(test)]
-            self.trace.push((time, event.node_id.clone(), event.kind));
-            let ScheduledEvent { node_id, generation, kind, payload } = event;
-            match kind {
-                EventKind::MacTick { stream } => {
+            self.trace.push((time, node_id.clone(), event.kind()));
+            match event {
+                Event::MacTick { stream } => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.mac_ticks[stream].record(time);
                     }
                     self.mac_tick_events += 1;
                     self.tick_mac(&node_id, time);
                 }
-                EventKind::ObuBsm => {
+                Event::ObuBsm => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.bsm_requests.record(time);
                     }
                     self.bsm_request_events += 1;
                     self.emit_obu_bsm(&node_id, time);
                 }
-                EventKind::RsuVsl => {
+                Event::RsuVsl => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.vsl_ticks.record(time);
                     }
                     self.vsl_tick_events += 1;
                     self.emit_rsu_vsl(&node_id, time);
                 }
-                EventKind::TxStart => {
-                    if let EventPayload::Frame { frame, .. } = payload {
-                        self.perform_send_frame(&node_id, time, frame);
-                    }
+                Event::TxStart { frame } => self.perform_send_frame(&node_id, time, frame),
+                Event::RxStart { tx, receive_end } => self.on_rx_start(&node_id, tx, receive_end),
+                Event::RxEnd { tx, rx_power } => self.on_rx_end(&node_id, tx, rx_power, time),
+                Event::TxEnd { frame } => self.on_tx_end(&node_id, &frame, time),
+                Event::NavUpdate { until } => self.apply_nav(&node_id, until),
+                Event::MacDifs { backoff_counter, slot_times_for_difs } => {
+                    self.wait_difs(&node_id, time, backoff_counter, slot_times_for_difs);
                 }
-                EventKind::RxStart => {
-                    if let EventPayload::Rx { tx, receive_end, .. } = payload {
-                        self.on_rx_start(&node_id, tx, receive_end);
-                    }
+                Event::MacBackoff { backoff_counter } => {
+                    self.mac_backoff_continue(&node_id, time, backoff_counter);
                 }
-                EventKind::RxEnd => {
-                    if let EventPayload::Rx { tx, rx_power, .. } = payload {
-                        self.on_rx_end(&node_id, tx, rx_power, time);
-                    }
+                Event::MacTimeout { cts_path } => self.mac_on_timeout(&node_id, time, cts_path),
+                Event::MacSendAck { frame } | Event::MacSendCts { frame } => {
+                    self.mac_send_after_sifs(&node_id, time, frame);
                 }
-                EventKind::TxEnd => {
-                    if let EventPayload::Frame { frame, .. } = payload {
-                        self.on_tx_end(&node_id, &frame, time);
-                    }
-                }
-                EventKind::NavUpdate => {
-                    if let EventPayload::Nav { until } = payload {
-                        self.apply_nav(&node_id, until);
-                    }
-                }
-                EventKind::MacDifs => {
-                    if let EventPayload::Difs { backoff_counter, slot_times_for_difs } = payload {
-                        self.wait_difs(&node_id, time, backoff_counter, slot_times_for_difs);
-                    }
-                }
-                EventKind::MacBackoff => {
-                    if let EventPayload::Backoff { backoff_counter } = payload {
-                        self.mac_backoff_continue(&node_id, time, backoff_counter);
-                    }
-                }
-                EventKind::MacTimeout => {
-                    if let EventPayload::Timeout { cts_path } = payload {
-                        self.mac_on_timeout(&node_id, time, cts_path);
-                    }
-                }
-                EventKind::MacSendAck => {
-                    if let EventPayload::Frame { frame } = payload {
-                        self.mac_send_after_sifs(&node_id, time, frame);
-                    }
-                }
-                EventKind::MacSendCts => {
-                    if let EventPayload::Frame { frame } = payload {
-                        self.mac_send_after_sifs(&node_id, time, frame);
-                    }
-                }
-                EventKind::MacSendData => {
-                    self.mac_send_data_after_cts(&node_id, time);
-                }
+                Event::MacSendData => self.mac_send_data_after_cts(&node_id, time),
             }
             // 周期续排：`schedulePeriodic(startTime + interval)`（重复加法同 Java 式）；一次性事件不续排。
-            if let Some(period) = kind.period_secs() {
-                self.schedule_periodic(node_id, generation, kind, time + period, end_time);
+            if let (Some(period), Some(repeat_event)) = (period, repeat_event) {
+                self.schedule_periodic(node_id, generation, repeat_event, time + period, end_time);
             }
         }
     }
@@ -705,6 +693,7 @@ impl WirelessMacControl {
     /// `BSMMessage.sendBSMMessage` 入队广播帧（1872 bit = `BSM_FRAME_BITS`；负载字段取本步快照）。
     fn emit_obu_bsm(&mut self, node_id: &str, time: f64) {
         let Some(snap) = self.bsm_snapshots.get(node_id).cloned() else { return };
+        let Some(state) = self.nodes.get(node_id).map(|node| node.state) else { return };
         if !snap.in_vsl_zone && snap.has_vsl_limit {
             self.app_actions.push(AppAction::CheckClearVsl { vehicle_id: node_id.to_string() });
         }
@@ -713,11 +702,11 @@ impl WirelessMacControl {
             vehicle_id: node_id.to_string(),
             generation_time: time,
             receive_time: time,
-            x: snap.x,
-            y: snap.y,
+            x: state.x,
+            y: state.y,
             speed_ms: snap.speed_ms,
-            vx: snap.vx,
-            vy: snap.vy,
+            vx: state.vx,
+            vy: state.vy,
             heading: snap.heading,
             accel: snap.accel,
         };
@@ -883,18 +872,18 @@ impl WirelessMacControl {
         if self.is_channel_idle(node_id, current_time) {
             if slot_times_for_difs < DIFS_SECS - SLOT_TIME_SECS {
                 let next = current_time + SLOT_TIME_SECS;
-                let payload = EventPayload::Difs {
+                let event = Event::MacDifs {
                     backoff_counter,
                     slot_times_for_difs: slot_times_for_difs + SLOT_TIME_SECS,
                 };
-                self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+                self.schedule_at(node_id, event, next);
             } else if slot_times_for_difs < DIFS_SECS {
                 let next = current_time + DIFS_SECS - slot_times_for_difs;
-                let payload = EventPayload::Difs {
+                let event = Event::MacDifs {
                     backoff_counter,
                     slot_times_for_difs: slot_times_for_difs + SLOT_TIME_SECS,
                 };
-                self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+                self.schedule_at(node_id, event, next);
             } else {
                 if let Some(node) = self.nodes.get_mut(node_id) {
                     node.mac_state = MacState::Backoff;
@@ -904,9 +893,8 @@ impl WirelessMacControl {
         } else {
             self.note_defer(node_id, current_time);
             let next = current_time + SLOT_TIME_SECS;
-            let payload =
-                EventPayload::Difs { backoff_counter, slot_times_for_difs: 0.0 };
-            self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+            let event = Event::MacDifs { backoff_counter, slot_times_for_difs: 0.0 };
+            self.schedule_at(node_id, event, next);
         }
     }
 
@@ -918,8 +906,7 @@ impl WirelessMacControl {
                 let next = current_time + SLOT_TIME_SECS;
                 self.schedule_at(
                     node_id,
-                    EventKind::MacBackoff,
-                    EventPayload::Backoff { backoff_counter: backoff_counter - 1 },
+                    Event::MacBackoff { backoff_counter: backoff_counter - 1 },
                     next,
                 );
             } else {
@@ -936,8 +923,7 @@ impl WirelessMacControl {
                         let timeout = current_time + pf.timeout_duration();
                         self.schedule_at(
                             node_id,
-                            EventKind::MacTimeout,
-                            EventPayload::Timeout { cts_path: false },
+                            Event::MacTimeout { cts_path: false },
                             timeout,
                         );
                     }
@@ -955,9 +941,8 @@ impl WirelessMacControl {
             if let Some(node) = self.nodes.get_mut(node_id) {
                 node.mac_state = MacState::DifsWait;
             }
-            let payload =
-                EventPayload::Difs { backoff_counter, slot_times_for_difs: 0.0 };
-            self.schedule_at(node_id, EventKind::MacDifs, payload, next);
+            let event = Event::MacDifs { backoff_counter, slot_times_for_difs: 0.0 };
+            self.schedule_at(node_id, event, next);
         }
     }
 
@@ -1032,12 +1017,7 @@ impl WirelessMacControl {
         };
         let timeout = time + pf.data_timeout_duration;
         if self.send_frame(node_id, time, pf.frame.clone()) {
-            self.schedule_at(
-                node_id,
-                EventKind::MacTimeout,
-                EventPayload::Timeout { cts_path: true },
-                timeout,
-            );
+            self.schedule_at(node_id, Event::MacTimeout { cts_path: true }, timeout);
         }
     }
 
@@ -1081,12 +1061,7 @@ impl WirelessMacControl {
             if let Some(node) = self.nodes.get_mut(node_id) {
                 node.mac_state = MacState::SifsWait;
             }
-            self.schedule_at(
-                node_id,
-                EventKind::MacSendAck,
-                EventPayload::Frame { frame: ack },
-                send_ack_time,
-            );
+            self.schedule_at(node_id, Event::MacSendAck { frame: ack }, send_ack_time);
         }
         // `MacLayer.handleDataFrame:119-121`：`frame.getPacket() != null ⇒ networkLayer.handleIncoming`。
         self.network_handle_incoming(node_id, frame, processing_time);
@@ -1136,12 +1111,7 @@ impl WirelessMacControl {
         if let Some(node) = self.nodes.get_mut(node_id) {
             node.mac_state = MacState::SifsWait;
         }
-        self.schedule_at(
-            node_id,
-            EventKind::MacSendCts,
-            EventPayload::Frame { frame: cts },
-            send_cts_time,
-        );
+        self.schedule_at(node_id, Event::MacSendCts { frame: cts }, send_cts_time);
     }
 
     /// `MacLayer.handleCtsFrame`（`:157-196`）：切到 DATA、重置重试/CW、SIFS 后发 DATA 并安排 ACK 超时。
@@ -1178,7 +1148,7 @@ impl WirelessMacControl {
             }
             node.mac_state = MacState::SifsWait;
         }
-        self.schedule_at(node_id, EventKind::MacSendData, EventPayload::None, send_data_time);
+        self.schedule_at(node_id, Event::MacSendData, send_data_time);
     }
 
     /// `MacLayer.phyChangeState`（`:289-326`）：由 `channel.rs::on_tx_end` 在发送结束时回调。
@@ -1295,17 +1265,12 @@ impl Simulator {
                 None => continue,
             };
             let Some(sample) = self.vehicle_sample(id) else { continue };
-            let (x, y) = sample.x_y();
             let heading = sample.heading_radian();
             let speed = sample.vehicle.speed;
             snapshots.insert(
                 id.clone(),
                 BsmSnapshot {
-                    x,
-                    y,
                     speed_ms: speed,
-                    vx: speed * heading.cos(),
-                    vy: speed * heading.sin(),
                     heading,
                     accel: sample.vehicle.accel,
                     in_vsl_zone: zone,
@@ -1401,6 +1366,21 @@ mod tests {
             sim.insert_external_vehicle(id, &params, Landing::on_road(1, 1, 50.0));
         }
         sim
+    }
+
+    #[test]
+    fn event_time_equality_matches_total_order() {
+        // TD-292a / T-1023：EventTime 的 PartialEq 必须与手写 Ord（total_cmp）一致。
+        assert_eq!(EventTime(f64::NAN), EventTime(f64::NAN), "NaN 按 total_cmp 自等");
+        assert_ne!(EventTime(-0.0), EventTime(0.0), "total_cmp 区分 -0.0 与 +0.0");
+        assert_eq!(EventTime(1.0).cmp(&EventTime(1.0)), Ordering::Equal);
+        assert_eq!(EventTime(-0.0).cmp(&EventTime(0.0)), Ordering::Less);
+        let mut times = [EventTime(0.0), EventTime(f64::NAN), EventTime(-0.0), EventTime(-1.0)];
+        times.sort();
+        assert_eq!(times[0], EventTime(-1.0));
+        assert_eq!(times[1], EventTime(-0.0));
+        assert_eq!(times[2], EventTime(0.0));
+        assert_eq!(times[3], EventTime(f64::NAN));
     }
 
     #[test]
@@ -2045,8 +2025,8 @@ mod mac_tests {
         let counter = c
             .events
             .values()
-            .find_map(|e| match e.payload {
-                EventPayload::Difs { backoff_counter, .. } => Some(backoff_counter),
+            .find_map(|e| match &e.event {
+                Event::MacDifs { backoff_counter, .. } => Some(*backoff_counter),
                 _ => None,
             })
             .expect("首个 MacDifs 事件带退避计数");
@@ -2127,8 +2107,8 @@ mod mac_tests {
         let counter = c
             .events
             .values()
-            .find_map(|e| match e.payload {
-                EventPayload::Difs { backoff_counter, .. } => Some(backoff_counter),
+            .find_map(|e| match &e.event {
+                Event::MacDifs { backoff_counter, .. } => Some(*backoff_counter),
                 _ => None,
             })
             .expect("Difs");
@@ -2364,6 +2344,9 @@ mod app_tests {
             let (x, y) = positions[i];
             assert!((b.x - x).abs() < 1e-6 && (b.y - y).abs() < 1e-6, "BSM 坐标取本步车辆快照");
             assert!(b.speed_ms.is_finite() && b.heading.is_finite());
+            // TD-292c：x/y/vx/vy 来自同一个 MacNode.state，速度和航向必须与快照一致。
+            assert!((b.vx - b.speed_ms * b.heading.cos()).abs() < 1e-9, "BSM vx 与速度/航向一致");
+            assert!((b.vy - b.speed_ms * b.heading.sin()).abs() < 1e-9, "BSM vy 与速度/航向一致");
         }
         let stats = sim.phy_mac_stats().expect("phy_mac");
         assert_eq!(stats.rx_delivered_rsu_bsm, 3);

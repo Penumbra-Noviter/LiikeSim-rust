@@ -40,7 +40,7 @@ use super::super::wireless::{
     CARRIER_FREQUENCY_HZ, NAKAGAMI_M, NAKAGAMI_OMEGA, PATH_LOSS_D0, PATH_LOSS_EXPONENT,
     SPEED_OF_LIGHT_MPS, ShadowingCache, doppler_noise_mw, path_loss_db, wireless_sample_gamma,
 };
-use super::{EventKind, EventPayload, EventTime, ScheduledEvent, WirelessMacControl};
+use super::{Event, EventTime, ScheduledEvent, WirelessMacControl};
 use crate::network::RadioConfig;
 use crate::sim::Bsm;
 
@@ -318,7 +318,7 @@ impl WirelessMacControl {
     /// `scheduleAt(time, owner::isAlive, performSend*)` 语义见 `PhyLayer.java:142-166`）。
     /// 返回 `false` = 发送者未注册，未排程。
     pub(super) fn send_frame(&mut self, sender_id: &str, send_time: f64, frame: MacFrame) -> bool {
-        self.schedule_at(sender_id, EventKind::TxStart, EventPayload::Frame { frame }, send_time)
+        self.schedule_at(sender_id, Event::TxStart { frame }, send_time)
     }
 
     /// `performSendBroadcast` / `performSendUnicast`（`PhyLayer.java:168-223`）。
@@ -350,7 +350,7 @@ impl WirelessMacControl {
         if let Some(node) = self.nodes.get_mut(sender_id) {
             node.is_transmitting = true;
         }
-        self.schedule_at(sender_id, EventKind::TxEnd, EventPayload::Frame { frame: frame.clone() }, send_end_time);
+        self.schedule_at(sender_id, Event::TxEnd { frame: frame.clone() }, send_end_time);
         // 接收者：广播 = 除发送者外全部当前节点；单播 = 目标节点，不在注册表则不发（`PhyLayer.java:169-171`）。
         let receivers: Vec<String> = match &frame.receiver {
             ReceiverSelector::Broadcast => self
@@ -370,8 +370,7 @@ impl WirelessMacControl {
             let receive_end = receive_start + transmission_delay;
             self.schedule_at(
                 &recv_id,
-                EventKind::RxStart,
-                EventPayload::Rx { tx: Arc::clone(&tx), rx_power: 0.0, receive_end },
+                Event::RxStart { tx: Arc::clone(&tx), receive_end },
                 receive_start,
             );
         }
@@ -401,8 +400,7 @@ impl WirelessMacControl {
                 ScheduledEvent {
                     node_id: id,
                     generation,
-                    kind: EventKind::NavUpdate,
-                    payload: EventPayload::Nav { until },
+                    event: Event::NavUpdate { until },
                 },
             );
         }
@@ -467,8 +465,7 @@ impl WirelessMacControl {
             ScheduledEvent {
                 node_id: receiver_id.to_string(),
                 generation,
-                kind: EventKind::RxEnd,
-                payload: EventPayload::Rx { tx, rx_power, receive_end },
+                event: Event::RxEnd { tx, rx_power },
             },
         );
     }
