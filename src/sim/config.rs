@@ -1,10 +1,10 @@
-//! 仿真器的**配置值对象与环境变量解析**（批次 133 / T-133C 自 `sim.rs` 抽出）。
+//! 仿真器的**配置值对象与环境变量解析**。
 //!
 //! 三件事，都是「配置」而不是「仿真」：
 //! 1. `SimConfig`：全部 `LS_*` 开关 / 标定参数的**唯一持有形态**（字段级 doc 含源码依据与
 //!    实测结论），配 `impl Default`（= 全部未设时的现行默认）与 `impl SimConfig`
 //!    （`from_env` / `from_lookup` 两条取值路径，判定表达式只有一份）。
-//! 2. `env_flag` / `env_flag_default_on`：布尔开关的三态解析（TD-08：`=0` 真的关）。
+//! 2. `env_flag` / `env_flag_default_on`：布尔开关的三态解析（`=0` 真的关）。
 //! 3. `validate_dt` / `parse_dt_arg` / `parse_port_arg`：CLI 实参的定义域校验
 //!    （`dt` 上界依据 `WHOLE_SECOND_EPS`，见 [`crate::sim::WHOLE_SECOND_EPS`]）。
 //!
@@ -12,10 +12,10 @@
 //! 接口里 20 多个 `DEFAULT_*` 常量与 `SimConfig` 同框。拆出后 locality 落在本文件：
 //! 加一个开关只动这里（字段 + doc + `from_lookup` 一行）与决策点，`Simulator` 的接口零改名。
 //!
-//! **搬移边界（有意留下不搬的）**：`MIN_MOVE_FOR_SAMPLE` / `WHOLE_SECOND_EPS` / `has_moved`
+//! **职责边界（留在 `sim.rs` 的）**：`MIN_MOVE_FOR_SAMPLE` / `WHOLE_SECOND_EPS` / `has_moved`
 //! 留在 `sim.rs` —— 前两者被 `step()` 与采样守卫直接消费，属编排侧常量，不属配置。
 //! `LS_SEED` 的整数解析器 [`parse_seed`] 与默认种子 [`DEFAULT_SIM_SEED`] 随本模块同住
-//! （批次 134 / T-134A，TD-210）：`SimConfig::seed` 的解析概念不再跨两文件。
+//! （`SimConfig::seed` 的解析概念不再跨两文件）。
 
 use super::{
     CONN_ENTRY_CLEAR, DEFAULT_ENTRY_FREE_S, DEFAULT_ENTRY_GAP_EXTRA, DEFAULT_ENTRY_ZONE_M,
@@ -24,7 +24,7 @@ use super::{
 };
 use super::wireless::{DEFAULT_WIRELESS_SEED, WirelessMode};
 
-/// 主随机源 [`Simulator::rng`] 的**默认初值**（T-003 之前是散落在 `new_with_config` 与
+/// 主随机源 [`Simulator::rng`] 的**默认初值**：原先散落在 `new_with_config` 与
 /// `reset()` 两处的同一字面量；提成常量后两侧同源，避免「构造用 A、复位用 B」的口径漂移）。
 ///
 /// 本常量同时是 `LS_SEED` 未设时的默认 seed（见 [`SimConfig::seed`]）：
@@ -61,7 +61,7 @@ pub(crate) fn parse_seed(raw: &str) -> Option<u64> {
 /// 设且值可 parse 成 f64 且 != 0.0 ⇒ true；其余（"0"/"false"/"abc"/""）⇒ false。
 ///
 /// 与旧实现（`env::var(..).is_ok()`）的差别：`=0` / `=abc` 现在真的**关**，
-/// 不再把「显式关闭」变成「反而开启」（技术债 TD-08，旧语义见 `DEV_LOG.md` T-001 批次）。
+/// 不再把「显式关闭」变成「反而开启」。
 ///
 /// 源码依据：无（本函数是本实现的开关解析器，不对应原版任何代码）。三态口径登记在
 /// `CODE_WIKI.md` §6 开头。`None` 分支同时覆盖「未设」与「值非 UTF-8」，两者都按「未设」处理。
@@ -79,7 +79,7 @@ pub(crate) fn env_flag(get: &dyn Fn(&str) -> Option<String>, name: &str) -> bool
 /// 未设 ⇒ true（机制开）；`=1` ⇒ false（机制关）；`=0` ⇒ true（**不关闭**）。
 ///
 /// 旧实现 `env::var(..).is_err()` 的 `LS_NO_LC=0` 会**关掉换道**——与本意相反；
-/// 现改为取值语义后 `=0` 表示「不关闭」（TD-08）。取反而非另写一套解析，
+/// 现改为取值语义后 `=0` 表示「不关闭」。取反而非另写一套解析，
 /// 保证两个函数的三态判定永不漂移。
 pub(crate) fn env_flag_default_on(get: &dyn Fn(&str) -> Option<String>, name: &str) -> bool {
     !env_flag(get, name)
@@ -110,7 +110,7 @@ pub(crate) fn env_flag_default_on(get: &dyn Fn(&str) -> Option<String>, name: &s
 /// # 字段与默认值
 ///
 /// **本结构体是配置值在进程里的唯一持有形态**：`Simulator` 只持有一个 `cfg: SimConfig`，
-/// 全仓 `sim.cfg.<name>` 是读配置的唯一路径（TD-55）。此前 `Simulator` 把这些字段逐字段
+/// 全仓 `sim.cfg.<name>` 是读配置的唯一路径。此前 `Simulator` 把这些字段逐字段
 /// 镜像成同名 `pub` 字段，构造后除测试外零写入点 ⇒ 那 24 个字段只是访问路径的中间层，
 /// 加一个配置项要在两处各改一遍。
 ///
@@ -129,13 +129,13 @@ pub struct SimConfig {
     pub enable_zip: bool,
     /// `LS_NO_LC`（默认开）：=1 关闭换道模块
     pub enable_lc: bool,
-    /// `LS_MANDATORY_SLOW`（**默认关**，批次 75 翻转）：=1 开启强制换道礼让减速。
+    /// `LS_MANDATORY_SLOW`（**默认关**）：=1 开启强制换道礼让减速。
     ///
     /// **为什么默认关**：原版 `LC2013ModelImpl.adjustSpeed`
     /// （`F:\rs\decompiled\com\nj\simapp\simulation\car\lcmodels\Impl\LC2013ModelImpl.java:803`）
     /// 在全部 823 个反编译 `.java` 里**只有定义、零调用点** ⇒ 死代码。本实现曾把它当「源码行为」
     /// 复刻并默认开启，实际是一条**自造机制**（`PROJECT_REFERENCE.md` §4 #4）。
-    /// 实测代价（批次 75）：它把加速车道（edge3 lane3）压成 10.0 m/s 的众数
+    /// 实测代价：它把加速车道（edge3 lane3）压成 10.0 m/s 的众数
     /// （该道样本 5.1% 恰在 10.0；关掉后 10.0 退出前五），ramp 8.041→10.24、merge 10.303→11.676。
     /// 开关名随默认值一起翻转（`LS_NO_*` 形态只适用于「默认开」的机制）；`LS_*` 总数不变。
     pub enable_mandatory_slow: bool,
@@ -199,7 +199,7 @@ pub struct SimConfig {
     /// 单位米，用于合流（zipper）队列里跟车时。**默认 `None` = 沿用位置相关余量**（入口区
     /// `entry_gap_extra`、其余 `min_gap_extra`），与旧行为逐位一致。
     ///
-    /// 2026-11-25 已证实原版连接器停车全部来自 `zipperMergeVehicles`（见 `DEV_LOG.md` §5.9）：
+    /// 已证实原版连接器停车全部来自 `zipperMergeVehicles`（见 `DEV_LOG.md` §5.9）：
     /// 它调 `followSpeed(gap − 5.0)`，而 Krauss 内部只减 XML `minGap(2.5)`，所以原版 zipper 的
     /// 实际要求是「半车长 5 + zipper 的 5 + minGap 2.5」。本实现在这之上又叠加了
     /// `min_gap_extra`（5 m）→ 比原版严 5 m。设 `=0` 可让 zipper 口径与原版逐项对齐
@@ -215,7 +215,7 @@ pub struct SimConfig {
     /// 上限**——伙伴在作用区内就一直按跟驰安全速度压着。本开关偏离源码，用来检验
     /// 「长停驶尾巴是否就是 `rsu_mean_halting` 缺口的成因」。
     /// 依据 = `DEV_LOG.md`〈批次 50A〉：`≥20` 帧的停驶尾巴 `real_queue` **0.0%**（不是真队列）、
-    /// 直行道 3-1 本实现 **46** 段 / 原版 **0** 段，且写入点与批次 42 的 `cap_zip` 同区。
+    /// 直行道 3-1 本实现 **46** 段 / 原版 **0** 段，且写入点与 `cap_zip` 同区。
     ///
     /// **停驶帧数的来源**：复用 `Vehicle::ped_stopped_frame_count`（原版
     /// `PedestrianYieldAdvisorImpl` 停稳计时器，`1..9` 钉住、`10` 起沉默），**不新增逐车字段**。
@@ -245,12 +245,12 @@ pub struct SimConfig {
     /// `entry_gap_extra = 2.0`。两处余量相差 2 m ⇒ 初速是「余量 0」解出来的，
     /// 入场却被「余量 2.0」约束 ⇒ **vsafe 低于初速，车一出场就被迫减速**。
     ///
-    /// **批次 47 实测（`probe_ramp.py`，edge1 gap 10–15 m 箱）**：本实现初速 5.40 但
+    /// **实测（`probe_ramp.py`，edge1 gap 10–15 m 箱）**：本实现初速 5.40 但
     /// +0.5 s 时 p50 掉到 **4.65**（继续降到 +2.0 s 的 5.65 才追回）；原版同箱
     /// 5.96 → **6.37**（单调加速）。两侧 `max_accel` 同为 7.0、`normSpeed` 同为 16.67，
     /// 故该「出场先减速」只能来自余量跳变。入口 dwell 2.20 s vs 原版 1.75 s 的差
     /// 与这 0.5 s 级减速同量级，且 dwell 跨过 2 s 整秒边界会把放行周期从 2 s 抬到 3 s
-    /// （批次 46 §4.2）。
+    /// （见 `DEV_LOG.md` §4.2）。
     ///
     /// **开 = 投放初速改用与入场一致的余量**（入口区内用 `entry_gap_extra`，其余用
     /// `min_gap_extra`），即初速与第一步跟驰同源、不再出场即减速。
@@ -267,7 +267,7 @@ pub struct SimConfig {
     /// 本实现 `follow_speed_with_extra` 只用 `vmax_cap = max_speed_copy(params)`（= XML `maxSpeed`
     /// 33.33，`setMaxSpeedCopy` 全库零调用者）⇒ **没有这层封顶**。
     ///
-    /// **实测差异（批次 48）**：本实现 `>30 m/s` 样本 **44,827（2.90%）**，edge4 达 **11.69%**，
+    /// **实测差异**：本实现 `>30 m/s` 样本 **44,827（2.90%）**，edge4 达 **11.69%**，
     /// max **33.33**；原版 **0 例**、max **30.00**。突破样本 87.5% 落在跟驰分支。
     ///
     /// **开 = 在 ⓪ `speed_base` 之后把跟驰结果夹到 `cap`**（`cap` 即 `lane_speed_cap`，
@@ -275,7 +275,7 @@ pub struct SimConfig {
     /// 故在 ⓪ 出口封顶等价于给整条链封顶。
     /// **默认关 ⇒ 逐字节不变**（G1 由 `gate.py --full` 的 `g1` 段背书）。
     ///
-    /// **预期代价（批次 49 前置上界，夹顶法）**：merge(edge3) −0.004、ramp(edge5+edge2L3) −0.005、
+    /// **预期代价（前置上界，夹顶法）**：merge(edge3) −0.004、ramp(edge5+edge2L3) −0.005、
     /// edge4 −0.218、全路网 −0.053 m/s。即**对验收区域影响 ≈ 0**，超速集中在 edge4。
     pub follow_lane_cap: bool,
     /// **自然投放车**（`try_spawn`，即 `carInput` 需求撒出来的车）的「保持初速步数」
@@ -288,16 +288,16 @@ pub struct SimConfig {
     /// **为什么默认 4（源码事实，不是实验项）**：原版 `PedestrianYieldAdvisorImpl.java:43-50` 的
     /// `clearFrameCount` 初值为 0，对**全体车**（含 `departVehicle` 撒出来的自然车）生效；
     /// `< 5` 时 `return vehicleDto.getSpeed()` ⇒ 不加速。故原版自然车出生后速度恒定
-    /// **恰好 4 步**（T-002 实测占 99.5%）。本字段就是把这条事实落到自然投放车上。
+    /// **恰好 4 步**（实测占 99.5%）。本字段就是把这条事实落到自然投放车上。
     ///
     /// **环境变量三态（坏输入落到相反端点，别当成同一类）**：未设 / `abc`（解析失败）⇒ 默认 **4 = 开**；
     /// `0` ⇒ 0 = **关**；`-1` ⇒ `max(0)` ⇒ 0 = **关**；`300` ⇒ 夹到 255（不 panic）。
     /// `=0` 的关闭语义是**回退装置**：`LS_SPAWN_HOLD_STEPS=0` 的轨迹须逐字节等于旧 G1
-    /// （`runs/td119_r1.csv`），用来证明本批改动面恰为「默认值」。
+    /// （`runs/td119_r1.csv`）；默认 4 步即源码事实口径。
     pub spawn_hold_steps: u8,
     /// `LS_SPAWN_HOLD_FREEZE`（**默认关**）：=1 把保持期退回旧「速度冻结」语义（A/B 回退装置）。
     ///
-    /// **源码语义（批次 88 审计 m5m6-A）**：`PedestrianYieldAdvisorImpl.java:44-50` 在
+    /// **源码语义**：`PedestrianYieldAdvisorImpl.java:44-50` 在
     /// `clearFrameCount < 5` 时返回**当前速度**，消费点 `VehicleFollower.java:83-84` 是
     /// `if (cap < nextSpeed) nextSpeed = cap` ⇒ **只禁加速、允许减速**。
     /// 旧实现直接 `next_speed = v.speed` 并把整条速度链短路，头 4 步连刹车都不允许——
@@ -320,15 +320,15 @@ pub struct SimConfig {
     /// 用源码字面公式 `calculateLaneChangeProbability`（`LS_LC_PROB=1` 打开）。默认关：本实现
     /// 的闸门是 **`(0.5·min(gap_leader/20,1)).max(0.5)` —— 对任意 gap 恒等于 0.5**（值域 ≤0.5，
     /// `.max(0.5)` 后是常数）⇒ 与 gap 无关、每步一次 50% 抛硬币。**这是有意标定，不是笔误**：
-    /// 历史注释曾把它写成 `0.5·min(gap/20,1)+0.5`（加号，值域 [0.5,1]），与代码不符，已于批次 86
-    /// 订正（`PROJECT_REFERENCE.md` §4 #6）。原版公式是
+    /// 注意代码不是 `0.5·min(gap/20,1)+0.5`（加号，值域 [0.5,1]）：该式与代码不符
+    /// （`PROJECT_REFERENCE.md` §4 #6）。原版公式是
     /// `max(0.5, (1−f)·exp(gap_follower − v_follower) + f·gap_leader/gap2pred)`，
     /// 其中 `f = factorDrivingStyle = 0.8`（源码常量，见 `src/sim/lane_change.rs` 的 `LC_FACTOR_DRIVING_STYLE`）。
     /// 两者形状完全不同：原版在「目标车道后有紧贴的后车」时把概率抬高（该后车已让出空间），
     /// 在本实现里没有任何对应项。这是 `DEV_LOG.md` §7.3「源码缺口②：换道概率公式」那条候选
     /// （已按源码实现并实测判负：`LS_LC_PROB=1` 默认关且不建议开，见 §7.8 否证清单）。
     /// ⚠ **不要把默认公式「修对成斜坡」**：非强制发起会翻倍，`lane_changes` 估 ≈+390 直接顶穿
-    /// 带上限 2243（批次 86 审计 C1，见 `DEV_LOG.md`〈批次 86〉）。
+    /// 带上限 2243（见 `DEV_LOG.md`〈批次 86〉）。
     pub lc_prob_source: bool,
     /// `LS_LC_RESET_GAIN`（默认关）：=1 换道完成时归零四个增益累积器。
     /// 原版 `initAllParameter`（`LS_LC_RESET_GAIN=1` 打开）。默认关：本实现此前从不重置，
@@ -347,9 +347,9 @@ pub struct SimConfig {
     /// 逃离被占用加速车道：相邻车道是加速车道且有车时，无条件想换到该加速车道的**另一侧**
     /// （源码 `getTargetLane:564-574` 的目标车道 + `isWillingToChangeLane:187-191` 的意愿触发）。
     ///
-    /// 默认关：这是 T-001 批唯一有真实轨迹位移的机制，而 `lane_changes` 验收带余量仅 0.013%。
+    /// 默认关：这是同组对照中唯一有真实轨迹位移的机制，而 `lane_changes` 验收带余量仅 0.013%。
     /// 规则本身**不做安全判定**（只看「那边是加速车道且非空」），安全性交给执行闸门一票否决；
-    /// 是否入默认由 `DEV_LOG.md` T-001f 节的前置判据 + 7 项验收决定。
+    /// 是否入默认由前置判据 + 7 项验收决定（见 `DEV_LOG.md`）。
     pub lc_accel_escape: bool,
     /// `LS_LC_LANE_WIDTH`（默认关）：=1 换道横向完成阈值改用**单车道宽**（源码字面 3.5 m）。
     ///
@@ -359,7 +359,7 @@ pub struct SimConfig {
     /// 本实现默认用 `Road.width`（`<route width>`，2 车道 7.0 / 3 车道 10.5）⇒ 横向要走
     /// **两个车道宽**才完成，换道时长 2.65 s → 3.57/3.80 s（+35–43%）。
     ///
-    /// **默认关 = 保持既有标定行为**（G1 逐字节）。TD-147 实测：翻默认会让**更多换道跑完**
+    /// **默认关 = 保持既有标定行为**（G1 逐字节）。实测：翻默认会让**更多换道跑完**
     /// （当前 62.5% 的起手被跨路段清掉），`lane_changes` 由 2338 **升到 24xx**、离带更远
     /// ⇒ 判负、保留作对照（同 `LS_FOLLOW_LANE_CAP`/`LS_LC_RESET_GAIN` 的处置）。
     /// 详见 `DEV_LOG.md`〈批次 76〉与 `TECH_DEBT.md` 复核关闭表的 TD-147。
@@ -369,10 +369,10 @@ pub struct SimConfig {
     /// 源码 `UpdateVehicleLocation.java:219-230`：进 `Connection` 时调 `initAllParameter`
     /// （`LC2013ModelImpl:141-152` 清 `left/right × speed/space` 四个增益），而 `RdConnection`
     /// （本路网 edge2→3）只清换道状态。旧实现两种换段都只清 `veh.change` ⇒ 增益带着跨段走；
-    /// TD-144 的实测后果是 `edge4 2→1` 217 次里 209 次进 edge4 前最后在 edge3 lane2、204 次在
+    /// 实测后果是 `edge4 2→1` 217 次里 209 次进 edge4 前最后在 edge3 lane2、204 次在
     /// edge3 无任何换道（决策发生在进 edge4 后 ≈0.8 s，只可能靠 edge3 留下的意愿）。
     ///
-    /// **批次 79 实测（源码字面态）**：`lane_changes` 2338 → **2135**（进带，带 [2112.7,2243.3]），
+    /// **实测（源码字面态）**：`lane_changes` 2338 → **2135**（进带，带 [2112.7,2243.3]），
     /// 同时 merge 10.928→**11.311**、ramp 9.539→**9.646**、halting 0.107、stop 400、inject 0.644
     /// ⇒ 轨迹验收 **5/7 → 6/7**；代价是 `mean_vehicle_count` 45.497→**44.73**（本已 ✗，更远）。
     /// 因此**翻成默认开**（G1 已按默认路径重冻结，见 `PROJECT_REFERENCE.md` §2.3）；
@@ -393,7 +393,7 @@ pub struct SimConfig {
     /// 车数抽样只走一遍（车型抽样用独立派生流）⇒ **开关不改变每秒需求车数**，归因可分离。
     ///
     /// **默认关的理由**：这是保真对齐项，宏观动力学预期中性（单车型 + 车道抽样分布等价），
-    /// 但 id 文本 / 顺序会改 ⇒ 翻默认必须重冻结 G1 并重跑 7 项验收；批次 83 的 A/B 判据见
+    /// 但 id 文本 / 顺序会改 ⇒ 翻默认必须重冻结 G1 并重跑 7 项验收；A/B 判据见
     /// `DEV_LOG.md`〈批次 83〉与 `TECH_DEBT.md` 复核关闭表 TD-145。
     pub demand_stack: bool,
     /// `LS_DEMAND_LAMBDA_2DP`（**默认关**）：需求强度 λ 按源码口径取 **2 位小数**
@@ -402,7 +402,7 @@ pub struct SimConfig {
     /// 默认关 = 本实现的 f64 精确值 ⇒ **默认路径逐字节不变**（G1 背书）。
     /// 开 = 源码字面口径：本路网 6 个 `carInput` 的 λ 变为 0.49 / 0.92 / 0.48 / 0.17 / 0.28 / 0.16
     /// （精确值 0.48613 / 0.91616 / 0.48079 / 0.16648 / 0.27762 / 0.16465）⇒ 期望需求 ≈ +0.4%。
-    /// 批次 84 的 A/B 判读见 `DEV_LOG.md`〈批次 84〉；实现见 [`demand::demand_lambda`]。
+    /// A/B 判读见 `DEV_LOG.md`〈批次 84〉；实现见 [`demand::demand_lambda`]。
     pub demand_lambda_2dp: bool,
     /// `LS_DEMAND_MERGE_CARINPUT`（**默认关**）：同边多条 `carInput` 的车型表按源码语义
     /// 「最后一个覆盖整边」——把同一 `road_no` 上的所有 `carInput` 合并成一条需求源，
@@ -412,12 +412,12 @@ pub struct SimConfig {
     /// 默认关 = 本实现的 per-carInput 车型表（每条 `carInput` 独立建栈、各用各的车型）⇒
     /// **默认路径逐字节不变**（G1 背书）。开 = 源码字面口径：同一边上多条 `carInput` 的车辆
     /// 全部按最后一条的车型抽样（ counts 仍按各 `carInput` 的 λ 累加，与源码 `possion` 同构）。
-    /// 批次 98 的调查与结论见 `DEV_LOG.md`〈批次 98〉。
+    /// 调查与结论见 `DEV_LOG.md`〈批次 98〉。
     /// ** latent 差异 #64 第 2 子项**；默认路网 3 条 road-1 `carInput` 全用同一车型 ⇒ 绑定 0。
     pub demand_merge_carinput: bool,
     /// **主随机源 [`Simulator::rng`] 的初值**（`LS_SEED`，默认 [`DEFAULT_SIM_SEED`] = 旧硬编码常量）。
     ///
-    /// **T-003 内核能力**：本实现三个随机源（`Simulator.rng` / `DemandSource.rng` /
+    /// **多随机源能力**：本实现三个随机源（`Simulator.rng` / `DemandSource.rng` /
     /// `obstacle_rng`）原全部硬编码常量 ⇒ 每次运行结果完全相同（用户口径「sd = 0」）。
     /// `LS_SEED` 让**车辆动力学侧**的随机源可配，用于产出运行间分布、做敏感性分析
     /// （交接文档 backlog #2；ADR-001 方案 B）。
@@ -433,7 +433,7 @@ pub struct SimConfig {
     ///   **不被 `LS_SEED` 触碰** ⇒ `addObstacle` 黄金语料仍可复现（`CONSENSUS.md` §3-b 护栏）。
     ///
     /// **默认护栏**：`LS_SEED` 未设 ⇒ `seed = DEFAULT_SIM_SEED = 0x5DEE_CE66_D0F1_1234`
-    /// ⇒ `self.rng` 初值与 T-003 之前完全相同 ⇒ **默认轨迹逐字节不变（G1）**。
+    /// ⇒ `self.rng` 初值与原先硬编码值完全相同 ⇒ **默认轨迹逐字节不变（G1）**。
     /// 设 `LS_SEED=0x5DEE_CE66_D0F1_1234` 应得到**完全相同**的轨迹（`self.rng` 被同值接管）；
     /// 设其它值 ⇒ 车辆动力学侧随机决策序列改变 ⇒ 轨迹不同。
     ///
@@ -543,7 +543,7 @@ impl SimConfig {
 
 /// 仿真步长 `dt` 的定义域校验：**必须是正的有限数、且严格小于 1.0 秒**，否则返回人可读的错误串。
 ///
-/// 为什么必须有这一层（波次 B 审核 F2，实测）：`dt` 一旦取到 `NaN`，`d = speed × dt`
+/// 为什么必须有这一层（实测）：`dt` 一旦取到 `NaN`，`d = speed × dt`
 /// 即 `NaN` ⇒ `d <= remaining` 为假 ⇒ 走跨节点支 ⇒ `progress < conn_len` 为假 ⇒ 落地支
 /// 写出 `pos = NaN, conn = None`。而 [`Vehicle::on_road_phase`] 对 `NaN` 的判据（`pos >= 0.0`
 /// 为假）会把这台车从车道统计里剔除，`getSingleVehicleInfo` 却仍回 `position: 0.0`
@@ -552,35 +552,35 @@ impl SimConfig {
 /// 同一机制也覆盖 `dt = ±inf`（`speed × inf = inf`，位移无穷）与 `dt <= 0`
 /// （时间倒流/不前进：`time_step` 永不累积满 1.0，整秒边界永不触发，且位移为 0 或负）。
 ///
-/// **堵在入口而非改判据**：票 17 的例外声明说的是「NaN 只有进程内构造才碰得到」，
+/// **堵在入口而非改判据**：既有例外声明说的是「NaN 只有进程内构造才碰得到」，
 /// 该主张的可达性来自 CLI 不校验 `dt`。校验放进定义域后，socket 侧与非 socket 侧
 /// （`serve` / 库调用方）走同一个 choke point，例外重新变为不可达。
 ///
-/// **允许的步长（TD-282 明确化）**：`0 < dt < 1.0 - WHOLE_SECOND_EPS` 的任意有限正数
+/// **允许的步长**：`0 < dt < 1.0 - WHOLE_SECOND_EPS` 的任意有限正数
 /// 都合法（含 `0.3` / `0.6` 等不能整除 1 s 的步长）。[`Simulator::step`] 在跨整秒时保留
 /// 超出 1 s 的余量（`time_step -= 1.0`），累加时刻由 `time + time_step` 给出，因此任意
 /// 合法步长的累计时间 = 步数 × dt，整秒事件按真实整秒边界触发（不再每步清零而漂移）。
 /// 默认 `0.1` / `0.5` 等整除步长的残余小于 epsilon 时归零，默认轨迹逐字节不变（G1 不动）。
 ///
-/// **上界的依据是代码事实，不是估值（TD-103）**，且 `dt` 每次最多跨一个整秒：
+/// **上界的依据是代码事实，不是估值**，且 `dt` 每次最多跨一个整秒：
 ///
 /// | `dt` | 每步是否跨界 | 时钟 `time` / 物理耗时 | 结论 |
 /// |---|---|---|---|
 /// | `0.1`（默认） | 每 10 步 | **1.00** | 一致 |
-/// | `0.3` / `0.6` | 整秒间隔为非整数步 | **1.00** | 一致（TD-282 修） |
+/// | `0.3` / `0.6` | 整秒间隔为非整数步 | **1.00** | 一致 |
 /// | `0.5` | 每 2 步 | **1.00** | 一致 |
 /// | `1.0` | 每步 | **1.00** | 一步=一整秒（分辨率最粗，拒） |
 /// | `2.0` | 每步 | **0.50** | **时钟滞后一半**：一步跨两秒但只推进一次整秒 |
 ///
 /// ⇒ 真正的破坏在 **`dt > 1.0`：时钟与物理时间脱钩**（实测 100 步：物理 200 s、时钟 100 s），
-/// 以及 **`dt` 无上界时位移 `speed × dt` 溢出**（TD-103 原症状：`--dt 1e308` ⇒ `pos` 饱和成
+/// 以及 **`dt` 无上界时位移 `speed × dt` 溢出**（症状示例：`--dt 1e308` ⇒ `pos` 饱和成
 /// `922337203685477.6`）。`dt` 落在 `[1.0 − WHOLE_SECOND_EPS, 1.0)` 时**首步即跨界**（虽无余量丢弃，
 /// 但已是「一步一整秒」的退化分辨率）。
 ///
-/// > **订正（`td-cleanup` 期末四轴 Falsify 轴 F-03）**：上一版这里写「`dt >= 1.0` 会让车辆激活与
-/// > 信号相位推进从每秒一次变成每步一次、节拍放大 10 倍以上」，**方向错了** —— 跨界事件按
-/// > **仿真秒**算始终是每秒一次（因为时钟每次只加 1.0）；`dt = 2.0` 实际是每 2 物理秒一次
-/// > （**变慢**），不是变快。旧措辞把「每步一次」当成了「更快」，而真实后果是**时钟漂移**。
+/// > **时钟漂移的机制**：跨界事件按**仿真秒**算始终是每秒一次
+/// > （因为时钟每次只加 1.0）；`dt = 2.0` 实际是每 2 物理秒一次（**变慢**），不是变快。
+/// > 也就是说，`dt > 1.0` 时每步只推进 1 仿真秒、却跨过 dt 物理秒，
+/// > **时钟与物理时间脱钩**；「每步一次」并不等于「更快」。
 /// > 界值 `dt < 1.0 − WHOLE_SECOND_EPS` 本身保留（它同时满足「单步不跨界」与「无余量丢弃」），
 /// > 改的是**理由**。
 ///
@@ -603,7 +603,7 @@ pub fn validate_dt(dt: f64) -> Result<(), String> {
     // 用 `>=` 拒绝：`dt` 恰好等于阈值时单步即跨界（残余区间 `[1-eps, 1)` 无余量丢弃但已退化）。
     if dt >= 1.0 - WHOLE_SECOND_EPS {
         // 两段依据分开写：`dt` 只落在阈值紧邻带时**没有余量丢弃也没有溢出**，
-        // 若仍报那两条会给出「对该输入不成立」的理由（复审 N-4）。
+        // 若仍报那两条会给出「对该输入不成立」的理由。
         let band = if dt < 1.0 {
             "（本值落在阈值紧邻带 [1 − 1e-9, 1.0)：单步即跨整秒边界，仿真已退化成一整秒一步，\
              虽无余量丢弃也已失去亚秒分辨率）"
@@ -623,7 +623,7 @@ pub fn validate_dt(dt: f64) -> Result<(), String> {
 
 /// 命令行步长实参 → 已校验的 `dt`。解析与定义域校验**合成一步**，失败即返回错误串。
 ///
-/// 为什么不让调用点自己 `parse().unwrap_or(0.1)`（波次 B 审核 F2 的病灶）：那个写法把
+/// 为什么不让调用点自己 `parse().unwrap_or(0.1)`：那个写法把
 /// **两类**失败压成同一个「退回默认值」：
 ///
 /// ① 解析不了（`"abc"`）—— 用户以为自己设了步长，实际用的是 0.1，无声无息；
@@ -639,13 +639,13 @@ pub fn parse_dt_arg(raw: &str) -> Result<f64, String> {
     Ok(dt)
 }
 
-/// 命令行端口实参 → 已解析的 `u16`。失败即返回人可读的错误串（TD-107）。
+/// 命令行端口实参 → 已解析的 `u16`。失败即返回人可读的错误串。
 ///
-/// **照 [`parse_dt_arg`] 的形状：不猜用户想要什么。** 修前的写法是
-/// `args[i + 1].parse().unwrap_or(7000)`：`--port 99999`（`u16` 溢出）、`--port abc`
-/// （非数字）、`--port -1`（负号）三类输入全部**静默落回 7000** —— 用户以为自己在 99999
-/// 上起了服务，实际监听 7000，客户端连哪个端口都是猜的。同一个 hunk 里紧邻的 `--dt`
-/// 早已是「错误串 + 非零退出」，两个参数规则不一致本身就是缺陷（期末四轴 Standards 条 2）。
+/// **照 [`parse_dt_arg`] 的形状：不猜用户想要什么。** 反例是 `unwrap_or(7000)`：
+/// `args[i + 1].parse().unwrap_or(7000)` 会让 `--port 99999`（`u16` 溢出）、
+/// `--port abc`（非数字）、`--port -1`（负号）三类输入全部**静默落回 7000** —— 用户以为
+/// 自己在 99999 上起了服务，实际监听 7000，客户端连哪个端口都是猜的。同一个 hunk 里
+/// 紧邻的 `--dt` 早已是「错误串 + 非零退出」，两个参数规则必须一致。
 ///
 /// **`0` 有意放行**：`u16` 可解析，且「端口 0 ⇒ 由 OS 从临时端口范围里挑一个」是
 /// `TcpListener::bind` 的标准合法用法（`src/server.rs` 的测试就靠它拿随机端口）。

@@ -1,4 +1,4 @@
-// view 模块测试套件（从 `src/sim/view.rs` 整块搬出，批次 147 / T-147A / TD-224）。
+// view 模块测试套件（`src/sim/view.rs` 的 `mod tests` 经 `include!` 插入本文件）。
 //
 // **这是文本片段，不是模块**：由 `src/sim/view.rs` 尾部的
 // `#[cfg(test)] mod tests { include!("view/tests.rs"); }` 原样插入。为什么用 `include!` 而不是
@@ -256,7 +256,7 @@
     /// `has_vsl_zone` 的**唯一 owner** 是 `sim::vsl::has_vsl_zone`（内核方法 + 只读投影共用），
     /// 判据 = 存在带加速车道的路段。
     ///
-    /// 夹具恒真陷阱（TD-222 / C4，T-147B）：旧版只拿 `highm_topology_net(true)`（无加速车道）
+    /// 夹具恒真陷阱：旧版只拿 `highm_topology_net(true)`（无加速车道）
     /// 断言「投影 == 内核」——两侧恒 `false`，把任一侧改坏都看不出来。本测试用三夹具 + 字面
     /// `true`/`false` 钉死真/假两向：
     /// 1. 无加速车道 → 三者全 `false`（`highm_topology_net(true)` 本身不带 RSU ⇒ 投影 `rsu=None`，
@@ -495,7 +495,7 @@
     /// 回归（ADR-13 假阴性支）：`conn: Some && pos == 0.0`（端点重合）**是**连接器相位。
     ///
     /// 旧实现按 `pos < 0.0` 报 `false`，与 `on_road_phase()` 的 `false` 叠加 ⇒ 两个谓词同时说
-    /// 「不是连接器也不是路段」。端点重合由 `Landing::on_connector` 产生（TD-101 判定当前路网不可达，
+    /// 「不是连接器也不是路段」。端点重合由 `Landing::on_connector` 产生（当前路网不可达，
     /// 换路网必须复核）—— 这里用测试夹具直接构造该状态。
     #[test]
     fn frame_vehicle_on_connector_endpoint_is_still_on_the_connector() {
@@ -592,7 +592,7 @@
         }
     }
 
-    /// `SignalStateView` 的**运行期**相位时钟（TD-223 / ADR-15）：帧侧看得到 `setPhaseDuration` 的
+    /// `SignalStateView` 的**运行期**相位时钟（ADR-15）：帧侧看得到 `setPhaseDuration` 的
     /// 改写，静态侧（`StaticView.signals`，`&Network` 纯函数产物）看不到 —— 两层不再相同。
     #[test]
     fn signal_state_carries_the_runtime_phase_clock() {
@@ -756,7 +756,7 @@
         assert_eq!(ids, vec![3, 7, 9], "people 按 id 升序且去重（重复 id 取首个）");
     }
 
-    /// **落石导出的是「追加列表」，不是「按 id 的视图」**（TD-220 / 批次 146，理由见 ADR-14）。
+    /// **落石导出的是「追加列表」，不是「按 id 的视图」**（理由见 ADR-14）。
     ///
     /// 可失败性：把导出改成 `dedup()` / 按 id 折叠 / 反转顺序 / 按 center 排序 ⇒ 本测试必红。
     #[test]
@@ -784,7 +784,7 @@
         );
     }
 
-    /// 批次 166 / ADR-16：`FrameView.nmv` 投影内核 `NmvRuntime::agents()`，按 `id` 升序，
+    /// ADR-16：`FrameView.nmv` 投影内核 `NmvRuntime::agents()`，按 `id` 升序，
     /// 逐字段等于内核值（含**度**口径的 `angle`、类型 id、外部控制标记）。
     ///
     /// 可失败性：漏投影 / 按插入序不排序 / angle 改成弧度 / 外部标记写反 / 类型 id 写死 ⇒ 必红。
@@ -851,7 +851,7 @@
         assert!(!by_id(1).external_controlled, "自然生成个体 external_controlled=false");
     }
 
-    /// 批次 166 / ADR-16：抓帧不改变 NMV 运行时（不推进 RNG、不 step）。
+    /// ADR-16：抓帧不改变 NMV 运行时（不推进 RNG、不 step）。
     ///
     /// 反自欺：必须有帧含 NMV 个体、且个体位置随步真的变了（否则「两边都空/都不动」也能通过）。
     #[test]
@@ -893,7 +893,7 @@
         );
     }
 
-    /// 批次 168 / ADR-17：`FrameView.detectors` 带当前秒（`time.round()`）的车辆数与平均速度，
+    /// ADR-17：`FrameView.detectors` 带当前秒（`time.round()`）的车辆数与平均速度，
     /// 逐字段等于内核 `num_at` / `avg_at`；无样本 `0 / None`；换秒后旧秒值不再出现。
     ///
     /// 可失败性：漏填 / 取错秒（用 `current_time()` 而非 `time`）/ `None` 填成 `-1.0` / 换秒不清旧值 ⇒ 必红。
@@ -1159,7 +1159,7 @@
     ///
     /// 这条机制是「抬版本保护消费者」的兑现点，而它自己此前**没有**任何测试
     /// （`deserialization_rejects_unknown_fields` 只测未知字段，且都用当前常量拼 JSON）。
-    /// 批次 171 / ADR-18：`NodeView.position` 按原版 `NodeUI.showNo` 口径（相邻路段端点平均，
+    /// ADR-18：`NodeView.position` 按原版 `NodeUI.showNo` 口径（相邻路段端点平均，
     /// rdConnector 引用的端点路段排除）；无命中/非有限 → `None`。
     ///
     /// 可失败性：改成读 XML `<node x/y>`（恒 0）、不排除 rdConnector（节点 2 会变 (466.67, 0)）、
@@ -1337,9 +1337,9 @@
         assert!(structs >= 12, "至少应扫到 12 个 DTO，实得 {structs}");
     }
 
-    // ============ TD-216 / 批次 142 + TD-221 / 批次 147：投影 DTO ↔ 源类型字段集绑定 ============
+    // ============ 投影 DTO ↔ 源类型字段集绑定 ============
 
-    /// 一条 DTO ↔ 源类型的字段集绑定声明（TD-216 / 批次 142；TD-221 / T-147D 扩到帧侧）。
+    /// 一条 DTO ↔ 源类型的字段集绑定声明。
     ///
     /// - `source_file`：源类型所在文件（相对仓库根；测试按本文件目录 `src/sim/view/` 用 `include_str!` 加载）；
     /// - `projected`：`(源字段, DTO 字段)` —— **同名也要显式写出**；
@@ -1452,7 +1452,7 @@
             nested: &[],
             // 源有、视图有意不投影：RSU 内部编号、几何位置与无线电参数（视图只用名字/覆盖半径/路段/开关）。
             ignored: &["rsu_no", "x", "y", "radio"],
-            // 由 `vsl::has_vsl_zone` 唯一 owner 判据派生（`rsu_view` 生产段；T-147B）。
+            // 由 `vsl::has_vsl_zone` 唯一 owner 判据派生（`rsu_view` 生产段）。
             derived: &["has_vsl_zone"],
         },
         FieldBinding {
@@ -1468,7 +1468,7 @@
             ],
             nested: &[],
             // 源有、视图有意不投影：除 id/class_name/max_speed/length/width 之外的 13 个字段
-            // （加速度/速度/间距等动力学参数 + load_obu + 批次 224 / ADR-30 的 obu_radio）。
+            // （加速度/速度/间距等动力学参数 + load_obu + ADR-30 的 obu_radio）。
             ignored: &[
                 "max_accel",
                 "norm_accel",
@@ -1516,7 +1516,7 @@
             ignored: &["node_id", "offset"],
             derived: &[],
         },
-        // ---------------- 帧侧（TD-221 / T-147D / C3） ----------------
+        // ---------------- 帧侧 ----------------
         FieldBinding {
             source: "Conn",
             source_file: "src/sim/vehicle.rs",
@@ -1578,7 +1578,7 @@
             view: "VehicleFrame",
             projected: &[("type_id", "type_id"), ("length", "length"), ("width", "width")],
             nested: &[],
-            // 动力学参数其余 12 个字段：帧侧不投影（只画车身与车型）；含批次 224 / ADR-30 的 radio。
+            // 动力学参数其余 12 个字段：帧侧不投影（只画车身与车型）；含 ADR-30 的 radio。
             ignored: &[
                 "max_speed",
                 "norm_speed",
@@ -1728,8 +1728,8 @@
 
     /// 从源码行里提取全部顶格 `pub struct <Name> { … }` 的**全部字段名**（`pub` 或私有）。
     ///
-    /// TD-221 / T-147D：原 `pub_struct_fields` 只收 `    pub ` 前缀字段 ⇒ 对 `Obstacle`（4 个私有字段）
-    /// 与 `CapturePoint`（3 个私有字段）恒扫出空集（绑定形同虚设）。现在字段行允许可选
+    /// 字段提取必须接受可选 `pub` 前缀：只收 `    pub ` 前缀字段 ⇒ 对 `Obstacle`（4 个私有字段）
+    /// 与 `CapturePoint`（3 个私有字段）会恒扫出空集（绑定形同虚设）。字段行允许可选
     /// `pub` / `pub(crate)` / `pub(super)` 前缀；其余规则不变：列 0 的 `pub struct <Name> {` 起、列 0 的
     /// `}` 止；结构体内 4 空格缩进的 `<field>: <Type>,` 才算字段（`///`、`//`、`#[…]` 与更深缩进的行自然不匹配）。
     fn struct_fields<'a>(lines: &[&'a str]) -> Vec<(&'a str, Vec<&'a str>)> {
@@ -1776,7 +1776,7 @@
         out
     }
 
-    /// **投影 DTO ↔ 源类型字段集绑定**（TD-216 / 批次 142 静态侧；TD-221 / T-147D 扩到帧侧全部 8 个源绑定 DTO）。
+    /// **投影 DTO ↔ 源类型字段集绑定**（静态侧 + 帧侧全部 8 个源绑定 DTO）。
     ///
     /// 可失败性（各条独立可红，均已实测）：
     /// - 源类型加字段未声明处置 ⇒「源字段集不匹配 · missing」红（LaneState 加 `pub dummy` 变异）；

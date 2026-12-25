@@ -1,4 +1,4 @@
-    /// **TD-171 口径锁**：三处诊断计数（`zip_cap_sub_tenth` / `conn_adm_sub_tenth` /
+    /// **停驶口径锁**：三处诊断计数（`zip_cap_sub_tenth` / `conn_adm_sub_tenth` /
     /// `conn_follow_sub_tenth`）的「已停驶」判据统一到停驶谓词（f32 收窄口径）。
     ///
     /// 分歧窗 = `(0.09999999776, 0.1)`：旧写法 `x < 0.1`（f64 字面量）在半开窗内判「停驶」，
@@ -104,7 +104,7 @@
 
             let road: Road = sim.net.roads.get(&1).expect("路 1").clone();
             let params = sim.vehicles.get("v").expect("车在网").params;
-            // T-128F：`conn_tail_progress` 走 `LaneIndex` 的连接器占位 ⇒ 必须先按当前车表建索引
+            // `conn_tail_progress` 走 `LaneIndex` 的连接器占位 ⇒ 必须先按当前车表建索引
             let index = sim.build_lane_index();
             let expected_capped = {
                 let v = sim.vehicles.get("v").expect("车在网");

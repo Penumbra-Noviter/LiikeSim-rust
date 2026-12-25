@@ -1,9 +1,9 @@
 //! LC2013 换道子系统（仿真核 `sim` 的后代模块）：换道决策纯函数、四步决策链、
 //! 安全/概率闸门、索引查询与横向换道推进。
 //!
-//! **搬移来源（TD-186 / T-186A）**：内容整块搬自 `src/sim.rs`，是纯搬移 ——
-//! 没有改任何算术表达式、项序、调用次序、阈值或计数器归属。判据是 `traj_diag`
-//! 默认路径的 G1 逐字节相同。
+//! **行为等价边界**：不改变任何算术表达式、项序、调用次序、阈值或计数器归属；
+//! 判据是 `traj_diag` 默认路径的 G1 逐字节相同。
+//! 本模块只承载换道子系统的决策与闸门，不持有独立状态。
 //!
 //! **可见性**：父模块 `sim` 与 `sim::tests` 需要访问的项为 `pub(super)`；
 //! 不新增任何对外 `pub` API。`LaneIndex` 及通用前车/后车/路线查询仍留在父模块，
@@ -19,9 +19,9 @@ use super::{
 
 // ---- LC2013 常量（docs/03 §4、§8 SimPropertyConst）---------------------------
 //
-// 批次 128 / T-128C（TD-198）从 `src/sim.rs` 整块移入：生产读点 9/9 全在本模块
-// （`src/sim/tests.rs` 经 `pub(super)` 可见性读其中几个）。字面量、类型、注释逐字未动；
-// 只把私有 `const` 放宽成 `pub(super)`（`sim` 与其后代可见，不新增对外 `pub` 项）。
+// LC2013 常量的生产读点 9/9 全在本模块（`src/sim/tests.rs` 经 `pub(super)` 可见性读其中几个）。
+// 常量以 `pub(super)` 暴露（`sim` 与其后代可见，不新增对外 `pub` 项）；字面量、类型与
+// 源码常量一一对应。
 pub(super) const LC_CHANGE_LEFT_THRESHOLD: f64 = 0.5;
 pub(super) const LC_CHANGE_RIGHT_THRESHOLD: f64 = 0.75;
 pub(super) const LC_SAFE_DISTANCE: f64 = 10.0;
@@ -141,7 +141,7 @@ pub(super) struct LaneCandidate {
     /// 该车道当前车辆数（`LaneInfo` 口径，含换道执行期的双占位）。
     ///
     /// `None` = **占用数未知/未计算**，不是 0 辆。只有 `LaneTieBreak::FewerVehicles`
-    /// 读它，`FirstSeen` 分支的候选集一律 `None`（TD-12 用类型消除「假值 0 占位」）。
+    /// 读它，`FirstSeen` 分支的候选集一律 `None`（用类型消除「假值 0 占位」）。
     pub(super) vehicle_count: Option<usize>,
 }
 
@@ -180,7 +180,7 @@ pub(super) fn pick_lane_candidate(candidates: &[LaneCandidate], tie_break: LaneT
 
 /// 相邻车道候选集的**唯一构造点**——「相邻车道怎么枚举」这条领域规则只剩这一处落点。
 ///
-/// 两处调用点的差异全部由参数表达（TD-37）：`reaches_next` 与 `vehicle_count` 都由调用方以
+/// 两处调用点的差异全部由参数表达：`reaches_next` 与 `vehicle_count` 都由调用方以
 /// 闭包给出（它们需要路网状态），判定逻辑留在 `pick_lane_candidate`，本函数只摆放候选；
 /// `FirstSeen` 传 `|_| None`（占用**未知**，非假值 0）、`FewerVehicles` 传 `Some(count_lane)`。
 /// 两个闭包在同一轮迭代内、`push` 之前求值，不得拆成两趟（后一趟会读到过期车道索引）。
@@ -211,9 +211,9 @@ pub(super) fn first_seen_candidates(
 ///
 /// 前两个字段对应源码 `LaneDto.isLeftLaneChangeAllowed` / `isRightLaneChangeAllowed`
 /// 的两道条件（邻车道存在、实线禁换区间）；`blocked_by_road_bound` 是源码第三道条件
-/// （`pos` 落在路段 `[0, length]` 内）的否决标记，供 T-001e 的命中计数使用。
+/// （`pos` 落在路段 `[0, length]` 内）的否决标记，供 `lc_line_bound_hit` 的命中计数使用。
 ///
-/// **一次求值给出两套判定**（TD-11）：`solid_*` 是「只看实线」的基线，`*_ok` 是接上
+/// **一次求值给出两套判定**：`solid_*` 是「只看实线」的基线，`*_ok` 是接上
 /// 位置上界后的最终结论。调用点据此**不必**对同一输入求值两次——原先「`None` 一次 +
 /// `Some(len)` 一次」的写法正是 `blocked_by_road_bound` 记账所需的两次求值，现在合到一次。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,7 +235,7 @@ pub(super) struct LaneChangeAllowance {
     ///
     /// **口径必须是「否决了至少一个原本被实线放行的方向」**，不是「越界了」：单车道或
     /// 实线把两侧都封死时，越界没有否决任何东西，不得计入 `lc_line_bound_hit`
-    /// （否则重演 T-001c 那类记账谎言）。
+    /// （否则把「越界」错记为「否决」）。
     pub(super) blocked_by_road_bound: bool,
 }
 
@@ -357,7 +357,7 @@ pub(super) fn classify_forced_lc(
 
 /// 换道决策读取的车辆字段集合（**轻量值快照**，不克隆 `Vehicle` 本体）。
 ///
-/// TD-185 / 批次 124：旧实现对每辆车 `self.vehicles.get(id).cloned()`，深克隆
+/// 只复制决策实际读取的标量字段，避免每车 `self.vehicles.get(id).cloned()` 深克隆
 /// `id` String / `route` Vec / `route_map` BTreeMap，只为了绕开 `LcStepCtx.v: &Vehicle`
 /// 与四步方法 `&mut self`（写回 `willing`/`mandatory`/增益/`change`）的借用冲突。
 /// 这里改为只复制决策实际读取的标量字段，写回仍按 `id` 走 `self.vehicles.get_mut(id)`。
@@ -485,7 +485,7 @@ pub(super) struct LcPickInput {
     /// 强制分支用的方向可用性（源码 `getTargetLane:338-345` 只判方向、**不查限行**）
     pub(super) left_ok: bool,
     pub(super) right_ok: bool,
-    /// 增益分支用的方向可用性（已并入限行闸门，T-311/TD-49）
+    /// 增益分支用的方向可用性（已并入限行闸门）
     pub(super) gain_ok_left: bool,
     pub(super) gain_ok_right: bool,
     /// 增益分支用的安全性（左侧/右侧是否安全可换）
@@ -520,7 +520,7 @@ pub(super) enum LcPickDecision {
 /// 只读 [`LcPickInput`]，不碰任何仿真状态、不记账、不调 `self`。
 /// 三段与源码一一对应：
 /// * 强制分支（`getTargetLane:338-345`）：钩子接管 → 通用强制选道（按「车道车辆数更少」打破平手）；
-///   选不出时唯一原因是「两侧方向都不可用」（选目标层**不做**安全过滤，T-001c）。
+///   选不出时唯一原因是「两侧方向都不可用」（选目标层**不做**安全过滤）。
 /// * 逃逸分支（`getTargetLane:564-574`）：只判「逃往那一侧方向可用」，**不做安全判定**。
 /// * 增益分支（`getTargetLane:584-619`）：委托 [`classify_gain_target`]，其输入已含限行与安全性。
 pub(super) fn lc_pick_decide(inp: &LcPickInput) -> LcPickDecision {
@@ -530,7 +530,7 @@ pub(super) fn lc_pick_decide(inp: &LcPickInput) -> LcPickDecision {
             Some(ForcedLc::Blocked) => None,
             // `Arrived` 与「无钩子目标」同路：走通用强制选道（原实现用 `_` 兜住这两种）
             Some(ForcedLc::Arrived) | None => {
-                // 候选枚举与 `preferred_change_lane` 共用 `first_seen_candidates`（TD-37）：
+                // 候选枚举与 `preferred_change_lane` 共用 `first_seen_candidates`：
                 // 唯一差异是本分支多带车辆数 ⇒ 传 `Some(..)` 走 `FewerVehicles` 比较。
                 let cands = first_seen_candidates(
                     inp.lane,
@@ -605,7 +605,7 @@ pub(super) struct LcTarget {
 /// 至少对**记账面**成立（有单测，不需要 `Simulator`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LcNoTarget {
-    /// 强制分支：两侧方向都不可用（选目标层已无安全过滤，T-001c）
+    /// 强制分支：两侧方向都不可用（选目标层已无安全过滤）
     MandatoryDirBlocked,
     /// 增益分支：两侧都被封（无可用邻车道）
     GainBothBlocked,
@@ -620,7 +620,7 @@ impl Simulator {
 
     /// 换道决策主循环——**只做编排**：对每台车依次调用四个语义步骤。
     ///
-    /// TD-07 把原来 274 行的单函数按既有自然段切成四步（段内语句一行未改、判定顺序未动、
+    /// 本函数按既有自然段把换道决策编排成四个语义步骤（段内语句一行未改、判定顺序未动、
     /// 计数器归属未动）：
     ///
     /// 1. `lc_forced_intent` —— 强制意愿 + 目标车道钩子 + 加速车道逃逸 + 意愿（增益累积器）
@@ -642,9 +642,9 @@ impl Simulator {
             return stats_delta;
         }
         // 每条路段每步只深克隆一次（局部表），而不是每辆车克隆一次——`road`/`cur_lane`
-        // 的引用来自本地表，不占用 `&mut self`，故四个 `lc_*` 可继续取 `&mut self`（批次 115）。
+        // 的引用来自本地表，不占用 `&mut self`，故四个 `lc_*` 可继续取 `&mut self`。
         // 车辆侧不再 `clone()` 整辆 `Vehicle`：只拷贝决策读取的标量字段到 `LcVehicleView`
-        //（TD-185 / 批次 124）。注意 `view.id` 借用的是 `ids` 里的 id，与 `self.vehicles` 无关。
+        // 注意 `view.id` 借用的是 `ids` 里的 id，与 `self.vehicles` 无关。
         let roads: HashMap<i32, Road> = self.net.roads.iter().map(|(&k, v)| (k, v.clone())).collect();
         for id in ids {
             let Some(veh) = self.vehicles.get(id) else { continue };
@@ -725,7 +725,7 @@ impl Simulator {
 
         let left_id = v.lane - 1;
         let right_id = v.lane + 1;
-        // 方向可用性只由 S3 一处判定，**一次求值同时给出两套判定**（TD-11）：
+        // 方向可用性只由 S3 一处判定，**一次求值同时给出两套判定**：
         // `solid_*` 是「只看实线」的基线，`*_ok` 是接上路段长度上界后的最终结论。
         // 位置边界只在 `LS_LC_LINE_BOUND=1` 时接上（开关关时传 `None`，整条判定不参与）。
         let allow = lane_change_allowance(
@@ -741,12 +741,12 @@ impl Simulator {
         if allow.blocked_by_road_bound {
             stats_delta.lc_line_bound_hit += 1;
         }
-        // **TD-150**（批次 86 审计 C3）：当前车道被关闭 / 是应急车道时，两个方向全封。
+        // 当前车道被关闭 / 是应急车道时，两个方向全封。
         // 源码 `LaneDto.isLeftLaneChangeAllowed:113-126` / `isRightLaneChangeAllowed` 的第一段：
         // `if (this.lane.isEmergencyLane() || !this.lane.isAvailable()) return false;`，
         // 调用方 `LC2013ModelImpl.isAllowLeftLaneChange:1232-1243` 传的是**当前车道**。
-        // T-306 曾把这条闸门只接到 `preferred_change_lane`（adjustSpeed 路径），主决策链漏了
-        // ⇒ `setLaneState` 关掉本车道后，主路径仍允许换出（审计实测缺口的唯一非零绑定面）。
+        // 这条闸门必须同时覆盖主决策链与 `preferred_change_lane`（adjustSpeed 路径）；缺一处
+        // ⇒ `setLaneState` 关掉本车道后，那一处仍允许换出（实测缺口的唯一非零绑定面）。
         // 默认路径：无覆盖层 ⇒ `lane_open` 恒 `true` ⇒ 短路求值不改变任何判定（轨迹逐字节不变）。
         let cur_open = self.lane_open(v.edge, v.lane);
         let left_ok = allow.left_ok && cur_open;
@@ -885,26 +885,26 @@ impl Simulator {
         // `lc_nt_*` 是其中返回「无目标」的车辆步数；`lc_no_target` 保持原口径
         // （= 两类无目标之和），两者恒等由 `DEV_LOG` 的实测恒等式核对。
         //
-        // **T-001c 记账纠正**：两条分支都**不在选目标层做安全过滤**——
+        // **记账口径**：两条分支都**不在选目标层做安全过滤**——
         // 源码 `getTargetLane` 返回车道后，由 `changeLane:87` 的闸门一票否决。
         // 于是「候选不安全」不再被错记为「无目标」，而是落到下方安全性段的
         // `lc_left_unsafe` / `lc_right_unsafe`。
         // 逃逸规则选定的目标车道标记：下方执行闸门与发起处据此归因 `lc_esc_*`。
         // --- 目标车道选择（源码两段式的第一段：只回答「想去哪」）---
-        // **TD-54 seam**：决策本体已抽成纯函数 [`lc_pick_decide`]（入参是只读快照
+        // **纯函数 seam**：决策本体已抽成纯函数 [`lc_pick_decide`]（入参是只读快照
         // [`LcPickInput`]），本函数只做两件事——① 把仿真状态翻译成快照里的值
         // （两处需要查索引的布尔量在此算）；② 按决策结论记账。
         //
         // 记账口径：`lc_try_*` 是「进入目标选择」的车辆步数，`lc_nt_*` 是其中「无目标」的步数；
         // `lc_no_target`（= 两类之和）由调用方 `lane_change_decisions` 按原口径累加。
-        // **T-001c**：选目标层**不做**安全过滤——源码 `getTargetLane` 返回车道后才由
+        // 选目标层**不做**安全过滤——源码 `getTargetLane` 返回车道后才由
         // `changeLane:87` 一票否决，故「候选不安全」记在 `lc_left_unsafe`/`lc_right_unsafe`。
         if mandatory {
             stats_delta.lc_try_mand += 1;
         } else {
             stats_delta.lc_try_gain += 1;
         }
-        // 增益分支的方向可用性要并入限行闸门（`getTargetLane:584-585`，T-311/TD-49）；
+        // 增益分支的方向可用性要并入限行闸门（`getTargetLane:584-585`）；
         // 强制分支只判方向、不查限行（`:338-345`）——两种语义不同，故快照里分开存。
         let gain_ok_left = left_ok && self.change_target_admissible(v.edge, v.lane - 1, v.params.type_id);
         let gain_ok_right = right_ok && self.change_target_admissible(v.edge, v.lane + 1, v.params.type_id);
@@ -938,7 +938,7 @@ impl Simulator {
         }
     }
 
-    /// **「无目标」的唯一记账点**（TD-54）。
+    /// **「无目标」的唯一记账点**。
     ///
     /// 公开恒等式：一次 `NoTarget` 恰好让 `lc_nt_mand + lc_nt_gain` 增加 1
     /// （`lc_no_target` 由调用方 `lane_change_decisions` 按原口径累加），
@@ -971,7 +971,7 @@ impl Simulator {
         // --- 安全性（源码两段式的第二段：执行闸门一票否决）---
         // `LC2013ModelImpl.changeLane:87` 拿到 `getTargetLane` 返回的车道后，才用
         // `isSafeToChangeLane` 决定是否真的换。**这是唯一的安全判定点**：
-        // 强制分支也不再在 `pick_mandatory_target` 里预筛（T-001c），
+        // 强制分支也不再在 `pick_mandatory_target` 里预筛，
         // 于是「强制换道但目标车道间隙不够」计为不安全，而不是无目标。
         if !self.is_safe_to_change(&v, v.edge, target, index) {
             if from_escape {
@@ -1119,7 +1119,7 @@ impl Simulator {
     /// - both（`:677` / `:680`）：leader 检查用自车、follower 检查用后车。
     ///
     /// 判定统一写作 `gap >= max(braker.speed − accel2speed(braker.maxDecel) − ahead.speed, 10)`，
-    /// 其中 `braker` 是**需要靠自己的 maxDecel 刹住的那一方**（TD-160）。
+    /// 其中 `braker` 是**需要靠自己的 maxDecel 刹住的那一方**。
     pub(super) fn is_safe_for_target<V: LcVehicle + ?Sized>(
         &self,
         v: &V,
@@ -1155,7 +1155,7 @@ impl Simulator {
         // 方向可用性只由 S3 一处判定；位置边界只在 `LS_LC_LINE_BOUND=1` 时传入路段长度
         // （此处不计数：命中量只在 `lane_change_decisions` 记，避免三处重复计数）
         let allow = lane_change_allowance(v.lane(), lane_num, cur, v.pos(), self.cfg.lc_line_bound.then_some(road.length));
-        // TD-150：当前车道关闭 ⇒ 没有可用的换道目标（与主决策链同一道源码闸门）。
+        // 当前车道关闭 ⇒ 没有可用的换道目标（与主决策链同一道源码闸门）。
         let cur_open = self.lane_open(v.edge(), v.lane());
         let left_safe = cur_open && allow.left_ok && self.is_safe_for_target(v, v.edge(), v.lane() - 1, index);
         let right_safe = cur_open && allow.right_ok && self.is_safe_for_target(v, v.edge(), v.lane() + 1, index);
@@ -1234,7 +1234,7 @@ impl Simulator {
     /// 返回 `后车 id -> 速度上限`，同一后车被多辆换道车约束时取最小。
     pub(super) fn lane_change_yield_caps(&self, index: &LaneIndex) -> HashMap<String, f64> {
         let mut caps: HashMap<String, f64> = HashMap::new();
-        // **确定性加固**（TD 2026-12-09）：`&self.vehicles`（HashMap）遍历顺序跨进程/种子
+        // **确定性加固**：`&self.vehicles`（HashMap）遍历顺序跨进程/种子
         // 不稳定。本站的 min 取值虽幂等、`caps` 也是按 id 查找（顺序无关），但为与
         // `advance_lane_changes` 同一理由排序——把「顺序敏感」钉成「立刻破 G1」的机械判据。
         // 纯保险，G1 逐字节不变。
@@ -1281,7 +1281,7 @@ impl Simulator {
     pub(super) fn advance_lane_changes(&mut self) {
         let mut done: Vec<String> = Vec::new();
         // 只处理正在换道的车：旧实现每步克隆全部车辆 id 并排序、再逐车 `v.clone()` 整辆
-        // `Vehicle`（明知 `v.change == None` 直接跳过）—— 批次 117（TD-183）改为先筛出
+        // `Vehicle`（明知 `v.change == None` 直接跳过）；现在先筛出
         // `change.is_some()` 的 id（通常十几辆）排序，循环内只读 `change/edge/lane` 字段，
         // 不再克隆车辆本体。遍历序仍是字典序（确定性加固，见下），行为逐字节等价。
         let mut ids: Vec<String> = self
@@ -1290,7 +1290,7 @@ impl Simulator {
             .filter(|(_, v)| v.change.is_some())
             .map(|(id, _)| id.clone())
             .collect();
-        // **确定性加固**（TD 2026-12-09）：`self.vehicles` 是 `std::collections::HashMap`
+        // **确定性加固**：`self.vehicles` 是 `std::collections::HashMap`
         // （`RandomState` hasher），不加 `.sort()` 时 `ids` 的遍历顺序跨进程/跨种子不稳定。
         // 排序成本 O(n log n) 一次，换来「顺序敏感即立刻破 G1」的机械判据（G1 逐字节）。
         ids.sort();
@@ -1303,7 +1303,7 @@ impl Simulator {
             lc.offset = LC_LATERAL_COEFF[0] * t.powi(5)
                 + LC_LATERAL_COEFF[1] * t.powi(4)
                 + LC_LATERAL_COEFF[2] * t.powi(3);
-            // TD-147：**默认用路幅宽**（`<route width>`，2 车道 7.0 / 3 车道 10.5）。
+            // **默认用路幅宽**（`<route width>`，2 车道 7.0 / 3 车道 10.5）。
             // 源码字面是单车道宽：`LC2013ModelImpl.java:1067` 的
             // `currentLane.getRoad().getWidth()`（`sprite/Road` 每车道一个，= `<lane width>` 3.5）。
             // `LS_LC_LANE_WIDTH=1` 切到源码口径；默认关是**已知偏离**，实测翻默认会让更多换道
@@ -1386,7 +1386,7 @@ impl Simulator {
     /// 委托给纯函数 `pick_lane_candidate`（能直达下一路段优先，同优先级保留先出现的候选 =
     /// 左优先）。本处只把仿真状态翻译成候选集，判定逻辑不在本处复写。
     pub(super) fn preferred_change_lane(&self, v: &Vehicle, road: &Road) -> Option<i32> {
-        // **T-306 消费点 ②**：换道方向的判定对象是**当前车道**，先过
+        // **当前车道闸门消费点 ②**：换道方向的判定对象是**当前车道**，先过
         // [`Self::lane_open`]（源码 `LC2013ModelImpl.isAllowLeftLaneChange:1232-1234` 传的是
         // `currentLane`，`LaneDto.isLeftLaneChangeAllowed:114` 的第一道闸是 `this.lane.isAvailable()`）。
         // 关闭车辆所在车道 ⇒ 两个方向都不许换（原版语义：只阻止「从那开出去」，不阻止「开进去」）。
@@ -1398,7 +1398,7 @@ impl Simulator {
         let allow = lane_change_allowance(v.lane, lane_num, cur, v.pos, self.cfg.lc_line_bound.then_some(road.length));
         let (left_ok, right_ok) = (allow.left_ok && cur_open, allow.right_ok && cur_open);
         let next_edge = v.route.first().copied();
-        // **T-306 消费点 ③**：候选定下来后按 [`Self::change_target_admissible`]
+        // **目标车道限行过滤**：候选定下来后按 [`Self::change_target_admissible`]
         // （**只查限行、不查开闭**）过滤 —— 源码 `getTargetLane:324-500` 从不查目标车道的
         // `isAvailable`，故关闭的目标车道**仍可被选中**（复刻原版 O5 实测）。
         let candidates = first_seen_candidates(v.lane, left_ok, right_ok, |cand| {
@@ -1412,10 +1412,10 @@ impl Simulator {
 
     /// **LC2013 `adjustSpeed`（强制换道让行减速）的限速值 —— 速度约束链的第 ⑤ 站**。
     ///
-    /// 返回 `Option<Option<f64>>`，两层含义**必须分开读**（TD-45：这层结构原来只存在于行号里）：
+    /// 返回 `Option<Option<f64>>`，两层含义**必须分开读**（这层结构原只存在于行号里）：
     /// * **外层** `Some` = 「本车本步触发该机制」⇒ 调用点据此累加 `mandatory_slow` 计数器；
     ///   记账口径是「**只要外层条件成立就计一次**，与内层是否真的压低了速度无关」——这是原实现的
-    ///   口径，改动它会静默改变 `[stats]`（T-002 批已见「记账纠正 ≠ 改善」的教训）。
+    ///   口径，改动它会静默改变 `[stats]`（已见「记账纠正 ≠ 改善」的教训）。
     /// * **内层** `Some(v)` = 还需要 `speed = min(speed, v)`；`None` = 触发了但不压速度
     ///   （例如目标车道无前车、或阻塞分支的随机数没中）。
     ///
@@ -1476,7 +1476,7 @@ impl Simulator {
 
 /// S1–S4：换道决策的纯函数层（方向可用性 / 增益分支 / 强制候选 / 加速车道逃逸）。
 ///
-/// 从 `src/sim/tests.rs` 整块搬入（批次 125 / T-125B）：这些测试只读纯函数的入参与
+/// 这些测试只读纯函数的入参与
 /// 返回值，不构造 `Simulator`，所以归属本模块而非内核测试套件。
 #[cfg(test)]
 mod tests {
@@ -1693,7 +1693,7 @@ mod tests {
         assert_eq!(pick_lane_candidate(&[], LaneTieBreak::FirstSeen), None);
     }
 
-    /// TD-12：`FirstSeen` 候选集的 `vehicle_count` 必须是 `None`（不是假值 0）。
+    /// `FirstSeen` 候选集的 `vehicle_count` 必须是 `None`（不是假值 0）。
     ///
     /// `FirstSeen` 语义根本不比较车辆数，故该分支的候选集在类型上标注「占用未知」。
     /// 若这里退回 `Some(0)`，读代码的人又会看到「0 是真值还是占位」的歧义。
@@ -1717,7 +1717,7 @@ mod tests {
         assert_eq!(pick_lane_candidate(&blocked, LaneTieBreak::FirstSeen), None);
     }
 
-    /// TD-12：`FewerVehicles` 分支遇到 `None` 时按「占用最多」处理，不因未知而胜出。
+    /// `FewerVehicles` 分支遇到 `None` 时按「占用最多」处理，不因未知而胜出。
     ///
     /// 期望值出自 `FewerVehicles` 的语义定义（同优先级取车少者）：「未知」不能冒充「0 辆」
     /// 骗走比较，只能排在所有已知占用之后；全都未知时退化到「先出现的候选」。
@@ -1866,7 +1866,7 @@ mod tests {
 
     /// 上界给定时 `pos` 必须落在 `[0, length]` 内。
     ///
-    /// 本票没有调用点传 `Some`（开关属 T-001e），此测试锁住预留语义，避免参数空转。
+    /// `LS_LC_LINE_BOUND=1` 时调用点传 `Some(road.length)`；`=0`（默认）传 `None`。此测试锁住预留语义。
     #[test]
     fn road_length_bound_blocks_both_directions_outside_road() {
         let lane = lane_with(&[], &[]);

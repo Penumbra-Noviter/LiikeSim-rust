@@ -140,7 +140,7 @@ pub(super) trait ChildSectionRow: TableRow<Parsed = Result<Self, String>> {
 
 /// 校验器可读的模型上下文：本表之外的引用目标（路段 / 车道 / 行人区 / 行人输入）。
 ///
-/// **按族声明所需上下文**（TD-255）：宏的 `ctx: […]` 子句决定填充哪些切片，未列出的留给
+/// **按族声明所需上下文**：宏的 `ctx: […]` 子句决定填充哪些切片，未列出的留给
 /// [`ValidateCtx::EMPTY`]（空切片）。切片与 `doc`/`rows`/`dirty` 是互斥字段，宏生成的 accessor
 /// 在同一次字段拆分借用里一并借出；本族自己的切片不会出现在 `ctx` 里（同字段不能同时可变 + 共享借用，
 /// 本族行数据经校验器的 `rows` 参数传入）。
@@ -298,7 +298,7 @@ impl<T: RootLastRow> RootTable<'_, T> {
         Ok(())
     }
 
-    /// TD-240：副本重读成功后才提交，前一行可接任。
+    /// 副本重读成功后才提交，前一行可接任。
     pub(super) fn remove(self) -> Result<(), String> {
         let index = self.current_index()?;
         let pos = nth_child_element_position(self.doc.root(), T::TAG, index)
@@ -314,7 +314,7 @@ impl<T: RootLastRow> RootTable<'_, T> {
     }
 }
 
-/// TD-256：先按同名直接子元素编号，再筛有效行。物理位置不能传给按同名序号定位的写路径。
+/// 先按同名直接子元素编号，再筛有效行。物理位置不能传给按同名序号定位的写路径。
 pub(super) fn read_last_valid<T: LastValidRow>(doc: &NetworkDoc) -> (Option<T>, usize) {
     let Some(section) = doc.section(T::SECTION) else {
         return (None, 0);
@@ -554,7 +554,7 @@ fn validate_trunk_line(trunk: &TrunkLineEdit, _ctx: &ValidateCtx<'_>) -> Result<
     validate_xml_text(&trunk.trunk_name, "干线名称")
 }
 
-/// TD-239 只适用于航线。新增检查所有字段，更新只检查变化项及其关联约束。
+/// 校验时机（航线）：新增检查所有字段，更新只检查变化项及其关联约束。
 /// 旧行可能同时有多处错误，修好其中一处时不能让其余旧错误阻止提交。
 fn validate_drone_route(
     route: &DroneRouteEdit,
@@ -1541,7 +1541,7 @@ macro_rules! declare_table_family {
 }
 
 // 读侧排除条件与仿真加载（`network.rs` 的 `handle_rsu`）同口径：半径 > 0 且名称非空。
-// `NaN` 不满足 > 0，两边都跳过（TD-257）。写侧仍由 validate_rsu 另行拒绝非有限数及纯空白名称。
+// `NaN` 不满足 > 0，两边都跳过。写侧仍由 validate_rsu 另行拒绝非有限数及纯空白名称。
 fn rsu_eligible(row: &RsuEdit) -> bool {
     row.radius > 0.0 && !row.name.is_empty()
 }

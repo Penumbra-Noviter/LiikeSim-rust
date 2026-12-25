@@ -180,7 +180,7 @@ impl NetworkDoc {
         if root.name != "root" {
             return Err(format!("路网 XML 根元素必须是 <root>，实际为 <{}>", root.name));
         }
-        // TD-250 / review-250：文本 / CDATA / 注释三类节点在编辑器里**没有修改入口**
+        // 文本 / CDATA / 注释三类节点在编辑器里**没有修改入口**
         // （`NetworkEditModel` 只改表格字段）⇒ 它们含非法字符时若等到保存才拒，就是
         // 「能打开、永远存不了」的死锁。所以这三类在**读侧**就拒绝；属性值（可在表格里改）
         // 保留「读侧宽容 + 写侧拒绝」（见 `save_to` 的守卫）。
@@ -257,7 +257,7 @@ impl NetworkDoc {
             Some(dir) => dir.join(tmp_name),
             None => Path::new(&tmp_name).to_path_buf(),
         };
-        // TD-250：读侧宽容（能打开既有坏文件去修），但**不得把非法字符写出去**——
+        // 读侧宽容（能打开既有坏文件去修），但**不得把非法字符写出去**——
         // XML 1.0 里 C0 连字符引用都不合法，写出去的文件会被其它 XML 消费者拒收。
         // 放在临时文件创建之前：拒绝时磁盘一个字节都不动。
         if let Some(location) = illegal_xml_char_location(&self.root) {
@@ -265,7 +265,7 @@ impl NetworkDoc {
                 "路网含 XML 1.0 不允许的字符（{location}）；请先修正该处再保存"
             ));
         }
-        // TD-254：字符层之外再守结构面——元素/属性名须合 XML 1.0 `Name` 产生式，注释
+        // 字符层之外再守结构面——元素/属性名须合 XML 1.0 `Name` 产生式，注释
         // 不得含 `--`/以 `-` 结尾，CDATA 不得含 `]]>`（拼出去就是不可解析的 XML）。
         if let Some(location) = illegal_xml_structure_location(&self.root) {
             return Err(format!(
@@ -519,7 +519,7 @@ fn is_xml_name_char(ch: char) -> bool {
 
 /// 是否合法 XML 名称（`Name` 产生式：非空、首字符 `NameStartChar`、其余 `NameChar`）。
 ///
-/// 写盘守卫用（TD-254）：元素名 / 属性名含空格、`<`、`=`、引号、数字开头等都会拼出
+/// 写盘守卫用：元素名 / 属性名含空格、`<`、`=`、引号、数字开头等都会拼出
 /// 不可解析的 XML。`char` 已排除代理区，无需另查。
 fn is_legal_xml_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -532,8 +532,8 @@ fn is_legal_xml_name(name: &str) -> bool {
 /// 在整棵子树里找第一处 **XML 结构不合法** 的位置（人读串），无则 `None`。
 ///
 /// 与 [`illegal_xml_char_location`] 互补：那边管 `Char` 产生式（字符层面），这边管
-/// 拼出去会产出不可解析 XML 的结构面（TD-254）：元素名/属性名不合 `Name` 产生式、
-/// 注释含 `--` 或以 `-` 结尾、CDATA 含 `]]>`；以及同一元素内**属性名重复**（TD-259，
+/// 拼出去会产出不可解析 XML 的结构面：元素名/属性名不合 `Name` 产生式、
+/// 注释含 `--` 或以 `-` 结尾、CDATA 含 `]]>`；以及同一元素内**属性名重复**（
 /// XML 规范「唯一属性名」合规项：`attrs` 是公开 `Vec`，直接 `push` 可绕过
 /// [`XmlElement::set_attr`] 的原位改值）。文本/属性值经 `escape_text`/`escape_attr`
 /// 转义（`>` → `&gt;`）不会拼出 `]]>`，故不查。解析路径不可达这几支（quick-xml 先拒），
@@ -714,7 +714,7 @@ mod tests {
   </unknownSection>
 </root>"#;
 
-    /// TD-250：属性值里的 XML 1.0 非法字符（`&#1;` ⇒ U+0001）**能读进来**（读侧宽容，与 TD-239 同口径），
+    /// 属性值里的 XML 1.0 非法字符（`&#1;` ⇒ U+0001）**能读进来**（读侧宽容，与「只有可编辑字段读侧宽容」的规则同口径），
     /// 但**不得写出去**——写盘前守卫拒绝并点名位置；目标文件一个字节都不动。
     #[test]
     fn save_refuses_document_whose_attribute_has_an_illegal_xml_char() {
@@ -823,7 +823,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// TD-254：XML 1.0 `Name` 产生式边界——合法名（含 `-`/`.`/数字在后位、CJK、非 BMP、
+    /// XML 1.0 `Name` 产生式边界——合法名（含 `-`/`.`/数字在后位、CJK、非 BMP、
     /// 组合符 U+0300–U+036F、中点 U+00B7）放行；空名、数字开头、空格/`<`/`=`/引号/`/`、`-` 开头拒绝。
     #[test]
     fn is_legal_xml_name_matches_the_xml_1_0_name_production() {
@@ -835,7 +835,7 @@ mod tests {
         }
     }
 
-    /// TD-254：写盘守卫的结构面（元素/属性名 Name 产生式、注释 `--`/尾 `-`、CDATA `]]>`）——
+    /// 写盘守卫的结构面（元素/属性名 Name 产生式、注释 `--`/尾 `-`、CDATA `]]>`）——
     /// 解析路径下 quick-xml 先拒，这些分支仅经公开可变入口 `root_mut` 可达。拒绝时磁盘不动。
     #[test]
     fn save_guard_covers_xml_structural_violations() {
@@ -886,7 +886,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// TD-259：读侧 quick-xml 先拒重复属性（实测 0.37.5 报 `duplicated attribute`）⇒ 写盘守卫的
+    /// 读侧 quick-xml 先拒重复属性（实测 0.37.5 报 `duplicated attribute`）⇒ 写盘守卫的
     /// 重复面只对 `root_mut` 程序化注入可达。这里钉住读侧口径，免得升级依赖后静默变成「能读」。
     #[test]
     fn from_text_rejects_duplicate_attributes_at_parse_time() {
@@ -895,7 +895,7 @@ mod tests {
         assert!(err.contains("属性解析失败") && err.contains("duplicated attribute"), "{err}");
     }
 
-    /// TD-259：写盘守卫的重复属性名面——`attrs` 是公开 `Vec`，`push` 同名键能绕过 `set_attr`
+    /// 写盘守卫的重复属性名面——`attrs` 是公开 `Vec`，`push` 同名键能绕过 `set_attr`
     /// 的原位改值；写出去就是 WFC「唯一属性名」违规、回读时后值盖前值。不相邻的同名对也要抓
     /// （只比相邻会漏）。`set_attr` 对既有键原位改值不产重复，照常写盘。
     #[test]

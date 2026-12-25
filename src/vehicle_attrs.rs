@@ -1,4 +1,4 @@
-//! 车辆**属性投影**的唯一实现（批次 133 / T-133A 自 `vehicle_api.rs` 抽出）。
+//! 车辆**属性投影**的唯一实现。
 //!
 //! 只做一件事：把一辆车的当前状态投影成协议口径的 22 个属性（`VEHICLE_ATTRS`），
 //! 以及它们的请求语义（`AttrMode`：空列表 / 未知键）。**不含任何命令解析、不含 dispatch**。
@@ -11,7 +11,7 @@
 //!
 //! **两条不变量（原样继承）**：
 //! 1. **只读**：只在序列化时做 4 位四舍五入（原版 `Utils.roundFloat`），绝不回写
-//!    `Simulator` / `Vehicle` 字段；写入只发生在 `set*` 命令（T-104 起）。
+//!    `Simulator` / `Vehicle` 字段；写入只发生在 `set*` 命令。
 //! 2. **默认路径零影响**：不调用即无行为 ⇒ `traj_diag` 的 CSV 逐字节不变。
 
 use serde_json::{Map, Value};
@@ -56,7 +56,7 @@ pub(crate) const VEHICLE_ATTRS: [&str; 22] = [
 /// 源码依据：原版 `VehicleValueRetrieval` 的 switch 对未知键 `throw
 /// new IllegalArgumentException("未知车辆参数请求: " + attr)`；而**既有**命令
 /// （`getAllVehiclesInfo` / `getSingleVehicleInfo`）在 `attributes` 为空时发全量、未知键被
-/// 静默跳过。后者属 Q-A 的 **B 半**（spec Out of Scope），本批不改，故用两个显式口径区分，
+/// 静默跳过。后者属 Q-A 的 **B 半**（spec Out of Scope），保持现状，故用两个显式口径区分，
 /// 不把两种语义混进条件表达式里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttrMode {
@@ -97,13 +97,13 @@ fn placement(v: &Vehicle) -> Placement {
 }
 
 // 4 位四舍五入（`Utils.roundDouble(x, 4)`）的**唯一实现处是
-// [`crate::java_number::round_double`]**（TD-53）。本模块原有的私有副本 `round4`
+// [`crate::java_number::round_double`]**。本模块原有的私有副本 `round4`
 // （连同它专用的 `JAVA_LONG_MAX_AS_F64` 常量）已删除 —— 它与 `lane_api` 的 `laneLength`
-// 副本、`proto_util` 的第三个副本是同一条 Java 函数的三份拷贝，本票把三份收成一份。
+// 副本、`proto_util` 的第三个副本是同一条 Java 函数的三份拷贝，现只保留一份实现。
 //
 // 该入口的语义**逐条**记在 `java_number::round_double` 的表头上（`Math.round(double)`
 // 返回 `long` ⇒ 饱和 `±2^63`；`NaN ⇒ 0`；半值向 +∞），此处不重复 —— 重复的语义描述
-// 正是本票要消灭的东西。仍留在本文件的两条**本模块**事实：
+// 正是要避免的地方。仍留在本文件的两条**本模块**事实：
 // - **只用于序列化**：不回写 `Vehicle`/`Simulator` 的任何字段，也不进 `traj_diag` 的 CSV；
 // - **溢出是可观测的协议行为**：原版在线探针实测 `speed:1e308` 一步后
 //   `{"acceleration":9.223372036854776E14,...,"speed":9.223372036854776E14}`
@@ -134,7 +134,7 @@ pub(crate) fn num(x: f64) -> Value {
 /// 第 1 级不能省：跨到「计划里没有 key 的边」时 `route` 仍带着自然续行（车辆照常继续行驶），
 /// 此时只有字段能表达实测的 `-1`。
 ///
-/// 三态映射（`RouteEdge`，TD-27）：`Planned(e)` ⇒ `e`；`Exhausted` ⇒ `-1`（协议出口，与旧口径
+/// 三态映射（`RouteEdge`）：`Planned(e)` ⇒ `e`；`Exhausted` ⇒ `-1`（协议出口，与旧口径
 /// `Some(-1)` 逐值相同）；`Unset` ⇒ 继续第 2/3 级。注意 `Planned(-1)` 与 `Exhausted` 在这里
 /// **都输出 `-1`**——枚举的区分只服务状态层可读性，不改协议数值。
 fn route_edge_id(v: &Vehicle) -> i32 {
@@ -166,7 +166,7 @@ fn attr_value(sim: &Simulator, v: &Vehicle, p: &Placement, key: &str) -> Value {
         //
         // 为什么不读 `Vehicle.accel` 缓存：那个字段只在 `update_vehicles` 步进时写，
         // 外部注入车（`addVehicle` / `addVehicleXY`）**尚未步进**时它还是初值 0.0，
-        // 而原版对同一时刻现算给 `(16.67 − 0)/0.1 = 166.7`（T-110 在线对拍实测）。
+        // 而原版对同一时刻现算给 `(16.67 − 0)/0.1 = 166.7`（在线对拍实测）。
         // 自然车两侧本来就一致（步进写的就是这同一个式子），故改成现算不改变已一致的部分。
         // `dt <= 0` 是退化配置（构造时给正步长），退回缓存值以免除零产出 `NaN`/`inf`。
         "acceleration" => num(sim.protocol_vehicle_acceleration(v)),
@@ -180,7 +180,7 @@ fn attr_value(sim: &Simulator, v: &Vehicle, p: &Placement, key: &str) -> Value {
         "yCoordinate" => num(sim.protocol_vehicle_xy(v).1),
         // 本路网 `startHeight = endHeight = 0`，且 `network.rs` 不解析高度
         "zCoordinate" => num(0.0),
-        // 段方向角唯一实现点在 `geom`（TD-31 同族收敛）：未知边回落 0.0。
+        // 段方向角唯一实现点在 `geom`（同族收敛）：未知边回落 0.0。
         "angle" => num(sim.protocol_vehicle_angle_deg(v)),
         "routeEdgeId" => Value::from(route_edge_id(v)),
         "nextEdgeId" => Value::from(next_edge_id(v)),

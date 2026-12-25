@@ -1,4 +1,4 @@
-//! 路段族的协议层：4 条命令的**唯一入口**（M3 T-304）。
+//! 路段族的协议层：4 条命令的**唯一入口**。
 //!
 //! 与 `vehicle_api::dispatch` / `signal_api::dispatch` 同签名同语义：`None` = 这条命令
 //! 不归本模块，交回 `server::dispatch` 的 `请求失败：未实现 <func>`。
@@ -24,7 +24,7 @@ use crate::java_number::{float_text, round_float};
 use crate::proto_util::{fail_with, int_param, java_int_value, java_list};
 use crate::sim::Simulator;
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`（`spec.md` §5.1 前两类），[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`（`spec.md` §5.1 前两类），[`dispatch`] 的唯一分派来源。
 ///
 /// 表内 4 条即本族认领集合；4 条全是读命令，均登记为 [`CommandHandler::Read`]
 /// （实现只拿 `&Simulator`，类型上不可能写内核）。
@@ -35,13 +35,13 @@ pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     ("getAllEdgesInfo", CommandHandler::Read(get_all_edges_info)),
 ];
 
-// ---------------------------------------------------------------- 失败串（TD-214）
+// ---------------------------------------------------------------- 失败串
 
-/// 本族失败前缀的唯一组织点，正文由 [`fail_with`] 拼接（TD-214 / 批次 140）。
+/// 本族失败前缀的唯一组织点，正文由 [`fail_with`] 拼接。
 ///
 /// 前缀文本是**契约文本**：`tools/golden/m3_roads.json` 与 `proto_smoke.py` 的断言会把
-/// 它们与实际输出逐字节对齐，改动任何一个字都是行为差异。本次只把「前缀放哪」从模块级
-/// `const PREFIX_GET` 换成 `mod prefix`（与 `lane_api` / `vehicle_api` 同形态），**文本一字未改**。
+/// 它们与实际输出逐字节对齐，改动任何一个字都是行为差异。前缀集中放在 `mod prefix`
+/// （与 `lane_api` / `vehicle_api` 同形态），文本逐字保持原样。
 pub(crate) mod prefix {
     /// **参数解析失败**的前缀（`请求失败：`，全角冒号；不带族前缀）。
     ///
@@ -53,7 +53,7 @@ pub(crate) mod prefix {
     pub const GET: &str = "获取路段信息失败：";
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（共享前缀由协议层单独断言一次）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -209,11 +209,11 @@ fn road_attr_names(params: &Value) -> Result<Vec<String>, String> {
 ///
 /// 9 项逐条对齐 `EdgeValueRetrieval.getSingleEdgeInfo` 的 switch：
 /// - `name` = XML `<route name="...">` 原样（原版 `RdSection.name = route.getName()`）。
-///   本路网五个 `<route name="">` 恰好全为空串（T-301 开放项 O3：
+///   本路网五个 `<route name="">` 恰好全为空串（开放项 O3：
 ///   `open_items.O3.name_raw` = `{"name":""}`），但实现取 [`Road::name`] 的真实解析值，
 ///   非空 `name` 的路网同样正确。
 /// - `haltingNumber` / `vehicleNumber` / `vehicleAverageSpeed` 的车源口径见
-///   [`Simulator::cars_on_edge`]（TD-178 的候选集唯一实现点）。
+///   [`Simulator::cars_on_edge`]（候选集唯一实现点）。
 /// - `laneNumber` 见 [`lane_number`]；4 个时间序列属性见 [`time_series_attr`]。
 fn edge_attrs(sim: &Simulator, road: &Road, names: &[String]) -> Map<String, Value> {
     let mut out = Map::new();
@@ -235,12 +235,12 @@ fn edge_attrs(sim: &Simulator, road: &Road, names: &[String]) -> Map<String, Val
 // 车源口径（`CONSENSUS.md` §3.1）：原版三项统计都取
 // `VehicleContainer.laneVehicleNum[edge]`，而车辆进入连接器时 `UpdateVehicleLocation:213`
 // 会把它从该表 `remove` 并移入 `intersectionVehicleNum`。本实现没有这张表，候选集由
-// [`Simulator::cars_on_edge`]（TD-178 的唯一候选集定义）给出：`v.edge == edge` 且路段相位。
+// [`Simulator::cars_on_edge`]（唯一候选集定义）给出：`v.edge == edge` 且路段相位。
 // 相位判据的唯一读出点在 `sim.rs` 的 `Vehicle` 上（见 `CODE_WIKI.md` §2.6）。
 
 /// `haltingNumber`：该边非 transfer 车中 `speed < 0.1` 的数量（**严格小于**）。
 ///
-/// 判据本身（含 `f32` 比较口径）在 [`crate::halt::is_halted`]（TD-163）：原版
+/// 判据本身（含 `f32` 比较口径）在 [`crate::halt::is_halted`]：原版
 /// `vehicleDto.getSpeed().floatValue() < 0.1`（`EdgeValueRetrieval.java:38`）。
 fn edge_halting_number(sim: &Simulator, edge: i32) -> i32 {
     sim.cars_on_edge(edge)
@@ -287,11 +287,11 @@ fn lane_number(road: &Road) -> i32 {
     }
 }
 
-// ---------------------------------------------------------------- 时间序列（T-303 数据源）
+// ---------------------------------------------------------------- 时间序列
 
 /// 4 个时间序列属性的装配（唯一实现点）。
 ///
-/// 数据源是 T-303 交付的四个访问器（[`Simulator::time_entrance_vehicle_count`] /
+/// 数据源是四个访问器（[`Simulator::time_entrance_vehicle_count`] /
 /// [`Simulator::time_exit_vehicle_travel_time`] / [`Simulator::time_vehicle_speed_accel`]）。
 /// 键与值都过 `roundFloat`（`EdgeValueRetrieval.java:199-237` 的 4 个 case 全部
 /// `Utils.roundFloat(.., 4)`，**含键**——故内部桶 `112` 折成键 `"11.2"`）。
@@ -326,7 +326,7 @@ fn time_series_attr(sim: &Simulator, edge: i32, name: &str) -> Value {
 
 /// `timeVehicleAverageSpeed` / `timeVehicleAverageAcceleration`：同一张表的两个投影。
 ///
-/// T-303 把两者合并成 `BTreeMap<i64, (f64, f64)>`（同点同源、桶键必然一致，
+/// 两者合并在同一张 `BTreeMap<i64, (f64, f64)>` 里（同点同源、桶键必然一致，
 /// 见 `sim/stats.rs::EdgeTimeStats::speed_accel`），本函数按 `pick` 取其中一列。
 fn speed_or_accel(
     sim: &Simulator,
@@ -340,7 +340,7 @@ fn speed_or_accel(
     Value::Object(out)
 }
 
-/// 时间序列的 JSON 键：T-303 的 10 Hz 整数桶号 → `roundFloat(秒)` 的 Java `Float.toString()` 文本。
+/// 时间序列的 JSON 键：10 Hz 整数桶号 → `roundFloat(秒)` 的 Java `Float.toString()` 文本。
 ///
 /// 桶号 `i64` 先转回秒（`bucket / 10`，**按 f64 做除法**），再走
 /// [`crate::java_number::round_float`]（内部先折到 `f32`）与 [`float_text`]。
@@ -365,7 +365,7 @@ fn bucket_key(bucket: i64) -> String {
 ///    float 的最短十进制」（`20.3`、`214748.36`）；若把 `f32` 拓宽成 `f64` 直接序列化
 ///    会打成 `20.299999237060547`，与实测语料不符。
 ///
-/// 两套语义的唯一实现都在 [`crate::java_number`]（TD-53 收口）：
+/// 两套语义的唯一实现都在 [`crate::java_number`]：
 /// [`crate::java_number::round_float`] 承担舍入（4 位四舍五入 + `NaN ⇒ 0` + `±∞` 饱和
 /// + f32 文本收敛），[`float_text`] 承担 `Float.toString` 形态。本文件的私有副本
 /// `round4_f32` 与更早的 `f32_text` 均已删除，**不许再写第 3 份**。
@@ -387,7 +387,7 @@ fn float_attr(x: f32) -> Value {
 /// `1` 与 `1.0` 都接受（原版吃掉 `.0` 尾巴）；缺键 / 非数字 / 非整数 / **`|v| >= 1e7`**
 /// ⇒ `Err`。
 ///
-/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`（T-801-09b / TD-79）
+/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`
 ///
 /// 原版在该键上的文本由 `Double.toString` 决定（`ClientRequest` 用
 /// `TypeToken<Map<String,Object>>` ⇒ JSON 数字恒 `Double`），它在 `|v| >= 1e7` 切科学
@@ -395,8 +395,8 @@ fn float_attr(x: f32) -> Value {
 /// `1_000_000` 过、`10_000_000` 拒、`2147483647` **拒**（不是 i32 溢出）。
 ///
 /// 越界**一律按类型错误**（不是静默截断）。**实现唯一**：语义本体在
-/// [`crate::proto_util::int_param`]，本处只是 `use` 导入（定义数用 TD-51 展开段末那条
-/// 带左括号的判据命令复核）。
+/// [`crate::proto_util::int_param`]，本处只是 `use` 导入，不复制解析逻辑。
+/// 定义数以展开后的唯一实现点为准。
 
 /// 整数列表参数：列表类型 → 元素类型两段校验（`edgeIdList` 用）。
 ///
@@ -405,12 +405,12 @@ fn float_attr(x: f32) -> Value {
 /// 向零截断（`7.5 ⇒ 7`）+ 超界饱和（`1e300 ⇒ i32::MAX`），非 `Number`（字符串 / 布尔 /
 /// null / 数组 / 对象）才是 `None`。
 ///
-/// ## TD-104 收敛历史（本票 D02）
+/// ## 与源码对齐的收敛点
 ///
 /// 旧实现走本地 `number_as_i32`：越界**按类型错误**处理、小数也走 `f as i32`。
 /// 那与源码不符 —— 原版 `intValue()` 对超范围值**饱和**而不是抛异常
 ///（JLS §5.1.3 的 `double → int` 窄化），故 `edgeIdList: [1e300]` 在原版成功、
-/// 在本实现曾报 `edgeIdList中包含非数字类型`。本票把该偏离收敛到唯一实现。
+/// 在本实现曾报 `edgeIdList中包含非数字类型`。该偏离已收敛到唯一实现。
 ///
 /// **`int_param`（单值 `edgeId`）保持拒绝面不变**：它的原版入口是
 /// `Integer.parseInt(x.toString().replaceAll("\\.0*$",""))`，与列表元素的原版写法本来就不同
@@ -1038,7 +1038,7 @@ mod tests {
         );
     }
 
-    // ============ AC1：4 个时间序列属性（T-303 数据源接线） ============
+    // ============ AC1：4 个时间序列属性（数据源接线） ============
 
     /// 4 个时间序列属性的**键形态与值形态**（`open_items.O2` / `commands.getSingleEdgeInfo`）。
     ///
@@ -1047,7 +1047,7 @@ mod tests {
     /// - `commands.getSingleEdgeInfo.raw` 里 `timeEntranceVehicleCount` 是 `{时间: int}`、
     ///   `timeExitVehicleTravelTimeList` 是 `{时间: [float]}`、另两项是 `{时间: float}`。
     ///
-    /// 桶号直接写进 `edge_time_stats`（T-303 的写入点，`pub` 字段）；桶 90 ⇒ 9.0 s。
+    /// 桶号直接写进 `edge_time_stats`（数据源的写入点，`pub` 字段）；桶 90 ⇒ 9.0 s。
     #[test]
     fn time_series_attrs_shape_matches_golden() {
         let mut sim = sim_with(net_with(vec![road(1, 2)]));
@@ -1103,7 +1103,7 @@ mod tests {
     /// 两半必须**同时**被断言（票面 AC6 要求「两条测试断言」，此处两条互相独立：
     /// `vehicle_average_speed_without_cars_is_minus_one` 与这一条）。
     /// 期望值 `0.0` 来源：源码 `VehicleStatistics.edgeStatistic` 无车时写 `0.0f` 字面量
-    /// （`sim/stats.rs::EdgeTimeStats::speed_accel` 注释与 T-303 的测试同一出处）。
+    /// （`sim/stats.rs::EdgeTimeStats::speed_accel` 注释与时间序列测试同一出处）。
     #[test]
     fn time_average_speed_without_cars_is_zero_not_minus_one() {
         let mut sim = sim_with(net_with(vec![road(1, 2)]));
@@ -1204,7 +1204,7 @@ mod tests {
 
     /// Falsify：桶号取极值（`i64::MAX` / `i64::MIN` / 0 / 负数）⇒ 键不 panic、不溢出。
     ///
-    /// `i64::MAX` 是 T-303 对 `f64::MAX` 的饱和值（`time_bucket` 的饱和语义），本层必须接住。
+    /// `i64::MAX` 是 `time_bucket` 对 `f64::MAX` 的饱和值，本层必须接住。
     #[test]
     fn falsify_extreme_bucket_keys_do_not_panic() {
         let mut sim = sim_with(net_with(vec![road(1, 2)]));
@@ -1300,7 +1300,7 @@ mod tests {
     /// 非列表 ⇒ `edgeIdList不是列表类型`；含非数字 ⇒ `edgeIdList中包含非数字类型`。
     ///
     /// **`Number` 但越界的元素不属这两条**：原版 `((Number) x).intValue()` 饱和，见
-    /// [`Self::multiple_edges_saturates_huge_edge_id_like_java`]（D02 / TD-104 收敛点）。
+    /// [`Self::multiple_edges_saturates_huge_edge_id_like_java`]（收敛点）。
     #[test]
     fn multiple_edges_rejects_bad_edge_id_list() {
         let mut sim = sim_with(net_with(vec![road(1, 2)]));
@@ -1336,7 +1336,7 @@ mod tests {
             ),
             // 越 `i32` 范围**不在此列**：原版 `intValue()` 饱和而不是抛
             //（JLS §5.1.3）。饱和面由
-            // `multiple_edges_saturates_huge_edge_id_like_java` 锁死（D02 / TD-104）。
+            // `multiple_edges_saturates_huge_edge_id_like_java` 锁死。
         ] {
             assert_eq!(
                 ask("getMultipleEdgesInfo", &params, &mut sim),
@@ -1444,7 +1444,7 @@ mod tests {
     ///
     /// 依据是源码事实而不是猜测：`EdgeValueRetrieval.getMultipleEdgesInfo:254-270` 的循环
     /// 对空列表不执行 ⇒ `result` 空、`fail` 空 ⇒ 返回空 `HashMap` ⇒ Gson 给 `{}`。
-    /// T-301 在线探针未单独跑这一条（`negatives` 里没有），故以源码语句顺序为唯一依据；
+    /// 在线探针未单独跑这一条（`negatives` 里没有），故以源码语句顺序为唯一依据；
     /// 该假设已在证据文件里显式登记。
     #[test]
     fn falsify_empty_edge_id_list_never_errors() {
@@ -1505,7 +1505,7 @@ mod tests {
     ///
     /// 判别式用「不等于兜底串 `请求失败：未实现 {func}`」+「是合法 JSON 或 Java List 文本」，
     /// 而不是断言具体内容：内容正确性由上面各条单测覆盖，这条只锁**路由**。
-    /// 命令集合来自 [`COMMANDS`] 表（T-128G 起表是唯一认领处）：
+    /// 命令集合来自 [`COMMANDS`] 表（表是唯一认领处）：
     /// 表条数 4 + 逐条有应答 + 表内命令名与 4 个期望名集合相等。
     #[test]
     fn dispatch_claims_exactly_the_four_road_commands() {
@@ -1612,10 +1612,10 @@ mod tests {
 
     /// AC8 Falsify ②：`edgeId` 负数 / 极大值 / 极小值 ⇒ 错误串，**不 panic、不越界**。
     ///
-    /// ## ⚠ 本测试的期望在 T-801-09b（TD-79）被**纠正过一次**，依据是真 JRE 实测
+    /// ## ⚠ 本测试的期望以真 JRE 实测为准（`i32` 边界见下）
     ///
-    /// 改前这条测试断言 `i32::MIN` / `i32::MAX` 走「路段x不存在」分支（即 `int_param` **接受**
-    /// 它们）。那与 Java 相反：原版文本是 `Double.toString` 产物，
+    /// 不能断言 `i32::MIN` / `i32::MAX` 走「路段x不存在」分支（即 `int_param` **接受**
+    /// 它们）：那与 Java 相反 —— 原版文本是 `Double.toString` 产物，
     /// `2147483647.0 → "2.147483647E9"`、`-2147483648.0 → "-2.147483648E9"`，
     /// `replaceAll("\\.0*$","")` 不动它们 ⇒ `Integer.parseInt` **抛**
     /// （真 JRE 1.8.0_421 实测）。故两值必须走**参数层**错误串。
@@ -1804,7 +1804,7 @@ mod tests {
     /// `1e9_f32 * 1e4 = 9999999827968.0`（f32 乘积）⇒ `Math.round(float)` 饱和到
     /// `i32::MAX = 2147483647` ⇒ `/1e4 = 214748.359375` ⇒ `Float.toString` = `214748.36`。
     ///
-    /// 语义本体已迁到 [`crate::java_number::round_float`]（TD-53），本测试锁的是
+    /// 语义本体在 [`crate::java_number::round_float`]，本测试锁的是
     /// **本模块的出口** [`float_attr`]：JSON 数值必须逐字是 `214748.36`。
     ///
     /// **反例守卫**：若误用 long 饱和（`round_double`），`1e9` 会原样返回 ⇒ 红。
@@ -1876,7 +1876,7 @@ mod tests {
         }
     }
 
-    /// **T-312 / TD-50 核心 AC**：`+0.5` 必须落在 f64，否则在 `[838.89, 1677.58]`
+    /// **舍入核心 AC**：`+0.5` 必须落在 f64，否则在 `[838.89, 1677.58]`
     /// 带内与 Java `Math.round(float)` 不等价。
     ///
     /// **成因**：旧实现 `((x * 1e4f32) + 0.5f32).floor()` 的加法在 f32 里做。
@@ -1889,10 +1889,10 @@ mod tests {
     /// 对 Java 而言也是在 float 内完成的 —— **关键区别在 `Math.round` 的语义等价于
     /// `floor(x + 0.5)` 在 double 里求值**（`Math.round(float)` 的 JLS 定义为
     /// `(int)Math.floor(f + 0.5d)`，`+0.5d` 是 **double**）。
-    /// 原版 jar 实测（M3 期末四轴，7 组输入）与 f64 加法版本**逐字相同**，
+    /// 原版 jar 实测（7 组输入）与 f64 加法版本**逐字相同**，
     /// 与 f32 加法版本在带内分叉 ⇒ 以 f64 加法为准。
     ///
-    /// 分叉实测（主会话 `check_round4.py`）：带内 200k 点采样 **45.66%** 分叉；
+    /// 分叉实测（`check_round4.py`）：带内 200k 点采样 **45.66%** 分叉；
     /// 真实值域：速度 0..40 为 0.885%、加速度 −5..5 为 0.109%、行程时间 0..400 为 8.198%。
     ///
     /// **注意**：`bucket_key`（时间桶键）**不受影响** —— 逐一遍历桶号 1..37000，
@@ -1929,9 +1929,9 @@ mod tests {
         );
     }
 
-    /// **T-312**：时间桶键必须是 10 Hz 分桶文本，且 1..37000 全域不受 f32/f64 分叉影响。
+    /// **时间桶键**：必须是 10 Hz 分桶文本，且 1..37000 全域不受 f32/f64 分叉影响。
     ///
-    /// 这是「修 T-312 不会改变任何键集合」的证据 —— 若哪天有人把 `bucket_key` 改成
+    /// 这是「修正时间桶键口径不会改变任何键集合」的证据 —— 若哪天有人把 `bucket_key` 改成
     /// 别的舍入口径，这条会红。
     #[test]
     fn bucket_key_format_is_stable_across_precision_fix() {
@@ -1956,7 +1956,7 @@ mod tests {
         }
     }
 
-    // T-801-02：原 `f32_text_keeps_java_float_to_string_shape` 随实现迁入
-    // `proto_util`；TD-53 又随实现迁入 `java_number::tests::float_text_keeps_java_float_to_string_shape`
-    // （每轮都是「测试与实现同文件」）。
+    // `f32_text_keeps_java_float_to_string_shape` 的覆盖现归
+    // `java_number::tests::float_text_keeps_java_float_to_string_shape`，测试与实现同文件。
+    // `proto_util` 不再持有该副本。
 }

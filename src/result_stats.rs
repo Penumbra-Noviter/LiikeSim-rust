@@ -1,4 +1,4 @@
-//! 结果统计只读观察者（批次 157 / T-913A，TD-230）：补 `VehicleStatistics` 的
+//! 结果统计只读观察者：补 `VehicleStatistics` 的
 //! 相位通行能力 / 相位延误 / 路口总延误 / `exitTime` / `delayIndex` / `stopTimeList`。
 //!
 //! 设计边界（与 `src/result.rs` 同源理由）：统计是**服务端/worker 持有的只读观察者**，
