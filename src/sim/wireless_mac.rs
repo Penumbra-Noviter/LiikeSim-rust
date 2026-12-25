@@ -2163,6 +2163,33 @@ mod mac_tests {
         // 首帧 DATA + ACK = 2 次发送；第二帧 DATA 尝试 4 次（每次 B 都回 ACK seq 0）= 8 次 ⇒ 共 10 次。
         assert_eq!(c.channel.counters.tx_started, 10);
     }
+
+    #[test]
+    fn update_node_state_normalizes_bad_phy_rate_like_xml_fallback() {
+        // TD-290 / T-1021：程序化构造绕过 XML 过滤的坏 phyRate 在 M3 节点状态入口回落默认 6e6；
+        // 合法正有限值原样保留（与 RadioConfig::from_attrs 的坏值回落口径一致）。
+        let default_rate = RadioConfig::default().phy_rate_bps;
+        let mut c = control_with(
+            &[("A", NodeKind::Obu, state(0.0, 0.0, RadioConfig { phy_rate_bps: 0.0, ..strong_radio() }))],
+            7,
+        );
+        assert_eq!(c.nodes["A"].state.radio.phy_rate_bps, default_rate, "0.0 必须回落默认");
+        for bad in [f64::NAN, -1.0, f64::INFINITY, f64::NEG_INFINITY] {
+            c.update_node_state(
+                "A",
+                state(0.0, 0.0, RadioConfig { phy_rate_bps: bad, ..strong_radio() }),
+            );
+            assert_eq!(
+                c.nodes["A"].state.radio.phy_rate_bps, default_rate,
+                "坏 phyRate {bad} 必须回落默认"
+            );
+        }
+        c.update_node_state(
+            "A",
+            state(0.0, 0.0, RadioConfig { phy_rate_bps: 5.0e6, ..strong_radio() }),
+        );
+        assert_eq!(c.nodes["A"].state.radio.phy_rate_bps, 5.0e6, "合法正值不得改写");
+    }
 }
 
 #[cfg(test)]
@@ -2399,6 +2426,33 @@ mod app_tests {
         let c = run(DEFAULT_WIRELESS_SEED + 1);
         assert_ne!(a.2, c.2, "LS_WIRELESS_SEED 改变独立无线 RNG 流");
         assert_eq!((a.3, a.4), (c.3, c.4), "LS_WIRELESS_SEED 不改变车辆轨迹");
+    }
+
+    #[test]
+    fn bad_phy_rate_programmatic_network_still_transmits_bsm() {
+        // TD-290 / T-1021：坏 phyRate 经程序化构造的 Network 进入 M3 时不得让 MAC 卡在 Transmitting。
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let mut sim = sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+            sim.vehicles.get_mut("v1").expect("vehicle").params.obu_radio.phy_rate_bps = bad;
+            for _ in 0..5 {
+                sim.step();
+            }
+            let node = &sim.wireless_mac.nodes["v1"];
+            let stats = sim.phy_mac_stats().expect("phy_mac");
+            assert_eq!(
+                node.state.radio.phy_rate_bps,
+                RadioConfig::default().phy_rate_bps,
+                "坏 phyRate {bad} 必须在同步时回落默认"
+            );
+            assert!(stats.enqueued >= 1, "phyRate {bad}：BSM 必须入队");
+            assert!(stats.tx_started >= 1, "phyRate {bad}：MAC 必须真正发送（不得静默卡死）");
+            assert!(stats.rx_delivered_rsu_bsm >= 1, "phyRate {bad}：RSU 必须收到 BSM");
+            assert_ne!(
+                node.mac_state,
+                MacState::Transmitting,
+                "phyRate {bad}：节点不得永久卡在 Transmitting"
+            );
+        }
     }
 
     #[test]

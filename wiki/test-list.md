@@ -1151,17 +1151,17 @@
 
 #### `src/sim/wireless_mac/channel.rs`
 
-- 653 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
-- 685 `on_rx_start_rx_busy_when_already_receiving`
-- 709 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
-- 747 `interference_outside_range_is_not_counted`
-- 772 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 810 `nav_is_written_only_for_tx_reachable_nodes`
-- 835 `physical_carrier_sense_uses_energy_detection_threshold_zero`
-- 868 `shadow_cache_reuses_until_positions_move`
-- 892 `deterministic_replay_and_seed_isolation_for_channel`
-- 914 `unicast_only_schedules_target_and_missing_target_is_not_sent`
-- 938 `frame_duration_matches_fixed_six_mbps_java_formula`
+- 660 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
+- 692 `on_rx_start_rx_busy_when_already_receiving`
+- 716 `delayed_overlapping_transmission_raises_interference_and_fails_sir`
+- 754 `interference_outside_range_is_not_counted`
+- 779 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 817 `nav_is_written_only_for_tx_reachable_nodes`
+- 842 `physical_carrier_sense_uses_energy_detection_threshold_zero`
+- 875 `shadow_cache_reuses_until_positions_move`
+- 899 `deterministic_replay_and_seed_isolation_for_channel`
+- 921 `unicast_only_schedules_target_and_missing_target_is_not_sent`
+- 945 `frame_duration_matches_fixed_six_mbps_java_formula`
 
 #### `src/sim/wireless_mac.rs`
 
@@ -1193,14 +1193,16 @@
 - 2118 `ack_is_scheduled_sifs_after_data_reception_end`
 - 2135 `broadcast_queue_chains_next_frame_after_first_tx_end`
 - 2150 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
-- 2227 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
-- 2255 `network_dedup_drops_repeated_source_sequence`
-- 2276 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
-- 2312 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
-- 2345 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
-- 2357 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
-- 2386 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
-- 2404 `defer_nav_and_tx_counters_visible_through_stats_accessor`
+- 2167 `update_node_state_normalizes_bad_phy_rate_like_xml_fallback`
+- 2254 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
+- 2282 `network_dedup_drops_repeated_source_sequence`
+- 2303 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
+- 2339 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
+- 2372 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
+- 2384 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
+- 2413 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
+- 2431 `bad_phy_rate_programmatic_network_still_transmits_bsm`
+- 2458 `defer_nav_and_tx_counters_visible_through_stats_accessor`
 
 #### `src/vehicle_api.rs`
 
@@ -1272,5 +1274,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1091** 个测试。
+共 **1093** 个测试。
 <!-- doc_sync:end -->

@@ -296,8 +296,15 @@ fn relative_speed_to(receiver: NodeState, sender: NodeState) -> f64 {
 
 impl WirelessMacControl {
     /// 更新一个已注册节点的位置/速度/无线电快照（`Simulator::sync_wireless_mac_nodes` 每步调用）。
-    pub(super) fn update_node_state(&mut self, id: &str, state: NodeState) {
+    ///
+    /// 坏 `phy_rate_bps`（非有限或非正，程序化构造 `Network` 可绕过 XML 过滤）按
+    /// `RadioConfig::from_attrs` 同口径回落默认 6e6（TD-290 / T-1021）：否则 `tick_mac` 算出
+    /// inf/NaN 超时并进入 `Transmitting`，而 `perform_send_frame` 对坏值早退 ⇒ 节点永久卡死。
+    pub(super) fn update_node_state(&mut self, id: &str, mut state: NodeState) {
         if let Some(node) = self.nodes.get_mut(id) {
+            if !(state.radio.phy_rate_bps.is_finite() && state.radio.phy_rate_bps > 0.0) {
+                state.radio.phy_rate_bps = RadioConfig::default().phy_rate_bps;
+            }
             node.state = state;
         }
     }
