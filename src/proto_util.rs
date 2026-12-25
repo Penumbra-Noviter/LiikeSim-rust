@@ -1,48 +1,48 @@
-//! TD-51 迁移进度：下表 helper 已全部与其首个消费者同票落地。**T-801-09a 起**
-//! `fail_with` / `string_list` / `java_list`（两型）/ `请求失败：` 常量在 `src/` 下**只剩本模块
-//! 这一处定义**：`lane_api` / `road_api` / `vehicle_api` 的私有副本已删，四族 `mod prefix`
-//! 的 `REQUEST` 副本已改为 `pub use`。
+//! 协议层共享参数解析与数值文本 helper 的**唯一定义处**。
 //!
-//! **T-801-09b 起 `int_param` 也收敛到本模块**（另一件是 `java_int_value` 升格为公开入口，
-//! 见 TD-82）：`lane_api` / `road_api` / `signal_api` / `vehicle_api` 四份私有副本已删。
-//! 该票**同时把接受面按 TD-79 收窄到 `|v| < 1e7`**（原版 `Integer.parseInt` 的真实面，
-//! 真 JRE 1.8.0_421 实测背书）——这是全票**唯一**改变协议面的地方。
+//! `fail_with` / `string_list` / `java_list`（两型）/ `请求失败：` 常量在 `src/` 下只在本模块
+//! 定义一处：`lane_api` / `road_api` / `vehicle_api` 等族的私有副本已收敛到这里，
+//! 四族 `mod prefix` 的 `REQUEST` 走 `pub use crate::proto_util::REQUEST`。
 //!
-//! 仍待迁的只有 `int_list`（4 份）。**它在 09b 裁决后仍不合并**，理由已变：
-//! 不是「语义未裁决」，而是**两份都不是错的、且合并会改协议面**——
-//! 原版三处 `getMultiple*Info` 全是 `((Number)x).intValue()`（饱和面，与
-//! [`java_int_value`] 一致），而 `road`/`signal` 的「拒绝面」是**偏离 Java 的那一侧**；
-//! 把它们并进 [`int_list`] 会把 `edgeIdList` / `trafficLightIdList` 的接受面
-//! 从「拒绝 `1e300`/`1.5`」放宽成「饱和/截断」，超出本票「唯一允许变化的协议面」授权。
-//! ⇒ 该偏离由后续票单独裁决，本模块**不要**顺手合并。
-//! 复核进度一律用 TD-51 展开段末列出的那六条**带左括号**的判据命令
-//! （此处不重复写出它们：注释里出现判据字面量会给命令本身制造假阳性）。
+//! `int_param` 也由本模块承载；`java_int_value` 是公开入口，数值核心的**唯一**实现。
+//! `int_param` 的接受面按原版 `Integer.parseInt` 的真实面收窄到 `|v| < 1e7`（真 JRE
+//! 1.8.0_421 实测背书）——这是源码事实，不是标定补偿。
 //!
-//! **T-801-11（TD-53）起舍入两套 + float 文本搬出本模块**：`round_float` / `round_double` /
-//! `float_text` 的**唯一定义在 [`crate::java_number`]**；调用方直接引用那三个名字，
-//! 本模块不再保留再导出（批次 127 / T-127E）。
+//! `int_list` 保持独立、不与 `road`/`signal` 的拒绝面合并：原版三处 `getMultiple*Info`
+//! 全是 `((Number)x).intValue()`（饱和面，与 [`java_int_value`] 一致），而
+//! `road`/`signal` 的「拒绝面」是**偏离 Java 的那一侧**；把它们并进 [`int_list`] 会把
+//! `edgeIdList` / `trafficLightIdList` 的接受面从「拒绝 `1e300`/`1.5`」放宽成
+//! 「饱和/截断」，改变协议面。⇒ 该偏离必须单独裁决，本模块**不要**顺手合并。
+//!
+//! 舍入两套 + float 文本的**唯一定义在 [`crate::java_number`]**：`round_float` /
+//! `round_double` / `float_text` 由调用方直接引用，本模块不再保留再导出（避免同一
+//! 语义出现两个导入路径）。
 //!
 //! **本模块现 9 个 `pub fn`（无再导出），下表即全量清单**
 //! （`git grep -c '^pub fn ' -- src/proto_util.rs` ⇒ 9）；
-//! 每个 helper 都与它的首个消费者同票落地（`spec.md` §8.5「每个 helper 与它的首个消费者同票落地」）：
+//! 每个 helper 都与它的首个消费者一起落地（`spec.md` §8.5）。
 //!
-//! | helper | 首个消费者 | 落地票 |
-//! |---|---|---|
-//! | [`java_list`] | `detector_api::get_data_capture_id_list` | T-413 |
-//! | [`int_param`] / [`string_list`] / [`fail_with`] | `detector_api::get_single_data_capture_info` | T-414 |
-//! | `int_list` | `detector_api` 的 `getMultipleDataCapturesInfo` | T-415 |
-//! | [`finite_f32_param`] | `people_api::add_people_xy` 的 `x`/`y`/`z`/`angle`（`obstacle_api::add_obstacle` 的私有副本同时迁入） | T-601b1 |
-//! | [`java_double_text`] | `vehicle_api::coord_error`（原 `java_double`，私有副本同票删除） | T-801-02 |
-//! | [`java_string_list`] | `lane_api::get_lane_id_list`（原 `java_list(&[String])`）/ `vehicle_api` 三条 id 列表，三份私有副本同票删除 | T-801-09a |
-//! | [`java_int_value`] | `proto_util::int_list` 的元素转换 + `nmv_api::int_value` 的算术核心（后者的**唯一**实现，自身不再含算术） | T-801-09b / T-801-12 |
+//! | helper | 首个消费者 |
+//! |---|---|
+//! | [`java_list`] | `detector_api::get_data_capture_id_list` |
+//! | [`int_param`] / [`string_list`] / [`fail_with`] | `detector_api::get_single_data_capture_info` |
+//! | `int_list` | `detector_api` 的 `getMultipleDataCapturesInfo` |
+//! | [`finite_f32_param`] | `people_api::add_people_xy` 的 `x`/`y`/`z`/`angle` |
+//! | [`java_double_text`] | `vehicle_api::coord_error` |
+//! | [`java_string_list`] | `lane_api::get_lane_id_list` / `vehicle_api` 三条 id 列表 |
+//! | [`java_int_value`] | `proto_util::int_list` 的元素转换 + `nmv_api::int_value` 的算术核心 |
 //!
-//! 另有 `pub const` [`REQUEST`]（`请求失败：`）—— **不是** `pub fn`，不入上表计数：
-//! T-801-09a 起四族 `mod prefix` 的 4 份副本改为 `pub use crate::proto_util::REQUEST`。
+//! 另有 `pub const` [`REQUEST`]（`请求失败：`）—— **不是** `pub fn`，不入上表计数；
+//! 四族 `mod prefix` 共享同一常量（见上）。
 //!
 //! **为什么不一次落全**：任何 helper 若先于它的消费者落地，它就是 `dead_code`，
-//! 直接破 `^warning: ≤ 18`（当前基线 16），而 `#[allow(dead_code)]` 在
-//! `proto_util` 上**不属 D1 授权**（D1 只限 `main.rs` 的那 1 处）。
-//! ⇒ 每个 helper 必须与首个消费者同票落地。
+//! 直接破 `^warning: ≤ 18`（当前基线 16），而本模块不允许用 `#[allow(dead_code)]`
+//! 豁免（全仓仅 `main.rs` 有 1 处获准）⇒ 每个 helper 必须与首个消费者一起落地。
+//!
+//! **职责边界**：本模块只做参数/文本语义的公共 helper；`fail_with` 负责拼装，
+//! `server.rs` 的封帧层负责把响应压成一行（`\r`/`\n` 消毒不在本模块）。
+//! 数值语义的源码依据（`*.java:N`）与各入口的接受面/可达性注记写在各函数文档上。
+//!
 
 use serde_json::Value;
 
@@ -87,13 +87,13 @@ pub fn java_list(ids: &[i32]) -> String {
 ///
 /// 训练端 `interface_socket` 用 `strip("[]").split(",")` 解析这类响应，**带引号即错**。
 /// 形态必须**显式拼**：旧实现用 `format!("{:?}", items)`（Rust `Debug`）在本例上恰好同形，
-/// 那是巧合而不是契约（`road_api` 的 AC4）。
+/// 那是巧合而不是契约。
 ///
-/// ## 迁移来源（T-801-09a，TD-51 第二阶段）
+/// ## 单一实现
 ///
-/// 原为 **2 份逐字副本**：`lane_api::java_list`（`:148`）与 `vehicle_api::java_list`
-/// （`:1115`），两份函数体逐 token 完全相同（`format!("[{}]", items.join(", "))`）。
-/// 两份已删，调用点改 `java_string_list`。协议面零漂移（既有测试一字不改全绿即证）。
+/// 协议中的字符串列表输出统一由本函数装配：`lane_api` 与 `vehicle_api` 的调用点
+/// 都走 `java_string_list`，不再各自保留名为 `java_list` 的私有副本。
+/// 协议面零漂移（既有测试一字不改全绿即证）。
 ///
 /// # 例
 ///
@@ -127,7 +127,7 @@ pub fn java_string_list(items: &[String]) -> String {
 /// 四条串逐字相同。新族同样只需 `pub use`，不要再复制副本。
 ///
 /// 拼装例（`text` 围栏而非 `rust`：本仓 `src/` 零 doctest，加一条会改 `cargo test` 的
-/// 目标计数，而本票的硬门是测试数 +0）：
+/// 目标计数，故这里保持测试数不变）：
 ///
 /// ```text
 /// fail_with(REQUEST, "edgeId不是数字类型")  ⇒  "请求失败：edgeId不是数字类型"
@@ -136,9 +136,9 @@ pub const REQUEST: &str = "请求失败：";
 
 /// 命令失败串的唯一构造点：`{前缀}{正文}`（不加分隔符、不做消毒）。
 ///
-/// T-801-09a 起本函数是 `src/` 下**唯一实现**：`lane_api::fail_with`（`:109`）与
-/// `vehicle_api::fail_with`（`:400`）两份逐字副本已删除，两族改
-/// `use crate::proto_util::fail_with`。
+/// 本函数是 `src/` 下**唯一实现**：`lane_api`（`:109`）与 `vehicle_api`（`:400`）两族
+/// 都经 `use crate::proto_util::fail_with` 调用，不再各自保留私有副本。
+/// 同一前缀构造逻辑只有一个 owner：`proto_util::fail_with`。
 ///
 /// **不做 `\r`/`\n` 消毒**是有意的：封帧层（`server::frame_response`）负责把响应压成
 /// 一行，本层若也消毒就会造成两处职责重叠、且与既有 4 族不一致。
@@ -156,7 +156,7 @@ const JAVA_DOUBLE_PLAIN_TEXT_LIMIT: f64 = 10_000_000.0; // 1e7
 /// 取一个 `i32` 参数，语义**逐条对齐**原版 `Integer.parseInt(x.toString().replaceAll("\\.0*$",""))`：
 /// `2.0` ⇒ `2`；`2.5` / 非有限 / **`|v| >= 1e7`** / 非数字 / 缺失 ⇒ `Err("{key}不是数字类型")`。
 ///
-/// ## 上界是 `|v| < 1e7`，不是 `|v| <= i32::MAX`（TD-79 收窄）
+/// ## 上界是 `|v| < 1e7`，不是 `|v| <= i32::MAX`
 ///
 /// 原版 `x` 是 `Map<String,Object>` 里的值（`ClientRequest` 用
 /// `TypeToken<Map<String,Object>>` 反序列化 ⇒ JSON 数字**恒为 `Double`**），文本由
@@ -242,8 +242,8 @@ pub fn int_param(params: &Value, key: &str) -> Result<i32, String> {
 /// 而既有大量实测样本（`100.0`/`200.0`/`-12.5`/`34.25`）都是 f32-精确数 ⇒ 黄金语料
 /// 对它**零判别力**（`CONSENSUS.md` §7.1 探针 P8 专为大坐标而设）。
 ///
-/// 首个消费者是 `people_api::add_people_xy`（T-601b1）；同票把 `obstacle_api` 的私有副本
-/// 迁到这里（**零行为变化**：既有 obstacle 测试一字不改全绿即证，`CONSENSUS.md` §3.4）。
+/// 首个消费者是 `people_api::add_people_xy`；`obstacle_api` 也使用本函数
+/// （**零行为变化**：既有 obstacle 测试一字不改全绿即证，`CONSENSUS.md` §3.4）。
 pub fn finite_f32_param(params: &Value, key: &str) -> Result<f64, String> {
     let err = || format!("{key}不是数字类型");
     // `as_f64` 只对 `Value::Number` 成功 ⇒ 字符串/布尔/null/数组/对象一律到这里就 Err。
@@ -269,9 +269,9 @@ pub fn finite_f32_param(params: &Value, key: &str) -> Result<f64, String> {
 /// `attributeRaw.stream().allMatch(String.class::isInstance)`，它发生在**遍历之前**
 /// （所以非字符串类型的报错先于任何属性求值，AC1③ 的命门）。
 ///
-/// T-801-09a 起本函数是 `src/` 下**唯一实现**：`lane_api::string_list`（`:340`）与
-/// `vehicle_api::string_list`（`:299`）两份逐字副本已删除，两族改
-/// `use crate::proto_util::string_list`。协议面零漂移（两条内层串与两段校验顺序均未变）。
+/// 本函数是 `src/` 下**唯一实现**：`lane_api::string_list`（`:340`）与
+/// `vehicle_api::string_list`（`:299`）两族均改 `use crate::proto_util::string_list`，
+/// 不保留私有副本。协议面零漂移（两条内层串与两段校验顺序均未变）。
 ///
 /// ⚠ 与 [`java_string_list`] 不是一回事：那个是**输出**装配（`Vec<String>` → Java 文本），
 /// 这个是**输入**解析（JSON `Value` → `Vec<String>`）。名字相近，方向相反。
@@ -314,7 +314,7 @@ pub fn int_list(params: &Value, key: &str) -> Result<Vec<i32>, String> {
     Ok(out)
 }
 
-/// Java `((Number) x).intValue()` 的**唯一实现**（TD-82 升格为公开入口）：
+/// Java `((Number) x).intValue()` 的**唯一实现**：
 /// 非 `Number` ⇒ `None`；`Number` ⇒ **向零截断**并**饱和**到 `i32` 极值。
 ///
 /// ## 与 [`int_param`] 的区别是源码事实，不是笔误
@@ -348,7 +348,7 @@ pub fn int_list(params: &Value, key: &str) -> Result<Vec<i32>, String> {
 /// ## 消费者
 ///
 /// [`int_list`]（检测器族 `dataCaptureIdList`）与 `nmv_api::int_value` 的算术核心
-/// （后者在本票收成薄包装，只保留它自己的参数层语义：缺失/null/错误串）。
+/// （后者是薄包装，只保留它自己的参数层语义：缺失/null/错误串）。
 pub fn java_int_value(v: &Value) -> Option<i32> {
     if let Some(i) = v.as_i64() {
         return Some(i.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
@@ -366,11 +366,11 @@ pub fn java_int_value(v: &Value) -> Option<i32> {
 
 // ---------------------------------------------------------------- Java 数值语义
 
-// 舍入两套 + float 文本的**唯一定义处是 [`crate::java_number`]**（TD-53；调用方直接
+// 舍入两套 + float 文本的**唯一定义处是 [`crate::java_number`]**（调用方直接
 // `use crate::java_number::{round_float, round_double, float_text}`）。两者不可互换：
 // `1e9` 上差 4 个数量级（`1000000000.0` vs `214748.36`），判别对见
 // `java_number::tests::round_double_is_not_round_float`。本模块不再保留同名再导出
-// （批次 127 / T-127E），避免同一语义出现两个导入路径。
+// 以避免同一语义出现两个导入路径。
 
 // ---------------------------------------------------------------- Java 数值文本
 
@@ -384,7 +384,7 @@ pub fn java_int_value(v: &Value) -> Option<i32> {
 
 /// `f64` 的 Java `Double.toString()` 文本（完整规则，含科学计数切换）。
 ///
-/// 实现已归并到 [`crate::java_number::double_text`]（TD-288 单一 owner）；本函数保留
+/// 实现已归并到 [`crate::java_number::double_text`]（单一 owner）；本函数保留
 /// `proto_util` 的公开入口名，调用方与结果文件/协议面共用同一份文本。非有限值为
 /// `NaN` / `Infinity` / `-Infinity`，不带 `.0` 尾巴。
 pub fn java_double_text(x: f64) -> String {
@@ -424,7 +424,7 @@ mod tests {
 
         // 「元素不是字符串」的机器判据：把它当 `Vec<String>` 反序列化必须失败。
         // （注意：整数列表**本身是合法 JSON**，`json.loads("[1, 2]") == [1, 2]`，
-        //  故票面 AC6 的「该串让 json.loads 失败」对整数列表不成立——见证据文件 §7。）
+        //  故「该串让 json.loads 失败」对整数列表不成立——见证据文件 §7。）
         assert!(
             serde_json::from_str::<Vec<String>>(&java_list(&[1, 2])).is_err(),
             "元素不得是带引号的字符串"
@@ -437,10 +437,10 @@ mod tests {
         );
     }
 
-    // `round_float` 的断言在 `crate::java_number`（测试与实现同文件，副本已删）；
+    // `round_float` 的断言在 `crate::java_number`（测试与实现同文件）；
     // 本模块只保留「协议面怎么用这些入口」的断言。
 
-    /// `int_param` 的取值面（T-414 的新消费者用它取 `dataCaptureId` / `interval`）。
+    /// `int_param` 的取值面（新消费者用它取 `dataCaptureId` / `interval`）。
     ///
     /// 期望值取自原版 `Integer.parseInt` 语义，不复用实现表达式。
     #[test]
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(int_param(&p, "缺"), Err("缺不是数字类型".to_string()), "缺失键");
     }
 
-    /// TD-79 的**接受面收窄**：`int_param` 的上界是 **`|v| < 1e7`**，不是 `|v| <= i32::MAX`。
+    /// **接受面收窄**：`int_param` 的上界是 **`|v| < 1e7`**，不是 `|v| <= i32::MAX`。
     ///
     /// ## 为什么上界是 1e7 而不是 i32::MAX（机理，不是 i32 溢出）
     ///
@@ -464,7 +464,7 @@ mod tests {
     /// 它在 **`|v| >= 1e7`** 时切**科学计数法**（`1.0E7`）；`replaceAll("\\.0*$","")` 对 `"1.0E7"`
     /// **不动**（`\.0*$` 要求 `.0` 之后即串尾，而这里跟着 `E7`）⇒ `parseInt` 抛
     /// `NumberFormatException`。故 `2147483647` 这个**完全在 i32 范围内的数**在 `parseInt`
-    /// **之前**就已失败。判据写成 `> i32::MAX` 等于没修（TD-79 原判据不完整之处）。
+    /// **之前**就已失败。判据写成 `> i32::MAX` 等于没修（原判据不完整之处）。
     ///
     /// ## 期望值来源（**实测**，非推演、非实现重算）
     ///
@@ -502,7 +502,7 @@ mod tests {
                 "{bad}：Java 侧 Double.toString 是科学计数法 ⇒ parseInt 抛 ⇒ 必须拒"
             );
         }
-        // 整数形态与浮点形态**同结论**（这正是 TD-79 指出的原分叉：旧实现整数形态走
+        // 整数形态与浮点形态**同结论**（旧实现在两形态间分叉：整数形态走
         // `i64::try_from` 回 Ok，浮点形态走 `abs() <= i32::MAX` 也回 Ok —— 两侧都错）
         assert_eq!(
             int_param(&json!({ "v": 10_000_000_i64 }), "v"),
@@ -535,7 +535,7 @@ mod tests {
         );
     }
 
-    /// `java_int_value`（TD-82）：Java `((Number) x).intValue()` 的**唯一算术核心**。
+    /// `java_int_value`：Java `((Number) x).intValue()` 的**唯一算术核心**。
     ///
     /// ## 语义（与原版三个站点逐条对齐）
     ///
@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(java_int_value(&json!(-0.0)), Some(0), "-0.0 ⇒ 0");
     }
 
-    /// `string_list` 的两段校验（T-414 的 `attributes`）：
+    /// `string_list` 的两段校验（`attributes`）：
     /// 非数组 ⇒ `{key}不是列表类型`；数组里含非字符串 ⇒ `{key}中包含非字符串类型`。
     ///
     /// 第二条是**全量预检**：`[7]` 与 `["edgeId", 7]` 都必须报同一个串
@@ -640,7 +640,7 @@ mod tests {
         );
     }
 
-    /// `int_list`（T-415 的 `dataCaptureIdList`）：
+    /// `int_list`（`dataCaptureIdList`）：
     /// 非数组 ⇒ `{key}不是列表类型`；含非 `Number` ⇒ `{key}中包含非数字类型`；
     /// 元素按 Java `Number.intValue()`（向零截断、饱和）转 `i32`。
     ///
@@ -681,7 +681,7 @@ mod tests {
 
     // ============ finite_f32_param（`Float.parseFloat` 的 f32 窄化面） ============
 
-    /// 验收 7（AC7，T-601b1）：`finite_f32_param` 只做 `as f32 as f64` **窄化** ——
+    /// 验收 7（AC7）：`finite_f32_param` 只做 `as f32 as f64` **窄化** ——
     /// 既不是舍入，也不是 [`round_float`]。
     ///
     /// 四个判别点各有独立来源（期望值是**写死的十进制字面量**，不由实现表达式重算）：
@@ -765,7 +765,7 @@ mod tests {
     //（本地别名 `java_float_text` 直接指向 `java_number::float_text`）。
 
     /// AC3/AC4：`java_double_text` 是 Java `Double.toString()` 的**常规量级**形态 ——
-    /// 最短可回读表示，整数值带 `.0`（`format!("{x:?}")` 的既有口径，逐字搬迁）。
+    /// 最短可回读表示，整数值带 `.0`（`format!("{x:?}")` 的既有口径）。
     ///
     /// 期望值来源：`spike-orig-online.md` §Q2(b) 的实测错误串 `坐标[0.0,0.0,0.0]不在路网上`
     /// + `CONSENSUS.md` F2 轨迹首行的 `x` / `y` / `radian` 三列（原版原文照抄）。
@@ -833,7 +833,7 @@ mod tests {
     ///
     /// 形态与 `geom::java_float` 的非有限值分支一致（本仓已确立的先例）。
     ///
-    /// **可达性（诚实注记，T-801-11 订正）**：不可达的结论**只对协议面成立** ——
+    /// **可达性（诚实注记）**：不可达的结论**只对协议面成立** ——
     /// float 侧协议路径的值面经 [`crate::java_number::round_float`] 饱和
     /// （`NaN ⇒ 0`、`±∞ ⇒ 214748.359375`），
     /// double 侧协议路径的值来自 JSON 参数，而 `serde_json::Number` 无法表示非有限值

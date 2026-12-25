@@ -1,4 +1,4 @@
-//! 步观察者快照 seam（TD-189 / T-123A）：统一外部观察者与步内统计读取车辆状态的入口。
+//! 步观察者快照 seam：统一外部观察者与步内统计读取车辆状态的入口。
 //!
 //! **为什么需要这层**：`ResultRecorder::record_step`、`traj_diag`、`stat_edge_time_series`
 //! 与 `emit_bsms` 各自遍历 `sim.vehicles` 并各自重算 `x_y` / 方向角 / 排序；同一辆车
@@ -10,7 +10,7 @@
 //! （`stat_edge_time_series` 与 `step_ids` 外读共用；`emit_bsms` 因借用约束逐 id 直接调
 //! [`Simulator::vehicle_sample`] —— 同一底层原语；步内热路径零排序、零克隆）；
 //! 公开的 `vehicle_samples_from_step_ids()` 只是它在 `step_ids` 字段上的委托
-//! （步后外读契约，TD-199 / 批次 129）。
+//! （步后外读契约）。
 //!
 //! **默认路径不变**：几何公式未改；`traj_diag` 仍按同一字典序、同一数值范围输出；
 //! G1 逐字节是硬判据。
@@ -68,9 +68,9 @@ impl Simulator {
     /// `emit_bsms` 因借用约束逐 id 直接调 [`Self::vehicle_sample`]——同一底层原语）。
     ///
     /// **契约**：`ids` 须是 `update_vehicles` 产出的按字典序有序车队快照（`LaneIndex::ids`
-    /// 或步末写回的 `step_ids`）；本方法**不排序、不分配、不克隆**（保留 TD-183/185/189 的
+    /// 或步末写回的 `step_ids`）；本方法**不排序、不分配、不克隆**（保留
     /// `String` 回收路径）。其中不在 `vehicles` 表里的 id（本步已驶出）由
-    /// [`Self::vehicle_sample`] 的 `get` 跳过，与旧实现「只遍历在网车」逐项等价。
+    /// [`Self::vehicle_sample`] 的 `get` 跳过，与「只遍历在网车」逐项等价。
     pub(super) fn vehicle_samples_for_ids<'a>(
         &'a self,
         ids: &'a [String],
@@ -80,9 +80,9 @@ impl Simulator {
 
     /// 步后外读契约：按 `step_ids`（`step()` 末尾写回的有序快照）返回车辆样本（零排序）。
     ///
-    /// 供 `traj_diag` 等逐步全量观察者在 `step()` **之后**调用（TD-185 / 批次 124），
-    /// 不再每步 `keys()` 收集 + 排序；本方法只是 [`Self::vehicle_samples_for_ids`] 在
-    /// `self.step_ids` 上的委托（TD-199 / 批次 129），公开签名与语义不变。
+    /// 供 `traj_diag` 等逐步全量观察者在 `step()` **之后**调用，
+    /// 无需每步 `keys()` 收集 + 排序；本方法只是 [`Self::vehicle_samples_for_ids`] 在
+    /// `self.step_ids` 上的委托，公开签名与语义不变。
     pub fn vehicle_samples_from_step_ids(
         &self,
     ) -> impl Iterator<Item = VehicleSample<'_>> + '_ {

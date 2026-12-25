@@ -8,9 +8,9 @@ use serde_json::Value;
 use crate::proto_util::{fail_with, REQUEST};
 use crate::server_state::ServerState;
 
-// ============ 命令族规范表（TD-84 / T-801-01）============
+// ============ 命令族规范表 ============
 
-/// 8 个**同形**实体族臂的唯一展开点：加锁 → 调该族入口（TD-93 / 票 24）。
+/// 8 个**同形**实体族臂的唯一展开点：加锁 → 调该族入口。
 ///
 /// 存在理由：8 个实体族的臂除模块名外**逐行相同**（锁 `state.sim` → 调 `<族>_api::dispatch`），
 /// 加一族要复制 8 行样板；宏化后「加一族」= 枚举加一个变体 + 本宏调用里加一行声明。
@@ -82,9 +82,9 @@ pub(crate) enum Family {
     People,
     /// 非机动车族（`nmv_api`，5 条）
     Nmv,
-    /// 结果族（`result_api`，1 条；T-801-03 新增的第 9 族）
+    /// 结果族（`result_api`，1 条；第 9 族）
     Result,
-    /// legacy 族（`legacy_api`，11 条；从 `server.rs` 内联臂迁出）
+    /// legacy 族（`legacy_api`，11 条）
     Legacy,
 }
 
@@ -118,17 +118,17 @@ fn table_claims<T>(table: &[(&str, T)], func: &str) -> bool {
     table.iter().any(|(name, _)| *name == func)
 }
 
-/// 10 个族各自的 `COMMANDS` 命令表（T-128H 起**唯一**的命令登记处）。
+/// 10 个族各自的 `COMMANDS` 命令表（**唯一**的命令登记处）。
 ///
-/// 历史（为什么不再是 68 行手写路由表）：8 个族原先以平级钩子串在 `dispatch` 的兜底分支里，
-/// 「一条命令只属一个族」没有断言；T-801-01 加了手写 `命令名 → 族` 表 + 10 份手写认领清单 +
-/// match 臂三源比对；T-128G/H 把每个族的命令表下沉到族模块（`COMMANDS`），路由改由
-/// `Family::ALL` + [`Family::claims`] 逐族查表派生 ⇒ 手写路由表与手写清单全部删除，
+/// 唯一命令来源是 10 个族模块各自的 `COMMANDS` 命令表：路由由 `Family::ALL` +
+/// [`Family::claims`] 逐族查表派生，不再有手写 `命令名 → 族` 路由表与 10 份手写
+/// 认领清单；`Family::command_names` 也从命令表派生。
+///
 /// 「命令名只在族表出现一次」由表级断言守卫（总 68 / 每族条数 / 全局无重名）。
 impl Family {
     /// 全部 10 族（路由候选与测试枚举的唯一族清单；顺序固定）。
     ///
-    /// **由穷尽 `match` 派生**（TD-215 / 批次 141）：`match Family::Vehicle { … }` 的 or-pattern 臂
+    /// **由穷尽 `match` 派生**：`match Family::Vehicle { … }` 的 or-pattern 臂
     /// 逐个列出全部 10 个变体，新增 `Family` 变体时**本处编译失败**（non-exhaustive patterns）——
     /// 报错点正好落在注册表旁边，而不是只在 `claims` / `entry` / `command_names` / `prefix_table` 里。
     /// ⇒ `ALL` 不再是「自己证明自己」的数组字面量，而是穷尽匹配的产物。
@@ -220,9 +220,9 @@ pub(crate) fn dispatch(req: &str, state: &ServerState) -> String {
         .unwrap_or_else(|| fail_with(REQUEST, format_args!("未实现 {func}")))
 }
 
-/// 协议层不变量断言的测试模块（TD-166 / T-110D：从 `server.rs` 搬入）。
+/// 协议层不变量断言的测试模块（自扫 `protocol.rs` 源码；与传输侧运行时夹具分层）。
 ///
-/// T-128H 起不再有 10 份手写族认领清单与源码扫描 helper：`Family::command_names`（命令表
+/// 不再有 10 份手写族认领清单与源码扫描 helper：`Family::command_names`（命令表
 /// 派生）是测试侧枚举命令的唯一来源，传输侧（`server.rs` 的测试）直接经它取命令名做
 /// 端到端分派断言。**为什么保留 `pub(crate) mod tests`**：本模块的接线/表级断言需要
 /// `include_str!("protocol.rs")` 自扫源码，与传输侧的运行时夹具分层不同；`#[cfg(test)]`
@@ -231,7 +231,7 @@ pub(crate) fn dispatch(req: &str, state: &ServerState) -> String {
 pub(crate) mod tests {
     use super::*;
 
-    // ============ TD-215 / 批次 141：`Family::ALL` 注册表 ============
+    // ============ `Family::ALL` 注册表 ============
 
     /// 注册表**无重复**：`ALL` 的穷尽 `match` 只保证「每个变体都被某个臂匹配」，
     /// 不保证数组里**不重复、不缺项**。与「长度 = 变体数」合起来 ⇒ `ALL` 恰好是枚举
@@ -241,7 +241,7 @@ pub(crate) mod tests {
     /// **删一项**由类型抓（E0308），但**换一项**（长度不变、内容重复）编译器无感，而表级守卫
     /// 未必都红（某族条数翻倍、总数同时变化）。
     /// 可失败性：把数组最后一项 `Family::Legacy` 改成 `Family::Result` ⇒ 本测试点名
-    /// `Family::Result` 重复（T-141A 验收 4 实测）。
+    /// `Family::Result` 重复（实测）。
     #[test]
     fn family_all_lists_every_variant_exactly_once() {
         let mut seen = std::collections::BTreeSet::new();
@@ -253,11 +253,11 @@ pub(crate) mod tests {
 
     /// 机制自守卫：`ALL` 的 match 臂**不得退化成 `_` 通配**（`CONSENSUS.md` §8 判伪条件），
     /// 也不得退回裸数组字面量 —— 两者都会让「新增变体时编译器在此处报错」这个机制静默失效，
-    /// 而 `family_all_lists_every_variant_exactly_once` 仍然全绿（T-141B：审查 F1 实测确认）。
+    /// 而 `family_all_lists_every_variant_exactly_once` 仍然全绿（实测确认）。
     ///
     /// 判据（对 `include_str!("protocol.rs")` 自扫）：`ALL` 的声明**必须**是
     /// `= match …` 形态（不是数组字面量），且从声明到 `\n    };` 收尾之间不得出现 `_ =>`。
-    /// 扫描前先经 `src_scan::code_only` 把注释/字符串掩成空格（T-1029）⇒ 注释里写出注册
+    /// 扫描前先经 `src_scan::code_only` 把注释/字符串掩成空格 ⇒ 注释里写出注册
     /// 声明串也不会假命中（旧的「注释不得写完整声明串」约束已由掩码兜住）；`concat!` 拆分
     /// 判据字面量保留作第二道保险（新旧扫描器都不自数）。
     #[test]
@@ -276,7 +276,7 @@ pub(crate) mod tests {
         );
     }
 
-    // ============ 票 24（TD-93）：族臂宏化后的接线判据 ============
+    // ============ 族臂宏化后的接线判据 ============
     //
     // 8 个实体族臂收进 `family_dispatch!` 之后，「本文件对某族入口的字面命中数」这一判据
     // **必然恒 0**：模块名与 `::dispatch` 在源码里不再相邻（拼接发生在宏展开期）。
@@ -294,7 +294,7 @@ pub(crate) mod tests {
     ///    在这一处（顶层 `dispatch` 不直接调族入口）；
     /// 2. 只认「`族名 => 模块名`」形状且**模块名以 `_api` 结尾**的行 —— 结果族与 legacy 族是
     ///    `Result => {` / `Legacy => {`（右值是块而不是模块名）⇒ 跳过它们，这正是「非实体族手写」的形态。
-    /// 3. 锚点必须能**因删除真实定义而变红**（T-110D 判据）：本测试搬进协议模块后，
+    /// 3. 锚点必须能**因删除真实定义而变红**：本测试与协议模块同文件，
     ///    `include_str!("protocol.rs")` 会把测试自身读进来，而测试源码里也写着 `fn entry(self`
     ///    这个字面量 ⇒ 裸锚点会切到测试自己（恒绿）。故 needle 取「行首四空格 + `pub(crate)`」
     ///    这一只在定义处成立的结构特征，运行期不会与测试文本相同。
@@ -302,7 +302,7 @@ pub(crate) mod tests {
     /// 返回顺序 = 调用点顺序，**不去重**（同族写两遍由 `assert_family_wired_once` 的
     /// 「恰好 1 处」断言红，且 `unreachable_patterns` 会同时抬高 `^warning:` 计数）。
     ///
-    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）：注释里写一行 `Vehicle => x_api`
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码：注释里写一行 `Vehicle => x_api`
     /// 不会再被当成接线声明（假红/假绿都被掩掉）。
     fn family_dispatch_wiring() -> Vec<(String, String)> {
         let src = crate::src_scan::code_only(include_str!("protocol.rs"));
@@ -334,7 +334,7 @@ pub(crate) mod tests {
         wiring
     }
 
-    /// 单族接线点的**双向**判据（票 24 起取代旧的「字面命中数 == 1」）。
+    /// 单族接线点的**双向**判据（取代旧的「字面命中数 == 1」）。
     ///
     /// ① 本文件对该族入口的**直调**必须恰好 0 处 —— 8 个实体族的唯一接线途径是宏调用里的
     ///    声明；出现直调 = 绕开宏的第二条接线路径，正是旧测试要防的「同族入口两处并存」；
@@ -364,12 +364,12 @@ pub(crate) mod tests {
         );
     }
 
-    /// T-413 验收 7（AC7）第 2 条：本文件对检测器族入口的接线点**恰好 1 处**。
+    /// 本文件对检测器族入口的接线点**恰好 1 处**。
     ///
-    /// 口径同 M2 T-204（「本文件对信号族入口的字面命中数必须恰好为 1」）：防有人为了
+    /// 口径同信号族（「本文件对信号族入口的字面命中数必须恰好为 1」）：防有人为了
     /// 「确保生效」再补一个钩子/分支，导致同族入口两处并存。
     ///
-    /// **票 24 判据变更**：族臂宏化后模块名与 `::dispatch` 不再相邻，字面计数恒 0 ⇒ 判据改扫
+    /// **判据随族臂宏化调整**：模块名与 `::dispatch` 不再相邻，字面计数恒 0 ⇒ 判据改扫
     /// 声明层（宏外直调 0 处 + 宏内声明恰好 1 处），详见 `assert_family_wired_once`。
     /// 判据未被削弱：旧判据容忍 1 处直调，新判据要求 0 处直调 + 1 处声明。
     #[test]
@@ -377,37 +377,37 @@ pub(crate) mod tests {
         assert_family_wired_once("Detector", "detector_api");
     }
 
-    /// T-501a 验收 1（AC1）第 2 条：本文件对障碍物族入口的接线点**恰好 1 处**。
+    /// 本文件对障碍物族入口的接线点**恰好 1 处**。
     ///
-    /// 同 `detector_family_entry_appears_exactly_once_in_this_file` 口径（票 24 起改扫声明层：
+    /// 同 `detector_family_entry_appears_exactly_once_in_this_file` 口径（已改扫声明层：
     /// 宏外直调 0 处 + 宏内声明 1 处，理由见 `assert_family_wired_once`）。
     #[test]
     fn obstacle_family_entry_appears_exactly_once_in_this_file() {
         assert_family_wired_once("Obstacle", "obstacle_api");
     }
 
-    /// T-601b1 验收 8（AC8）第 2 条：本文件对行人族入口的接线点**恰好 1 处**。
+    /// 本文件对行人族入口的接线点**恰好 1 处**。
     ///
-    /// 同检测器族/障碍物族口径（M2 T-204 起）：防有人为了「确保生效」再补一个钩子，
-    /// 导致同族入口两处并存。票 24 起改扫声明层（宏外直调 0 处 + 宏内声明 1 处，理由见
+    /// 同检测器族/障碍物族口径：防有人为了「确保生效」再补一个钩子，
+    /// 导致同族入口两处并存。已改扫声明层（宏外直调 0 处 + 宏内声明 1 处，理由见
     /// `assert_family_wired_once`）。
     #[test]
     fn people_family_entry_appears_exactly_once_this_file() {
         assert_family_wired_once("People", "people_api");
     }
 
-    /// 验收 AC1（T-602a）第 4 条：本文件对非机动车族入口的接线点**恰好 1 处**。
+    /// 本文件对非机动车族入口的接线点**恰好 1 处**。
     ///
-    /// 同前七族口径；票 24 起改扫声明层（宏外直调 0 处 + 宏内声明 1 处，理由见
+    /// 同前七族口径；已改扫声明层（宏外直调 0 处 + 宏内声明 1 处，理由见
     /// `assert_family_wired_once`）。
     #[test]
     fn nmv_family_entry_appears_exactly_once_this_file() {
         assert_family_wired_once("Nmv", "nmv_api");
     }
 
-    // ============ 表级不变量（T-801-01 → T-128H 派生自族表）============
+    // ============ 表级不变量（派生自族表）============
     //
-    // T-128H 起协议层不再有手写 `命令名 → 族` 表与 10 份手写认领清单：唯一命令来源是 10 个
+    // 协议层不再有手写 `命令名 → 族` 表与 10 份手写认领清单：唯一命令来源是 10 个
     // 族模块各自的 `COMMANDS` 命令表（`Family::command_names` 从表派生）。
     // 这里保留三条表级不变量（总 68 / 每族条数 / 全局无重名），行为侧断言在
     // `server::tests::every_table_command_is_claimed_by_exactly_one_family` 与
@@ -500,7 +500,7 @@ pub(crate) mod tests {
     /// 表级不变量：路由由族表派生（`dispatch` 体遍历 `Family::ALL` 并逐族 `claims`），
     /// 且顶层分派**不再**用平级 `or_else` 钩子链。
     ///
-    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）：注释/字符串里写 needle
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码：注释/字符串里写 needle
     /// 既不会假红也不会假绿（旧版只靠 `concat!` 防自数，注释仍计进 `matches`）。
     ///
     /// 可失败性：把 `dispatch` 的兜底臂恢复成 7 个链式钩子 ⇒ 计数 7 ≠ 0 ⇒ 红；
@@ -535,7 +535,7 @@ pub(crate) mod tests {
         crate::src_scan::code_only(src).matches(concat!(".or", "_else(")).count()
     }
 
-    /// T-1029：`or_else` 链扫描器只认**代码**里的 needle —— 注释/字符串里的同形文本
+    /// `or_else` 链扫描器只认**代码**里的 needle —— 注释/字符串里的同形文本
     /// 既不假红（旧扫描把注释数进去），也不假绿（拿注释/串里的文本冒充违规）。
     ///
     /// 本测试源码自身就写着 `.or_else(` 字面量：它必须仍让
@@ -556,8 +556,8 @@ pub(crate) mod tests {
 
     /// AC2 第 2 条：本文件对结果族入口的**字面命中数必须恰好为 1**。
     ///
-    /// 口径同前 8 个族（M2 T-204 起）：防有人为了「确保生效」再补一个钩子/分支。
-    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）⇒ 注释/字符串里提到入口名
+    /// 口径同前 8 个族：防有人为了「确保生效」再补一个钩子/分支。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码 ⇒ 注释/字符串里提到入口名
     /// 不会虚增命中；needle 仍用 `concat!` 拼出（双保险）。
     #[test]
     fn result_family_entry_appears_exactly_once_this_file() {
@@ -570,10 +570,10 @@ pub(crate) mod tests {
         );
     }
 
-    // ============ TD-214 / 批次 140：失败前缀的中央契约清单 ============
+    // ============ 失败前缀的中央契约清单 ============
 
     impl Family {
-        /// 本族 `prefix::PREFIXES` 表（协议层契约审计的**唯一枚举点**，TD-214 / 批次 140）。
+        /// 本族 `prefix::PREFIXES` 表（协议层契约审计的**唯一枚举点**）。
         ///
         /// `match self` 对 10 个变体**穷尽**（不写 `_` 臂）：给 `Family` 新增一个变体时，
         /// 这里会编译失败而不是静默漏登记 —— 与 `claims` / `command_names` 同口径。
@@ -594,7 +594,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// 全仓协议失败前缀的**唯一契约清单**（逐字期望，TD-214 / 批次 140）。
+    /// 全仓协议失败前缀的**唯一契约清单**（逐字期望）。
     ///
     /// 新增/修改任何族前缀都必须同时改这里与那个族的 `prefix::PREFIXES` ——
     /// 这是本仓「失败串契约单一 owner」的落点。清单与各族表的并集必须**双向相等**
@@ -617,7 +617,7 @@ pub(crate) mod tests {
         "移除车辆失败：",
         "获取车辆统计信息失败：",
         "获取失败：",
-        // signal_api（4，T-140A 建表）
+        // signal_api（4）
         "获取信号灯信息失败：",
         "设置信号灯相位失败：",
         "设置信号灯相位状态失败：",
@@ -732,7 +732,7 @@ pub(crate) mod tests {
     /// 由 [`every_protocol_failure_prefix_is_registered_and_verbatim`] 判据 1 独立锁住。
     ///
     /// 可失败性：把 `road_api::prefix::PREFIXES` 的 `("GET", GET)` 改成 `("GET", "x")` ⇒
-    /// 本测试红（T-140B 的证伪实验之一）；把 nmv 的空表填上一项 ⇒ 本测试红。
+    /// 本测试红（证伪实验之一）；把 nmv 的空表填上一项 ⇒ 本测试红。
     #[test]
     fn every_family_prefix_table_matches_its_constant() {
         use crate::detector_api::prefix as detector;
@@ -816,7 +816,7 @@ pub(crate) mod tests {
         assert!(nmv_want.is_empty(), "nmv 的期望表也是空的（防上面循环写错）");
     }
 
-    // ============ TD-214 / 批次 140 T-140C：统一生产段失败串守卫 ============
+    // ============ 统一生产段失败串守卫 ============
 
     /// 本守卫的扫描目标：9 个族文件 + `protocol.rs`，各带该族 `prefix::PREFIXES` 的文本。
     ///
@@ -996,7 +996,7 @@ pub(crate) mod tests {
     ///    [`production_lines`]）。
     /// 2. 跳过空行与 `//` 注释行（文档注释大量逐字引用失败串，不跳过全是假红）；注释**之后**
     ///    的代码若还有字面量，照常判定。扫描前先经 `src_scan::mask_comments` 把注释掩成空格
-    ///    （T-1029）⇒ 注释里的 `r#"` / `'"'` 形态不再触发下面两条盲区断言（假红），
+    ///    ⇒ 注释里的 `r#"` / `'"'` 形态不再触发下面两条盲区断言（假红），
     ///    注释里的「失败」串也不会被当成生产字面量；字符串字面量**原样保留**供字面量扫描。
     /// 3. 字面量按逐字符扫提取，`concat!` 拆分同样被抓（见 [`string_literals`]）。
     /// 4. 合法归属 = 前缀表块内的 `pub const …: &str = "…";` 且文本已登记；其余「前缀形态」

@@ -1,4 +1,4 @@
-//! 仿真内核的**诊断计数**口径（批次 133 / T-133B 自 `sim.rs` 抽出）。
+//! 仿真内核的**诊断计数**口径。
 //!
 //! 五个类型 + 一张字段清单宏：`SimStats`（单步计数，字段由 `sim_stats_fields!` 生成）、
 //! `SpawnStats`（投放成败）、`EdgeStat` / `VehStats`（逐边 / 逐车累加）、
@@ -7,27 +7,27 @@
 //! （见 `sim/protocol.rs` 的 `protocol_veh_stats_iter`、`sim/history.rs`、`road_api.rs`），
 //! 改动会牵动 `proto_smoke` 与 5 份 golden 语料 —— **不是纯诊断面**。
 //!
-//! **为什么是独立 module**：`sim.rs` 原本把「仿真编排」与「诊断口径」混在一个 2489 行的
-//! 模块里，接口 56 项；诊断口径的改动（加一个计数器、改一个字段语义）与编排逻辑的改动
-//! 互不相干，却共用同一份 `pub` 面。拆出后 locality 落在本文件：新增计数器只动这里 +
-//! 决策点那一处 `+=`，`Simulator` 的接口与全部调用点零改名（`sim` 用 `pub use` 重导出）。
+//! **为什么是独立 module**：仿真编排的改动与诊断口径的改动（加一个计数器、改一个
+//! 字段语义）互不相干，却会共用同一份 `pub` 面。拆出后 locality 落在本文件：新增计数器
+//! 只动这里 + 决策点那一处 `+=`，`Simulator` 的接口与全部调用点零改名
+//! （`sim` 用 `pub use` 重导出）。
 //!
-//! **两条不变量（原样继承）**：字段顺序即 `Debug` 输出顺序（`traj_diag` 的
+//! **两条不变量**：字段顺序即 `Debug` 输出顺序（`traj_diag` 的
 //! `[stats] SimStats {...}` 按字段名/顺序比对）；每个字段单语义，不同类事件不得混装。
 
 use std::collections::{BTreeMap, HashMap};
 
 /// `SimStats` 字段的**唯一清单**：结构体声明与逐字段累加都由这一处生成。
 ///
-/// 历史上加一个计数器要改三处（struct 声明 / `step()` 里手写汇总 / 各决策点 `+=`），
-/// 漏改其中一处会得到「声明了但永远是 0」的假计数器（TD-09）。现在前两处由本宏从
+/// 加一个计数器要改三处（struct 声明 / 汇总 / 各决策点 `+=`），
+/// 漏改其中一处会得到「声明了但永远是 0」的假计数器。前两处由本宏从
 /// 同一张清单生成，只剩决策点那一处需要手写。
 ///
 /// **两条契约**：
 /// * **字段顺序即 `Debug` 输出顺序**：`traj_diag` 的 `[stats] SimStats {...}` 行与既有
 ///   stderr 比对工具按字段名/顺序识别，改序等于改诊断输出口径，须同步 `CODE_WIKI.md` §10.1。
 /// * **每个字段单语义**：不同类事件不得混装进同一个字段——混装会造出假主线
-///   （本项目第 7 轮 8 个换道计数器的教训，见 `DEV_LOG.md`）。
+///   （本项目 8 个换道计数器的教训，见 `DEV_LOG.md`）。
 macro_rules! sim_stats_fields {
     ($( $(#[$doc:meta])* $name:ident : $ty:ty ),* $(,)?) => {
         /// 单步诊断计数（用于和原版对拍时定位瓶颈，不影响仿真语义）
@@ -36,7 +36,7 @@ macro_rules! sim_stats_fields {
             $( $(#[$doc])* pub $name: $ty, )*
         }
 
-        /// 逐字段累加——与 `step()` 旧版手写的逐行 `+=` 汇总等价（等价性由单元测试锁定）。
+        /// 逐字段累加——与逐行手写的 `+=` 汇总等价（等价性由单元测试锁定）。
         impl std::ops::AddAssign<&SimStats> for SimStats {
             fn add_assign(&mut self, other: &SimStats) {
                 $( self.$name += other.$name; )*
@@ -70,7 +70,7 @@ sim_stats_fields! {
     ///
     /// 含强制分支：`getTargetLane:389-393` 只说「想去左车道」，`changeLane:87` 的
     /// `isSafeToChangeLane` 才一票否决。强制换道但左车道间隙不够的车辆步数记在这里，
-    /// **不记入 `lc_no_target`**（T-001c 重分类）。
+    /// **不记入 `lc_no_target`**。
     lc_left_unsafe: u64,
     /// 选定向右目标但被**执行闸门**的安全判定拒绝的车辆步数（口径同 `lc_left_unsafe`）
     lc_right_unsafe: u64,
@@ -79,7 +79,7 @@ sim_stats_fields! {
     lc_start_right: u64,
     /// 目标车道选不出来的车辆步数（willing 但目标选择返回「无目标」）。
     ///
-    /// T-001c 后只剩「方向不可用」这一类：强制分支的「候选不安全」改由执行闸门否决并
+    /// 只剩「方向不可用」这一类：强制分支的「候选不安全」由执行闸门否决并
     /// 计入 `lc_left_unsafe` / `lc_right_unsafe`；因此 `lc_no_target == lc_nt_mand + lc_nt_gain`
     /// 仍成立，但 `lc_nt_mand` 只数「两侧方向都不可用」。
     lc_no_target: u64,
@@ -89,7 +89,7 @@ sim_stats_fields! {
     lc_try_gain: u64,
     /// 强制分支返回「无目标」的车辆步数。
     ///
-    /// T-001c 后该分支**不再做安全过滤**，故只剩「两侧方向都不可用」一种原因。
+    /// 该分支**不做安全过滤**，故只剩「两侧方向都不可用」一种原因。
     /// 本路网实测为 0（强制换道只出现在 `edge3 lane3`，该处左邻方向可用）；
     /// 与 `lc_no_target` 的关系仍是 `lc_nt_mand + lc_nt_gain == lc_no_target`。
     lc_nt_mand: u64,
@@ -116,18 +116,18 @@ sim_stats_fields! {
     /// 逃逸规则选定的目标车道被**执行闸门**（`is_safe_to_change`，源码 `changeLane:87`）
     /// 否决的车辆步数。
     ///
-    /// `lc_esc_unsafe / (lc_esc_start + lc_esc_unsafe)` 是 `DEV_LOG.md` T-001f 的前置判据
-    /// （逃逸是否空转）。开关关闭时恒为 0。
+    /// `lc_esc_unsafe / (lc_esc_start + lc_esc_unsafe)` 是 `DEV_LOG.md` 里判断逃逸是否空转的
+    /// 前置判据。开关关闭时恒为 0。
     lc_esc_unsafe: u64,
     /// 逃逸尝试通过安全闸门但被概率闸门丢弃的次数（补全
     /// `lc_esc_unsafe / (lc_esc_start + lc_esc_unsafe)` 的分母）。
     ///
-    /// 「过了安全闸门却没发起」曾无计数器可用，于是空转比的分母缺一块，T-001f 的
-    /// 98.73% 只覆盖了被安全闸门否决的那部分。本字段单记这一种事件，**不与
+    /// 「过了安全闸门却没发起」若无计数器，空转比的分母就缺一块：98.73% 只覆盖
+    /// 了被安全闸门否决的那部分。本字段单记这一种事件，**不与
     /// `lc_esc_start` / `lc_esc_unsafe` 混装**（混装会造出假主线）。
     /// 只有 `LS_LC_ACCEL_ESCAPE=1` 时才可能非零；开关关闭（默认）时恒为 0。
     lc_esc_prob_drop: u64,
-    /// **zipper 合流站触发且压后速度 < 0.5 m/s 的车辆步数**（dwell 深度诊断，2026-12-09）。
+    /// **zipper 合流站触发且压后速度 < 0.5 m/s 的车辆步数**（dwell 深度诊断）。
     ///
     /// 背景：`rsu_mean_halting` 缺口的机理定位（`.scratch/diag-halting/`）表明，两侧停车
     /// 事件数只差 22%（493 vs 384），而 halting 样本差 3.5×，差距主因是 **dwell 深度**
@@ -144,21 +144,21 @@ sim_stats_fields! {
     /// `< 0.5` 只算「明显减速」不算「停住」。本字段按 halting 口径重记一笔，直接回答
     /// 「zipper 触发的车有多少真的进入 halting」。纯诊断计数 ⇒ 默认轨迹逐字节不变。
     ///
-    /// **判据口径（TD-171）**：停驶谓词（f32 收窄 + 严格小于，唯一实现在 `crate::halt`），
+    /// **判据口径**：停驶谓词（f32 收窄 + 严格小于，唯一实现在 `crate::halt`），
     /// 不再是旧的内联 f64 `< 0.1`；两者在 `(0.09999999776, 0.1)` 窗内不同义（见 `halt.rs` 文档）。
     zip_cap_sub_tenth: u64,
     /// 纯诊断计数：连接器入口准入（⑦ `cap_conn_admission`）触发**且**压后速度低于停驶阈值的车辆步数。
     ///
     /// `LS_CONN_GAP` 默认 0 ⇒ 默认路径本站恒不触发 ⇒ 本字段**预期恒 0**；非 0 说明有配置泄漏。
     /// 用途：证伪「连接器准入是否在默认下产生 halting dwell」。
-    /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄，TD-171）。
+    /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄）。
     conn_adm_sub_tenth: u64,
     /// 纯诊断计数：**真在连接器内**（`v.conn.is_some()`）且本步速度链终值低于停驶阈值的车辆步数。
     ///
     /// 这是「连接器内 dwell 累计」的主诊断落点——默认路径下 ⑦⑧ 两站都关，
     /// 连接器内唯一会作用的速度约束是跟驰（`own_leader` 经 `conn_leader` / `conn_tail_progress`
     /// 选出的缺口）。halting 判据 `speed < 0.1`（`tools/flow_compare.py:161`）。
-    /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄，TD-171）。
+    /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄）。
     conn_follow_sub_tenth: u64,
     /// 纯诊断计数：连接器驻留实验（⑧ `conn_hold_hit`）命中的车辆步数。
     ///
@@ -170,11 +170,11 @@ sim_stats_fields! {
     /// 即 `cap_zip` 输出 `min(链上当前速度, 虚拟前车速度)` 而非合流跟驰值的那些样本。
     /// 停驶帧数取 `Vehicle::ped_stopped_frame_count`（原版停稳计时器，**上一帧结算后**的值）。
     ///
-    /// 用途（`DEV_LOG.md`〈批次 50B〉）：**判负归因的唯一凭据**——没有它就无法区分
+    /// 用途（`DEV_LOG.md`）：**判负归因的唯一凭据**——没有它就无法区分
     /// 「规则零生效」与「生效但指标不动」。纯诊断计数：只影响 `[stats]` 输出，不参与任何
     /// 行为分支 ⇒ 默认轨迹逐字节不变（G1 背书）；且开关默认 0 ⇒ 默认恒 0。
     zip_release_hit: u64,
-    /// 速度链诊断（批次 57）：统计车辆步数（`chain_base_centi` / `chain_final_centi` 的分母）。
+    /// 速度链诊断：统计车辆步数（`chain_base_centi` / `chain_final_centi` 的分母）。
     ///
     /// 与 `chain_base_centi`、`chain_final_centi`、`chain_cut_steps` 一起回答一个问题：
     /// **「终值比跟驰公式低约 0.67 m/s」是链上某站压的，还是 ⓪ 基准本身就不是那条公式**。
@@ -249,16 +249,16 @@ pub struct VehStats {
 /// 坑族（`DEV_LOG.md` 各轮否证清单），故内部一律 `i64`，输出时再转回一位小数的浮点文本
 /// （转换属协议层，不在本模块）。
 ///
-/// **桶粒度 = 10 Hz**（不是整秒）：开放项 O2 由 T-301 原版在线实测钉死 ——
+/// **桶粒度 = 10 Hz**（不是整秒）：开放项 O2 由原版在线实测钉死 ——
 /// `timeVehicleAverageSpeed` 30 s 产生 **300 个键、0 个整秒键**，键值形如
 /// `0.2 / 0.7 / 3.6 / 19.2`（`tools/golden/m3_roads.json` 的 `open_items.O2`）。
 /// 因为 `currentTime` 在步内取值，10 Hz 步长下每步一个键。
 ///
-/// **体量事实（如实记录，本票不做裁剪）**：三张表都**全量累积、不淘汰**——原版就是如此
+/// **体量事实（如实记录，本模块不做裁剪）**：三张表都**全量累积、不淘汰**——原版就是如此
 /// （`EdgeStatisticsDto` 的三个 `HashMap` 从不 remove）。10 Hz ⇒ 每小时每边 36,000 个键，
 /// 3700 s 训练约 **37,000 键/边**（本路网 5 条边 ≈ 18.5 万条记录）。`traj_diag` 是离线
 /// 诊断工具、不通过 socket 查询，不受影响；`serve` 模式下客户端**确实请求**这几个属性时
-/// 才付出序列化代价。限流/裁剪不属本票范围（原版无此行为）。
+/// 才付出序列化代价。限流/裁剪不做（原版无此行为）。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct EdgeTimeStats {
     /// `timeEntranceVehicleCount`：时间桶 → 该桶内**投放**到本边的车辆数。
@@ -286,7 +286,7 @@ pub struct EdgeTimeStats {
 mod tests {
     use super::*;
 
-    /// **重导出契约**（T-133B）：五个类型经 `crate::sim::*` 仍可解析 —— 搬走 module 后
+    /// **重导出契约**：五个类型经 `crate::sim::*` 仍可解析 —— 独立成子模块后
     /// 全仓既有路径零改名。这里按**绝对路径**构造，路径一旦断掉就是编译错误而非运行失败。
     #[test]
     fn types_resolve_through_the_sim_reexport() {
@@ -338,7 +338,7 @@ mod tests {
 
     /// `AddAssign<&SimStats>` 由 `sim_stats_fields!` 宏生成；这里只抽检 4 个代表字段的累加
     /// （本 module 的轻量自检）。**全部字段**的逐字段等价由既有
-    /// `src/sim/tests.rs::add_assign_is_equivalent_to_hand_written_fieldwise_sum`（T-705）锁住。
+    /// `src/sim/tests.rs::add_assign_is_equivalent_to_hand_written_fieldwise_sum` 锁住。
     #[test]
     fn add_assign_touches_every_field() {
         let mut acc = SimStats::default();

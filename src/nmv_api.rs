@@ -1,4 +1,4 @@
-//! 非机动车族（NMV）的协议层：5 条命令（T-917D 起随运行时绑定切换成功/未绑定两条路径）。
+//! 非机动车族（NMV）的协议层：5 条命令（随运行时绑定切换成功/未绑定两条路径）。
 //!
 //! - 路网 `<nonMotorizedVehicles>` 为空 ⇒ `Simulator::nmv()` 为 `None` ⇒ 全部命令在完成
 //!   外层参数校验后回 `请求失败：非机动车运行管理器尚未绑定`（原版 `NonMotorRuntimeRegistry`）。
@@ -23,7 +23,7 @@
 //! |---|---|---|---|
 //! | `attributes` 形态串 | `attributes必须是列表`（`ClientRequest:1853-1862`，外层助手） | 行人族的形态串（`…不是列表类型`，Impl 内层） | 两个**不同层**的不同串，是两个原版函数 |
 //! | 整数取值面 | `Number.intValue()`：**向零截断** + 饱和（`:1831-1840`） | `Integer.parseInt`：只收整值浮点 | `7.5` 在原版 NMV 是 `7`、在行人族是错 |
-//! | 数值精度 | `double`（原版形参就是 `double`） | `float` 窄化（`finite_f32_param`） | 本轮票面明定「NMV 不窄化 f32」 |
+//! | 数值精度 | `double`（原版形参就是 `double`） | `float` 窄化（`finite_f32_param`） | 契约明定「NMV 不窄化 f32」 |
 
 use serde_json::Value;
 
@@ -34,15 +34,15 @@ use crate::sim::Simulator;
 
 /// 失败串的唯一前缀（`请求失败：`，全角冒号；与 `server.rs` 兜底及各族 `prefix::REQUEST` 同前缀）。
 ///
-/// **T-801-09a 起改为 `pub use`**（原为 4 份逐字副本之一，TD-51 第二阶段收敛）：
-/// 常量本体在 [`crate::proto_util::REQUEST`]，本模块只做再导出 ⇒ 调用点
-/// `prefix::REQUEST` **一字未改**（本文件 7 处 `fail_with(prefix::REQUEST, ..)`）。
+/// **经 `pub use` 再导出**：常量本体在 [`crate::proto_util::REQUEST`]，本模块只做再导出，
+/// 不保留第二份副本 ⇒ 调用点 `prefix::REQUEST` **一字未改**
+/// （本文件 7 处 `fail_with(prefix::REQUEST, ..)`）。
 pub(crate) mod prefix {
     pub use crate::proto_util::REQUEST;
 
     /// **全族前缀表**：本族**没有族内前缀**（5 条命令的唯一失败出口是 [`REQUEST`] +
     /// 「尚未绑定」内层串，见 [`unbound`]）⇒ 表为空。协议层契约审计用它区分
-    /// 「本族确实无族内前缀」与「忘了写表」（TD-214 / 批次 140）。
+    /// 「本族确实无族内前缀」与「忘了写表」。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
     /// 枚举本表；生产构建不编译它 ⇒ 用 `#[cfg(test)]`，不需要 `allow(dead_code)`。
@@ -68,11 +68,11 @@ fn get_non_motor_id_list(_params: &Value, sim: &Simulator) -> String {
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源。
 ///
 /// 2 条读命令取 `&Simulator`，3 条写命令取 `&mut Simulator`（入队外部增删移）。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
-    // 零校验：即使传 `{"x":"bad"}` 也必须回未绑定串，不得回参数错（票面 AC6）。
+    // 零校验：即使传 `{"x":"bad"}` 也必须回未绑定串，不得回参数错。
     ("getNonMotorIdList", CommandHandler::Read(get_non_motor_id_list)),
     ("getSingleNonMotorInfo", CommandHandler::Read(get_single_non_motor_info)),
     ("addNonMotorXY", CommandHandler::Write(add_non_motor_xy)),
@@ -267,12 +267,12 @@ fn string_value(value: Option<&Value>) -> Result<(), &'static str> {
     }
 }
 
-/// 「取 id → 类型校验 → 渲染前缀」的**唯一实现**（TD-83）：四条命令的 id 面收敛于此。
+/// 「取 id → 类型校验 → 渲染前缀」的**唯一实现**：四条命令的 id 面收敛于此。
 ///
-/// ## 收敛掉的四段逐字同形副本
+/// ## 四条命令共用的 id 面
 ///
 /// `getSingleNonMotorInfo` / `addNonMotorXY` / `moveSingleNonMotor` / `removeNonMotor`
-/// 原来各自写一遍这三行：
+/// 四条命令的 id 面都经本函数，不再各自复制这三行：
 ///
 /// ```ignore
 /// let id = first_present(params, "nonMotorId", "non_motor_id");
@@ -307,11 +307,11 @@ fn request_id_text(params: &Value) -> Result<String, String> {
 /// （Java `intValue()`）；非数字 ⇒ 本仓自定串 `nonMotorTypeId不是数字类型`（D3 面，原版该输入
 /// 抛 `NumberFormatException` ⇒ 关连接 ⇒ 协议面不可观测）。
 ///
-/// ## 只保留参数层语义，数值核心已收归 [`proto_util::java_int_value`]（TD-82）
+/// ## 只保留参数层语义，数值核心已收归 [`proto_util::java_int_value`]
 ///
-/// 本函数原含一份与 `proto_util` **逐行同形**的算术副本
-/// （成因：T-602a 把 `proto_util` 定为只读 ⇒ 被迫复制，与 TD-64 同源）。
-/// TD-82 把数值核心升格为 [`proto_util::java_int_value`] 后，本函数只剩**两件自己的事**：
+/// 数值核心由 [`proto_util::java_int_value`] 提供（与 `proto_util` 共用同一算术实现），
+/// 本函数不再保留逐行同形的算术副本；参数层语义留在本函数，只剩下面
+/// 参数层语义留在本函数，数值核心的算术与饱和规则由 `java_int_value` 单一定义。
 ///
 /// 1. **缺失 / 显式 null ⇒ `缺少整数参数`**（原版该函数第一行就是 `if (value == null) throw`，
 ///    而实参是 `parameter.get(...)` ⇒ 缺键与显式 null 不可区分，必须同串）；
@@ -333,7 +333,7 @@ fn int_value(value: Option<&Value>) -> Result<i32, String> {
 
 /// `doubleValue(v)`（`:1842-1851`）：缺失 ⇒ `缺少数值参数`；非数字/非有限 ⇒ `{key}不是数字类型`。
 ///
-/// **不做 f32 窄化**：原版形参是 `double`（票面「高不确定实现点」#6），与行人族的
+/// **不做 f32 窄化**：原版形参是 `double`，与行人族的
 /// `proto_util::finite_f32_param` 刻意不同。
 fn double_value(value: Option<&Value>, key: &str) -> Result<f64, String> {
     let Some(v) = value.filter(|v| !v.is_null()) else {
@@ -356,7 +356,7 @@ fn double_value(value: Option<&Value>, key: &str) -> Result<f64, String> {
 ///
 /// ⚠ **与行人族刻意不同**：行人族的取属性是 Impl 内层、**没有 null 特判**（`instanceof List`
 /// 对 null 为假）⇒ 它的 `attributes: null` 落的是**形态错**串，不是缺参数串。两串形态相近但是
-/// **两个原版函数**的产物，票面「高不确定实现点」#2 明令不得抽公共 helper，也不得互相「对齐」。
+/// **两个原版函数**的产物，不得抽公共 helper，也不得互相「对齐」。
 fn list_value(value: Option<&Value>) -> Result<&Vec<Value>, &'static str> {
     let Some(v) = value.filter(|v| !v.is_null()) else {
         return Err("缺少attributes参数");
@@ -416,8 +416,8 @@ mod tests {
     /// 本条助手从**字符串**起步，与 socket 侧的 `serde_json::from_str` 同路径。
     ///
     /// `server::dispatch` 是**私有**的（`src/server.rs:180`），故这里复刻它的解码两步：
-    /// `clientRequestFunction` → 命令名、`clientRequestParameter` → 参数对象 ——
-    /// 与该函数第 8 个 `.or_else` 钩子调 [`dispatch`] 时**完全一致**。
+    /// `clientRequestFunction` → 命令名、`clientRequestParameter` → 参数对象。
+    /// 调用本族入口时的参数形态与 `server::dispatch` 解码后一致。
     fn socket_ask(frame: &str) -> String {
         let parsed: Value = serde_json::from_str(frame).expect("帧体必须是合法 JSON");
         let func = parsed["clientRequestFunction"].as_str().expect("必须给 clientRequestFunction");
@@ -430,7 +430,7 @@ mod tests {
     ///
     /// `json!({})` 对需要参数的 4 条会回参数错 —— 本条只锁「被认领」这件事，
     /// 终态应答（带全参）由 `nmv_commands_always_report_unbound` 锁。
-    /// 命令集合取自命令表 [`COMMANDS`]（T-128G 起唯一认领处）。
+    /// 命令集合取自命令表 [`COMMANDS`]（唯一认领处）。
     /// 可失败性：漏接任一臂 ⇒ 走 `server::dispatch` 的 `请求失败：未实现 <func>` 兜底 ⇒ 红。
     #[test]
     fn nmv_commands_are_all_claimed() {
@@ -648,13 +648,13 @@ mod tests {
         );
     }
 
-    /// 四条消费 `nonMotorId` 的命令在**同一坏 id**下必须回**同一串**（TD-83 的机制锁）。
+    /// 四条消费 `nonMotorId` 的命令在**同一坏 id**下必须回**同一串**（机制锁）。
     ///
     /// ## 为什么需要这条
     ///
-    /// 本文件原有四段**逐字同形**的「取 id → 判字符串 → 拼前缀」块（`getSingleNonMotorInfo` /
-    /// `addNonMotorXY` / `moveSingleNonMotor` / `removeNonMotor` 各一份，第五条命令落地时必然
-    /// 再复制一段）。四份副本的问题是**行为可以悄悄分叉**：任一处漏掉 `请求失败：` 前缀、
+    /// 四条消费 `nonMotorId` 的命令（`getSingleNonMotorInfo` / `addNonMotorXY` /
+    /// `moveSingleNonMotor` / `removeNonMotor`）共享同一段「取 id → 判字符串 → 拼前缀」
+    /// 逻辑。四处复制的问题是**行为可以悄悄分叉**：任一处漏掉 `请求失败：` 前缀、
     /// 或把 `null` 单独拆一支走别的串，该命令的回答就与其余三条不一致，而单条命令的既有断言
     /// 只钉自己那一串，**分叉本身没有断言**。本条把四条命令的 id 面绑成一个不可分的整体。
     ///
@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(ask("getNonMotorIdList", json!({"nonMotorId": 1})), "请求失败：非机动车运行管理器尚未绑定");
     }
 
-    /// T-917D：已绑定路径覆盖 5 条命令成功/错误、JSON 形态与入队落地。
+    /// 已绑定路径覆盖 5 条命令成功/错误、JSON 形态与入队落地。
     #[test]
     fn nmv_bound_commands_success_and_error_paths() {
         let mut sim = bound_sim();
@@ -1001,7 +1001,7 @@ mod tests {
         assert_eq!(empty, "请求失败：非机动车运行管理器尚未绑定", "空数组仍是合法列表");
     }
 
-    /// T-917D：已绑定路径的 add/move/remove 均先完成外层参数校验，再触及运行时。
+    /// 已绑定路径的 add/move/remove 均先完成外层参数校验，再触及运行时。
     #[test]
     fn nmv_bound_write_commands_keep_outer_validation_before_id_parse() {
         let mut sim = bound_sim();

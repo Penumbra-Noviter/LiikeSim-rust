@@ -1,4 +1,4 @@
-//! NMV 完整复刻的纯几何与受力层（TD-232 / T-917A）。
+//! NMV 完整复刻的纯几何与受力层。
 //!
 //! 逐项对应原版 `nmvsim`：
 //! - `NVMDataInitUtils` + `RoadNetwork`：输入路段末两点直达段 → `rdConnector` 曲线段 →
@@ -1146,6 +1146,6 @@ mod tests {
 
     #[test]
     fn external_add_move_remove_queue_order_is_in_runtime_tests() {
-        // 队列行为由 T-917B 运行时测试覆盖；本模块只锁路径与受力。
+        // 队列行为由运行时测试覆盖；本模块只锁路径与受力。
     }
 }

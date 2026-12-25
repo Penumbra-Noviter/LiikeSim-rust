@@ -28,12 +28,12 @@ mod demand;
 /// RSU / VSL / BSM 子系统（`mod vsl`；定义在 `src/sim/vsl.rs`，详见该文件头）。
 mod vsl;
 
-/// 无线信道子系统（`src/sim/wireless.rs`，批次 224 / ADR-30：模式/独立随机流/事件时钟/PHY 上行判决；
+/// 无线信道子系统（`src/sim/wireless.rs`，ADR-30：模式/独立随机流/事件时钟/PHY 上行判决；
 /// 默认 Ideal 不进入 ⇒ 默认路径逐字节不变）。
 mod wireless;
 pub use self::wireless::WirelessMode;
 
-/// M3 无线通信底座（`src/sim/wireless_mac.rs`，批次 229 / T-1010：`phy_mac` 模式的全节点注册、
+/// M3 无线通信底座（`src/sim/wireless_mac.rs`，`phy_mac` 模式的全节点注册、
 /// 应用与 MAC 定时、通信事件时钟；只在 `PhyMac` 激活 ⇒ `Ideal`/`Phy` 逐字节不变）。
 mod wireless_mac;
 pub use self::wireless_mac::PhyMacStats;
@@ -41,10 +41,10 @@ pub use self::wireless_mac::PhyMacStats;
 /// LC2013 换道子系统（`mod lane_change`；定义在 `src/sim/lane_change.rs`，详见该文件头）。
 mod lane_change;
 
-/// 内核协议视图 / 命令 seam（`src/sim/protocol.rs`，TD-187 整块收口；详见该文件头）。
+/// 内核协议视图 / 命令 seam（`src/sim/protocol.rs`；详见该文件头）。
 mod protocol;
 
-/// 步观察者快照 seam（`src/sim/observer.rs`，TD-189 统一 x_y/方向角/排序；详见该文件头）。
+/// 步观察者快照 seam（`src/sim/observer.rs`，统一 x_y/方向角/排序；详见该文件头）。
 mod observer;
 
 /// 车道占用索引与前车查询（`src/sim/lane_index.rs`；详见该文件头）。
@@ -74,27 +74,27 @@ pub use self::vehicle::{
     Bsm, Conn, Landing, LaneChange, RouteEdge, SpawnHold, Vehicle, VehicleParams,
 };
 
-/// 视图快照只读投影（批次 139 / T-139A–C：`StaticView` + `FrameView`，供 GUI 消费；
+/// 视图快照只读投影（`StaticView` + `FrameView`，供 GUI 消费；
 /// 详见该文件头）。它是 `sim` 的**后代模块** ⇒ 可直读父模块私有字段，不扩 `Simulator`
 /// 的字段可见性；默认路径不调用 ⇒ G1 逐字节不变。
 pub mod view;
 
-// 批次 125 / T-125B（C2）之后，`first_seen_candidates` / `lane_change_allowance` /
-// `pick_lane_candidate` / `LaneTieBreak` 的唯一消费点已随 `preferred_change_lane` 落回
-// `lane_change.rs` 内部 ⇒ 父模块不再需要它们。
-// 批次 125 / T-125C（C3）之后，`LcVehicle` 的泛型约束也随前车查询搬进 `lane_index.rs`。
+// `first_seen_candidates` / `lane_change_allowance` /
+// `pick_lane_candidate` / `LaneTieBreak` 的唯一消费点在 `lane_change.rs` 内部
+// ⇒ 父模块无需导入它们。
+// `LcVehicle` 的泛型约束随前车查询定义在 `lane_index.rs`。
 use self::lane_index::LaneIndex;
-// 批次 126 / T-126C（TD-195）之后，合流表与连接器索引收进 `sim/zipper.rs` 的 `MergeControl`：
+// 合流表与连接器索引在 `sim/zipper.rs` 的 `MergeControl`：
 // 父模块只持有那一个子结构，`merges` / `conn_index` 不再平铺在 `Simulator` 上。
 use self::zipper::MergeControl;
 
-/// [`Simulator::rsu_status`] 的返回类型（TD-169）：子模块是私有的，但公共方法的返回类型必须能命名。
+/// [`Simulator::rsu_status`] 的返回类型：子模块是私有的，但公共方法的返回类型必须能命名。
 pub use self::vsl::{
     rsu_set_speed_limit, try_rsu_set_speed_limit, RsuSetSpeedLimitError, RsuStatus,
     VslVehicleState, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
 };
-// LC2013 的 9 个 `LC_*` 常量已归位 `src/sim/lane_change.rs`（批次 128 / T-128C，TD-198）：
-// 它们是「换道子系统」的常量，生产读点 9/9 都在那里。`SEEN_DISTANCE` 已归位
+// LC2013 的 9 个 `LC_*` 常量位于 `src/sim/lane_change.rs`：
+// 它们是「换道子系统」的常量，生产读点 9/9 都在那里。`SEEN_DISTANCE` 位于
 // `src/sim/follow.rs`（跟驰公式 `free_speed_at` 与投放判据 `entry_clear` 共用的前视距离）。
 /// 绿灯 3 s 前瞻的阈值（秒）。
 ///
@@ -154,7 +154,7 @@ const DEFAULT_ENTRY_ZONE_M: f64 = 15.0;
 /// `isAvailableDepartureForVehicle` 的 15 m 门槛）里的车都还在排队起步，给它一个更小的余量
 /// 相当于让入口段比干线更早放出间距。
 ///
-/// **实测（2026-11-25 第 5 轮扫描，扫描表见 `PROJECT_REFERENCE.md` §3.2「`entry_gap_extra = 2.0 m`」）**：
+/// **实测（扫描表见 `PROJECT_REFERENCE.md` §3.2「`entry_gap_extra = 2.0 m`」）**：
 /// 入口余量 5.0（= 与干线一致，即旧行为）→ 在网 42.67 / 停车 340 / 注入 0.617；
 /// 2.0 → 在网 44.00 / 停车 384 / 注入 0.622 / merge 11.27 / ramp 9.47（8 项验收过 5 项）；
 /// 1.5 → ramp 8.85 破护栏；1.0 → merge 10.58 破护栏；2.5 → 停车 361 仍达标但 lane_changes 出界。
@@ -162,10 +162,10 @@ const DEFAULT_ENTRY_ZONE_M: f64 = 15.0;
 ///
 /// **未解出**：入口 dwell 并不随之改善（p50 仍 2.40 s，原版 2.00 s），新车首样本速度也没有
 /// 上升（5.17 vs 旧 5.73，原版 7.06）——说明「投放瞬间被紧急减速压回去」那条因果**不足以**
-/// 解释 dwell 差（与第 4 轮 `LS_INIT_SPEED=7.1` 的否证同向）。这个余量目前只是经验标定点。
+/// 解释 dwell 差（与 `LS_INIT_SPEED=7.1` 的否证同向）。这个余量目前只是经验标定点。
 const DEFAULT_ENTRY_GAP_EXTRA: f64 = 2.0;
 
-/// 「车辆出生（入网）」的**差异入参**（批次 128 / T-128E）。
+/// 「车辆出生（入网）」的**差异入参**。
 ///
 /// 两个出生来源（外部注入 [`Simulator::insert_external_vehicle`] / 自然投放
 /// `sim::demand::commit_natural_spawn`）**只显式传各自不同的项**；[`Vehicle`] 27 个字段的
@@ -199,7 +199,7 @@ struct BirthArgs<'a> {
 /// 于是「形状随机」不会与「需求泊松采样」互相扰动（`CONSENSUS.md` §3-b）。
 ///
 /// `pub(crate)`：障碍物形状生成（`crate::obstacle::rock_polygon`）要用它。
-/// **不得**在障碍物模块里复制第二份实现（票面「不得使用」第 1 条）。
+/// **不得**在障碍物模块里复制第二份实现。
 pub(crate) fn lcg(rng: &mut u64) -> f64 {
     *rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     (*rng >> 33) as f64 / (1u64 << 31) as f64
@@ -214,17 +214,17 @@ pub(crate) fn lcg(rng: &mut u64) -> f64 {
 /// `new_with_config` 与 `reset()` 都用本常量 ⇒ 「命令序列 → 形状」一一对应。
 const OBSTACLE_RNG_SEED: u64 = 0x0B57_AC1E_5DEE_0001;
 
-// `DEFAULT_SIM_SEED` / `parse_seed` 已搬到 `config.rs`（批次 134 / T-134A，TD-210）：
+// `DEFAULT_SIM_SEED` / `parse_seed` 定义在 `config.rs`：
 // 它们是 `SimConfig::seed` 的解析概念。这里只重导出维持既有路径与测试可见面。
 
-// 诊断计数口径已搬到 `stats.rs`（批次 133 / T-133B）：`SimStats` 家族的声明、
+// 诊断计数口径定义在 `stats.rs`：`SimStats` 家族的声明、
 // 字段清单宏与累加实现都在那里。这里只做**重导出**，让 `crate::sim::SimStats`
 // 这类既有路径零改名。
 mod stats;
 pub use self::stats::{EdgeStat, EdgeTimeStats, SimStats, SpawnStats, VehStats};
 
 pub struct Simulator {
-    // 字段可见性（T-134D / TD-208）：**全部字段私有**（仅 `sim.rs` 与本模块后代可访问）。
+    // 字段可见性：**全部字段私有**（仅 `sim.rs` 与本模块后代可访问）。
     // 外部读面只走显式方法：bin 的 6 个只读访问器（`net()` / `time()` / `dt()` /
     // `vehicles()` / `stats()` / `spawn_stats()`）、协议侧 `protocol_*` 访问器、
     // 以及 `#[cfg(test)]` 的测试访问器（`sim/test_support.rs`）。
@@ -245,8 +245,8 @@ pub struct Simulator {
     /// 位移段钩子 [`Self::sample_capture_points`] 第一步就 `is_empty()` 返回，
     /// 不建表、不碰任何车辆字段。
     ///
-    /// 私有字段（T-134D / TD-208）：协议层经 `protocol_*` 访问器读取（T-413 起的
-    /// `detector_api` 取「按秒原语」）；同 crate 测试经 `test_detector*`。
+    /// 私有字段：协议层经 `protocol_*` 访问器读取（`detector_api` 取「按秒原语」）；
+    /// 同 crate 测试经 `test_detector*`。
     detector: DetectorTable,
     /// 障碍物状态表（落石的**追加式列表** + 按 id 取值的视图）。
     ///
@@ -259,7 +259,7 @@ pub struct Simulator {
     /// 不碰任何车辆字段 ⇒ 轨迹逐字节不变。表本身也**不进任何排序键**：落石没有动力学，
     /// 不参与跟驰/换道/合流。
     ///
-    /// 私有字段（T-134D / TD-208）：协议层经 `protocol_*` 访问器读取（T-501a 起的
+    /// 私有字段：协议层经 `protocol_*` 访问器读取（
     /// `obstacle_api` 读列表长度与按 id 取三属性）。
     obstacles: ObstacleTable,
     /// 行人状态表（socket 加进来的外部行人 + 待落地的加人队列）。
@@ -275,7 +275,7 @@ pub struct Simulator {
     /// ⇒ 不碰 `time`/`rng`/车辆表 ⇒ 轨迹逐字节不变（`CONSENSUS.md` §4）。
     ///
     /// **全限定路径**：本字段只在这里与 `new_with_config` 各出现一次，为它加一行 `use`
-    /// 会多出一个「语句位」（票面 DoD：本票 `src/sim.rs` 只允许 4 处改动）。
+    /// 会多出一个「语句位」。
     people: crate::people::PeopleTable,
     /// 非机动车运行时（`<nonMotorizedVehicles>` 非空时绑定；空输入为 `None`，保持未绑定契约）。
     nmv: Option<crate::nmv_runtime::NmvRuntime>,
@@ -289,7 +289,7 @@ pub struct Simulator {
     time: f64,
 
     /// 步内偏移 timeStep：当前整秒内的已流逝时间（`[0, 1)`）；跨过整秒时保留超出 1 s 的
-    /// 余量（非整除步长如 0.3/0.6 不能清零，否则时钟漂移，TD-282）。
+    /// 余量（非整除步长如 0.3/0.6 不能清零，否则时钟漂移）。
     time_step: f64,
     /// 本步是否刚跨过整秒边界（1 Hz 相位判据；不能再用 `time_step == 0` 判断，因为余量会保留）。
     whole_second_tick: bool,
@@ -297,7 +297,7 @@ pub struct Simulator {
     vehicles: HashMap<String, Vehicle>,
     /// 上一步完成后的有序车辆 id 快照（`update_vehicles` 产出的 `LaneIndex::ids`，按字典序）。
     ///
-    /// **只作步后外读契约与下一拍回收源**（TD-199 / 批次 129）：
+    /// **只作步后外读契约与下一拍回收源**：
     /// - 写点只有一处 —— `step()` 末尾（把 `update_vehicles` 返回的快照写回）；步内同一步
     ///   的消费者（`emit_bsms` / `stat_edge_time_series`）收**显式 `&[String]` 参数**，
     ///   **不得读本字段**；
@@ -307,10 +307,10 @@ pub struct Simulator {
     /// - 其中可能含**本步已驶出**的 id（`apply_motion` 只摘 `vehicles`、不动本字段），
     ///   消费方按 `vehicles.get` 跳过（`vehicle_samples_for_ids` 已如此过滤）；
     /// - 下一拍 `update_vehicles` 开头 `mem::take` 作 `build_lane_index_with_ids` 的
-    ///   `String` 回收源（TD-183/185/189：零克隆、零重排序）。
+    ///   `String` 回收源（零克隆、零重排序）。
     step_ids: Vec<String>,
     next_id: u64,
-    /// **RSU / VSL / BSM 三个互锁子系统的全部状态**（TD-162 / T-110B）。
+    /// **RSU / VSL / BSM 三个互锁子系统的全部状态**。
     ///
     /// 字段（RSU 目标限速 / 是否广播 / 末次广播值 / 末次广播时刻、BSM 缓冲区 / 末序号 /
     /// 首可读序号、VSL 区间边界 / 上游表、车型共享限速表 / 车型基础限速表 / VSL 锁存表 /
@@ -318,23 +318,23 @@ pub struct Simulator {
     /// 字段数与方法数**以该文件为准**，此处不抄数字）；读写这些状态的方法也在那个文件的
     /// `impl Simulator` 块里。
     ///
-    /// 私有字段（T-134D / TD-208）：协议层只经 [`Self::rsu_status`] / [`Self::bsms_after`] /
+    /// 私有字段：协议层只经 [`Self::rsu_status`] / [`Self::bsms_after`] /
     /// [`Self::has_vsl_zone`] / [`Self::type_max_speed`] 等方法读写，**不伸手改字段**
     /// （`VslControl` 的字段是 `pub(super)`，同 crate 其它模块读不到）。子结构本身不新开 `pub` 面。
     vsl: VslControl,
-    /// 无线通信子系统状态（批次 224 / ADR-30：模式、独立 RNG、在途到达事件、阴影缓存）。
+    /// 无线通信子系统状态（ADR-30：模式、独立 RNG、在途到达事件、阴影缓存）。
     ///
     /// 构造来自 `SimConfig.wireless_mode` / `wireless_seed`；`reset()` 走整对象重建 ⇒
     /// 在途事件/缓存与 RNG 自动复位。默认 `Ideal` 下 `emit_bsms` 不进入本结构。
     wireless: WirelessControl,
-    /// M3 无线通信底座状态（批次 229 / T-1010 / `phy_mac`）：节点注册、定时流与通信事件时钟。
+    /// M3 无线通信底座状态（`phy_mac`）：节点注册、定时流与通信事件时钟。
     ///
     /// 构造来自 `SimConfig.wireless_mode` / `wireless_seed`；非 `PhyMac` 时为空壳（零事件、
     /// 零 RNG 消费）。`reset()` 走整对象重建 ⇒ 节点/事件/计数/RNG 自动复位。
     wireless_mac: WirelessMacControl,
     demands: Vec<DemandSource>,
     rng: u64,
-    /// 合流控制状态（批次 126 / T-126C，TD-195）：`merges`（合流点表）与 `conn_index`
+    /// 合流控制状态：`merges`（合流点表）与 `conn_index`
     /// （连接器四元组 → `net.connectors` 下标）一起住在 `sim/zipper.rs` 的 [`MergeControl`]。
     ///
     /// 两表**只由 `net` 推导**：`new_with_config` 建一次，`reset()` 不重建（全程不改 `net`）。
@@ -342,7 +342,7 @@ pub struct Simulator {
     stats: SimStats,
     /// 需求层诊断（注入成败计数）
     spawn: SpawnStats,
-    /// **全部 `LS_*` 开关 / 标定参数的唯一持有者**（TD-55）。
+    /// **全部 `LS_*` 开关 / 标定参数的唯一持有者**。
     ///
     /// 此前这里把这些字段逐字段镜像成 24 个同名 `pub` 字段（另有 1 个私有镜像），构造时
     /// 写 25 行 `cfg.` 拷贝；构造之后除测试外零写入点 ⇒ 那 25 个字段只是访问路径的中间层。
@@ -376,14 +376,14 @@ pub struct Simulator {
     /// 都已持有合法边号，非法边号会落到「访问器查不到 ⇒ 返回空」而不是 panic。
     edge_time_stats: BTreeMap<i32, EdgeTimeStats>,
     /// 车道动态覆盖层（`setLaneSpeedLimit` / `setLaneOpen` /
-    /// `setLaneVehicleTypeRestriction` 三条命令的写入落点，T-302 交付的数据结构）。
+    /// `setLaneVehicleTypeRestriction` 三条命令的写入落点）。
     ///
     /// **旁挂而非就地改 `net`**：原版 `simulationRestart` → `Scene.clear()` →
     /// `Directory.clear()` 会丢掉全部写入，`reset()` 必须同样清空（[`Self::reset`]），
     /// 因此默认值不能存两份（`CONSENSUS.md` §3.7 / §4）。默认空表 ⇒ `LaneOverlay`
     /// 的三个读访问器走 `is_empty()` 快路径，一次 map 查找都不做 ⇒ 不进动力学、
-    /// 不改轨迹（G1 护栏）。运行时接线（`lane_open` / `lane_admissible` 消费本表）
-    /// 是 T-306 的活，本票只负责「持有 + 复位」。
+    /// 不改轨迹（G1 护栏）。运行时消费点（`lane_open` / `change_target_admissible` /
+    /// `hop_admissible`）读覆盖层；本模块只负责「持有 + 复位」。
     lanes: crate::lane_state::LaneOverlay,
 }
 
@@ -399,16 +399,16 @@ pub struct Simulator {
 /// 停车事件数）与原版对齐。可用 `LS_MIN_GAP_EXTRA=<m>` 覆盖后重测。
 ///
 /// **值的历史**（两次都是「补偿对象变了才重标定」，不是随手调参）：
-/// 1. 2026-11-25：设为 **5.0**。当时的补偿对象是「源码字面间距下本实现落进拥堵分支」。
-/// 2. 2026-12-14 批次 75：改为 **3.5**。`adjustSpeed` 复刻被证明是原版死代码（零调用点）
-///    并默认关闭后，它原先压住的速度回来了，5.0 变成过度补偿（在网 43.27，出带下界 45.7）。
+/// 1. 设为 **5.0**。当时的补偿对象是「源码字面间距下本实现落进拥堵分支」。
+/// 2. 改为 **3.5**。`adjustSpeed` 复刻被证明是原版死代码（零调用点）
+///    并默认关闭后，它压住的速度恢复，5.0 变成过度补偿（在网 43.27，出带下界 45.7）。
 ///    重扫（`PROJECT_REFERENCE.md` §3.1 表 B）显示 2.5–3.5 区间都能到 5/7，取 3.5 是因为
 ///    `halting/stop/ramp/merge/inject` 五项的**余量最大**（不是单点撞带）。
 const DEFAULT_MIN_GAP_EXTRA: f64 = 3.5;
 
 /// 入口门控对新投放车辆的豁免窗口（秒）。**默认 0（关闭），勿开启**。
 ///
-/// 历史：2026-11-25 曾根据「原版新车 2 s 不挡入口」的推断引入此窗口，随后用
+/// 历史：曾根据「原版新车 2 s 不挡入口」的推断引入此窗口，随后用
 /// `tools/transfer_semantics.py` 证伪了该推断（原版源路段投放车 `is_transfer` 恒 0，
 /// `is_transfer=1` 是「已在下游连接器上」）。本实现的新车直接放在 pos=0，
 /// 开窗会让同车道两车重叠投放：实测 `LS_ENTRY_FREE_S=1/2` 把系统打死
@@ -416,7 +416,7 @@ const DEFAULT_MIN_GAP_EXTRA: f64 = 3.5;
 /// 保留字段仅为实验开关与负结论留痕。
 const DEFAULT_ENTRY_FREE_S: f64 = 0.0;
 
-/// **速度约束链的一次求值上下文**（TD-45 seam）。
+/// **速度约束链的一次求值上下文**（速度链 seam）。
 ///
 /// 把「本车这一步的全部输入」收成**只读快照**，于是链上每一站都能写成
 /// `fn(&self, &SpeedChainCtx, …) -> Option<f64>`（只回答「要不要限速、限到多少」），
@@ -443,7 +443,7 @@ struct SpeedChainCtx<'a> {
     index: &'a LaneIndex,
 }
 
-// 配置值对象与环境变量解析已搬到 `config.rs`（批次 133 / T-133C）：`SimConfig`、
+// 配置值对象与环境变量解析在 `config.rs`：`SimConfig`、
 // 布尔开关三态解析（`env_flag` / `env_flag_default_on`）与 CLI 实参校验
 // （`validate_dt` / `parse_dt_arg` / `parse_port_arg`）都在那里。这里只做**重导出**，
 // 让 `crate::sim::SimConfig` 这类既有路径零改名。
@@ -452,8 +452,8 @@ pub use self::config::{
     parse_dt_arg, parse_port_arg, validate_dt, SimConfig, DEFAULT_SIM_SEED,
 };
 
-// `env_flag` / `env_flag_default_on` / `parse_seed` 原先只在 `sim::tests` 直呼并在此重导出；
-// 批次 134 / T-134E 把它们的测试归位到 `sim/config.rs` 的 `mod tests` 后不再需要重导出。
+// `env_flag` / `env_flag_default_on` / `parse_seed` 的测试在 `sim/config.rs` 的
+// `mod tests` 内，因此这里不再重导出。
 
 /// 「本步是否有位移」的判据下界（米）。本步位移 `step_len = next_speed × dt` **不超过**
 /// 它 ⇒ 视作没动，位移段采集点不产样本。
@@ -466,9 +466,9 @@ pub use self::config::{
 const MIN_MOVE_FOR_SAMPLE: f64 = 0.01;
 
 /// `time_step` 累加器判定「整秒边界」的容差：`time_step >= 1.0 - WHOLE_SECOND_EPS` 时
-/// 保留超出 1 s 的余量（残余小于本容差归零）并推进 1 s（TD-282）。
+/// 保留超出 1 s 的余量（残余小于本容差归零）并推进 1 s。
 ///
-/// **单一来源**（`td-cleanup` 期末四轴 Falsify 轴）：这个数此前在 [`Simulator::step`] 里写成裸
+/// **单一来源**：这个数此前在 [`Simulator::step`] 里写成裸
 /// `1e-9` 字面量，而 [`validate_dt`] 的上界要判「单步累加够不够得到阈值」——
 /// 两处各写一份就会出现口径漂移：`dt < 1.0` 看似严格，但 `dt = 0.999999999` 恰好等于
 /// `1.0 - 1e-9`，单步即达阈值 ⇒ 仍每步跨界。提成常量后两侧同源。
@@ -477,11 +477,11 @@ pub const WHOLE_SECOND_EPS: f64 = 1e-9;
 /// 本步是否真的挪了动（`step_len > MIN_MOVE_FOR_SAMPLE`）。
 ///
 /// 旧写法是裸比较 `step_len <= 0.01` 的早退；抽出具名谓词后，读者不必再自行换算
-/// 「守卫判的位移量」与「实际采样区间宽」这两个不同的量（TD-71）。
+/// 「守卫判的位移量」与「实际采样区间宽」这两个不同的量。
 ///
 /// 负值（倒车/数值噪声）与 `0.0` 都判「没动」。
 ///
-/// **`NaN` 上两者不等价，且方向相反（TD-100）**：
+/// **`NaN` 上两者不等价，且方向相反**：
 ///
 /// | 输入 | 旧守卫 `step_len <= 0.01` | 本谓词 `has_moved` | 后果 |
 /// |---|---|---|---|
@@ -491,7 +491,7 @@ pub const WHOLE_SECOND_EPS: f64 = 1e-9;
 /// 本谓词是「动了才采」的许可（假 ⇒ 跳过）。所以 `NaN` 的采样行为在这里分家 ——
 /// 断言 `has_moved(NaN) == false` 锁的是**新语义**，不能当成「与旧行为一致」。
 ///
-/// **当前为何不可达**：[`validate_dt`] 已把非有限 `dt` 堵在入口（波次 B 审核 F2），
+/// **当前为何不可达**：[`validate_dt`] 已把非有限 `dt` 堵在入口，
 /// `step_len = next_speed × dt` 不会再是 `NaN`。唯一剩余来源是**进程内构造**
 /// （例如直接写 `Vehicle.speed` 为非有限值，绕过 `dt` 校验）。
 /// 若将来出现别的 `NaN` 来源，这里「旧式仍会采、新式静默跳过」的口径不一致就会暴露 ——
@@ -503,7 +503,7 @@ fn has_moved(step_len: f64) -> bool {
 impl Simulator {
     /// 生产入口：读进程环境变量（`SimConfig::from_env`）后构造。
     ///
-    /// 25 个开关的读取已全部搬进 `SimConfig`，本函数只剩一行委托。**签名保持不变**，
+    /// 25 个开关的读取全部在 `SimConfig`，本函数只剩一行委托。**签名保持不变**，
     /// 因此全仓 149 处调用点（含 `server.rs` 的生产路径）零改动。
     pub fn new(net: Network, dt: f64) -> Self {
         Self::new_with_config(net, dt, &SimConfig::from_env())
@@ -551,7 +551,7 @@ impl Simulator {
             merge_control,
             stats: SimStats::default(),
             spawn: SpawnStats::default(),
-            // 配置**整对象持有**，不再逐字段拷贝（TD-55）：`Simulator` 读配置只有一个路径。
+            // 配置**整对象持有**（不逐字段拷贝）：`Simulator` 读配置只有一个路径。
             cfg: cfg.clone(),
             departed_tick: Vec::new(),
             arrived_tick: Vec::new(),
@@ -591,17 +591,17 @@ impl Simulator {
     /// 把本步的增量计数并入累计计数（逐字段累加）。
     ///
     /// 等价于宏清单里每个字段各写一行 `self.stats.f += delta.f`；由
-    /// `AddAssign<&SimStats>` 唯一承载，避免「清单加字段、汇总处漏改」造成恒 0 计数（TD-09）。
+    /// `AddAssign<&SimStats>` 唯一承载，避免「清单加字段、汇总处漏改」造成恒 0 计数。
     fn merge_stats(&mut self, delta: &SimStats) {
         self.stats += delta;
     }
 
     /// 回到初始状态（`simulationRestart`）。
     ///
-    /// **单源重建（T-112D / TD-165）**：`reset()` 不再手工逐项复位字段，而是用同一份
+    /// **单源重建**：`reset()` 不手工逐项复位字段，而是用同一份
     /// `net` / `dt` / `cfg` 重建一个全新的 `Simulator`（[`Self::new_with_config`]）整体替换自己 ——
     /// 「回合初态」只有一个定义处：**新增回合态字段只改 `new_with_config`，这里自动覆盖**
-    /// （TD-167 把 `VslControl` 收成 `Default` + `reset()`，本票把整机收成同一纪律）。
+    /// （`VslControl` 用 `Default` + `reset()`，整机采用同一纪律）。
     /// 旧实现手工清约 20 项（历史上 M1 漏 5 字段、M3 漏 4 项），漏登记即跨回合污染。
     ///
     /// 等价性：本函数不改 `net` ⇒ `type_class_name` / `merge_control`（`merges` + `conn_index`）
@@ -616,7 +616,7 @@ impl Simulator {
     /// `build_vsl_zone()` 重建车型上限表，M1 的三张新表默认为空。
     /// `traj_diag` 不调用 `reset()`，故默认轨迹 hash 不受影响。
     ///
-    /// **M3 补全（T-303，`CONSENSUS.md` §3.7）**：清空路段时间序列表
+    /// **M3 补全（`CONSENSUS.md` §3.7）**：清空路段时间序列表
     /// （[`Self::edge_time_stats`]）与车道覆盖层（[`Self::lanes`]）。源码依据
     /// `SimulationScene.simulationRestart → clear() → Director.clear()` 清掉
     /// `edgeDtoHashMap`/`edgeDtoToLaneDto`，`initSprite()` 从 XML 模型重建 entity `Lane`
@@ -633,7 +633,7 @@ impl Simulator {
     ///
     /// 协议层（`crate::obstacle_api::add_obstacle`）经它落地：内核把私有种子
     /// [`Simulator::obstacle_rng`] 借给 `ObstacleTable::push_rock` ⇒ 形状确定性可控，
-    /// 而种子本身不出现在协议面（票面契约 B）。
+    /// 而种子本身不出现在协议面。
     ///
     /// `center` 是入口已 `as f32 as f64` 窄化的屏幕坐标；`size` 同理，只作形状生成输入、
     /// 不入任何回传字段（`CONSENSUS.md` §3-h / §1.3）。
@@ -645,12 +645,12 @@ impl Simulator {
     ///
     /// 逆向事实（docs/03 §1）：`当前时刻 = time + timeStep`。这里直接以
     /// `time`（已跨过的整秒数）+ `time_step`（当前秒内余量）计算，并保留 4 位小数；
-    /// 余量跨秒时保留超出部分 ⇒ 任意合法步长的累计时刻准确（TD-282）。
+    /// 余量跨秒时保留超出部分 ⇒ 任意合法步长的累计时刻准确。
     pub fn current_time(&self) -> f64 {
         ((self.time + self.time_step) * 1e4).round() / 1e4
     }
 
-    /// 路网只读视图（bin 诊断用；替代原 `sim.net` 直读；批次 134 / T-134D）。
+    /// 路网只读视图（bin 诊断用；替代原 `sim.net` 直读）。
     pub fn net(&self) -> &Network {
         &self.net
     }
@@ -691,7 +691,7 @@ impl Simulator {
         &self.spawn
     }
 
-    /// **停驶/数量统计的候选集（按路段）—— 唯一候选集定义（TD-178）**：该边上的路段相位车。
+    /// **停驶/数量统计的候选集（按路段）—— 唯一候选集定义**：该边上的路段相位车。
     ///
     /// 判据 = `v.edge == edge && v.on_road_phase()`（相位判据的唯一读出点是
     /// [`Vehicle::on_road_phase`]）。对应原版 `VehicleContainer.laneVehicleNum[edge]`：
@@ -700,14 +700,14 @@ impl Simulator {
     ///
     /// **不得把 `lane` 过滤并进本函数**（也不得让路段统计改用 [`Self::cars_on_lane`]）：
     /// 越界 `lane` 可达（`move_vehicle_to` 不校验 `lane`），并进 lane 会让这类车被**静默漏计**
-    /// —— 那是比重复一份判据更坏的回归（见 TD-178 的独立验证证据）。
+    /// —— 那是比重复一份判据更坏的回归（见 `DEV_LOG.md` 的独立验证证据）。
     pub(crate) fn cars_on_edge(&self, edge: i32) -> impl Iterator<Item = &Vehicle> {
         self.vehicles
             .values()
             .filter(move |v| v.edge == edge && v.on_road_phase())
     }
 
-    /// **停驶/数量统计的候选集（按边 + 车道）—— 唯一候选集定义（TD-178）**：
+    /// **停驶/数量统计的候选集（按边 + 车道）—— 唯一候选集定义**：
     /// 等于 [`Self::cars_on_edge`] 再加 `lane` 过滤（`cars_on_lane ⊂ cars_on_edge`）。
     ///
     /// 判据 = `v.edge == edge && v.lane == lane && v.on_road_phase()`，与收敛前
@@ -724,7 +724,7 @@ impl Simulator {
     /// 时间序列属性的**时间桶**（内部键）。
     ///
     /// 原版键是 `Float.valueOf(currentTime)`，`currentTime = time + timeStep`
-    /// （`Director.getCurrentSimulationTime`）。开放项 O2 由 T-301 原版在线实测钉死：
+    /// （`Director.getCurrentSimulationTime`）。开放项 O2 由原版在线实测钉死：
     /// 键是 **10 Hz 浮点**（30 s ⇒ 300 键、0 个整秒键，键值形如 `0.2 / 0.7 / 19.2`）⇒
     /// 桶号 = `round(current_time * 10)`。
     ///
@@ -766,7 +766,7 @@ impl Simulator {
             self.signals.phase_change();
         }
         // `update_vehicles` 产出本步的有序车队快照；同一步的 `emit_bsms` /
-        // `stat_edge_time_series` 显式接收该切片（TD-199 / 批次 129），不再经字段传值。
+        // `stat_edge_time_series` 显式接收该切片，不再经字段传值。
         let fleet_ids = {
             let _g = crate::prof::guard(crate::prof::UPDATE_VEHICLES);
             self.update_vehicles()
@@ -775,8 +775,8 @@ impl Simulator {
             let _g = crate::prof::guard(crate::prof::EMIT_BSMS);
             self.emit_bsms(&fleet_ids);
         }
-        // 无线事件时钟（批次 224 / ADR-30）：PHY 模式下把本步到达的 BSM 事件按到达序交付；
-        // PhyMac（M3 / T-1010）同步全节点并推进通信事件时钟到 `current_time() + dt`；
+        // 无线事件时钟（ADR-30）：PHY 模式下把本步到达的 BSM 事件按到达序交付；
+        // PhyMac（M3）同步全节点并推进通信事件时钟到 `current_time() + dt`；
         // Ideal 模式为空操作（`is_phy()` / `is_active()` 早退），默认路径逐字节不变。
         self.flush_wireless();
         // 最后一步写每步的速度/加速度时间序列（原版 `SimulationScene.simulationStep:157`
@@ -798,7 +798,7 @@ impl Simulator {
             }
         }
         // 步末写回字段：此后才对外可读（`vehicle_samples_from_step_ids` 的步后外读契约），
-        // 同时是下一拍 `update_vehicles` 开头 `mem::take` 的 `String` 回收源（TD-183/199）。
+        // 同时是下一拍 `update_vehicles` 开头 `mem::take` 的 `String` 回收源。
         self.step_ids = fleet_ids;
     }
 
@@ -848,7 +848,7 @@ impl Simulator {
     ///
     /// 调用方负责先做校验（车型/重复 id/边/车道定序看命令层）；本函数不返回错误。
     ///
-    /// 出生登记委托 [`Self::birth_vehicle`]（批次 128 / T-128E：两个来源共用唯一出生入口）。
+    /// 出生登记委托 [`Self::birth_vehicle`]（两个来源共用唯一出生入口）。
     pub fn insert_external_vehicle(&mut self, id: &str, params: &VehicleParams, landing: Landing) {
         self.birth_vehicle(BirthArgs {
             id,
@@ -861,14 +861,14 @@ impl Simulator {
             speed: params.norm_speed,
             last_speed: 0.0,
             params: *params,
-            // 外部注入车起算保持期（TD-16：原版前 4 步保持初速、第 5 步才加速）。
+            // 外部注入车起算保持期（原版前 4 步保持初速、第 5 步才加速）。
             spawn_hold: SpawnHold::Injected(INJECT_SPAWN_HOLD_STEPS),
             // 外部注入车**不写 `entrance_t`、不记入场计数**（见上）
             entrance_t: None,
         });
     }
 
-    /// **车辆出生的唯一入口**（批次 128 / T-128E）：[`Vehicle`] 27 个字段的公共默认值
+    /// **车辆出生的唯一入口**：[`Vehicle`] 27 个字段的公共默认值
     /// 收敛在此处；两个出生来源（外部注入 [`Self::insert_external_vehicle`] / 自然投放
     /// `sim::demand::commit_natural_spawn`）经 [`BirthArgs`] 只显式传差异项。
     ///
@@ -877,7 +877,7 @@ impl Simulator {
     /// 2. `vehicles.insert(id, Vehicle { … })`；
     /// 3. `departed_tick.push(id)`（「本步出发」增量，`ChangeVehicleState.addVehicle` 同
     ///    `departVehicle` 的记录点）；
-    /// 4. 历史统计登记委托 [`Self::record_birth`]（批次 130 / T-130C）：`veh_stats` 条目出生即建；
+    /// 4. 历史统计登记委托 [`Self::record_birth`]：`veh_stats` 条目出生即建；
     ///    `args.entrance_t = Some(t)` 时写 `edges[edge].entrance_t` 并记 `timeEntranceVehicleCount`；
     ///    外部注入传 `None` ⇒ 两处都不写。
     ///
@@ -950,15 +950,15 @@ impl Simulator {
     //
     // 覆盖层（[`crate::lane_state::LaneOverlay`]）的三个读访问器本身是惰性求值的
     // 「有覆盖就用、否则用默认」，因此**默认路径（空覆盖层）下三个谓词恒 `true`** ——
-    // 这是 G1 逐字节的结构性前提（票面 AC4）。
+    // 这是 G1 逐字节的结构性前提。
     //
-    // 为什么是**三层**而不是一层（票面「核心设计」表，逐条源码依据）：
+    // 为什么是**三层**而不是一层（逐条源码依据）：
     // 原版对「关闭车道」的三种反应确实不同 —— 出发拦、换道目标不拦、下一跳拦
-    // （T-301 的 O5 原版在线实测 + 源码逐行重核，见 `tools/golden/m3_roads.json`
+    // （O5 原版在线实测 + 源码逐行重核，见 `tools/golden/m3_roads.json`
     // `open_items.O5`）。合并成一个谓词只能靠哨兵值区分，反而更难读，故按源码事实拆三层。
 
     /// `(edge, lane)` 是否是**真实存在**的车道（边存在 且 `lane` 在 `Road.lane_numbers` 里）。
-    /// **委托** [`crate::geom::lane_exists`]（TD-52：全库唯一判据；原先此处自带区间口径）。
+    /// **委托** [`crate::geom::lane_exists`]（全库唯一判据）。
     /// 签名与语义（「车道存在吗」）不变 ⇒ `lane_open` / `change_target_admissible` / `hop_admissible` 一行不动。
     fn lane_exists(&self, edge: i32, lane: i32) -> bool {
         self.net
@@ -971,7 +971,7 @@ impl Simulator {
     ///
     /// 消费点：出发车道选择（[`Self::try_spawn`]）、换道方向的**当前车道**
     /// （[`Self::preferred_change_lane`] 与主决策链 `lc_forced_intent` /
-    /// `has_safe_change_target` 传 `lane_change_allowance` 前，TD-150）。
+    /// `has_safe_change_target` 传 `lane_change_allowance` 前）。
     ///
     /// 源码依据（两条都只看 `isAvailable`，**不查** `disallowedVehicleTypeNoList`）：
     /// - `LaneDto.isAvailableDepartureForVehicle:90-103`：`!isAvailable() || isEmergencyLane()`
@@ -1007,14 +1007,14 @@ impl Simulator {
         self.lane_exists(edge, lane) && !self.lanes.is_banned(edge, lane, type_id)
     }
 
-    // 入口占位判据 `entry_clear` 与初速判据 `safe_init_speed` 已归位 `src/sim/demand.rs`
-    // （批次 128 / T-128D）：生产调用点只在需求投放路径（`try_spawn` / `try_spawn_planned`）。
+    // 入口占位判据 `entry_clear` 与初速判据 `safe_init_speed` 位于 `src/sim/demand.rs`：
+    // 生产调用点只在需求投放路径（`try_spawn` / `try_spawn_planned`）。
 
     // ------------------------------------------------------------ 主推进循环
 
     /// 单车物理步的主推进（阶段次序即行为契约）；**返回本步按字典序的有序车队 id 快照**
     /// （`LaneIndex::ids`），由 `step()` 显式传给 `emit_bsms` / `stat_edge_time_series`
-    /// 并在步末写回 `self.step_ids`（TD-199 / 批次 129；本函数不再自己写字段）。
+    /// 并在步末写回 `self.step_ids`（本函数不再自己写字段）。
     fn update_vehicles(&mut self) -> Vec<String> {
         {
             let _g = crate::prof::guard(crate::prof::UV_VSL_SWITCH);
@@ -1026,7 +1026,7 @@ impl Simulator {
             self.build_lane_index_with_ids(recycle)
         };
         // `build_lane_index` 已按字典序产出 `ids`（并作为每条车道占位的 rank 空间），
-        // 直接借用即可 —— 不再每步另做一次 keys 克隆 + 排序（批次 117 / TD-183）。
+        // 直接借用即可 —— 无需每步另做一次 keys 克隆 + 排序。
         let ids = &index.ids;
 
         // 1) 换道决策（LC2013）——可能开启新的换道
@@ -1051,7 +1051,7 @@ impl Simulator {
 
         // 3) 计算下一步速度（单车速度链在 `sim/chain.rs`：`evaluate_speed_chain`）
         // `Vec<Option<f64>>` 按 `ids` 下标存取（速度循环与位移循环遍历同一 `ids`）：
-        // 免掉每车步一次 `String` 克隆 + 哈希插入/查找（批次 115）。
+        // 免掉每车步一次 `String` 克隆 + 哈希插入/查找。
         let mut next_speed: Vec<Option<f64>> = vec![None; ids.len()];
         let mut stats_delta = lc_stats;
         {
@@ -1078,8 +1078,8 @@ impl Simulator {
             self.advance_lane_changes();
         }
         // `LaneIndex::ids` 作为本步有序快照返回给 `step()`：同一步的 `emit_bsms` /
-        // `stat_edge_time_series` 显式接收它（TD-199 / 批次 129），步末再写回
-        // `self.step_ids` 供步后外读与下一拍 `String` 回收（批次 117 / TD-183）。
+        // `stat_edge_time_series` 显式接收它，步末再写回
+        // `self.step_ids` 供步后外读与下一拍 `String` 回收。
         index.ids
     }
 
@@ -1144,7 +1144,7 @@ impl Simulator {
                 //
                 // 「剩余绿灯时间」（本相位剩余秒 + 下一相位对同灯位为绿时其 `duration`）
                 // 是**信号模块的语义值**：本函数只问「那盏灯还剩多少秒」，不再摸相位内部
-                // 映射（TD-44：计算归属 [`IntersectionTable::remaining_green_time`]）。
+                // 映射（计算归属 [`IntersectionTable::remaining_green_time`]）。
                 // 3 s 阈值本身是**门控策略**，留在内核（`GREEN_LOOKAHEAD_SECONDS`）——
                 // seam 只回答「剩多少秒」，不回答「要不要停」。
                 //
@@ -1177,8 +1177,8 @@ impl Simulator {
         })
     }
 
-    // BSM 读面（`last_bsm_sequence` / `first_available_bsm_sequence`）已移入
-    // `src/sim/vsl.rs` 的 `impl Simulator`，与写面（`emit_bsms` / `trim_bsms`）相邻（TD-177）。
+    // BSM 读面（`last_bsm_sequence` / `first_available_bsm_sequence`）位于
+    // `src/sim/vsl.rs` 的 `impl Simulator`，与写面（`emit_bsms` / `trim_bsms`）相邻。
 
     pub fn vehicle_count(&self) -> usize {
         self.vehicles.len()

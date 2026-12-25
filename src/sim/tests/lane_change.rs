@@ -1,8 +1,8 @@
-    /// **TD-54 的验收点**：「无目标」的记账能脱离 `Simulator` 单测。
+    /// **决策 seam 的验收点**：「无目标」的记账能脱离 `Simulator` 单测。
     ///
     /// 逐个原因断言三件事：① `lc_nt_mand + lc_nt_gain` **恰好 +1**（公开恒等式的左半边）；
     /// ② 恰好**一个**细分原因计数器 +1；③ 其它子计数器不动（防止一个原因串记两处）。
-    /// 这条测试不需要构造任何路网/车辆 —— 它正是 TD-54 抱怨的「决策逻辑离不开 `step()`」的反例。
+    /// 这条测试不需要构造任何路网/车辆 —— 它正是「决策逻辑离不开 `step()`」这一问题的反例。
     #[test]
     fn account_lc_no_target_keeps_public_identity() {
         // (原因, 期望 lc_nt_mand, 期望 lc_nt_gain, 期望 both_blocked, 期望 dir_not_allowed)

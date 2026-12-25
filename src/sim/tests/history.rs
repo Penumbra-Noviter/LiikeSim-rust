@@ -1,4 +1,4 @@
-    /// T-130C：`record_birth` 的 `entrance_t = None` 只建「曾出现」条目，不写边进入时刻、
+    /// `record_birth` 的 `entrance_t = None` 只建「曾出现」条目，不写边进入时刻、
     /// 不记 `timeEntranceVehicleCount`；`Some(t)` 才写 entrance_t 并让同桶计数 +1（再投同桶 ⇒ 2）。
     #[test]
     fn history_record_birth_entrance_count_only_with_timestamp() {
@@ -16,7 +16,7 @@
         assert_eq!(sim.time_entrance_vehicle_count(1).get(&bucket), Some(&2), "同桶逐次 +1");
     }
 
-    /// T-130C：`record_vehicle_samples` 只遍历显式 id 切片（不在切片内的车不产生本步样本）。
+    /// `record_vehicle_samples` 只遍历显式 id 切片（不在切片内的车不产生本步样本）。
     #[test]
     fn history_record_vehicle_samples_use_explicit_ids_slice() {
         let mut sim = Simulator::new(straight_net(1, 300.0, 2, 0.0), 0.1);
