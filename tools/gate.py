@@ -1448,7 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="CI 干净克隆：doc_sync 跳过 gitignored 的 runs/ 引用存在性校验")
     ap.add_argument("--skip-private-docs", action="store_true",
-                    help="CI 干净克隆：doc_sync 跳过 gitignored 的内部开发文档")
+                    help="（兼容保留）doc_sync 跳过 PRIVATE_DOCS/devlog 缺失检查；开发文档已入库，正常无需使用")
     ap.add_argument("--expect-g1", default=G1_SHA256, help="覆盖 G1 期望哈希（可失败性实测）")
     ap.add_argument("--expect-g1-bytes", type=int, default=G1_BYTES,
                     help="覆盖 G1 期望字节数（可失败性实测）")

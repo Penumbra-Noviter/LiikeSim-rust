@@ -160,7 +160,7 @@ class TestWiki(TestCase):
         repo = Path(__file__).resolve().parent.parent
         devlog = repo / "devlog"
         if not devlog.is_dir():
-            self.skipTest("clean clone has no gitignored devlog/")
+            self.skipTest("no devlog/ directory")
         missing = [f"devlog/{p.name}" for p in sorted(devlog.glob("*.md"))
                    if f"devlog/{p.name}" not in doc_sync.DOCS]
         self.assertEqual(missing, [])

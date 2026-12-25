@@ -39,7 +39,7 @@
 - **上限**：单一文档 **≤ 2000 行 且 ≤ 100 KB**（行数或字节任一超限即列入分卷候选；两个条件不叠加判定）。
 - **分卷目的地**：`devlog/`（历史节，按年代）· `reference/`（项目事实的长表）· `wiki/`（技术明细与机器表格）。
 - **分卷三铁律**：
-  1. **正文逐字搬移**，不改写、不重排、不摘要（私有文档 `AGENTS.md` / `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `devlog/` **不在 Git 内**，归档由 `devlog/` 归档文件 + 本地快照备份共同承担；tracked 文档的变更可另用 `git log -p` 查）；
+  1. **正文逐字搬移**，不改写、不重排、不摘要（全部开发文档自 2026-12-25 起入库，变更可用 `git log -p` 查；`devlog/` 归档文件 + 本地快照仍保留原文以便检索核对）；
   2. **编号锚不变**：`§4 #N`、`§2.N`、`## 批次 N`、`#N` 等既有编号在目标文件里保持同一数值 ⇒ **引用不必改写**。原文件不再为已归档节保留「编号 + 标题」索引表（2026-12-19 修正：该表随历史增长会反超体量阈值）——`DEV_LOG.md` 的索引表只留现行节，已归档批次的索引行在 `devlog/INDEX.md`；`reference/` / `wiki/` 分卷仍保留原编号索引（如 §4 编号表）；
   3. 每份归档文件头部写一行「自何处分卷、编号是否变化、索引在哪」。
 - **分卷后验证（机械）**：搬走的每一段正文必须在目标文件里**逐字可命中**；原文件只剩索引与指针；跨文件引用（如 `CODE_WIKI.md §2.10`）统一改写成「`wiki/socket-api.md` + 原编号」。
@@ -49,8 +49,8 @@
 
 - **现行区**：维护节 + 最新批 + 必要的指针/索引行（已归档批次的索引行在 `devlog/INDEX.md`；`LS_*` 开关登记历史已迁入 `devlog/2026-12-private-history.md`，`AGENTS.md` §4 只留规则与指针）。
 - **滚动阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档，原文件只留现行节/指针与 `devlog/INDEX.md` 指针；未超阈值不动作。**全局硬上限仍是 §2.1 的 2000 行 / 100 KB**（日志先滚动、参考文档到硬顶才分卷）。
-- **压缩前先归档**：任何滚动/压缩前必须先把原文**逐字**迁入 `devlog/` 归档卷（`DEV_LOG.md` 等私有文档不在 Git 内，`git log -p` 查不到其历史；本地快照可另存备份，但不替代 `devlog/`）。**不按新字数标准回溯压缩既有历史**。
-- **归档区**：`devlog/` 归档卷清单与索引以 `devlog/INDEX.md` 为准（不在此抄固定卷数/最新批次号）。**检索顺序**：`devlog/INDEX.md` → 对应归档卷；tracked 文档可用 `git log -p`，私有文档（`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md`）历史只能查 `devlog/` 与本地备份。
+- **压缩前先归档**：任何滚动/压缩前必须先把原文**逐字**迁入 `devlog/` 归档卷（开发文档已入 Git，`git log -p` 可追溯；本地快照可另存备份，但不替代 `devlog/`）。**不按新字数标准回溯压缩既有历史**。
+- **归档区**：`devlog/` 归档卷清单与索引以 `devlog/INDEX.md` 为准（不在此抄固定卷数/最新批次号）。**检索顺序**：`devlog/INDEX.md` → 对应归档卷；开发文档入库后可用 `git log -p` 查 2026-12-25 起的变更，更早历史以 `devlog/` 归档卷与本地备份为准。
 - **每节含**：动机 / 改动 / 实测表 / **否证清单** / 预测偏差；数字只写一处（验收状态归 `PROJECT_REFERENCE.md` §2）。
 
 ### 2.3 `CODE_WIKI.md`
@@ -75,13 +75,13 @@
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`
 
 - 生命周期与滚动规则由本节承载（AI 执行边界见 `AGENTS.md`；机械判据 = `scripts/pool_cleanup_check.py`，挂 pre-commit，候选区节名 `## 技术债候选区`）：
-  - **`TO-TICKETS.md`**：活跃表只留当前工单（禁止 ✅/❌ 滞留）；完成即移入「已完成归档」（每批一行/要点，验证流水写 `DEV_LOG.md`）；完整批次节如需移除，**先逐字迁 `devlog/` 归档再在原处改折叠索引**；历史归档索引 ≤60 行，超限先把最旧行迁 `devlog/` 归档再移出（本文件不在 Git 内，不靠删除）。
+  - **`TO-TICKETS.md`**：活跃表只留当前工单（禁止 ✅/❌ 滞留）；完成即移入「已完成归档」（每批一行/要点，验证流水写 `DEV_LOG.md`）；完整批次节如需移除，**先逐字迁 `devlog/` 归档再在原处改折叠索引**；历史归档索引 ≤60 行，超限先把最旧行迁 `devlog/` 归档再移出（文档已入 Git，仍按先归档后移出处理）。
   - **`TECH_DEBT.md`**：候选区只留开放条目（📝 待立项 / 🔄 进行中）；处置后整行移出候选区（详情写 `DEV_LOG.md`）；关闭项压缩为「复核关闭」单行摘要（≤60 行，超限先迁 `devlog/` 归档再移出）；处置记录按日期分节（保留最近 2 节，更早先迁 `devlog/` 归档再移出）。**保留 `## 技术债处置记录` 标题以维持 `pool_cleanup_check` 的 legacy 模式**——删掉会切 simplified 模式，需同票显式处理。
 - 门禁已校验的细节（候选区状态、复核关闭表 J1/J2/J3、活跃表状态、历史归档索引上限、表格列数、脚注编号）由 `scripts/pool_cleanup_check.py` 承担，本文件只留规则与挂载概述（见 §四）。
 
 ### 2.6 记录与写作文书约定（面向未来）
 
-- 普通批次 `DEV_LOG.md` 记录 **100–300 字**（复杂变更按需展开）；工单归档每批一行/要点，验证流水交 `DEV_LOG.md`。压缩/移出前**必须先逐字迁 `devlog/`**（私有文件无 Git 历史）。
+- 普通批次 `DEV_LOG.md` 记录 **100–300 字**（复杂变更按需展开）；工单归档每批一行/要点，验证流水交 `DEV_LOG.md`。压缩/移出前**必须先逐字迁 `devlog/`**（保留可检索原文；即使有 Git 历史也不替代归档）。
 - **代码注释**只解释行为、源码依据、标定/兼容性约束、风险、为什么必须如此；**不记录工单号/批次/日期/搬移流水**（source basis 与测试可失败性说明不算工单流水）；公共函数保留契约/源码依据，类型签名已表达的不重述；写盘/并发/恢复须写清副作用与失败行为。门禁 = `doc_sync --check` 的注释卫生段（`COMMENT_HISTORY_TOKEN_RE`）：以 `scripts/comment_history_baseline.json` 为存量基线，**只拦新增/增加的** `T-…`/`TD-…`/`批次 N`/日期历史标记；反引号内路径/模板片段（含 `/`、`.`、`{`）与 `§T-…`/`§TD-…` 源码坐标豁免（裸反引号 `` `T-999` `` 仍计数）；清理后可人工下调基线（`--print-comment-baseline` 打印当前计数）。
 - **测试**优先行为/业务不变量；不放宽或删除架构护栏；源码扫描测试应跳过注释/字符串（JS/Rust 等按语言规则）；注释措辞不是测试判据。
 - 保留历史原文（`devlog/` 归档）与 load-bearing 规则的例外：上述约定只约束**未来**写法，不回溯改写历史正文，也不得为压缩而删掉机械门禁依赖的锚点/副本。
@@ -99,7 +99,7 @@
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` / 测试地板副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；CI 无 `devlog/` 目录时跳过）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径/模板与 `§` 坐标豁免，裸反引号标记不豁免）；先跑 `--self-test`；`--skip-runs-refs` / `--skip-private-docs` 供 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` / 测试地板副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；2026-12-25 起 devlog 随库分发）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径/模板与 `§` 坐标豁免，裸反引号标记不豁免）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆（`--skip-private-docs` 仅兼容旧调用）；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
 | `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 

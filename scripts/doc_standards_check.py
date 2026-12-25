@@ -2,7 +2,7 @@
 """文档规范总表（DOCUMENTATION_STANDARDS.md）机械检查（挂 pre-commit，失败即拒绝提交）。
 
 只读、无副作用——遵循仓库「gate first, side effects after」惯例，本脚本只报告违规与
-处置指引，绝不自动修改文档（登记/删除由人按指引执行；私有文档先逐字迁 `devlog/`，必要时查本地快照）。
+处置指引，绝不自动修改文档（登记/删除由人按指引执行；滚动/移出前先逐字迁 `devlog/` 归档）。
 
 职责：CODE_WIKI 有 doc_sync（标记 + .py 引用双向覆盖）、TO-TICKETS/TECH_DEBT 有
 pool_cleanup_check（清出机制），DOCUMENTATION_STANDARDS.md 作为「文档家族登记表」

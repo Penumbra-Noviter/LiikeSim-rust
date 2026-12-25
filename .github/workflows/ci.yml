@@ -43,9 +43,9 @@ jobs:
           python-version: "3.12"
 
       # 直接复用 gate.py --fast：同时强制 ^warning: ≤ 18、分目标测试地板（总 ≥ 804）
-      # 与 doc_sync；干净克隆用 skip 参数跳过 gitignored 的 runs/ 与私有开发文档。
+      # 与 doc_sync；干净克隆用 --skip-runs-refs 跳过 gitignored 的 runs/。
       - name: Run gate --fast (warnings cap, test floor, doc sync)
-        run: python tools/gate.py --fast --skip-runs-refs --skip-private-docs
+        run: python tools/gate.py --fast --skip-runs-refs
 
   repository-checks:
     name: Repository self-checks
@@ -70,13 +70,13 @@ jobs:
         run: python -m unittest discover -s tests -p "test_*.py"
 
       - name: Check document sync
-        run: python scripts/doc_sync.py --check --skip-runs-refs --skip-private-docs
+        run: python scripts/doc_sync.py --check --skip-runs-refs
 
       - name: Check no-window spawn convention
         run: python tools/check_no_window.py .
 
-      # 内部开发历程文档（AGENTS / DEV_LOG / TO-TICKETS / TECH_DEBT）gitignore 不入库；
-      # 干净克隆跑两个脚本的自检（临时夹具，不依赖私有文档），完整检查仍走本地 pre-commit。
+      # 开发文档（AGENTS / DEV_LOG / TO-TICKETS / TECH_DEBT / devlog）自 2026-12-25 起随仓库入库；
+      # 以下自检使用临时夹具，不依赖本地产物。
       - name: Check document standards self-tests
         run: python scripts/doc_standards_check.py --self-test
 

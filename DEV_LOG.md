@@ -1,0 +1,101 @@
+# DEV_LOG —— liikesim-rs 开发记录
+
+> 按时间**倒序**记录"已经做了什么"：每轮的动机、改动、实测数字、负结果、被推翻的推断。
+>
+> **不写**：当前状态与验收（→ `PROJECT_REFERENCE.md`）；代码结构/开关/工具（→ `CODE_WIKI.md`）；
+> 待办（→ `TO-TICKETS.md` / `TECH_DEBT.md`）。
+>
+> 本轮次的历史叙述**是防重复踩坑的主要资产**——尤其「被推翻的推断」与「否证的捷径」两节，
+> 动手机理改动前先搜本文。
+
+> **2026-12-25 批次 232 预检召回**：`persona.md` 已读；经验「注释依据/风险会过期、按实际代码与测试核对」「私有历史不在 Git，压缩前先逐字迁 devlog」「源码扫描测试只扫代码，避免注释假红/假绿」「测试优先行为/护栏，不绑定注释措辞」已读；守卫反查按摘要（未跑查询式）；预检：baseline `3842908`、`src/sim.rs` `8C045F6662D79808234515C235BEBF7882B35256C38C2ACE507382060E901013` / 72,615 B；`python tools/gate.py --full` 14/14 PASS（Rust 1097、Python exit 0，warnings 0）、worktree 可用、pre-commit + CI 双门禁；Python 无 requirements lock（可选降级）。
+
+## 批次 235（2026-12-25）——开发文档入 Git（T-1039）
+
+基线 `a818d6c`；提交见 `git log --grep T-1039`。
+
+**动机与改动**
+- 用户决定取消开发文档的本地私有策略：`AGENTS.md` / `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `devlog/` 全部纳入仓库（自本批提交起有 Git 历史；此前历史不再追补）。
+- `.gitignore` 删除这 5 项忽略（`.scratch/`、`runs/` 等仍忽略）；`README.md` 文档导航补入并删除「仅本机维护」说明；`DOCUMENTATION_STANDARDS.md`、`TECH_DEBT.md`、`TO-TICKETS.md`、`CODE_WIKI.md`、`wiki/tools.md` 的「私有/不入库/Git 无历史」表述改为入库事实；归档/滚动仍先逐字迁 `devlog/`。
+- CI 与门禁：`.github/workflows/ci.yml` 去掉 `--skip-private-docs`（保留 `--skip-runs-refs`，`runs/` 仍忽略）；`scripts/doc_sync.py` / `tools/gate.py` 的 `--skip-private-docs` 仅兼容保留并更新说明；`scripts/pool_cleanup_check.py`、`scripts/doc_standards_check.py` 提示语与 `tests/test_doc_sync.py` skip 文案更新。
+
+**验证**
+- `python scripts/doc_sync.py --check --skip-runs-refs` exit 0（DOCS 含新入库文档与 56 卷 devlog；G1b/覆盖守卫/注释卫生/副本一致通过）；`doc_standards_check --check` OK；`pool_cleanup_check --check` OK；`python -m pytest -q tests` 全绿；`python tools/gate.py --fast --skip-runs-refs` exit 0（见提交前输出）。
+- 入库清点：新增 `AGENTS.md`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 与 `devlog/` 全部归档卷；`.scratch/`、`.worktrees/`、`runs/` 等仍被忽略。
+
+## 批次 234（2026-12-25）——README 重写（T-1038）
+
+基线 `016eede`；commit `a818d6c`（仅 `README.md`，143 行 → 92 行 / 5,327 B，CRLF 保留）。
+
+**动机与改动**
+- 用户反馈原 README「太杂乱」⇒ 重写为面向使用者的简洁入口：一句话定位与外部资产声明、背景（机理优先、完整功能、确定性）、内容（仿真服务/GUI/工具/文档）、当前状态（68 条命令、6/8、G1 指纹、配对基准）、快速开始（构建/服务/GUI/验证）、范围边界、技术栈、目录与文档导航。
+- 移除逐项实现细节（GUI 交互细节、命令参数清单、打包产物细节、门禁段数等），保留必要入口与权威指针；当时另注明开发文档仅本机维护（批次 235 已改为入库并改写 README）。
+- 保留 G1 缩写 token `447232A8…AB920EAB` 与字节数（G1b 通过）；路径引用均存在。
+
+**验证**
+- `python scripts/doc_sync.py --check` exit 0（G1b README 身份键 `447232A8`）；`doc_standards_check --check` OK（README 已登记）；`pool_cleanup_check --check` OK。
+- 未改代码/测试/门禁；未跑 `gate --full`（仅文档改动；上一批 HEAD `016eede` 已 14/14 PASS）。证据 `.scratch/docs-followup-20261225/evidence/T-1038.md`。
+
+## 批次 233（2026-12-25）——全仓注释清理 + 注释卫生门禁 + 文档治理（T-1033A–H / T-1034–T-1037）
+
+基线 `1201926`（`src/sim.rs` `ABAAE5D9…D8EA0`）；12 票、10 个 commit + 复核修正 `016eede`（终局 HEAD）：T-1033A `e854219`、T-1033B `7d062ae`、T-1033C `f17004e`、T-1033D `b5ee0fa`、T-1033E `39be0b4`、T-1033F `5e8ff51`、T-1033G `3aec8af`、T-1033H `80ee0c7`、T-1035 `1f6fbcc`、T-1034/T-1036/T-1037 并票 `5a3fb0f`。
+
+**动机与改动**
+- T-1033A–H（全仓注释清理，74 个 `src` 文件、+1,469/-1,469 注释行）：去注释里的 `T-…`/`TD-…`/`批次 N`/日期标签、纯 provenance 括号/搬移流水与旧测试统计；保留源码依据（`*.java:N`/反编译/`probe-*.md`/`§` 坐标）、`LS_*`、标定、不变量、可失败性/Falsify、可见性边界与 G1 证据。全仓历史 token 1,362→18（残留 3 文件 18 个语义/证据引用）。
+- T-1034（TD-302）：`doc_sync` 新增注释卫生段（Rust 词法只取注释；`T-/TD-/批次/日期` 标记按 `scripts/comment_history_baseline.json` 基线只拦新增/增加；反引号路径与 `§` 坐标豁免；`--print-comment-baseline` 打印计数）；接入既有 `pre-commit`/`gate` 的 `doc_sync` 段（未改 gate 段清单/阈值）；更新 `DOCUMENTATION_STANDARDS.md` §2.6/§四与 `AGENTS.md` §4。
+- T-1035（TD-304）：`PROJECT_REFERENCE.md` §2.2/§2.3/§3/§5 历史（原 116–384、413–457、501–551、556–576、677–686、688–757 行）逐字迁入新卷 `devlog/2026-12-project-reference-history.md`（500 行 / 47,750 B）；现行区 81,033→37,896 B，保留当前验收/基线 + 旧基线坐标登记/标定/§4 编号/§6 ADR/§7；`AGENTS.md` §1 与 `devlog/INDEX.md` 同步。
+- T-1036（TD-305）：`wiki/test-list.md` 摘要化（按源文件计数表 + 排序 `path\tname` 清单指纹 + 总数），逐测试名改为 `doc_sync --inventory` 按需输出；62,314→3,428 B；文件数 1,101 不变；`CODE_WIKI.md` §9 / `DOCUMENTATION_STANDARDS.md` §2.3 同步。
+- T-1037（TD-306）：`DOCS` 52→80（补登 27 卷 devlog + 新归档卷；现存 56 卷全登记）；新增 `check_docs_coverage` 守卫（CI 无 `devlog/` 跳过）+ 测试；`DOCUMENTATION_STANDARDS.md` §四同步。
+
+**实测证据**
+
+| 检查 | 结果 |
+|---|---|
+| 全门禁 `python tools/gate.py --full`（HEAD `016eede`） | **14/14 PASS**（`final-gate.txt`）：tests 1101（lib 1093 + main 7 + traj_diag 1）、warnings 0、python exit 0、proto_smoke 211/211、corpora 7/7、bands 7 项进带、switches 42、deps 空、churn 人写 92≤1000（复核修正提交）、api_surface exit 0 |
+| `cargo test --release` / `cargo build --release` | 1,101 passed / 0 failed；`^warning:` 0 |
+| G1 / 依赖 | G1 `447232A8…920EAB` / **89,437,420 B** 不变（gate g1 逐字节）；`Cargo.toml`/`Cargo.lock` 零 diff；`src/sim.rs` `ABAAE5D9…`→`E131AB32…`（只改注释，行数/EOL/代码 token 经 verifier 逐文件不变） |
+| 注释清理核验 | `t1033_verify.py` 全部 `src` 81 个 `ok`、0 FAIL；历史 token 1,362→18；每票 churn 见 `TO-TICKETS.md`（≤452） |
+| Python 回归 | `python -m pytest -q tests` → **131 passed / 118 subtests**；`test_doc_sync.py` 10 passed / 3 subtests |
+| 文档门禁 | `doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 全 exit 0；注释卫生基线 3 文件 / 18 标记（超基线 0） |
+| 迁移核验 | 归档卷逐字命中（缺失 0 行）；`PROJECT_REFERENCE.md` 402 行 / 37,896 B；`devlog/2026-12-project-reference-history.md` 500 行 / 47,750 B；`wiki/test-list.md` 82 行 / 3,428 B；`DOCS` 80 项 |
+| 证据目录 | `.scratch/docs-followup-20261225/evidence/`（T-1033/T-1034/T-1035/T-1036/T-1037.md、final-gate.txt、closeout-233.md） |
+
+**否证清单 / 边界**
+- 不能按 `T-`/`TD-`/日期全局词表批量删注释：其中混有源码依据/标定/可失败性/证据坐标 ⇒ 只清 provenance 叙述，残留 18 个语义/证据引用保留并登记基线；注释卫生门禁因此用基线 ratchet 而非全局禁词。
+- 独立四轴复核（`review-233`）**0 阻断**；已修 `016eede`：反引号豁免过宽（只豁免路径/模板形态，裸 `T-999` 计数；清 people_api 6 处反引号 `T-601c`）、`T-\d+` 位数补齐、坏基线 JSON 回报问题、真实跨文件移动测试、5 处 §2.2 悬空指针改指归档卷。残余：src 注释仍有少量「票面/本票」等散文化过程用语（非 token，未用全局词表）；`t1033_verify.py` 锚 HEAD 仅作过程辅助（复核独立复算 74 文件代码 token/行数/CRLF 零差异）。
+- 原 verifier 用等长空格遮蔽比对注释导致「缩短注释行=代码变化」误报，子智能体一度用行尾空格 padding 凑长 ⇒ 改为注释外代码 token 流比对并清除 padding（28 文件）。
+- `T-1034/T-1036/T-1037` 同改 `scripts/doc_sync.py` 与 `tests/test_doc_sync.py`，按并票合并为一 commit `5a3fb0f`（已在归档/证据声明），单票文件范围仍可 trace。
+- 未知/未做：TD-303（AGENTS §4/§6 剩余历史）不在本批五项内，留在候选区；私有文档（AGENTS/DEV_LOG/TO-TICKETS/TECH_DEBT/devlog）不入 Git；`devlog/` 归档卷仅在本地（CI 由 `--skip-private-docs` 跳过）。
+- 预测偏差：未设票面数字预估（本批以 audit 范围与逐票 diff 为准）；最终并票 commit 人写 466 行 ≤1000。
+
+## 批次 232（2026-12-25）——文档/注释/测试精简试点 + hanhua WIP 修复
+
+基线 `3842908`；五票 commit：T-1032 `31c15e4`、T-1028 `e7c7937`、T-1031 `5415269`、T-1029 `620e116`、T-1030 `9a4d905`；复核补丁 `e28c3e6`（docstring 私有历史表述）、`1201926`（4 处模块归属措辞，终局 HEAD）。另同时修复 hanhua 未提交 WIP（修复仍在工作区、未提交）。
+
+**动机与改动**
+- T-1032：DEV_LOG/TO-TICKETS/TECH_DEBT/AGENTS 的 13 个迁出块逐字归档到 `devlog/2026-12-private-history.md`/`2026-12-private-history-2.md`，原地压缩为指针/折叠索引；本轮收尾再把批次 231 与预检滚动入卷。
+- T-1028：修正 AGENTS / DOCUMENTATION_STANDARDS / PROJECT_REFERENCE 的权威循环、重复表与陈旧事实；立普通批 100–300 字记录、注释写依据/风险/约束、测试优先行为/护栏不绑定措辞等未来约定；`pool_cleanup_check` 提示改为先迁 devlog。未改门禁阈值/load-bearing 锚点。
+- T-1031：`doc_sync` 的 `test_list` 去逐测试行号，保留文件名/测试名/计数；`tests/test_doc_sync.py` 补改名/增删测试的漂移检测。
+- T-1029：`src/lib.rs` 新增 `#[cfg(test)] mod src_scan` 词法掩码；5 类源码扫描 + server 正向扫描改只扫代码/字面量（原始架构断言全保留，零删测）；新增 4 条测试与变异证据。
+- T-1030：10 源文件注释第一刀：7 处过时/误导 + 34 行分隔标题/5 处模块头纯 provenance 清理；保留源码依据、标定、`LS_*`、安全/兼容性不变量、可失败性说明。
+- hanhua WIP 复核修复（H-01/H-02，跨仓）：消除 `doc_sync --check` 标记硬阻断，ADR-013 说明 summary+按需明细覆盖契约；恢复 glossary 实参、懒加载真实调用、`sys`/`skip_result` 守卫；全量 pytest 9761 passed / 48 skipped / 97.02%，修复未提交（证据见 `.scratch/docs-simplify-20261225/evidence/H-0*.md`）。
+- 四轴复核（0 阻断）：未发现代码/门禁弱化；只发现证据数字与 4 处模块归属措辞需修——已补 `e28c3e6`、`1201926`，订正 T-1029 证据；最终 `gate --full` 于 `1201926` 重跑通过。
+
+**实测证据**
+
+| 检查 | 结果 |
+|---|---|
+| 全门禁 | `python tools/gate.py --full`（终局 `1201926`）→ **14/14 PASS**；tests **1101 passed**（lib 1093 + main 7 + traj 1）、warnings 0、proto_smoke 211/211、corpora 7/7、python exit 0 |
+| Python 回归 | `python -m pytest -q tests` → **126 passed / 118 subtests** |
+| G1 / 依赖 | `447232A8…920EAB` / 89,437,420 B 不变；`src/sim.rs` `8C045F66…` → `ABAAE5D9…`（仅注释文字；G1 逐字节不变）；`Cargo.toml`/`Cargo.lock`/`gui/Cargo.lock` 零 diff；`api_surface` PASS |
+| 文档门禁 | `doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check`（候选区）均 exit 0；history 13 块逐字核验 + 收尾批次 231 块 8,081 B 逐字命中通过 |
+
+**否证清单 / 边界**
+- 0 个测试断言注释正文（16 个源码扫描中 5 类误把注释/字面量计入）⇒ 不批量删测试，改掩码；变异证明注释中的 `.or_else(`/`.unwrap()`/表名不再造成假红/假绿，真实违规仍捕获。
+- 私有文档不在 Git，`git log` 查不到历史 ⇒ 迁 devlog 逐字留档（非回溯改写）；源文件本身不在忽略名单，`git log` 仍可用。
+- 未做全仓 76 文件注释清理、PROJECT_REFERENCE 历史外移、test-list 摘要化、注释卫生阻断 ratchet；未把私有文档入库。已记 `TECH_DEBT.md` 候选。
+
+## 归档与历史指针
+
+> 2026-12-21 至 2026-12-25 批次 229 的预检召回记要、旧 `## 索引` 表与历史滚动横幅、`## 维护` 各节（2026-12-24 架构审查 / 文档体量整理 / 2026-12-22 期末架构审查 / 2026-12-21 CI 逻辑修复与复核 / 全库检查与大清扫 / 2026-12-19 取消不做 GUI 定位）、以及〈附录：`LS_*` 开关登记历史〉已**逐字迁入** `devlog/2026-12-private-history.md`（原节逐字搬移、编号不变）；批次 231 与其预检召回于批次 232 收尾逐字滚动追加至同卷。
+> 现行区只保留文件头、最新批 232 与其预检记要；历史检索入口 = `devlog/INDEX.md` 与归档卷。

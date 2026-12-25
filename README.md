@@ -87,6 +87,9 @@ wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）
 | `reference/` | ADR 与已知差异全文 |
 | `benchmarks/` | 基准与模型验证报告（可复现脚本） |
 | `research/` | 外部生态调研与技术设计记录 |
+| `AGENTS.md` | 协作规则、开工预检、出口门与环境坑 |
+| `DEV_LOG.md` / `devlog/` | 各批动机、改动、实测证据、否证清单与历史归档（索引见 `devlog/INDEX.md`） |
+| `TO-TICKETS.md` / `TECH_DEBT.md` | 任务池与归档 / 技术债候选与处置记录 |
 | `DOCUMENTATION_STANDARDS.md` | 文档角色、体量滚动规则与机械门禁 |
 
-> **仅本机维护、不入库的文档**：`AGENTS.md`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md`、`devlog/` 属于维护者的开发流程与历史归档，被 `.gitignore` 排除，不随仓库分发；公开文档中的相关引用按历史坐标理解。
+以上文档均随仓库分发。

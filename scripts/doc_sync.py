@@ -68,7 +68,7 @@ MARKER_FILES = {
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
 #: 覆盖面的单一规则：根 8 + `devlog/` 现存全部（含 `INDEX.md`）+ `reference/` 4 + `wiki/` 12。
 #: `devlog/` 的历史卷必须在下面逐份登记；漏登由 `check_docs_coverage` 报红
-#: （CI 干净克隆没有 `devlog/` 目录时跳过；2026-12-25 TD-306 全量补登记 27 份）。
+#: （2026-12-25 TD-306 全量补登记 27 份；同日起 `devlog/` 随仓库入库）。
 #: 新增分卷文档时必须在此显式追加一行。
 #:
 #: **标记区内引用不进入校验面**：本脚本的 `check_refs` 对每份文档先 `_strip_markers`
@@ -182,8 +182,8 @@ DOCS = (
 #: 注意**不含 `docs/`**：本项目文档里的 `docs/03` 指逆向源 `F:\rs\docs`，不在本仓库内。
 SCAN_ROOTS = ("src/", "tools/", "scripts/", "bin/", "runs/")
 
-#: 仅本机保留、不入库（gitignore）的内部开发历程文档。
-#: 干净克隆/CI 里它们不存在；`--skip-private-docs` 时跳过它们的引用校验与 G1 读取检查。
+#: 历史上仅本机保留的内部开发历程文档；2026-12-25 起已随仓库入库。
+#: `--skip-private-docs` 仅保留兼容旧调用（CI 不再使用）；正常检查必须覆盖它们。
 PRIVATE_DOCS = frozenset({"AGENTS.md", "DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT.md"})
 
 #: 注释卫生：存量历史标记基线（相对仓库根）。只拦**新增/增加**的工单号/批次/日期标记；
@@ -206,7 +206,7 @@ class DocSync:
         self.root = root
         #: CI 干净克隆没有 gitignored 的 `runs/` 本地产物；True 时跳过 `runs/` 引用存在性。
         self.skip_runs_refs = skip_runs_refs
-        #: 干净克隆没有 gitignored 的内部开发历程文档（PRIVATE_DOCS）；True 时跳过缺失检查。
+        #: 兼容旧调用：True 时跳过 PRIVATE_DOCS/devlog 的缺失检查（2026-12-25 起这些文档已入库，正常不置位）。
         self.skip_private_docs = skip_private_docs
         self.wiki = root / "CODE_WIKI.md"
         #: 最近一次 `check_g1_consistency` 的判定面摘要行（供 CLI 成功时打印）。
@@ -637,8 +637,8 @@ class DocSync:
 
         防「新归档卷漏登 ⇒ 引用存在性/文本卫生静默漏检」（TD-306 实测此前 27 卷未登）。
         `DOCS` 仍是显式列举（不改成 glob 动态发现：新增卷必须经 review 显式登记）；
-        本检查只核对现存卷集合被 `DOCS` 覆盖。CI 干净克隆没有 `devlog/` 目录
-        （被 `.gitignore` 排除）⇒ 自然跳过；`--skip-private-docs` 下目录若在仍核对。
+        本检查只核对现存卷集合被 `DOCS` 覆盖。2026-12-25 起 `devlog/` 随仓库分发；
+        目录缺失（旧式干净检出/临时夹具）时跳过。
         """
         problems: list[str] = []
         devlog = self.root / "devlog"
@@ -719,7 +719,7 @@ class DocSync:
         「文件对了、符号已搬走」的死指针（`reference/known-differences.md` 的 `src/sim.rs::cap_zip`
         等 8 处、`wiki/modules.md` 的 `tests.rs` 测试数、`CODE_WIKI.md` 的私有字段直读），
         只靠四轴评审/Neat 才抓到。这里按「定义形态」判（不按词出现判——旧文件注释里仍会提到
-        搬走的符号名）。校验范围 = `DOCS` 去掉历史叙述文档与本机私有文档（`--skip-private-docs`）；
+        搬走的符号名）。校验范围 = `DOCS` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`（`--skip-private-docs` 仅兼容旧调用）；
         `devlog/` 归档、`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` 允许保留旧坐标。
         """
         problems: list[str] = []
@@ -1217,7 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="跳过 `runs/` 引用存在性检查（供没有本地产物的 CI 干净克隆使用）")
     ap.add_argument("--skip-private-docs", action="store_true",
-                    help="跳过 gitignored 的内部开发历程文档（PRIVATE_DOCS）缺失检查（CI 干净克隆用）")
+                    help="（兼容保留）跳过 PRIVATE_DOCS/devlog 缺失检查；2026-12-25 起开发文档已入库，正常无需使用")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     args = ap.parse_args(argv)
 
