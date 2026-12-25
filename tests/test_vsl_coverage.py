@@ -18,19 +18,61 @@ __all__ = []
 class TestVslCoverage(TestCase):
     def test_server_start_uses_shared_lifecycle_and_formal_timing(self) -> None:
         from argparse import Namespace
-        with TemporaryDirectory() as tmp, patch.object(vc.rc, "start_server") as start:
-            sentinel = object()
-            start.return_value = sentinel
+
+        class _CM:
+            def __init__(self, value: object) -> None:
+                self.value = value
+                self.entered = 0
+                self.exited = 0
+
+            def __enter__(self) -> object:
+                self.entered += 1
+                return self.value
+
+            def __exit__(self, *exc: object) -> bool:
+                self.exited += 1
+                return False
+
+        sentinel = object()
+        cm = _CM(sentinel)
+        with TemporaryDirectory() as tmp, patch.object(vc.rc, "start_server", return_value=cm) as start:
             out = Path(tmp)
-            server, jar = vc._server_start(
+            with vc._server_start(
                 "rust", out / "net.xml", 7100, out, Namespace(exe=out / "exe")
-            )
-            self.assertIs(server, sentinel)
-            self.assertIsNone(jar)
+            ) as (server, jar):
+                self.assertIs(server, sentinel)
+                self.assertIsNone(jar)
+                self.assertEqual(cm.entered, 1)
+                self.assertEqual(cm.exited, 0)
+            self.assertEqual(cm.exited, 1)
             cmd = start.call_args.args[0]
             self.assertEqual(cmd[cmd.index("--dt") + 1],
                              str(vc.pc.default_timing()["time_step"]))
             self.assertEqual(start.call_args.kwargs["port"], 7100)
+
+    def test_server_start_propagates_body_error_after_exiting_lifecycle(self) -> None:
+        from argparse import Namespace
+
+        class _CM:
+            def __init__(self) -> None:
+                self.exited = 0
+
+            def __enter__(self) -> object:
+                return object()
+
+            def __exit__(self, *exc: object) -> bool:
+                self.exited += 1
+                return False
+
+        cm = _CM()
+        with TemporaryDirectory() as tmp, patch.object(vc.rc, "start_server", return_value=cm):
+            out = Path(tmp)
+            with self.assertRaisesRegex(RuntimeError, "body boom"):
+                with vc._server_start(
+                    "rust", out / "net.xml", 7100, out, Namespace(exe=out / "exe")
+                ):
+                    raise RuntimeError("body boom")
+            self.assertEqual(cm.exited, 1)
 
     def test_road_lengths_reads_base64_and_plain_xml(self) -> None:
         xml = b'<root><routes><route roadNo="2" length="112.54"/><route roadNo="3" length="112.34"/></routes></root>'

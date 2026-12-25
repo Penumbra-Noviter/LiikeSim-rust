@@ -18,6 +18,7 @@ import re
 import sys
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -216,6 +217,7 @@ def summarize(series: list[dict], segments: list[dict]) -> dict:
     return summary
 
 
+@contextmanager
 def _server_start(engine: str, net: Path, port: int, out: Path, args: argparse.Namespace):
     env = clean_env()
     env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONUTF8="1")
@@ -227,9 +229,9 @@ def _server_start(engine: str, net: Path, port: int, out: Path, args: argparse.N
         cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
                "--dt", str(pc.default_timing()["time_step"])]
         jar = None
-    server = rc.start_server(cmd, cwd=out, env=env, port=port, timeout=90,
-                             log_path=out / "server.log")
-    return server, jar
+    with rc.start_server(cmd, cwd=out, env=env, port=port, timeout=90,
+                         log_path=out / "server.log") as server:
+        yield server, jar
 
 
 def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Namespace) -> dict:
@@ -242,9 +244,7 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
     road2 = lengths.get(2, 112.54)
     segments = args.segments
     series: list[dict] = []
-    server = None
-    try:
-        server, jar = _server_start(engine, net, port, out, args)
+    with _server_start(engine, net, port, out, args) as (_server, jar):
         sim = SocketSim(port=port, timeout=120.0)
         started = False
         last_error = None
@@ -345,9 +345,6 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
         _write_csv(out / "coverage.csv", series)
         return result
-    finally:
-        if server is not None:
-            server.stop()
 
 
 def _write_csv(path: Path, series: list[dict]) -> None:

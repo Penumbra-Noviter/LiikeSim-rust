@@ -73,7 +73,7 @@ class TestRunContract(TestCase):
                 self.assertTrue(proc.waited)
                 self.assertTrue(log.closed, "启动失败时必须关闭日志句柄")
 
-    def test_running_server_starts_and_stops_through_the_shared_seam(self) -> None:
+    def test_start_server_starts_and_stops_as_a_context_manager(self) -> None:
         class _Proc:
             def poll(self) -> None:
                 return None
@@ -87,12 +87,41 @@ class TestRunContract(TestCase):
                     patch.object(rc, "kill_tree") as kill, \
                     patch.object(rc, "wait_port", return_value=True), \
                     patch.object(rc.subprocess, "Popen", return_value=proc):
-                with rc.running_server(["server"], cwd=tmp, env={}, port=7100, timeout=1,
-                                       log_path=Path(tmp) / "server.log") as server:
+                with rc.start_server(["server"], cwd=tmp, env={}, port=7100, timeout=1,
+                                     log_path=Path(tmp) / "server.log") as server:
                     self.assertIs(server.proc, proc)
                     self.assertFalse(server.log.closed)
                 kill.assert_called_once_with(proc)
                 self.assertTrue(server.log.closed)
+
+    def test_server_process_exit_preserves_body_error_when_stop_fails(self) -> None:
+        server = rc.ServerProcess(object(), object(), 7100)  # type: ignore[arg-type]
+
+        def _fail(timeout: float = 10.0) -> None:
+            raise RuntimeError("stop failed")
+
+        server.stop = _fail  # type: ignore[method-assign]
+        with self.assertRaisesRegex(ValueError, "body failed"):
+            with server:
+                raise ValueError("body failed")
+
+    def test_server_process_exit_raises_stop_failure_when_body_is_clean(self) -> None:
+        server = rc.ServerProcess(object(), object(), 7100)  # type: ignore[arg-type]
+
+        def _fail(timeout: float = 10.0) -> None:
+            raise RuntimeError("stop failed")
+
+        server.stop = _fail  # type: ignore[method-assign]
+        with self.assertRaisesRegex(RuntimeError, "stop failed"):
+            with server:
+                pass
+
+    def test_running_server_wrapper_is_removed_and_runners_use_start_server(self) -> None:
+        self.assertFalse(hasattr(rc, "running_server"), "重复生命周期包装必须删除")
+        for name in ("sweep.py", "cross_engine.py", "policy_runner.py", "vsl_coverage.py"):
+            text = (ROOT / "benchmarks/vsl" / name).read_text(encoding="utf-8")
+            self.assertNotIn("running_server", text, name)
+            self.assertIn("rc.start_server", text, name)
 
     def test_write_task_status_publishes_transitions_atomically(self) -> None:
         config = {

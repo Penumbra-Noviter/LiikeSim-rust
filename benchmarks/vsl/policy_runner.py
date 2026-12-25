@@ -192,7 +192,7 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
     windows_handle = (out / "windows.jsonl").open("w", encoding="utf8")
     env_obj = None
     try:
-        with rc.running_server(server, cwd=out, env=dict(env, **seeds), port=args.port,
+        with rc.start_server(server, cwd=out, env=dict(env, **seeds), port=args.port,
                                timeout=10, log_path=out / "server.log"):
             env_obj = _trainer_env(net_path, args.port, out, args)
             result = run_episode(env_obj, policy, log_handle=windows_handle)

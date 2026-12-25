@@ -190,7 +190,7 @@ def run_task(
                     server=server_cmd, client=client, net_sha256=_hash(net))
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
         with (folder / "client.log").open("wb") as clog:
-            with rc.running_server(
+            with rc.start_server(
                 server_cmd, cwd=folder, env=server_env, port=port,
                 timeout=90 if engine == "java" else 15,
                 settle_secs=0.8 if engine == "java" else 0.2,

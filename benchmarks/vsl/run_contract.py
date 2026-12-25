@@ -15,9 +15,8 @@ import math
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "tools") not in sys.path:
@@ -43,7 +42,6 @@ __all__ = [
     "wait_for_server",
     "ServerProcess",
     "start_server",
-    "running_server",
 ]
 
 
@@ -235,31 +233,3 @@ def start_server(
             logger.warning("failed to close server log after startup failure: %s", exc)
         raise
     return ServerProcess(proc, log, port)
-
-
-@contextmanager
-def running_server(
-    command: list[str],
-    *,
-    cwd: str | Path,
-    env: dict[str, str],
-    port: int,
-    timeout: float,
-    log_path: str | Path,
-    settle_secs: float = 0.0,
-) -> Iterator[ServerProcess]:
-    """Context manager for one server lifetime (start, yield, stop)."""
-    server = start_server(
-        command, cwd=cwd, env=env, port=port, timeout=timeout,
-        log_path=log_path, settle_secs=settle_secs,
-    )
-    try:
-        yield server
-    except BaseException:
-        try:
-            server.stop()
-        except Exception as exc:
-            logger.warning("failed to stop server after body error: %s", exc)
-        raise
-    else:
-        server.stop()

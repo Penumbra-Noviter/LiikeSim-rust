@@ -285,7 +285,7 @@ def _run_task(
         (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
         server_env = dict(env, **seed_env(task))
         with (folder / "client.log").open("wb") as output:
-            with rc.running_server(server, cwd=folder, env=server_env, port=port, timeout=10,
+            with rc.start_server(server, cwd=folder, env=server_env, port=port, timeout=10,
                                    log_path=folder / "server.log"):
                 done = subprocess.run(client, cwd=args.trainer.parent, stdout=output,
                                       stderr=subprocess.STDOUT, timeout=600, check=True, env=env, **no_window())
