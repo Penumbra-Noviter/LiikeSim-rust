@@ -369,11 +369,20 @@ def main() -> int:
             })
     cases = [((t["demand_pct"], t["seed"], t["speed_kmh"]), t) for t in tasks]
 
-    source = args.net.read_bytes()
-    if scenario is not None:
-        nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
+    plan_net = plan.get("net_path") if plan is not None else None
+    if plan_net:
+        if scenario is not None or demands != [100]:
+            raise ValueError("plan.net_path 只允许 demands == [100]，且不能与 scenario 同时使用")
+        source = Path(plan_net).resolve(strict=True).read_bytes()
+        nets = {"current.xml": source}
+        for task in tasks:
+            task["net_file"] = "current.xml"
     else:
-        nets = {f"d{d}.xml": _net(source, d) for d in demands}
+        source = args.net.read_bytes()
+        if scenario is not None:
+            nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
+        else:
+            nets = {f"d{d}.xml": _net(source, d) for d in demands}
     out.mkdir(parents=True)
     for task in tasks:
         task.setdefault("demand_seed", "default")

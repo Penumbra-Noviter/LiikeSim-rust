@@ -12,6 +12,27 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 250（2026-12-25）—— 当前地图+多场景实验模板（T-1051，缩小范围）
+
+基线 `a24ce16`；提交见 `git log --grep T-1051`。用户拍板：先做当前地图+多场景；任意路网接入后续扩展。
+
+**实现**
+- `gui/src/experiment.rs`：`ExperimentConfig` 增 `net_path`（空=highM；仅 demands=[100]）与 `scenario_id`（catalog 场景）；`validate` 检查路径/场景/冲突/100% 限制；`task_count` 场景模式=speeds×repeats；`plan_json` 场景模式写 `scenario`、否则写 demands/seeds/demand_seed + 可选 `net_path`；UI 增场景下拉与当前地图路径输入。
+- `benchmarks/vsl/plan_contract.py`：允许可选 `net_path`（非空字符串，与 scenario 互斥），保留于 canonical plan。
+- `benchmarks/vsl/sweep.py`：plan 有 `net_path` 时用该文件作 source，仅允许 `demands == [100]`；highM 场景/旧 demands 路径不变。
+- 新增 GUI 测试 `scenario_and_current_map_plans`；旧 highM plan 键集/行为不变。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release experiment` | 24 passed |
+| `python -m pytest -q tests/test_plan_contract.py` | 7 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1051/final-gate.txt` |
+
+**否证清单 / 边界**
+- 当前地图只允许需求 100%（不猜测 carInput 容量）；任意路网通用缩放/非 highM 场景目录/分析器分组未做，另立 ADR/票。
+- 场景与 net_path 互斥；旧 highM 默认计划不变。
+
 ## 批次 248（2026-12-25）—— 查看器 NMV 轨迹（T-1057）
 
 基线 `30f533d`；提交见 `git log --grep T-1057`。

@@ -209,8 +209,14 @@ def normalize_plan(payload: object) -> dict:
         raise ValueError("plan.engine must be java or rust")
 
     scenario = None
+    net_path = payload.get("net_path")
+    if net_path is not None:
+        if not isinstance(net_path, str) or not net_path.strip():
+            raise ValueError("plan.net_path must be a non-empty string")
+        net_path = net_path.strip()
+
     if "scenario" in payload:
-        conflicts = [key for key in ("demands", "seeds", "demand_seed") if key in payload]
+        conflicts = [key for key in ("demands", "seeds", "demand_seed", "net_path") if key in payload]
         if conflicts:
             raise ValueError(
                 "plan with scenario must not set demands, seeds, or demand_seed"
@@ -277,6 +283,8 @@ def normalize_plan(payload: object) -> dict:
     normalized["repeats"] = repeats
     normalized["client_seed"] = client
     normalized["timing"] = timing
+    if net_path is not None:
+        normalized["net_path"] = net_path
     return normalized
 
 

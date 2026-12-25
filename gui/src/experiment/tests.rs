@@ -120,7 +120,35 @@
     }
 
     #[test]
-    fn config_task_count_plan_and_validation() {
+    fn scenario_and_current_map_plans() {
+    let mut scenario = ExperimentConfig::default();
+    scenario.scenario_id = "train-base-d7-i7".into();
+    let plan = scenario.plan_json("e");
+    assert_eq!(plan["scenario"]["id"], "train-base-d7-i7");
+    assert!(plan.get("demands").is_none() && plan.get("seeds").is_none());
+    assert_eq!(scenario.task_count(), scenario.speeds.len());
+
+    let path = std::env::temp_dir().join(format!("liikesim_t1051_{}.xml", std::process::id()));
+    std::fs::write(&path, "<root/>").unwrap();
+    let mut current = ExperimentConfig::default();
+    current.net_path = path.to_string_lossy().into_owned();
+    current.demands = vec![100];
+    assert!(current.validate().is_ok());
+    let plan = current.plan_json("e");
+    assert_eq!(plan["net_path"], current.net_path);
+    assert!(plan.get("scenario").is_none());
+
+    let mut bad = current.clone();
+    bad.demands = vec![75, 100];
+    assert!(bad.validate().is_err(), "当前地图只允许需求 100%");
+    let mut conflict = current.clone();
+    conflict.scenario_id = "train-base-d7-i7".into();
+    assert!(conflict.validate().is_err(), "场景与当前地图不能同时设置");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn config_task_count_plan_and_validation() {
         let config = ExperimentConfig::default();
         assert_eq!(config.task_count(), 54);
         config.validate().unwrap();

@@ -251,6 +251,26 @@ impl PlanDefaults {
     }
 }
 
+const SCENARIO_CATALOG: &str = include_str!("../../benchmarks/vsl/scenarios/catalog.json");
+
+/// 场景目录中的全部场景（高M；ADR-26 的同一份 catalog）。
+fn scenario_catalog() -> Vec<Value> {
+    serde_json::from_str::<Value>(SCENARIO_CATALOG)
+        .ok()
+        .and_then(|catalog| catalog.get("scenarios").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+fn find_scenario(id: &str) -> Option<Value> {
+    let id = id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    scenario_catalog()
+        .into_iter()
+        .find(|scene| scene.get("id").and_then(Value::as_str) == Some(id))
+}
+
 fn plan_defaults() -> &'static PlanDefaults {
     static DEFAULTS: OnceLock<Result<PlanDefaults, String>> = OnceLock::new();
     match DEFAULTS.get_or_init(|| PlanDefaults::parse(PLAN_DEFAULTS_JSON)) {
@@ -284,6 +304,10 @@ pub struct ExperimentConfig {
     pub output_dir: String,
     pub jobs: u32,
     pub port: u16,
+    /// 当前地图路径；空 = 既有 highM。仅允许 demands == [100]（不猜测任意路网 carInput 容量）。
+    pub net_path: String,
+    /// 多场景 id（`benchmarks/vsl/scenarios/catalog.json`）；空 = 既有 demands 模式。
+    pub scenario_id: String,
 }
 
 impl Default for ExperimentConfig {
@@ -299,20 +323,42 @@ impl Default for ExperimentConfig {
             output_dir: "runs/vsl-gui".to_string(),
             jobs: 1,
             port: 7210,
+            net_path: String::new(),
+            scenario_id: String::new(),
         }
     }
 }
 
 impl ExperimentConfig {
-    /// 预计任务数 = 需求 × 限速 × 种子 × 重复。
+    /// 预计任务数：场景模式 = 限速 × 重复；否则需求 × 限速 × 种子 × 重复。
     pub fn task_count(&self) -> usize {
+        if !self.scenario_id.trim().is_empty() {
+            return self.speeds.len() * self.repeats.max(1) as usize;
+        }
         self.demands.len() * self.speeds.len() * self.seeds.len() * self.repeats.max(1) as usize
     }
 
     /// 本地校验；输出中文错误串，不触碰文件系统。
     pub fn validate(&self) -> Result<(), String> {
         let defaults = plan_defaults();
-        if self.demands.is_empty() {
+        let scenario_mode = !self.scenario_id.trim().is_empty();
+        let net_path = self.net_path.trim();
+        if scenario_mode && !net_path.is_empty() {
+            return Err("多场景模式与当前地图 net_path 不能同时设置".into());
+        }
+        if scenario_mode && find_scenario(&self.scenario_id).is_none() {
+            return Err(format!("未知场景 id：{}", self.scenario_id));
+        }
+        if !net_path.is_empty() {
+            let path = Path::new(net_path);
+            if !path.is_file() {
+                return Err(format!("当前地图不存在：{net_path}"));
+            }
+            if self.demands != vec![100] {
+                return Err("当前地图实验只允许需求倍率 100%（不猜测 carInput 容量）".into());
+            }
+        }
+        if !scenario_mode && self.demands.is_empty() {
             return Err("至少选择一个需求倍率".into());
         }
         if self.demands.iter().any(|d| !defaults.demands.contains(d)) {
@@ -372,19 +418,27 @@ impl ExperimentConfig {
     /// 与 `benchmarks/vsl/sweep.py::load_plan` 同字段的计划 JSON。
     pub fn plan_json(&self, experiment_id: &str) -> Value {
         let defaults = plan_defaults();
-        json!({
+        let mut plan = json!({
             "schema_version": defaults.schema_version,
             "experiment_id": experiment_id,
             "template": defaults.template,
             "engine": defaults.engine,
-            "demands": self.demands,
-            "seeds": self.seeds,
             "speeds": self.speeds,
             "repeats": self.repeats,
             "client_seed": self.python_seed,
-            "demand_seed": self.demand_seed,
             "timing": defaults.timing.to_json(),
-        })
+        });
+        if let Some(scenario) = find_scenario(&self.scenario_id) {
+            plan["scenario"] = scenario;
+        } else {
+            plan["demands"] = json!(self.demands);
+            plan["seeds"] = json!(self.seeds);
+            plan["demand_seed"] = json!(self.demand_seed);
+            if !self.net_path.trim().is_empty() {
+                plan["net_path"] = json!(self.net_path.trim());
+            }
+        }
+        plan
     }
 }
 
@@ -1143,7 +1197,33 @@ impl ExperimentPanel {
             .resizable(true)
             .default_width(560.0)
             .show(ctx, |ui| {
-                ui.label("模板：highM 合流路网（固定）");
+                ui.label("模板：highM / 当前地图（net_path）；场景来自 scenarios/catalog.json");
+                ui.horizontal(|ui| {
+                    ui.label("场景");
+                    let selected = if self.config.scenario_id.trim().is_empty() {
+                        "无（demands 模式）".to_string()
+                    } else {
+                        self.config.scenario_id.clone()
+                    };
+                    egui::ComboBox::from_id_salt("experiment_scenario")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.config.scenario_id, String::new(), "无（demands 模式）");
+                            for scene in scenario_catalog() {
+                                let Some(id) = scene.get("id").and_then(Value::as_str) else { continue };
+                                ui.selectable_value(&mut self.config.scenario_id, id.to_string(), id);
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("当前地图");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.config.net_path)
+                            .desired_width(420.0)
+                            .hint_text("空 = 既有 highM；当前地图仅支持需求倍率 100%"),
+                    );
+                });
+                ui.small("多场景模式与当前地图不能同时设置；当前地图只允许需求 100%（任意路网通用缩放留待后续 ADR）");
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("需求倍率");
