@@ -51,7 +51,7 @@
 //! 接收方是 OBU（车辆退出即丢弃，RSU 停用不撤回已在途消息，同 Java 只检查 receiver 的
 //! `isAlive`）。发送前已移除的车自然不产生事件。
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::{Bsm, Simulator};
 use crate::network::RadioConfig;
@@ -150,13 +150,55 @@ struct PendingBsm {
     bsm: Bsm,
 }
 
-/// 阴影缓存条目（单 RSU 上行的 `ShadowingModel.ShadowingCacheEntry`）。
+/// 阴影缓存条目（`ShadowingModel.ShadowingCacheEntry`；M2/M3 共用）。
 struct ShadowEntry {
     sx: f64,
     sy: f64,
     rx: f64,
     ry: f64,
     shadow_db: f64,
+}
+
+/// 无线电阴影缓存（`ShadowingModel.doCalculate`）：键由调用方给出（M2 单 RSU 上行按车辆；
+/// M3 按无序节点对），命中且双方位置在 `1e-6` 内复用，否则抽 `N(0, sigma)` 并覆盖。
+#[derive(Default)]
+pub(super) struct ShadowingCache {
+    entries: BTreeMap<(String, String), ShadowEntry>,
+}
+
+impl ShadowingCache {
+    /// 无序节点对的规范键（字典序）。
+    pub(super) fn pair_key(a: &str, b: &str) -> (String, String) {
+        if a <= b { (a.to_string(), b.to_string()) } else { (b.to_string(), a.to_string()) }
+    }
+
+    /// M2 单 RSU 上行的特化键：发送车 id + 空 RSU 槽。
+    pub(super) fn single_key(id: &str) -> (String, String) {
+        (id.to_string(), String::new())
+    }
+
+    /// 取缓存值或抽新阴影；`rng` 消费顺序与 M2/M3 原有实现一致。
+    pub(super) fn shadow_db(
+        &mut self,
+        key: (String, String),
+        sender: (f64, f64),
+        receiver: (f64, f64),
+        rng: &mut u64,
+    ) -> f64 {
+        let (sx, sy) = sender;
+        let (rx, ry) = receiver;
+        if let Some(entry) = self.entries.get(&key)
+            && close_enough(entry.sx, sx)
+            && close_enough(entry.sy, sy)
+            && close_enough(entry.rx, rx)
+            && close_enough(entry.ry, ry)
+        {
+            return entry.shadow_db;
+        }
+        let shadow_db = wireless_gaussian(rng) * SHADOWING_SIGMA_DB;
+        self.entries.insert(key, ShadowEntry { sx, sy, rx, ry, shadow_db });
+        shadow_db
+    }
 }
 
 /// 无线通信子系统状态（`Simulator` 持有；`reset()` 重建 ⇒ 自动复位）。
@@ -167,7 +209,7 @@ pub(super) struct WirelessControl {
     pending: Vec<PendingBsm>,
     pending_vsl: Vec<PendingVsl>,
     next_order: u64,
-    shadow_cache: HashMap<String, ShadowEntry>,
+    shadow_cache: ShadowingCache,
 }
 
 impl WirelessControl {
@@ -178,7 +220,7 @@ impl WirelessControl {
             pending: Vec::new(),
             pending_vsl: Vec::new(),
             next_order: 0,
-            shadow_cache: HashMap::new(),
+            shadow_cache: ShadowingCache::default(),
         }
     }
 
@@ -192,12 +234,6 @@ impl WirelessControl {
         self.mode == WirelessMode::Phy
     }
 
-    /// 标准正态（Box-Muller；每次消费 2 个均匀数，不缓存备用值 ⇒ 流长固定）。
-    /// 与 Java `ThreadLocalRandom.nextGaussian` 同分布，不逐值对齐（Java 种子不可控）。
-    fn gaussian(&mut self) -> f64 {
-        wireless_gaussian(&mut self.rng)
-    }
-
     /// `Gamma(shape, scale)` 抽样（照 `NakagamiModel.java:41-72` 的 `sampleGamma` 算法）。
     fn sample_gamma(&mut self, shape: f64, scale: f64) -> f64 {
         wireless_sample_gamma(&mut self.rng, shape, scale)
@@ -206,23 +242,8 @@ impl WirelessControl {
     /// 阴影 dB：命中并位置相同（`1e-6` 容差，同 `ShadowingModel.java:64-70`）⇒ 复用；
     /// 否则抽 `N(0, 4)` 并写缓存。位置键取发送车自身坐标 + RSU 坐标（单 RSU 上行特化）。
     fn shadow_db(&mut self, vehicle_id: &str, pos: (f64, f64), rsu: (f64, f64)) -> f64 {
-        let (sx, sy) = pos;
-        let (rx, ry) = rsu;
-        if let Some(entry) = self.shadow_cache.get(vehicle_id) {
-            if close_enough(entry.sx, sx)
-                && close_enough(entry.sy, sy)
-                && close_enough(entry.rx, rx)
-                && close_enough(entry.ry, ry)
-            {
-                return entry.shadow_db;
-            }
-        }
-        let shadow_db = self.gaussian() * SHADOWING_SIGMA_DB;
-        self.shadow_cache.insert(
-            vehicle_id.to_string(),
-            ShadowEntry { sx, sy, rx, ry, shadow_db },
-        );
-        shadow_db
+        let key = ShadowingCache::single_key(vehicle_id);
+        self.shadow_cache.shadow_db(key, pos, rsu, &mut self.rng)
     }
 
     /// 公共传播/收包判决链（上行 BSM 与下行 VSL 共用）：返回到达时刻；未通过门限返回 `None`。
@@ -776,13 +797,30 @@ mod tests {
     }
 
     #[test]
+    fn shared_shadowing_cache_is_order_independent_and_reuses_only_at_same_position() {
+        let mut cache = ShadowingCache::default();
+        let mut rng = 7u64;
+        let first = cache.shadow_db(
+            ShadowingCache::pair_key("b", "a"), (1.0, 2.0), (3.0, 4.0), &mut rng,
+        );
+        let same = cache.shadow_db(
+            ShadowingCache::pair_key("a", "b"), (1.0, 2.0), (3.0, 4.0), &mut rng,
+        );
+        assert_eq!(first, same, "无序节点对的规范键必须命中同一缓存");
+        let moved = cache.shadow_db(
+            ShadowingCache::pair_key("a", "b"), (1.0, 2.0), (3.0, 4.0 + 2e-6), &mut rng,
+        );
+        assert_ne!(first, moved, "位置差 ≥1e-6 必须重抽");
+    }
+
+    #[test]
     fn independent_seed_stream_is_reproducible_and_excludes_sim_seed() {
         let mut a = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED);
         let mut b = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED);
         let mut c = WirelessControl::new(WirelessMode::Phy, DEFAULT_WIRELESS_SEED + 1);
-        let ga: Vec<f64> = (0..4).map(|_| a.gaussian()).collect();
-        let gb: Vec<f64> = (0..4).map(|_| b.gaussian()).collect();
-        let gc: Vec<f64> = (0..4).map(|_| c.gaussian()).collect();
+        let ga: Vec<f64> = (0..4).map(|_| wireless_gaussian(&mut a.rng)).collect();
+        let gb: Vec<f64> = (0..4).map(|_| wireless_gaussian(&mut b.rng)).collect();
+        let gc: Vec<f64> = (0..4).map(|_| wireless_gaussian(&mut c.rng)).collect();
         assert_eq!(ga, gb, "同种子抽样序列必须逐位一致");
         assert_ne!(ga, gc, "不同种子必须给出不同序列");
         assert_ne!(DEFAULT_WIRELESS_SEED, crate::sim::DEFAULT_SIM_SEED);

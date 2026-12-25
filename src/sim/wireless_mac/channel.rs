@@ -38,8 +38,7 @@ use std::sync::Arc;
 
 use super::super::wireless::{
     CARRIER_FREQUENCY_HZ, NAKAGAMI_M, NAKAGAMI_OMEGA, PATH_LOSS_D0, PATH_LOSS_EXPONENT,
-    SHADOWING_SIGMA_DB, SPEED_OF_LIGHT_MPS, close_enough, doppler_noise_mw, path_loss_db,
-    wireless_gaussian, wireless_sample_gamma,
+    SPEED_OF_LIGHT_MPS, ShadowingCache, doppler_noise_mw, path_loss_db, wireless_sample_gamma,
 };
 use super::{EventKind, EventPayload, EventTime, ScheduledEvent, WirelessMacControl};
 use crate::network::RadioConfig;
@@ -216,15 +215,6 @@ pub(super) struct ActiveTx {
     pub(super) sender_state: NodeState,
 }
 
-/// 阴影缓存条目（无序节点对；同 `ShadowingModel.ShadowingCacheEntry`，`ShadowingModel.java:29-70`）。
-struct ShadowEntry {
-    sx: f64,
-    sy: f64,
-    rx: f64,
-    ry: f64,
-    shadow_db: f64,
-}
-
 /// PHY/信道失败与成功计数（T-1013 起经公开读面暴露）。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PhyMacCounters {
@@ -269,8 +259,8 @@ pub(super) struct ChannelState {
     pub(super) active: BTreeMap<u64, Arc<ActiveTx>>,
     /// 下一个传输 id。
     pub(super) next_tx_id: u64,
-    /// 阴影缓存：无序节点对 `(id1, id2)`（字典序）→ 条目。
-    shadow_cache: BTreeMap<(String, String), ShadowEntry>,
+    /// 阴影缓存：无序节点对（字典序）→ 条目（与 M2 共用 `ShadowingCache`）。
+    shadow_cache: ShadowingCache,
     /// 失败原因 / 成功 / 发送计数。
     pub(super) counters: PhyMacCounters,
 }
@@ -436,26 +426,10 @@ impl WirelessMacControl {
         sender: NodeState,
         receiver: NodeState,
     ) -> f64 {
-        let (id1, id2) = if sender_id <= receiver_id {
-            (sender_id, receiver_id)
-        } else {
-            (receiver_id, sender_id)
-        };
-        let key = (id1.to_string(), id2.to_string());
-        if let Some(entry) = self.channel.shadow_cache.get(&key)
-            && close_enough(entry.sx, sender.x)
-            && close_enough(entry.sy, sender.y)
-            && close_enough(entry.rx, receiver.x)
-            && close_enough(entry.ry, receiver.y)
-        {
-            return entry.shadow_db;
-        }
-        let shadow_db = wireless_gaussian(&mut self.rng) * SHADOWING_SIGMA_DB;
-        self.channel.shadow_cache.insert(
-            key,
-            ShadowEntry { sx: sender.x, sy: sender.y, rx: receiver.x, ry: receiver.y, shadow_db },
-        );
-        shadow_db
+        let key = ShadowingCache::pair_key(sender_id, receiver_id);
+        self.channel.shadow_cache.shadow_db(
+            key, (sender.x, sender.y), (receiver.x, receiver.y), &mut self.rng,
+        )
     }
 
     /// `PhyLayer.onRxStart`（`:55-68`）：在 `receive_start` 事件（事件时刻）执行。
