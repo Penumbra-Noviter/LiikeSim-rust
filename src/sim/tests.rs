@@ -3,9 +3,9 @@
 // `src/sim/tests/<owner>.rs`，由各 owner 模块的 `#[cfg(test)] mod tests` 原样 include）。
 //
 // **这是文本片段，不是模块**：由 `src/sim.rs` 的 `mod tests { include!("sim/tests.rs"); }`
-// 原样插入。为什么用 `include!` 而不是 `#[path] mod tests;`：搬移行必须**逐字节相同**
-// （缩进不变），否则 `git --color-moved=blocks` 认不出搬移、churn 段会把这 7.7k 行
-// 算成人写行并判 FAIL。顺带保住 `sim::tests::<name>` 路径不变（`wiki/test-list.md` 稳定）。
+// 原样插入。为什么用 `include!` 而不是 `#[path] mod tests;`：文本片段可逐字节相同地
+// 移动（缩进不变），`git --color-moved=blocks` 才能识别移动、churn 段不把这 7.7k 行
+// 算成人手写行；顺带保住 `sim::tests::<name>` 路径不变（`wiki/test-list.md` 稳定）。
 //
 // `include_str!("sim.rs")` 之类结构锁的路径以**本文件所在目录**（`src/sim/`）为基准，
 // 故一律写 `"../sim.rs"`。
@@ -13,7 +13,7 @@
     use super::*;
     use super::vehicle::{extrapolate_back, interpolate};
     use super::lane_change::*;
-    // 需求/投放子系统已搬进 `sim::demand`（TD-161 / T-110A）；这里只改 `use` 路径，
+    // 需求/投放子系统在 `sim::demand`；以下只导入它的入口，
     // 断言与测试函数名一律不动。
     use super::demand::{build_demand, demand_lambda, PlannedVehicle};
     use crate::network::{CarInput, ConnKind, Connector, LaneInfo};
@@ -44,11 +44,11 @@
         assert!((y - (1980.58 + 1.75)).abs() < 1e-6, "y={y}");
     }
 
-    /// D07 / TD-101：`progress >= conn.length` 时 `Landing::on_connector` 给 `pos = 0.0` **且**
+    /// `progress >= conn.length` 时 `Landing::on_connector` 给 `pos = 0.0` **且**
     /// `conn = Some`（**端点与下游车道起点重合**）⇒ **不满足**「`conn.is_some() ⇒ pos < 0`」。
     ///
     /// **本用例记录现状、不是期望值**：断言只能 `== 0.0`，写成 `pos < 0.0` 会**恒红**（实现就给
-    /// 0.0）。台账 TD-101 已判定「改成 `pos < 0` 不改变任何可见行为」⇒ 不改实现；真要改，先证明
+    /// 0.0）。已判定「改成 `pos < 0` 不改变任何可见行为」⇒ 不改实现；真要改，先证明
     /// 默认路径逐字节不变（G1）。
     ///
     /// 触发条件是「声明 `length` < 走廊几何长」的退化：`network.rs` 对缺 `length` 属性的
@@ -95,7 +95,7 @@
         let (_, y_back) = extrapolate_back(&r, 10.0, 2);
         assert!((y_in - y_back).abs() < 1e-6, "in={y_in} back={y_back}");
 
-        // TD-35：外推用的法向必须逐位来自 `geom::seg_normal`（全库唯一实现）。用斜段
+        // 外推用的法向必须逐位来自 `geom::seg_normal`（全库唯一实现）。用斜段
         // `(0,0) → (300,400)` 才可判别 `nx` 的符号（road4 是 +x 轴对齐段，`nx = -0.0`）。
         // 独立来源期望值：手算 `len = 500`、`n = (-0.8, 0.6)`、`u = (0.6, 0.8)`，
         // `back = 50`、车道 2 偏移 `+1.75` ⇒ `x = -0.6*50 - 0.8*1.75 = -31.4`、
@@ -122,7 +122,7 @@
         assert_eq!(extrapolate_back(&r, 5.0, 1), (1.0, 2.0));
         assert_eq!(interpolate(&r, 5.0, 1), (1.0, 2.0));
 
-        // TD-35：`seg_normal` 比原自算版本多拦一个「非有限段」。首段长度溢出成 `inf` 时
+        // `seg_normal` 比原自算版本多拦一个「非有限段」。首段长度溢出成 `inf` 时
         // 旧代码走除零得到 NaN（`inf/inf`），委托后回退首点——这是**唯一**的行为差异，
         // 且只对非有限几何出现（真实路网/`runs/highM_decoded.xml` 全是有限坐标）。
         r.points = vec![(0.0, 0.0), (-1e308 * 2.0, 0.0)];
@@ -152,7 +152,7 @@
         }
     }
 
-    /// T-713 / TD-31：`interpolate` 已统一为 `geom::lane_point_at` 的薄封装 ⇒ 多段折线上的
+    /// `interpolate` 已统一为 `geom::lane_point_at` 的薄封装 ⇒ 多段折线上的
     /// 里程插值必须仍按**该段自身法向**施加横向偏移。
     ///
     /// 期望值全部手算自「逐段累计里程 + 段法向 `n = (−dy, dx)/len`」：
@@ -182,7 +182,7 @@
         }
     }
 
-    /// T-713 / TD-31 统一带来的**唯一**口径变化：折线末点坐标在中途重现（回折折线）时，
+    /// 统一带来的**唯一**口径变化：折线末点坐标在中途重现（回折折线）时，
     /// 旧 `interpolate` 的 `is_last`（值相等判据）提前命中，超长 `pos` 沿**早段**外推——
     /// 方向与真末段相反。统一后按真末段外推。本路网 5 条路全是单段 ⇒ 不出现。
     ///
@@ -221,7 +221,7 @@
     // ============ M1 状态层：4 个车辆字段 + 3 张表 + reset 补全 + 零 RNG ============
     //
     // 全部用合成路网（不碰真实路网）。期望值来自共识 §4.1 / §4.6 / §4.8 的语义契约与
-    // 工单 §6 的验收条，不复用实现表达式。
+    // §6 的验收条，不复用实现表达式。
     //
     // 注意：投放发生在**整秒边界**（`activate_vehicles`），故「跑 3 步」在 0.1 s 步长下
     // 不可能有车——下面就绪步数取 1 整秒（10 步）以上。
@@ -243,7 +243,7 @@
         assert!(!v.frozen, "未冻结");
     }
 
-    /// TD-29：`set_inject_speed` 是命令层写「下一帧速度」的唯一入口（`setSingleVehicleSpeed`
+    /// `set_inject_speed` 是命令层写「下一帧速度」的唯一入口（`setSingleVehicleSpeed`
     /// / `setMultipleVehiclesSpeed` / 两条加速度命令的写入点）。
     #[test]
     fn set_inject_speed_writes_next_frame_speed() {
@@ -262,7 +262,7 @@
         }
     }
 
-    /// TD-29：`set_final_target_lane` 是命令层写目标车道的唯一入口
+    /// `set_final_target_lane` 是命令层写目标车道的唯一入口
     /// （`setSingleVehicleTargetLane` / `setMultipleVehiclesTargetLane`）。
     #[test]
     fn set_final_target_lane_writes_and_accepts_none() {
@@ -276,10 +276,10 @@
         assert_eq!(v.final_target_lane, None, "None 清回无目标车道");
     }
 
-    /// TD-29：`set_route_plan` 是命令层写路径计划的唯一入口
+    /// `set_route_plan` 是命令层写路径计划的唯一入口
     /// （`setSingleVehicleRoute` / `setMultipleVehiclesRoute`）。
     ///
-    /// **`route_edge` 刻意不被清空**（工单原文要求「同时清空」，实测证据反对）：
+    /// **`route_edge` 刻意不被清空**（实测证据反对「同时清空」）：
     /// `spike-orig-online.md` §Q7(b) 逐条覆盖实测 —— 在 edge1 的车上先 `setRoute('1 2')`
     /// （命中当前边 ⇒ `routeEdgeId` 4→2），再 `setRoute('3 4')`（map 无 key=1）⇒
     /// **`routeEdgeId` 仍为 2**。若写 plan 时清空 `route_edge`，`route_edge_id()` 会从
@@ -309,7 +309,7 @@
         assert!(v.route_map.is_empty(), "空 map = 无覆盖计划");
     }
 
-    /// TD-29：`set_route_edge` 写三态 `route_edge`（`Unset` / `Planned(e)` / `Exhausted`）。
+    /// `set_route_edge` 写三态 `route_edge`（`Unset` / `Planned(e)` / `Exhausted`）。
     #[test]
     fn set_route_edge_writes_three_states() {
         let mut sim = Simulator::new(straight_net(1, 300.0, 2, 0.0), 0.1);
@@ -324,7 +324,7 @@
         assert_eq!(v.route_edge, RouteEdge::Unset, "Unset = 从未被计划改写");
     }
 
-    /// TD-29：`freeze()` 是命令层冻结车辆的写法入口（`moveSingleVehicle` /
+    /// `freeze()` 是命令层冻结车辆的写法入口（`moveSingleVehicle` /
     /// `moveMultipleVehicles` 落位后）。
     ///
     /// Falsify 重点：**重复调用幂等**（原版 `setMoved(true)` 是幂等置位，不是计数）；
@@ -348,7 +348,7 @@
         assert_eq!(v.speed, speed_before, "重复 freeze 仍不清 speed");
     }
 
-    /// TD-29 Falsify ①（**本债的真实前科**）：回合 1 设了全部 5 个字段 → `reset()` →
+    /// Falsify ①（**本债的真实前科**）：回合 1 设了全部 5 个字段 → `reset()` →
     /// 回合 2 的**整条轨迹**必须与「全新 sim 直接跑回合 2」逐帧完全一致。
     ///
     /// 与上一个测试的区别：那个断言回合 2 车的**初始字段**干净；这个断言**整回合的行为**
@@ -404,7 +404,7 @@
         );
     }
 
-    /// TD-29 Falsify ③：方法调用顺序无关 —— 先设 speed 再设 lane，与反过来结果一致。
+    /// Falsify ③：方法调用顺序无关 —— 先设 speed 再设 lane，与反过来结果一致。
     #[test]
     fn write_methods_are_order_independent() {
         fn build(order: bool) -> Vehicle {
@@ -439,7 +439,7 @@
         let id = run_until_vehicle(&mut sim, 30);
         // 手工污染：共享限速、注入速度、两张 tick 表、统计表、VSL latch、诊断计数
         sim.vsl.type_max_speed.insert(3, 5.0);
-        // TD-29：5 个命令写入型字段**全部**置为非默认值（走新方法，与命令层同一入口）
+        // 5 个命令写入型字段**全部**置为非默认值（走新方法，与命令层同一入口）
         {
             let v = sim.vehicles.get_mut(&id).unwrap();
             v.set_inject_speed(7.0);
@@ -474,7 +474,7 @@
         }
     }
 
-    /// TD-29 结构性断言：这 5 个命令写入型字段**全部非默认值**的 sim，`reset()` 后
+    /// 结构性断言：这 5 个命令写入型字段**全部非默认值**的 sim，`reset()` 后
     /// 回合 2 新投放的车与「全新 sim 直接投放的车」逐字段一致。
     ///
     /// 为什么这样写：这 5 个字段都是**车辆级**的，`reset()` 靠 `vehicles.clear()` 一并清掉
@@ -632,7 +632,7 @@
         assert!(v.frozen, "frozen 永不复位");
     }
 
-    /// T-719（TD-22 重开）：冻结车**接受注入速度**（原版在线实测），但位置不动。
+    /// 冻结车**接受注入速度**（原版在线实测），但位置不动。
     ///
     /// 期望值来自 `.scratch/td-burndown/evidence/T-719-probe.md` §1/§4 的原始响应：
     /// 冻结车跳过的是「算下一步速度」与「推进位移」，`lastSpeed/speed/acceleration`
@@ -671,7 +671,7 @@
         assert!(sim.vehicles[&id].frozen, "frozen 永不复位");
     }
 
-    /// T-719 反泄漏护栏：**未冻结**的自然车收到同一注入时，速度与位移**都**照旧生效。
+    /// 反泄漏护栏：**未冻结**的自然车收到同一注入时，速度与位移**都**照旧生效。
     ///
     /// 冻结分支的改动只能影响 `frozen == true` 的车；默认构建（无 `moveSingleVehicle`）
     /// 一辆冻结车都没有，本断言是「G1 逐字节不变」之外的行为级守卫。
@@ -747,7 +747,7 @@
         assert!(before > 0, "跨边前 edge1 已有样本");
     }
 
-    /// `lane_speed_cap` 删掉末尾 `.min(params.max_speed)` 的验收点（T-104 验收 6）：
+    /// `lane_speed_cap` 删掉末尾 `.min(params.max_speed)` 的验收点（验收 6）：
     ///
     /// 1. **默认构建**下与旧「三路 min」逐位相同（`type_max_speed == XML == params.max_speed`
     ///    ⇒ 第三个 `.min` 是恒等，删除无影响 —— 这是 G1 之外的单测背书）；
@@ -778,7 +778,7 @@
         assert_eq!(sim.lane_speed_cap(1, 1, &params), 100.0, "抬到车道限速");
     }
 
-    /// **T-309 / TD-48 核心 AC**：`setLaneSpeedLimit` 写进 `LaneOverlay` 后，
+    /// **核心 AC**：`setLaneSpeedLimit` 写进 `LaneOverlay` 后，
     /// `lane_speed_cap` 必须读到覆盖值（而不是永远读 XML 静态值）。
     ///
     /// 源码依据：`CalculateSpeed.java:79` 读的是 `currentLane.getLane().getSpeed()`
@@ -815,7 +815,7 @@
         assert!((sim.lane_speed_cap(1, 1, &params) - 30.0).abs() < 1e-9, "reset 后回 XML 30.0");
     }
 
-    /// **T-309**：调高限速也必须生效（不能只降不升），且仍受车型上限约束。
+    /// 调高限速也必须生效（不能只降不升），且仍受车型上限约束。
     ///
     /// 源自 `CalculateSpeed.java:95` 的 `min(speedLimit, typeMaxSpeed)` 双层结构。
     #[test]
@@ -893,14 +893,14 @@
                 "开关开时跟驰末速必须 ≤ 车道限速 5.0，实际 {on}（修前与关时相同 ⇒ 必红）");
     }
 
-    /// **T-309**：自由流分支真的用上了覆盖层限速（端到端，不是只看 `lane_speed_cap`）。
+    /// 自由流分支真的用上了覆盖层限速（端到端，不是只看 `lane_speed_cap`）。
     ///
     /// **口径（重要）**：车道限速**只约束自由流**。`CODE_WIKI.md` §5 第 3 条已记录：
     /// `CalculateSpeed` 的自由流分支用 `freeSpeed(veh, min(车道限速, maxSpeed), 车道限速)`；
     /// 而**跟驰分支**的速度上限走 `maxNextSpeed → getMaxSpeedCopy()`，
     /// `maxSpeedCopy` 只在构造时从 XML `maxSpeed` 赋值一次、`setMaxSpeed` 不改它
     /// （字节码核实：`setMaxSpeedCopy` 全 jar 只在 `VehicleType` 内部出现）。
-    /// ⚠ **上面这段的「跟驰分支不受车道限速约束」已被批次 48 证伪**：
+    /// ⚠ **「跟驰分支不受车道限速约束」已被证伪**：
     /// 跟驰内部的上限确实是 `maxSpeedCopy`，但 `CalculateSpeed:91` 把车道限速当 `desSpeed`
     /// 传进去、`:115` 又 `Math.min(..., desSpeed)` ⇒ 跟驰**最终**被车道限速封顶。
     /// 实测：本实现 `>30 m/s` 占 2.90%、原版 0 例。这层封顶由 `LS_FOLLOW_LANE_CAP` 提供
@@ -950,7 +950,7 @@
     // 期望值来源：`LC2013ModelImpl.isWillingToChangeLane:156-164` / `getTargetLane:343-351`
     // （共识 §4.3 伪码）+ 线上实测 `spike-orig-online.md` §Q4(f)。
 
-    /// **测试适配器：把「仿真状态 → 快照 → 纯决策」这一跳走一遍**（TD-54）。
+    /// **测试适配器：把「仿真状态 → 快照 → 纯决策」这一跳走一遍**。
     ///
     /// 为什么需要它：`lc_pick_decide` 的入参是只读快照，而测试手里只有 `Simulator` + `LaneIndex`。
     /// 这个适配器**逐字复刻生产调用点的翻译**（`gain_ok = ok && change_target_admissible`、
@@ -1031,7 +1031,7 @@
     // ============ 路径 2 条 + `route_map` + 确定性 BFS `refresh_route` ============
     //
     // 期望值来源：`spike-orig-online.md` §Q7（权威实测：`4 → 3 → −1` 序列、`n<2` token 为 no-op、
-    // 不校验边存在性）+ 工单 §6 验收条。断言只落在公共接口（`route_between` / `refresh_route` /
+    // 不校验边存在性）+ §6 验收条。断言只落在公共接口（`route_between` / `refresh_route` /
     // `step()` 后的车辆状态），不碰私有实现表达式。
 
     // ============ 注入车前 4 步保持初速 ============
@@ -1073,7 +1073,7 @@
         )
     }
 
-    /// 探针实测（TD-16）：`addVehicle` 注入的车前 4 步保持初速，第 5 步才加速。
+    /// 探针实测：`addVehicle` 注入的车前 4 步保持初速，第 5 步才加速。
     ///
     /// 原版 8 步实测前 5 步：`speed` = 16.67/16.67/16.67/16.67/17.37，
     /// `position` = 81.667/83.334/85.001/86.668/88.405（每步位移 1.667 × 4，第 5 步 1.737）。
@@ -1116,7 +1116,7 @@
     ///
     /// 源码依据：原版 `PedestrianYieldAdvisorImpl.java:43-50` 的 `clearFrameCount` 初值为 0，
     /// 对**全体车**（含 `departVehicle` 撒出来的自然车）生效；`< 5` 时
-    /// `return vehicleDto.getSpeed()` ⇒ 不加速。T-002 实测原版自然车出生后速度恒定
+    /// `return vehicleDto.getSpeed()` ⇒ 不加速。实测原版自然车出生后速度恒定
     /// **恰好 4 步**（占 99.5%）。本实现把同一保持期经 `inject_spawn_steps` 施加到自然投放车，
     /// 默认值复用 `INJECT_SPAWN_HOLD_STEPS`（= 4）；`LS_SPAWN_HOLD_STEPS=0` 可显式关闭。
     ///
@@ -1171,7 +1171,7 @@
         }
     }
 
-    /// Falsify ①（TD-16）：**连续注入两辆车（不同时刻），各自独立计 4 步**——不能共用一个计数器。
+    /// Falsify ①：**连续注入两辆车（不同时刻），各自独立计 4 步**——不能共用一个计数器。
     ///
     /// 第 2 辆车在第 1 辆已消耗 2 步后注入，因此「共同的步数」在第 3、4 步就会让第 2 辆车提前加速；
     /// 这里断言第 2 辆车也恰好保持 4 步（第 5 步才加速），且两车在重叠窗口内**都**保持初速。
@@ -1203,7 +1203,7 @@
         assert!(sp_b5 > 16.67, "第 2 辆车第 5 步应加速，实际 {sp_b5}");
     }
 
-    /// Falsify ②（TD-16）：注入后立即 `removeVehicle` → 再注入同 id ⇒ 计数器重置为 4
+    /// Falsify ②：注入后立即 `removeVehicle` → 再注入同 id ⇒ 计数器重置为 4
     /// （不是沿用旧状态）。
     ///
     /// 若保持期状态被错误地存成「按 id 的全局表」，重新注入就会继承旧计数（此处还剩 1 步），
@@ -1244,7 +1244,7 @@
         assert!(sp5 > 16.67, "重注入后第 5 步应加速，实际 {sp5}");
     }
 
-    /// TD-147：换道横向完成阈值的口径开关（`LS_LC_LANE_WIDTH`，默认关）。
+    /// 换道横向完成阈值的口径开关（`LS_LC_LANE_WIDTH`，默认关）。
     ///
     /// 构型：2 车道直线路（`Road.width = 7.0`、每车道 `LaneInfo.width = 3.5`），
     /// 车 `exec_time = 2.7` 进入 `advance_lane_changes` ⇒ 本步推进到 `t = 2.8`，横向偏移
@@ -1290,7 +1290,7 @@
         assert!(on.vehicles["C1"].change.is_none(), "完成后必须清空换道状态");
     }
 
-    /// TD-150：`Connection` 换段清增益（`LS_NO_LC_RESET_HOP`，**默认开**、`=1` 关）。
+    /// `Connection` 换段清增益（`LS_NO_LC_RESET_HOP`，**默认开**、`=1` 关）。
     ///
     /// 构型：`highm_topology_net(true)` 的 5 边路网。车在 `edge1 lane1 pos=298`（路长 300、注入速度 30）
     /// 本步位移 3 m > 剩余 2 m ⇒ 进入 `(1,1)→(2,1)`（`ConnKind::Connection`）；另一构型走
@@ -1334,7 +1334,7 @@
     // （逐字段写死字面量），不复用 `AddAssign` 的实现表达式，
     // 因此断言不是恒真的：删掉宏里任一行累加，对应字段就会与台账不符。
 
-    /// 宏清单生成的字段集合与顺序必须与 TD-09 宏化前的 `SimStats` 逐字一致。
+    /// 宏清单生成的字段集合与顺序必须与宏化前的 `SimStats` 逐字一致。
     ///
     /// 顺序即 `Debug` 输出顺序（`traj_diag` 的 `[stats]` 行按它比对），故这里也锁顺序。
     #[test]
@@ -1669,7 +1669,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     ///
     /// 手算：`p = 0.2·exp(5 − 5) + 0.8·25/10 = 0.2·1 + 2.0 = **2.2**`。
     /// 注意 `p` **没有上界**（`exp(safeDistance − followerSpeed)` 是米减 m/s 的量纲混用，
-    /// TD-05 已登记），故本组的值域断言只能是 `p ≥ LC_PROB_FLOOR(0.5)`，不能断言 `p ≤ 1`。
+    /// 已登记），故本组的值域断言只能是 `p ≥ LC_PROB_FLOOR(0.5)`，不能断言 `p ≤ 1`。
     #[test]
     fn lc_probability_normal_branch_matches_source_closed_form() {
         let mut sim = Simulator::new(three_lane_net(), 0.1);
@@ -1721,7 +1721,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     /// `exp` 溢出（`safeDistance − followerSpeed` 极大）**不产生 NaN**，且概率闸门的判定仍然良定义。
     ///
-    /// **口径诚实说明**：本实现**不**给概率设上界（源码逐字复刻，TD-05），所以溢出时 `p = +inf`，
+    /// **口径诚实说明**：本实现**不**给概率设上界（源码逐字复刻），所以溢出时 `p = +inf`，
     /// 不是「被夹到 1.0」。这与「不得 inf/NaN 泄漏」的字面要求有出入，但**消费者是**
     /// `if lcg(&mut rng) > prob { return }`（`lcg` 值域 `[0, 1)`），`x > inf` 恒假 ⇒ 行为等价于
     /// 「概率 1、必然换道」，判定链上没有 NaN 传播。故此处锁的是**行为口径**：
@@ -1796,7 +1796,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(p, LC_PROB_FLOOR, "p_raw 远小于下限时必须夹到 {LC_PROB_FLOOR}，实得 {p}");
     }
 
-    /// **TD-160**：目标车道安全间距的 maxDecel 取源必须与源码 `LC2013ModelImpl.java` 一致。
+    /// 目标车道安全间距的 maxDecel 取源必须与源码 `LC2013ModelImpl.java` 一致。
     ///
     /// 源码三支的「减速主体」（`isSafeForTargetLane`）：
     /// - leader-only（`:671`）：ego 的 `maxDecel`；
@@ -2118,7 +2118,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// TD-282：合法非默认步长（0.3 / 0.6 / 0.999）的累计时间不得漂移、相邻时间戳不得重复，
+    /// 合法非默认步长（0.3 / 0.6 / 0.999）的累计时间不得漂移、相邻时间戳不得重复，
     /// 整秒事件（含信号相位翻转）按真实整秒计数触发；默认 0.1 的既有行为不变。
     #[test]
     fn non_default_dt_clock_accumulates_and_ticks_whole_seconds() {
@@ -2242,7 +2242,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     /// 验收 5（G8 前半）：`reset()` **整表重建** ⇒ 时钟回到 XML 构型，连调两次状态一致不 panic。
     ///
     /// 这里只用「跑仿真」把时钟推到非初值（`now_phase=2`、`now_cycle_time≠0`）——
-    /// **不改** `phases[i].duration`：那类改动只能由 T-207/T-208 的写入命令产生，本票没有
+    /// **不改** `phases[i].duration`：那类改动只能由写入命令产生，本模块没有
     /// 写入 seam，而裁决 A-1 明令不新增 `&mut Intersection` 访问器（公开面保持最小）。
     /// 「重建而非逐字段复位」的判据在 `signal.rs::tests::rebuild_from_net_matches_xml_config`
     /// 一条独立证明（`build` 从 `&Network` 重算，天然丢弃任何表内改动）。
@@ -2302,10 +2302,10 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     // `c_result.max_pos_edge1_5 = 203.7325`、`crossings_into_edge2 = 0`）。
     //
     // **停车线基准不得硬编码 `203.7325`**：该值对应隐含车道长 209.232535（`<route geom>`
-    // 的**几何折线长度**）。TD-38 起本实现 `Road.length` 也取几何折线长 ⇒ 停车点
+    // 的**几何折线长度**）。本实现 `Road.length` 也取几何折线长 ⇒ 停车点
     // = `209.232535 − 2.5 − 3.0 = 203.732535`，与原版实测 203.7325 一致（差 3.5e-8）。
-    // 历史差值 0.00746（旧口径下 `Road.length` 取 XML **属性** `length="209.24"`）已随
-    // TD-38 修正；**那个差值来源是长度口径不同，不是门控公式有 bug**。
+    // 差值 0.00746（旧口径下 `Road.length` 取 XML **属性** `length="209.24"`）已修正；
+    // **那个差值来源是长度口径不同，不是门控公式有 bug**。
     // 故本组断言仍一律写成「该车道的 `road.length − 车长/2 − 3.0`」+ `< 0.01` 容差。
 
     /// 门控合成路网：1 节点 2 相位 + 一条进口路 + 一条出口路 + 一个带灯位的连接器。
@@ -2381,7 +2381,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         (sim, "lead".to_string())
     }
 
-    /// **G6 主断言**（票面验收 1）：红灯下该车道所有停车样本都停在
+    /// **G6 主断言**（验收 1）：红灯下该车道所有停车样本都停在
     /// `车道长 − 车长/2 − 3.0` 上（容差 0.01）。
     ///
     /// 手算（`lane_len = 150`、车长 5.0、dt 0.1、maxDecel 9.0）：
@@ -2415,7 +2415,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert!(v.pos < LANE_LEN, "车不得越过路段末端（pos={}）", v.pos);
     }
 
-    /// 票面验收 2：红灯 100 步内**零穿越**到下游边。
+    /// 验收 2：红灯 100 步内**零穿越**到下游边。
     ///
     /// 判据是「下游边车辆数恒 0」而不是「`pos` 没超过停线」——后者在实现直接改写
     /// `pos` 的假场景下也能通过，前者锁的是可观测结果（原版实测
@@ -2432,7 +2432,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         }
     }
 
-    /// 票面验收 3：把该相位改回全绿 ⇒ 同一场景出现穿越。
+    /// 验收 3：把该相位改回全绿 ⇒ 同一场景出现穿越。
     ///
     /// **反例**：若实现把门控写成「无条件停车」，本条必红（绿了也不走）。
     /// 与验收 2 成对：只做其中一条，无法区分「门控正确」与「车根本走不动」。
@@ -2460,11 +2460,11 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert!(crossed, "全绿相位下车必须能越过停线进入下游边（反例：无条件停车实现）");
     }
 
-    /// 票面验收 4：全绿构型下新分支**零次命中**（`signal_stop_gap` 恒 `None`）。
+    /// 验收 4：全绿构型下新分支**零次命中**（`signal_stop_gap` 恒 `None`）。
     ///
     /// 这是 G1 的结构性保证在单测层的镜像：默认路网全绿 ⇒ 门控入口恒假 ⇒ 速度循环
     /// 那一段不执行。**不用 `SimStats` 计数器**：加字段会改 `[stats]` 输出口径
-    /// （见 `sim_stats_fields!` 的两条契约），票面允许直接断言。
+    /// （见 `sim_stats_fields!` 的两条契约），允许直接断言。
     #[test]
     fn gating_is_inert_when_all_green() {
         const LANE_LEN: f64 = 150.0;
@@ -2483,7 +2483,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         }
     }
 
-    /// 票面验收 5 + Falsify：连接器上的车、非队首车、无信控连接器 ⇒ 一律 `None`。
+    /// 验收 5 + Falsify：连接器上的车、非队首车、无信控连接器 ⇒ 一律 `None`。
     ///
     /// 三条都是「不得停车」的方向 —— 写反了会把车永久钉死，且对默认路网是破 G1 的
     /// 直接原因（`RdConnector` 2→3 无信控，若 `None` 被当红灯，默认轨迹立刻改变）。
@@ -2540,7 +2540,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(sim4.signal_stop_gap(&index4, &v4), None, "没有下一连接器 ⇒ 不门控");
     }
 
-    /// 票面验收 6（**可失败性核心**）：绿灯 3 s 前瞻只在「本相位剩余 < 3 s」时触发。
+    /// 验收 6（**可失败性核心**）：绿灯 3 s 前瞻只在「本相位剩余 < 3 s」时触发。
     ///
     /// 源码字面（`VehicleDto:313-322`）：
     /// `greenLightTime = phaseTime[nowPhase] − nowCycleTime`，若**下一相位**对同一灯位
@@ -2655,7 +2655,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     /// Falsify：极短车道（停线位置算成负值）不得 panic、不得把车速算成负/NaN。
     ///
     /// 车道长 4 m < 车长 5 m ⇒ 停线 = `4 − 2.5 − 3.0 = −1.5`，任何位置都「已越过停线」。
-    /// 这是真实可能出现的脏数据（TD-38 的长度口径问题一旦出现偏差就会放大成这类形态），
+    /// 这是真实可能出现的脏数据（长度口径一旦出现偏差就会放大成这类形态），
     /// 故要求「立刻停住」而不是崩溃。
     #[test]
     fn gating_survives_absurdly_short_lane() {
@@ -2783,7 +2783,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     // ============ 时间序列属性（10 Hz 整数分桶）+ reset 清覆盖层 ============
     //
     // 期望值来源（不复用实现表达式）：
-    // - 桶粒度 = 10 Hz：开放项 O2 的 T-301 原版在线实测（`tools/golden/m3_roads.json`
+    // - 桶粒度 = 10 Hz：开放项 O2 的原版在线实测（`tools/golden/m3_roads.json`
     //   `open_items.O2`：30 s ⇒ 300 键、0 个整秒键，键值 `0.2 / 0.7 / 3.6 / 19.2`）；
     // - 写入时机与取值：`VehicleManagement.java:327-331`（投放）、
     //   `UpdateVehicleLocation.java:191-201`（驶离）、`VehicleStatistics.java:413-438`（每步，无车 0.0）；
@@ -3034,7 +3034,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     /// AC5：投放 1 辆 ⇒ 该边该桶计数 1；再投放 1 辆 ⇒ 2；不同边各自独立。
     ///
-    /// 期望值 `1` / `2` 是票面 AC5 的字面量。桶 0 对应 `current_time == 0`
+    /// 期望值 `1` / `2` 是验收 AC5 的字面量。桶 0 对应 `current_time == 0`
     /// （未步进时 `time = 0, time_step = 0`）。
     #[test]
     fn entrance_count_counts_spawns_per_edge_and_bucket() {
@@ -3054,7 +3054,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// AC5（续，工单「已知陷阱 2」）：**只看投放**，车辆「驶入新边」不记。
+    /// AC5（续，已知陷阱 2）：**只看投放**，车辆「驶入新边」不记。
     ///
     /// 构造：车从边 1 自然驶入边 2。若实现错把 `stat_enter_edge`（进新边）也当成
     /// 投放、或把投放记到「驶入」的边，则边 2 也会出现非零计数 —— 本测试即红。
@@ -3135,7 +3135,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     /// 而 `vehicleAverageSpeed` 是「无车 ⇒ `-1`」。
     ///
     /// 有车边的期望值来自**独立读数**：两张车速分别从 `sim.vehicles` 读出来再手算均值。
-    /// 这条测试防的是「顺手把两个口径统一成一个」（票面 AC7 明写的失效模式）。
+    /// 这条测试防的是「顺手把两个口径统一成一个」（验收 AC7 明写的失效模式）。
     #[test]
     fn time_average_speed_is_zero_for_empty_edge_and_mean_for_loaded_edge() {
         let mut sim = Simulator::new(two_disjoint_roads_net(), 0.1);
@@ -3200,7 +3200,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// 票 17 验收 5：**等价性锁定**——具名读出点 [`Vehicle::on_road_phase`] 与里程判据
+    /// 验收 5：**等价性锁定**——具名读出点 [`Vehicle::on_road_phase`] 与里程判据
     /// `pos >= 0.0` 在当前不变量下同值。
     ///
     /// 三种形态各造一辆（期望值取自 `pos` 的**字面值**，不由读出点重算）：
@@ -3214,7 +3214,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     ///    （③ 同时**锁住可达性前提**：若将来 `addVehicle` 开始夹 `position`，这里的前提断言
     ///    仍成立，但「纯 conn 判据会分家」的论证需要重新评估。）
     ///
-    /// 可失败性（实测红态见票 17 证据）：读出点改成 `self.conn.is_none()` ⇒ ③ 红；
+    /// 可失败性（实测红态）：读出点改成 `self.conn.is_none()` ⇒ ③ 红；
     /// 改成 `self.conn.is_some() && self.pos >= 0.0`（合取写反）⇒ ①② 全红。
     #[test]
     fn on_road_phase_agrees_with_pos_sign_for_both_phases() {
@@ -3354,7 +3354,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     ///
     /// 这是本表用整数键的**唯一理由**。两条独立的失效路径都必须被拦住：
     ///
-    /// 1. **累加误差**（工单「已知陷阱 1」）：`0.1` 累加 8 次得 `0.79999999999999993`，
+    /// 1. **累加误差**（已知陷阱 1）：`0.1` 累加 8 次得 `0.79999999999999993`，
     ///    `×10` 得 `7.9999999999999991` ⇒ 直接 `as i64` **截断成 7**，而正确桶是 8。
     ///    仓库实测：0.1 累加 300 次里有 **145 次** 截断与取整不一致 —— 故 `round` 不可省。
     /// 2. **dt 非 0.1 时**（`dt = 0.05` / `0.25` / `1/3`）：`k × dt × 10` 的乘积普遍
@@ -3493,7 +3493,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     /// 验收 2（AC2）：三个谓词的**四条真值**逐条锁定。
     ///
-    /// 这是本票的核心语义判据——三层对「关闭」与「限行」的反应**确实不同**：
+    /// 这是核心语义判据——三层对「关闭」与「限行」的反应**确实不同**：
     /// 关闭拦「出发」与「下一跳」但**不拦**「选作换道目标」（原版 O5 实测）；
     /// 限行拦「目标」与「下一跳」但**不拦**「出发」（`LaneDto:89-105` 只看 `isAvailable`）。
     ///
@@ -3599,10 +3599,10 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// **TD-150**：主决策链（`lc_forced_intent`）也必须在当前车道被关闭时封死两个方向。
+    /// 主决策链（`lc_forced_intent`）也必须在当前车道被关闭时封死两个方向。
     ///
-    /// T-306 只把「当前车道开闭」接到 `preferred_change_lane`（adjustSpeed 路径）上，
-    /// 主决策链漏了 ⇒ `setLaneState` 关掉本车道后仍能换出（批次 86 审计 C3）。
+    /// 「当前车道开闭」已接到 `preferred_change_lane`（adjustSpeed 路径）上，
+    /// 主决策链漏了 ⇒ `setLaneState` 关掉本车道后仍能换出。
     ///
     /// 判据是**确定性计数**，不依赖概率闸门的 50% 抛硬币：
     /// - 对照组（车道开放）：强制钩子进入目标选择且**不**落「两侧方向都不可用」；
@@ -3652,7 +3652,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     /// 验收 3 第 3 条（AC3-3）消费点 ③：**关闭目标车道后仍能换进去**（复刻原版 O5 实测）。
     ///
-    /// 这是本票最反直觉的一条。`LC2013ModelImpl.getTargetLane:324-500` 只调
+    /// 这是最反直觉的一条。`LC2013ModelImpl.getTargetLane:324-500` 只调
     /// `isVehicleTypeAllowed`（查限行列表），**根本不查目标车道的 `isAvailable`**。
     ///
     /// 同一条测试里有两条断言构成对照，证明消费点 ③ 的闸门**只查限行、不查开闭**：
@@ -3681,7 +3681,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// **T-311 / TD-49 核心 AC**：限行必须约束**真实换道目标选择**（增益分支），
+    /// **核心 AC**：限行必须约束**真实换道目标选择**（增益分支），
     /// 而不只是 `preferred_change_lane`（那只是 `adjustSpeed` 的减速探测）。
     ///
     /// **缺陷回顾**：修前 `change_target_admissible` 的唯一生产调用点在
@@ -3784,9 +3784,9 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// **T-311**：强制分支**不受**限行影响（源码 `:338-345` 不查限行）。
+    /// 强制分支**不受**限行影响（源码 `:338-345` 不查限行）。
     ///
-    /// 这是本票**故意不做**的那一半 —— 原诊断说「强制分支也该查」是错的，
+    /// 这是**故意不做**的那一半 —— 原诊断说「强制分支也该查」是错的，
     /// 源码在那一段只判 `finalTargetLaneId` 方向，不调 `isVehicleTypeAllowed`。
     /// 本测试把「不做」这件事锁死，防止后来者「顺手补全」而偏离源码。
     #[test]
@@ -3807,7 +3807,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// TD-99：`FewerVehicles` 的**判别用例** —— 两个候选都直达下一路段、车辆数不同时，
+    /// `FewerVehicles` 的**判别用例** —— 两个候选都直达下一路段、车辆数不同时，
     /// 强制换道必须选**车少**的那侧。
     ///
     /// **为什么走 `pick_mandatory_target` 而不是直调 `pick_lane_candidate`**：后者是纯函数层，
@@ -3819,7 +3819,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
     ///
     /// **稀疏侧必须摆在右（lane3）才是判别配置**：`first_seen_candidates` 的候选顺序是
     /// `[左邻, 右邻]`，`min_by_key` 遇等值取首个 ⇒ 若稀疏侧在左，正确结果 `Some(1)` 与
-    /// 变异后的 `Some(1)` 撞在一起，用例恒绿（这正是 TD-99 记的两种常见写错法之一）。
+    /// 变异后的 `Some(1)` 撞在一起，用例恒绿（这正是两种常见写错法之一）。
     /// 所以下面**先**摆 5 辆在 lane1、1 辆在 lane3 并断言 `Some(3)`；再用镜像配置做对照，
     /// 防止把判据写成「恒取右」。
     ///
@@ -4004,7 +4004,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         }
     }
 
-    /// **TD-52** 判别：存在性只认 XML 的 `laneNo` 集合，不认 `1..=lane_num` 区间（本路网两者恒同值）。
+    /// 判别：存在性只认 XML 的 `laneNo` 集合，不认 `1..=lane_num` 区间（本路网两者恒同值）。
     #[test]
     fn lane_existence_follows_xml_lane_numbers_not_the_interval() {
         for (lane_numbers, absent, present) in [(vec![2], 1, 2), (vec![1, 3], 2, 1)] {
@@ -4082,7 +4082,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     // ---- 可控 seed（ADR-001 方案 B）：parse_seed 与 SimConfig::seed 三态 ----
 
-    /// **TD-178 候选集锁**：`cars_on_edge` / `cars_on_lane` 是路段/车道停驶与数量统计的
+    /// **候选集锁**：`cars_on_edge` / `cars_on_lane` 是路段/车道停驶与数量统计的
     /// **唯一候选集定义**，且 `cars_on_lane` 必须**严格是** `cars_on_edge` 里同 lane 的子集。
     ///
     /// 布置（合成两路网，4 辆车）：
@@ -4130,7 +4130,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(sim.cars_on_edge(2).count(), 1);
     }
 
-    /// **T-128D**：投放流水线的选道段 —— 两条路径**共用同一条选道公式**，但
+    /// 投放流水线的选道段 —— 两条路径**共用同一条选道公式**，但
     /// **seed 派生有意不同**（默认路径混入 `next_id`，栈路径直接取 `self.rng`）。
     ///
     /// 夹具：两车道直线路、入口全空（可用车道 = `[1, 2]`，`pick = floor(u × 2)`）。
@@ -4185,7 +4185,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(sim.rng, RNG_AFTER_PLANNED, "选道消费一跳后写回 self.rng");
     }
 
-    /// **T-128E**：车辆出生入口的两来源差异锁（`insert_external_vehicle` vs 自然投放）。
+    /// 车辆出生入口的两来源差异锁（`insert_external_vehicle` vs 自然投放）。
     ///
     /// 两者共用同一张 `vehicles` 表与同一套公共默认值（`accel`/`distance`/换道增益全 0、
     /// `willing`/`mandatory` false、`inject_next_speed`/`final_target_lane` None、`route_map` 空、
@@ -4318,7 +4318,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         v.conn = Some(Conn { from_edge, from_lane, to_edge, to_lane, len });
     }
 
-    /// **T-128F**：`conn_leader` 走 `LaneIndex` 连接器占位后的三条口径。
+    /// `conn_leader` 走 `LaneIndex` 连接器占位后的三条口径。
     ///
     /// 构型（连接器长 10，车长默认 5 ⇒ 半车长之和 5）：
     /// - `me` 在 `(1,1)→(3,1)` 进度 6（`pos = −4`）；
@@ -4375,7 +4375,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(s, 11.0, "回落前车速度取 down 的 11.0");
     }
 
-    /// **T-128F**：`conn_tail_progress` 走 `LaneIndex` 连接器占位后的口径：
+    /// `conn_tail_progress` 走 `LaneIndex` 连接器占位后的口径：
     /// 同连接器最小进度、排除 `me`、异连接器不计、无车 `INFINITY`、非法 `len` 兜底 0。
     ///
     /// 构型：`(1,1)` 上 `a`=2.0 / `b`=5.0 / `me`=0.0；`(2,1)` 上 `other`=0.1；
@@ -4415,7 +4415,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(Simulator::conn_progress(3.0, -5.0), 0.0, "口径自检：conn_progress 非法 len ⇒ 0");
     }
 
-    /// **T-128F**：相等进度平局按**索引序（rank = id 字典序）**确定性打破。
+    /// 相等进度平局按**索引序（rank = id 字典序）**确定性打破。
     ///
     /// 夹具：同连接器 `(1,1)→(3,1)`、进度同为 2 的两辆车，只有 speed / 车长不同（让「选中谁」
     /// 可观察）：
@@ -4459,7 +4459,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
 
     // ============ 步内快照显式传值 + `step_ids` 只作步后外读/回收 ============
 
-    /// **T-129A ①（BSM 消费者）**：`emit_bsms` 按**显式传入的 id 切片**发射，不读 `step_ids` 字段。
+    /// **① BSM 消费者**：`emit_bsms` 按**显式传入的 id 切片**发射，不读 `step_ids` 字段。
     ///
     /// 夹具：单条 300 m 直线路 + 启用 RSU（圆心取 `a` 的车表几何坐标、半径 100 m ⇒ 两车都在圆内）；
     /// 两车 `a`(10 m) 与 `b`(40 m) 同车道。**未跑 `step()`** ⇒ `step_ids` 字段为空。
@@ -4498,7 +4498,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(more, vec!["b", "a"], "传 [b, a] ⇒ 按传入序发两条（区别于排序后发射）");
     }
 
-    /// **T-129A ①（边统计消费者）**：`stat_edge_time_series` 按**显式传入的 id 切片**统计，
+    /// **① 边统计消费者**：`stat_edge_time_series` 按**显式传入的 id 切片**统计，
     /// 不读 `step_ids` 字段。
     ///
     /// 夹具：两条互不相连的 300 m 直线路（边 1 / 边 2），`a` 在边 1、`b` 在边 2；
@@ -4551,7 +4551,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// **T-129A ②（步后外读契约）**：经真实 `sim.step()` 后 `vehicle_samples_from_step_ids()`
+    /// **② 步后外读契约**：经真实 `sim.step()` 后 `vehicle_samples_from_step_ids()`
     /// 按 **id 字典序**返回样本，且 `step_ids` 里已不在 `vehicles` 的 id 被跳过。
     ///
     /// 夹具：两条互不相连的 300 m 直线路；**先插 `b`（边 1, 40 m）再插 `a`（边 2, 60 m）**
@@ -4586,7 +4586,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(after, vec!["b".to_string()], "已不在网的 id 被跳过");
     }
 
-    /// **T-129A ② 补（生产端契约）**：`update_vehicles` 直接返回按字典序的有序快照，
+    /// **② 补 生产端契约**：`update_vehicles` 直接返回按字典序的有序快照，
     /// 且**自己不再写** `step_ids` 字段（字段写点收敛到 `step()` 末尾）。
     ///
     /// 期望值来源：字典序字面量（插入序为 `b, a`）；字段在 `update_vehicles` 返回后仍空。
@@ -4603,7 +4603,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         );
     }
 
-    /// T-917C：`Simulator` 持有 NMV 运行时并在每步推进；空输入表保持未绑定。
+    /// `Simulator` 持有 NMV 运行时并在每步推进；空输入表保持未绑定。
     #[test]
     fn simulator_binds_and_steps_nmv_runtime_only_when_inputs_exist() {
         let mut net = Network::default();

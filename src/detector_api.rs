@@ -4,13 +4,13 @@
 //! `lane_api::dispatch` 同签名同语义：`None` = 这条命令不归本模块，
 //! 交回 `server::dispatch` 的既有兜底串 `请求失败：未实现 <func>`。
 //!
-//! ## 认领集合（随票递增 1 → 2 → 4，`spec.md` §13）
+//! ## 认领集合（`spec.md` §13）
 //!
-//! | 票 | 命令 | 状态 |
-//! |---|---|---|
-//! | T-413 | `getDataCaptureIdList` | 已认领 |
-//! | T-414 | `getSingleDataCaptureInfo` | 已认领 |
-//! | T-415 | `getMultipleDataCapturesInfo` / `getAllDataCapturesInfo` | **认领 ⇒ 认领集合满 4 条** |
+//! | 命令 | |
+//! |---|---|
+//! | `getDataCaptureIdList` | 已认领 |
+//! | `getSingleDataCaptureInfo` | 已认领 |
+//! | `getMultipleDataCapturesInfo` / `getAllDataCapturesInfo` | **认领集合满 4 条** |
 //!
 //! ## 两条退化命令（**看起来像 bug 的契约**）
 //!
@@ -20,7 +20,7 @@
 //! 「速度样本表」，该表在原版**恒空**（唯一写入点零调用点）。
 //! 结构解释见 [`speed_sample_table`]；「修好」它们会让训练端拿到与预期不符的响应。
 //!
-//! ## 本票特意**不**做的事
+//! ## 本模块特意不做的事
 //!
 //! - **不实现跨 `start` 累积**：`id_list()` 的数据源是当前路网的采集点集合
 //!   （`CONSENSUS.md` §2.2：累积是原版 `Director.clear()` 漏清的副作用，本架构不可达）。
@@ -45,7 +45,7 @@ use crate::sim::Simulator;
 
 /// 检测器族失败串前缀的**唯一声明点**（`spec.md` §6.2 修订日志 R-a：全族只有 1 个前缀）。
 ///
-/// 本票首次声明 —— 因为本票是它的**首个写入点**（`getSingleDataCaptureInfo` 的 5 段校验）。
+/// 首个写入点是 `getSingleDataCaptureInfo` 的 5 段校验。
 /// `getDataCaptureIdList` 无失败路径，不使用它。
 pub(crate) mod prefix {
     /// `getSingleDataCaptureInfo` / `getMultipleDataCapturesInfo` / `getAllDataCapturesInfo`
@@ -62,13 +62,13 @@ pub(crate) mod prefix {
     /// `请求失败：<键名>不是数字类型`。与 `server.rs` 的既有兜底
     /// `请求失败：未实现 <func>` 同前缀（同一句法、不同正文）。
     ///
-    /// **T-801-09a 起改为 `pub use`**（原为 4 份逐字副本之一，TD-51 第二阶段收敛）：
-    /// 常量本体已上提到 [`crate::proto_util::REQUEST`]，本行只做再导出 ⇒
+    /// **本行只做再导出**（原为 4 份逐字副本之一，现收敛到共享常量）：
+    /// 常量本体已上提到 [`crate::proto_util::REQUEST`]，
     /// 调用点 `prefix::REQUEST` **一字未改**（本文件 + 另三族共 4 处引用面）。
     pub use crate::proto_util::REQUEST;
 
-    /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 契约审计从这里枚举。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（共享前缀由协议层单独断言一次）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -122,9 +122,9 @@ impl InfoError {
     }
 }
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源。
 ///
-/// 表内 4 条即本族认领集合（T-413/T-414/T-415 全部落地）；4 条均为只读，
+/// 表内 4 条即本族认领集合；4 条均为只读，
 /// 全部登记为 [`CommandHandler::Read`]（实现只拿 `&Simulator`）。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     ("getDataCaptureIdList", CommandHandler::Read(get_data_capture_id_list)),
@@ -181,7 +181,7 @@ fn get_data_capture_id_list(_params: &Value, sim: &Simulator) -> String {
 /// 而 `vehicleNumber` / `vehicleAverageSpeed` 各自查一次（AC1③ 对照组）。
 ///
 /// **未知属性**在遍历到它时才报 `未知数据采集点参数请求: {attr}`（冒号 + 一个空格）；
-/// 因此若统计属性排在未知属性之前，interval 的错会先出（票面「不得使用」第 4 条）。
+/// 因此若统计属性排在未知属性之前，interval 的错会先出。
 ///
 /// **两类前缀，不可混**（`spec.md` §3.2 第 3 行 · `CONSENSUS.md` §7 G6 ·
 /// `PROJECT_REFERENCE.md` §4 #22 裁决 D3）：
@@ -254,7 +254,7 @@ fn single_info(id: i32, params: &Value, sim: &Simulator) -> Result<Value, InfoEr
                 result.insert("laneId".to_string(), json!(point.lane_no()));
             }
             // 统计属性：各自查 interval 的**取值**（段 4 段 5 在这里才发生）。
-            // 键本身的解析已由入口 [`precheck_interval`] 做过（票 25）⇒ 这里的 `?` 结构上
+            // 键本身的解析已由入口 [`precheck_interval`] 做过 ⇒ 这里的 `?` 结构上
             // 不可达；保留它是为了不让「取值校验」与「键解析」在两处各写一份。
             "vehicleNumber" | "vehicleAverageSpeed" => {
                 let interval = int_param(params, "interval").map_err(InfoError::Param)?;
@@ -337,7 +337,7 @@ pub fn single_window_sample(
 /// 判据由 `degenerate_commands_share_exactly_one_empty_speed_table` 用源码计数钉住。
 ///
 /// **不建字段、不建开关**：本仓没有任何写入方，建 `HashMap` 字段只会造出零消费者的发布面
-///（TD-56 同类）。故用 `static` 表达「恒空」，两条命令经 [`speed_sample_table`] 唯一读取。
+/// （零消费者发布面）。故用 `static` 表达「恒空」，两条命令经 [`speed_sample_table`] 唯一读取。
 static SPEED_SAMPLE_TABLE: BTreeMap<i32, ()> = BTreeMap::new();
 
 /// 读「恒空的速度样本表」的**唯一入口**（`getMultiple` 与 `getAll` 共用）。
@@ -355,7 +355,7 @@ fn speed_sample_table() -> &'static BTreeMap<i32, ()> {
 /// 「存活分支」（表里有该 id 才走 `getSingle`）保持存在但**结构上不可达**——这是忠实复刻，
 /// 不是死代码残留（变异实验 B 的结论就建立在这点上）。
 ///
-/// **票 25 追加的入口解析**：`interval` 在派发器外层就被 `parseInt`（`:1455`），**先于**
+/// **入口解析先于形态校验**：`interval` 在派发器外层就被 `parseInt`（`:1455`），**先于**
 /// [`int_list`] 的 `instanceof List` / `allMatch(Number)`（那两道在 Impl 内、`:122-131`）。
 /// 故「缺 `interval` + `dataCaptureIdList` 形态也坏」时报 `请求失败：interval不是数字类型`。
 fn get_multiple_data_captures_info(params: &Value, sim: &Simulator) -> String {
@@ -399,7 +399,7 @@ fn get_multiple_data_captures_info(params: &Value, sim: &Simulator) -> String {
 /// （源码 `:150-155` 就是直接进循环）⇒ `interval=0`、`interval=-5`、`attributes="edgeId"`
 /// 一律返回 `{}`。若复用 `getSingle` 的校验链，这几条会与原版**相反**（`spec.md` §8.4 第 2 条理由）。
 ///
-/// **但 `interval` 的「解析」不在此列**（票 25）：派发器外层已在 `:1478` 对 `interval` 做
+/// **但 `interval` 的「解析」不在此列**：派发器外层已在 `:1478` 对 `interval` 做
 /// `Integer.parseInt`，先于 `FutureTask` 里的一切 ⇒ 缺键 / 非数字仍报
 /// `请求失败：interval不是数字类型`。`ac7_get_all_has_zero_validation_before_the_loop`
 /// 钉住这条分界：**取值**零校验、**解析**不零校验。
@@ -496,10 +496,10 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
 
-    /// 只有采集点、没有任何路段与需求源的路网（本票的命令只读采集点表）。
+    /// 采集点、无路段与需求源的路网（检测器族命令只读采集点表）。
     ///
     /// 四元组布局 `(dc_no, road_no, lane_no, location)` 逐字对应
-    /// [`capture_point`] 的形参顺序（票 21 收敛：字面量归 `crate::network`）。
+    /// [`capture_point`] 的形参顺序（字面量归 `crate::network`）。
     fn net_with_points(points: &[(i32, i32, i32, f64)]) -> Network {
         let mut net = Network::default();
         net.capture_points = points
@@ -620,7 +620,7 @@ mod tests {
     /// 验收 8（AC8，认领边界·正例）：**4 条检测器族命令全部认领**。
     ///
     /// 形状照 `lane_api::dispatch_claims_all_six_lane_commands`：认领的必须给出
-    /// **非兜底串**；且集合恰好 4 条（T-128G 起命令表 [`COMMANDS`] 是唯一认领处）。
+    /// **非兜底串**；且集合恰好 4 条（命令表 [`COMMANDS`] 是唯一认领处）。
     #[test]
     fn dispatch_claims_all_four_detector_commands() {
         let mut sim = sim_with_points(&three_points());
@@ -669,7 +669,7 @@ mod tests {
         }
     }
 
-    // ============ T-414：getSingleDataCaptureInfo 的 5 段校验 / 惰性求值 / 窗口聚合 ============
+    // ============ getSingleDataCaptureInfo 的 5 段校验 / 惰性求值 / 窗口聚合 ============
     //
     // 期望值来源：源码 `DataCaptureRetrieval.getSingleDataCaptureInfo:80-119` 与
     // `getDataCaptureVehicleNumber:38-44` / `…AverageSpeed:61-73` 的**逐行字面**
@@ -696,9 +696,9 @@ mod tests {
 
     /// 验收 1（AC1 / SC1）：**段 0（外层解析）+ 5 段校验**的顺序逐段锁定，顺序不可换。
     ///
-    /// 每条断言都配了「若顺序反了会得到什么」的理由；③ 的判别对是本票命门。
+    /// 每条断言都配了「若顺序反了会得到什么」的理由；③ 的判别对是关键。
     ///
-    /// 段 0（票 25 新增）：派发器外层对 `interval` 的**前置解析**先于一切形态校验 ——
+    /// 段 0：派发器外层对 `interval` 的**前置解析**先于一切形态校验 ——
     /// 这是三条命令共有的入口行为，故本测试同时覆盖 `getSingle` / `getMultiple` / `getAll`。
     #[test]
     fn ac1_validation_order_matches_source() {
@@ -732,7 +732,7 @@ mod tests {
             "请求失败：interval不是数字类型",
             "两处都坏时仍先报 interval（外层解析先于 Impl 内形态校验）"
         );
-        // 全量：`{}` 不再返回 `{}` —— 票面验收 1 的可判据
+        // 全量：`{}` 不再返回 `{}` —— 验收 1 的可判据
         assert_eq!(
             get_all(&mut sim40, json!({})),
             "请求失败：interval不是数字类型",
@@ -803,7 +803,7 @@ mod tests {
             "段5：窗口还没攒够"
         );
 
-        // ⑥ 票 25：**未知属性 vs interval 取值**的先后（此前成立但零判据）。
+        // ⑥ **未知属性 vs interval 取值**的先后（此前成立但零判据）。
         //    判据由**遍历顺序**决定：未知属性排在统计属性之前 ⇒ 先报未知属性。
         //    （段 0 已把「interval 缺键/非数字」提前，故这里用**可解析但取值非法**的 -5
         //     才能观察到段 4 与未知属性谁先出。）
@@ -854,7 +854,7 @@ mod tests {
         );
     }
 
-    // ============ T-419：参数解析失败的**前缀**（D3 裁决 vs 族前缀） ============
+    // ============ 参数解析失败的**前缀**（D3 裁决 vs 族前缀） ============
     //
     // 契约三处同源、逐字一致：`spec.md:86`（§3.2 第 3 行）· `CONSENSUS.md` §1.2 第 3 行 / §7 G6 ·
     // `PROJECT_REFERENCE.md` §4 #22（用户裁决 D3）⇒「缺必填键不关连接」的统一落点是
@@ -887,7 +887,7 @@ mod tests {
         );
 
         // ② getSingle 缺 interval（入口 `precheck_interval`，与 attributes 内容无关；
-        //    票 25 之前是「统计属性惰性求值时才解析」，同一句、同一前缀）
+        // 此前是「统计属性惰性求值时才解析」，同一句、同一前缀）
         assert_eq!(
             single(&mut sim, json!({"dataCaptureId": 7, "attributes": ["vehicleNumber"]})),
             "请求失败：interval不是数字类型",
@@ -935,7 +935,7 @@ mod tests {
             "未知属性 ⇒ 族前缀"
         );
         // getMultiple 的两类域内错误：`dataCaptureIdList` 形态、`fail` 非空 —— 都不动。
-        // 入参必须带**合法** `interval`：票 25 起外层先解析它，缺键会先报 `请求失败：…`
+        // 入参必须带**合法** `interval`：外层先解析它，缺键会先报 `请求失败：…`
         // 而盖住这三条要断的域内错误（那不是本测试的题目，见 `c1_param_parse_errors_…`）。
         assert_eq!(
             multiple(&mut sim, json!({"interval": 1})),
@@ -1146,7 +1146,7 @@ mod tests {
         );
     }
 
-    // ============ T-415：两条退化命令（`getMultiple` / `getAll`）============
+    // ============ 两条退化命令（`getMultiple` / `getAll`）============
     //
     // 期望值来源：源码 `DataCaptureRetrieval.getMultipleDataCapturesInfo:121-147` 与
     // `getAllDataCapturesInfo:149-156` 的逐行字面，以及 `CONSENSUS.md` §2.1 / `spec.md` §8.4
@@ -1213,7 +1213,7 @@ mod tests {
 
     /// 验收 3（MC3）：`dataCaptureIdList="7"` ⇒ `获取数据采集点信息失败：dataCaptureIdList不是列表类型`。
     ///
-    /// **前缀**（T-419 / C1 复核纠正）：`dataCaptureIdList` 在原版是 **`Object`** 形参，
+    /// **前缀**（C1 复核纠正）：`dataCaptureIdList` 在原版是 **`Object`** 形参，
     /// 派发器外层零校验，`instanceof List` 在 `DataCaptureRetrieval:122` 内抛
     /// `IllegalArgumentException` ⇒ 被内层 `catch` 统一加**族前缀**。
     /// 只有 `Integer` 形参（`dataCaptureId` / `interval`）才在派发器外层 `parseInt`、走 `请求失败：`。
@@ -1229,7 +1229,7 @@ mod tests {
 
     /// 验收 4（MC4）：`dataCaptureIdList=["a"]` ⇒ `dataCaptureIdList中包含非数字类型`。
     ///
-    /// **前缀**（T-419 / C1 复核纠正）：同属 `FutureTask` 内的 `IllegalArgumentException`
+    /// **前缀**（C1 复核纠正）：同属 `FutureTask` 内的 `IllegalArgumentException`
     /// （`:126` 的 `allMatch(Number.class::isInstance)`）⇒ **族前缀**，不是 `请求失败：`。
     #[test]
     fn mc4_multiple_rejects_non_number_elements() {
@@ -1283,7 +1283,7 @@ mod tests {
 
     /// 验收 7（AC2 + AC3 · **「0 段校验」的边界**）：循环前**不查取值**，但**解析**照做。
     ///
-    /// 票 25 前的旧版把口径写成「一律 `{}`」，那在票 25 之后**只对 `attributes` 形态与
+    /// 「一律 `{}`」的口径**只对 `attributes` 形态与
     /// 点存在性成立**，对 `interval` 不成立 —— 源码 `:1478` 在派发器外层就 `parseInt`，
     /// 缺失/非数字在进入 `FutureTask` 之前就抛。故本条分三组：
     ///
@@ -1314,7 +1314,7 @@ mod tests {
         assert_eq!(get_all(&mut sim, json!({"interval": 0})), "{}", "interval=0 不得报错");
         assert_eq!(get_all(&mut sim, json!({"interval": -5})), "{}", "interval<0 不得报错");
 
-        // ③ `interval` **解析**：**不**是 0 段 —— 派发器外层先解析（票 25 的变化点）
+        // ③ `interval` **解析**：**不**是 0 段 —— 派发器外层先解析
         assert_eq!(
             get_all(&mut sim, json!({})),
             "请求失败：interval不是数字类型",
@@ -1344,7 +1344,7 @@ mod tests {
     /// 这是 AC 抓不到的那一类错误（「列表为空就返回 `{}`、否则报错」这种**二分支**写法，
     /// 能让 mc1/mc2 全绿但结构已错）⇒ 只能靠源码计数钉住。
     ///
-    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）⇒ 注释/字符串里写到 needle
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码 ⇒ 注释/字符串里写到 needle
     /// 不再虚增命中；needle 仍用 `concat!` 拼出（双保险）。
     #[test]
     fn degenerate_commands_share_exactly_one_empty_speed_table() {
@@ -1369,13 +1369,13 @@ mod tests {
             1,
             "getAll 必须经唯一入口读一次"
         );
-        // 反向判据：不得用「列表空否」直接分支（那正是票面点名的错误形态）。
+        // 反向判据：不得用「列表空否」直接分支（二分支写法是错误形态）。
         // needle 仍用 `concat!` 拼（掩码之外的第二道保险，防实现回退时自数）。
         assert!(
             !src.contains(concat!("if list", ".is_empty()")),
             "不得用「列表是否为空」直接分支实现两条退化命令"
         );
-        // 也不得为它建 HashMap 字段（零消费者发布面，TD-56 同类）
+        // 也不得为它建 HashMap 字段（零消费者发布面）
         assert!(
             !src.contains(concat!("speed_sample_table: ", "HashMap")),
             "不得为恒空表建字段"

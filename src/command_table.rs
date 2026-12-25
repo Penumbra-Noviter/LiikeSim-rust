@@ -1,4 +1,4 @@
-//! 协议命令表的**读写效果类型**与唯一分派查找（批次 130 / T-130A）。
+//! 协议命令表的**读写效果类型**与唯一分派查找。
 //!
 //! 8 个实体族（vehicle/signal/road/lane/detector/obstacle/people/nmv）的 `COMMANDS`
 //! 表统一用 [`CommandHandler`] 表达读/写效果：

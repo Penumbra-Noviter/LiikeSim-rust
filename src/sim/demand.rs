@@ -5,20 +5,20 @@
 //! **为什么是子模块而不是独立 `pub mod`**：仿真核 `Simulator` 的状态字段是私有的，
 //! 外部模块读不到；但子模块是 `sim` 的**后代模块**，可直接访问父模块的私有字段
 //! （`Simulator.demands` / `next_id` / `rng` 三者**留在仿真核**，本模块经父模块私有可见性访问）。
-//! 因此把「状态结构体 + 它的 `impl`」整块搬进来后，**调用点一个都不需要改名**，diff 面收到最小；
+//! 因此「状态结构体 + 它的 `impl`」直接归属本模块，**调用点一个都不需要改名**，改动面最小；
 //! 反向方案（平铺 `pub mod` + 适配器结构体）会逼着开 `pub` 闸口或写转发层，改动面反而更大。
 //!
-//! **搬移来源（TD-161 / T-110A）**：本模块内容**整块搬自** `src/sim.rs`，是纯搬移 ——
-//! 没有改任何算术表达式、抽样次序、阈值，也没有改注释里的数字与口径。
-//! 判据不是人工比对，而是 `traj_diag` 默认路径的 G1 逐字节相同（`tools/gate.py` 的 `g1` 段）。
-//! 搬移带来的**唯一**非文本差异是可见性：父模块 `sim` 与 `sim::tests` 要访问的少数项从私有改为
-//! `pub(super)`（Rust 的子模块只能向上访问、不能向下 —— 父模块要调这里的函数就必须给闸口），
-//! 其余项保持私有。**没有新增任何 `pub` 面**。
+//! **行为等价（G1 逐字节不变）**：算术表达式、抽样次序、阈值与口径均与 `src/sim.rs`
+//! 相同，不改任何算术、抽样次序或阈值。
+//! 判据是 `traj_diag` 默认路径的 G1 逐字节相同（`tools/gate.py` 的 `g1` 段）。
+//! **可见性边界**是本模块唯一的非文本差异：父模块 `sim` 与 `sim::tests` 要访问的
+//! 少数项为 `pub(super)`（子模块只能向上访问 —— 父模块要调这里的函数就必须给闸口），其余
+//! 项保持私有，**没有新增 `pub` 面**。
 //!
 //! **与「入口占位 / 初速判据」的边界**：`entry_clear`（入口占位判据）与 `safe_init_speed`
-//! （初速判据）已随批次 128 / T-128D 归位本模块 —— 两者原先在 `src/sim.rs`，但生产
-//! 调用点只在投放路径（`try_spawn` / `try_spawn_planned`），`sim/tests.rs` 直调
-//! `safe_init_speed` 故以 `pub(super)` 暴露。两条投放路径共用的流水线段收在两个私有 helper：
+//! （初速判据）在本模块；只在投放路径（`try_spawn` / `try_spawn_planned`），
+//! `sim/tests.rs` 直调它故以 `pub(super)` 暴露。两条投放路径共用的流水线段
+//! 收在两个私有 helper：
 //! [`Simulator::pick_spawn_lane`]（可用车道扫描 + 选道）与 [`Simulator::spawn_on_lane`]
 //! （车型参数 → 初速 → 落地）；两条路径的 **seed 派生**与 **id 生成**仍各自显式给出（有意不同，
 //! 语义不可统一）。`lcg` 仍留在仿真核（`pub(crate)`，障碍物形状生成共用），本模块经
@@ -121,7 +121,7 @@ impl DemandSource {
 /// （0.16465）。合计期望需求 ≈ +0.4%（3700 s 内 +13 辆）。
 ///
 /// 默认（`two_dp = false`）保持本实现的 f64 精确值 `volume / duration` ⇒ **默认路径逐字节不变**
-/// （G1 背书）；开 `LS_DEMAND_LAMBDA_2DP=1` 走源码口径。批次 84 的 A/B 判读见 `DEV_LOG.md`〈批次 84〉。
+/// （G1 背书）；开 `LS_DEMAND_LAMBDA_2DP=1` 走源码口径。
 pub(super) fn demand_lambda(volume: f64, duration: f64, two_dp: bool) -> f64 {
     if !two_dp {
         return volume / duration;
@@ -137,7 +137,7 @@ pub(super) fn demand_lambda(volume: f64, duration: f64, two_dp: bool) -> f64 {
 ///
 /// **桶窗口右移 1 秒是源码事实，别「修正」**：原版 `VehicleDistributionControl.possion`
 /// 的循环是 `i in 1..=duration`、`key = startTime + i`（`possion:20,25-33`）⇒ 覆盖
-/// `[startTime+1, endTime+1]`。本实现的 `for i in 1..=n` 与之同构（批次 83 由子代理复核）。
+/// `[startTime+1, endTime+1]`。本实现的 `for i in 1..=n` 与之同构。
 ///
 /// `stack_mode` = `LS_DEMAND_STACK`：开时再走一遍**已抽好的车数**，把每辆车具化成
 /// [`PlannedVehicle`]（建栈时编 id / 抽车型），存进 [`DemandSource::stacks`]。
@@ -349,22 +349,22 @@ impl Simulator {
 
     /// 尝试投放一辆车；返回 false 表示入口车道全部受阻（需顺延）。
     ///
-    /// 流水线（批次 128 / T-128D 起与 `try_spawn_planned` 共用两段 helper）：
+    /// 流水线（与 `try_spawn_planned` 共用两段 helper）：
     /// 抽车型（仅 `LS_ENTRY_CLEAR_TYPE_LEN` 开时提前）→ [`Self::pick_spawn_lane`]（扫描
     /// 可用出发车道 + 选道）→ 抽车型（默认位置）→ 生成 id → [`Self::spawn_on_lane`]。
     pub(super) fn try_spawn(&mut self, src_idx: usize, road_no: i32) -> bool {
-        // 只取 lane_num，不克隆整条 Road（TD-185 / 批次 124）。
+        // 只取 lane_num，不克隆整条 Road。
         let lane_num = match self.net.roads.get(&road_no) {
             Some(road) => road.lane_num.max(1) as i32,
             None => return true,
         };
         // 可用出发车道：车道上第一辆车离入口 >= seenDistance（LaneDto.isAvailableDepartureForVehicle）
         //
-        // **T-306 消费点 ①**：先过 [`Self::lane_open`]（**只查开闭、不查限行** ——
+        // **消费点 ①**：先过 [`Self::lane_open`]（**只查开闭、不查限行** ——
         // 源码 `LaneDto.isAvailableDepartureForVehicle:90-103` 只看 `isAvailable` +
         // `isEmergencyLane`，故原版「有限行也可能从受限车道出生」）。
         //
-        // 车型表按借用读取，不每车克隆一份 `Vec<VehicleType>`（TD-185 / 批次 124）。
+        // 车型表按借用读取，不每车克隆一份 `Vec<VehicleType>`。
 
         // #64 第 3 子项：入口判据新车长。默认 5.0（硬编码现行为，LS_ENTRY_CLEAR_TYPE_LEN 关）；
         // 开关开时先抽车型、用其 length，与原版 isAvailableDepartureForVehicle（VehicleDto
@@ -383,7 +383,7 @@ impl Simulator {
         // 与栈路径（seed 直接取 `self.rng`）**有意不同**，不可统一。
         //
         // 这里**不需要** `type_id`，因此车型抽样仍留在原位置（下方 `pick_vehicle_type`），
-        // `lcg` 调用次数与顺序与加闸门前逐位相同 ⇒ RNG 顺序天然不变（票面 AC5）——
+        // `lcg` 调用次数与顺序与加闸门前逐位相同 ⇒ RNG 顺序天然不变（AC5）——
         // 仅在 `LS_ENTRY_CLEAR_TYPE_LEN` 开时提前抽车型，改变 RNG 顺序。
         let seed = seed_after_type ^ (self.next_id.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let Some(lane) = self.pick_spawn_lane(road_no, lane_num, new_len, seed) else {
@@ -450,7 +450,7 @@ impl Simulator {
     /// 入口是否可投放：车道上没有「车中心 - (新车长+旧车长)/2 < seenDistance」的车。
     /// 与 `LaneDto.isAvailableDepartureForVehicle` 一致（seenDistance = 10 m，本路网 L=5 → 阈值 15 m）。
     ///
-    /// **已核实（2026-11-25，`tools/transfer_semantics.py`）**：原版源路段（`carInput` 所在路段）
+    /// **已核实（`tools/transfer_semantics.py`）**：原版源路段（`carInput` 所在路段）
     /// 投放的车辆首次出现时 `is_transfer` 恒为 0，**不存在「入口 transfer 态豁免」**；
     /// `is_transfer=1` 表示车辆已在下游连接器上（`position` 为 connector 相对里程 0–40 m），
     /// 属于「正在离开该路段」。因此本函数对**所有**车道内车辆一视同仁。
@@ -462,7 +462,7 @@ impl Simulator {
     /// **实际投放车辆**的 `vehicleType.length`（`VehicleDto` 已在 `buildVehicle` 时绑定车型）；
     /// 本实现默认用硬编码 `5.0`（`LS_ENTRY_CLEAR_TYPE_LEN` 关 = 现行为），开时用真实车型长度。
     ///
-    /// 批次 128 / T-128D 自 `src/sim.rs` 归位本模块（生产调用点只在这里的投放路径）。
+    /// 生产调用点只在这里的投放路径。
     pub(super) fn entry_clear(&self, edge: i32, lane: i32, new_len: f64) -> bool {
         !self.vehicles.values().any(|v| {
             if v.edge != edge || v.lane != lane {
@@ -484,13 +484,13 @@ impl Simulator {
     /// 初始速度（`VehicleManagement.calculateSafeInitSpeed`）：
     /// 200 m 内无前车取 `normSpeed`，否则二分求跟随模型允许的最大速度。
     ///
-    /// 批次 128 / T-128D 自 `src/sim.rs` 归位本模块（生产调用点只在这里的投放路径；
-    /// `sim/tests.rs` 直接调用 ⇒ `pub(super)`）。
+    /// 生产调用点只在这里的投放路径；
+    /// `sim/tests.rs` 直接调用 ⇒ `pub(super)`。
     pub(super) fn safe_init_speed(&self, edge: i32, lane: i32, params: &VehicleParams) -> f64 {
         // 诊断覆盖：`LS_INIT_SPEED=<m/s>` 用于证伪「初速 → 入口 dwell → 注入率」这条因果链。
-        // **批次 44 实测：该链不成立** —— 强行把初速抬到 7.1/9/11 后 edge1 注入率为
+        // **实测：该链不成立** —— 强行把初速抬到 7.1/9/11 后 edge1 注入率为
         // 0.578/0.607/0.595（默认 0.602，原版 0.726），并未上升。注入率瓶颈不在初速。
-        // （历史注释曾记「原版 7.1 vs 本实现 5.7 ⇒ 注入率 0.726 vs 0.619」，已被此实测推翻。）
+        // （「原版 7.1 vs 本实现 5.7 ⇒ 注入率 0.726 vs 0.619」的说法已被此实测推翻。）
         if let Some(v) = self.cfg.init_speed_override {
             return v.clamp(0.0, params.max_speed);
         }
@@ -521,7 +521,7 @@ impl Simulator {
             let mid = 0.5 * (low + high);
             // 余量口径：默认 0（对齐原版 `calculateSafeInitSpeed` 只减 XML minGap）；
             // `LS_INIT_GAP_CONSISTENT` 开则改用**入场跟驰同源**的余量，消除「初速按余量 0
-            // 解出、入场按余量 2.0 约束」的跳变（批次 47 实测新车出场先减速 5.40→4.65）。
+            // 解出、入场按余量 2.0 约束」的跳变（实测新车出场先减速 5.40→4.65）。
             // 新车投放位置是 pos = 0，故恒在入口区内（`entry_zone > 0` 时）。
             let gap_extra = if self.cfg.init_gap_consistent {
                 if self.cfg.entry_zone > 0.0 { self.cfg.entry_gap_extra } else { self.cfg.min_gap_extra }
@@ -542,7 +542,7 @@ impl Simulator {
     /// 自然投放车的**公共落地段**（两条需求路径共用）：写 `vehicles` / 出发增量 /
     /// 「曾出现」统计 / `timeEntranceVehicleCount`。返回 `true`（调用方语义：已入网）。
     ///
-    /// 出生登记委托 `sim.rs` 的 [`Simulator::birth_vehicle`]（批次 128 / T-128E：两个来源
+    /// 出生登记委托 `sim.rs` 的 [`Simulator::birth_vehicle`]（两个来源
     /// 共用唯一出生入口）；本函数只填自然投放一侧的差异项。
     fn commit_natural_spawn(
         &mut self,
@@ -565,7 +565,7 @@ impl Simulator {
             params,
             // 自然投放车的保持期（**源码事实，默认 `INJECT_SPAWN_HOLD_STEPS` = 4**）：原版
             // `PedestrianYieldAdvisorImpl.java:43-50` 的 `clearFrameCount` 初值 0 对全体车生效、
-            // `< 5` 时返回当前速度不加速 ⇒ 自然车出生后速度恒定恰好 4 步（T-002 实测占 99.5%）。
+            // `< 5` 时返回当前速度不加速 ⇒ 自然车出生后速度恒定恰好 4 步（实测占 99.5%）。
             // `LS_SPAWN_HOLD_STEPS=0` 是**显式关闭**（回退装置，须复现旧 G1）。
             spawn_hold: SpawnHold::NaturalSpawn(self.cfg.spawn_hold_steps),
             // 自然投放：写 `edges[road_no].entrance_t = Some(t)` 并记 `timeEntranceVehicleCount`
@@ -575,8 +575,8 @@ impl Simulator {
     }
 }
 
-/// TD-170 验证用测试（**零覆盖缺口的候选补丁**）：多车型加权抽样路径
-/// （`types.len() > 1`）的判别点 —— 抽哪个车型、是否消费一个 draw。
+/// 多车型加权抽样（`types.len() > 1`）的验证测试：
+/// 判别点 —— 抽哪个车型、是否消费一个 draw。
 ///
 /// 期望值来源：`lcg` 的 3 行算术在测试内**独立复刻**（只用于求夹具前提：某个 seed 的 draw
 /// 是多少），抽样映射的期望值按 `docs/03 §2` 的桶语义手算并写死。不使用被测函数反算期望。

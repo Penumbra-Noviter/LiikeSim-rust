@@ -28,7 +28,7 @@ type ConnKey = (f64, i32, i32, i32, i32);
 ///
 /// 源码依据 `Utils.roundFloat(x, 4)` → `Float.toString(...)`（`Interface/Utils.java:7-13`）：
 /// 原版先转 `float`，`value.floatValue() * scale`（f32 乘）后 `Math.round(float)`（int 饱和）
-/// 再除以 `scale`，最后以 Java `Float.toString` 输出。批次 131 / T-131C 起本函数**委托**
+/// 再除以 `scale`，最后以 Java `Float.toString` 输出。本函数**委托**
 /// [`crate::java_number::round_float`] 与 [`crate::java_number::float_text`]（舍入与文本唯一
 /// 实现），不再保留第二套 f64 四舍五入；`1e9` 等极限值随原版饱和为 `214748.36`。
 ///
@@ -49,7 +49,7 @@ pub fn java_float(x: f64) -> String {
 /// 源码依据：车道横向排布 `LaneDto`（车道号 1 = 最左，号增则右移；见 `network.rs`
 /// `LaneInfo` 文档）。
 ///
-/// **本函数是全库唯一实现**：`sim.rs` 自 T-102 起改为 `use crate::geom::lane_center_offset`，
+/// **本函数是全库唯一实现**：`sim.rs` 改为 `use crate::geom::lane_center_offset`，
 /// 原先的私有副本已删除，因此几何口径（含退化取值）只在这里维护一处。
 ///
 /// 退化：无车道宽 → `0.0`；车道号不在 `lane_numbers` 里 → 按最左车道取（与既有
@@ -69,7 +69,7 @@ pub fn lane_center_offset(road: &Road, lane: i32) -> f64 {
 /// （`n = (-dy, dx)/len`，即车道号增大侧）。零长/非有限段返回 `None`。
 ///
 /// **本函数是全库唯一的段几何帧实现**：`geom::lane_point_at`（⇒ `sim.rs::interpolate`）与
-/// `sim.rs::extrapolate_back`（TD-35 起）都委托它，方向/法向算术与退化判据只在这里维护一处。
+/// `sim.rs::extrapolate_back` 都委托它，方向/法向算术与退化判据只在这里维护一处。
 pub(crate) fn seg_normal(a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64, f64)> {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = (dx * dx + dy * dy).sqrt();
@@ -163,7 +163,7 @@ pub fn project_to_lane(net: &Network, x: f64, y: f64) -> Option<(i32, i32, f64)>
     best.map(|((_, edge, lane), pos)| (edge, lane, pos))
 }
 
-/// 「这条路上有没有这条车道」—— **全库唯一判据**（TD-52）：判据取 `Road.lane_numbers`
+/// 「这条路上有没有这条车道」—— **全库唯一判据**：判据取 `Road.lane_numbers`
 /// （XML 真实出现的 `laneNo` 集合），**不是** `1..=lane_num`（`network.rs:687` 只在个数相等
 /// 时才采用 XML 编号 ⇒ 稀疏编号路网上不同答）。消费方：本模块 [`lane_boundary_distance`]、
 /// `sim.rs::lane_exists`（三谓词经它）、`vehicle_api`（`lane_on_road` + 投放校验 + 车道边界错误串）。
@@ -191,7 +191,7 @@ fn segment_at(points: &[(f64, f64)], pos: f64) -> Option<(usize, f64)> {
 
 /// 车道中心折线上里程 `pos` 处的点（横向偏移按该段自身法向施加）。
 ///
-/// **本函数是全库唯一实现**：`sim.rs::interpolate` 自 T-713（TD-31）起改为本函数的薄封装，
+/// **本函数是全库唯一实现**：`sim.rs::interpolate` 改为本函数的薄封装，
 /// 「里程 → 车道中心点」只在 `geom` 维护一处，不再有两份并行副本。
 ///
 /// 退化：单点几何返回该点本身；没有任何可用段（全零长）时返回 `None`，由调用方兜底。
@@ -223,7 +223,7 @@ pub(crate) fn lane_point_at(road: &Road, lane: i32, pos: f64) -> Option<(f64, f6
 ///   `sim.rs::x_y` 的 `extrapolate_back` 外推坐标所用的同一段（首段），故角与坐标自洽。
 /// - **里程越过折线末端** ⇒ 取**末段**方向（[`segment_at`] 沿末段外推）。
 ///
-/// 未实测点（`spec.md` §4.9 U1/U2，票面要求保留标记）：U1「段方向角 vs 相邻采样点位移方向」在本路网
+/// 未实测点（`spec.md` §4.9 U1/U2）：U1「段方向角 vs 相邻采样点位移方向」在本路网
 /// （5 条路全是单段直线）不可判别；U2 连接器内的原版角度走连接器弦/贝塞尔逐步方向，本实现没有
 /// 连接器形状点，按上面「首段方向」兜底。判别样本：多段折线路上取车辆在**段交界处**的连续两行
 /// —— 段方向角在交界处阶跃、位移方向角平滑。
@@ -246,21 +246,21 @@ pub fn segment_longitudinal_radian(road: &Road, pos: f64) -> f64 {
 /// 原版构造路网时逐段 `p1.distance(p2)` 累加，末行 `this.length = totalLength`
 /// （`Road.java:104`）⇒ 原版 `Road.length` 是**几何值**，与 XML 的 `length` 属性无关。
 ///
-/// **TD-38 起本实现与源码同口径**：`network.rs` 解析 `<route>` 时把本函数算出的几何长
+/// **本实现与源码同口径**：`network.rs` 解析 `<route>` 时把本函数算出的几何长
 /// 写进 `Road.length`（旧口径是 XML `length` 属性值，两者在 road1 差 `0.0075 m`、
 /// road5 差 `0.0036 m`）⇒ 现在「`Road::length`」与「本函数对 `road.points` 的返回值」同值；
 /// 需要**不依赖上游不变量**的几何长（例如不愿假定解析层一定用了几何长）仍应调用本函数。
 ///
 /// 入参 `points` 是路段折线的顶点切片（`Road::points`）。名字里的 `lane` 是**历史遗留**：
 /// 算的是整条 road 的折线长，与具体车道无关；保留旧名是因为它是 grep 锚与文档锚
-/// （`geom.rs` 文档、`CODE_WIKI` §8.5、`TECH_DEBT` TD-38 都按这个名字指代）。
+/// （`geom.rs` 文档、`CODE_WIKI` §8.5 都按这个名字指代）。
 ///
 /// **本函数的消费者**（三处，都是「原版读几何 `Road.length`」的位置）：
 /// - 解析层 `Road.length` 的取值 —— `network` 的 `handle_element` 的 `<route>` 分支；
 /// - 协议 `laneLength` 属性 —— `lane_api` 的 `lane_attr_value` 分支（交 `round_double`
 ///   四位舍入）；开放项 O6 实测 11/11 车道吻合、残差 ≤ 3.5e-5（纯四位舍入误差）；
 /// - 队列口径的「车道长 − 车里程」（`VehicleDto.getTravelPosRe`；见 `queue_stat.rs`——
-///   票 23 起队列口径已从 `result.rs` 搬到独立模块，`result.rs` 只留序列化）。
+/// 队列口径在独立模块，`result.rs` 只留序列化）。
 ///
 /// 旧口径（`Road.length` 取 XML 属性值）的**真护栏在解析层**：`network.rs` 的
 /// `parsed_road_length_is_the_geom_polyline_length`（本路网 road1 属性 `209.24` vs 几何
@@ -269,8 +269,8 @@ pub fn segment_longitudinal_radian(road: &Road, pos: f64) -> f64 {
 /// （`lane_api` 的 `lane_length_differs_from_road_length_attribute` 只证明 fixture 自洽，
 /// 不代表生产解析口径）。
 ///
-/// **本函数是全库唯一实现**：`lane_api` 曾有同名私有实现（T-801-05 删除、改为委托本函数）
-/// 与随之保留的同名薄封装；TD-95 连薄封装一起删掉、调用点直连这里 ⇒ 全库只剩本文件
+/// **本函数是全库唯一实现**：`lane_api` 的同名私有实现与薄封装已删除、
+/// 调用点直连本函数 ⇒ 全库只剩本文件
 /// 这一处定义（判据按名字 grep `lane_polyline_len`，`pub fn` 定义点只有本文件）。
 /// `network.rs` 只**调用**本函数、不在解析分支就地累加（否则会造出第二份几何口径）。
 ///
@@ -413,7 +413,7 @@ fn bezier_point_at(p0: (f64, f64), ctrl: (f64, f64), p2: (f64, f64), t: f64) -> 
 
 /// 两向量夹角（度，值域 `[0,180]`）—— 复刻 JavaFX `Point2D.angle` 的**语义**。
 ///
-/// **已实测验证，不是推定**（2026-12-10，批次 27 审核轮）：JavaFX 8 的 `Point2D` 就在本机
+/// **已实测验证，不是推定**：JavaFX 8 的 `Point2D` 就在本机
 /// `D:\Desktop\ai-course\jre\lib\ext\jfxrt.jar`，可用 `jjs <script.js>`（Nashorn，脚本路径是
 /// **位置参数**、不是 `-cp`）直接调用 —— 探针输出：值域 `[0,180]`、顺/逆时针**同值**、
 /// **180° 精确返回 180**（⇒ 原版 `> 175°` 掉头分支真实可达），且
@@ -510,15 +510,15 @@ fn quadratic_bezier_len(p0: (f64, f64), ctrl: (f64, f64), p2: (f64, f64)) -> f64
 /// | 其余（含 `== 10` / `== 175`） | `bezierLength(fromEnd, computeIntersection(fromStart, fromEnd, toStart, toEnd), toStart)`（`:142`） |
 ///
 /// `angle` = **上游车道末段方向** `(pointsMid[n-1] - pointsMid[n-2])` 与**下游车道首段方向**
-/// `(pointsMid[1] - pointsMid[0])` 的夹角（`:120-126`）——注意**不是**弦方向；批次 26 曾用
+/// `(pointsMid[1] - pointsMid[0])` 的夹角（`:120-126`）——注意**不是**弦方向；用
 /// 「弦方向 vs 上游路段末段方向」的错口径得出 12.22°，原版口径真值是 24.37°。
 ///
 /// **端点口径的取舍（有意为之，勿「统一」）**：弦端点（`< 10°` 分支的返回值，也是 Bezier 分支的
-/// **曲线端点**）沿用 TD-118 的 [`lane_point_at`] 取法，使本路网 8 条非 Bezier 连接器的长度
+/// **曲线端点**）沿用 [`lane_point_at`] 取法，使本路网 8 条非 Bezier 连接器的长度
 /// **逐位不变** ⇒ 破 G1 的改动面收敛到 `5→2` 一条；**方向点与控制点**（求夹角、求轴线交点、
 /// 掉头第三点）走 [`lane_vertex_at`] 顶点口径（与 `pointsMid` 一一对应）。
 ///
-/// **前置条件**：两套取法「几乎同位」隐式依赖 `Road.length == 折线几何长`（TD-38 起成立）。
+/// **前置条件**：两套取法「几乎同位」隐式依赖 `Road.length == 折线几何长`。
 /// 该前提被违反时偏差也不是零 —— 实测 20 万条 2–7 顶点随机折线：`lane_point_at(length)` 有 32%
 /// 走的是 `segment_at` 的 `t > 1` 沿末段外推分支（不是 `t = 1`），偏差上限 **8.2e-13 m**（2.1 km 路）。
 /// ⇒ 二者**不是「等价」**，只是「差异在 1e-12 量级」，本路网单段几何下差异为 0。
@@ -835,7 +835,7 @@ mod tests {
     // 不含车辆自身。期望点按「车道中心点 = 段起点 + 段法向 × 偏移」手算。
 
     /// 单段路（本路网每条路只有 1 段，假设 A1）：`pos > 0` 恒空；`pos <= 0` 且
-    /// `distance >= length` 恰好给出 1 个顶点。工单 §6.6。
+    /// `distance >= length` 恰好给出 1 个顶点。§6.6。
     #[test]
     fn forward_path_points_on_single_segment_road() {
         let road = straight_road(1, 0.0, 100.0, 100.0, 2, 3.5);
@@ -1003,7 +1003,7 @@ mod tests {
     // 语义（共识 §1.2 #15–#17）：取**车辆自身**里程处的目标车道边界分段，再对车辆当前点
     // 求点到直线垂距；期望值全部按「车道中心 = 偏移、边界 = 中心 ± 宽/2」手算。
 
-    /// 居中车辆查本车道：中心 0.0、左右各 1.75（容差 1e-9）。工单 §6.4。
+    /// 居中车辆查本车道：中心 0.0、左右各 1.75（容差 1e-9）。§6.4。
     #[test]
     fn lane_boundary_distance_of_own_lane_is_half_width() {
         let road = straight_road(2, 0.0, 100.0, 100.0, 3, 3.5);
@@ -1059,7 +1059,7 @@ mod tests {
     }
 
     /// 反例：车道号不在该路段 → `None`（错误串由调用方抛）；非有限输入 → `None` 不 panic。
-    /// 单点退化路段退化为欧氏点距（不 panic）。工单 §6.4、§6.5。
+    /// 单点退化路段退化为欧氏点距（不 panic）。§6.4、§6.5。
     #[test]
     fn lane_boundary_distance_rejects_unknown_lane_and_non_finite() {
         let road = straight_road(2, 0.0, 100.0, 100.0, 2, 3.5);
@@ -1082,7 +1082,7 @@ mod tests {
 
 
     /// 走廊内（车道带外、连接器直线内）的点 → `progress ∈ (0, len)`；路网外 → `None`。
-    /// 工单 §6.3。走廊几何 = 上游车道末端中心点 → 下游车道起点中心点（共识 §4.5）。
+    /// §6.3。走廊几何 = 上游车道末端中心点 → 下游车道起点中心点（共识 §4.5）。
     #[test]
     fn project_to_connector_reports_progress_inside_corridor() {
         let net = ramp_network(vec![connector((1, 2), (2, 2), 30.0)]);
@@ -1133,7 +1133,7 @@ mod tests {
         assert!(project_to_connector(&ramp_network(Vec::new()), 115.0, 1.75).is_none());
     }
 
-    // ---------------- 连接器端点几何长（TD-118 票 A） ----------------
+    // ---------------- 连接器端点几何长 ----------------
     //
     // 源码依据 `Connection.java:132`（`extractPath()` 近直分支）：`Connection.length` =
     // 上游车道末端中心点 → 下游车道起点中心点的直线距离（`fromEnd.distance(toStart)`），
@@ -1287,7 +1287,7 @@ mod tests {
     // y = −1.75、车道 2 中心 y = +1.75（宽度 3.5）；纵向里程 = 沿几何的累计投影。
 
     /// 带内点落位，`pos` 是几何纵向投影且**不夹**到声明长度 `[0, length]`。
-    /// 工单 §6.1：本 fixture 特意让几何长度（200 m）> 声明长度（100 m），
+    /// §6.1：本 fixture 特意让几何长度（200 m）> 声明长度（100 m），
     /// 于是 `x=150` 的合法点必须返回 `pos = 150.0` 而不是被夹成 `100.0`。
     #[test]
     fn project_to_lane_returns_projection_without_clamping_to_declared_length() {
@@ -1348,7 +1348,7 @@ mod tests {
         assert_eq!(project_to_lane(&net, 40.0, -1.75), Some((2, 1, 40.0)));
     }
 
-    /// 路网外 / 非有限坐标 → `None`（工单 §6.3、§6.5 的 NaN 保守口径）。
+    /// 路网外 / 非有限坐标 → `None`（§6.3、§6.5 的 NaN 保守口径）。
     #[test]
     fn project_to_lane_rejects_points_outside_network_and_non_finite() {
         let net = network(vec![straight_road(1, 0.0, 100.0, 100.0, 2, 3.5)]);
@@ -1361,7 +1361,7 @@ mod tests {
     }
 
     /// 退化几何：单点路段视为长度 0 的圆带（半径 = 车道宽/2），命中时 `pos == 0.0`；
-    /// 车道宽 0 / NaN 一律不匹配（工单 §6.5）。
+    /// 车道宽 0 / NaN 一律不匹配（§6.5）。
     #[test]
     fn project_to_lane_handles_degenerate_geometry_without_panicking() {
         let mut single = straight_road(3, 10.0, 10.0, 100.0, 2, 3.5);
@@ -1371,7 +1371,7 @@ mod tests {
         assert_eq!(project_to_lane(&net, 10.0, 21.0), Some((3, 1, 0.0)));
         // 距该点 2.0 > 1.75 → 不匹配
         assert_eq!(project_to_lane(&net, 10.0, 22.0), None);
-        // 恰好等于半径：单点退化按严格小于（工单 §6.5 写的是 `< width/2`）
+        // 恰好等于半径：单点退化按严格小于（§6.5 写的是 `< width/2`）
         assert_eq!(project_to_lane(&net, 10.0, 21.75), None);
 
         // 零宽车道：任何点都不匹配（不得靠「命中中心线」侥幸成功）
@@ -1421,7 +1421,7 @@ mod tests {
 
     // ---------------- Java 风格浮点文本（`Utils.roundFloat` + `Float.toString`） ----------------
     //
-    // 期望值是工单 §6.7 给出的字面量（`-1.0`/`0.0`/`1.75`/`1.2346`/`2.0`/`0.0`），
+    // 期望值是§6.7 给出的字面量（`-1.0`/`0.0`/`1.75`/`1.2346`/`2.0`/`0.0`），
     // 不是用实现重算的。
 
     #[test]
@@ -1432,7 +1432,7 @@ mod tests {
             (1.75, "1.75"),
             (1.234567, "1.2346"),
             (2.0, "2.0"),
-            // 负零：四舍五入到 0 的负数必须回 `0.0`，不得是 `-0.0`（工单 §6.7 反例）
+            // 负零：四舍五入到 0 的负数必须回 `0.0`，不得是 `-0.0`（§6.7 反例）
             (-0.00001, "0.0"),
         ] {
             assert_eq!(java_float(input), expect, "input={input}");
@@ -1449,7 +1449,7 @@ mod tests {
         assert!(!java_float(f64::MAX).contains("inf"), "{}", java_float(f64::MAX));
     }
 
-    /// T-131C：期望值来自 JDK 21 直接运行原版 `Utils.roundFloat(value, 4)` + `Float.toString`
+    /// 期望值来自 JDK 21 直接运行原版 `Utils.roundFloat(value, 4)` + `Float.toString`
     /// （`.scratch/td-consume-131/oracle/OracleRoundFloat.java`），不是 Rust 实现重算。
     /// `-0.00005` 与 `-1.23455` 在旧 `f64::round` 下会朝远离零方向舍入（分别得 `-0.0001` / `-1.2346`）。
     #[test]

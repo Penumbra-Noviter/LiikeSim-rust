@@ -27,8 +27,8 @@
 //!
 //! ## 三个 pending 队列的形状与**落地顺序**（契约，不可换）
 //!
-//! `T-601b1` 建了表 + `pending_adds`；`T-601b2` 补齐 `pending_removals` / `pending_moves`
-//! 并把 [`PeopleTable::process_pending`] 扩成三段，顺序恒为 **adds → removals → moves**
+//! `PeopleTable` 的表与三个 pending 队列由 [`PeopleTable::process_pending`]
+//! 分三段处理，顺序恒为 **adds → removals → moves**
 //! （原版三条语句的次序，见上表首行）。三个队列的语义**互不相同，不可「统一」**：
 //!
 //! - `adds`：**不去重**（同窗口两次 `add(1)` 落地成两条同 id，见 `has_id` 的注释）；
@@ -48,18 +48,18 @@
 /// 属性是从 velocity **反算**的（`atan2` → `toDegrees` → `roundDouble(·, 4)`，
 /// `PedestrianValueRetrieval.java:102-116`）⇒ 这个常量直接决定回读角度的幅度。
 /// `1.1`/`1.15` 会让返回向量与 `1.14` 不同（`hypot` 差几个百分点），
-/// 「命令给 `angle=270`、查询得 `-90.0`」这条契约就断了（票面契约 D 末条）。
+/// 「命令给 `angle=270`、查询得 `-90.0`」这条契约就断了。
 const PEDESTRIAN_SPEED: f64 = 1.14;
 
-/// 一名行人：id + 坐标 + **速度状态**（`T-601b2` 起齐全；读侧归 `T-601c`）。
+/// 一名行人：id + 坐标 + **速度状态**（字段齐全；读侧在 `people_api`）。
 ///
 /// 字段对应 `Pedestrian.java:61-107`：`x`/`y`（`setCurrentPos` 与 `setX/setY` 写）、
 /// `speed`（构造后永不改）、`vx`/`vy`（只在 moves 落地时写成 `cos/sin(rad)·speed`，
-/// 加人后恒 `(0,0)`）、`dvx`/`dvy`（`desiredVelocity`，外部行人恒 `(0,0)`，读取方在 c 票）。
+/// 加人后恒 `(0,0)`）、`dvx`/`dvy`（`desiredVelocity`，外部行人恒 `(0,0)`）。
 ///
-/// **`dvx`/`dvy` 的读取点是 `people_api::person_angle` 的第二档回退分支**（`T-601c`）：
+/// **`dvx`/`dvy` 的读取点是 `people_api::person_angle` 的第二档回退分支**：
 /// 外部行人的 `desiredVelocity` 恒 `(0,0)` ⇒ 该分支不可观测，但结构必须写全
-/// （源码 `PedestrianValueRetrieval.java:108-113`）。`T-601c` 起这两个字段有读取方，
+/// （源码 `PedestrianValueRetrieval.java:108-113`）。这两个字段有读取方，
 /// 模块级 `#[allow(dead_code)]` 已回收（回收后仍无生产消费者的 `len()` /
 /// `pending_counts()` 改挂方法级 allow，见各自文档）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,13 +77,13 @@ pub struct Person {
     pub vx: f64,
     /// velocity 的 y 分量。
     pub vy: f64,
-    /// desiredVelocity 的 x 分量（外部行人恒 `0.0`；读取方在 `T-601c`）。
+    /// desiredVelocity 的 x 分量（外部行人恒 `0.0`）。
     pub dvx: f64,
     /// desiredVelocity 的 y 分量（同上）。
     pub dvy: f64,
 }
 
-/// 一条待落地的「加人」请求：`{id, x, y}`（票面契约 A）。
+/// 一条待落地的「加人」请求：`{id, x, y}`。
 ///
 /// **不存 `peopleTypeId` / `z` / `angle`**：原版 `processPendingAdds` 只用 `data[2]/data[3]`
 /// （= `x`/`y`），其余三个字段在源码里被丢弃 ⇒ 存下来就是发明行为。
@@ -94,11 +94,11 @@ struct PendingAdd {
     y: f64,
 }
 
-/// 一条待落地的「移人」请求：`{id, x, y, angle}`（票面契约 C 的四元）。
+/// 一条待落地的「移人」请求：`{id, x, y, angle}`（四元）。
 ///
 /// **不存 `z`**：源码 `ClientRequest.java:1714-1717` 解析了它（缺失/坏值 ⇒ 关连接），
 /// 但 `processPendingMoves` 只读 `data[1..4]`（`ChangePedestrianState.java:114-138`）
-/// ⇒ `z` 在命令层解析后丢弃（票面「高不确定实现点」#5）。
+/// ⇒ `z` 在命令层解析后丢弃。
 #[derive(Debug, Clone, Copy)]
 struct PendingMove {
     id: i32,
@@ -108,10 +108,10 @@ struct PendingMove {
     angle: f64,
 }
 
-/// 行人状态表：**已落地**的行人 + **待落地**的三个队列（票面契约 A/C）。
+/// 行人状态表：**已落地**的行人 + **待落地**的三个队列。
 ///
 /// 顺序即契约：`people` 是 `Vec`（插入序），`pending_adds` 同理 —— 落地后
-/// `ids()` 的顺序就是入队序（`getPeopleIdList` 的顺序是契约，`T-601c` 断言；
+/// `ids()` 的顺序就是入队序（`getPeopleIdList` 的顺序是契约，由测试断言；
 /// 理由：原版是 `ArrayList` 且本路网零内部行人 ⇒ `Simulation.step:208-219` 的重排保持插入序）。
 #[derive(Debug, Default)]
 pub struct PeopleTable {
@@ -131,7 +131,7 @@ impl PeopleTable {
     ///
     /// 源码依据 `ChangePedestrianState.java:35`：`findPedestrianById(id)` 遍历的是
     /// `Simulation.pedestrians2`，pending 队列对它不可见 ⇒ **同一窗口两次 `add(1)` 都成功**
-    /// （落地后表里两个 id=1）。这是源码的结构后果，不得「顺手去重」（票面 AC3）。
+    /// （落地后表里两个 id=1）。这是源码的结构后果，不得「顺手去重」。
     pub fn has_id(&self, id: i32) -> bool {
         self.people.iter().any(|p| p.id == id)
     }
@@ -167,7 +167,7 @@ impl PeopleTable {
     /// 消化 pending 队列（**`Simulator::step()` 末尾的唯一调用点**）。
     ///
     /// 顺序：adds → removals → moves（源码 `Simulation.java:166-168` 的三条语句），
-    /// 三段之间**不得插入任何其它语句**（票面契约 C）。这个顺序是可观测契约：
+    /// 三段之间**不得插入任何其它语句**。这个顺序是可观测契约：
     /// removals 先于 moves ⇒ 同窗口 `move(1)` + `remove(1)` 的 moves **静默跳过**
     /// （人已删；源码 `find==null ⇒ continue`，不产生第二个响应）；adds 先于 removals
     /// ⇒ 同窗口 `remove(1)` + `add(1)` 落地后表空（add 在命令时刻就已报 `已存在`）。
@@ -176,7 +176,7 @@ impl PeopleTable {
     ///
     /// ## 签名就是「零影响」的类型级证据
     ///
-    /// 本函数**不接收** `&mut Simulator`、**不接收** RNG（票面契约 D）⇒ 它物理上碰不到
+    /// 本函数**不接收** `&mut Simulator`、**不接收** RNG ⇒ 它物理上碰不到
     /// `time` / `rng` / 车辆表，「`step()` 里加这一行不会改变默认轨迹」不靠人读代码确认
     /// （`CONSENSUS.md` §4 第 3/5 条）。
     pub fn process_pending(&mut self) {
@@ -230,9 +230,9 @@ impl PeopleTable {
     /// （`src/server.rs` 的 `server_start_clears_people` /
     /// `server_simulation_restart_clears_people` 与 `people_api` 的落地断言都在读它）。
     ///
-    /// `T-601c` 回收了 `src/main.rs` 的模块级 `#[allow(dead_code)]`，故本方法与
-    /// [`Self::pending_counts`] 改挂**方法级** `#[cfg_attr(not(test), allow(dead_code))]`
-    /// —— 与 `obstacle.rs` 的 `len` / `view` 的 `T-501b` 处置同型（净警告增量 0）。
+    /// 本方法与 [`Self::pending_counts`] 挂**方法级**
+    /// `#[cfg_attr(not(test), allow(dead_code))]`（`src/main.rs` 不再有模块级 allow）
+    /// —— 与 `obstacle.rs` 的 `len` / `view` 同型处置（净警告增量 0）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn len(&self) -> usize {
         self.people.len()
@@ -240,7 +240,7 @@ impl PeopleTable {
 
     /// 已落地行人的 id 列表（**插入序**）。
     ///
-    /// `getPeopleIdList` 的**唯一数据来源**（`T-601c`）：返回形态（Java List 文本 `[1, 2]`）
+    /// `getPeopleIdList` 的**唯一数据来源**：返回形态（Java List 文本 `[1, 2]`）
     /// 由 `people_api::get_people_id_list` + `proto_util::java_list` 决定，本方法只保证
     /// **顺序契约**（插入序，重复 id 保留）。
     pub fn ids(&self) -> Vec<i32> {
@@ -249,7 +249,7 @@ impl PeopleTable {
 
     /// 按 id 取**首个**匹配的行人（重复 id 时取最先落地那条）。
     ///
-    /// 与 `has_id` 同口径（只查表）。`T-601c` 起有三类生产消费者：
+    /// 与 `has_id` 同口径（只查表）。有三类生产消费者：
     /// `getSinglePeopleInfo` 的四属性回读（`people_api::single_people_info_for`）
     /// 与 `move` / `remove` 的「命令时刻存在性校验」（`people_api::move_person` /
     /// `remove_person`，它们走 `has_id`）。
@@ -265,7 +265,7 @@ impl PeopleTable {
     /// `step()` 之后才间接暴露（且 `moves` 漏清时**完全不可观测**——它不新建任何行）。
     ///
     /// **读者只有单测**（`people.rs` / `people_api.rs` / `server.rs` 的复位断言）⇒
-    /// 与 [`Self::len`] 同款方法级 allow（`T-601c` 回收模块级 allow 后的同型处置）。
+    /// 与 [`Self::len`] 同款方法级 allow（同型处置）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn pending_counts(&self) -> (usize, usize, usize) {
         (
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(table.ids(), vec![3, 1], "顺序必须是入队序 [3, 1]");
     }
 
-    // ============ T-601b2：moves / removals 的状态层 ============
+    // ============ moves / removals 的状态层 ============
 
     /// 验收 AC1 的状态层：`push_move` 之后**不落地**，`process_pending` 之后才写 `x`/`y`
     /// 与 velocity。
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(table.pending_counts(), (0, 0, 0), "落地后 moves 队列必须清空");
     }
 
-    /// 验收 AC5 的**状态层判别点**：removals 必须**先于** moves（票面契约 C 的顺序）。
+    /// 验收 AC5 的**状态层判别点**：removals 必须**先于** moves。
     ///
     /// 构造使两种顺序**结果不同**的输入：表里两个 id=1（`x` = 1 和 2），同窗口再
     /// `push_remove("1")` + `push_move(1, x=99)`：正确顺序删首个、moves 写**幸存者**

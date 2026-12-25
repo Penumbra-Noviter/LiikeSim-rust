@@ -10,7 +10,7 @@
 //! 投影要读的是「加载后不变的静态构型」，其中一部分只存在于内核私有字段里
 //! （`signals` / `detector` / `obstacles` / `people` / `lanes`）。作为 `sim` 的**后代模块**
 //! （与 `vsl` / `observer` / `protocol` 同构），本模块可直接读父模块私有字段，而**不必**
-//! 把 `Simulator` 的字段扩成 `pub`（T-134D / TD-208 才刚把 25 个字段全部收私）。
+//! 把 `Simulator` 的字段扩成 `pub`（25 个字段已全部收私）。
 //! 反过来说：本模块不得成为「再开一条直读字段的通道」——除本文件与 `sim` 本体，
 //! 外部仍只能经 `Simulator` 的方法读状态。
 //!
@@ -52,13 +52,13 @@ use crate::network::{ConnKind, Network};
 ///
 /// 语义：同一个数字 = 同一份字段集合与语义；数字变大 = 消费者必须升级。
 ///
-/// 历史：`1` = 批次 139 初版；`2` = 批次 145 / ADR-13 —— `VehicleFrame` 删除派生布尔
+/// 历史：`1` = 初版；`2` = ADR-13 —— `VehicleFrame` 删除派生布尔
 /// `on_connector`、改为结构化身份 `conn: Option<ConnRef>`（字段集不兼容变更）；
-/// `3` = 批次 147 / ADR-15 —— `SignalStateView` 补运行期相位时钟字段
+/// `3` = ADR-15 —— `SignalStateView` 补运行期相位时钟字段
 /// `phase_duration` / `next_phase` / `cycle_time`（字段集不兼容变更）；
-/// `4` = 批次 166 / ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）；
-/// `5` = 批次 168 / ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）；
-/// `6` = 批次 171 / ADR-18 —— `NodeView` 补 `position: Option<[f64; 2]>`（字段集不兼容变更）。
+/// `4` = ADR-16 —— `FrameView` 补 `nmv: Vec<NmvView>`（字段集不兼容变更）；
+/// `5` = ADR-17 —— `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（字段集不兼容变更）；
+/// `6` = ADR-18 —— `NodeView` 补 `position: Option<[f64; 2]>`（字段集不兼容变更）。
 pub const VIEW_SCHEMA_VERSION: u32 = 6;
 
 /// 反序列化侧拒绝不认识的 schema 版本（挂在两个顶层 DTO 的 `schema_version` 上）。
@@ -148,7 +148,7 @@ pub struct RoadView {
     /// 路线名（XML `<route name="...">`；缺属性 ⇒ 空串）。
     pub name: String,
     /// 路段几何长（米）。**注意**：这是几何折线长，不是 XML 的 `length` 属性
-    /// （TD-38 起两者同口径，但取几何值仍是本实现的唯一来源）。
+    /// （两者已同口径，但取几何值仍是本实现的唯一来源）。
     pub length: f64,
     /// 路段总宽（米）。
     pub width: f64,
@@ -214,7 +214,7 @@ pub struct NodeView {
     pub node_type: String,
     /// 节点位置（世界坐标 x/y，米）；按原版 `NodeUI.showNo` 口径由相邻路段端点平均得到。
     ///
-    /// 口径（批次 171 / ADR-18）：`ConnKind::RdConnector` 的 `from_edge` 不参与其 down 端、
+    /// 口径（ADR-18）：`ConnKind::RdConnector` 的 `from_edge` 不参与其 down 端、
     /// `to_edge` 不参与其 up 端（原版 `r2downnode`/`r2upnode`）；其余路段：`downNodeId == num`
     /// 取折线末点，否则 `upNodeId == num` 取折线首点；无命中或平均非有限 ⇒ `None`
     /// （**不**回落到 XML `<node x/y>`，原版同样不用它）。核心未解析 `rampConnector`，
@@ -316,7 +316,7 @@ pub struct CapturePointView {
 /// 静态视图：路网骨架 + 「加载后不变」的状态表。
 ///
 /// 消费者在**加载/重置后抓一次**即可长期缓存（`reset()` 不改变它，因为 `reset()` 走
-/// `new_with_config` 重建同一个路网）。运行期会变的东西一律在 `FrameView`（T-139B）。
+/// `new_with_config` 重建同一个路网）。运行期会变的东西一律在 `FrameView`。
 ///
 /// **「加载后不变」指路网 XML 不变**，不等于「内核状态永不改变」：`setSignalDuration` 这类
 /// 运行期命令会改写内核的相位时长（见 [`SignalNodeView::cycle_time`] 的说明）。这类改动
@@ -819,7 +819,7 @@ pub struct LinkLightView {
 ///
 /// `phase_duration` / `next_phase` / `cycle_time` 是内核此刻的值（`setPhaseDuration` 改写后
 /// 立刻反映），与 `StaticView.signals[].cycle_time`（`&Network` 纯函数产物）**可以不同**
-/// —— 这正是加这三个字段的原因（TD-223 / ADR-15）。
+/// —— 这正是加这三个字段的原因（ADR-15）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalStateView {
@@ -909,7 +909,7 @@ pub struct PersonView {
 
 /// 一个非机动车（NMV）智能体在某帧的状态（内核 `NmvAgent` 的只读投影）。
 ///
-/// 来源：`NmvRuntime::agents()`（批次 161 复刻的 `nmvsim` 运行时；批次 166 / ADR-16 上屏）。
+/// 来源：`NmvRuntime::agents()`（复刻的 `nmvsim` 运行时；ADR-16 上屏）。
 /// `angle` 沿用内核 / socket `angle` 的**度**口径（速度方向 `atan2(vy, vx)`；零速度时为 0），
 /// 不是弧度 —— 消费者画朝向时须自行换算。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! 仿真内核的**共享测试夹具**（批次 133 / T-133D 自 `sim/tests.rs` 抽出）。
+//! 仿真内核的**共享测试夹具**。
 //!
 //! 只放「造路网 / 摆车」这类夹具，**不含断言、不含 `#[test]`**：
 //! - [`straight_road_t102`]：沿 +x 的合成路（`lanes` 条 3.5 m 车道、限速 30）；
@@ -10,11 +10,11 @@
 //! 新站点测试直接 `use crate::sim::test_support::*;`，不必把夹具复制进每个文件。
 //! `sim::tests` 经 `sim.rs` 的 `mod tests { use super::test_support::*; … }` 维持原调用点。
 //!
-//! 批次 134 / T-134E 把其余 owner 片段（lane_change / vehicle / demand / routing / zipper /
-//! config / capture_points / halt_counter）共用的 17 个夹具从 `sim/tests.rs` 迁入本模块的
-//! `fixtures` 子模块（`src/sim/tests/fixtures.rs`，整块搬移）；批次 134 / T-134D 另加
-//! `#[cfg(test)] pub(crate)` 字段访问器（见文件末 `impl Simulator`），供 `sim.rs` 之外的
-//! 仓内测试模块在字段私有化后读写测试夹具。
+//! 其余 owner 片段（lane_change / vehicle / demand / routing / zipper / config /
+//! capture_points / halt_counter）共用的 17 个夹具收在 `fixtures` 子模块
+//! （`src/sim/tests/fixtures.rs`）。文件末 `impl Simulator` 另提供
+//! `#[cfg(test)] pub(crate)` 字段访问器，供 `sim.rs` 之外的仓内测试模块
+//! 在字段私有化后读写测试夹具。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -94,7 +94,7 @@ pub(super) fn put_car(sim: &mut Simulator, id: &str, edge: i32, lane: i32, pos: 
     sim.vehicles.insert(id.to_string(), v);
 }
 
-/// 测试专用的只读/可变访问器（批次 134 / T-134D，TD-208）。
+/// 测试专用的只读/可变访问器。
 ///
 /// 内核字段私有化后，`sim.rs` 之外的同 crate 测试模块（`*_api.rs` / `result.rs` /
 /// `queue_stat.rs` / `server.rs`）经这些 `#[cfg(test)] pub(crate)` 方法读写**测试夹具**，
@@ -171,7 +171,7 @@ impl Simulator {
     }
 }
 
-/// 共享夹具（`src/sim/tests/fixtures.rs` 片段，保留 4 空格缩进的原搬移块）。
+/// 共享夹具（`src/sim/tests/fixtures.rs` 片段，保留 4 空格缩进的块）。
 mod fixtures {
     include!("tests/fixtures.rs");
 }
