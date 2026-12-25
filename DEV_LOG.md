@@ -12,6 +12,30 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 239（2026-12-25）—— 对齐基线：单步/单回合/N 路并行/内存/GUI（T-1043）
+
+基线 `2cbda9c`；提交见 `git log --grep T-1043`。
+
+**动机与改动**
+- 按 ADR-32 的固定基准口径，新增 `benchmarks/alignment/episode_runner.py`（独立端口/输出/result-dir 的回合执行、进程树内存采样、并行聚合与确定性签名）与 `benchmark.py`（单步/单回合/N=1/2/4/8 并行/GUI 冒烟+无窗 bench 的固定入口）；结果写入 `benchmarks/alignment/BASELINE.md`（数字唯一权威处）。
+- 能力矩阵按当前代码/文档复核，结论见 `BASELINE.md` 末节；未改仿真/协议/测试/依赖。
+- 修复点：训练程序输出目录必须绝对路径（否则相对路径会落到训练程序 CWD）；venv `python.exe` 是启动器，内存必须采样进程树，不能只采启动器。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python -m pytest -q tests/test_alignment_benchmark.py` | 9 passed |
+| `python benchmarks/alignment/benchmark.py --out .scratch/alignment-baseline-20261225b --parallel 1,2,4,8 ...` | exit 0；四个 N 均 `ok`/确定；GUI ok |
+| `python scripts/doc_sync.py --check` | exit 0 |
+| `python scripts/doc_standards_check.py --check` | exit 0（既有 `reference/adr.md` 体量提示） |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/alignment-roadmap-2026-12-25/final-gate-t1043.txt` |
+
+**否证清单 / 边界**
+- 基线只测默认 `baseline`、highM 3600 s、单机；N=8 并行吞吐不是线性扩展（实测见报告），不能把 N 倍当承诺；T-1044/T-1045 以同一报告对照。
+- 单步是 `simulation_steps.csv` 的含 socket 往返口径，不是纯服务端 `step()` 内核耗时；与 2026-12-17 配对基准同口径。
+- GUI 帧率是真实窗口冒烟（5 s/10x）与无窗 egui 布局 bench 的组合，不含 GPU 上屏单独拆分；不设阻断阈值。
+- 原始运行目录在 `.scratch/`（不入库）；报告保留命令、提交、二进制 SHA256 与配置，便于复跑。
+
 ## 批次 238（2026-12-25）—— 对齐原版能力与训练吞吐路线图 + ADR-32 + 工单拆分（T-1042）
 
 基线 `52c53f6`；提交见 `git log --grep T-1042`。
