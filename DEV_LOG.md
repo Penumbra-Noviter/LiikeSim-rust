@@ -12,6 +12,26 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 255（2026-12-26）—— 节点缺失连接器生成（T-1059）
+
+基线 `7ec8174`；提交见 `git log --grep T-1059`。
+
+**实现**
+- 主库 `NetworkEditModel::generate_node_connectors(node_id) -> Result<usize,String>`：按入路段（downNodeId=node）全车道 → 出路段（upNodeId=node）全车道生成缺失普通 `<connector>`；候选排序去重、跳过自连与已有、克隆模型试算失败原子、幂等返回新增数；`rd/ramp` 不参与。
+- GUI `EditorCommand::GenerateNodeConnectors` + 连接器面板按钮「生成节点缺失连接器」：用选中连接器 nodeId 调主库，生成数>0 才需撤销步；无缺失报错。
+- 测试：`network_edit` 103 passed（含批量生成/幂等/节点 999/节点 0 失败原子）；GUI 294 passed。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --release --lib network_edit::tests` | 103 passed |
+| `cargo test --manifest-path gui/Cargo.toml --release` | 294 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1059/final-gate.txt` |
+
+**否证清单 / 边界**
+- 语义为「入全车道→出全车道」批量补缺，不是原版节点四向（左/直/右）专用映射；原版 `NodeController` 按 north/east/south/west 进出口与 `laneNum` 规则生成，需方向字段/专用几何后才能对齐，另记边界。
+- 不改协议/仿真/G1；不自动建 `<node>`。
+
 ## 批次 254（2026-12-26）—— T-1055 拆分（范围管理）
 
 基线 `12e1d2a`。T-1055 含三项独立大功能（节点连接器生成 / 信号灯头·PhaseState / 画布绘制·框选）；询问用户拆分时

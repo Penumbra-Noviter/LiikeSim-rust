@@ -119,6 +119,7 @@ impl RoadEditor {
         let mut want_add_connector = false;
         let mut want_remove_connector = false;
         let mut want_rebuild_connectors = false;
+        let mut want_generate_node_connectors = false;
         let mut want_add_route = false;
         let mut route_delete_request: Option<i32> = None;
         let mut geometry_error: Option<String> = None;
@@ -522,6 +523,16 @@ impl RoadEditor {
                     .clicked()
                 {
                     want_remove_connector = true;
+                }
+                if ui
+                    .add_enabled(
+                        session.selected_connector.is_some(),
+                        egui::Button::new("生成节点缺失连接器"),
+                    )
+                    .on_hover_text("按选中连接器的 nodeId：入路段全车道 → 出路段全车道，跳过已有/自连；原子生成")
+                    .clicked()
+                {
+                    want_generate_node_connectors = true;
                 }
                 if ui.button("重建 shape/length").clicked() {
                     want_rebuild_connectors = true;
@@ -1028,6 +1039,14 @@ impl RoadEditor {
         if want_rebuild_connectors {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RebuildConnectors),
+                &mut action,
+                &mut history_barrier,
+                &mut mutated,
+            );
+        }
+        if want_generate_node_connectors {
+            Self::merge_outcome(
+                self.apply_command(EditorCommand::GenerateNodeConnectors),
                 &mut action,
                 &mut history_barrier,
                 &mut mutated,

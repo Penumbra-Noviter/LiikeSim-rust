@@ -80,7 +80,7 @@
 | 1 | T-1046（已完成） | 训练侧低开销路径 spike（原生/优化客户端/批量接口）；结论：暂不实现 native/batch，优先并行；若允许改训练程序优先优化 Python BSM 解析；见 `benchmarks/alignment/T1046.md` | T-1043、T-1045 |
 | 2 GUI/编辑器 | T-1047（已完成） | 主库拓扑编辑：`add_route`、`remove_route(DeletePolicy)`、`move_node_linked`（含引用校验/失败原子/测试）；rd/ramp 先只读阻断；§7 五项已按推荐拍板 | topology §7 已拍板；与 T-1048 串行 |
 | 2 | T-1048（已完成） | GUI 拓扑编辑：新增/删除路段、节点拖拽、级联确认、撤销/重做、保存重载闭环 | T-1047 |
-| 2 | T-1049（已完成） | 编辑器 route/lane 字段补全（typeId/上下节点/direction/laFunction）；节点连接器生成/信号灯头/画布绘制拆为 T-1055 → 再拆 T-1059/T-1060/T-1061 | T-1048 后避免 `road_editor.rs` 冲突 |
+| 2 | T-1049（已完成） | 编辑器 route/lane 字段补全（typeId/上下节点/direction/laFunction）；节点连接器生成 T-1059 已完成（入全车道→出全车道补缺）；信号灯头/画布绘制拆 T-1060/T-1061 | T-1048 后避免 `road_editor.rs` 冲突 |
 | 2 | T-1050（已完成） | 查看器 NMV 分色与检查器；RSU 精确坐标 T-1056 已完成、NMV 轨迹 T-1057 已完成；背景图保持不实现（零 diff） | — |
 | 3 实验/训练 | T-1051（已完成，缩小范围） | 当前地图+多场景实验模板（net_path 仅 demands=[100]、catalog 场景）；任意路网通用缩放后续另立 ADR/票 | T-1043（基准） |
 | 3 | T-1052（已完成，缩小范围） | 多场景独立评价（`scenario_eval.py`；fixed108/feedback）；多场景 RL/训练方法复验拆 T-1058；不把单场景/单随机源结果外推 | T-1051、T-978/T-979 |

@@ -2063,6 +2063,86 @@ impl NetworkEditModel {
         Ok(())
     }
 
+    /// 一键为节点生成缺失的普通连接器：入路段全部车道 → 出路段全部车道。
+    ///
+    /// 有序、原子：先克隆模型试算，任一公式失败则原模型不变；已存在的连接器跳过。
+    /// 不生成自连（同一路段）；`rdConnector`/`rampConnector` 不参与。返回新增条数。
+    pub fn generate_node_connectors(&mut self, node_id: i32) -> Result<usize, String> {
+        if node_id <= 0 {
+            return Err(format!("节点号必须为正整数: {node_id}"));
+        }
+        let incoming: Vec<i32> = self
+            .routes
+            .iter()
+            .filter(|route| route.down_node_id == node_id)
+            .map(|route| route.road_no)
+            .collect();
+        let outgoing: Vec<i32> = self
+            .routes
+            .iter()
+            .filter(|route| route.up_node_id == node_id)
+            .map(|route| route.road_no)
+            .collect();
+        if incoming.is_empty() || outgoing.is_empty() {
+            return Err(format!(
+                "节点 {node_id} 缺少入路段或出路段（入={} 出={}）",
+                incoming.len(),
+                outgoing.len()
+            ));
+        }
+        let mut candidates: Vec<(i32, i32, i32, i32)> = Vec::new();
+        for &from_edge in &incoming {
+            let mut from_lanes: Vec<i32> = self
+                .lanes
+                .iter()
+                .filter(|lane| lane.road_no == from_edge)
+                .map(|lane| lane.lane_no)
+                .collect();
+            from_lanes.sort_unstable();
+            from_lanes.dedup();
+            for &from_lane in &from_lanes {
+                for &to_edge in &outgoing {
+                    if to_edge == from_edge {
+                        continue;
+                    }
+                    let mut to_lanes: Vec<i32> = self
+                        .lanes
+                        .iter()
+                        .filter(|lane| lane.road_no == to_edge)
+                        .map(|lane| lane.lane_no)
+                        .collect();
+                    to_lanes.sort_unstable();
+                    to_lanes.dedup();
+                    for &to_lane in &to_lanes {
+                        candidates.push((from_edge, from_lane, to_edge, to_lane));
+                    }
+                }
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut trial = self.clone();
+        let mut added = 0usize;
+        for (from_edge, from_lane, to_edge, to_lane) in candidates {
+            let exists = trial.connectors.iter().any(|conn| {
+                conn.node_id == node_id
+                    && conn.from_edge == from_edge
+                    && conn.from_lane == from_lane
+                    && conn.to_edge == to_edge
+                    && conn.to_lane == to_lane
+            });
+            if exists {
+                continue;
+            }
+            trial.add_connector(from_edge, from_lane, to_edge, to_lane)?;
+            added += 1;
+        }
+        if added > 0 {
+            *self = trial;
+        }
+        Ok(added)
+    }
+
     /// 删除一条普通 `<connector>`，并把同节点剩余连接器的 `linkIndex` 重排为 `1..n`。
     pub fn remove_connector(&mut self, key: ConnectorKey) -> Result<(), String> {
         let index = self
@@ -10649,6 +10729,30 @@ mod tests {
         assert!(model.move_node_linked(999, 1.0, 1.0).is_err());
         assert!(model.move_node_linked(20, f64::NAN, 0.0).is_err());
         assert_eq!(model.doc(), &before);
+
+        let mut generated = NetworkEditModel::from_text(&topology_xml()).expect("生成夹具");
+        generated
+            .remove_connector(ConnectorKey {
+                node_id: 20,
+                from_edge: 1,
+                from_lane: 1,
+                to_edge: 2,
+                to_lane: 1,
+            })
+            .expect("删除既有连接器");
+        assert_eq!(generated.generate_node_connectors(20).expect("批量生成"), 2);
+        assert!(generated.connectors().iter().any(|conn| {
+            conn.node_id == 20
+                && conn.from_edge == 1
+                && conn.to_edge == 2
+                && conn.from_lane == 1
+                && conn.to_lane == 1
+        }));
+        assert_eq!(generated.generate_node_connectors(20).expect("幂等"), 0);
+        let before = generated.doc().clone();
+        assert!(generated.generate_node_connectors(999).is_err());
+        assert!(generated.generate_node_connectors(0).is_err());
+        assert_eq!(generated.doc(), &before);
 
         let bad_xml = topology_xml().replace("geom=\"[100,0,0;180,0,0]\"", "geom=\"[100,0,0]\"");
         let mut bad = NetworkEditModel::from_text(&bad_xml).expect("解析退化夹具");

@@ -154,6 +154,7 @@ impl EditorCommand {
             EditorCommand::AddConnector => "新增连接器",
             EditorCommand::RemoveConnector => "删除连接器",
             EditorCommand::RebuildConnectors => "重建连接器",
+            EditorCommand::GenerateNodeConnectors => "生成节点缺失连接器",
             EditorCommand::ToggleEmergency(_) => "切换应急车道",
             EditorCommand::ImportSignalTimingXml(_) => "导入信号配时 XML",
             EditorCommand::ExportSignalTimingXml(_) => "导出信号配时 XML",
@@ -705,6 +706,7 @@ macro_rules! snapshot_families {
             AddConnector,
             RemoveConnector,
             RebuildConnectors,
+            GenerateNodeConnectors,
             ToggleEmergency(usize),
             $(
                 $(
@@ -3619,6 +3621,32 @@ impl RoadEditor {
                     .transact(
                         |s| s.rebuild_connectors(),
                         |_| Some("已重建全部连接器 shape/length".into()),
+                    )
+                    .is_ok();
+                CommandOutcome {
+                    history_barrier: ok,
+                    mutated: ok,
+                    ..Default::default()
+                }
+            }
+            EditorCommand::GenerateNodeConnectors => {
+                let ok = self
+                    .transact(
+                        |s| {
+                            let index = s.selected_connector.ok_or("未选中连接器（用其 nodeId 生成）")?;
+                            let node_id = s
+                                .model
+                                .connectors()
+                                .get(index)
+                                .ok_or("连接器下标越界")?
+                                .node_id;
+                            let added = s.model.generate_node_connectors(node_id)?;
+                            if added == 0 {
+                                return Err(format!("节点 {node_id} 没有缺失的普通连接器"));
+                            }
+                            Ok((node_id, added))
+                        },
+                        |(node_id, added)| Some(format!("已为节点 {node_id} 生成 {added} 条连接器")),
                     )
                     .is_ok();
                 CommandOutcome {
