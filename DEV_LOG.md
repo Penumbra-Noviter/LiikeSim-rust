@@ -12,6 +12,25 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 258（2026-12-26）—— 节点框选高亮（T-1061，缩小范围）
+
+基线 `f30ed0c`；提交见 `git log --grep T-1061`。用户选择先做节点框选高亮；批量拖拽/画布绘制拆 T-1063。
+
+**实现**
+- `gui/src/road_editor.rs::pick_nodes_in_rect`：屏幕矩形内节点号，升序去重、跳过非有限坐标；新增测试 `pick_nodes_in_rect_selects_only_inside_and_sorts`。
+- `gui/src/app.rs`：Shift+拖拽在节点编辑且路网同源时绘制矩形，松手计算框选节点并高亮圆环（只读选择）；Shift 时跳过节点拖拽；普通点击清空高亮；不改模型/不产生撤销步。
+- GUI 296 passed。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 296 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1061/final-gate.txt` |
+
+**否证清单 / 边界**
+- 只读选择，不批量拖拽/删除/移动，不画新对象；画布绘制/批量操作拆 T-1063。
+- 非有限/越界节点跳过；不写模型/协议/G1。
+
 ## 批次 257（2026-12-26）—— 信号灯头派生只读表（T-1062，缩小范围）
 
 基线 `b449882`；提交见 `git log --grep T-1062`。

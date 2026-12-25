@@ -2694,6 +2694,32 @@ pub fn pick_node(
     best.map(|(num, _)| num)
 }
 
+/// 画布框选：返回屏幕矩形（按下点到当前点）内的节点号，按升序。
+pub fn pick_nodes_in_rect(
+    camera: &Camera,
+    rect: egui::Rect,
+    nodes: &[(i32, [f64; 2])],
+    from: egui::Pos2,
+    to: egui::Pos2,
+) -> Vec<i32> {
+    let min = egui::pos2(from.x.min(to.x), from.y.min(to.y));
+    let max = egui::pos2(from.x.max(to.x), from.y.max(to.y));
+    let mut out: Vec<i32> = nodes
+        .iter()
+        .filter_map(|(num, position)| {
+            if !(position[0].is_finite() && position[1].is_finite()) {
+                return None;
+            }
+            let screen = camera.world_to_screen(*position, rect);
+            (screen.x >= min.x && screen.x <= max.x && screen.y >= min.y && screen.y <= max.y)
+                .then_some(*num)
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// 画布叠加节点圆点与编号（节点拖拽联动时使用草稿坐标）。
 pub fn draw_node_overlay(
     painter: &egui::Painter,
@@ -10460,6 +10486,20 @@ mod tests {
         let pointer = camera.world_to_screen([100.0, 0.0], rect);
         assert_eq!(pick_node(&camera, rect, &nodes, pointer, 12.0), Some(2));
         assert_eq!(pick_node(&camera, rect, &nodes, pointer + egui::vec2(100.0, 0.0), 12.0), None);
+    }
+
+    #[test]
+    fn pick_nodes_in_rect_selects_only_inside_and_sorts() {
+        let camera = Camera::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let nodes = [(3, [100.0, 0.0]), (1, [0.0, 0.0]), (2, [300.0, 200.0])];
+        let s1 = camera.world_to_screen([0.0, 0.0], rect);
+        let s2 = camera.world_to_screen([100.0, 0.0], rect);
+        let from = egui::pos2(s1.x.min(s2.x) - 1.0, s1.y.min(s2.y) - 1.0);
+        let to = egui::pos2(s1.x.max(s2.x) + 1.0, s1.y.max(s2.y) + 1.0);
+        assert_eq!(pick_nodes_in_rect(&camera, rect, &nodes, from, to), vec![1, 3]);
+        assert!(pick_nodes_in_rect(&camera, rect, &nodes, from, from).is_empty());
+        assert!(pick_nodes_in_rect(&camera, rect, &[(9, [f64::NAN, 0.0])], from, to).is_empty());
     }
 
     #[test]

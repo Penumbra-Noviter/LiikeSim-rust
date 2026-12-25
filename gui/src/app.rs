@@ -291,6 +291,10 @@ pub struct GuiApp {
     car_route_drag: Option<road_editor::CarRouteMarkerRef>,
     /// 正在拖拽的节点（节点号, 上一次世界坐标）。
     node_drag: Option<(i32, [f64; 2])>,
+    /// 节点框选拖拽起点/终点（屏幕坐标；Shift+拖拽）。
+    node_box: Option<(egui::Pos2, egui::Pos2)>,
+    /// 框选高亮的节点号（按升序；只读选择，不联动移动/删除）。
+    node_box_selected: Vec<i32>,
     /// NMV 最近位置轨迹（按 id，最多 `NMV_TRAIL_LEN` 点；epoch 变化清空）。
     nmv_trails: std::collections::HashMap<i32, Vec<[f64; 2]>>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
@@ -418,6 +422,8 @@ impl GuiApp {
             geo_drag: None,
             car_route_drag: None,
             node_drag: None,
+            node_box: None,
+            node_box_selected: Vec::new(),
             nmv_trails: std::collections::HashMap::new(),
             events: EventLog::default(),
             bottom_tab: BottomTab::default(),
@@ -1206,11 +1212,39 @@ impl GuiApp {
             self.car_route_drag = None;
         }
 
+        // 节点框选（Shift+拖拽）：只读高亮，不移动/删除节点；与节点拖拽互斥。
+        let node_box_enabled = self.editor.visible
+            && self.editor.edits_net(&self.net_path)
+            && self.editor.node_edit_enabled();
+        if node_box_enabled && response.drag_started() && ui.input(|i| i.modifiers.shift) {
+            let press = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos());
+            if let Some(p) = press {
+                self.node_box = Some((p, p));
+                self.node_box_selected.clear();
+            }
+        }
+        if let Some((from, _)) = self.node_box {
+            let pointer = response.interact_pointer_pos().unwrap_or(from);
+            self.node_box = Some((from, pointer));
+            if response.drag_stopped() {
+                let nodes = self.editor.node_draft_positions();
+                self.node_box_selected = road_editor::pick_nodes_in_rect(
+                    &self.camera, rect, &nodes, from, pointer,
+                );
+                self.node_box = None;
+            }
+        } else if response.clicked() {
+            self.node_box_selected.clear();
+        }
+
         // 节点拖拽联动：与几何控制点/车辆路径标记拖拽互斥；仅路网同源且勾选「地图拖拽节点」时生效。
         let node_drag_enabled = self.editor.visible
             && self.editor.edits_net(&self.net_path)
             && self.editor.node_edit_enabled();
         if node_drag_enabled
+            && !ui.input(|i| i.modifiers.shift)
             && marker_drag_allowed(self.node_drag.is_some(), self.editor.canvas_drag_active())
         {
             let pointer = response.interact_pointer_pos();
@@ -1249,13 +1283,37 @@ impl GuiApp {
         }
         if self.editor.visible && self.editor.edits_net(&self.net_path) && self.editor.node_edit_enabled()
         {
+            let node_positions = self.editor.node_draft_positions();
             road_editor::draw_node_overlay(
                 &painter,
                 &self.camera,
                 rect,
-                &self.editor.node_draft_positions(),
+                &node_positions,
                 self.node_drag.map(|(num, _)| num),
             );
+            for num in &self.node_box_selected {
+                if let Some((_, position)) = node_positions.iter().find(|(n, _)| n == num) {
+                    let screen = self.camera.world_to_screen(*position, rect);
+                    if screen.x.is_finite() && screen.y.is_finite() {
+                        painter.circle_stroke(
+                            screen,
+                            10.0,
+                            egui::Stroke::new(2.0, Color32::from_rgb(255, 220, 90)),
+                        );
+                    }
+                }
+            }
+            if let Some((a, b)) = self.node_box {
+                let stroke = egui::Stroke::new(1.5, Color32::from_rgb(255, 220, 90));
+                let tl = egui::pos2(a.x.min(b.x), a.y.min(b.y));
+                let br = egui::pos2(a.x.max(b.x), a.y.max(b.y));
+                let tr = egui::pos2(br.x, tl.y);
+                let bl = egui::pos2(tl.x, br.y);
+                painter.line_segment([tl, tr], stroke);
+                painter.line_segment([tr, br], stroke);
+                painter.line_segment([br, bl], stroke);
+                painter.line_segment([bl, tl], stroke);
+            }
         }
 
         if self.editor.visible && self.editor.edits_net(&self.net_path) {
