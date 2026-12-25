@@ -414,7 +414,7 @@ pub(super) struct WirelessMacControl {
     bsm_snapshots: BTreeMap<String, BsmSnapshot>,
     /// RSU 目标限速（`RSUAppLayer.targetSpeedLimitKmh`；`None` = 未提交）。
     rsu_target_kmh: Option<f64>,
-    /// RSU 所在路网有 VSL 有效区（`!vsl_zone_edges.is_empty() || !vsl_upstream.is_empty()`）。
+    /// RSU 所在路网有 VSL 有效区（由 `VslControl::has_zone` 派生，M3 不再自行重算判据）。
     rsu_vsl_zone_present: bool,
 }
 
@@ -1303,7 +1303,7 @@ impl Simulator {
             let (zone, has_limit) = match self.vehicles.get(id) {
                 Some(v) => (
                     self.in_vsl_zone(v.edge, v.pos),
-                    self.vsl.phy_vsl.get(id).is_some_and(|s| s.current_vsl_limit_kmh.is_some()),
+                    self.vsl.has_phy_vsl_limit(id),
                 ),
                 None => continue,
             };
@@ -1328,19 +1328,10 @@ impl Simulator {
         }
         self.wireless_mac.bsm_snapshots = snapshots;
         self.wireless_mac.rsu_target_kmh = self.vsl.rsu_speed_limit_kmh;
-        self.wireless_mac.rsu_vsl_zone_present =
-            !self.vsl.vsl_zone_edges.is_empty() || !self.vsl.vsl_upstream.is_empty();
+        self.wireless_mac.rsu_vsl_zone_present = self.vsl.has_zone();
         // 车辆退出（离网或不再装 OBU）⇒ 丢弃逐车 VSL 状态；共享车型上限不主动 clear（原版 deactivate）。
-        let stale: Vec<String> = self
-            .vsl
-            .phy_vsl
-            .keys()
-            .filter(|id| !self.vehicles.get(*id).is_some_and(|v| v.params.load_obu))
-            .cloned()
-            .collect();
-        for id in stale {
-            self.vsl.phy_vsl.remove(&id);
-        }
+        let vehicles = &self.vehicles;
+        self.vsl.retain_phy_vsl(|id| vehicles.get(id).is_some_and(|v| v.params.load_obu));
     }
 
     /// 推进 `phy_mac` 事件时钟到本步 deadline（`current_time() + dt`，与 `flush_wireless` 同口径）。
@@ -1360,9 +1351,7 @@ impl Simulator {
                     self.check_and_clear_expired_vsl(&vehicle_id);
                 }
                 AppAction::RsuBroadcast { time, kmh } => {
-                    self.vsl.rsu_has_broadcast = true;
-                    self.vsl.rsu_last_broadcast_kmh = Some(kmh);
-                    self.vsl.last_broadcast_time = time;
+                    self.vsl.record_broadcast(time, kmh);
                 }
             }
         }

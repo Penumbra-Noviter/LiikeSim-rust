@@ -113,6 +113,33 @@ impl Default for VslControl {
     }
 }
 
+impl VslControl {
+    /// 派生 VSL 控制区是否存在（全库唯一判据的派生读面；`build_vsl_zone` 写入
+    /// `vsl_zone_edges`，`vsl_upstream` 仅在 `to_edge ∈ zone_edges` 时产生 ⇒ 只看前者）。
+    pub(super) fn has_zone(&self) -> bool {
+        !self.vsl_zone_edges.is_empty()
+    }
+
+    /// 记录一次 RSU 广播（`updateAndBroadcastVsl:122-131` 的唯一记账入口）。
+    pub(super) fn record_broadcast(&mut self, time: f64, kmh: f64) {
+        self.rsu_has_broadcast = true;
+        self.rsu_last_broadcast_kmh = Some(kmh);
+        self.last_broadcast_time = time;
+    }
+
+    /// 该车 OBU 是否持有限速（`phy_vsl` 的只读语义入口）。
+    pub(super) fn has_phy_vsl_limit(&self, vehicle_id: &str) -> bool {
+        self.phy_vsl
+            .get(vehicle_id)
+            .is_some_and(|s| s.current_vsl_limit_kmh.is_some())
+    }
+
+    /// 只保留满足 `keep` 的逐车 `phy_vsl` 状态（M2/M3 共用的清理入口）。
+    pub(super) fn retain_phy_vsl(&mut self, keep: impl Fn(&str) -> bool) {
+        self.phy_vsl.retain(|id, _| keep(id));
+    }
+}
+
 /// RSU 目标限速与广播记账的**读面快照**（[`Simulator::rsu_status`] 的返回值）。
 ///
 /// **为什么是具名结构体而不是 5 元组（TD-169）**：元组的第 0 位 `has_target` 与第 2 位
@@ -386,9 +413,8 @@ impl Simulator {
         // 广播记账（批次 91 / TD-152）：原版 `updateAndBroadcastVsl:122-131` **只在 1 s 广播相位**
         // 写 `lastBroadcastSpeedLimitKmh/lastBroadcastTimeSeconds`；提交本身不置位
         // ⇒ 训练侧「RSU 已广播本次限速 / 广播时间已推进」的自检有真实观测意义。
-        self.vsl.rsu_has_broadcast = true;
-        self.vsl.rsu_last_broadcast_kmh = Some(target_kmh);
-        self.vsl.last_broadcast_time = self.current_time();
+        let now = self.current_time();
+        self.vsl.record_broadcast(now, target_kmh);
     }
 
     /// PHY：应用一条 VSL 限速到逐车 OBU 状态，并写共享车型上限（原版
@@ -438,16 +464,8 @@ impl Simulator {
             self.vsl_phy_clear(&id, type_id);
         }
         // 车辆退出：丢弃过期逐车状态；共享车型上限按原版 deactivate 不主动清（保持现状）。
-        let stale: Vec<String> = self
-            .vsl
-            .phy_vsl
-            .keys()
-            .filter(|id| !self.vehicles.contains_key(*id))
-            .cloned()
-            .collect();
-        for id in stale {
-            self.vsl.phy_vsl.remove(&id);
-        }
+        let vehicles = &self.vehicles;
+        self.vsl.retain_phy_vsl(|id| vehicles.contains_key(id));
         // 1 Hz：RSU 广播相位（整秒）。RSU 停用 ⇔ NodeRSU.isAlive false，不广播也不记账。
         if !self.whole_second_tick {
             return;
@@ -457,7 +475,7 @@ impl Simulator {
         };
         // 原版 updateAndBroadcastVsl:123：`!zoneProvider.isVslEnabled()` 直接返回
         // （无加速车道 ⇒ 无 VSL 控制区）。空区判定用 build_vsl_zone 的派生表，测试手工声明区同样生效。
-        if self.vsl.vsl_zone_edges.is_empty() && self.vsl.vsl_upstream.is_empty() {
+        if !self.vsl.has_zone() {
             return;
         }
         let rsu = match &self.net.rsu {
@@ -465,9 +483,7 @@ impl Simulator {
             _ => return,
         };
         let now = self.current_time();
-        self.vsl.rsu_has_broadcast = true;
-        self.vsl.rsu_last_broadcast_kmh = Some(target_kmh);
-        self.vsl.last_broadcast_time = now;
+        self.vsl.record_broadcast(now, target_kmh);
         for id in ids {
             let Some(sample) = self.vehicle_sample(id) else { continue };
             let veh = sample.vehicle;
@@ -841,8 +857,8 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::{
-        rsu_set_speed_limit, try_rsu_set_speed_limit, RsuSetSpeedLimitError, Simulator, VslControl,
-        BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
+        rsu_set_speed_limit, try_rsu_set_speed_limit, PhyVslState, RsuSetSpeedLimitError, Simulator,
+        VslControl, BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
     };
     use crate::network::{
         CarInput, ConnKind, Connector, LaneInfo, Network, RadioConfig, Road, Rsu, VehicleType,
@@ -863,6 +879,30 @@ mod tests {
             heading: 0.0,
             accel: 0.0,
         }
+    }
+
+    #[test]
+    fn vsl_control_semantic_entries_own_zone_broadcast_and_phy_cleanup() {
+        let mut c = VslControl::default();
+        assert!(!c.has_zone(), "默认无控制区");
+        c.vsl_zone_edges.push(1);
+        assert!(c.has_zone(), "派生区表非空即存在控制区");
+
+        c.record_broadcast(2.5, 60.0);
+        assert!(c.rsu_has_broadcast);
+        assert_eq!(c.rsu_last_broadcast_kmh, Some(60.0));
+        assert_eq!(c.last_broadcast_time, 2.5);
+
+        c.phy_vsl.insert(
+            "a".to_string(),
+            PhyVslState { current_vsl_limit_kmh: Some(60.0), active_vsl_source: true },
+        );
+        c.phy_vsl.insert("b".to_string(), PhyVslState::default());
+        assert!(c.has_phy_vsl_limit("a"));
+        assert!(!c.has_phy_vsl_limit("b"));
+        c.retain_phy_vsl(|id| id == "a");
+        assert!(c.phy_vsl.contains_key("a"));
+        assert!(!c.phy_vsl.contains_key("b"));
     }
 
     /// 合成路：沿 +x 的直线段（`points` 长 = `len`，几何长口径同值），车道 `1..=lanes`、
