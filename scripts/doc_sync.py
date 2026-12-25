@@ -190,10 +190,11 @@ PRIVATE_DOCS = frozenset({"AGENTS.md", "DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT
 #: 清理后人工复核下调（删减不报错）；`--print-comment-baseline` 打印当前计数供人工比对。
 COMMENT_BASELINE_REL = "scripts/comment_history_baseline.json"
 
-#: 注释里的历史标记形态：`T-xxx`（含 `T-801-09a` 复合形）/ `TD-xxx` / `批次 N` / 日期。
-#: 反引号内代码路径（`T-719-probe.md` 等）与 `§T-…`/`§TD-…` 源码坐标在扫描前豁免。
+#: 注释里的历史标记形态：`T-xxx`（含 `T-601b1` / `T-801-09a` 复合形）/ `TD-xxx` / `批次 N` / 日期。
+#: 反引号内**源码依据形态**的片段（含 `/` 或 `.` 的路径/文件名、含 `{` 的模板串）与 `§T-…`/`§TD-…`
+#: 源码坐标在扫描前豁免；裸反引号 `` `T-999` `` / `` `批次 5` `` 不豁免（防借反引号绕过）。
 COMMENT_HISTORY_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:T-\d{2,4}(?:-\d{2,4}[A-Za-z]?)?[A-Za-z]?|TD-\d+)(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_-])(?:T-\d+[A-Za-z0-9]*(?:-[A-Za-z0-9]+)*|TD-\d+)(?![A-Za-z0-9_])"
     r"|批次\s*\d+[A-Za-z]?|20\d\d-\d\d-\d\d")
 
 
@@ -840,9 +841,21 @@ class DocSync:
         return out
 
     @classmethod
+    @classmethod
     def _comment_history_tokens(cls, comment: str) -> list[str]:
-        """从一段注释提取历史标记；反引号内代码与 `§T-/§TD-` 源码坐标先屏蔽（豁免）。"""
-        masked = re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group(0)), comment)
+        """从一段注释提取历史标记；仅豁免源码依据形态的反引号片段与 `§` 坐标。
+
+        反引号片段只有像路径/文件名/模板时才豁免（含 `/`、`.`、`{` 或以 `§` 开头），
+        例如 `` `T-719-probe.md` ``、`` `evidence/TD-113` ``、`` `请求失败：T-30x 未实现 {func}` ``；
+        裸 `` `T-999` ``、`` `批次 5` `` 不豁免（防借反引号绕过）。`§T-…` / `§TD-…` 坐标豁免。
+        """
+        def _mask_span(m: re.Match[str]) -> str:
+            inner = m.group(1)
+            if "/" in inner or "." in inner or "{" in inner or inner.startswith("§"):
+                return " " * len(m.group(0))
+            return m.group(0)
+
+        masked = re.sub(r"`([^`\n]*)`", _mask_span, comment)
         masked = re.sub(r"§\s*(?:T|TD)-\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?",
                         lambda m: " " * len(m.group(0)), masked)
         return [re.sub(r"\s+", " ", m.group(0))
@@ -864,24 +877,31 @@ class DocSync:
         return out
 
     def comment_history_baseline(self) -> dict[str, dict[str, int]]:
-        """读存量基线；文件不存在按空基线（当前任何历史标记都算新增）。"""
+        """读存量基线；文件不存在按空基线（当前任何历史标记都算新增）；损坏抛 `ValueError`。"""
         path = self.root / COMMENT_BASELINE_REL
         if not path.is_file():
             return {}
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        return {str(rel): {str(tok): int(n) for tok, n in toks.items()}
-                for rel, toks in raw.items()}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return {str(rel): {str(tok): int(n) for tok, n in toks.items()}
+                    for rel, toks in raw.items()}
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise ValueError(f"基线文件无法解析 {path}：{exc}") from exc
 
     def check_comment_hygiene(self) -> tuple[list[str], str]:
         """注释卫生阻断：相对基线，任何**新增/增加**的工单号/批次/日期历史标记即报错。
 
         - 只拦新增（ratchet 方向向下）：基线登记存量，删减永不报错；清理后人工复核下调基线。
-        - 源码依据豁免：反引号内路径（`T-719-probe.md`）与 `§T-…`/`§TD-…` 坐标不计数。
+        - 源码依据豁免：反引号内路径/模板（`T-719-probe.md`、`evidence/TD-113`、
+          `请求失败：T-30x 未实现 {func}`）与 `§T-…`/`§TD-…` 坐标不计数；裸 `` `T-999` `` 仍计数。
         - 只扫注释（Rust 词法剥离字符串/字符字面量）；字符串里的 `T-123` 不误报。
         """
         problems: list[str] = []
         current = self.comment_history_counts()
-        baseline = self.comment_history_baseline()
+        try:
+            baseline = self.comment_history_baseline()
+        except ValueError as exc:
+            return [f"注释卫生：{exc}"], ""
         for rel, tokens in current.items():
             allowed = baseline.get(rel, {})
             for token, n in tokens.items():

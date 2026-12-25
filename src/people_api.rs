@@ -2,9 +2,9 @@
 //!
 //! 与 `obstacle_api::dispatch` / `vehicle_api::dispatch` 等同签名同语义：`None` = 这条命令
 //! 不归本模块，交回 `server::dispatch` 的既有兜底串 `请求失败：未实现 <func>`。
-//! 认领集合：写侧三条（入 `pending_adds` / `pending_moves` / `pending_removals`，`T-601b1/b2`）；
-//! 读侧两条（`getPeopleIdList` 返 **Java List 文本** / `getSinglePeopleInfo` 返 **Gson JSON**，
-//! `T-601c`）。前缀声明 **5 个**（[`prefix::REQUEST`] / [`prefix::ADD`] / [`prefix::MOVE`] /
+//! 认领集合：写侧三条（入 `pending_adds` / `pending_moves` / `pending_removals`）；
+//! 读侧两条（`getPeopleIdList` 返 **Java List 文本** / `getSinglePeopleInfo` 返 **Gson JSON**）；
+//! 前缀声明 **5 个**（[`prefix::REQUEST`] / [`prefix::ADD`] / [`prefix::MOVE`] /
 //! [`prefix::REMOVE`] / [`prefix::INFO`]）—— 终态齐全，每个都有写入点 ⇒ 无 `dead_code`。
 //!
 //! ## 三条写命令的**控制流差异**（逐条照抄，不可「统一」）
@@ -38,7 +38,7 @@ use crate::sim::Simulator;
 
 /// 行人族失败串前缀的**唯一声明点**。
 ///
-/// 终态 5 个（`T-601c` 补齐读侧那一个）；每个都有写入点 ⇒ 无 `dead_code`。
+/// 终态 5 个（读侧补齐）；每个都有写入点 ⇒ 无 `dead_code`。
 pub(crate) mod prefix {
     /// **参数解析失败**的前缀（`请求失败：`，全角冒号；**不带**族前缀）。
     ///
@@ -67,7 +67,7 @@ pub(crate) mod prefix {
 
     /// `getSinglePeopleInfo` 的族内失败前缀（`获取行人信息失败：`，全角冒号）。
     ///
-    /// `T-601c` 是它的**首个写入点**。源码 `ClientRequest.java:1793`：五段校验（存在性 /
+    /// 读侧是它的**首个写入点**。源码 `ClientRequest.java:1793`：五段校验（存在性 /
     /// 列表形态 / 全量预检 / 未知属性）全在 `FutureTask` **之内**抛 `IllegalArgumentException`
     /// ⇒ 一律带本前缀（`CONSENSUS.md` §1.1 的「五段校验顺序」表）。
     ///
@@ -106,7 +106,7 @@ enum PeopleError {
     /// `removePeople` 的族内校验失败（不在路网中）⇒ `移除行人失败：`。
     Remove(String),
     /// `getSinglePeopleInfo` 的族内校验失败（存在性 / `attributes` 形态 / 未知属性）
-    /// ⇒ `获取行人信息失败：`。`T-601c` 新增：该命令的五段**全在** `FutureTask` 之内
+    /// ⇒ `获取行人信息失败：`。该命令的五段**全在** `FutureTask` 之内
     /// （源码 `PedestrianValueRetrieval.java:35-71`），故没有 `请求失败：` 分支
     /// 覆盖这四段（只有 `peopleId` 的外层类型校验走 [`Self::Param`]）。
     Info(String),
@@ -127,7 +127,7 @@ impl PeopleError {
 
 /// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（分派只认此表，新增/改名只改表）。
 ///
-/// `T-601c` 起表内**五条**（3 写 + 2 读）；写侧三条写待落地队列（[`CommandHandler::Write`]），
+/// 表内**五条**（3 写 + 2 读）；写侧三条写待落地队列（[`CommandHandler::Write`]），
 /// 读侧两条只读表并登记为 [`CommandHandler::Read`]。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     ("addPeopleXY", CommandHandler::Write(add_people_xy)),
@@ -1151,7 +1151,7 @@ mod tests {
     /// 可失败性：漏认领 `move`/`remove` ⇒ 走 `server::dispatch` 的 `请求失败：未实现 …` 兜底
     /// ⇒ 第一段红。
     ///
-    /// > `T-601c` 起读侧两条**也**被认领（见 `dispatch_claims_all_five_people_commands`）
+    /// > 读侧两条**也**被认领（见 `dispatch_claims_all_five_people_commands`）
     /// > ⇒ 本测试的 `None` 清单里已删掉 `getPeopleIdList` / `getSinglePeopleInfo`。
     #[test]
     fn dispatch_claims_all_three_people_write_commands() {

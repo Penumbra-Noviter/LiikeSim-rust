@@ -112,6 +112,18 @@ class TestWiki(TestCase):
                 self.assertFalse(
                     any(p.startswith("标记 `test_list` 漂移") for p in sync.check())
                 )
+            # 真正的跨文件移动（a.rs → b.rs）：同数量、同名、不同路径也须漂移
+            source.write_text("#[test]\nfn same() {}\n", encoding="utf8")
+            sync.write()
+            source.write_text("", encoding="utf8")
+            (src / "b.rs").write_text("#[test]\nfn same() {}\n", encoding="utf8")
+            problems = sync.check()
+            self.assertTrue(
+                any(p.startswith("标记 `test_list` 漂移") for p in problems),
+                f"cross-file move must drift the test_list marker: {problems}",
+            )
+            sync.write()
+            self.assertFalse(any(p.startswith("标记 `test_list` 漂移") for p in sync.check()))
 
     def test_tool_sources(self) -> None:
         """Count shared names once, ignore generated blocks and unrelated volumes."""
@@ -173,13 +185,18 @@ class TestWiki(TestCase):
             problems, summary = sync.check_comment_hygiene()
             self.assertEqual(problems, [])
             self.assertIn("2 个标记", summary)
-            # 新增不同工单号 / 重复既有工单号 / 批次 / 日期 → 都阻断
+            # 新增不同工单号 / 重复既有工单号 / 批次 / 日期 / 反引号裸标记 / 1 位与 5 位 T 号 → 都阻断
             for added, token in (
                 ("// T-200 新增\n", "T-200"),
                 ("// 再提 T-100\n", "T-100"),
                 ("// 批次 9 补测\n", "批次 9"),
                 ("// 2026-01-01 实测\n", "2026-01-01"),
                 ("/* 块注释 T-300 */\n", "T-300"),
+                ("// 见 `T-999`\n", "T-999"),
+                ("// 见 `批次 5`\n", "批次 5"),
+                ("// T-5\n", "T-5"),
+                ("// T-12345\n", "T-12345"),
+                ("// TD-99999\n", "TD-99999"),
             ):
                 source.write_text("/// 旧引用 T-100 与 TD-7。\n"
                                   "/// 源码依据 `T-999-probe.md` 与 §TD-90 不算。\n"
@@ -188,10 +205,11 @@ class TestWiki(TestCase):
                 problems, _ = sync.check_comment_hygiene()
                 self.assertTrue(any(token in p and "注释卫生" in p for p in problems),
                                 f"{added!r} should be blocked: {problems}")
-            # 字符串内容、反引号路径与 § 坐标豁免；删减既有标记不报错
+            # 字符串内容、反引号路径/模板与 § 坐标豁免；删减既有标记不报错
             source.write_text(
                 "/// 旧引用 TD-7。\n"
-                "/// 源码依据 `T-999-probe.md` 与 §TD-90、§T-801-09a。\n"
+                "/// 源码依据 `T-999-probe.md`、`evidence/TD-113` 与 §TD-90、§T-801-09a。\n"
+                "/// 模板 `请求失败：T-30x 未实现 {func}`。\n"
                 "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
                 "/// 新源码依据 `Foo.java:12`（无历史标记）。\n"
                 "fn f() {}\n",
@@ -204,6 +222,10 @@ class TestWiki(TestCase):
             baseline.unlink()
             problems, _ = sync.check_comment_hygiene()
             self.assertTrue(any("TD-7" in p for p in problems))
+            # 坏基线 ⇒ 明确的注释卫生问题（不是静默放行/裸 traceback）
+            baseline.write_text("{not json", encoding="utf8")
+            problems, _ = sync.check_comment_hygiene()
+            self.assertTrue(any("注释卫生" in p and "无法解析" in p for p in problems), problems)
 
     def test_repo_comment_hygiene_baseline(self) -> None:
         """The real repo passes the comment hygiene ratchet against its committed baseline."""

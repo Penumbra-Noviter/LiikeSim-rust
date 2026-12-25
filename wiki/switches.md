@@ -38,7 +38,7 @@
 | `LS_MIN_GAP_EXTRA=<m>` | 跟驰安全间距余量（默认 **3.5**；批次 75 前是 5.0）。来历、两次变化的补偿对象与当前码基重扫表见 `PROJECT_REFERENCE.md` §3.1 |
 | `LS_ENTRY_GAP=<m>` | 入口区（< `LS_ENTRY_ZONE`）内的跟驰安全间距余量（默认 2.0） |
 | `LS_ENTRY_ZONE=<m>` | 入口区长度（默认 15 = 原版 `isAvailableDepartureForVehicle` 门槛） |
-| `LS_ZIP_APPROACH=<m>` | 标定项：进口车道「到路段末端」多少米内的车也纳入合流队列（默认 30；**`=0` 为源码字面口径**，会使停车 277→112、奖励 −1.93→−0.92［第 5–7 轮历史值；B37 后默认 427 / `AP0` 55，见 `PROJECT_REFERENCE.md` §2.2］） |
+| `LS_ZIP_APPROACH=<m>` | 标定项：进口车道「到路段末端」多少米内的车也纳入合流队列（默认 30；**`=0` 为源码字面口径**，会使停车 277→112、奖励 −1.93→−0.92［第 5–7 轮历史值；B37 后默认 427 / `AP0` 55，见归档卷 `devlog/2026-12-project-reference-history.md`（原 §2.2）］） |
 | `LS_ZIP_KRAUSS_EXTRA=<m>` | 合流队列跟车时的 Krauss 间距余量（默认 **跟随 `min_gap_extra`，当前 3.5**；**设为 0 即原版口径 7.5 m**，停车 384→18［B37 前历史值］） |
 | `LS_ZIP_RELEASE_FRAMES=<n>` | **合流站放行的停驶帧数门槛**（默认 0 = 关 = 现行为）。`> 0` 时速度链 ④ `cap_zip` 对「已连续停驶 `≥ n` 帧 **且** 合流虚拟前车当前速度 `> 0`」的车不再输出合流跟驰值（常为 0），改输出 `min(链上当前速度, 虚拟前车速度)`；伙伴停着（真队列）时行为不变。停驶帧数**复用** `Vehicle::ped_stopped_frame_count`（原版停稳计时器，合流站读到的是**上一帧结算后**的值），不新增逐车字段；命中量记 `SimStats::zip_release_hit`。**标定项**（原版合流约束无帧数上限）。**实测判负**：绑定 537/86/48 次（N=10/15/20），dwell ≥2 s 6.1%→0.6%（N=10）——尾巴确实变短，但 halting 0.131→0.144/0.150/0.139、stop_events 427→512/508/460、ramp/merge 同时下降，e2e `mean_reward` −7.062→−7.420、`stop_event_count_sum` 419→440 ⇒ 放行把车送进合流区再停一次，净增停车次数；保留作对照 |
 | `LS_MANDATORY_SLOW=1` | **开启**强制换道礼让减速（`adjustSpeed` 复刻）。**默认关**（批次 75 翻转）。原版 `LC2013ModelImpl.adjustSpeed`（`<RS>\decompiled\…\lcmodels\Impl\LC2013ModelImpl.java:803`）在 823 个反编译 `.java` 里**只有定义、零调用点** ⇒ 死代码；旧默认开属于自造机制（`PROJECT_REFERENCE.md` §4 #4 / ADR-10）。`=1` 可逐项复现旧行为（ramp 8.041 / merge 10.502 / stop 427）。开关旧名 ~~`LS_NO_MANDATORY_SLOW`~~ 已随默认值翻转而改名，`LS_*` 计数不变 |
