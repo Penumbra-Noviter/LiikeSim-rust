@@ -1,10 +1,8 @@
 # DOCUMENTATION_STANDARDS —— liikesim-rs 文档规范总表
 
-> 2026-12-10 建立（doc-scaffold 落地）。本文件是各核心文档的**规范总表**：角色 / 单一事实来源 /
-> 格式与滚动 / 机械门禁。**明细规则以 `AGENTS.md` 为准**，本表只做索引与对照，不复制规则正文。
->
-> 核心原则：**同一信息只允许存在于一个文档，其他文档引用而非复制**——凡在两处出现即漂移信号，
-> 须合并或改为引用。
+> 2026-12-10 建立（doc-scaffold 落地）。本文件统一维护**文档角色与单一事实来源分配 / 文档体量、滚动与迁移规则 / 机械门禁挂载与职责 / 测试与知识库、记录约定**。
+> 核心原则：**同一信息只允许存在于一个文档，其他文档引用而非复制**——凡在两处出现即漂移信号，须合并或改为引用。
+> AI 行为边界、开工 preflight、改动纪律、批次出口门（必须执行的命令/禁止项）、环境事实与坑见 `AGENTS.md`（执行面）；两者不互相指认「以谁为准」，各自只维护自己范围内的规则。
 >
 > 项目档位：**完整档**（模块数 ≥ 8、文档 > 1 页、多场景引用；`CODE_WIKI.md` + `scripts/doc_sync.py` 已就位）。
 
@@ -14,42 +12,24 @@
 
 | 文档 | 角色 | 唯一来源（什么信息只归它管） |
 |------|------|------------------------------|
-| `AGENTS.md` | 行为规矩（项目级，继承全局） | 项目性质/基线记法、开工 preflight、改动纪律、**批次出口门（硬常量与必绿命令）**、文档分工表、环境事实与坑、记录规矩 |
-| `PROJECT_REFERENCE.md` | 项目事实与决策 | 验收标准与**当前状态**（§2，唯一权威）、标定参数取舍（§3）、**已知差异编号索引**（§4，明细在 `reference/known-differences.md`）、基准数据（§5）、ADR 摘要索引（§6，全文在 `reference/adr.md`）、环境事实（§7） |
+| `AGENTS.md` | AI 行为边界与执行规矩（项目级，继承全局） | 项目性质与基线记法、开工 preflight、改动纪律、**批次出口门（必须执行的命令/禁止项）**、环境事实与坑、阅读导航；文档职责与记录约定只留指针指向本总表 |
+| `PROJECT_REFERENCE.md` | 项目事实与决策 | 验收标准与**当前状态**（§2，唯一权威）、标定参数取舍（§3）、**已知差异编号索引**（§4，明细在 `reference/known-differences.md` 与 `reference/known-differences-1-20.md`）、基准数据（§5）、ADR 摘要索引（§6，全文在 `reference/adr.md` 与 `reference/adr-1-12.md`）、环境事实（§7） |
 | `CODE_WIKI.md` | 技术细节单一权威源（兼 CODE_MAP，不另建） | 文件结构**索引**（§1，文件树全文在 `wiki/file-tree.md`，模块职责明细在 `wiki/modules.md`）、socket 接口**索引**（§2，明细在 `wiki/socket-api.md`）、关键实现约束（§3，全文在 `wiki/constraints.md`）、逆向对应表（§4，明细在 `wiki/reverse-map.md`）、VSL 语义（§5，全文在 `wiki/vsl.md`）、开关登记索引（§6，全文在 `wiki/switches.md`）、诊断工具索引（§7，全表在 `wiki/tools.md`）、数据格式与口径（§8，全文在 `wiki/data-formats.md`）、测试基线与验证命令（§9，清单在 `wiki/test-list.md`，M1 手册在 `wiki/test-organization.md`）、调试（§10，字段清单在 `wiki/debugging.md`） |
-| `DEV_LOG.md` | 已做 + 叙述 | 每批的动机/改动/实测表/**否证清单**/预测偏差/过程遥测。只记「已做」，不记待办；现行区只留维护节 + 最新批（索引行），更早批次索引化到 `devlog/` |
-| `TO-TICKETS.md` | **唯一任务池** | 活跃工单 + 已完成归档（每批一行）+ 交付后复核断言。待办**绝不落** DEV_LOG / memory |
-| `TECH_DEBT.md` | 技术债候选池 | 未立项候选（编号/来源/强度/状态/归属方向）+ 复核关闭表 + 处置记录（滚动 2 节）；不自动进入 preflight 认领 |
-| `DOCUMENTATION_STANDARDS.md` | 本文件（规范总表） | 文档角色与单一事实来源分配、单体上限与分卷约定、机械门禁清单 |
+| `DEV_LOG.md` | 已做 + 叙述 | 每批的动机/改动/实测表/**否证清单**/预测偏差/过程遥测。只记「已做」，不记待办；记录字数与滚动/迁移约定见 §2.2 / §2.6 |
+| `TO-TICKETS.md` | **唯一任务池** | 活跃工单 + 已完成归档（每批一行/要点）+ 交付后复核断言；待办**绝不落** DEV_LOG / memory；滚动与归档约定见 §2.5 |
+| `TECH_DEBT.md` | 技术债候选池 | 未立项候选（编号/来源/强度/状态/归属方向）+ 复核关闭表 + 处置记录；滚动与 legacy 模式约定见 §2.5；不自动进入 preflight 认领 |
+| `DOCUMENTATION_STANDARDS.md` | 本文件（规范总表） | 文档角色与单一事实来源分配、体量/滚动/迁移规则、机械门禁挂载与职责、测试与知识库/记录约定 |
 | `README.md` | 用户视角 | 一句话定位、怎么跑、技术栈、G1 指纹、文档导航 |
 | `KNOWLEDGE_BASE.md` | 知识库路由（项目侧登记点） | 所属 vault / 项目页 / persona / 经验路径 |
 
+**不要写进**：每类信息只写其唯一来源（例如验收状态/标定/已知差异不写进 `DEV_LOG.md` 或 `TO-TICKETS.md`；外部生态调研不写进核心文档；任务池不写进 `DEV_LOG.md` / `TECH_DEBT.md`；技术债候选不写进 `TO-TICKETS.md`；文档规范不写进 `AGENTS.md` 正文，只在 `AGENTS.md` 留指针）。
+
 **分卷产物 / 二级文档（不入登记集合，只做引用存在性校验）**：
 
-- `devlog/` —— **49 个归档文件** + `devlog/INDEX.md`（归档索引），
-  来源 = `DEV_LOG.md` 与 `TO-TICKETS.md`：① 批次 23 及更早的 49 节（2026-12-10，详见 §2.2）；② 批次 74…24 的 57 节
-  （2026-12-14 / 批次 85，6 份 `2026-12-batches*.md`，每份 ≤ 85 KB）；③ 批次 89…75 的 15 节
-  （2026-12-15 / 批次 106，`devlog/2026-12-batches89-75.md`，使现行 `DEV_LOG.md` ≤ 100 KB）；
-  ④ 批次 107…90 的 19 节（2026-12-15 索引化，`devlog/2026-12-batches108-90.md`，使 `DEV_LOG.md` 608 行 / 76.8 KB → 91 行 / 18.8 KB）；
-  ⑤ 批次 111…108 的 4 节（2026-12-16 批次 112 收口索引化，`devlog/2026-12-batches112-108.md`，使 `DEV_LOG.md` 62.9 KB → 27.2 KB）；
-  ⑥ 批次 118…112 的节（`devlog/2026-12-batches118-112.md`；2026-12-18 `/retro` #5 补登进 `doc_sync` 覆盖面）；
-  ⑦ 批次 125…119 的 7 节 + 2026-12-15–17 的 7 个维护节（2026-12-18 `/retro` #5/#6 两次滚动，`devlog/2026-12-batches125-119.md`，使 `DEV_LOG.md` 960 行 / 105.6 KB → 270 行 / 53.3 KB）；
-  ⑧ 批次 130–128 的 3 节（2026-12-18 批次 131 收尾滚动，`devlog/2026-12-batches130-128.md`，使 `DEV_LOG.md` ≤ 60 KB；该批 131 新增节留在现行区）；
-  ⑨ 批次 131 的 1 节 + 2026-12-18 的 4 个维护/发布节（2026-12-18 批次 132 收尾滚动，`devlog/2026-12-batches132-131.md`，使 `DEV_LOG.md` 61.9 KB → 47.5 KB）。
-  ⑩ 批次 133 / 132 的 2 节（2026-12-19 批次 134 收尾滚动，`devlog/2026-12-batches134-132.md`，使 `DEV_LOG.md` ≤ 60 KB；批次 134 留在现行区）。
-  ⑪ 批次 138–135 的 4 节（2026-12-19 批次 139 收尾滚动，`devlog/2026-12-batches138-135.md`；批次 139 与维护节留在现行区）。
-  ⑫ 批次 217–206 的 12 节（2026-12-24 体量整理，`devlog/2026-12-batches217-206.md`；批次 218 与维护节留在现行区）；TO-TICKETS 批次 199–167 的完整节同批分卷到 `devlog/2026-12-tickets-batches199-167.md`。
-  ⑬ 批次 223–218 的 6 节（2026-12-24 批次 224 收尾滚动，`devlog/2026-12-batches223-218.md`；批次 224 与维护节留在现行区）。
-- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`
-  （#1–#20 全文分卷，2026-12-18 `/retro` #6；原文件 109 KB 超 100 KB 硬顶）+ `reference/adr.md`
-  （ADR-13–ADR-25 全文，2026-12-18 首分卷、2026-12-24 体量分卷后保留新段）+ `reference/adr-1-12.md`
-  （ADR-1–ADR-12 全文，2026-12-24 分卷），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
-- `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、
-  `wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文，2026-12-24 批次 203 分卷）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、
-  `wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、
-  `wiki/debugging.md`（§10 调试字段）、`wiki/constraints.md`（§3 关键实现约束 1–20 全文，2026-12-18 `/retro` #5/#6 分卷）、
-  `wiki/switches.md`（§6 开关全表全文，2026-12-18 分卷；`CODE_WIKI.md` §6 只留开关名索引与标记），
-  `wiki/tools.md`（§7 工具全表）。各分册对应 `CODE_WIKI.md` 同号章节。
+- `devlog/` —— 历史归档卷 + `devlog/INDEX.md`（归档索引：按批次/轮次列出所在归档）。来源 = `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md` 的历史迁出段（正文逐字搬移、编号不变）；**当前卷清单、批次归档与最新迁移状态只查 `devlog/INDEX.md`**，本文件不抄固定卷数或最新批次号。
+- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-13–ADR-31 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
+- `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、`wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、`wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、`wiki/debugging.md`（§10 调试字段）、`wiki/constraints.md`（§3 关键实现约束 1–20 全文）、`wiki/switches.md`（§6 开关全表全文，`CODE_WIKI.md` §6 只留开关名索引与标记）、`wiki/tools.md`（§7 工具全表）。各分册对应 `CODE_WIKI.md` 同号章节。
+- `research/*.md` —— 外部生态调研（对标物能力/许可/可借鉴项、一次性研究产物），不写进核心文档。
 - `benchmarks/` —— 一次性实验报告与可复现脚本（`benchmarks/2026-12-17-paired/REPORT.md` 为 Java-vs-Rust 受控配对基准）；原始 CSV/日志留本机 runs/，不入库；结论摘要归 `PROJECT_REFERENCE.md` §5.6。
 
 ## 二、格式与滚动约定
@@ -59,94 +39,82 @@
 - **上限**：单一文档 **≤ 2000 行 且 ≤ 100 KB**（行数或字节任一超限即列入分卷候选；两个条件不叠加判定）。
 - **分卷目的地**：`devlog/`（历史节，按年代）· `reference/`（项目事实的长表）· `wiki/`（技术明细与机器表格）。
 - **分卷三铁律**：
-  1. **正文逐字搬移**，不改写、不重排、不摘要（归档由 `git log -p` 与归档文件共同承担）；
-  2. **编号锚不变**：`§4 #N`、`§2.N`、`## 批次 N`、`#N` 等既有编号在目标文件里保持同一数值
-     ⇒ **引用不必改写**。原文件不再为已归档节保留「编号 + 标题」索引表（2026-12-19 修正：
-     该表随历史增长会反超体量阈值）——`DEV_LOG.md` 的索引表只留现行节，已归档批次的索引行
-     在 `devlog/INDEX.md`；`reference/` / `wiki/` 分卷仍保留原编号索引（如 §4 编号表）；
+  1. **正文逐字搬移**，不改写、不重排、不摘要（私有文档 `AGENTS.md` / `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `devlog/` **不在 Git 内**，归档由 `devlog/` 归档文件 + 本地快照备份共同承担；tracked 文档的变更可另用 `git log -p` 查）；
+  2. **编号锚不变**：`§4 #N`、`§2.N`、`## 批次 N`、`#N` 等既有编号在目标文件里保持同一数值 ⇒ **引用不必改写**。原文件不再为已归档节保留「编号 + 标题」索引表（2026-12-19 修正：该表随历史增长会反超体量阈值）——`DEV_LOG.md` 的索引表只留现行节，已归档批次的索引行在 `devlog/INDEX.md`；`reference/` / `wiki/` 分卷仍保留原编号索引（如 §4 编号表）；
   3. 每份归档文件头部写一行「自何处分卷、编号是否变化、索引在哪」。
-- **分卷后验证（机械）**：搬走的每一段正文必须在目标文件里**逐字可命中**；原文件只剩索引与指针；
-  跨文件引用（如 `CODE_WIKI.md §2.10`）统一改写成「`wiki/socket-api.md` + 原编号」。
-- **体量机械检查（2026-12-18 `/retro` #6）**：`scripts/doc_standards_check.py` 扫根 `*.md` 与
-  `wiki/` / `reference/` / `devlog/` / `research/` / `benchmarks/`：**> 2000 行或 > 100 KB（102400 B）⇒ FAIL**；
-  `DEV_LOG.md` > 500 行或 > 60 KB（61440 B）⇒ **提示**（不阻断，把滚动变成显式待办）；
-  非 `devlog/` 文档 > 1600 行或 > 80 KB ⇒ **提示**「接近硬顶 / 分卷候选」。
-  自检：`python scripts/doc_standards_check.py --self-test`（8 组阈值两侧 + 9 组 pre-commit 挂载判据：6 组 token 判据 + 3 组端到端，只认实际调用 token，echo 提示语/注释不计数）。
+- **分卷后验证（机械）**：搬走的每一段正文必须在目标文件里**逐字可命中**；原文件只剩索引与指针；跨文件引用（如 `CODE_WIKI.md §2.10`）统一改写成「`wiki/socket-api.md` + 原编号」。
+- **体量机械检查**：`scripts/doc_standards_check.py` 扫根 `*.md` 与 `wiki/` / `reference/` / `devlog/` / `research/` / `benchmarks/`：**> 2000 行或 > 100 KB（102400 B）⇒ FAIL**；`DEV_LOG.md` > 500 行或 > 60 KB（61440 B）⇒ **提示**（不阻断，把滚动变成显式待办）；非 `devlog/` 文档 > 1600 行或 > 80 KB ⇒ **提示**「接近硬顶 / 分卷候选」。自检：`python scripts/doc_standards_check.py --self-test`。
 
 ### 2.2 `DEV_LOG.md`
 
-- **现行区**：索引表（只列现行节；已归档批次索引行在 `devlog/INDEX.md`）+ 维护 + 最新批（批次 224）+ 末尾〈附录：`LS_*` 开关登记历史〉（自 `AGENTS.md` 迁入）；2026-12-24 批次 224 收尾把批次 223–218 归档到 `devlog/2026-12-batches223-218.md`（更早 217–206 在 `devlog/2026-12-batches217-206.md`），更早批次见 §一 bullet。
-- **索引化阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档（`YYYY-MM-batches<新>-<旧>.md`），原文件只留现行节索引行与指向 `devlog/INDEX.md` 的指针（2026-12-19 起：已归档批次的索引行不再留 `DEV_LOG.md`，只进 `devlog/INDEX.md`）；未超阈值不动作。**全局硬上限仍是 §2.1 的 2000 行 / 100 KB**（日志先滚动、参考文档到硬顶才分卷）。
-- **归档区**：`devlog/` **49 个归档文件**（年代组 + 批次区间组 + TO-TICKETS 归档；2026-12-24 体量整理新增 `devlog/2026-12-batches217-206.md` 与 `devlog/2026-12-tickets-batches199-167.md`；批次 224 收尾新增 `devlog/2026-12-batches223-218.md`）；其索引行在 `devlog/INDEX.md`（原锚点失效，改为「所在归档」列）。
-- **检索顺序**：`devlog/INDEX.md` → 对应归档文件 → `git log -p -- DEV_LOG.md`。
-- 每节含：动机 / 改动 / 实测表 / **否证清单** / 预测偏差；数字只写一处（验收状态归 `PROJECT_REFERENCE.md` §2）。
+- **现行区**：维护节 + 最新批 + 必要的指针/索引行（已归档批次的索引行在 `devlog/INDEX.md`；`LS_*` 开关登记历史已迁入 `devlog/2026-12-private-history.md`，`AGENTS.md` §4 只留规则与指针）。
+- **滚动阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档，原文件只留现行节/指针与 `devlog/INDEX.md` 指针；未超阈值不动作。**全局硬上限仍是 §2.1 的 2000 行 / 100 KB**（日志先滚动、参考文档到硬顶才分卷）。
+- **压缩前先归档**：任何滚动/压缩前必须先把原文**逐字**迁入 `devlog/` 归档卷（`DEV_LOG.md` 等私有文档不在 Git 内，`git log -p` 查不到其历史；本地快照可另存备份，但不替代 `devlog/`）。**不按新字数标准回溯压缩既有历史**。
+- **归档区**：`devlog/` 归档卷清单与索引以 `devlog/INDEX.md` 为准（不在此抄固定卷数/最新批次号）。**检索顺序**：`devlog/INDEX.md` → 对应归档卷；tracked 文档可用 `git log -p`，私有文档（`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md`）历史只能查 `devlog/` 与本地备份。
+- **每节含**：动机 / 改动 / 实测表 / **否证清单** / 预测偏差；数字只写一处（验收状态归 `PROJECT_REFERENCE.md` §2）。
 
 ### 2.3 `CODE_WIKI.md`
 
-- 机械标记的**宿主映射**写在 `scripts/doc_sync.py` 的 `MARKER_FILES`：`src_size` / `env_switch_count` /
+- 机械标记的**宿主映射**以 `scripts/doc_sync.py` 的 `MARKER_FILES` 为准：`src_size` / `env_switch_count` /
   `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（按源文件分组，每项保留标记行号与函数名）。
 - 手改标记区会被 `--check` 判漂移；必须 `python scripts/doc_sync.py --write` 重算。
 - `tools_count` 的登记集合取 `CODE_WIKI.md` 与 `wiki/tools.md` 正文的并集，分别排除机械标记。主文档保留 §7 索引与计数，工具说明写入分册。
-- `env_switch_count` 的 `doc_switches()` 也只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**
-  （全集 + `env_switch_count` 标记）；§6 的语义/表格明细可移至 `wiki/switches.md`（2026-12-18 已分卷，索引保留全部 39 个开关名）。
-- **§1 文件树不是登记来源，可分卷**（2026-12-24 批次 203 T-962）：文件树代码块逐字搬到 `wiki/file-tree.md`
-  （无小节编号），`CODE_WIKI.md` §1 与目录只留指针。
+- `env_switch_count` 的 `doc_switches()` 只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**
+  （全集 + `env_switch_count` 标记；开关数量以标记为唯一权威处，不手抄）；§6 的语义/表格明细在 `wiki/switches.md`。
+- **§1 文件树不是登记来源，可分卷**：文件树代码块逐字搬到 `wiki/file-tree.md`（无小节编号），`CODE_WIKI.md` §1 与目录只留指针。
 
 ### 2.4 `PROJECT_REFERENCE.md`
 
 - §2 验收状态是唯一权威（`AGENTS.md` 只留计数与指针，不抄逐项数值）。
-- §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20，2026-12-18 `/retro` #6 分卷），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
-- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12，2026-12-24 体量分卷）与 `reference/adr.md`（ADR-13–ADR-25，2026-12-18 首分卷 + 2026-12-24 保留段），编号与标题不变（`PROJECT_REFERENCE.md` 从 98 KB 降至 75 KB 区间）。
-- `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`（2026-12-18 分卷），编号不变，`doc_sync` 的开关计数由索引名满足（`CODE_WIKI.md` 从 90 KB 降至 68 KB 区间）。
+- §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
+- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）与 `reference/adr.md`（ADR-13–ADR-31），编号与标题不变。
+- `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`，编号不变，`doc_sync` 的开关计数由索引名满足。
 
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`
 
-- 状态流转、清理与滚动规则以 `AGENTS.md` §3 与两文件头部「清出机制」为准；机械检查由
-  `scripts/pool_cleanup_check.py` 执行（本仓候选区节名是「## 技术债候选区」，钩子里带
-  `--candidate-section "## 技术债候选区"`）。
-- 2026-12-24 体量整理：`TO-TICKETS.md` 批次 199–167 的完整归档节整段搬移到 `devlog/2026-12-tickets-batches199-167.md`，
-  保留批次 218–200 完整节与折叠索引（文件 91 KB → 42 KB 区间）。
+- 生命周期与滚动规则由本节承载（AI 执行边界见 `AGENTS.md`；机械判据 = `scripts/pool_cleanup_check.py`，挂 pre-commit，候选区节名 `## 技术债候选区`）：
+  - **`TO-TICKETS.md`**：活跃表只留当前工单（禁止 ✅/❌ 滞留）；完成即移入「已完成归档」（每批一行/要点，验证流水写 `DEV_LOG.md`）；完整批次节如需移除，**先逐字迁 `devlog/` 归档再在原处改折叠索引**；历史归档索引 ≤60 行，超限先把最旧行迁 `devlog/` 归档再移出（本文件不在 Git 内，不靠删除）。
+  - **`TECH_DEBT.md`**：候选区只留开放条目（📝 待立项 / 🔄 进行中）；处置后整行移出候选区（详情写 `DEV_LOG.md`）；关闭项压缩为「复核关闭」单行摘要（≤60 行，超限先迁 `devlog/` 归档再移出）；处置记录按日期分节（保留最近 2 节，更早先迁 `devlog/` 归档再移出）。**保留 `## 技术债处置记录` 标题以维持 `pool_cleanup_check` 的 legacy 模式**——删掉会切 simplified 模式，需同票显式处理。
+- 门禁已校验的细节（候选区状态、复核关闭表 J1/J2/J3、活跃表状态、历史归档索引上限、表格列数、脚注编号）由 `scripts/pool_cleanup_check.py` 承担，本文件只留规则与挂载概述（见 §四）。
+
+### 2.6 记录与写作文书约定（面向未来）
+
+- 普通批次 `DEV_LOG.md` 记录 **100–300 字**（复杂变更按需展开）；工单归档每批一行/要点，验证流水交 `DEV_LOG.md`。压缩/移出前**必须先逐字迁 `devlog/`**（私有文件无 Git 历史）。
+- **代码注释**只解释行为、源码依据、标定/兼容性约束、风险、为什么必须如此；**不记录工单号/批次/日期/搬移流水**（source basis 与测试可失败性说明不算工单流水）；公共函数保留契约/源码依据，类型签名已表达的不重述；写盘/并发/恢复须写清副作用与失败行为。
+- **测试**优先行为/业务不变量；不放宽或删除架构护栏；源码扫描测试应跳过注释/字符串（JS/Rust 等按语言规则）；注释措辞不是测试判据。
+- 保留历史原文（`devlog/` 归档）与 load-bearing 规则的例外：上述约定只约束**未来**写法，不回溯改写历史正文，也不得为压缩而删掉机械门禁依赖的锚点/副本。
 
 ## 三、测试与验证
 
-- 单元/集成：`cargo build --release` 干净 + `cargo test --release` 全绿（测试数看 `wiki/test-list.md` 与
-  `CODE_WIKI.md` §9 的机械标记，不写死）。
-- 一键门禁：`python tools/gate.py --full [--estimate-added <a> --estimate-deleted <b>]`（13 段：build /
-  warnings / tests / doc_sync / g1 / proto_smoke / corpora / bands / self_test / switches / deps / churn /
-  api_surface；build+warnings 与 tests 串行以保留早停，其余段并发执行（`--jobs`，默认 4）且按段序汇总；
-  票面预估可选，给了只打「超预估」提示、不阻断）。
+- 单元/集成：`cargo build --release` 干净 + `cargo test --release` 全绿（测试数以 `wiki/test-list.md` 与
+  `CODE_WIKI.md` §9 的机械标记为准，不写死）。
+- 一键门禁：`python tools/gate.py --full [--estimate-added <a> --estimate-deleted <b>]`；`--fast`（提交前）覆盖 build/warnings/tests/doc_sync，`--full` 的段清单、并发与早停语义以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 常量为唯一权威处（不在此抄固定段数与清单）；票面预估可选，给了只打「超预估」提示、不阻断。
 - 协议面：`python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` 与
   `python tools/gate.py --full --only corpora`（7 份语料），两者是**独立于被测代码的第三方断言**。
 
 ## 四、机械门禁
 
-| 门禁 | 挂载点 | 作用 |
-|------|--------|------|
-| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS/TECH_DEBT 清出机制：候选区只留开放条目、**复核关闭表**（节标题层级自适应 `##`/`###`、状态列按表头探测、无状态列变体由 J1 候选区∩关闭表编号互斥 / J2 关闭表 ≤60 行 / J3 表内编号唯一 三条补足、`\|` 转义感知）、活跃表无 ✅❌、归档索引上限、表格列数、脚注编号。门禁**成功时也打印判定面**（每道检查一行「命中（布局=X，判据=Y）/ 跳过（原因）」），未知布局仍 exit 0；`--self-test` 用 6 组临时夹具自检（合规 + 候选区状态 / 活跃表状态 / 重复标题 / J1 / 列数异常，CI 干净克隆可跑） |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 先在临时仓库运行 `--self-test`（G1、开关计数、测试地板的正例与单点变异，须命中对应诊断），再校验实际仓库。CODE_WIKI 机械标记防漂移（`src_size` / `test_list` / 开关 / 工具四类）+ 文档里反引号包住的仓库相对路径存在性 + **文本卫生**（文档不得含 C0 控制字符（除 `\t\r\n`）或 U+FFFD —— 防 shell 转义吞字/乱码）+ **符号引用**（`src/<file>.rs::<sym>` 与「`src/<file>.rs` 的 `<sym>`」写法必须在该文件里有定义；`devlog/`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 等历史叙述豁免）。**覆盖面 = `scripts/doc_sync.py` 的 `DOCS` 显式列举**（根文档 + `devlog/`、`reference/`、`wiki/` 分卷；2026-12-15 分卷后追加 `devlog/2026-12-batches89-75.md`、`devlog/2026-12-batches108-90.md` 与 `wiki/` 6 份新分卷；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md` 并新增 `devlog/2026-12-batches125-119.md` / `reference/known-differences-1-20.md` / `wiki/constraints.md`；随后新增 `reference/adr.md` / `wiki/switches.md`，当前清单见 `DOCS`），不用 glob 动态发现。**标记区边界**：`check_refs` 对每份文档先剥离 `<!-- doc_sync:begin … end -->` 区块再取反引号引用 ⇒ `wiki/test-list.md`（测试条目处于 `test_list` 标记区内）的反引号路径**不进入校验面**；把它列进 `DOCS` 的价值是它自身作为被引用文件仍可校验存在性。去重对/出现次数随文档演进，以脚本实跑为准（不再手抄数字）+ **测试地板副本一致性**（2026-12-24 T-964：现状文档里 `TEST_MIN_* = 数字` 的具名陈述须等于 `tools/gate.py` 顶部常量，三个名字各至少出现一次；`devlog/`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 记历史、豁免；与既有的 G1 / `LS_*` 两段副本一致性同构） |
-| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与根目录 `.md` 双向覆盖、门禁表脚本存在、pre-commit 确实挂了三道（**只认实际调用 token**，TD-258：逐行 shlex 切词后要求脚本名 token 紧跟解释器 token 或位于行首；整行注释与 `echo "... scripts/x.py ..."` 提示语不计数，删掉真实调用只留提示语即 FAIL）；**已知差异编号一致性**（批次 92）：`PROJECT_REFERENCE.md` §4 索引编号集合 == `reference/known-differences*.md`（主文件 + 分卷）顶级编号集合、各自无重复、并集连续 `1..N`（漏改一侧/跳号/重号即 FAIL，四类失败面已 Falsify）；**文档体量阈值**（`/retro` #6，2026-12-18）：扫根 `*.md` + `wiki/` + `reference/` + `devlog/` + `research/` + `benchmarks/`，硬顶 >2000 行或 >100 KB（102400 B）⇒ FAIL、`DEV_LOG.md` >500 行或 >60 KB（61440 B）⇒ 提示（不阻断）、非 `devlog/` 文档 >1600 行或 >80 KB ⇒ 提示「分卷候选」；`--self-test` 8 组阈值自检 + 9 组挂载判据自检（6 组 token + 3 组端到端） |
-| `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段（/retro #3，2026-12-18） | 公共 API 面收窄/删除守卫：比较两提交间 `src/` 显式 `pub` 项（保留可见性的规范化签名集合差）；被删除/收窄/改签名的项必须在提交说明用 `API-SURFACE: <name>` 行声明或在本次提交新增的 `.api-surface-allow` 行，否则 exit 1；提交说明声称「纯搬移」却删 public 项 ⇒ exit 1；`2` = 无法判定。不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项 |
+| 门禁 | 挂载点 | 作用（概述） |
+|------|--------|--------------|
+| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` / 测试地板副本一致性；先跑 `--self-test`；`--skip-runs-refs` / `--skip-private-docs` 供 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
+| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
+| `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 
 钩子体在 `scripts/pre-commit.sh`（入库，可 review），由 `scripts/install-hooks.bat` 复制到
 `.git/hooks/pre-commit`（**不入库** ⇒ 换机器/重 clone 必须重跑安装器）。手动自测：
 `sh .git/hooks/pre-commit` 应 exit 0；临时跳过用 `git commit --no-verify`（跳过后收尾补跑）。
 
-**能力边界（不得据「门禁全绿」宣称文档健康）**：三道门禁只覆盖机械层——标记数字、登记集合、结构上限、
-**文档体量阈值**（硬顶阻断 / 滚动阈值提示）、
-清出状态、**引用存在性**（覆盖面含已登记分卷——`DOCS` 显式列举，`docgov2` 批次 2026-12-10 扩面；`doc_sync` 只校反引号包住的仓库相对路径存在性，
-标记区内的引用仍被剥离不进校验面）、**文本卫生**（C0 控制字符 / U+FFFD）与**符号引用**（`src/<file>.rs::<sym>` 与
-「`src/<file>.rs` 的 `<sym>`」须在该文件有定义；历史叙述文档豁免）。**叙述层**缺陷（同一事实双写、ADR 与修订记录脱节、
-跨文档数字过期、`.scratch/` 引用失效、引用存在但内容错误、散文里的「N 条测试」与机械标记不一致）不在覆盖内，
-靠 code-review 的 Standards 轴与收尾核对承接。**清出机制门禁的状态维度**在复核关闭表
-无「状态」列时会显式打印「状态维度不适用，跳过（无状态列）」——由 J1/J2/J3 三条结构判据补足实质内容
-（本仓 2026-12-10 `docgov2` 批次落地，此前该表检查对本仓是结构性 no-op：锚点层级与状态列位置假设双错）。
+**能力边界（不得据「门禁全绿」宣称文档健康）**：三道门禁只覆盖机械层——标记数字与抗漂移、登记集合、
+结构上限与**文档体量阈值**（硬顶阻断 / 滚动阈值提示）、清出状态、**引用存在性**（覆盖面见 `scripts/doc_sync.py` 的 `DOCS`）、
+**文本卫生**与**符号引用**。**叙述层**缺陷（同一事实双写、ADR 与修订记录脱节、跨文档数字过期、
+`.scratch/` 引用失效、引用存在但内容错误、散文里的「N 条测试」与机械标记不一致）不在覆盖内，
+靠 code-review 的 Standards 轴与收尾核对承接。`scripts/pool_cleanup_check.py` 的判定面（verdict ledger）
+在成功时也打印；复核关闭表无「状态」列时显式声明「状态维度不适用」，由 J1/J2/J3 补足实质内容。
+本仓版 `scripts/pool_cleanup_check.py` 与 `doc-scaffold` 模板已分叉（支持无状态列变体 + J1/J2/J3 + 判定面，
+模板版按 5 列带状态列假设）；回推候选见 `TECH_DEBT.md` 候选区。
 
-**与 doc-scaffold skill 模板的分叉**：本仓 `scripts/pool_cleanup_check.py` 与 `doc-scaffold` 分发的模板
-（`~/.dsh/skills/doc-scaffold/scripts/pool_cleanup_check.py`）**已分叉**——本仓版支持「复核关闭表
-无状态列变体」+ J1/J2/J3 + 判定面，模板版仍按 5 列带状态列假设（Control/conver 等项目沿用）。回推
-候选见 `TECH_DEBT.md` 候选区 `TD-122`（`docgov2` 批次登记），本批**不回推**。
-
-## 五、知识库闭环（`AGENTS.md` §3.5）
+## 五、知识库闭环
 
 - 路由：`KNOWLEDGE_BASE.md` 声明 vault（当前 Obsidian `demo` 程序开发 vault；注册表在 `demo/项目/README.md`）。
 - 预检（读）：先按路由选库，按 frontmatter `project:` 限定范围，两级加载（先扫摘要再精读），
@@ -154,7 +122,7 @@
 - 蒸馏（写）：阶段完成有教训时经 `distill-lesson` skill 写原子笔记（`summary` + `provenance` 必填）；无教训不写。
 - 记忆分工：经验本体入知识库；会话 memory 只留快速指针（单向权威，细节以知识库为准）。
 
-## 六、档位制（`AGENTS.md` §3.6）
+## 六、档位制
 
 | 档位 | 文档 | 启用条件（全部满足才升档） |
 |------|------|---------------------------|

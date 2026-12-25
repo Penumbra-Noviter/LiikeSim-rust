@@ -1,7 +1,8 @@
 r"""清出机制机械检查（挂 pre-commit，失败即拒绝提交）。
 
 只读、无副作用——遵循仓库「gate first, side effects after」惯例，本脚本只报告违规与
-处置指引，绝不自动修改文档（折叠/归档由人按指引执行，git 历史可溯）。
+处置指引，绝不自动修改文档（折叠/归档由人按指引执行：先把原文逐字迁 `devlog/` 归档再移出；
+本仓私有文档不在 Git 内，`git log` 查不到其历史）。
 
 本脚本为**结构自适应**通用版，适用于各开发项目的同款 TECH_DEBT.md /
 TO-TICKETS.md 文档（编号前缀 E-/TD-/R-/T- 均支持，连字符可选——`R64` 与 `TD-90`
@@ -308,8 +309,9 @@ def _j1_no_overlap(candidate_ids: set[str], closed_ids: set[str]) -> list[str]:
 
 def _j2_row_cap(row_count: int) -> list[str]:
     """J2：复核关闭表数据行数 ≤ MAX_CLOSED_ROWS（60 行滚动保留）。"""
-    return ([f"TECH_DEBT 复核关闭表 J2：{row_count} 行 > 上限 {MAX_CLOSED_ROWS}——删最旧行"
-             "（git 历史可溯：git log -p -- TECH_DEBT.md）"] if row_count > MAX_CLOSED_ROWS else [])
+    return ([f"TECH_DEBT 复核关闭表 J2：{row_count} 行 > 上限 {MAX_CLOSED_ROWS}——先把最旧行"
+             "逐字迁 `devlog/` 归档再移出（私有文档不入 Git，`git log` 查不到其历史）"]
+            if row_count > MAX_CLOSED_ROWS else [])
 
 
 def _j3_ids_unique(norm_ids: list[str]) -> list[str]:
@@ -413,7 +415,8 @@ def _check_index_row_count(text: str) -> list[str]:
             count += 1
     if count > MAX_INDEX_ROWS:
         return [
-            f"TO-TICKETS 历史归档索引 {count} 行 > 上限 {MAX_INDEX_ROWS}——删最旧（git 历史可溯）"
+            f"TO-TICKETS 历史归档索引 {count} 行 > 上限 {MAX_INDEX_ROWS}——先把最旧行逐字迁 "
+            "`devlog/` 归档再移出（私有文档不入 Git，`git log` 查不到其历史）"
         ]
     return []
 
