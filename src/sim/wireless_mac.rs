@@ -15,7 +15,8 @@
 //!   `schedulePeriodic:41-52`：`time + interval` 重复加法；`start >= end_time` 不排（`:42-44`）。
 //!
 //! **接线状态**：T-1012 已接 MAC 状态机/握手，T-1013 已接应用交付/缓存/去重/统计（见 `app_tests` 与
-//! `Simulator::phy_mac_stats`）；T-1010 的 `app_requests` 观察队列保留（生产交付走 `app_actions` outbox）。
+//! `Simulator::phy_mac_stats`）；T-1010 的每拍请求观察队列已删除（TD-289 / T-1020；应用定时语义由
+//! 每节点的 [`TimerRecord`] 保留，生产交付走 `app_actions` outbox）。
 //! **默认路径零影响**：仅 `PhyMac` 激活（[`WirelessMacControl::is_active`]）；全部容器 `BTreeMap`/有序
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
 
@@ -203,16 +204,7 @@ impl ProcessingMacFrame {
     }
 }
 
-/// 应用层定时拍产生的请求（T-1010 只入每节点队列记录；T-1012/T-1013 接线后由 MAC/交付消费）。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum AppRequest {
-    /// OBU 10 Hz 拍：`checkAndClearExpiredVsl` + `BSMMessage.sendBSMMessage`（`OBUAppLayer.java:86-91`）。
-    Bsm { time: f64 },
-    /// RSU 1 Hz 拍：`updateAndBroadcastVsl`（目标/控制区为空时本拍不产生帧；`RSUAppLayer.java:122-131`）。
-    VslBroadcast { time: f64 },
-}
-
-/// 单一定时流的观察记录（T-1010 观察面；T-1012 起由 MAC 队列/真实交付取代）。
+/// 单一定时流的观察记录（每节点常驻计数；不随拍数增长）。
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct TimerRecord {
     /// 已派发拍数。
@@ -250,8 +242,6 @@ pub(super) struct MacNode {
     pub(super) bsm_requests: TimerRecord,
     /// RSU 1 Hz VSL 广播周期拍记录（OBU 恒 0）。
     pub(super) vsl_ticks: TimerRecord,
-    /// 应用请求队列（T-1010 只入队记录；T-1012/T-1013 接线后由 MAC/交付消费）。
-    pub(super) app_requests: Vec<AppRequest>,
     /// 位置/速度/无线电快照（每步由 `sync_wireless_mac_nodes` 更新；`computeRxPower` 读它）。
     pub(super) state: NodeState,
     /// 当前正在接收的传输 id（`PhyLayer.receivingSignals` 的单信道特化）；`None` = 空闲。
@@ -501,7 +491,6 @@ impl WirelessMacControl {
             mac_ticks: [TimerRecord::default(); 2],
             bsm_requests: TimerRecord::default(),
             vsl_ticks: TimerRecord::default(),
-            app_requests: Vec::new(),
             state: NodeState::default(),
             receiving: None,
             is_transmitting: false,
@@ -598,7 +587,6 @@ impl WirelessMacControl {
                 EventKind::ObuBsm => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.bsm_requests.record(time);
-                        node.app_requests.push(AppRequest::Bsm { time });
                     }
                     self.bsm_request_events += 1;
                     self.emit_obu_bsm(&node_id, time);
@@ -606,7 +594,6 @@ impl WirelessMacControl {
                 EventKind::RsuVsl => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {
                         node.vsl_ticks.record(time);
-                        node.app_requests.push(AppRequest::VslBroadcast { time });
                     }
                     self.vsl_tick_events += 1;
                     self.emit_rsu_vsl(&node_id, time);
@@ -1472,14 +1459,6 @@ mod tests {
         assert_eq!(v.bsm_requests.first_time, Some(0.3), "首拍 = 激活时刻");
         assert!((v.bsm_requests.last_time.expect("last") - 0.6).abs() < 1e-12);
         assert_eq!(v.vsl_ticks.count, 0, "OBU 无 VSL 周期拍");
-        assert_eq!(
-            v.app_requests
-                .iter()
-                .filter(|a| matches!(a, AppRequest::Bsm { .. }))
-                .count(),
-            4,
-            "每拍入应用请求队列"
-        );
         let before = (v.bsm_requests.count, v.mac_ticks[0].count, v.mac_ticks[1].count);
         c.advance_to(0.65, 100.0);
         let v = &c.nodes["v"];
@@ -1522,15 +1501,6 @@ mod tests {
         assert_eq!(r.vsl_ticks.first_time, Some(0.25), "首拍 = 激活时刻");
         assert!((r.vsl_ticks.last_time.expect("last") - 2.25).abs() < 1e-12);
         assert_eq!(r.bsm_requests.count, 0, "RSU 无 OBU 的 10 Hz BSM 拍");
-        let vsl_requests: Vec<f64> = r
-            .app_requests
-            .iter()
-            .filter_map(|a| match a {
-                AppRequest::VslBroadcast { time } => Some(*time),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(vsl_requests.len(), 3);
         for stream in 0..2 {
             let t = r.mac_ticks[stream];
             assert!(t.count > 0, "RSU 也有两条 MAC tick 流（activate 被调两次）");
@@ -1559,7 +1529,6 @@ mod tests {
             assert_eq!(a.mac_ticks, b.mac_ticks, "{id} MAC tick 记录不一致");
             assert_eq!(a.bsm_requests, b.bsm_requests, "{id} BSM 拍记录不一致");
             assert_eq!(a.vsl_ticks, b.vsl_ticks, "{id} VSL 拍记录不一致");
-            assert_eq!(a.app_requests, b.app_requests, "{id} 应用请求队列不一致");
         }
         assert_eq!(stepped.mac_tick_events, single.mac_tick_events);
         assert_eq!(stepped.bsm_request_events, single.bsm_request_events);
@@ -1881,6 +1850,18 @@ mod tests {
         assert_eq!(sim.wireless_mac.bsm_request_events, 0);
         assert_eq!(sim.wireless_mac.vsl_tick_events, 0);
         assert_eq!(sim.wireless_mac.rng, DEFAULT_WIRELESS_SEED, "无节点 ⇒ 不消费无线 RNG");
+    }
+
+    #[test]
+    fn production_source_has_no_unbounded_app_request_queue() {
+        // TD-289 / T-1020：生产段不得保留每拍 push 的 app_requests Vec（T-1010 观察面，T-1013 起无消费者）。
+        // 构造字符串避免本测试自己命中字面量。
+        let forbidden_field = ["app_", "requests"].concat();
+        let forbidden_enum = ["App", "Request"].concat();
+        let src = include_str!("wireless_mac.rs");
+        let prod = &src[..src.find("mod tests {").expect("tests module header")];
+        assert!(!prod.contains(&forbidden_field), "生产段不得保留无界请求队列字段 {forbidden_field}");
+        assert!(!prod.contains(&forbidden_enum), "生产段不得保留请求记录类型 {forbidden_enum}");
     }
 }
 
