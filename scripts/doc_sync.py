@@ -157,6 +157,8 @@ DOCS = (
     "devlog/2026-12-tickets-index-batches80-78.md",
     # devlog/ 项目事实历史归档（2026-12-25 批次 233 TD-304：PROJECT_REFERENCE §2.2/§2.3/§3/§5 历史取证）
     "devlog/2026-12-project-reference-history.md",
+    # devlog/ 文档规则历史归档（2026-12-25 TD-303 / T-1040：AGENTS.md §4/§6 迁出前原文）
+    "devlog/2026-12-agents-history.md",
     # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",

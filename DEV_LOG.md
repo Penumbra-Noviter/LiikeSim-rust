@@ -10,6 +10,33 @@
 
 > **2026-12-25 批次 232 预检召回**：`persona.md` 已读；经验「注释依据/风险会过期、按实际代码与测试核对」「私有历史不在 Git，压缩前先逐字迁 devlog」「源码扫描测试只扫代码，避免注释假红/假绿」「测试优先行为/护栏，不绑定注释措辞」已读；守卫反查按摘要（未跑查询式）；预检：baseline `3842908`、`src/sim.rs` `8C045F6662D79808234515C235BEBF7882B35256C38C2ACE507382060E901013` / 72,615 B；`python tools/gate.py --full` 14/14 PASS（Rust 1097、Python exit 0，warnings 0）、worktree 可用、pre-commit + CI 双门禁；Python 无 requirements lock（可选降级）。
 
+> **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
+
+## 批次 236（2026-12-25）—— TD-303 消费：AGENTS.md §4/§6 历史外迁（T-1040）
+
+基线 `f8c6049`；提交见 `git log --grep T-1040`。
+
+**动机与改动**
+- 用户以 `TECH_DEBT.md` TD-303 折回消费：`AGENTS.md` §4/§6 仍夹带实现史/事故展开（T-004、批次/日期标注、实测数字与事故经过）。
+- 新建 `devlog/2026-12-agents-history.md`（145 行 / 24,214 B）：迁移前 §4/§6 原文快照（逐字搬移、编号不变）；`AGENTS.md` §4 仍 8 条出口门、§6 环境事实/坑表保留，历史叙事改为归档指针；`devlog/INDEX.md` 加索引行。
+- 登记新卷：`scripts/doc_sync.py::DOCS`；`TO-TICKETS.md` 归档 T-1040；`TECH_DEBT.md` TD-303 移出候选区并记处置（候选区空态）。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `python .scratch/td303-20261225/verify_t1040.py` | exit 0：迁移前 §4/§6 原文在归档卷逐字命中；现行 §4/§6 无历史标记残留（48/48 checks） |
+| `python scripts/doc_sync.py --check` | exit 0（G1c AGENTS token=0；LS 42/42/42；测试地板 797/7/804；注释卫生基线 18 无增量） |
+| `python scripts/doc_standards_check.py --check` | exit 0（`[doc-standards] OK`） |
+| `python scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | exit 0（legacy；候选区 0 行；活跃表无滞留） |
+| `python tools/gate.py --full` | 证据 `.scratch/td303-20261225/final-gate.txt`（收尾执行） |
+| `src/sim.rs` / G1 / `Cargo.*` | SHA256 `E131AB32…CEB7990` / 70,618 B 未变；G1、`Cargo.*` 零改动 |
+
+**否证清单 / 边界**
+- 历史边界：只迁 §4/§6 的实现史/事故展开；§1/§2/§3 等其余历史不在本票范围（不扩大范围）。
+- 规则保留：§4 八条出口门、阈值（≤18 / ≤1000 / 1.5× 提示）、`bands`/`api_surface`/`--fast`/`--full` 契约与 §6 全部操作规矩保留；归档指针为 `devlog/2026-12-agents-history.md`。
+- 归档卷为迁移前原文快照，不是现行规则的替代来源（卷首已注明「当前执行规矩只以 `AGENTS.md` §4/§6 为准」）。
+- 未改任何 Rust 源码/测试/依赖；未新增门禁阈值；`.scratch` 证据为本机工作区（不入库）。
+
 ## 批次 235（2026-12-25）——开发文档入 Git（T-1039）
 
 基线 `a818d6c`；提交见 `git log --grep T-1039`。
