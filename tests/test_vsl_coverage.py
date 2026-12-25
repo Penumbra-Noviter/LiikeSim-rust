@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/vsl"))
 import vsl_coverage as vc
@@ -15,6 +16,22 @@ __all__ = []
 
 
 class TestVslCoverage(TestCase):
+    def test_server_start_uses_shared_lifecycle_and_formal_timing(self) -> None:
+        from argparse import Namespace
+        with TemporaryDirectory() as tmp, patch.object(vc.rc, "start_server") as start:
+            sentinel = object()
+            start.return_value = sentinel
+            out = Path(tmp)
+            server, jar = vc._server_start(
+                "rust", out / "net.xml", 7100, out, Namespace(exe=out / "exe")
+            )
+            self.assertIs(server, sentinel)
+            self.assertIsNone(jar)
+            cmd = start.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--dt") + 1],
+                             str(vc.pc.default_timing()["time_step"]))
+            self.assertEqual(start.call_args.kwargs["port"], 7100)
+
     def test_road_lengths_reads_base64_and_plain_xml(self) -> None:
         xml = b'<root><routes><route roadNo="2" length="112.54"/><route roadNo="3" length="112.34"/></routes></root>'
         with TemporaryDirectory() as tmp:

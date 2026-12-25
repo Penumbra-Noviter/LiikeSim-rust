@@ -21,14 +21,11 @@ import plan_contract as pc  # noqa: E402
 import run_contract as rc  # noqa: E402
 import sweep  # noqa: E402
 from _proof_harness import clean_env  # noqa: E402
-from _spawn import no_window  # noqa: E402
 import e2e_restart_smoke as smoke  # noqa: E402
 
 __all__ = ["DEFAULT_TIMING", "policy_from_args", "run_episode", "compare_records",
            "replay_log", "main"]
-DEFAULT_TIMING = {
-    key: pc.default_timing()[key] for key in ("max_sim_time", "preheat", "ctr_period")
-}
+DEFAULT_TIMING = pc.default_timing()
 IGNORE_KEYS = {"window_wall_seconds", "simulation_step_wall_seconds", "wall_seconds"}
 DEFAULT_EXE = smoke.DEFAULT_EXE
 DEFAULT_NET = smoke.DEFAULT_NET
@@ -168,10 +165,13 @@ def _trainer_env(net_path: Path, port: int, out: Path, args: argparse.Namespace)
     from env.LiikesimEnv import LiikeSimEnv
     argv = [
         "--mode", "fixed", "--net", str(net_path), "--socket_port", str(port),
-        "--socket_timeout", "100", "--time_step", "0.1", "--sample_interval", "1",
-        "--ctr_period", "30", "--max_sim_time", "3600", "--preheat", "180",
-        "--init_speed", "108", "--fixed_speed_limit", "108",
-        "--throughput_edge", "4", "--device", "cpu", "--seed", str(args.client_seed),
+        "--socket_timeout", "100", "--time_step", str(DEFAULT_TIMING["time_step"]),
+        "--sample_interval", "1", "--ctr_period", str(DEFAULT_TIMING["ctr_period"]),
+        "--max_sim_time", str(DEFAULT_TIMING["max_sim_time"]),
+        "--preheat", str(DEFAULT_TIMING["preheat"]),
+        "--init_speed", str(DEFAULT_TIMING["init_speed"]), "--fixed_speed_limit", "108",
+        "--throughput_edge", str(DEFAULT_TIMING["throughput_edge"]), "--device", "cpu",
+        "--seed", str(args.client_seed),
         "--simulator_dir", str(Path(args.simulator_dir).resolve(strict=True)),
         "--output", str(out), "--max_episode", "1",
     ]
@@ -192,19 +192,14 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
                           "demand_seed": resolved["demand_seed"]})
     env = clean_env()
     server = [str(Path(args.exe).resolve(strict=True)), "serve", "--net", str(net_path),
-              "--port", str(args.port), "--dt", "0.1"]
-    log = (out / "server.log").open("wb")
-    proc = None
+              "--port", str(args.port), "--dt", str(DEFAULT_TIMING["time_step"])]
     windows_handle = (out / "windows.jsonl").open("w", encoding="utf8")
     env_obj = None
     try:
-        proc = __import__("subprocess").Popen(
-            server, cwd=out, stdout=log, stderr=__import__("subprocess").STDOUT,
-            env=dict(env, **seeds), **no_window())
-        if not rc.wait_port(args.port, True, 10) or proc.poll() is not None:
-            raise RuntimeError("server startup failed")
-        env_obj = _trainer_env(net_path, args.port, out, args)
-        result = run_episode(env_obj, policy, log_handle=windows_handle)
+        with rc.running_server(server, cwd=out, env=dict(env, **seeds), port=args.port,
+                               timeout=10, log_path=out / "server.log"):
+            env_obj = _trainer_env(net_path, args.port, out, args)
+            result = run_episode(env_obj, policy, log_handle=windows_handle)
         result["summary"]["policy"] = policy
         (out / "summary.json").write_text(
             json.dumps(result["summary"], ensure_ascii=False, indent=2) + "\n", encoding="utf8")
@@ -227,10 +222,6 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
         windows_handle.close()
         if env_obj is not None:
             env_obj.close()
-        if proc is not None:
-            rc.kill_tree(proc)
-        log.close()
-        rc.wait_port(args.port, False, 10)
 
 
 def main(argv: list[str] | None = None) -> int:

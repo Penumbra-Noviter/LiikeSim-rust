@@ -26,6 +26,12 @@ class TestRunContract(TestCase):
                     offenders.append(f"{path.name}:{number}: {line.strip()}")
         self.assertEqual(offenders, [])
 
+    def test_benchmark_runners_do_not_inline_server_popen(self) -> None:
+        for name in ("sweep.py", "cross_engine.py", "policy_runner.py", "vsl_coverage.py"):
+            text = (ROOT / "benchmarks/vsl" / name).read_text(encoding="utf-8")
+            self.assertNotIn("Popen", text, name)
+            self.assertNotIn('__import__("subprocess")', text, name)
+
     def test_start_server_rejects_busy_port_before_spawning(self) -> None:
         with TemporaryDirectory() as tmp, \
                 patch.object(rc, "port_open", return_value=True), \

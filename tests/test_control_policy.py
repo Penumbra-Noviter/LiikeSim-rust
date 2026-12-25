@@ -47,6 +47,9 @@ class _FakeEnv:
 
 
 class TestControlPolicy(TestCase):
+    def test_runner_default_timing_comes_from_plan_contract_owner(self) -> None:
+        self.assertEqual(pr.DEFAULT_TIMING, pr.pc.default_timing())
+
     def test_policy_schema_and_action_mapping(self) -> None:
         self.assertEqual(cp.action_for(108.0), 5)
         self.assertEqual(cp.action_for(60.0), 0)

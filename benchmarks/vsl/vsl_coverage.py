@@ -25,9 +25,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 import cross_engine as xe
 from orig_socket_traj import SocketSim
 from _proof_harness import clean_env
-from _spawn import no_window
 
 import e2e_restart_smoke as smoke
+import plan_contract as pc
 import run_contract as rc
 
 __all__ = [
@@ -223,25 +223,13 @@ def _server_start(engine: str, net: Path, port: int, out: Path, args: argparse.N
         source = Path(args.jar)
         jar = xe.ensure_jar(source, out / "jars", port)
         cmd = [str(args.java), "-Dfile.encoding=UTF-8", "-Djava.awt.headless=false", "-jar", str(jar)]
-        cwd = out
     else:
-        cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port), "--dt", "0.1"]
+        cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
+               "--dt", str(pc.default_timing()["time_step"])]
         jar = None
-        cwd = out
-    log = (out / "server.log").open("wb")
-    proc = __import__("subprocess").Popen(cmd, cwd=str(cwd), env=env, stdout=log,
-                                         stderr=__import__("subprocess").STDOUT, **no_window())
-    deadline = time.time() + 90
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"server exited {proc.returncode}")
-        if rc.port_open(port):
-            break
-        time.sleep(0.25)
-    else:
-        rc.kill_tree(proc)
-        raise RuntimeError(f"port {port} not ready")
-    return proc, log, jar
+    server = rc.start_server(cmd, cwd=out, env=env, port=port, timeout=90,
+                             log_path=out / "server.log")
+    return server, jar
 
 
 def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Namespace) -> dict:
@@ -254,10 +242,9 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
     road2 = lengths.get(2, 112.54)
     segments = args.segments
     series: list[dict] = []
-    proc = None
-    log = None
+    server = None
     try:
-        proc, log, jar = _server_start(engine, net, port, out, args)
+        server, jar = _server_start(engine, net, port, out, args)
         sim = SocketSim(port=port, timeout=120.0)
         started = False
         last_error = None
@@ -266,7 +253,7 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
                 reply = sim.call("start", {
                     "roadNetworkXmlFilePath": str(net),
                     "signalTimingXmlFilePath": "",
-                    "timeStep": 0.1,
+                    "timeStep": pc.default_timing()["time_step"],
                 })
                 if "开启仿真成功" in reply:
                     started = True
@@ -359,10 +346,8 @@ def run_probe(engine: str, net: Path, out: Path, port: int, args: argparse.Names
         _write_csv(out / "coverage.csv", series)
         return result
     finally:
-        if proc is not None:
-            rc.kill_tree(proc)
-        if log is not None:
-            log.close()
+        if server is not None:
+            server.stop()
 
 
 def _write_csv(path: Path, series: list[dict]) -> None:
