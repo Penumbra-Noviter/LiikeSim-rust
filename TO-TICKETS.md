@@ -12,7 +12,9 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1055 | 编辑器节点连接器生成、信号灯头/PhaseState、画布绘制/框选（T-1049 剩余范围） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1059 | 编辑器节点连接器生成（T-1055 拆分） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1060 | 编辑器信号灯头/PhaseState（T-1055 拆分） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1061 | 编辑器画布绘制/框选（T-1055 拆分） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 
