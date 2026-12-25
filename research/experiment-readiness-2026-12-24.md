@@ -3,6 +3,13 @@
 > **2026-12-25 范围拍板（T-1051）**：用户决定 T-1051 先缩小为「当前地图 + 多场景」实验模板；
 > 任意路网接入**不在本轮范围**，但必须记录为后续扩展方向（不得把 highM/当前地图特化写成永久限制）。
 > 本轮实现需保留 `template`/网络路径/场景字段的可扩展边界，后续任意路网另立 ADR/票。
+>
+> **T-1051 实现边界（草案）**：`ExperimentConfig` 增 `net_path`（空=既有 highM）与 `scenario_id`
+> （空=既有 demands 模式）；`plan_json` 写可选 `net_path`/`scenario` 并与 `plan_contract` 同步；
+> `sweep.py` 有 `net_path` 时用该文件作 source，任意路网只允许 `demands == [100]`（不猜测 carInput
+> 容量）；highM 场景继续走既有缩放；旧 highM 计划键集/目录/行为不变。任意路网扩展（通用需求缩放、
+> 非 highM 场景目录、分析器分组）另立 ADR/票；验收：旧计划不变、当前地图 100% 可启动、非法缩放拒绝、
+> 失败不覆盖旧 attempt。
 
 2026-12-24 · 核查基线 `a22931e` · [决策与验收草案](../reference/adr.md#adr-25)
 
