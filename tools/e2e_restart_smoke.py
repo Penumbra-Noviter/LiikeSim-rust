@@ -118,7 +118,7 @@ def wait_port(port: int, want_open: bool, timeout: float) -> bool:
     return _wait_port(port, want_open, timeout)
 
 
-def kill_tree(proc: subprocess.Popen) -> None:
+def kill_tree(proc: subprocess.Popen[str]) -> None:
     """Terminate the subprocess tree."""
     _kill_tree(proc)
 
