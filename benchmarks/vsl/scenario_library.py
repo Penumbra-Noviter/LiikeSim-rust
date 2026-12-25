@@ -72,13 +72,24 @@ def build_plan(scenario: dict, *, speeds: list[int], repeats: int = 1,
         not isinstance(v, int) or isinstance(v, bool) or v not in pc.SPEEDS for v in speeds
     ) or len(set(speeds)) != len(speeds):
         raise ValueError(f"speeds must be a non-empty unique subset of {pc.SPEEDS}")
-    if not isinstance(repeats, int) or isinstance(repeats, bool) or not 1 <= repeats <= 20:
-        raise ValueError("repeats must be an integer in 1..20")
-    if not isinstance(client_seed, int) or isinstance(client_seed, bool) or client_seed < 0:
-        raise ValueError("client_seed must be a non-negative integer")
+    repeats_low, repeats_high = pc.integer_bounds("repeats")
+    if (
+        not isinstance(repeats, int)
+        or isinstance(repeats, bool)
+        or not repeats_low <= repeats <= repeats_high
+    ):
+        raise ValueError(f"repeats must be an integer in {repeats_low}..{repeats_high}")
+    seed_low, seed_high = pc.integer_bounds("client_seed")
+    if (
+        not isinstance(client_seed, int)
+        or isinstance(client_seed, bool)
+        or not seed_low <= client_seed <= seed_high
+    ):
+        raise ValueError(f"client_seed must be an integer in {seed_low}..{seed_high}")
     return {
-        "schema_version": 1, "experiment_id": experiment_id or f"highM-{scene['id']}",
-        "template": "highM", "engine": "rust", "scenario": scene,
+        "schema_version": pc.PLAN_SCHEMA_VERSION,
+        "experiment_id": experiment_id or f"highM-{scene['id']}",
+        "template": pc.TEMPLATE, "engine": "rust", "scenario": scene,
         "speeds": list(speeds), "repeats": repeats, "client_seed": client_seed,
         "timing": pc.default_timing(),
     }
