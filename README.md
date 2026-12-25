@@ -9,7 +9,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：实现 700
 - Socket 协议 **68 条命令全部实现**（含 11 条 legacy，见 `wiki/socket-api.md`）。
 - 验收 **6/8**：轨迹 7 项 **6/7**（唯一 ✗ `mean_vehicle_count`）；e2e 第 8 项 `mean_reward` 按 ADR-11 冻结（当前默认实测 −6.0457）。逐项现值见 `PROJECT_REFERENCE.md` §2.2。
 - 默认构建确定性（sd = 0），基线指纹 `447232A8…AB920EAB` / **89,437,420 B**（权威值见 `PROJECT_REFERENCE.md` §2.3）。
-- **当前无活跃工单、技术债候选 0 条**；批次 228 已消费 TD-284～TD-288；无线通信 `phy`（T-995～T-998，M1/M2）与 **M3 `phy_mac`（T-1010–T-1014，批次 229）已完成并归档**（`LS_WIRELESS_MODE=ideal|phy|phy_mac`；默认 `ideal` 不变）；M4 路由/编码、M5 联合对拍待后续立项。任务状态以 `TO-TICKETS.md` / `TECH_DEBT.md` 为准，历史见 `DEV_LOG.md`。
+- **当前无活跃工单**；技术债候选以 `TECH_DEBT.md` 为准；批次 230 架构优化（T-1015–T-1019）已完成（VSL 语义单一 owner、runner lifecycle/正式时序 seam、GUI `plan_defaults` owner、共享 `ShadowingCache`）；无线通信 `phy`（T-995～T-998，M1/M2）与 **M3 `phy_mac`（T-1010–T-1014，批次 229）已完成并归档**（`LS_WIRELESS_MODE=ideal|phy|phy_mac`；默认 `ideal` 不变）；M4 路由/编码、M5 联合对拍待后续立项。任务状态以 `TO-TICKETS.md` / `TECH_DEBT.md` 为准，历史见 `DEV_LOG.md`。
 
 ## 范围与边界
 
