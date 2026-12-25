@@ -249,13 +249,14 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
         "speed_kmh": speed, "repeat": repeat,
     }
     jar = Path(launch.get("jar", JAR))
+    trainer = Path(smoke.DEFAULT_TRAINER)
     build = {
         "git_head": _git_head(),
         "engine_path": str(jar if engine == "java" else smoke.DEFAULT_EXE),
         "engine_sha256": _hash(jar) if jar.is_file() else "",
         "source_jar_path": str(JAR),
         "source_jar_sha256": _hash(JAR) if JAR.is_file() else "",
-        "trainer_main_sha256": _hash(Path(smoke.DEFAULT_TRAINER)),
+        "trainer_main_sha256": _hash(trainer) if trainer.is_file() else "",
     }
     cfg = _build_record_config(task, folder.parent, launch.get("port", client_config.get("socket_port", 7000)),
                                argparse.Namespace(), engine, int(client_config.get("seed", 42)), net=net)

@@ -86,6 +86,7 @@ class TestSweep(TestCase):
             args = ["sweep", "--out", str(Path(tmp) / "out"), "--jobs", "2", "--plan", str(plan_path)]
             for flag in ("--exe", "--python", "--trainer", "--net"):
                 args.extend([flag, str(net)])
+            args.extend(["--simulator-dir", str(net.parent)])
             with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
                 self.assertEqual(sweep.main(), 0)
                 self.assertEqual(run.call_count, 16)
@@ -112,6 +113,7 @@ class TestSweep(TestCase):
             args = ["sweep", "--out", str(out), "--jobs", "1", "--plan", str(plan_path)]
             for flag in ("--exe", "--python", "--trainer", "--net"):
                 args.extend([flag, str(net)])
+            args.extend(["--simulator-dir", str(net.parent)])
             with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
                 self.assertEqual(sweep.main(), 0)
                 self.assertEqual(run.call_count, 1)

@@ -261,6 +261,7 @@ class TestScenarioPlan(TestCase):
                     "--plan", str(plan_path)]
             for flag in ("--exe", "--python", "--trainer", "--net"):
                 args.extend([flag, str(net)])
+            args.extend(["--simulator-dir", str(net.parent)])
             with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
                 self.assertEqual(sweep.main(), 0)
             self.assertEqual(run.call_count, 2)

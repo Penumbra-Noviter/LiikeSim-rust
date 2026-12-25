@@ -320,13 +320,23 @@ class TestJavaRecorder(TestCase):
         self.assertFalse(java_recorder.port_open(port))
         class P:
             pid = 7
+            def __init__(self):
+                self.terminated = False
             def poll(self):
                 return None
+            def terminate(self):
+                self.terminated = True
+            def kill(self):
+                pass
             def wait(self, timeout=None):
                 return 0
+        proc = P()
         with patch.object(java_recorder.subprocess, "run") as run:
-            java_recorder._kill(P())
-            run.assert_called_once()
+            java_recorder._kill(proc)
+            if sys.platform == "win32":
+                run.assert_called_once()
+            else:
+                self.assertTrue(proc.terminated)
 
     def test_record_run_and_main(self) -> None:
         with TemporaryDirectory() as tmp:

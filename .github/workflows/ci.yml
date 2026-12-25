@@ -36,7 +36,7 @@ jobs:
       - name: Install Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.x"
+          python-version: "3.12"
 
       # 直接复用 gate.py --fast：同时强制 ^warning: ≤ 18、分目标测试地板（总 ≥ 804）
       # 与 doc_sync；干净克隆用 skip 参数跳过 gitignored 的 runs/ 与私有开发文档。
@@ -54,7 +54,7 @@ jobs:
       - name: Install Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.x"
+          python-version: "3.12"
 
       - name: Check gate self-tests
         run: python tools/gate.py --self-test
@@ -140,13 +140,16 @@ jobs:
       - name: Install Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.x"
+          python-version: "3.12"
 
       # m4_with_dcp.xml 去掉 <dataCapturePoints> 后与训练程序 highM 路网解码内容逐字节相同，
       # 故可由入库 fixture 派生出 CI 用的干净路网（断言恰好剥离到 1 段，防止静默失效）。
       - name: Derive clean fixture network from tracked golden network
         run: |
-          python -c "import base64,pathlib,re,sys; out=pathlib.Path(sys.argv[1]); out.parent.mkdir(parents=True,exist_ok=True); s=pathlib.Path('tools/golden/m4_datacapture/m4_with_dcp.xml').read_text(encoding='utf-8').strip(); d=base64.b64decode(s).decode('utf-8'); d,n=re.subn(r'<dataCapturePoints>.*?</dataCapturePoints>','',d,flags=re.S); assert n==1, f'expected one dataCapturePoints block, got {n}'; assert '<dataCapturePoints' not in d, 'dataCapturePoints remains after strip'; out.write_text(base64.b64encode(d.encode('utf-8')).decode('ascii'),encoding='utf-8'); print(out)" "$env:CI_TMP\clean.xml"
+          python -c "import base64,pathlib,re,sys; out=pathlib.Path(sys.argv[1]); out.parent.mkdir(parents=True,exist_ok=True); s=pathlib.Path('tools/golden/m4_datacapture/m4_with_dcp.xml').read_text(encoding='utf-8').strip(); d=base64.b64decode(s).decode('utf-8'); d,n=re.subn(r'<dataCapturePoints>.*?</dataCapturePoints>','',d,flags=re.S); assert n==1, f'expected one dataCapturePoints block, got {n}'; assert '<dataCapturePoints' not in d, 'dataCapturePoints remains after strip'; out.write_text(base64.b64encode(d.encode('utf-8')).decode('ascii'),encoding='utf-8'); g1=pathlib.Path('runs/highM_decoded.xml'); g1.parent.mkdir(parents=True,exist_ok=True); g1.write_text(d,encoding='utf-8'); print(out, g1)" "$env:CI_TMP\clean.xml"
+
+      - name: Run G1 default trajectory guard
+        run: python tools/gate.py --full --only g1
 
       - name: Run protocol smoke with assertion-count guard
         run: |

@@ -158,6 +158,17 @@ class TestCrossEngine(TestCase):
 
             self.assertFalse(record["effective"]["simulator_seed_controlled"])
 
+    def test_record_existing_tolerates_missing_local_trainer(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            net = root / "net.xml"
+            net.write_bytes(b"<net/>")
+            folder = _write_run(root, 108, net=net)
+            with patch.object(xe.smoke, "DEFAULT_TRAINER", root / "missing_trainer.py"):
+                record = xe.record_existing(folder, "java", 100)
+            self.assertEqual(record["status"], "done")
+            self.assertEqual(record["build"]["trainer_main_sha256"], "")
+
     def test_record_existing_rust_keeps_controlled_sim_seed_effective(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
