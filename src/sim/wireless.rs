@@ -150,6 +150,16 @@ struct PendingBsm {
     bsm: Bsm,
 }
 
+/// 阴影缓存键（TD-300 / T-1026）：`Single` = M2 单 RSU 上行（按车辆 id）；
+/// `Pair` = M3 无序节点对（id 字典序）。类型化后不再用 `(id, "")` 魔数空槽兼作单键。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ShadowKey {
+    /// M2 单 RSU 上行：仅发送车辆 id。
+    Single(String),
+    /// M3 节点对（`a <= b` 规范化为字典序）。
+    Pair(String, String),
+}
+
 /// 阴影缓存条目（`ShadowingModel.ShadowingCacheEntry`；M2/M3 共用）。
 struct ShadowEntry {
     sx: f64,
@@ -163,24 +173,28 @@ struct ShadowEntry {
 /// M3 按无序节点对），命中且双方位置在 `1e-6` 内复用，否则抽 `N(0, sigma)` 并覆盖。
 #[derive(Default)]
 pub(super) struct ShadowingCache {
-    entries: BTreeMap<(String, String), ShadowEntry>,
+    entries: BTreeMap<ShadowKey, ShadowEntry>,
 }
 
 impl ShadowingCache {
     /// 无序节点对的规范键（字典序）。
-    pub(super) fn pair_key(a: &str, b: &str) -> (String, String) {
-        if a <= b { (a.to_string(), b.to_string()) } else { (b.to_string(), a.to_string()) }
+    pub(super) fn pair_key(a: &str, b: &str) -> ShadowKey {
+        if a <= b {
+            ShadowKey::Pair(a.to_string(), b.to_string())
+        } else {
+            ShadowKey::Pair(b.to_string(), a.to_string())
+        }
     }
 
-    /// M2 单 RSU 上行的特化键：发送车 id + 空 RSU 槽。
-    pub(super) fn single_key(id: &str) -> (String, String) {
-        (id.to_string(), String::new())
+    /// M2 单 RSU 上行的特化键：只按发送车 id。
+    pub(super) fn single_key(id: &str) -> ShadowKey {
+        ShadowKey::Single(id.to_string())
     }
 
     /// 取缓存值或抽新阴影；`rng` 消费顺序与 M2/M3 原有实现一致。
     pub(super) fn shadow_db(
         &mut self,
-        key: (String, String),
+        key: ShadowKey,
         sender: (f64, f64),
         receiver: (f64, f64),
         rng: &mut u64,
@@ -811,6 +825,24 @@ mod tests {
             ShadowingCache::pair_key("a", "b"), (1.0, 2.0), (3.0, 4.0 + 2e-6), &mut rng,
         );
         assert_ne!(first, moved, "位置差 ≥1e-6 必须重抽");
+    }
+
+    #[test]
+    fn shadow_keys_distinguish_single_and_pair_with_same_text() {
+        // TD-300 / T-1026：单键（M2，按车辆）与对键（M3，节点对）即使文本相同也不得共享条目。
+        assert_ne!(ShadowingCache::single_key("a"), ShadowingCache::pair_key("a", ""), "单键 ≠ 空槽对键");
+        assert_ne!(ShadowingCache::single_key("a"), ShadowingCache::pair_key("", "a"), "单键 ≠ 交换序对键");
+        let mut cache = ShadowingCache::default();
+        let mut rng = 11u64;
+        let single = cache.shadow_db(
+            ShadowingCache::single_key("a"), (1.0, 2.0), (3.0, 4.0), &mut rng,
+        );
+        let rng_after_single = rng;
+        let pair = cache.shadow_db(
+            ShadowingCache::pair_key("a", ""), (1.0, 2.0), (3.0, 4.0), &mut rng,
+        );
+        assert_ne!(single, pair, "单键与对键不得命中同一条目");
+        assert_ne!(rng, rng_after_single, "两个不同键必须各自抽样并消费 RNG");
     }
 
     #[test]

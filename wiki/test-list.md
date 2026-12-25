@@ -1122,32 +1122,33 @@
 
 #### `src/sim/wireless.rs`
 
-- 587 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
-- 599 `mode_parse_accepts_phy_mac_without_changing_phy_and_ideal`
-- 623 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
-- 634 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
-- 645 `radial_speed_matches_java_receiver_relative_to_sender`
-- 662 `phy_accepts_high_power_and_drops_below_sensitivity`
-- 679 `sensitivity_and_sir_equality_boundaries_are_accepting`
-- 727 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
-- 743 `drain_uses_strict_less_than_boundary`
-- 759 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
-- 788 `shadow_cache_is_reused_only_while_positions_are_unchanged`
-- 799 `shared_shadowing_cache_is_order_independent_and_reuses_only_at_same_position`
-- 816 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
-- 829 `gamma_fading_has_unit_mean_for_default_parameters`
-- 840 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
-- 883 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
-- 917 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
-- 932 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
-- 978 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
-- 1028 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
-- 1042 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
-- 1076 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
-- 1101 `estimated_generation_order_does_not_leak_into_phy_sequence`
-- 1136 `downlink_vsl_frame_bits_matches_java_string_lengths`
-- 1150 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
-- 1175 `downlink_vsl_arrival_formula_and_drain_order`
+- 601 `mode_parse_accepts_only_phy_and_defaults_to_ideal`
+- 613 `mode_parse_accepts_phy_mac_without_changing_phy_and_ideal`
+- 637 `path_loss_matches_java_formula_and_zero_distance_is_infinite_power`
+- 648 `doppler_noise_hits_the_java_cap_for_moving_vehicles`
+- 659 `radial_speed_matches_java_receiver_relative_to_sender`
+- 676 `phy_accepts_high_power_and_drops_below_sensitivity`
+- 693 `sensitivity_and_sir_equality_boundaries_are_accepting`
+- 741 `arrival_time_equals_generation_plus_propagation_plus_frame_duration`
+- 757 `drain_uses_strict_less_than_boundary`
+- 773 `same_instant_delivery_keeps_submission_order_and_distance_orders_arrival`
+- 802 `shadow_cache_is_reused_only_while_positions_are_unchanged`
+- 813 `shared_shadowing_cache_is_order_independent_and_reuses_only_at_same_position`
+- 830 `shadow_keys_distinguish_single_and_pair_with_same_text`
+- 848 `independent_seed_stream_is_reproducible_and_excludes_sim_seed`
+- 861 `gamma_fading_has_unit_mean_for_default_parameters`
+- 872 `config_reads_wireless_mode_and_independent_seed_with_fallbacks`
+- 915 `phy_mode_power_changes_uplink_reception_while_ideal_is_circle_based`
+- 949 `phy_mode_only_rsu_sensitivity_change_also_moves_reception_boundary`
+- 964 `in_flight_event_survives_vehicle_exit_and_reset_clears_pending`
+- 1010 `wireless_seed_moves_channel_rng_but_not_traffic_trajectory`
+- 1060 `non_positive_or_non_finite_phy_rate_is_dropped_not_queued_forever`
+- 1074 `disabled_rsu_drops_due_arrivals_instead_of_caching_them`
+- 1108 `load_obu_false_vehicles_do_not_transmit_in_phy_mode`
+- 1133 `estimated_generation_order_does_not_leak_into_phy_sequence`
+- 1168 `downlink_vsl_frame_bits_matches_java_string_lengths`
+- 1182 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
+- 1207 `downlink_vsl_arrival_formula_and_drain_order`
 
 #### `src/sim/wireless_mac/app_tests.rs`
 
@@ -1283,5 +1284,5 @@
 - 305 `placement_keeps_upstream_edge_on_connector_phase`
 - 330 `next_edge_id_falls_back_to_minus_one`
 
-共 **1096** 个测试。
+共 **1097** 个测试。
 <!-- doc_sync:end -->
