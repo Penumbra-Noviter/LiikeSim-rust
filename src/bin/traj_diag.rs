@@ -32,7 +32,7 @@ fn push_i32(out: &mut String, v: i32) {
     push_u64(out, v.unsigned_abs() as u64);
 }
 
-/// 与 `format!("{:.digits$}")` **逐字节等价**的定长小数追加（TD-183 的 `csv_write` 热点：
+/// 与 `format!("{:.digits$}")` **逐字节等价**的定长小数追加（`csv_write` 热点：
 /// 3700 s 轨迹 ~1.66M 行、每行 4 个 f64，`core::fmt` 的通用浮点格式化占大头）。
 ///
 /// 等价性依据：Rust 定长小数格式化对精确二进制值做「四舍六入五成双」（half-to-even）。

@@ -25,7 +25,7 @@ pub(crate) type SharedState = Arc<ServerState>;
 pub struct ServerState {
     /// 仿真内核。单锁形态不变（既有命令全走这一把锁）；锁只经本模块方法获取。
     sim: Mutex<Simulator>,
-    /// 结果记账的只读观察者（每步无条件入账；入账调用点在 T-801-04/05 接线）。
+    /// 结果记账的只读观察者（每步无条件入账；入账调用点在结果记录路径接线）。
     recorder: Mutex<ResultRecorder>,
     /// 结果文件落盘目录（构造期决定，见类型文档）。
     result_dir: PathBuf,

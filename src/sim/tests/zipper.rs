@@ -243,7 +243,7 @@
     fn conn_leader_same_conn_hides_the_other_connector() {
         fn build(on: bool, with_same: bool) -> Simulator {
             let mut sim = Simulator::new(zipper_gated_net("GG"), 0.1);
-            // 直接改配置，不写进程环境（TD-08：进程级 set_var 会污染并行测试）
+            // 直接改配置，不写进程环境（进程级 set_var 会污染并行测试）
             sim.cfg.conn_leader_same_conn = on;
             for (id, from_edge, pos) in [("me", 1, -10.0), ("other", 2, -3.0), ("same", 1, -1.0)] {
                 if id == "same" && !with_same {

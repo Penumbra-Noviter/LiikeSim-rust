@@ -1,4 +1,4 @@
-//! M3 MAC 状态机（T-1012；T-1024 从 `wireless_mac.rs` 纯搬移）：DIFS/退避/超时/重试、RTS/CTS/ACK
+//! M3 MAC 状态机（MAC 状态与事件时钟仍归 `wireless_mac.rs`）：DIFS/退避/超时/重试、RTS/CTS/ACK
 //! 握手与接收分派。全部方法挂在 `WirelessMacControl` 上，状态与事件时钟仍在 `wireless_mac.rs`。
 
 use super::channel::{CHANNEL_ID, DIFS_SECS, FrameType, MacFrame, ReceiverSelector, SIFS_SECS, SLOT_TIME_SECS};
@@ -290,7 +290,7 @@ impl WirelessMacControl {
     }
 
     /// `MacLayer.handleDataFrame`（`:106-123`）：单播 DATA ⇒ `SIFS_WAIT` 并 SIFS 后回 ACK；
-    /// 网络层交付在 T-1013 接入（本票只记 `channel::on_mac_receive` 的观察面）。
+    /// 网络层交付经 `channel::on_mac_receive` 的观察面。
     pub(super) fn handle_data_frame(&mut self, node_id: &str, frame: &MacFrame, processing_time: f64) {
         if !frame.receiver.receives(&frame.sender_id, node_id) {
             return;

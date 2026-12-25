@@ -152,7 +152,7 @@ impl LaneOverlay {
     ///
     /// 对应 `ChangeEdgeState.java:43` 的 `setAvailable(isOpen != 0)`。
     /// 原版写完立刻调 `Init.initConnection()` 重建连接表；本实现无该缓存，
-    /// 等价语义是在判定处跳过关闭车道（`CONSENSUS.md` §3.5，由 T-306 接线），
+    /// 等价语义是在判定处跳过关闭车道（`CONSENSUS.md` §3.5，由调用方接线），
     /// **本层只存值**。
     pub fn set_open(&mut self, edge: i32, lane: i32, open: bool) {
         self.state_mut(edge, lane).open = Some(open);
@@ -187,7 +187,7 @@ impl LaneOverlay {
         self.state_mut(edge, lane).banned_types = Some(types);
     }
 
-    /// 便利判定：车型 `type_id` 是否被该车道限行（供 T-306 的 `lane_usable` 消费）。
+    /// 便利判定：车型 `type_id` 是否被该车道限行（供 `lane_usable` 消费）。
     ///
     /// 对应原版消费点 `LaneDto.java:110` 的
     /// `!lane.getDisallowedVehicleTypeNoList().contains(vehicleDto.getTypeNo())`：

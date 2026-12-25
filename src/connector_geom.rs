@@ -1,4 +1,4 @@
-//! 连接器重建的纯几何部分（G4 / T-911C）。
+//! 连接器重建的纯几何部分。
 //!
 //! 逐字复刻原版四处算法，只做数值搬运、不做「更合理」的改写：
 //! - `PolylineUtils.getCornerPoints()`：把 route 折线按 `width/2` 横向偏移成 4 个端点边界点
@@ -11,7 +11,7 @@
 //! - `Transformation.pointToString()`：`[x,y]×4`，最多 3 位小数、去分组。
 //!
 //! 与 `src/geom.rs` 无关：不参与车辆仿真推进。消费者有两个——编辑器保存链路（`network_edit`）
-//! 与 NMV 车道站位插值（`nmv_path`，TD-232），后者使其随 NMV 运行时进入仿真路径
+//! 与 NMV 车道站位插值（`nmv_path`），后者使其随 NMV 运行时进入仿真路径
 //! （默认路网无 NMV 输入，G1 轨迹不受影响）。
 //!
 //! **多段折线的已知简化**：原版 `getCornerPoints` 在折点处做接头偏移（`k2Points` /
