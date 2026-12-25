@@ -18,16 +18,16 @@
 //!   liikesim-rs serve --net <路网.xml> --dt 0.1 --port 7000 [--result-dir <落盘根>]
 //!   liikesim-rs diag <路网.xml>
 //!
-//! `--result-dir`（可选，TD-96）覆盖结果文件落盘根：不传写生产默认值 `C:\simfiles\`
+//! `--result-dir`（可选）覆盖结果文件落盘根：不传写生产默认值 `C:\simfiles\`
 //! （`spec.md` §4.6），传了写该目录。它只影响**本进程**，客户端请求参数永远改不了落盘位置
 //! （威胁模型 R3）—— 用途是让第三方断言工具（`tools/proto_smoke.py`）指向自己的目录。
 
 use std::path::Path;
 
-// 模块来源（T-111E / TD-175）：bin target 复用 lib crate，不再与 `src/lib.rs` 各写一遍
-// 26 条 crate-root `mod`。旧写法把同一批模块在 lib 与 bin 各编一份 ⇒ 同一批单测跑两遍、
+// bin target 复用 lib crate，不再与 `src/lib.rs` 各写一遍
+// 26 条 crate-root `mod`。若在 lib 与 bin 各编一份 ⇒ 同一批单测跑两遍、
 // 且 bin 侧对「只被 lib 的 `pub` 面包可达」的 item 报假 `dead_code`。
-// 现在只引入 bin 实际用到的三个模块（`sim` / `server` / `network`），
+// 因此只引入 bin 实际用到的三个模块（`sim` / `server` / `network`），
 // bin 自有逻辑（CLI 参数解析 + 7 条单测）留在本文件。
 use liikesim_rs::{network, server, sim};
 
@@ -57,12 +57,12 @@ const SERVE_USAGE: &str =
 /// 从 `serve` 之后的 argv 里解析并**校验**全部参数；失败返回人可读的错误串。
 ///
 /// 三个带值参数（`--dt` / `--port` / `--result-dir`）走**同一条**路径：先无条件匹配参数名，
-/// **再在分支内**检查有没有下一个 token。这是 TD-108 的要害 —— 旧写法把它们写成
+/// **再在分支内**检查有没有下一个 token。这是参数解析的要害 —— 旧写法把它们写成
 /// `"--x" if i + 1 < args.len()`，缺 token 时该分支根本不匹配，于是静默落到
 /// `_ => i += 1`，用户以为设了、实际用的是默认值。**守卫本身**就是缺陷成因，
 /// 所以这里不允许把「有没有下一个 token」写成 match 守卫。
 ///
-/// 两类「以为设了其实没设」的输入被**显式拒绝**（TD-110 + TD-111，同一函数同一形态）：
+/// 两类「以为设了其实没设」的输入被**显式拒绝**（同一函数同一形态）：
 ///
 /// 1. **带值参数的值不得以 `--` 开头**：`--result-dir --dt 0.5` 旧行为把 `--dt` 吃成落盘根、
 ///    `0.5` 当未知 token 丢掉 ⇒ 服务照起、`dt` 静默留 0.1。校验落在 `next_value` 这个
@@ -81,7 +81,7 @@ const SERVE_USAGE: &str =
 ///
 /// 未知 token 的其余部分仍按旧行为忽略（`_ => i += 1`，例如 `-h` 或孤立的 `--`）。
 /// **已知残余**：**拼错的 flag 名**（如 `--prot 8000`）仍被静默忽略 —— 它与旧行为一致，
-/// 本票只收紧「带值参数给不出合法值」与「等号形式」两类。若将来要治，形态是「白名单校验
+/// 这里只收紧「带值参数给不出合法值」与「等号形式」两类。若将来要治，形态是「白名单校验
 /// 未知 `--xxx` token」，但那会把第三方脚本里可能存在的无害附加 token 也变成硬错误，
 /// 需要先确认没有这样的调用方。
 fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
@@ -95,9 +95,9 @@ fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
     while i < args.len() {
         // 分支内取下一个 token 的统一入口：缺了就返回该参数专属的错误串。
         //
-        // TD-111：**值不能是另一个参数**（`--result-dir --dt 0.5` 旧行为把 `--dt` 当成落盘根）。
+        // **值不能是另一个参数**（`--result-dir --dt 0.5` 旧行为把 `--dt` 当成落盘根）。
         // 判据是双横线前缀而不是 `starts_with('-')`：`-out` / `-x.xml` 是合法值，单横线判会误伤。
-        // 放在这里（而非任一分支内）是票面 AC2 的要害 —— `--net --dt` 只有在统一入口才拦得住。
+        // 放在这里（而非任一分支内）是统一入口的要害 —— `--net --dt` 只有在统一入口才拦得住。
         let next_value = |flag: &str| -> Result<&String, String> {
             let raw = args.get(i + 1).ok_or_else(|| format!("{flag} 缺少参数值"))?;
             if raw.starts_with("--") {
@@ -112,17 +112,17 @@ fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
                 parsed.net = next_value("--net")?.clone();
                 i += 2;
             }
-            // 非法步长给错误串并以非零码退出，不猜用户想要什么（波次 B 审核 F2）。
+            // 非法步长给错误串并以非零码退出，不猜用户想要什么。
             "--dt" => {
                 parsed.dt = sim::parse_dt_arg(next_value("--dt")?)?;
                 i += 2;
             }
-            // TD-107：与 `--dt` 同规则 —— 不静默落回 7000。
+            // 与 `--dt` 同规则 —— 不静默落回 7000。
             "--port" => {
                 parsed.port = sim::parse_port_arg(next_value("--port")?)?;
                 i += 2;
             }
-            // TD-108：token 存在但为空串同样是「没给值」（否则静默落 `C:\simfiles\`）。
+            // token 存在但为空串同样是「没给值」（否则静默落 `C:\simfiles\`）。
             "--result-dir" => {
                 let raw = next_value("--result-dir")?;
                 if raw.is_empty() {
@@ -131,7 +131,7 @@ fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
                 parsed.result_dir = Some(raw.clone());
                 i += 2;
             }
-            // TD-110：等号形式（`--port=8000`）显式拒绝，**不**静默当未知 token 忽略。
+            // 等号形式（`--port=8000`）显式拒绝，**不**静默当未知 token 忽略。
             // 其余未知 token（拼错的 flag 名、`-h`、孤立的 `--`）保持旧行为 `i += 1`。
             _ => {
                 if let Some((name, value)) = split_equals_form(&args[i]) {
@@ -152,7 +152,7 @@ fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
     Ok(parsed)
 }
 
-/// 识别 `--<name>=<value>` 等号形式（对应票面的 `^--[A-Za-z0-9_-]+=`），返回
+/// 识别 `--<name>=<value>` 等号形式（对应 `^--[A-Za-z0-9_-]+=`），返回
 /// `(参数名, 值原文)`；不是等号形式返回 `None`。
 ///
 /// 不用正则库（零新增依赖硬门），逐字节判 ASCII 标识符字符。**锚点必须包含
@@ -174,7 +174,7 @@ fn main() {
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("");
     match cmd {
         "serve" => {
-            // TD-107 / TD-108：解析与校验收进 `parse_serve_args`（可单测），`main` 只负责
+            // 解析与校验收进 `parse_serve_args`（可单测），`main` 只负责
             // 「失败 ⇒ 错误串 + exit 2」这条出口。旧实现在这里内联 `unwrap_or(7000)`，
             // 把「缺 token / 解析不了 / 越界」三类失败都吞成默认值。
             let ServeArgs { net, dt, port, result_dir } = match parse_serve_args(&args[2..]) {
@@ -211,8 +211,8 @@ fn main() {
                         println!("rsu={} @ ({:.1},{:.1}) r={:.1}", r.name, r.x, r.y, r.radius);
                     }
                     // 采集点定义（`<dataCapturePoints>` 下的 `<capturePoint>`）：默认路网
-                    // 无该段 ⇒ 0 条。六个字段全部打印 —— 既是解析诊断，也是本票的
-                    // 真实运行核对口径（统计状态在 `detector` 侧，不在路网里）。
+                    // 无该段 ⇒ 0 条。六个字段全打印 —— 既是解析诊断，也是真实运行
+                    // 核对口径（统计状态在 `detector` 侧，不在路网里）。
                     println!("capture_points={}", net.capture_points.len());
                     for cp in &net.capture_points {
                         println!(
@@ -243,7 +243,7 @@ mod tests {
         xs.iter().map(|s| s.to_string()).collect()
     }
 
-    /// TD-108：**缺 token 与空串必须报错，不得静默沿用默认值**。
+    /// **缺 token 与空串必须报错，不得静默沿用默认值**。
     ///
     /// 修前实测（`src/main.rs` 旧 hunk）：三个参数都写成 `"--x" if i + 1 < args.len()`
     /// ⇒ 缺 token 时该分支**根本不匹配**，直接落到 `_ => i += 1` ⇒ 静默保留默认值
@@ -251,7 +251,7 @@ mod tests {
     /// `--result-dir ""` 则因为是**另一个** `result_dir.is_empty()` 判断而静默落
     /// `C:\simfiles\`。三类都是「用户以为设了，实际没设」。
     ///
-    /// 期望值来自票面判据（D03 §验收标准 3–5）的逐字错误串，不由被测实现反算。
+    /// 期望值来自验收判据（D03 §验收标准 3–5）的逐字错误串，不由被测实现反算。
     #[test]
     fn serve_args_missing_value_is_rejected_for_every_valued_flag() {
         // 三个带值参数同构：尾随无 token ⇒ 该参数专属的错误串（逐字）。
@@ -265,14 +265,14 @@ mod tests {
             assert_eq!(msg, want, "`{flag}` 缺 token 的错误串须逐字相等");
         }
 
-        // `--result-dir ""`：token 存在但是空串 ⇒ 同样是「没给值」（票面 AC4 显式点名）。
+        // `--result-dir ""`：token 存在但是空串 ⇒ 同样是「没给值」（AC4 显式点名）。
         let got = parse_serve_args(&argv(&["--net", "x.xml", "--result-dir", ""]));
         assert_eq!(
             got.expect_err("`--result-dir \"\"` 必须报错（否则静默落 C:\\simfiles\\）"),
             "--result-dir 缺少参数值"
         );
 
-        // `--net` 也走同一条路径（本票虽只点名三个参数，但抽出来的分支是同构的；
+        // `--net` 也走同一条路径（虽只点名三个参数，但抽出来的分支是同构的；
         // 锁住它可防将来有人只给三个参数加守卫、又把 `--net` 落回静默忽略）。
         let got = parse_serve_args(&argv(&["--net"]));
         assert_eq!(
@@ -284,7 +284,7 @@ mod tests {
     /// 用法串只有一处定义：三处出口（解析失败 / 缺 `--net` / 帮助）必须逐字一致。
     ///
     /// 这条是修「重复字面量」时加的**防回退**断言：旧实现把同一个用法串内联复制两遍，
-    /// 改一处忘另一处就会出现两套互相矛盾的提示。断言值取自票面/`--help` 的既有文本
+    /// 改一处忘另一处就会出现两套互相矛盾的提示。断言值取自 `--help` 的既有文本
     /// （**不由 `SERVE_USAGE` 自己反算**，否则恒真）。
     #[test]
     fn serve_usage_text_is_the_documented_one() {
@@ -295,7 +295,7 @@ mod tests {
         );
     }
 
-    /// TD-107：`--port` 的非法值必须**贯穿到 CLI 参数解析层**就失败。
+    /// `--port` 的非法值必须**贯穿到 CLI 参数解析层**就失败。
     ///
     /// 只加 `parse_port_arg` 是不够的 —— 旧 hunk 的 `if i + 1 < args.len()` 守卫会把
     /// 「缺 token」过滤掉，所以本测试同时锁住「解析层真的调用了 `parse_port_arg`」：
@@ -307,7 +307,7 @@ mod tests {
             let msg = got.expect_err(&format!(
                 "`--port {bad}` 必须在参数解析层报错（不得静默落回 7000）"
             ));
-            // 错误串须含「端口」+ 收到的原文（`parse_port_arg` 的形状，票面 AC1）。
+            // 错误串须含「端口」+ 收到的原文（`parse_port_arg` 的形状，AC1）。
             assert!(
                 msg.contains("端口") && msg.contains(&format!("{bad:?}")),
                 "`--port {bad}` 的错误串须含「端口」与原文，实际：{msg}"
@@ -315,14 +315,14 @@ mod tests {
         }
     }
 
-    /// TD-110：`--port=8000` 这类**等号形式**必须显式拒绝，不得静默落回默认值。
+    /// `--port=8000` 这类**等号形式**必须显式拒绝，不得静默落回默认值。
     ///
     /// 修前实测（`target\release\liikesim-rs.exe serve --net nope.xml --port=8000`）：
     /// `--port=8000` 是**一个**未知 token ⇒ 落 `_ => i += 1` 被忽略 ⇒ 解析层放行，
     /// 输出是 `启动失败: 读取路网失败 …` 且 **exit 1**（不是 `参数错误` / exit 2）；
     /// 换成真实路网就会在 **7000** 上起服务、exit 0 —— 用户以为改了端口。
     ///
-    /// 四个带值参数同构（错误串形态来自票面 P01 §修法 2 的示例，期望值是字面量、
+    /// 四个带值参数同构（错误串形态来自 P01 §修法 2 的示例，期望值是字面量、
     /// 不由实现反算）：错误串必须同时含「等号」「空格」两个提示词与**收到的原文**。
     #[test]
     fn serve_args_rejects_equals_form_for_every_valued_flag() {
@@ -344,14 +344,14 @@ mod tests {
         }
     }
 
-    /// TD-111：带值参数的**值不得以 `--` 开头**（否则下一个 flag 被当成值）。
+    /// 带值参数的**值不得以 `--` 开头**（否则下一个 flag 被当成值）。
     ///
     /// 修前实测（`serve --net nope.xml --result-dir --dt 0.5`）：`result_dir = "--dt"`、
     /// `0.5` 成未知 token ⇒ 解析层放行 ⇒ **exit 1**（而非 exit 2）。`--port` / `--dt`
     /// 之所以没暴露只是因为它们各自的解析器会先失败，`--result-dir` 接受任意串才漏过。
     ///
     /// 校验必须加在 `next_value` 这个**统一入口**上：若只加在 `--result-dir` 分支里，
-    /// 本测试里 `--net --dt` 那一条就会漏（票面〈可失败性说明〉第一条）。
+    /// 本测试里 `--net --dt` 那一条就会漏（〈可失败性说明〉第一条）。
     #[test]
     fn serve_args_rejects_flag_like_values_for_every_valued_flag() {
         // (flag, 后随的 flag 型「值」)——四个带值参数全覆盖。
@@ -376,7 +376,7 @@ mod tests {
 
     /// 收紧不得误伤：**单**横线开头的值与值里含 `=` 的路径都必须照旧放行。
     ///
-    /// 票面〈可失败性说明〉点名的两种易错写法：① 用 `starts_with('-')`（单横线）判值
+    /// 〈可失败性说明〉点名的两种易错写法：① 用 `starts_with('-')`（单横线）判值
     /// ⇒ `-out` 这种合法相对路径被误伤；② 用「含 `=` 就拒」判等号 ⇒ `a=b` 这种合法
     /// 路径被误伤。等号检查必须锚在 `^--name=` 上。
     #[test]
@@ -395,7 +395,7 @@ mod tests {
             .expect("`--net` 的值可以以单横线开头");
         assert_eq!(a.net, "-x.xml");
 
-        // `--dt` 的负值仍走既有的定义域校验（错误串来自 `validate_dt`，不是本票的新错误串）。
+        // `--dt` 的负值仍走既有的定义域校验（错误串来自 `validate_dt`，不是新增的错误串）。
         let msg = parse_serve_args(&argv(&["--net", "x.xml", "--dt", "-1"]))
             .expect_err("负 dt 仍必须报错");
         assert!(msg.contains("步长 dt"), "负 dt 的错误串应来自 validate_dt，实际：{msg}");
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(a.port, 7000);
         assert_eq!(a.result_dir, None, "不传 --result-dir ⇒ None（落生产默认值）");
 
-        // `--port 0` = 让 OS 分配端口，是**有意放行**的合法用法（票面 AC2）。
+        // `--port 0` = 让 OS 分配端口，是**有意放行**的合法用法（AC2）。
         let a = parse_serve_args(&argv(&["--net", "x.xml", "--port", "0"]))
             .expect("--port 0 必须被放行（0 = 让 OS 分配）");
         assert_eq!(a.port, 0);

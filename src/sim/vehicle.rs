@@ -1,13 +1,13 @@
-//! 车辆实体类型（批次 134 / T-134B，TD-207 自 `src/sim.rs` 整块搬入）。
+//! 车辆实体类型（实体定义自 `src/sim.rs` 拆出，独立成模块）。
 //!
 //! 本模块承接「实体」概念：`VehicleParams` / `LaneChange` / `Conn` / `Landing` /
 //! `RouteEdge` / `SpawnHold` / `Vehicle` / `Bsm` 及其私有几何 helper
 //! （`extrapolate_back` / `interpolate`）。`src/sim.rs` 只留 `mod vehicle;` 与 `pub use`
 //! 重导出，既有 `crate::sim::{Vehicle, …}` 路径零改名。
 //!
-//! **搬移边界**：常量（`ZIP_*` / `GREEN_LOOKAHEAD_SECONDS` / `DEFAULT_ENTRY_*` 等）、
+//! **模块边界**：常量（`ZIP_*` / `GREEN_LOOKAHEAD_SECONDS` / `DEFAULT_ENTRY_*` 等）、
 //! `BirthArgs`（编排侧差异入参）、`lcg` 与 `OBSTACLE_RNG_SEED` 留在 `sim.rs`；
-//! `DEFAULT_SIM_SEED` / `parse_seed` 在 `sim/config.rs`（T-134A）。
+//! `DEFAULT_SIM_SEED` / `parse_seed` 在 `sim/config.rs`。
 
 use std::collections::BTreeMap;
 
@@ -127,7 +127,7 @@ impl Landing {
     /// 按该不变量论证过「合取 ≡ `pos >= 0.0`」，那段论证只在 `pos < 0` 那一侧成立）。
     /// 这是**已知的端点重合**、不是笔误：由
     /// `tests::landing_on_connector_endpoint_overlaps_conn_length` 锁成事实。**不要**顺手把
-    /// 它改成严格负 —— 台账 TD-101 已判定这条路径在本路网不可达（见下段），改了不改变任何
+    /// 它改成严格负 —— 这条路径在本路网不可达（见下段），改了不改变任何
     /// 可见行为，却会引入「改过但无法验证」的假安全感；真要改，先证明默认路径逐字节不变（G1）。
     ///
     /// **本路网为何走不到**：唯一生产调用方是 `landing_at_xy`（`vehicle_api.rs`），它**先试
@@ -162,7 +162,7 @@ impl Landing {
 ///
 /// 用枚举而非 `Option<i32>`：`Some(-1)` 与 `None` 语义完全不同
 /// （前者是「计划命中但目标不可达」，后者是「从未被计划改写过」），
-/// 用一个 `Option` 兼两义会让「无值」与「计划耗尽」混淆（技术债 TD-27）。
+/// 用一个 `Option` 兼两义会让「无值」与「计划耗尽」混淆（技术债）。
 ///
 /// 与 `Option<i32>` 相比还有一处**能力**差异：`Planned(-1)` 与 `Exhausted` 现在可区分
 /// （旧口径下两者都是 `Some(-1)`）。前者是「计划表明确把目标边登记成 `-1`」，
@@ -178,7 +178,7 @@ pub enum RouteEdge {
     Planned(i32),
 }
 
-/// 「启动保持期」的**来源判别 + 剩余步数**（TD-120：把原先由一个 `u8` 字段兼任的两类语义
+/// 「启动保持期」的**来源判别 + 剩余步数**（把原先由一个 `u8` 字段兼任的两类语义
 /// 折进一个枚举，让读点不再靠猜）。
 ///
 /// 原版对**全体车**施加同一保持期机理（`PedestrianYieldAdvisorImpl.java:43-50` 的
@@ -304,7 +304,7 @@ pub struct Vehicle {
     /// 生效点：`update_vehicles` 的速度循环（受控一步分支之后）——`> 0` 时本步不加速、只按
     /// 当前速度推进，随后递减。
     ///
-    /// **TD-120 拆分**：本字段只承载「**还剩几步保持**」这一个语义，与「**初值来自哪一类**」
+    /// **字段拆分**：本字段只承载「**还剩几步保持**」这一个语义，与「**初值来自哪一类**」
     /// （原由同一个 `u8` 字段兼任）合并为 [`Vehicle::spawn_hold`] 的一个枚举，读点据此既知
     /// 还剩几步、也知道来源，不再靠猜。
     pub spawn_hold: SpawnHold,
@@ -333,7 +333,7 @@ impl Vehicle {
     /// [`Self::update_pedestrian_stop_hold`] 的**无克隆**纯计算版：`(新计数, 是否停驶保持)`。
     ///
     /// 速度循环里旧实现为了算这一步而 `v.clone()` 整辆 `Vehicle`（含 `id` / `route` 堆分配）
-    /// 每车每步一次（批次 117 / TD-183）。本函数只依赖 `speed` 与当前计数，结果逐位等价。
+    /// 每车每步一次。本函数只依赖 `speed` 与当前计数，结果逐位等价。
     pub(super) fn next_pedestrian_stop_hold(speed: f64, count: u8) -> (u8, bool) {
         let next = if speed <= 1.0e-6 { count.saturating_add(1) } else { 0 };
         (next, next > 0 && next < 10)
@@ -401,7 +401,7 @@ impl Vehicle {
         }
     }
 
-    // ---- M1 命令层写入口（TD-29）----
+    // ---- M1 命令层写入口 ----
     //
     // 这 5 个字段此前被 `src/vehicle_api.rs` 的命令层**裸赋值**直接写，`reset()` 的清理项
     // 靠人工登记，历史上因此造成过真实的**跨回合污染**（第 1 回合 `setRsuSpeedLimit` 设的
@@ -451,7 +451,7 @@ impl Vehicle {
     /// 路径命令命中当前边时（`routeMap.get(currentEdgeId)`），以及每次驶入新边时
     /// （命中 → `routeMap[新边]`，**未命中 → −1**，见 `spike-orig-online.md` §Q7(a)）。
     ///
-    /// 三态（`RouteEdge` 枚举，TD-27 起取代旧的 `Option<i32>`）：
+    /// 三态（`RouteEdge` 枚举，取代旧的 `Option<i32>`）：
     /// [`RouteEdge::Planned`] = 命中计划、值为目标边；[`RouteEdge::Exhausted`] = 跨到
     /// 计划无 key 的边（协议出口 `-1`）；[`RouteEdge::Unset`] = 从未被路径计划改写
     /// （属性口径回落到计划命中/自然终点边）。
@@ -468,7 +468,7 @@ impl Vehicle {
     /// 这里，且**没有任何清除点** ⇒ 此后该车**不再位移**，但仍留在车道车表里当**静止障碍**
     /// （后车会为它减速，且能被穿过）。
     ///
-    /// **速度语义按 T-719 实测**：冻结车仍**接受**速度写入（`inject_next_speed` 会在下一步被
+    /// **速度语义按实测**：冻结车仍**接受**速度写入（`inject_next_speed` 会在下一步被
     /// 消费、`speed`/`last_speed`/`accel` 随之刷新），只是**位置永不动**——不是「跳过一切计算」。
     /// 本方法只负责置位，不消费注入、不清 `speed`（实测落位后 `speed` 保持原值）。
     ///
@@ -486,7 +486,7 @@ impl Vehicle {
 /// 法向 `n = (-uy, ux)` 加车道偏移（法向与 [`interpolate`] / [`crate::geom::lane_point_at`]
 /// 同向 = 车道号增大侧）。
 ///
-/// TD-35：方向/法向算术改由 [`crate::geom::seg_normal`] 提供（本函数原先自带一份
+/// 方向/法向算术改由 [`crate::geom::seg_normal`] 提供（本函数原先自带一份
 /// 逐位同算术的副本：手算 `dx/seg_len` 后取法向的两个分量），两处不再存在漂移可能。
 ///
 /// 退化：几何点 < 2 → 首点（无点则 `(0, 0)`）；首段零长或非有限（`seg_normal` 返回 `None`）
@@ -509,13 +509,13 @@ pub(super) fn extrapolate_back(road: &Road, back: f64, lane: i32) -> (f64, f64) 
 
 /// 在道路几何折线上插值车道中心点坐标——[`crate::geom::lane_point_at`] 的**薄封装**。
 ///
-/// T-713 / TD-31：本函数原先自带一份「里程 → 车道中心点」实现（逐段累计里程 + `is_last`
+/// 本函数原先自带一份「里程 → 车道中心点」实现（逐段累计里程 + `is_last`
 /// 强制末段命中 + 自带法向计算），与 `geom::lane_point_at` 并行维护。现统一到 `geom`
 /// （全库唯一实现点），本函数只保留**退化几何兜底**（无几何点 / 无可用段）。
 ///
 /// 记录在案的唯一口径差异：旧实现的 `is_last` 判据是「段终点 == 折线末点」的**值相等**，
 /// 末点坐标中途重现时（`(0,0),(10,0),(20,0),(10,0)` 这类回折）会提前命中，超长 `pos`
-/// 于是沿**早段**外推——与真末段方向可能相反（T-713 诊断实测差 20 m、法向反号）。现按
+/// 于是沿**早段**外推——与真末段方向可能相反（诊断实测差 20 m、法向反号）。现按
 /// 真末段外推。真实路网 5 条路全是单段折线 ⇒ 该差异不出现（G1 逐字节不变）。
 ///
 /// 退化：几何点 < 2 或无可用段（全零长）→ 路段首点（无点则 `(0, 0)`）。
@@ -529,7 +529,7 @@ pub(super) fn interpolate(road: &Road, pos: f64, lane: i32) -> (f64, f64) {
 }
 
 /// RSU 收到的 BSM（字段集对齐原版 `ReceivedBsmRecord.java:14` 的 11 项属性，
-/// 批次 90 / TD-151：`vx/vy/heading/accel` 由纵向链条派生，见 [`Self::emit_bsms`] 的注释）。
+/// `vx/vy/heading/accel` 由纵向链条派生，见 [`Self::emit_bsms`] 的注释）。
 #[derive(Debug, Clone)]
 pub struct Bsm {
     pub sequence: u64,

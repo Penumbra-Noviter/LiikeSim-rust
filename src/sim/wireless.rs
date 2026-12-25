@@ -1,4 +1,4 @@
-//! 无线通信信道子系统（批次 224 / ADR-30；T-997 补 M2b 下行 VSL）：模式、独立随机流、事件时钟与
+//! 无线通信信道子系统（ADR-30；含 M2b 下行 VSL）：模式、独立随机流、事件时钟与
 //! 单 RSU 上行 BSM / 下行 VSL 的 PHY 收包。
 //!
 //! **为什么是 `sim` 的后代模块**：与 [`super::vsl`] 同理——要读写仿真核私有状态
@@ -31,7 +31,7 @@
 //! - 接收时刻 = 接收结束时刻 `onRxEnd`（`PhyLayer.java:70-88`），`RSUAppLayer` 以 `receiveTime`
 //!   入账、并**在收到时**自增序号（`RSUAppLayer.java:61`）⇒ 本模块按到达序分配 `sequence`，
 //!   不按生成序。
-//! - **M2b 下行 VSL（T-997）**：RSU 在整秒相位广播 `VSL_UPSTREAM:<limit>:800.0:1750.0`
+//! - **M2b 下行 VSL**：RSU 在整秒相位广播 `VSL_UPSTREAM:<limit>:800.0:1750.0`
 //!   （`RSUAppLayer.java:122-131`），帧长 = `(20 + 54 + msg 字节数)·8`，到达时刻 =
 //!   生成 + `d/c` + `帧长 / RSU.phyRate`；经同一传播/灵敏度/SIR 链（发送=RSU 电台、接收=OBU
 //!   电台，Doppler 用 OBU 相对 RSU 径向速度）。到达事件由 `flush_wireless` 交给
@@ -93,7 +93,7 @@ const VSL_ZONE_END_TEXT: &str = "1750.0";
 ///
 /// - `Ideal`（默认 = 现行行为）：圆内直接收、`receive_time == generation_time`、生成序编号。
 /// - `Phy`（M2a/M2b）：单 RSU 上下行 PHY 收包判决（`wireless.rs` 的 `WirelessControl`）。
-/// - `PhyMac`（M3，T-1010–T-1013 已接线）：全节点共享信道 + 事件时钟 + MAC 状态机 + 应用交付
+/// - `PhyMac`（M3）：全节点共享信道 + 事件时钟 + MAC 状态机 + 应用交付
 ///   （`wireless_mac.rs` 的 `WirelessMacControl`）。`is_phy()` 仍只代表 `Phy`（不改变 M2 行为）。
 ///
 /// 调研报告的 `statistical` / `full` 名称**未实现**；未知值按 `ideal` 处理（与数值开关
@@ -150,7 +150,7 @@ struct PendingBsm {
     bsm: Bsm,
 }
 
-/// 阴影缓存键（TD-300 / T-1026）：`Single` = M2 单 RSU 上行（按车辆 id）；
+/// 阴影缓存键：`Single` = M2 单 RSU 上行（按车辆 id）；
 /// `Pair` = M3 无序节点对（id 字典序）。类型化后不再用 `(id, "")` 魔数空槽兼作单键。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ShadowKey {
@@ -430,7 +430,7 @@ impl Simulator {
 
     /// 步末推进无线事件时钟：
     ///
-    /// - `PhyMac`（M3，T-1010 起）：同步全节点注册并按 `current_time() + dt` 推进
+    /// - `PhyMac`（M3）：同步全节点注册并按 `current_time() + dt` 推进
     ///   `wireless_mac` 的通信事件时钟（严格 `<`）；不走 M2 单 RSU 路径（避免双跑）。
     /// - `Phy`（M2）：只处理 `arrive < current_time + dt` 的到达事件。
     ///   - 上行 BSM：交付给 RSU 缓存（`sequence` 在交付时分配）；接收方 RSU 停用
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn mode_parse_accepts_phy_mac_without_changing_phy_and_ideal() {
-        // M3（T-1010 / ADR-31）：`phy_mac` 大小写/首尾空白容忍 → `PhyMac`；`as_str` 规范名。
+        // M3（ADR-31）：`phy_mac` 大小写/首尾空白容忍 → `PhyMac`；`as_str` 规范名。
         assert_eq!(WirelessMode::parse(Some("phy_mac")), WirelessMode::PhyMac);
         assert_eq!(WirelessMode::parse(Some(" PHY_MAC ")), WirelessMode::PhyMac);
         assert_eq!(WirelessMode::parse(Some("Phy_Mac")), WirelessMode::PhyMac);
@@ -829,7 +829,7 @@ mod tests {
 
     #[test]
     fn shadow_keys_distinguish_single_and_pair_with_same_text() {
-        // TD-300 / T-1026：单键（M2，按车辆）与对键（M3，节点对）即使文本相同也不得共享条目。
+        // 单键（M2，按车辆）与对键（M3，节点对）即使文本相同也不得共享条目。
         assert_ne!(ShadowingCache::single_key("a"), ShadowingCache::pair_key("a", ""), "单键 ≠ 空槽对键");
         assert_ne!(ShadowingCache::single_key("a"), ShadowingCache::pair_key("", "a"), "单键 ≠ 交换序对键");
         let mut cache = ShadowingCache::default();

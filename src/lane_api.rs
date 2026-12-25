@@ -1,4 +1,4 @@
-//! 车道族的协议层：6 条命令的**唯一入口**（M3 T-305）。
+//! 车道族的协议层：6 条命令的**唯一入口**。
 //!
 //! 与 `vehicle_api::dispatch` / `signal_api::dispatch` / `road_api::dispatch` 同签名同语义：
 //! `None` = 这条命令不归本模块，交回 `server::dispatch` 的 `请求失败：未实现 <func>`。
@@ -20,15 +20,15 @@
 //! |---|---|
 //! | 源码字面 `…/ValueRetrieval/Impl/EdgeValueRetrieval.java:290-344` | 7 属性白名单、校验顺序、错误串 |
 //! | 源码字面 `…/StateChanging/Impl/ChangeEdgeState.java:22-64` | 3 条写入的校验顺序与「无值校验」 |
-//! | `tools/golden/m3_roads.json`（T-301 原版在线实测） | 形态与数值真值：`[1.0,2.0]` 数组、`214748.36`、11 条 `laneLength` |
+//! | `tools/golden/m3_roads.json`（原版在线实测） | 形态与数值真值：`[1.0,2.0]` 数组、`214748.36`、11 条 `laneLength` |
 //!
-//! 开放项的实测结论直接落在这里（数字**不重测**，来源是 T-301 的在线探针）：
+//! 开放项的实测结论直接落在这里（数字**不重测**，来源是在线探针）：
 //! - **O1**：`vehicleTypeRestriction` 是真 JSON 数组且元素被提升为 Double ⇒ `[1.0, 2.0]`；
 //! - **O4**：`setLaneSpeedLimit` 无任何值校验；`1e9` 回读 `214748.36`（f32 + **int 饱和**）；
 //! - **O5**：关闭车道**不驱逐**已有车 ⇒ [`set_lane_open`] 只写覆盖层、不碰车辆；
 //! - **O6**：`laneLength` 是**车道几何折线长**，不是 XML `length` 属性。
 //!
-//! ## 舍入两套（`spec.md` §5.4，本批最易错处）
+//! ## 舍入两套（`spec.md` §5.4，最易错处）
 //!
 //! 原版 `Utils.roundFloat` 走 `Math.round(float)`（返回 `int`，饱和到 2^31-1），
 //! `Utils.roundDouble` 走 `Math.round(double)`（返回 `long`，饱和到 2^63-1）。两者的差别
@@ -39,12 +39,12 @@
 //!
 //! ⇒ **不得**把两者互换：`1e9` 在 long 饱和下出来是 `1000000000.0`，
 //! 而在原版 `speedLimit` 上是 `214748.36`。语义本体唯一实现在 `java_number`
-//! （TD-53：本模块原三份私有副本已删）。
+//! （本模块不再保留私有副本）。
 //!
 //! ## 与 `road_api` 的关系
 //!
 //! 两个**平级钩子**（`server.rs` 的 `_ =>` 里各一行 `or_else`，形状同 M1/M2）：
-//! T-304 改 `road_api.rs`、T-305 改本文件，互不触碰，也不让任何一方成为转发层。
+//! 两个文件互不触碰，也不让任何一方成为转发层。
 
 use serde_json::Value;
 
@@ -54,7 +54,7 @@ use crate::proto_util::{fail_with, int_param};
 use crate::proto_util::java_string_list as java_list;
 use crate::sim::Simulator;
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`（`spec.md` §5.1），[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`（`spec.md` §5.1），[`dispatch`] 的唯一分派来源。
 ///
 /// 表内 6 条即本族认领集合；前三读命令登记为 [`CommandHandler::Read`]（只拿 `&Simulator`），
 /// 后三写命令登记为 [`CommandHandler::Write`]。
@@ -82,7 +82,7 @@ pub fn dispatch(func: &str, params: &Value, sim: &mut Simulator) -> Option<Strin
 
 /// 五条互异协议前缀的唯一组织点（`spec.md` §6 错误串全表）。
 ///
-/// 这些文本是**契约文本**：T-307 的 `m3_parity_diff.py` 与 `tools/golden/m3_roads.json`
+/// 这些文本是**契约文本**：`m3_parity_diff.py` 与 `tools/golden/m3_roads.json`
 /// 逐字比对，改一个字就是行为差异。注意 `LANE_LIST` 与 `LANE_INFO` **不同**——
 /// 原版 `getLaneIdList` 用「获取车道**列表**失败」，其余车道读用「获取车道**信息**失败」
 /// （golden `negatives.lane_id_list_edge99.note` 专门记了这一点）。
@@ -99,7 +99,7 @@ pub(crate) mod prefix {
     pub const SET_RESTRICT: &str = "设置车道限行类型失败：";
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（共享前缀由协议层单独断言一次）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -116,18 +116,18 @@ pub(crate) mod prefix {
 
 // ---------------------------------------------------------------- 参数与序列化小工具
 //
-// **T-801-09a（TD-51 第二阶段）**：本段原有三份私有副本已删除 —— `fail_with`
-// （逐字同 `proto_util::fail_with`）、`string_list`（逐字同 `proto_util::string_list`）、
+// 本段从 `crate::proto_util` 导入 `fail_with`（逐字同实现）、
+// `string_list`（逐字同 `proto_util::string_list`）、
 // `java_list(&[String])`（逐字同 `proto_util::java_string_list`）。
-// 现从 `crate::proto_util` 导入，本模块内**行为零变化**（协议面逐字不变，
+// 本模块内**行为零变化**（协议面逐字不变，
 // 既有 `mod tests` 一字未改全绿即证）。`java_list` 用 `use ... as java_list` 别名保留
 // 本模块的调用名，避免为一处改名而动 3 个调用点 + 测试名。
 //
-// **T-801-09b（TD-51 第二阶段第二半 / TD-79）**：私有 `int_param` 副本同样已删除，
-// 改从 `crate::proto_util` 导入（唯一实现）。**这是本票唯一改变协议面的地方**：
-// 接受面按 TD-79 从 `|v| <= i32::MAX` 收窄到 `|v| < 1e7`（原版 `Integer.parseInt` 的真实面，
+// `int_param` 从 `crate::proto_util` 导入（唯一实现）。**这是唯一改变协议面的地方**：
+// 接受面从 `|v| <= i32::MAX` 收窄到 `|v| < 1e7`（原版真实面，
 // 真 JRE 1.8.0_421 实测背书）。其余所有串（成功串、其他错误串）**逐字不变**。
-// 被这一收窄改变期望的既有断言见本文件 `falsify_bad_edge_id_is_an_error_string` 的说明。
+// 被这一收窄改变期望的既有断言见本文件
+// `falsify_bad_edge_id_is_an_error_string` 的说明。
 
 /// 取一个 `i32` 参数，语义**逐条对齐**原版的
 /// `Integer.parseInt(x.toString().replaceAll("\\.0*$", ""))`：
@@ -140,31 +140,31 @@ pub(crate) mod prefix {
 /// 原版上述任一失败都会抛在 `FutureTask` **之外** ⇒ 关掉 socket；本实现回错误串、
 /// 不 panic、不断连接（用户裁决 D3/D4）。
 ///
-/// **实现唯一**（T-801-09b）：语义本体在 [`crate::proto_util::int_param`]，本处只是
-/// `use` 导入。TD-51 展开段记载的「四份函数体逐 token 完全相同（372 字符全等）」
-/// 到此收敛为 1 份 —— 定义数用 TD-51 展开段末那条带左括号的判据命令复核。
+/// **实现唯一**：语义本体在 [`crate::proto_util::int_param`]，本处只是
+/// `use` 导入。原四份函数体逐 token 完全相同（372 字符全等），
+/// 现已收敛为 1 份。
 
 // ---------------------------------------------------------------- 舍入两套（已收敛）
 
-// 舍入语义**唯一的实现处是 [`crate::java_number`]**（TD-53）：
+// 舍入语义**唯一的实现处是 [`crate::java_number`]**：
 // - `speedLimit` / `vehicleAverageSpeed` → [`crate::java_number::round_float`]
 //   （f32 算术 + **int 饱和** + f32 文本收敛）；
 // - `laneLength` → [`crate::java_number::round_double`]（f64 算术 + **long 饱和**）。
 //
 // 两套**不是同一个函数**（`spec.md` §5.4）：`1e9` 在 int 饱和下是 `214748.36`、
 // 在 long 饱和下是 `1000000000.0`，**差 4 个数量级**；合并任何一套都是造错。
-// 本模块原有的三份私有副本随本票（TD-53）全部删除，副本名见 `TECH_DEBT.md` 的 TD-53 条目
-// （**此处不写副本名**：判据命令按名字 grep，注释里出现副本名会给命令本身制造假阳性）。
+// 本模块原有的三份私有副本已全部删除（**此处不写副本名**：判据命令按名字 grep，
+// 注释里出现副本名会给命令本身制造假阳性）。
 
 /// 一条车道的车辆统计三元组 `(车辆数, 停车数, 速度均值分子)`。
 ///
 /// **车源口径**（`CONSENSUS.md` §3.1）：原版三项都从 `VehicleContainer.laneVehicleNum`
 /// 取，而车辆进入连接器时会被 `remove` ⇒ **不含连接器相位车**。本实现没有那张表，
-/// 候选集由 [`crate::sim::Simulator::cars_on_lane`]（TD-178 的唯一候选集定义）给出
+/// 候选集由 [`crate::sim::Simulator::cars_on_lane`]（唯一候选集定义）给出
 /// （不在路段相位 = 连接器相位；相位判据的唯一读出点是 `Vehicle::on_road_phase`）。
 ///
 /// `停车`判定照抄 `getLaneHaltingNumber`：`vehicleDto.getSpeed().floatValue() < 0.1`
-/// —— 判据（含 `f32` 比较口径）在 [`crate::halt::is_halted`]（TD-163）。
+/// —— 判据（含 `f32` 比较口径）在 [`crate::halt::is_halted`]。
 ///
 /// 速度**累计也用 f32**：原版是 `float speed = 0.0f; speed += …`，用 `f64` 累计会让
 /// 多车均值在末位与原版分家（本函数把它交给 [`crate::java_number::round_float`] 之前
@@ -333,7 +333,7 @@ fn lane_info_map(
 // （路段存在 → 车道存在），之后各自不同：
 // - `setLaneMaxSpeed`：**无任何取值校验**，直接 `setSpeed(maxSpeed)`；
 // - `setLaneOpen`：`setAvailable(isOpen != 0)` 后调 `Init.initConnection()`（本实现无该缓存，
-//   等价语义由 T-306 在判定处消费，本层只存值）；
+//   等价语义在判定处消费，本层只存值）；
 // - `setLaneVehicleTypeRestriction`：是列表 → 全数字 → 写，**不**调 `initConnection()`。
 
 /// 三条写入共用的前置校验：路段存在 → 车道存在。
@@ -393,7 +393,7 @@ fn set_lane_speed_limit(params: &Value, sim: &mut Simulator) -> String {
 /// 语义 `setAvailable(isOpen != 0)`：**任何非零值都是「开」**，包括 `2`（票面要求必须有测试）。
 ///
 /// **不驱逐已有车**（开放项 O5 实测：关闭 `(3,1)` 后原有车 `1_22_1` 仍在车道内，且仍能驶出）
-/// ⇒ 本函数只写覆盖层、**不碰内核车表**。动力学侧如何消费是 T-306 的活。
+/// ⇒ 本函数只写覆盖层、**不碰内核车表**。动力学侧如何消费属调用方的职责。
 ///
 /// `isOpen` 的解析按原版 `Integer.parseInt(x.toString().replaceAll("\\.0*$",""))`：
 /// `1` / `1.0` / `0` 接受，`1.9` / 超 `i32` / 非数字 ⇒ 错误串（原版抛异常关 socket）。
@@ -419,7 +419,7 @@ fn set_lane_open(params: &Value, sim: &mut Simulator) -> String {
 /// 元素校验口径与原版的**已知差异**（见证据 §Falsify 的说明）：原版
 /// `allMatch(Number.class::isInstance)` 只查「是不是 Number」，**不查是否整数**（`[1.5]` 也能过），
 /// 随后 `(ArrayList)` 原样存进 `disallowedVehicleTypeNoList`；消费侧比较键是车型 id（`Integer`），
-/// 故非整数值在原版里永远匹配不上、等于「白写」。本实现的覆盖层类型是 `Vec<i32>`（T-302 交付），
+/// 故非整数值在原版里永远匹配不上、等于「白写」。本实现的覆盖层类型是 `Vec<i32>`，
 /// 对非整数取「拒绝」（`vehicleTypeRestriction中包含非数字类型`）而非静默截断 ——
 /// 截断会让 `[1.5]` 变成「限行车型 1」，那是原版**没有**的可观测行为。
 fn set_lane_vehicle_type_restriction(params: &Value, sim: &mut Simulator) -> String {
@@ -509,7 +509,7 @@ mod tests {
     /// 测试用同一份输入、独立算出的期望值 ⇒ 不是拿实现反推期望。
     ///
     /// **`length` 列是 XML `length` 属性值，不是几何长**（数值不动：它是 XML 逐字摘录）。
-    /// TD-38 起生产解析路径把 `Road.length` 改成几何折线长，而本 fixture 是手搓
+    /// 生产解析路径把 `Road.length` 改成几何折线长，而本 fixture 是手搓
     /// `Road` 字面量、**绕过解析器** ⇒ 该列不再代表生产解析结果（见
     /// `lane_length_differs_from_road_length_attribute` 的定位说明）。
     fn highm_lane_net() -> Network {
@@ -575,7 +575,7 @@ mod tests {
         dispatch(func, &params, sim).unwrap_or_else(|| panic!("{func} 必须被本模块认领"))
     }
 
-    // ============ 路由（T-302 骨架语义的继承）============
+    // ============ 路由（骨架语义）============
 
     /// 6 条车道命令全部认领，且**不是** `server::dispatch` 的既有兜底串。
     #[test]
@@ -705,9 +705,9 @@ mod tests {
 
     // ============ 舍入两套（spec §5.4）：本模块只管「用哪一套」，语义锁在 java_number ============
     //
-    // int 饱和那一套（`speedLimit` / `vehicleAverageSpeed`）的断言已随实现**迁入**
-    // `src/java_number.rs` 的 `round_float_saturates_at_java_int_max`（TD-53：副本删除，
-    // 断言随实现走）；本模块留下的是它的**端到端**形态
+    // int 饱和那一套（`speedLimit` / `vehicleAverageSpeed`）的断言在
+    // `src/java_number.rs` 的 `round_float_saturates_at_java_int_max`；
+    // 本模块留下的是它的**端到端**形态
     // `speed_limit_one_billion_reads_back_as_214748_36`（走 `dispatch` 回读逐字 `214748.36`）。
 
     /// `laneLength` 走 **long 饱和**：极大值不落到 `214748` 那一档。
@@ -819,7 +819,7 @@ mod tests {
     /// 期望值来自 XML 的 `length=` 与 `geom=` 两列（`runs/highM_decoded.xml`），
     /// 不是从本实现反推的。
     ///
-    /// **TD-38 后的定位（spec §4-D3）**：本 fixture 是手搓 `Road` 字面量、绕过 `parse_xml`
+    /// **定位（spec §4-D3）**：本 fixture 是手搓 `Road` 字面量、绕过 `parse_xml`
     /// ⇒ 它只证明「协议用手算几何折线长」这一半，**不代表生产解析口径**；把解析层的
     /// `Road.length` 退回属性值，本用例仍然是绿的。「`Road.length` 必须等于几何长」的
     /// 区分力已转移到 `network.rs` 的解析层测试
@@ -830,7 +830,7 @@ mod tests {
         let mut sim = sim_highm();
         for (edge, attr_len, geom_len) in [(1, 209.24_f64, 209.2325_f64), (5, 150.0, 150.0036)] {
             // fixture 自检：`length` 列确实是 XML 那个属性值。
-            // **不代表生产口径** —— TD-38 起生产解析出的 `Road.length` 是几何长；
+            // **不代表生产口径** —— 生产解析出的 `Road.length` 是几何长；
             // 本 fixture 直接构造 `Road`、绕过了 `network.rs` 的解析路径。
             assert_eq!(
                 sim.net().roads[&edge].length, attr_len,

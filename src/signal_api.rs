@@ -20,9 +20,9 @@ use crate::proto_util::{fail_with, int_param, java_int_value, REQUEST};
 use crate::signal::{DurationError, Intersection, RejectReason};
 use crate::sim::Simulator;
 
-// ---------------------------------------------------------------- 失败串（TD-214）
+// ---------------------------------------------------------------- 失败串
 
-/// 四条互异协议前缀的**唯一组织点**，正文由 [`fail_with`] 拼接（TD-214 / 批次 140）。
+/// 四条互异协议前缀的**唯一组织点**，正文由 [`fail_with`] 拼接。
 ///
 /// 前缀文本是**契约文本**：`tools/proto_smoke.py` 的 211 项断言与 `tools/golden/` 的
 /// 黄金响应会把它们与本实现的实际输出逐字节对齐，改动任何一个字都是行为差异。
@@ -31,7 +31,7 @@ use crate::sim::Simulator;
 /// `请求失败：` **不在**本表声明 —— 它已由 [`crate::proto_util::REQUEST`] 单一持有，
 /// 本模块直接 `use` 使用（再声明一份就是两处 owner）。
 ///
-/// T-140B 起本模块为 `pub(crate)`：协议层 `protocol.rs` 的中央契约清单从这里枚举
+/// 本模块为 `pub(crate)`：协议层 `protocol.rs` 的中央契约清单从这里枚举
 /// （`Family::prefix_table` 的 `Signal` 臂）。
 pub(crate) mod prefix {
     /// `getSingle|Multiple|AllTrafficLightsInfo` 的域内失败前缀。
@@ -43,10 +43,10 @@ pub(crate) mod prefix {
     /// `setPhaseDuration` 的族内失败前缀。
     pub const SET_PHASE_DURATION: &str = "设置信号灯相位持续时间失败：";
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）；本模块的 `signal_prefixes_are_locked_verbatim` 逐字锁它。
+    /// 本模块的 `signal_prefixes_are_locked_verbatim` 逐字锁它。
     /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     ///
-    /// `#[cfg_attr(not(test), allow(dead_code))]`：本票内唯一消费者是测试，
+    /// `#[cfg_attr(not(test), allow(dead_code))]`：唯一消费者是测试，
     /// 而 `^warning:` 的硬门是 0 —— 与 `obstacle.rs:183` / `people.rs:236` 同处置。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const PREFIXES: &[(&str, &str)] = &[
@@ -57,7 +57,7 @@ pub(crate) mod prefix {
     ];
 }
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源。
 ///
 /// 前四条读命令登记为 [`CommandHandler::Read`]（只拿 `&Simulator`），后三条写命令为
 /// [`CommandHandler::Write`]。
@@ -143,11 +143,11 @@ fn get_all_traffic_lights_info(params: &Value, sim: &Simulator) -> String {
 /// 向零截断（`7.5 ⇒ 7`）+ 超界饱和（`1e300 ⇒ i32::MAX`）；`"a"` / `null` / `true` /
 /// `[]` / `{}` 这类**非 `Number`** 才是 `{display}中包含非数字类型`。
 ///
-/// ## TD-104 收敛历史（本票 D02）
+/// ## 与旧内联判据的差异（D02）
 ///
 /// 旧实现是内联判据 `x.is_finite() && x.fract() == 0.0 && x.abs() <= i32::MAX as f64`：
 /// 小数与越界都被判成类型错误，与原版 `intValue()` 不符（后者截断 / 饱和，不抛）。
-/// 本票把它收敛到唯一实现；内联判据随之删除。
+/// 现收敛到唯一实现；内联判据已删除。
 fn int_list(params: &Value, key: &str, display: &str) -> Result<Vec<i32>, String> {
     let Some(arr) = params.get(key).and_then(|v| v.as_array()) else {
         return Err(format!("{display}不是列表类型"));
@@ -262,7 +262,7 @@ fn get_single_traffic_light_info(params: &Value, sim: &Simulator) -> String {
 /// `int` 与 `1.0` 都接受（原版吃掉 Gson 的 `.0` 尾巴）；缺键 / 非数字 / 非整数 /
 /// **`|v| >= 1e7`** ⇒ `Err`。
 ///
-/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`（T-801-09b / TD-79）
+/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`
 ///
 /// 原版文本由 `Double.toString` 决定（`TypeToken<Map<String,Object>>` ⇒ JSON 数字恒
 /// `Double`）：`2147483647.0 → "2.147483647E9"`、`10000000.0 → "1.0E7"`
@@ -270,7 +270,7 @@ fn get_single_traffic_light_info(params: &Value, sim: &Simulator) -> String {
 /// 故 `phaseId: 2147483647` 在本实现也是**类型错误**，不是「相位不存在」。
 ///
 /// 越界**一律按类型错误**（不是静默截断）。**实现唯一**：语义本体在
-/// [`crate::proto_util::int_param`]（定义数用 TD-51 展开段末那条带左括号的判据命令复核）。
+/// [`crate::proto_util::int_param`]。
 
 /// `setCurrentPhaseId`：把某交叉口切到指定相位，**立刻**改变车辆看到的灯。
 ///
@@ -333,7 +333,7 @@ fn set_current_phase_id(params: &Value, sim: &mut Simulator) -> String {
 ///    → ⑦ 逐字符 ∈ `{G,R,Y}` ⇒ `…失败：相位状态包含G、R、Y以外的字符`
 ///    → ⑧ 写 `phase.state` + 重建该相位映射 → ⑨ **不**刷 `now_light`。
 ///
-/// ⑥ 必须在 ⑦ 之前（票面验收 2 的反例：长度错且字符也错时报告长度）。
+/// ⑥ 必须在 ⑦ 之前（验收 2 的反例：长度错且字符也错时报告长度）。
 ///
 /// 成功串 `设置信号灯相位状态成功`（实测 `set.state.RRR` / `set.state.GGG`）。
 fn set_phase_state(params: &Value, sim: &mut Simulator) -> String {
@@ -459,12 +459,12 @@ mod tests {
     use serde_json::json;
 
     /// 相位表整表快照（相位号升序逐项克隆）—— 「命令被拒/成功不改/改相位表」的整表比较
-    /// （TD-217 / 批次 143：读面不再外露 `&BTreeMap`）。
+    /// （读面不再外露 `&BTreeMap`）。
     fn phases_snapshot(inter: &Intersection) -> Vec<crate::signal::Phase> {
         inter.phases_in_order().cloned().collect()
     }
 
-    /// 各相位灯位映射快照：`[(相位号, [(灯位号, 灯)])]`（相位号/灯位号升序；TD-217）。
+    /// 各相位灯位映射快照：`[(相位号, [(灯位号, 灯)])]`（相位号/灯位号升序）。
     fn phase_lights_snapshot(inter: &Intersection) -> Vec<(i32, Vec<(i32, crate::signal::Light)>)> {
         inter
             .phases_in_order()
@@ -474,7 +474,7 @@ mod tests {
 
     /// 合成路网：两节点（`tl` 均为 0）+ 两节点各两相位 + 各三条带灯位的连接器。
     ///
-    /// 取值逐条取自真实路网 `runs/highM_decoded.xml` 的解析结果（T-201 已核对），
+    /// 取值逐条取自真实路网 `runs/highM_decoded.xml` 的解析结果，
     /// 于是本文件里的期望串可以直接与 `probe-signals.json` 的实测响应逐字对照。
     fn signal_net() -> Network {
         let mut net = Network::default();
@@ -524,7 +524,7 @@ mod tests {
         Simulator::new(net, 0.1)
     }
 
-    // ============ T-204：协议入口 + getTrafficLightIdList ============
+    // ============ 协议入口 + getTrafficLightIdList ============
 
     /// 验收 1：id 列表 = 全部 `num > 0` 的节点，**与 `tl` 无关**，响应是**逐字** `[1, 2]`。
     ///
@@ -598,7 +598,7 @@ mod tests {
                        "参数 {params} 不得影响 id 列表");
         }
     }
-    // ============ T-205：getSingleTrafficLightInfo ============
+    // ============ getSingleTrafficLightInfo ============
     //
     // 所有期望串逐字取自在线实测 `.scratch/m2-signals/evidence/probe-signals.json`
     //（single1.* / single2.* / err.single99 / err.attrs_* 六条）。
@@ -668,7 +668,7 @@ mod tests {
     /// `isCyclePoint` 是**按公式算的**，不是常量 0。
     ///
     /// 公式是 `nowCycleTime == cycleTime ? 1 : 0`（共识 §3.1，`TrafficLightsValueRetrieval:56-58`）。
-    /// 本路网默认 `duration=20/20`、`cycleTime=40`，在 T-203 的「先判等再自增」顺序下
+    /// 本路网默认 `duration=20/20`、`cycleTime=40`，在「先判等再自增」顺序下
     /// 第 40 次整秒 tick 后 `now_cycle_time` 恰为 40 ⇒ 此刻公式给 **1**。
     /// 故本测试跑到那一刻断言 1，再跑一拍（环点归 1）断言回到 0 —— 若实现写死常量 0，
     /// 第一步必红。
@@ -707,7 +707,7 @@ mod tests {
 
     /// 验收 3：`attributes` 缺失 / 非列表 ⇒ `attributes不是列表类型`（逐字，含冒号）。
     ///
-    /// **票面口径订正（本票实测发现票面内部矛盾）**：验收 3 把入参 `{}` 也写作该失败串，
+    /// **口径订正（实测发现验收内部矛盾）**：验收 3 把入参 `{}` 也写作该失败串，
     /// 但验收 7 与用户裁决 D3 明令「缺 `trafficLightId` 必填键 ⇒ `请求失败：…`」。
     /// 二者对 `{}` 不可能同时成立（原版对缺键是 NPE 关连接，无串可抄）。
     /// 处置：`{}` 归验收 7（必填键缺失，见 `single_info_rejects_bad_traffic_light_id`），
@@ -838,7 +838,7 @@ mod tests {
             "1.0 应等价于 1"
         );
     }
-    // ============ T-206：getMultipleTrafficLightsInfo + getAllTrafficLightsInfo ============
+    // ============ getMultipleTrafficLightsInfo + getAllTrafficLightsInfo ============
     //
     // 期望值逐字取自在线实测 `.scratch/m2-signals/evidence/probe-signals.json`
     //（multi.12 / multi.1_99 / all / err.multi_str / err.multi_nonnum / err.all_noattrs）。
@@ -905,7 +905,7 @@ mod tests {
         );
     }
 
-    /// 验收 2（**本票最容易写成「整条失败」的一处**）：不存在的 id **静默跳过**，
+    /// 验收 2（**最容易写成「整条失败」的一处**）：不存在的 id **静默跳过**，
     /// 只返回存在的那几个，不报错、不含错误串。
     #[test]
     fn multiple_info_skips_missing_ids() {
@@ -930,7 +930,7 @@ mod tests {
     /// **「`Number` 但越界 / 带小数」不在此列**：原版 `((Number) x).intValue()` 对它们
     /// 截断 / 饱和而不是抛（JLS §5.1.3），故 `[1.5]` 解成 id 1、`[4294967299]` 解成
     /// `i32::MAX` 后按「不存在则静默跳过」处理。饱和面的判据在
-    /// [`Self::multiple_info_truncates_fractional_traffic_light_id_like_java`]（D02 / TD-104）。
+    /// [`Self::multiple_info_truncates_fractional_traffic_light_id_like_java`]（D02）。
     #[test]
     fn multiple_info_rejects_non_list_and_non_numeric() {
         let mut s = sim_with(signal_net());
@@ -1057,7 +1057,7 @@ mod tests {
         );
     }
 
-    // ============ T-207：写入 2 条 setCurrentPhaseId + setPhaseState ============
+    // ============ 写入 2 条 setCurrentPhaseId + setPhaseState ============
     //
     // 全部期望串逐字取自在线实测 `.scratch/m2-signals/evidence/probe-signals.json`：
     // set.id.2 / set.id.back1 / set.state.RRR / set.state.GGG / after_setid.1 / after_setstate.phases
@@ -1320,7 +1320,7 @@ mod tests {
     /// 验收 6（**安全红线**，共识 §13.3 / 用户裁决 D3+D4）：坏参数 ⇒ 一律错误串，
     /// **不 panic、不越界索引、不改变任何状态**。
     ///
-    /// D4 口径（用户裁决，优先级高于票面自拟验收）：**缺必填键 ⇒ 立即返回
+    /// D4 口径（用户裁决，优先级高于自拟验收）：**缺必填键 ⇒ 立即返回
     /// `请求失败：<键名>不是数字类型`，优先于其它一切形态校验** —— 故这里逐条断言
     /// 「坏 id 时即便相位号也坏，也只报 id」。
     ///
@@ -1464,7 +1464,7 @@ mod tests {
         assert_eq!(s.test_signals().intersection(1).expect("交叉口").phase(1).expect("相位 1 在表内").duration, 30);
     }
 
-    // ============ T-208：写入 setPhaseDuration ============
+    // ============ 写入 setPhaseDuration ============
     //
     // 期望串逐字取自在线实测 `.scratch/m2-signals/evidence/probe-signals.json`：
     // set.dur.30 / set.dur.back20 / after_setdur.phases / err.dur.zero / err.dur.neg
@@ -1473,7 +1473,7 @@ mod tests {
     /// 验收 3：`duration:0` 与 `duration:-5` **逐字** ⇒
     /// `设置信号灯相位持续时间失败：相位时间duration应该为正值`（`duration` 英文原样保留）。
     ///
-    /// 这是本票唯一含英文标识符的错误串，最容易被「顺手汉化」成 `时长` 而偏离原版。
+    /// 这是唯一含英文标识符的错误串，最容易被「顺手汉化」成 `时长` 而偏离原版。
     #[test]
     fn set_phase_duration_rejects_non_positive() {
         let mut s = sim_with(signal_net());
@@ -1664,7 +1664,7 @@ mod tests {
     /// 验收 7（协议层，安全红线）：`duration` / `trafficLightId` / `phaseId` 的坏形态
     /// 一律回错误串，**不 panic、不溢出、不断连接、不改变状态**。
     ///
-    /// 含票面点名的 `i32::MAX`（极大值）：不得让 `phase_time` 累加溢出 panic。
+    /// 含 `i32::MAX`（极大值）：不得让 `phase_time` 累加溢出 panic。
     #[test]
     fn set_phase_duration_survives_hostile_params() {
         let mut s = sim_with(signal_net());
@@ -1711,7 +1711,7 @@ mod tests {
         assert_eq!(after.cycle_time(), before.cycle_time(), "被拒不得改 cycle_time");
         assert_eq!(after.now_lights().collect::<Vec<_>>(), before.now_lights().collect::<Vec<_>>(), "被拒不得改灯");
 
-        // `i32::MAX`：**T-801-09b（TD-79）起必须被拒** —— 它完全在 i32 范围内，但原版
+        // `i32::MAX`：**必须被拒** —— 它完全在 i32 范围内，但原版
         // `Double.toString(2147483647.0)` = `"2.147483647E9"` ⇒ `parseInt` 抛
         // （真 JRE 1.8.0_421 实测）。改前这条断言「极大值是合法正数，应被接受」与 Java 相反。
         assert_eq!(
@@ -1738,11 +1738,11 @@ mod tests {
         }
     }
 
-    // ============ TD-214 / 批次 140：前缀表 + 生产段结构守卫 ============
+    // ============ 前缀表 + 生产段结构守卫 ============
 
     /// 四条前缀的**逐字黄金锁**：期望值照抄协议契约原文（`probe-signals.json` 的实测响应）。
     ///
-    /// 这是 TD-214 收敛的**不变量**：收敛只许搬位置，不许改字。任何一处措辞漂移
+    /// 这是前缀表收敛的**不变量**：收敛只许搬位置，不许改字。任何一处措辞漂移
     /// （含把全角「：」换成半角）都会在这里失败，而不是等 `proto_smoke.py` 的端到端
     /// 断言才发现。表与常量两处也必须逐项一致 —— 只改常量不改表（或反之）同样是漂移。
     #[test]

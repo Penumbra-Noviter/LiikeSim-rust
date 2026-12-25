@@ -101,7 +101,7 @@
         sim.refresh_route("NOPE");
     }
 
-    /// TD-27 的**新增能力**断言：枚举化之前，「计划表把目标边登记成 `-1`」与「计划命中当前边、
+    /// **新增能力**断言：枚举化之前，「计划表把目标边登记成 `-1`」与「计划命中当前边、
     /// 但表里没有这一条」**都是 `Some(-1)`**，状态层无从区分；`RouteEdge` 必须能分开。
     ///
     /// 计划串 `"1 -1"` 是协议面可达的（`Integer.parseInt("-1")` 合法，`route_plan` 照抄进表），
@@ -222,7 +222,7 @@
         assert_eq!(sim.arrived_tick, vec!["v".to_string()], "边号不存在不影响自然行驶");
     }
 
-    /// T-131A：跨边路径计划 seam 直接锁定三件事 —— 空计划只裁队首且 `route_edge` 原样、
+    /// 跨边路径计划 seam 直接锁定三件事 —— 空计划只裁队首且 `route_edge` 原样、
     /// 命中计划时 `route` 换成展开结果且 `route_edge = Planned`、未命中时 `route_edge = Exhausted`。
     #[test]
     fn route_on_edge_entry_seam_keeps_trim_plan_and_exhaustion_semantics() {

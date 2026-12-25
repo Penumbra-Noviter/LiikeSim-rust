@@ -12,7 +12,7 @@
 //! **两条不变量**：
 //! 1. **只读命令不写状态**：`vehicle_attrs` 只在**序列化时**做 4 位四舍五入（原版
 //!    `Utils.roundFloat`），绝不回写 `Simulator`/`Vehicle` 字段；写入只发生在 `set*` 命令
-//!    （T-104 起）且只写 `Vehicle`/`Simulator` 上已声明的字段。
+//!    且只写 `Vehicle`/`Simulator` 上已声明的字段。
 //! 2. **默认路径零影响**：所有写入/重算都由协议命令触发，不调用即无行为 ⇒ `traj_diag` 的 CSV
 //!    逐字节不变（该 CSV 也不经过本模块）。
 
@@ -31,7 +31,7 @@ use crate::proto_util::java_string_list as java_list;
 use crate::sim::{Landing, Simulator, VehicleParams};
 use crate::vehicle_attrs::num;
 
-// 属性投影已抽成独立 module（批次 133 / T-133A）：`vehicle_attrs` 与 `AttrMode` 的
+// 属性投影已抽成独立 module：`vehicle_attrs` 与 `AttrMode` 的
 // 实现与口径文档都在 `src/vehicle_attrs.rs`。这里只做**重导出**，让既有调用点
 // （`legacy_api::vehicle_attrs`、本模块命令、测试）路径零改名。
 pub use crate::vehicle_attrs::{vehicle_attrs, AttrMode};
@@ -39,9 +39,9 @@ pub use crate::vehicle_attrs::{vehicle_attrs, AttrMode};
 #[cfg(test)]
 pub(crate) use crate::vehicle_attrs::VEHICLE_ATTRS;
 
-// T-801-09a（TD-51 第二阶段）：本段原有的私有 `string_list` 已删，改调
-// `proto_util::string_list`（逐字同实现，含「先判数组 → 再全量预检字符串」的顺序）。
+// 本段调用 `proto_util::string_list`（逐字同实现，含先判数组再预检顺序）。
 // 本模块是它的第 2 个消费者（第 1 个是 `detector_api`）。
+// 私有副本已删，同一语义只保留这一份实现。
 
 /// `getMultipleVehiclesInfo`（research §1 #11）：`{id: {attr: value}}`。
 ///
@@ -80,13 +80,13 @@ fn get_multiple_vehicles_info(params: &Value, sim: &Simulator) -> String {
     serde_json::to_string(&Value::Object(out)).unwrap_or_else(|_| "{}".to_string())
 }
 
-// ---------------------------------------------------------------- 失败串（TD-32）
+// ---------------------------------------------------------------- 失败串
 
 /// 命令失败串的**唯一组织点**：11 条互异协议前缀收在这里，正文由 [`fail_with`] 拼接。
 ///
 /// 前缀文本是**契约文本**：`tools/m1_parity_diff.py` 的黄金响应逐字比对（`checks` 的 `text`
 /// 类别）会把它们与本实现的实际输出逐字节对齐，改动任何一个字都会让对拍失败。
-/// 因此这些字符串**只是集中到这里**，文本一字未改（技术债 TD-32）。
+/// 因此这些字符串**只是集中到这里**，文本一字未改。
 ///
 /// 同一前缀被多条命令共用时只声明**一次**（`ADD` 供 3 条添加命令、`GET` 供 3 条垂距命令 +
 /// 前推点命令、`SET_TARGET_LANE` / `SET_ROUTE` / `MOVE` 各供单/多车两条命令），于是
@@ -116,7 +116,7 @@ pub(crate) mod prefix {
     pub const GET: &str = "获取失败：";
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（本族不声明共享前缀，见 `protocol_prefixes_are_locked_verbatim`）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -143,13 +143,13 @@ pub(crate) mod prefix {
 /// `server::frame_response` 的写帧层一处完成）——否则同一失败串在不同命令里就会有两种形态。
 ///
 /// **文本是协议契约**（`tools/m1_parity_diff.py` 逐字比对），此处只为消除「加一条命令动两处」
-/// 的样板（技术债 TD-32）。
+/// 的样板。
 ///
-/// **T-801-09a（TD-51 第二阶段）起本私有副本已删**：改调 `proto_util::fail_with`
-/// （逐字同实现 `format!("{prefix}{body}")`）。收敛的是 TD-32 之后的**跨模块**重复
-/// —— TD-32 只把本模块内的 11 条前缀收成一处，没消掉 `lane_api` 那份同形副本。
-/// 本模块 `mod tests` 的 12 条 `fail_with` 断言**一字未改**仍在跑（测试随实现走：
+/// **本模块改调 `proto_util::fail_with`**（逐字同实现）。
+/// 跨模块重复已收敛：本模块内的 11 条前缀收在一处，`lane_api` 共用同一实现。
+/// `mod tests` 的 12 条 `fail_with` 断言**未改**仍在跑（测试随实现走：
 /// 它们经 `use crate::proto_util::fail_with` 覆盖的是同一份实现）。
+///
 ///
 /// # 参数
 /// - `prefix`：协议前缀，取 [`prefix`] 模块里的常量。
@@ -374,7 +374,7 @@ fn set_multiple_vehicles_max_speed(params: &Value, sim: &mut Simulator) -> Strin
 /// 波末审核实测 `vehicleTypeId: 4294967299`（2³²+3）被截成 3 并返回「添加车辆成功」，
 /// `4294967301` 的错误串还会引用客户端从未发过的 5。
 ///
-/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`（T-801-09b / TD-79）
+/// ## 上界是 `|v| < 1e7` 而不是 `i32::MAX`
 ///
 /// 原版文本由 `Double.toString` 决定（`ClientRequest` 用 `TypeToken<Map<String,Object>>`
 /// ⇒ JSON 数字**恒为 `Double`**），它在 `|v| >= 1e7` 切科学计数法；`replaceAll("\\.0*$","")`
@@ -382,12 +382,12 @@ fn set_multiple_vehicles_max_speed(params: &Value, sim: &mut Simulator) -> Strin
 /// `10000000`/`-10000000`/`2147483647`/`-2147483648` 全抛。
 /// ⇒ **`edgeId: 2147483647` 在本实现也是类型错误**，不再走「路段不存在」。
 ///
-/// ## 裁决锚的结局（TD-41 / M2 T-205 → 本票）
+/// ## 裁决锚的结局
 ///
 /// 旧注释称本份与 `signal_api` 的同名函数属「有意保留的重复」，并写明「跨族共享若确需
-/// 应新建 `proto_util` 模块承载（本批不做，需独立设计两族的错误串前缀/校验顺序差异）」。
+/// 应新建 `proto_util` 模块承载（需独立设计两族的错误串前缀/校验顺序差异）」。
 /// 那个前提已被实测否证（四份函数体逐 token 全等，错误串都是 `{key}不是数字类型`），
-/// **T-801-09b 走的就是它指的路**：语义本体在 [`crate::proto_util::int_param`]，
+/// **语义本体在 [`crate::proto_util::int_param`]**，
 /// 本处只是 `use` 导入。
 
 /// 整数列表（批量目标车道用）；`display` 是错误串里用的名字（原版变量叫 `targetLanes`，
@@ -492,7 +492,7 @@ fn set_multiple_vehicles_target_lane(params: &Value, sim: &mut Simulator) -> Str
 // `routeMap: {边 → 该边上的目标边}`；真正生效在原版 `VehicleManagement.planVehicleNextRouteWhenRunning`
 // （每次驶入新边时重算）。本实现的命令面只负责「查车 → 解析 → 写 `route_map` → 立即重算一次」
 // （`Simulator::refresh_route`），跨边重算点在 `sim.rs::update_vehicles`。
-// 实测细节（`spike-orig-online.md` §Q7 权威优先于反编译；幽灵 id 的顺序由 TD-20 在线探针补测，
+// 实测细节（`spike-orig-online.md` §Q7 权威优先于反编译；幽灵 id 的顺序由在线探针补测，
 // 见 `.scratch/td-burndown/evidence/probe-orig.md`）：**车存在时** `n<2` token 完全 no-op、
 // 不校验边存在性、跨到 map 无 key 的边 ⇒ `routeEdgeId = −1`；而**车不存在**时一律先报
 // 「车辆{id}不在路网中」，与 token 数无关（两条命令同构）。
@@ -537,7 +537,7 @@ fn route_plan(text: &str) -> Result<Option<BTreeMap<i32, i32>>, String> {
 ///
 /// 依据：原版在线探针实测 `.scratch/td-burndown/evidence/probe-orig.md` §TD-20（幽灵 id +
 /// `["abc"]` 与 `[]` 都报同一句失败，真实 id + 同组输入都成功）。旧实现把解析放到查车之前，
-/// 是「spike 未覆盖该组合、按完全 no-op 口径取最简」的假设；该假设已被实测**证伪**（TD-20）。
+/// 是「spike 未覆盖该组合、按完全 no-op 口径取最简」的假设；该假设已被实测**证伪**。
 fn set_single_vehicle_route(params: &Value, sim: &mut Simulator) -> String {
     let fail = |e: String| fail_with(prefix::SET_ROUTE, e);
     let id = id_param(params);
@@ -616,11 +616,11 @@ fn set_multiple_vehicles_route(params: &Value, sim: &mut Simulator) -> String {
 ///
 /// 调用顺序与源码一致：先 [`project_to_lane`]（车道带），未命中再 [`project_to_connector`]
 /// （连接器走廊）；本路网无节点多边形，落在路口的输入由走廊分支覆盖（共识 §4.5）。
-/// 两处反解都在 `geom.rs`（T-101 已交付），本函数只做「选哪个分支 + 换算成落位」。
+/// 两处反解都在 `geom.rs`，本函数只做「选哪个分支 + 换算成落位」。
 /// 坐标错误串（`坐标[x,y,z]不在路网上`）：`z` 只参与文案，不参与判定。
 ///
-/// 数值文本走 [`java_double_text`]（T-801-02 升格为公共入口，本文件的私有副本
-/// `java_double` 已删除）。实测原文的分隔符是**无空格**逗号
+/// 数值文本走 [`java_double_text`]（公共入口，本文件不再保留私有副本）。
+/// 实测原文的分隔符是**无空格**逗号
 /// （`spike-orig-online.md` §Q2(b)：`坐标[0.0,0.0,0.0]不在路网上`）。
 fn coord_error(x: f64, y: f64, z: f64) -> String {
     format!(
@@ -679,7 +679,7 @@ fn add_precheck(sim: &Simulator, id: &str, type_id: i32) -> Option<String> {
 ///
 /// **车型已由 `add_precheck` 校验过**，故此处 `.expect(...)` 是不可达断言而非校验：
 /// 「未识别车辆类型：{type_id}」这条错误串**只在 `add_precheck` 一处产出**
-/// （TD-26：两处同义判断日后易漂移，删重复保留单点）。
+/// （两处同义判断日后易漂移，删重复保留单点）。
 fn add_vehicle_core(sim: &mut Simulator, id: &str, type_id: i32, landing: Landing) -> String {
     let vt = sim
         .vehicle_type(type_id)
@@ -713,7 +713,7 @@ fn add_vehicle(params: &Value, sim: &mut Simulator) -> String {
         Ok(v) => v,
         Err(e) => return fail_with(prefix::ADD, e),
     };
-    // TD-52：判据走唯一实现点（`road` 已借出，直接用它而不是再查一次 `sim`）。
+    // 判据走唯一实现点（`road` 已借出，直接用它而不是再查一次 `sim`）。
     if !lane_exists(road, lane) {
         return fail_with(prefix::ADD, format_args!("路段{edge}的车道{lane}不存在"));
     }
@@ -1001,10 +1001,10 @@ fn vehicle_lane_distance_center_handler(params: &Value, sim: &Simulator) -> Stri
     vehicle_lane_distance(params, sim, LaneBoundary::Center)
 }
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源。
 ///
-/// **M1 的 23 条已全部在表**：T-103 的多车属性、T-104 的 6 条写入、T-105 的 2 条目标车道、
-/// T-106 的 2 条路径、T-107 的 5 条增删摆位、T-108 的 7 条读取补充。只读命令统一登记为
+/// **M1 的 23 条已全部在表**：多车属性、6 条写入、2 条目标车道、
+/// 2 条路径、5 条增删摆位、7 条读取补充。只读命令统一登记为
 /// [`CommandHandler::Read`]（只拿 `&Simulator`），写命令登记为 [`CommandHandler::Write`]。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     ("getMultipleVehiclesInfo", CommandHandler::Read(get_multiple_vehicles_info)),
@@ -1179,8 +1179,8 @@ mod tests {
         let b = put_vehicle(&mut sim, "b", 1, 2, 20.0);
         let base = attrs(&sim, &a, &["maxSpeed"])["maxSpeed"].as_f64().expect("数字");
         assert!((base - 33.33).abs() < 1e-9, "默认 = XML maxSpeed，实际 {base}");
-        // 共享写入（T-104 的唯一写入口）：同型两辆车一起变
-        // TD-25：`set_type_max_speed` 不再返回旧值，写前写后各读一次表来锁定语义
+        // 共享写入（唯一写入口）：同型两辆车一起变
+        // `set_type_max_speed` 不再返回旧值，写前写后各读一次表来锁定语义
         assert_eq!(sim.type_max_speed(3), Some(base), "写前表值 = XML maxSpeed");
         sim.set_type_max_speed(3, 5.0);
         assert_eq!(sim.type_max_speed(3), Some(5.0), "写后表值 = 新值");
@@ -1309,7 +1309,7 @@ mod tests {
         let got = serde_json::to_string(&Value::Object(m)).expect("序列化");
         // 车在 (12.5, −1.75)：路段沿 +x、车道 1 中心 y = −1.75（3.5 m 车道）
         //
-        // `acceleration` 自 T-110 起是**读取侧现算** `(speed − lastSpeed)/dt`
+        // `acceleration` 是**读取侧现算** `(speed − lastSpeed)/dt`
         // = (7.0 − 6.5)/0.1 = 5.0。本 fixture 的 `accel` 缓存字段是 50.0（与自己的
         // speed/lastSpeed 不自洽），旧断言锁的是那个缓存值；现按属性定义取 5.0。
         assert_eq!(
@@ -1420,7 +1420,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&neg_zero).expect("序列化"), "0.0", "-0.0 应归一");
     }
 
-    /// TD-30 复刻：溢出值走原版 `Utils.roundDouble` 的 `Math.round` 钳制，**不是 `null`**。
+    /// 溢出值走原版 `Utils.roundDouble` 的 `Math.round` 钳制，**不是 `null`**。
     ///
     /// 反编译依据 `Interface/Utils.java:15-19`（`(double)Math.round(value * 1e4) / 1e4`）：
     /// `Math.round(±∞) = ±Long.MAX_VALUE` ⇒ `9223372036854775807 / 1e4` = **`±9.223372036854776E14`**。
@@ -1517,7 +1517,7 @@ mod tests {
         assert_eq!(m["angle"], Value::from(0.0));
     }
 
-    // ============ T-104 写入 6 条（speed / acceleration / maxSpeed × 单/多）============
+    // ============ 写入 6 条（speed / acceleration / maxSpeed × 单/多）============
     //
     // 期望值来源：共识 §1.1 #1–#6 的串文案 + `spike-orig-online.md` §Q4（多车命令实测）
     // 与 §Q6（maxSpeed 共享/VSL 两段）。
@@ -1826,7 +1826,7 @@ mod tests {
         assert_eq!(sim.type_max_speed(3), Some(-5.0));
     }
 
-    // ============ T-105 目标车道 2 条 ============
+    // ============ 目标车道 2 条 ============
 
     /// 验收 1：单车目标车道只写字段（`final_target_lane`），**命令返回后车道不变**（不是瞬移）。
     /// 验收 3 的「逐条邻车道」在 `sim.rs` 的 `final_target_lane_hook_moves_one_neighbour_per_step`。
@@ -1913,7 +1913,7 @@ mod tests {
                    "设置车辆目标车道失败：车辆[a]设置失败，可能是因为车辆不在路网中或者目标车道不存在");
     }
 
-    // ============ T-106 路径 2 条（`route_map` + 即时重算）============
+    // ============ 路径 2 条（`route_map` + 即时重算）============
     //
     // 期望值来源：`spike-orig-online.md` §Q7(b) 的逐条实测响应串（`n<2` token 成功、`"9 4"` 成功、
     // 只有 ≥2 token 且非整数才报 `For input string`）+ 工单 §6 验收条。
@@ -2032,13 +2032,13 @@ mod tests {
             assert_eq!(sim.vehicles()["v"].route_map, plan_before, "输入 {text:?} 不得改计划");
             assert_eq!(sim.vehicles()["v"].route, route_before, "输入 {text:?} 不得改路径");
         }
-        // `route` 键缺失同属「0 token」支（不复刻原版缺键 NPE，与 T-104 的 `id_param` 同口径）
+        // `route` 键缺失同属「0 token」支（不复刻原版缺键 NPE，与 `id_param` 同口径）
         assert_eq!(
             dispatch("setSingleVehicleRoute", &serde_json::json!({"vehicleId": "v"}), &mut sim).expect("认领"),
             "设置车辆路径成功");
     }
 
-    /// 探针实测（TD-20）：幽灵 id 时原版**先报车辆不存在**，与 token 数无关。
+    /// 探针实测：幽灵 id 时原版**先报车辆不存在**，与 token 数无关。
     ///
     /// 依据 `.scratch/td-burndown/evidence/probe-orig.md` §TD-20（4 组主例 + 2 条字符串形旁证）：
     /// 幽灵 id + `["abc"]` / `[]` **都**报 `设置车辆路径失败：车辆不存在的车XYZ不在路网中`，
@@ -2062,14 +2062,14 @@ mod tests {
                 format!("设置车辆路径失败：车辆{GHOST}不在路网中"),
                 "幽灵 id + {text:?} 必须先报车辆不存在（原版：先查车、后解析，与 token 数无关）");
         }
-        // 缺 `route` 键同属「0 token」：仍先报车辆不存在（旧实现在此支返回成功，是本票证伪的假设）
+        // 缺 `route` 键同属「0 token」：仍先报车辆不存在（旧实现在此支返回成功，该假设已被证伪）
         assert_eq!(
             dispatch("setSingleVehicleRoute", &serde_json::json!({"vehicleId": GHOST}), &mut sim)
                 .expect("认领"),
             format!("设置车辆路径失败：车辆{GHOST}不在路网中"),
             "幽灵 id + 缺 route 键 ⇒ 仍是车辆不存在");
         // 缺 `vehicleId` 键 / 空 id ⇒ `id_param` 给空串 ⇒ 同样落「不在路网中」
-        // （原版此处 NPE，两侧不可比；本实现不复刻异常，见 `id_param` 文档与 T-104 口径）
+        // （原版此处 NPE，两侧不可比；本实现不复刻异常，见 `id_param` 文档口径）
         for params in [serde_json::json!({"route": ""}), serde_json::json!({"vehicleId": "", "route": ""})] {
             assert_eq!(
                 dispatch("setSingleVehicleRoute", &params, &mut sim).expect("认领"),
@@ -2261,7 +2261,7 @@ mod tests {
         assert_eq!(sim.vehicles()["a"].route_map, BTreeMap::from([(1, 3)]), "部分失败不回滚");
     }
 
-    // ============ T-107 增删摆位 5 条（add / addXY / move×2 / remove）============
+    // ============ 增删摆位 5 条（add / addXY / move×2 / remove）============
     //
     // 期望值来源：`spike-orig-online.md` §Q1（存活与字段）、§Q2（XY 判据）、§Q3（冻结细节）
     // + 共识 §1.3 #19–#23 的逐字串文案。断言走协议面（`dispatch` / `vehicle_attrs`）与
@@ -2609,7 +2609,7 @@ mod tests {
         assert!(sim.vehicles()["M"].frozen, "失败不得解冻");
     }
 
-    /// T-719（TD-22 重开）：**moved 车接受速度写入，但位置不动**。
+    /// **moved 车接受速度写入，但位置不动**。
     ///
     /// 期望值全部来自原版在线探针的原始响应（`.scratch/td-burndown/evidence/T-719-probe.md`
     /// §1/§6），不是用实现式子重算：
@@ -2672,11 +2672,11 @@ mod tests {
         assert_eq!(sim.vehicles()["M"].inject_next_speed, None, "注入消费后清空");
     }
 
-    /// T-719 Falsify：moved 车的**极端写入**。
+    /// Falsify：moved 车的**极端写入**。
     ///
     /// 三组期望值各有独立来源，不重算实现式子：
     /// - 负值：原版探针 §3 原始响应 `speed:-1.0` ⇒ `step1 speed = 0.0`（`max(0,·)` 夹）；
-    /// - `1e308`：字段保留原值，**读取侧**按 TD-30/T-716 的钳制口径给 `9.223372036854776e14`；
+    /// - `1e308`：字段保留原值，**读取侧**按原版 `Math.round` 钳制给 `9.223372036854776e14`；
     /// - 非有限值：走 `num_param` 的「不是数字类型」拒绝（既有契约），**状态一个字节都不变**。
     /// 三组共同的硬不变量：`position` 全程不动（冻结的本质）。
     #[test]
@@ -2798,7 +2798,7 @@ mod tests {
             "移除车辆失败：车辆R不在路网中");
     }
 
-    // ============ T-108 读取补充 8 条 ============
+    // ============ 读取补充 8 条 ============
     //
     // 期望值来源：共识 §1.2 #11–#18（逐字串与返回形态）+ §1.5（4 个统计属性）+ §4.6（记录点）
     // + `research-protocol-semantics.md` §2.14/§2.15–§2.18（统计窗口、距离三条连带含义、前推点算法）。
@@ -3076,9 +3076,9 @@ mod tests {
         assert!(serde_json::from_str::<Value>(&dist).is_ok(), "单个数字本身也是合法 JSON，这里只锁文本形态");
     }
 
-    // ============ 波末增量审核回归（Critical：i32 越界截断 / Recommended：4 位舍入溢出）============
+    // ============ 增量审核回归（Critical：i32 越界截断 / Recommended：4 位舍入溢出）============
     //
-    // 来源：波末审核的 6 轮真 socket 探针（审核者已复现）。两条都是「静默错误」：
+    // 来源：6 轮真 socket 探针（审核者已复现）。两条都是「静默错误」：
     // 前者把客户端没发过的数字当成合法 id，后者把有限值序列化成 JSON `null`。
 
     /// 期末四轴回归：缺 `vehicleId`（空 id）**不得**造出一辆「无名车」。
@@ -3110,7 +3110,7 @@ mod tests {
             "添加车辆失败：车辆不在路网中");
     }
 
-    /// T-110 回归：`acceleration` 必须**读取侧现算** `(speed − lastSpeed) / dt`。
+    /// 回归：`acceleration` 必须**读取侧现算** `(speed − lastSpeed) / dt`。
     ///
     /// 原版 `VehicleValueRetrieval.getAcceleration` 就是对两个字段现算（`timeLength = dt`）；
     /// 未 step 的注入车（`addVehicle` 后立刻回读）原版给 `(16.67 − 0)/0.1 = 166.7`。
@@ -3133,7 +3133,7 @@ mod tests {
         assert!((accel - 166.7).abs() < 1e-9, "未步进的注入车应为 166.7，实际 {accel}");
     }
 
-    /// T-110 回归的**对侧守卫**：自然车（每步都刷缓存的那些车）读取值必须与内核缓存一致
+    /// 回归的**对侧守卫**：自然车（每步都刷缓存的那些车）读取值必须与内核缓存一致
     /// —— 两边同一式子，改成读取侧现算不得动到已经一致的项目。
     #[test]
     fn acceleration_of_natural_vehicle_matches_kernel_cache() {
@@ -3190,7 +3190,7 @@ mod tests {
                      &serde_json::json!({"vehicleId": "v", "laneId": 4_294_967_299i64}),
                      &mut sim).expect("认领"),
             "获取失败：laneId不是数字类型");
-        // **T-801-09b（TD-79）纠正**：`i32::MAX` **不是**合法值 —— 它完全在 i32 范围内，
+        // **纠正**：`i32::MAX` **不是**合法值 —— 它完全在 i32 范围内，
         // 但原版 `Double.toString(2147483647.0)` = `"2.147483647E9"` ⇒ `parseInt` 抛
         // （真 JRE 1.8.0_421 实测）。改前这条断言「只拒绝越界，不拒绝大数」与 Java 相反。
         assert_eq!(
@@ -3242,7 +3242,7 @@ mod tests {
     }
 
     /// Recommended（强）回归：溢出值序列化后**必须仍是数值**（不得落 `null`），且数值等于
-    /// 原版 `Math.round` 钳制值 `±9.223372036854776E14`（TD-30 / T-716）。
+    /// 原版 `Math.round` 钳制值 `±9.223372036854776E14`。
     ///
     /// **本测试的断言在 T-716 被更新过一次，原因是行为按实测纠正，不是弱化**：
     /// - 改前锁定「`speed:1e308` ⇒ `speed` 仍 ≥ 1e300（保原值）」+「`acceleration` 为 `null`」。
@@ -3291,9 +3291,9 @@ mod tests {
         assert!(per_edge.values().all(|v| v.is_number()), "统计值不得是 null：{resp}");
     }
 
-    // ------------------------------------------------ TD-32 失败串样板收敛（T-703）
+    // ------------------------------------------------ 失败串样板收敛
 
-    /// 拼接契约：`{前缀}{正文}`，**逐字**，不加分隔符、不加空白（TD-32）。
+    /// 拼接契约：`{前缀}{正文}`，**逐字**，不加分隔符、不加空白。
     ///
     /// 期望值取**字面量**（协议契约原文），不由 `fail_with` 重算，否则是恒真测试。
     #[test]
@@ -3345,7 +3345,7 @@ mod tests {
 
     /// 11 条前缀的**逐字黄金锁**：期望值照抄协议契约原文（对拍黄金响应里出现过的字符串）。
     ///
-    /// 这是 TD-32 收敛的**不变量**：收敛只许搬位置，不许改字。任何一处措辞漂移
+    /// 这是失败串收敛的**不变量**：收敛只许搬位置，不许改字。任何一处措辞漂移
     /// （含把全角「：」换成半角）都会在这里失败，而不是等 `m1_parity_diff.py` 的
     /// 端到端对拍才发现。
     #[test]

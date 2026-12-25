@@ -1,4 +1,4 @@
-//! M3 PHY 共享信道（T-1011A/B / 批次 229；ADR-31 拟定）：活跃传输表、全节点广播、接收开始/结束
+//! M3 PHY 共享信道（ADR-31）：活跃传输表、全节点广播、接收开始/结束
 //! 判决、重叠干扰 SIR、NAV、物理载波侦听与 `MacFrame.setDuration`。
 //!
 //! **源码锚**（`F:\rs\decompiled\com\nj\simapp\simulation\wireless\`）：
@@ -26,7 +26,7 @@
 //!   两次 + CTS/ACK 各 896；`MacFrame.java:41` 为 3 个 SIFS）；CTS = `2*160/6e6 + 2*SIFS + 896/6e6`；ACK = 0。
 //!   `Phy80211p.java:13-36`：SIFS=3.2e-5、slot=1.3e-5、DIFS=5.8e-5、ACK/CTS 896 bit。
 //!
-//! **接线状态**：T-1012 已接 MAC 状态机 / T-1013 已接应用交付；模块级 `allow(dead_code)` 已删除。
+//! **接线状态**：已接 MAC 状态机与应用交付；模块级 `allow(dead_code)` 已删除。
 //!
 //! **确定性约定**：节点遍历用 `BTreeMap`（id 字典序），活跃传输按 `tx_id` 插入序（单调递增）；
 //! 随机流只用 `WirelessMacControl.rng`（`LS_WIRELESS_SEED` 独立流），与车流 RNG / M2 RNG 隔离。
@@ -103,7 +103,7 @@ impl ReceiverSelector {
     }
 }
 
-/// `MacFrame.FrameType`（`MacFrame.java:95-102`）；DATA 之外的 RTS/CTS/ACK 由 T-1012 使用。
+/// `MacFrame.FrameType`（`MacFrame.java:95-102`）；DATA 之外的 RTS/CTS/ACK 供 MAC 状态机使用。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FrameType {
     /// 数据帧（BSM / VSL 广播或单播）。
@@ -128,7 +128,7 @@ pub(super) enum AppContent {
 /// MAC 帧（`MacFrame.java:11-104` 的最小承载 + M3 应用载荷）。
 #[derive(Debug, Clone)]
 pub(in crate::sim) struct MacFrame {
-    /// 帧类型（T-1012 状态机消费）。
+    /// 帧类型（MAC 状态机消费）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) frame_type: FrameType,
     /// 发送者 id。
@@ -215,7 +215,7 @@ pub(super) struct ActiveTx {
     pub(super) sender_state: NodeState,
 }
 
-/// PHY/信道失败与成功计数（T-1013 起经公开读面暴露）。
+/// PHY/信道失败与成功计数（经公开读面暴露）。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PhyMacCounters {
     /// 已开始发送（`performSend*` 执行）次数。
@@ -265,7 +265,7 @@ pub(super) struct ChannelState {
     pub(super) counters: PhyMacCounters,
 }
 
-/// 一条成功交付给 MAC 的接收记录（T-1011 观察面；T-1013 应用交付消费）。
+/// 一条成功交付给 MAC 的接收记录（观察面；应用交付消费）。
 #[derive(Debug, Clone)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::sim) struct DeliveredRx {
@@ -298,7 +298,7 @@ impl WirelessMacControl {
     /// 更新一个已注册节点的位置/速度/无线电快照（`Simulator::sync_wireless_mac_nodes` 每步调用）。
     ///
     /// 坏 `phy_rate_bps`（非有限或非正，程序化构造 `Network` 可绕过 XML 过滤）按
-    /// `RadioConfig::from_attrs` 同口径回落默认 6e6（TD-290 / T-1021）：否则 `tick_mac` 算出
+    /// `RadioConfig::from_attrs` 同口径回落默认 6e6：否则 `tick_mac` 算出
     /// inf/NaN 超时并进入 `Transmitting`，而 `perform_send_frame` 对坏值早退 ⇒ 节点永久卡死。
     pub(super) fn update_node_state(&mut self, id: &str, mut state: NodeState) {
         if let Some(node) = self.nodes.get_mut(id) {
@@ -524,7 +524,7 @@ impl WirelessMacControl {
     }
 
     /// 成功接收的 MAC 交付入口（`PhyLayer.onRxEnd → ownerNode.getMacLayer().onReceive(frame, rssi,
-    /// processingTime)`）。T-1011A 只记录（MAC 状态机在 T-1012、应用交付在 T-1013 接入）。
+    /// processingTime)`）。记录交付并转交 MAC 状态机。
     fn on_mac_receive(&mut self, receiver_id: &str, frame: MacFrame, rx_power: f64, time: f64) {
         self.channel.counters.rx_delivered += 1;
         if let Some(node) = self.nodes.get_mut(receiver_id) {
@@ -535,7 +535,7 @@ impl WirelessMacControl {
     }
 
     /// 发送结束任务（`PhyLayer.performSend*.scheduleAt(sendEndTime, ...)`，`:189-193,211-215`）：
-    /// 清 `isTransmitting` 并回调 `MacLayer.phyChangeState(frame, sendEndTime)`（T-1012 接入状态机）。
+    /// 清 `isTransmitting` 并回调 `MacLayer.phyChangeState(frame, sendEndTime)`。
     pub(super) fn on_tx_end(&mut self, sender_id: &str, frame: &MacFrame, time: f64) {
         if let Some(node) = self.nodes.get_mut(sender_id) {
             node.is_transmitting = false;

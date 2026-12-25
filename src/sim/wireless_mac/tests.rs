@@ -51,7 +51,7 @@
 
     #[test]
     fn event_time_equality_matches_total_order() {
-        // TD-292a / T-1023：EventTime 的 PartialEq 必须与手写 Ord（total_cmp）一致。
+        // EventTime 的 PartialEq 必须与手写 Ord（total_cmp）一致。
         assert_eq!(EventTime(f64::NAN), EventTime(f64::NAN), "NaN 按 total_cmp 自等");
         assert_ne!(EventTime(-0.0), EventTime(0.0), "total_cmp 区分 -0.0 与 +0.0");
         assert_eq!(EventTime(1.0).cmp(&EventTime(1.0)), Ordering::Equal);
@@ -435,7 +435,7 @@
         for _ in 0..15 {
             sim.step();
         }
-        // T-1013 起 BSM 只经 M3 事件时钟交付（非 Ideal 圆内直投）：无 VSL 区 ⇒ 不记账广播。
+        // BSM 只经 M3 事件时钟交付（非 Ideal 圆内直投）：无 VSL 区 ⇒ 不记账广播。
         assert!(!sim.vsl.bsms.is_empty(), "phy_mac BSM 由事件时钟交付入缓存");
         assert_eq!(sim.last_bsm_sequence() as usize, sim.vsl.bsms.len(), "序号按到达序分配");
         assert!(!sim.vsl.rsu_has_broadcast, "无 VSL 有效区 ⇒ M3 RSU 周期拍不入队/不记账");
@@ -460,7 +460,7 @@
             DEFAULT_WIRELESS_SEED + 1,
             DEFAULT_SIM_SEED,
         );
-        // 前提（TD-291 / T-1022）：本场景无 VSL 有效区且无目标限速 ⇒ 无线种子只影响无线时序，
+        // 前提：本场景无 VSL 有效区且无目标限速 ⇒ 无线种子只影响无线时序，
         // 不触发 apply/clear 改车流轨迹；下方只比较车流轨迹字段（edge/lane/pos/speed）。
         assert!(!a.vsl.has_zone() && a.vsl.rsu_speed_limit_kmh.is_none(), "本测试前提：VSL 不可送达");
         for _ in 0..10 {
@@ -518,8 +518,8 @@
 
     #[test]
     fn production_source_has_no_unbounded_app_request_queue() {
-        // TD-289 / T-1020；T-1024 拆分后扫描全部生产子模块（测试模块自身不在扫描面）。
-        // 扫描前经 `src_scan::code_only` 掩掉注释/字符串（T-1029：注释里提到这两个名字不假红）；
+        // 扫描全部生产子模块（测试模块自身不在扫描面）。
+        // 扫描前经 `src_scan::code_only` 掩掉注释/字符串（注释里提到这两个名字不假红）；
         // 构造字符串避免本测试自己命中字面量（双保险）。
         let forbidden_field = ["app_", "requests"].concat();
         let forbidden_enum = ["App", "Request"].concat();
