@@ -56,7 +56,9 @@
 ### 2.3 `CODE_WIKI.md`
 
 - 机械标记的**宿主映射**以 `scripts/doc_sync.py` 的 `MARKER_FILES` 为准：`src_size` / `env_switch_count` /
-  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（按源文件分组，每项保留测试函数名与计数；行号不入持久清单，按需从源码/工具查询）。
+  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（摘要 = 按源文件计数表 +
+  「源文件 + 测试名」清单 `sha256` 指纹 + 总数；逐测试明细用 `python scripts/doc_sync.py --inventory`
+  按需输出、不入库；改名/增删/移动都会使指纹或计数漂移）。
 - 手改标记区会被 `--check` 判漂移；必须 `python scripts/doc_sync.py --write` 重算。
 - `tools_count` 的登记集合取 `CODE_WIKI.md` 与 `wiki/tools.md` 正文的并集，分别排除机械标记。主文档保留 §7 索引与计数，工具说明写入分册。
 - `env_switch_count` 的 `doc_switches()` 只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**
@@ -80,7 +82,7 @@
 ### 2.6 记录与写作文书约定（面向未来）
 
 - 普通批次 `DEV_LOG.md` 记录 **100–300 字**（复杂变更按需展开）；工单归档每批一行/要点，验证流水交 `DEV_LOG.md`。压缩/移出前**必须先逐字迁 `devlog/`**（私有文件无 Git 历史）。
-- **代码注释**只解释行为、源码依据、标定/兼容性约束、风险、为什么必须如此；**不记录工单号/批次/日期/搬移流水**（source basis 与测试可失败性说明不算工单流水）；公共函数保留契约/源码依据，类型签名已表达的不重述；写盘/并发/恢复须写清副作用与失败行为。
+- **代码注释**只解释行为、源码依据、标定/兼容性约束、风险、为什么必须如此；**不记录工单号/批次/日期/搬移流水**（source basis 与测试可失败性说明不算工单流水）；公共函数保留契约/源码依据，类型签名已表达的不重述；写盘/并发/恢复须写清副作用与失败行为。门禁 = `doc_sync --check` 的注释卫生段（`COMMENT_HISTORY_TOKEN_RE`）：以 `scripts/comment_history_baseline.json` 为存量基线，**只拦新增/增加的** `T-…`/`TD-…`/`批次 N`/日期历史标记；反引号内代码路径与 `§T-…`/`§TD-…` 源码坐标豁免；清理后可人工下调基线（`--print-comment-baseline` 打印当前计数）。
 - **测试**优先行为/业务不变量；不放宽或删除架构护栏；源码扫描测试应跳过注释/字符串（JS/Rust 等按语言规则）；注释措辞不是测试判据。
 - 保留历史原文（`devlog/` 归档）与 load-bearing 规则的例外：上述约定只约束**未来**写法，不回溯改写历史正文，也不得为压缩而删掉机械门禁依赖的锚点/副本。
 
@@ -97,7 +99,7 @@
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` / 测试地板副本一致性；先跑 `--self-test`；`--skip-runs-refs` / `--skip-private-docs` 供 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` / 测试地板副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；CI 无 `devlog/` 目录时跳过）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径与 `§` 坐标豁免）；先跑 `--self-test`；`--skip-runs-refs` / `--skip-private-docs` 供 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
 | `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 

@@ -232,8 +232,8 @@ cargo test --release                  # 全绿；**以下方机械标记区的�
 
 ### 机械标记：测试清单
 
-> [按文件查找测试](wiki/test-list.md)（`wiki/test-list.md`）。按源文件分组列出测试函数名与计数；行号不入持久清单（按需从源码/工具查询），避免注释/搬移造成清单机械位移。
-> 用 `python scripts/doc_sync.py --write` 从源码重建清单。
+> [测试清单摘要](wiki/test-list.md)（`wiki/test-list.md`）。按源文件给出 `#[test]` 计数与「源文件 + 测试名」清单指纹（`sha256`）；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（按需输出、不入库），避免长清单与注释/搬移造成机械位移。
+> 用 `python scripts/doc_sync.py --write` 从源码重建摘要。
 
 **M1 前基线（29 个，历史快照，用于读旧记录）**：那时**全部是纯函数**测试、无一构造仿真状态——
 `network.rs` 3 个（base64 解包解析 + 位置边界 `pos_within_road` 的闭区间四点与 `NaN` 各 1 个），

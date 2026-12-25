@@ -4,17 +4,20 @@
 只维护**机械标记**（可机器复算的事实），不生成任何叙述：
 
     src_size           src/ 各文件行数（CODE_WIKI.md §1）
-    test_list          测试函数清单（按文件分组、不记行号；CODE_WIKI.md §9）
+    test_list          测试清单摘要：按源文件计数 + 测试名清单指纹；明细按需用 --inventory
+                       （宿主 wiki/test-list.md；CODE_WIKI.md §9）
     env_switch_count   源码里的 `LS_*` 开关与文档登记的差异（CODE_WIKI.md §6）
     tools_count        tools/ 脚本数与文档登记的差异（CODE_WIKI.md §7）
 
-另有不做标记的**引用自检**：所有文档里反引号包住的仓库相对路径必须真实存在。
+另有不做标记的**引用自检**：所有文档里反引号包住的仓库相对路径必须真实存在；
+`devlog/` 下现存的每个 `.md` 卷必须显式登记在 `DOCS`（覆盖守卫，见 `check_docs_coverage`）。
 
 用法：
     python scripts/doc_sync.py --check     # 漂移则非零退出（收尾/CI 用）
     python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：跳过 gitignored 的 runs/ 引用存在性
     python scripts/doc_sync.py --self-test # 仅运行三段副本一致性自检
     python scripts/doc_sync.py --write     # 重算并写回机械标记
+    python scripts/doc_sync.py --inventory # 按需打印逐测试明细（不入库）
     python scripts/doc_sync.py --verbose   # 额外打印引用自检明细
 
 标记格式（写在 CODE_WIKI.md 里，``--write`` 会替换 begin/end 之间的内容）::
@@ -32,6 +35,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -59,24 +64,18 @@ MARKER_FILES = {
 }
 
 #: 会被扫描到的文档（README 只做导航，但仍校验它的链接）。
-#: 覆盖面 = 根 8 + `devlog/` 26（25 份归档 + INDEX）+ `reference/` 4 + `wiki/` 12 = **50**
-#: （`docgov2` 批次 2026-12-10 扩面；2026-12-15 批次 106 分卷后追加
-#: `devlog/2026-12-batches89-75.md` 与 `wiki/` 6 份新分卷；2026-12-16 批次 112 收口追加
-#: `devlog/2026-12-batches112-108.md`；2026-12-18 `/retro` #5/#6 补登 `devlog/2026-12-batches118-112.md`、
-#: 新增 `devlog/2026-12-batches125-119.md` / `reference/known-differences-1-20.md` / `wiki/constraints.md`；
-#: 2026-12-18 再新增 `reference/adr.md` / `wiki/switches.md`；批次 131 收尾新增
-#: `devlog/2026-12-batches130-128.md`；批次 132 收尾新增 `devlog/2026-12-batches132-131.md`；
-#: 批次 134 收尾新增 `devlog/2026-12-batches134-132.md`；批次 139 收尾新增 `devlog/2026-12-batches138-135.md`；
-#: 批次 203 收尾新增 `wiki/file-tree.md`）。
 #: **显式列举，不用 glob 动态发现**——动态发现会让「新增一份分卷文档」变成
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
+#: 覆盖面的单一规则：根 8 + `devlog/` 现存全部（含 `INDEX.md`）+ `reference/` 4 + `wiki/` 12。
+#: `devlog/` 的历史卷必须在下面逐份登记；漏登由 `check_docs_coverage` 报红
+#: （CI 干净克隆没有 `devlog/` 目录时跳过；2026-12-25 TD-306 全量补登记 27 份）。
 #: 新增分卷文档时必须在此显式追加一行。
 #:
 #: **标记区内引用不进入校验面**：本脚本的 `check_refs` 对每份文档先 `_strip_markers`
 #: 剥掉 `<!-- doc_sync:begin … end -->` 区块再取反引号引用。`wiki/test-list.md`
-#: 测试条目处于 `test_list` 标记区内 ⇒ 它的反引号路径被整块剥离，
-#: **一条都不进入校验面**。把它列进 `DOCS` 的价值是：它自身作为被引用文件
-#: （`CODE_WIKI.md §9` 等指向它）时仍可校验存在性；以及标记区外若新增叙述引用即被覆盖。
+#: 标记区内是摘要（按需明细走 `--inventory`），其反引号路径同样被整块剥离。
+#: 把它列进 `DOCS` 的价值是：它自身作为被引用文件（`CODE_WIKI.md §9` 等指向它）时
+#: 仍可校验存在性；以及标记区外若新增叙述引用即被覆盖。
 #: 校验面去重对/出现次数随文档演进，不再在注释里写死手工数字（2026-12-15 清理）。
 DOCS = (
     # 根 8
@@ -128,6 +127,36 @@ DOCS = (
     # devlog/ 私有历史归档（2026-12-25 T-1032：DEV_LOG/TO-TICKETS 与 TECH_DEBT/AGENTS 迁出段，因 100 KB 硬顶拆两卷）
     "devlog/2026-12-private-history.md",
     "devlog/2026-12-private-history-2.md",
+    # devlog/ 其余归档卷（2026-12-25 TD-306 全量补登记；此前 27 卷未列入 DOCS ⇒ 引用存在性未校验）
+    "devlog/2026-12-batches140-139.md",
+    "devlog/2026-12-batches145-141.md",
+    "devlog/2026-12-batches150-146.md",
+    "devlog/2026-12-batches157-151.md",
+    "devlog/2026-12-batches162-157.md",
+    "devlog/2026-12-batches165-163.md",
+    "devlog/2026-12-batches174-166.md",
+    "devlog/2026-12-batches182-175.md",
+    "devlog/2026-12-batches183.md",
+    "devlog/2026-12-batches187-184.md",
+    "devlog/2026-12-batches190-187.md",
+    "devlog/2026-12-batches198-191.md",
+    "devlog/2026-12-batches205-199.md",
+    "devlog/2026-12-batches223-218.md",
+    "devlog/2026-12-batches227-224.md",
+    "devlog/2026-12-batches228-227.md",
+    "devlog/2026-12-batches230-229.md",
+    "devlog/2026-12-techdebt-rolled.md",
+    "devlog/2026-12-tickets-batch141.md",
+    "devlog/2026-12-tickets-batch142.md",
+    "devlog/2026-12-tickets-batch143.md",
+    "devlog/2026-12-tickets-batches140-111.md",
+    "devlog/2026-12-tickets-batches166-144.md",
+    "devlog/2026-12-tickets-index-batch76.md",
+    "devlog/2026-12-tickets-index-batch77.md",
+    "devlog/2026-12-tickets-index-batches75-50.md",
+    "devlog/2026-12-tickets-index-batches80-78.md",
+    # devlog/ 项目事实历史归档（2026-12-25 批次 233 TD-304：PROJECT_REFERENCE §2.2/§2.3/§3/§5 历史取证）
+    "devlog/2026-12-project-reference-history.md",
     # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
@@ -157,6 +186,16 @@ SCAN_ROOTS = ("src/", "tools/", "scripts/", "bin/", "runs/")
 #: 干净克隆/CI 里它们不存在；`--skip-private-docs` 时跳过它们的引用校验与 G1 读取检查。
 PRIVATE_DOCS = frozenset({"AGENTS.md", "DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT.md"})
 
+#: 注释卫生：存量历史标记基线（相对仓库根）。只拦**新增/增加**的工单号/批次/日期标记；
+#: 清理后人工复核下调（删减不报错）；`--print-comment-baseline` 打印当前计数供人工比对。
+COMMENT_BASELINE_REL = "scripts/comment_history_baseline.json"
+
+#: 注释里的历史标记形态：`T-xxx`（含 `T-801-09a` 复合形）/ `TD-xxx` / `批次 N` / 日期。
+#: 反引号内代码路径（`T-719-probe.md` 等）与 `§T-…`/`§TD-…` 源码坐标在扫描前豁免。
+COMMENT_HISTORY_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:T-\d{2,4}(?:-\d{2,4}[A-Za-z]?)?[A-Za-z]?|TD-\d+)(?![A-Za-z0-9_])"
+    r"|批次\s*\d+[A-Za-z]?|20\d\d-\d\d-\d\d")
+
 
 class DocSync:
     """对单个仓库根做文档机械校验与标记写回。"""
@@ -175,6 +214,8 @@ class DocSync:
         self.ls_summary = ""
         #: 最近一次 `check_test_floor_consistency` 的判定面摘要行（供 CLI 成功时打印）。
         self.floor_summary = ""
+        #: 最近一次 `check_comment_hygiene` 的判定面摘要行（供 CLI 成功时打印）。
+        self.comment_summary = ""
 
     # ---------------------------------------------------------------- 采集
 
@@ -187,7 +228,7 @@ class DocSync:
         return out
 
     def tests(self) -> list[tuple[str, str]]:
-        """返回 `[(测试函数名, "文件:行号")]`（行号仅内部用来取文件分组；持久清单不写行号）。"""
+        """返回 `[(测试函数名, "文件:行号")]`（行号仅内部用来取文件分组；持久摘要不写行号）。"""
         out: list[tuple[str, str]] = []
         pat = re.compile(r"#\[test\]\s*\n\s*(?:async\s+)?fn\s+(\w+)")
         for p in sorted((self.root / "src").rglob("*.rs")):
@@ -197,6 +238,30 @@ class DocSync:
                 line = text[: m.start()].count("\n") + 1
                 out.append((m.group(1), f"{rel}:{line}"))
         return out
+
+    def test_inventory_digest(self, rows: list[tuple[str, str]]) -> str:
+        """测试名清单指纹：排序后的「源文件 + 测试名」行（含重复计数）的 SHA-256。
+
+        指纹覆盖**名字**而不只是计数 ⇒ 同名数量不变的改名、跨文件移动、同名替换都会漂移。
+        """
+        lines = sorted(f"{loc.rsplit(':', 1)[0]}\t{name}" for name, loc in rows)
+        return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+    def render_inventory(self) -> str:
+        """按源文件分组列出全部 `#[test]` 函数名（`--inventory` 按需输出，不入库）。"""
+        rows = self.tests()
+        if not rows:
+            return "_（当前没有测试）_\n"
+        lines = ["按源文件分组的 `#[test]` 函数名（按需明细；持久标记 `test_list` 只存计数摘要与指纹）。"]
+        previous = None
+        for test, location in rows:
+            path = location.rsplit(":", 1)[0]
+            if path != previous:
+                lines.extend(["", f"#### `{path}`", ""])
+                previous = path
+            lines.append(f"- `{test}`")
+        lines.extend(["", f"共 **{len(rows)}** 个测试。"])
+        return "\n".join(lines) + "\n"
 
     #: 开关名的正则。**末尾不能是下划线、也不能紧跟下划线**，否则文档里的通配写法
     #: （`LS_NO_*` / `LS_LC_*`）会被截断成 `LS_NO` / `LS_LC` 这类假开关名，造成假漂移。
@@ -262,15 +327,20 @@ class DocSync:
             rows = self.tests()
             if not rows:
                 return "_（当前没有测试）_"
-            # 行号不入持久清单（按需从源码/工具查询）：注释/搬移不应造成清单机械位移。
-            lines = ["按源文件分组列出 `#[test]` 函数名；行号不入持久清单（按需从源码/工具查询）。"]
-            previous = None
+            counts: dict[str, int] = {}
             for test, location in rows:
                 path = location.rsplit(":", 1)[0]
-                if path != previous:
-                    lines.extend(["", f"#### `{path}`", ""])
-                    previous = path
-                lines.append(f"- `{test}`")
+                counts[path] = counts.get(path, 0) + 1
+            lines = [
+                "摘要：按源文件列出 `#[test]` 计数；逐测试名明细按需运行 "
+                "`python scripts/doc_sync.py --inventory`（不入库）。",
+                f"清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`{self.test_inventory_digest(rows)}`。",
+                "",
+                "| 源文件 | 测试数 |",
+                "|---|---:|",
+            ]
+            lines += [f"| `{path}` | {n} |" for path, n in sorted(counts.items())]
+            lines.append(f"| **合计** | **{len(rows)}** |")
             lines.extend(["", f"共 **{len(rows)}** 个测试。"])
             return "\n".join(lines)
 
@@ -368,6 +438,7 @@ class DocSync:
             if actual != want:
                 problems.append(f"标记 `{name}` 漂移（跑 --write 重算）")
         problems += self.check_refs()
+        problems += self.check_docs_coverage()
         problems += self.check_text_hygiene()
         problems += self.check_symbol_refs()
         g1_problems, self.g1_summary = self.check_g1_consistency()
@@ -376,6 +447,8 @@ class DocSync:
         problems += ls_problems
         floor_problems, self.floor_summary = self.check_test_floor_consistency()
         problems += floor_problems
+        comment_problems, self.comment_summary = self.check_comment_hygiene()
+        problems += comment_problems
         return problems
 
     # ------------------------------------------------------------ LS_* 副本一致性
@@ -558,6 +631,25 @@ class DocSync:
                     problems.append(f"{doc}: 引用不存在 `{ref}`")
         return problems
 
+    def check_docs_coverage(self) -> list[str]:
+        """`devlog/` 下现存的每个 `.md` 卷都必须显式登记在 `DOCS`。
+
+        防「新归档卷漏登 ⇒ 引用存在性/文本卫生静默漏检」（TD-306 实测此前 27 卷未登）。
+        `DOCS` 仍是显式列举（不改成 glob 动态发现：新增卷必须经 review 显式登记）；
+        本检查只核对现存卷集合被 `DOCS` 覆盖。CI 干净克隆没有 `devlog/` 目录
+        （被 `.gitignore` 排除）⇒ 自然跳过；`--skip-private-docs` 下目录若在仍核对。
+        """
+        problems: list[str] = []
+        devlog = self.root / "devlog"
+        if not devlog.is_dir():
+            return problems
+        for path in sorted(devlog.glob("*.md")):
+            rel = f"devlog/{path.name}"
+            if rel not in DOCS:
+                problems.append(
+                    f"devlog 卷未登记进 DOCS: {rel}（新增/归档卷须在 scripts/doc_sync.py 的 DOCS 显式登记）")
+        return problems
+
     # ---------------------------------------------------- 文本卫生与符号引用
 
     #: 符号引用校验**不看**历史叙述文档：`devlog/` 归档与本地历程日志允许保留旧坐标
@@ -658,6 +750,155 @@ class DocSync:
                         f"{doc}: 符号引用 {raw} 在 `{rel}` 找不到 `{sym}` 的定义"
                         f"（符号可能已搬移/改名——改指针或删旧引用）")
         return problems
+
+    # ------------------------------------------------------------ 注释卫生（历史标记基线）
+
+    @staticmethod
+    def _rust_comments(text: str) -> list[tuple[int, str]]:
+        """按 Rust 词法取出全部注释（行/文档/块注释；跳过字符串、原始字符串、字符字面量）。
+
+        返回 `[(起始行号, 注释文本片段)]`；块注释按行拆开。只用来读注释——
+        字符串里的 `//` 或 `T-123` 不是注释、不进入历史标记统计；嵌套块注释按 Rust 规则配平。
+        """
+        out: list[tuple[int, str]] = []
+        i, n = 0, len(text)
+        while i < n:
+            c = text[i]
+            # 原始字符串 r"..." / r#"..."# / br#"..."# / cr#"..."#
+            if c in "rbc" and (i == 0 or not (text[i-1].isalnum() or text[i-1] == "_")):
+                j = i
+                if text[j] in "bc":
+                    j += 1
+                if j < n and text[j] == "r":
+                    j += 1
+                    hashes = 0
+                    while j < n and text[j] == "#":
+                        hashes += 1
+                        j += 1
+                    if j < n and text[j] == '"':
+                        end = '"' + "#" * hashes
+                        k = text.find(end, j + 1)
+                        i = n if k < 0 else k + len(end)
+                        continue
+            # 普通/字节/C 字符串
+            if c == '"' or (c in "bc" and (i == 0 or not (text[i-1].isalnum() or text[i-1] == "_"))
+                            and i + 1 < n and text[i+1] == '"'):
+                j = i + (2 if c in "bc" else 1)
+                while j < n:
+                    if text[j] == "\\":
+                        j += 2
+                        continue
+                    if text[j] == '"':
+                        j += 1
+                        break
+                    j += 1
+                i = j
+                continue
+            # 字符字面量（区别于生命周期 `'a`）
+            if c == "'":
+                j = i + 1
+                if j < n and text[j] == "\\":
+                    if text.startswith("\\u{", j):
+                        k = text.find("}", j)
+                        j2 = (k + 1) if k >= 0 else j + 2
+                        if j2 < n and text[j2] == "'":
+                            i = j2 + 1
+                            continue
+                    elif j + 2 < n and text[j+2] == "'":
+                        i = j + 3
+                        continue
+                elif j < n and text[j] != "'" and j + 1 < n and text[j+1] == "'":
+                    i = j + 2
+                    continue
+                i += 1
+                continue
+            # 行注释（含 /// 与 //!）
+            if c == "/" and i + 1 < n and text[i+1] == "/":
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                out.append((text.count("\n", 0, i) + 1, text[i:j]))
+                i = j
+                continue
+            # 块注释（含 /** 与 /*!；Rust 允许嵌套）
+            if c == "/" and i + 1 < n and text[i+1] == "*":
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if text.startswith("/*", j):
+                        depth += 1
+                        j += 2
+                    elif text.startswith("*/", j):
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                base = text.count("\n", 0, i) + 1
+                for off, seg in enumerate(text[i:j].split("\n")):
+                    out.append((base + off, seg))
+                i = j
+                continue
+            i += 1
+        return out
+
+    @classmethod
+    def _comment_history_tokens(cls, comment: str) -> list[str]:
+        """从一段注释提取历史标记；反引号内代码与 `§T-/§TD-` 源码坐标先屏蔽（豁免）。"""
+        masked = re.sub(r"`[^`\n]*`", lambda m: " " * len(m.group(0)), comment)
+        masked = re.sub(r"§\s*(?:T|TD)-\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?",
+                        lambda m: " " * len(m.group(0)), masked)
+        return [re.sub(r"\s+", " ", m.group(0))
+                for m in COMMENT_HISTORY_TOKEN_RE.finditer(masked)]
+
+    def comment_history_counts(self) -> dict[str, dict[str, int]]:
+        """扫描 `src/**/*.rs` 注释的历史标记计数：`{相对路径: {标记: 次数}}`。"""
+        out: dict[str, dict[str, int]] = {}
+        src = self.root / "src"
+        if not src.is_dir():
+            return out
+        for path in sorted(src.rglob("*.rs")):
+            counts: dict[str, int] = {}
+            for _line, comment in self._rust_comments(path.read_text(encoding="utf-8")):
+                for token in self._comment_history_tokens(comment):
+                    counts[token] = counts.get(token, 0) + 1
+            if counts:
+                out[path.relative_to(self.root).as_posix()] = dict(sorted(counts.items()))
+        return out
+
+    def comment_history_baseline(self) -> dict[str, dict[str, int]]:
+        """读存量基线；文件不存在按空基线（当前任何历史标记都算新增）。"""
+        path = self.root / COMMENT_BASELINE_REL
+        if not path.is_file():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {str(rel): {str(tok): int(n) for tok, n in toks.items()}
+                for rel, toks in raw.items()}
+
+    def check_comment_hygiene(self) -> tuple[list[str], str]:
+        """注释卫生阻断：相对基线，任何**新增/增加**的工单号/批次/日期历史标记即报错。
+
+        - 只拦新增（ratchet 方向向下）：基线登记存量，删减永不报错；清理后人工复核下调基线。
+        - 源码依据豁免：反引号内路径（`T-719-probe.md`）与 `§T-…`/`§TD-…` 坐标不计数。
+        - 只扫注释（Rust 词法剥离字符串/字符字面量）；字符串里的 `T-123` 不误报。
+        """
+        problems: list[str] = []
+        current = self.comment_history_counts()
+        baseline = self.comment_history_baseline()
+        for rel, tokens in current.items():
+            allowed = baseline.get(rel, {})
+            for token, n in tokens.items():
+                limit = allowed.get(token, 0)
+                if n > limit:
+                    problems.append(
+                        f"注释卫生：`{rel}` 注释出现新增历史标记 `{token}`（当前 {n} 次，基线 {limit} 次）；"
+                        f"普通注释不写工单号/批次/日期/搬移流水（DOCUMENTATION_STANDARDS.md §2.6），"
+                        f"源码依据请用反引号路径或 § 坐标（豁免）。")
+        base_total = sum(sum(v.values()) for v in baseline.values())
+        kept = sum(min(n, baseline.get(rel, {}).get(tok, 0))
+                   for rel, toks in current.items() for tok, n in toks.items())
+        dropped = base_total - kept
+        summary = (f"注释卫生（历史标记基线）：{len(current)} 个文件 / "
+                   f"{sum(sum(v.values()) for v in current.values())} 个标记"
+                   f"（基线 {base_total}" + (f"，较基线减少 {dropped}" if dropped else "") + "；超基线 0）")
+        return problems, summary
 
     # ---------------------------------------------------------------- G1 副本一致性
 
@@ -948,6 +1189,10 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--self-test", action="store_true", help="在临时仓库自检三段副本一致性")
     mode.add_argument("--write", action="store_true", help="重算并写回机械标记")
     mode.add_argument("--check", action="store_true", help="只校验，非零退出表示漂移")
+    ap.add_argument("--inventory", action="store_true",
+                    help="按需打印逐测试明细（按源文件分组的测试函数名；不写入任何文件）")
+    ap.add_argument("--print-comment-baseline", action="store_true",
+                    help="打印当前 src 注释历史标记计数（JSON；供人工复核更新 scripts/comment_history_baseline.json）")
     ap.add_argument("--verbose", action="store_true", help="打印引用自检明细")
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="跳过 `runs/` 引用存在性检查（供没有本地产物的 CI 干净克隆使用）")
@@ -956,7 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     args = ap.parse_args(argv)
 
-    if not args.write:
+    if not args.write and not args.inventory and not args.print_comment_baseline:
         status = _self_test()
         if args.self_test or status:
             return status
@@ -964,6 +1209,15 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root) if args.root else Path(__file__).resolve().parent.parent
     sync = DocSync(root, skip_runs_refs=args.skip_runs_refs,
                    skip_private_docs=args.skip_private_docs)
+    if args.inventory:
+        if not (root / "src").is_dir():
+            print(f"错误：找不到 {root / 'src'}", file=sys.stderr)
+            return 1
+        print(sync.render_inventory(), end="")
+        return 0
+    if args.print_comment_baseline:
+        print(json.dumps(sync.comment_history_counts(), ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
     if not sync.wiki.exists():
         print(f"错误：找不到 {sync.wiki}", file=sys.stderr)
         return 1
@@ -980,13 +1234,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 1
 
-    print("doc_sync: 通过（机械标记、引用、文本卫生与符号引用一致）")
+    print("doc_sync: 通过（机械标记、引用、devlog 覆盖、文本卫生、符号引用、注释卫生一致）")
     if sync.g1_summary:
         print(f"  {sync.g1_summary}")
     if sync.ls_summary:
         print(f"  {sync.ls_summary}")
     if sync.floor_summary:
         print(f"  {sync.floor_summary}")
+    if sync.comment_summary:
+        print(f"  {sync.comment_summary}")
     if args.verbose:
         print(f"  源码文件 {len(sync.src_files())} 个 / 测试 {len(sync.tests())} 个 / "
               f"开关 {len(sync.src_switches())} 个 / 工具 {len(sync.tools())} 个")

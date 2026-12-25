@@ -1,8 +1,9 @@
 """Regression tests for the two generated wiki indexes."""
 from __future__ import annotations
 
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -32,7 +33,7 @@ class TestWiki(TestCase):
             self.assertEqual(doc_sync.main(["--check"]), 1)
 
     def test_grouped_locations(self) -> None:
-        """Keep identically named functions in separate files and omit line numbers from the marker."""
+        """Marker is a per-file count summary + name digest; names are printed on demand."""
         with TemporaryDirectory() as temp:
             root = Path(temp)
             src = root / "src"
@@ -43,19 +44,41 @@ class TestWiki(TestCase):
             (src / "a.rs").write_text(sample + "#[test]\nasync fn other() {}", encoding="utf8")
             (src / "b.rs").write_text("\n" + sample, encoding="utf8")
             listing = sync.render("test_list")
-            self.assertIn("行号不入持久清单", listing)
-            self.assertIn("#### `src/a.rs`\n\n- `same`\n- `other`", listing)
-            self.assertIn("#### `src/b.rs`\n\n- `same`", listing)
+            self.assertIn("摘要：按源文件列出 `#[test]` 计数", listing)
+            self.assertIn("| `src/a.rs` | 2 |", listing)
+            self.assertIn("| `src/b.rs` | 1 |", listing)
+            self.assertIn("| **合计** | **3** |", listing)
             self.assertIn("共 **3** 个测试", listing)
-            self.assertNotIn("1 `same`", listing)
-            self.assertNotIn("2 `same`", listing)
-            # 注释/空行移动行号不应改变持久清单
+            self.assertIn("清单指纹", listing)
+            # 逐测试名只在 --inventory 明细里，不进入持久标记
+            self.assertNotIn("- `same`", listing)
+            inventory = sync.render_inventory()
+            self.assertIn("#### `src/a.rs`\n\n- `same`\n- `other`", inventory)
+            self.assertIn("#### `src/b.rs`\n\n- `same`", inventory)
+            self.assertIn("共 **3** 个测试", inventory)
+            # 注释/空行移动行号不应改变摘要或明细
             (src / "a.rs").write_text(
                 "// shifted\n" + sample + "#[test]\nasync fn other() {}", encoding="utf8")
             self.assertEqual(sync.render("test_list"), listing)
+            self.assertEqual(sync.render_inventory(), inventory)
+            # 测试声明顺序变化（集合不变）不漂移
+            (src / "a.rs").write_text(
+                "#[test]\nasync fn other() {}\n#[test]\nfn same() {}", encoding="utf8")
+            self.assertEqual(sync.render("test_list"), listing)
+
+    def test_inventory_cli(self) -> None:
+        """--inventory prints the detailed names on demand and writes nothing."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "src").mkdir()
+            (root / "src/a.rs").write_text("#[test]\nfn demo() {}\n", encoding="utf8")
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(doc_sync.main(["--inventory", "--root", str(root)]), 0)
+            self.assertIn("#### `src/a.rs`\n\n- `demo`", out.getvalue())
+            self.assertFalse((root / "wiki").exists())
 
     def test_test_list_marker_catches_name_changes(self) -> None:
-        """Renaming/adding/removing tests changes the marker and is caught by check()."""
+        """Renaming/adding/removing tests changes the marker or digest and is caught by check()."""
         with TemporaryDirectory() as temp:
             root = Path(temp)
             src = root / "src"
@@ -76,6 +99,8 @@ class TestWiki(TestCase):
                 ("#[test]\nfn renamed() {}\n", "rename"),
                 ("#[test]\nfn same() {}\n#[test]\nfn extra() {}\n", "add"),
                 ("#[test]\nfn other() {}\n", "remove"),
+                ("#[test]\nfn same() {}\n#[test]\nfn same() {}\n", "duplicate"),
+                ("#[test]\nfn same() {}\n#[test]\nfn moved() {}\n", "move-in"),
             ):
                 source.write_text(change, encoding="utf8")
                 problems = sync.check()
@@ -102,3 +127,88 @@ class TestWiki(TestCase):
             volume.write_text(generated + " tools/a.py tools/b.ps1", encoding="utf8")
             self.assertEqual(sync.documented_tools(), {"a.py", "b.ps1"})
             self.assertNotIn("缺少文档 wiki/tools.md", sync.check_refs())
+
+    def test_docs_coverage_guard(self) -> None:
+        """Every existing devlog volume must be registered in DOCS; absent dir is skipped."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            sync = DocSync(root)
+            self.assertEqual(sync.check_docs_coverage(), [])
+            (root / "devlog").mkdir()
+            (root / "devlog/2026-12-new-volume.md").write_text("x", encoding="utf8")
+            problems = sync.check_docs_coverage()
+            self.assertEqual(len(problems), 1)
+            self.assertIn("devlog 卷未登记进 DOCS: devlog/2026-12-new-volume.md", problems[0])
+            rel = "devlog/2026-12-new-volume.md"
+            with patch.object(doc_sync, "DOCS", doc_sync.DOCS + (rel,)):
+                self.assertEqual(sync.check_docs_coverage(), [])
+
+    def test_repo_devlog_volumes_registered(self) -> None:
+        """The real repo's devlog volumes are all registered (skipped in clean clones without devlog)."""
+        repo = Path(__file__).resolve().parent.parent
+        devlog = repo / "devlog"
+        if not devlog.is_dir():
+            self.skipTest("clean clone has no gitignored devlog/")
+        missing = [f"devlog/{p.name}" for p in sorted(devlog.glob("*.md"))
+                   if f"devlog/{p.name}" not in doc_sync.DOCS]
+        self.assertEqual(missing, [])
+
+    def test_comment_hygiene_blocks_only_new_markers(self) -> None:
+        """Baseline grandfathers old markers; strings, backticked paths, and § coords are exempt."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "src").mkdir()
+            (root / "scripts").mkdir()
+            baseline = root / doc_sync.COMMENT_BASELINE_REL
+            baseline.write_text(json.dumps({"src/a.rs": {"T-100": 1, "TD-7": 1}}), encoding="utf8")
+            source = root / "src/a.rs"
+            source.write_text(
+                "/// 旧引用 T-100 与 TD-7。\n"
+                "/// 源码依据 `T-999-probe.md` 与 §TD-90 不算。\n"
+                "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
+                "fn f() {}\n",
+                encoding="utf8",
+            )
+            sync = DocSync(root)
+            problems, summary = sync.check_comment_hygiene()
+            self.assertEqual(problems, [])
+            self.assertIn("2 个标记", summary)
+            # 新增不同工单号 / 重复既有工单号 / 批次 / 日期 → 都阻断
+            for added, token in (
+                ("// T-200 新增\n", "T-200"),
+                ("// 再提 T-100\n", "T-100"),
+                ("// 批次 9 补测\n", "批次 9"),
+                ("// 2026-01-01 实测\n", "2026-01-01"),
+                ("/* 块注释 T-300 */\n", "T-300"),
+            ):
+                source.write_text("/// 旧引用 T-100 与 TD-7。\n"
+                                  "/// 源码依据 `T-999-probe.md` 与 §TD-90 不算。\n"
+                                  "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
+                                  "fn f() {}\n" + added, encoding="utf8")
+                problems, _ = sync.check_comment_hygiene()
+                self.assertTrue(any(token in p and "注释卫生" in p for p in problems),
+                                f"{added!r} should be blocked: {problems}")
+            # 字符串内容、反引号路径与 § 坐标豁免；删减既有标记不报错
+            source.write_text(
+                "/// 旧引用 TD-7。\n"
+                "/// 源码依据 `T-999-probe.md` 与 §TD-90、§T-801-09a。\n"
+                "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
+                "/// 新源码依据 `Foo.java:12`（无历史标记）。\n"
+                "fn f() {}\n",
+                encoding="utf8",
+            )
+            problems, summary = sync.check_comment_hygiene()
+            self.assertEqual(problems, [])
+            self.assertIn("较基线减少 1", summary)
+            # 缺基线文件 ⇒ 按空基线：存量标记会被拦（不允许静默无门禁）
+            baseline.unlink()
+            problems, _ = sync.check_comment_hygiene()
+            self.assertTrue(any("TD-7" in p for p in problems))
+
+    def test_repo_comment_hygiene_baseline(self) -> None:
+        """The real repo passes the comment hygiene ratchet against its committed baseline."""
+        repo = Path(__file__).resolve().parent.parent
+        if not (repo / "src").is_dir():
+            self.skipTest("no src/")
+        problems, _summary = DocSync(repo).check_comment_hygiene()
+        self.assertEqual(problems, [])
