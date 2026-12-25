@@ -126,10 +126,10 @@
         config.validate().unwrap();
         let plan = config.plan_json("exp");
         let defaults = plan_defaults();
-        assert_eq!(plan["schema_version"], defaults["schema_version"]);
-        assert_eq!(plan["template"], defaults["template"]);
-        assert_eq!(plan["engine"], defaults["engine"]);
-        assert_eq!(plan["timing"], defaults["timing"]);
+        assert_eq!(plan["schema_version"], json!(defaults.schema_version));
+        assert_eq!(plan["template"], json!(defaults.template.as_str()));
+        assert_eq!(plan["engine"], json!(defaults.engine.as_str()));
+        assert_eq!(plan["timing"], defaults.timing.to_json());
         assert_eq!(plan["engine"], "rust");
         assert_eq!(plan["timing"]["max_sim_time"], 3600);
         assert_eq!(plan["timing"]["fixed"], true);
@@ -159,6 +159,53 @@
         let mut bad = config.clone();
         bad.output_dir = "   ".into();
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn plan_defaults_parse_is_cached_and_typed() {
+        let defaults = plan_defaults();
+        assert_eq!(defaults.schema_version, 1);
+        assert_eq!(defaults.engine, "rust");
+        assert_eq!(defaults.demands, vec![75, 100, 125]);
+        assert_eq!(defaults.speeds, vec![60, 70, 80, 90, 100, 108], "解析时排序（与旧 default_speeds 一致）");
+        assert_eq!(
+            defaults.seeds,
+            vec!["default".to_string(), "7".to_string(), "17".to_string()]
+        );
+        assert_eq!(defaults.repeats, IntBound { min: 1, max: 20 });
+        assert_eq!(defaults.client_seed, IntBound { min: 0, max: 4294967295 });
+        assert_eq!(defaults.port_min, 1024);
+        assert_eq!(defaults.timing.time_step, 0.1);
+        assert_eq!(defaults.timing.max_sim_time, 3600);
+        assert!(defaults.timing.fixed);
+        assert!(std::ptr::eq(plan_defaults(), plan_defaults()), "OnceLock 只解析一次");
+    }
+
+    #[test]
+    fn plan_defaults_parse_rejects_invalid_defaults() {
+        let base: Value = serde_json::from_str(PLAN_DEFAULTS_JSON).unwrap();
+        let check_err = |mutate: &dyn Fn(&mut Value), expected: &str| {
+            let mut bad = base.clone();
+            mutate(&mut bad);
+            let err = PlanDefaults::parse(&bad.to_string()).expect_err(expected);
+            assert!(err.contains(expected), "期望错误含 {expected:?}，实得 {err:?}");
+        };
+        assert!(PlanDefaults::parse("{").is_err(), "非法 JSON 必须报错");
+        check_err(&|v| {
+            v.as_object_mut().unwrap().remove("seeds");
+        }, "plan_defaults.seeds");
+        check_err(&|v| v["repeats"]["max"] = json!(0), "不能大于 max");
+        check_err(&|v| v["speeds"] = json!([108, "fast"]), "必须是整数");
+        check_err(&|v| v["seeds"] = json!([7]), "必须是字符串");
+        check_err(&|v| v["port_min"] = json!(0), "port_min");
+        check_err(&|v| v["engine"] = json!("go"), "必须出现在 engines");
+        check_err(&|v| v["schema_version"] = json!(2), "schema_version");
+        check_err(&|v| v["timing"]["time_step"] = json!(0), "time_step");
+        check_err(&|v| v["timing"]["fixed"] = json!(false), "fixed");
+        check_err(&|v| v["timing"]["preheat"] = json!(-1), "preheat");
+        check_err(&|v| v["timing"]["extra"] = json!(1), "恰含字段");
+        check_err(&|v| v["speeds"] = json!([108, 108]), "不得有重复项");
+        check_err(&|v| v["engines"] = json!([]), "不能为空");
     }
 
     #[test]

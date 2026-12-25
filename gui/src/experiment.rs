@@ -25,66 +25,252 @@ use serde_json::{Value, json};
 
 const PLAN_DEFAULTS_JSON: &str = include_str!("../../benchmarks/vsl/plan_defaults.json");
 
-fn plan_defaults() -> &'static Value {
-    static DEFAULTS: OnceLock<Value> = OnceLock::new();
-    DEFAULTS.get_or_init(|| {
-        serde_json::from_str(PLAN_DEFAULTS_JSON)
-            .expect("benchmarks/vsl/plan_defaults.json 必须是合法 JSON")
-    })
+/// 整数下/上界（`plan_defaults.json` 的 `{min, max}`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IntBound {
+    min: i64,
+    max: i64,
 }
 
-fn int_list(key: &str) -> Vec<i32> {
-    plan_defaults()[key]
-        .as_array()
-        .unwrap_or_else(|| panic!("plan_defaults.{key} 必须是数组"))
-        .iter()
-        .map(|value| value.as_i64().expect("plan_defaults 选项必须是整数") as i32)
-        .collect()
+/// 冻结时序（`plan_defaults.json` 的 `timing`；与 `plan_contract.validate_timing` 同源）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TimingDefaults {
+    time_step: f64,
+    preheat: i64,
+    ctr_period: i64,
+    max_sim_time: i64,
+    throughput_edge: i64,
+    init_speed: i64,
+    fixed: bool,
 }
 
-fn default_demands() -> Vec<i32> {
-    int_list("demands")
+impl TimingDefaults {
+    fn parse(value: &Value) -> Result<Self, String> {
+        const FIELDS: [&str; 7] = [
+            "time_step",
+            "preheat",
+            "ctr_period",
+            "max_sim_time",
+            "throughput_edge",
+            "init_speed",
+            "fixed",
+        ];
+        let obj = value.as_object().ok_or_else(|| "plan_defaults.timing 必须是对象".to_string())?;
+        if obj.len() != FIELDS.len() {
+            return Err(format!("plan_defaults.timing 必须恰含字段 {FIELDS:?}"));
+        }
+        let field = |name: &str| {
+            obj.get(name)
+                .ok_or_else(|| format!("缺少字段 plan_defaults.timing.{name}"))
+        };
+        let time_step = field("time_step")?
+            .as_f64()
+            .ok_or_else(|| "plan_defaults.timing.time_step 必须是数字".to_string())?;
+        if !time_step.is_finite() || time_step <= 0.0 {
+            return Err(format!("plan_defaults.timing.time_step 必须为正有限数（实际 {time_step}）"));
+        }
+        let int = |name: &str| -> Result<i64, String> {
+            field(name)?
+                .as_i64()
+                .ok_or_else(|| format!("plan_defaults.timing.{name} 必须是整数"))
+        };
+        let preheat = int("preheat")?;
+        let ctr_period = int("ctr_period")?;
+        let max_sim_time = int("max_sim_time")?;
+        let throughput_edge = int("throughput_edge")?;
+        let init_speed = int("init_speed")?;
+        if preheat < 0 || ctr_period <= 0 || max_sim_time <= 0 || throughput_edge <= 0 || init_speed <= 0 {
+            return Err(
+                "plan_defaults.timing 必须满足 preheat>=0、ctr_period/max_sim_time/throughput_edge/init_speed>0"
+                    .to_string(),
+            );
+        }
+        let fixed = field("fixed")?
+            .as_bool()
+            .ok_or_else(|| "plan_defaults.timing.fixed 必须是布尔值".to_string())?;
+        if !fixed {
+            return Err("plan_defaults.timing.fixed 必须为 true（冻结时序）".to_string());
+        }
+        Ok(Self { time_step, preheat, ctr_period, max_sim_time, throughput_edge, init_speed, fixed })
+    }
+
+    fn to_json(self) -> Value {
+        json!({
+            "time_step": self.time_step,
+            "preheat": self.preheat,
+            "ctr_period": self.ctr_period,
+            "max_sim_time": self.max_sim_time,
+            "throughput_edge": self.throughput_edge,
+            "init_speed": self.init_speed,
+            "fixed": self.fixed,
+        })
+    }
 }
 
-fn default_speeds() -> Vec<i32> {
-    let mut values = int_list("speeds");
-    values.sort_unstable();
-    values
+/// 一次解析 + 校验后的 `plan_defaults.json`（GUI 侧唯一默认值/边界 owner，TD-301 / T-1027）。
+#[derive(Debug, Clone, PartialEq)]
+struct PlanDefaults {
+    schema_version: i64,
+    template: String,
+    engine: String,
+    engines: Vec<String>,
+    speeds: Vec<i32>,
+    demands: Vec<i32>,
+    seeds: Vec<String>,
+    repeats: IntBound,
+    client_seed: IntBound,
+    jobs: IntBound,
+    port_min: i64,
+    timing: TimingDefaults,
 }
 
-fn default_seeds() -> Vec<&'static str> {
-    plan_defaults()["seeds"]
-        .as_array()
-        .expect("plan_defaults.seeds 必须是数组")
-        .iter()
-        .map(|value| value.as_str().expect("plan_defaults.seeds 项必须是字符串"))
-        .collect()
+impl PlanDefaults {
+    fn parse(text: &str) -> Result<Self, String> {
+        let root: Value =
+            serde_json::from_str(text).map_err(|err| format!("JSON 解析失败：{err}"))?;
+        let obj = root.as_object().ok_or_else(|| "根必须是 JSON 对象".to_string())?;
+        let field = |name: &str| {
+            obj.get(name).ok_or_else(|| format!("缺少字段 plan_defaults.{name}"))
+        };
+        let int = |name: &str| -> Result<i64, String> {
+            field(name)?
+                .as_i64()
+                .ok_or_else(|| format!("plan_defaults.{name} 必须是整数"))
+        };
+        let string = |name: &str| -> Result<String, String> {
+            let value = field(name)?
+                .as_str()
+                .ok_or_else(|| format!("plan_defaults.{name} 必须是字符串"))?;
+            if value.trim().is_empty() {
+                return Err(format!("plan_defaults.{name} 不能为空"));
+            }
+            Ok(value.to_string())
+        };
+        let string_list = |name: &str| -> Result<Vec<String>, String> {
+            let arr = field(name)?
+                .as_array()
+                .ok_or_else(|| format!("plan_defaults.{name} 必须是数组"))?;
+            if arr.is_empty() {
+                return Err(format!("plan_defaults.{name} 不能为空"));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for (index, value) in arr.iter().enumerate() {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| format!("plan_defaults.{name}[{index}] 必须是字符串"))?;
+                if text.trim().is_empty() {
+                    return Err(format!("plan_defaults.{name}[{index}] 不能为空"));
+                }
+                out.push(text.to_string());
+            }
+            let mut sorted = out.clone();
+            sorted.sort();
+            sorted.dedup();
+            if sorted.len() != out.len() {
+                return Err(format!("plan_defaults.{name} 不得有重复项"));
+            }
+            Ok(out)
+        };
+        let int_list = |name: &str| -> Result<Vec<i32>, String> {
+            let arr = field(name)?
+                .as_array()
+                .ok_or_else(|| format!("plan_defaults.{name} 必须是数组"))?;
+            if arr.is_empty() {
+                return Err(format!("plan_defaults.{name} 不能为空"));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for (index, value) in arr.iter().enumerate() {
+                let number = value
+                    .as_i64()
+                    .ok_or_else(|| format!("plan_defaults.{name}[{index}] 必须是整数"))?;
+                let number = i32::try_from(number)
+                    .map_err(|_| format!("plan_defaults.{name}[{index}] 超出 i32 范围：{number}"))?;
+                out.push(number);
+            }
+            let mut sorted = out.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            if sorted.len() != out.len() {
+                return Err(format!("plan_defaults.{name} 不得有重复项"));
+            }
+            Ok(out)
+        };
+        let bound = |name: &str| -> Result<IntBound, String> {
+            let value = field(name)?;
+            let map = value
+                .as_object()
+                .ok_or_else(|| format!("plan_defaults.{name} 必须是 {{min, max}} 对象"))?;
+            let min = map
+                .get("min")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| format!("plan_defaults.{name}.min 必须是整数"))?;
+            let max = map
+                .get("max")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| format!("plan_defaults.{name}.max 必须是整数"))?;
+            if min > max {
+                return Err(format!("plan_defaults.{name}.min 不能大于 max（{min} > {max}）"));
+            }
+            Ok(IntBound { min, max })
+        };
+
+        let schema_version = int("schema_version")?;
+        if schema_version != 1 {
+            return Err(format!("plan_defaults.schema_version 必须为 1（实际 {schema_version}）"));
+        }
+        let template = string("template")?;
+        let engine = string("engine")?;
+        let engines = string_list("engines")?;
+        if !engines.iter().any(|candidate| candidate == &engine) {
+            return Err(format!("plan_defaults.engine {engine:?} 必须出现在 engines 中"));
+        }
+        let mut speeds = int_list("speeds")?;
+        speeds.sort_unstable();
+        let demands = int_list("demands")?;
+        let seeds = string_list("seeds")?;
+        let repeats = bound("repeats")?;
+        let client_seed = bound("client_seed")?;
+        let jobs = bound("jobs")?;
+        let port_min = int("port_min")?;
+        if !(1..=65535).contains(&port_min) {
+            return Err(format!("plan_defaults.port_min 必须在 1..=65535（实际 {port_min}）"));
+        }
+        let timing = TimingDefaults::parse(field("timing")?)?;
+        Ok(Self {
+            schema_version,
+            template,
+            engine,
+            engines,
+            speeds,
+            demands,
+            seeds,
+            repeats,
+            client_seed,
+            jobs,
+            port_min,
+            timing,
+        })
+    }
 }
 
-fn int_bound(name: &str) -> (i64, i64) {
-    let bound = &plan_defaults()[name];
-    (
-        bound["min"].as_i64().unwrap_or_else(|| panic!("plan_defaults.{name}.min 必须是整数")),
-        bound["max"].as_i64().unwrap_or_else(|| panic!("plan_defaults.{name}.max 必须是整数")),
-    )
-}
-
-fn port_min() -> i64 {
-    plan_defaults()["port_min"]
-        .as_i64()
-        .expect("plan_defaults.port_min 必须是整数")
+fn plan_defaults() -> &'static PlanDefaults {
+    static DEFAULTS: OnceLock<Result<PlanDefaults, String>> = OnceLock::new();
+    match DEFAULTS.get_or_init(|| PlanDefaults::parse(PLAN_DEFAULTS_JSON)) {
+        Ok(defaults) => defaults,
+        Err(err) => panic!("benchmarks/vsl/plan_defaults.json 非法：{err}"),
+    }
 }
 
 fn timing_label() -> String {
-    let timing = &plan_defaults()["timing"];
+    let timing = &plan_defaults().timing;
     format!(
         "预热 {} s · 步长 {} s · 控制周期 {} s · 总时长 {} s · 统计出口 路段 {} · 初速 {} km/h",
-        timing["preheat"],
-        timing["time_step"],
-        timing["ctr_period"],
-        timing["max_sim_time"],
-        timing["throughput_edge"],
-        timing["init_speed"],
+        timing.preheat,
+        timing.time_step,
+        timing.ctr_period,
+        timing.max_sim_time,
+        timing.throughput_edge,
+        timing.init_speed,
     )
 }
 
@@ -104,10 +290,11 @@ pub struct ExperimentConfig {
 
 impl Default for ExperimentConfig {
     fn default() -> Self {
+        let defaults = plan_defaults();
         Self {
-            demands: default_demands(),
-            speeds: default_speeds(),
-            seeds: default_seeds().into_iter().map(str::to_string).collect(),
+            demands: defaults.demands.clone(),
+            speeds: defaults.speeds.clone(),
+            seeds: defaults.seeds.clone(),
             python_seed: 42,
             demand_seed: "default".to_string(),
             repeats: 1,
@@ -126,29 +313,30 @@ impl ExperimentConfig {
 
     /// 本地校验；输出中文错误串，不触碰文件系统。
     pub fn validate(&self) -> Result<(), String> {
+        let defaults = plan_defaults();
         if self.demands.is_empty() {
             return Err("至少选择一个需求倍率".into());
         }
-        let demands = default_demands();
-        if self.demands.iter().any(|d| !demands.contains(d)) {
-            return Err(format!("需求倍率只能是 {}", demands.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" / ")));
+        if self.demands.iter().any(|d| !defaults.demands.contains(d)) {
+            return Err(format!(
+                "需求倍率只能是 {}",
+                defaults.demands.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" / ")
+            ));
         }
         if self.speeds.is_empty() {
             return Err("至少选择一个限速档位".into());
         }
-        let speeds = default_speeds();
-        if self.speeds.iter().any(|v| !speeds.contains(v)) {
+        if self.speeds.iter().any(|v| !defaults.speeds.contains(v)) {
             return Err(format!(
                 "限速档位只能是 {} km/h",
-                speeds.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("/")
+                defaults.speeds.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("/")
             ));
         }
         if self.seeds.is_empty() {
             return Err("至少选择一个交互种子".into());
         }
-        let seeds = default_seeds();
-        if self.seeds.iter().any(|s| !seeds.contains(&s.as_str())) {
-            return Err(format!("交互种子只能是 {}", seeds.join(" / ")));
+        if self.seeds.iter().any(|s| !defaults.seeds.contains(s)) {
+            return Err(format!("交互种子只能是 {}", defaults.seeds.join(" / ")));
         }
         for (label, list) in [("需求", &self.demands), ("限速", &self.speeds)] {
             let mut seen = std::collections::BTreeSet::new();
@@ -156,19 +344,19 @@ impl ExperimentConfig {
                 return Err(format!("{label}存在重复选择"));
             }
         }
-        let (repeat_min, repeat_max) = int_bound("repeats");
+        let IntBound { min: repeat_min, max: repeat_max } = defaults.repeats;
         if (self.repeats as i64) < repeat_min || (self.repeats as i64) > repeat_max {
             return Err(format!("重复数须在 {repeat_min}..{repeat_max}"));
         }
-        let (seed_min, seed_max) = int_bound("client_seed");
+        let IntBound { min: seed_min, max: seed_max } = defaults.client_seed;
         if self.python_seed < seed_min || self.python_seed > seed_max {
             return Err(format!("Python 种子须在 {seed_min}..={seed_max}"));
         }
-        let (jobs_min, jobs_max) = int_bound("jobs");
+        let IntBound { min: jobs_min, max: jobs_max } = defaults.jobs;
         if (self.jobs as i64) < jobs_min || (self.jobs as i64) > jobs_max {
             return Err(format!("并发上限须在 {jobs_min}..{jobs_max}"));
         }
-        let port_min = port_min();
+        let port_min = defaults.port_min;
         if (self.port as i64) < port_min {
             return Err(format!("端口须 ≥ {port_min}"));
         }
@@ -187,17 +375,17 @@ impl ExperimentConfig {
     pub fn plan_json(&self, experiment_id: &str) -> Value {
         let defaults = plan_defaults();
         json!({
-            "schema_version": defaults["schema_version"],
+            "schema_version": defaults.schema_version,
             "experiment_id": experiment_id,
-            "template": defaults["template"],
-            "engine": defaults["engine"],
+            "template": defaults.template,
+            "engine": defaults.engine,
             "demands": self.demands,
             "seeds": self.seeds,
             "speeds": self.speeds,
             "repeats": self.repeats,
             "client_seed": self.python_seed,
             "demand_seed": self.demand_seed,
-            "timing": defaults["timing"],
+            "timing": defaults.timing.to_json(),
         })
     }
 }
@@ -946,13 +1134,11 @@ impl ExperimentPanel {
         let mut cancel_requested = false;
         let mut retry_requested = false;
         let mut open_requested = false;
-        let demands = default_demands();
-        let speeds = default_speeds();
-        let seeds = default_seeds();
-        let (seed_min, seed_max) = int_bound("client_seed");
-        let (repeat_min, repeat_max) = int_bound("repeats");
-        let (jobs_min, jobs_max) = int_bound("jobs");
-        let port_min = port_min();
+        let defaults = plan_defaults();
+        let IntBound { min: seed_min, max: seed_max } = defaults.client_seed;
+        let IntBound { min: repeat_min, max: repeat_max } = defaults.repeats;
+        let IntBound { min: jobs_min, max: jobs_max } = defaults.jobs;
+        let port_min = defaults.port_min;
         egui::Window::new("实验任务")
             .open(&mut open)
             .collapsible(false)
@@ -963,27 +1149,27 @@ impl ExperimentPanel {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("需求倍率");
-                    for value in demands {
-                        let selected = self.config.demands.contains(&value);
+                    for value in &defaults.demands {
+                        let selected = self.config.demands.contains(value);
                         if ui.selectable_label(selected, format!("{value}%")).clicked() {
-                            toggle_i32(&mut self.config.demands, value);
+                            toggle_i32(&mut self.config.demands, *value);
                         }
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label("限速档位");
-                    for value in speeds {
-                        let selected = self.config.speeds.contains(&value);
+                    for value in &defaults.speeds {
+                        let selected = self.config.speeds.contains(value);
                         if ui.selectable_label(selected, format!("{value} km/h")).clicked() {
-                            toggle_i32(&mut self.config.speeds, value);
+                            toggle_i32(&mut self.config.speeds, *value);
                         }
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label("交互种子");
-                    for value in seeds {
+                    for value in &defaults.seeds {
                         let selected = self.config.seeds.iter().any(|s| s == value);
-                        if ui.selectable_label(selected, value).clicked() {
+                        if ui.selectable_label(selected, value.as_str()).clicked() {
                             toggle_seed(&mut self.config.seeds, value);
                         }
                     }
@@ -1109,8 +1295,10 @@ fn toggle_seed(list: &mut Vec<String>, value: &str) {
         list.remove(pos);
     } else {
         list.push(value.to_string());
-        let seed_order = default_seeds();
-        let order = |seed: &str| seed_order.iter().position(|s| *s == seed).unwrap_or(99);
+        let seed_order = &plan_defaults().seeds;
+        let order = |seed: &str| {
+            seed_order.iter().position(|candidate| candidate.as_str() == seed).unwrap_or(99)
+        };
         list.sort_by_key(|s| order(s));
     }
 }
