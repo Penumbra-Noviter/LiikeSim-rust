@@ -12,6 +12,25 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 259（2026-12-26）—— 框选节点批量拖拽（T-1063，缩小范围）
+
+基线 `fad8771`；提交见 `git log --grep T-1063`。
+
+**实现**
+- `gui/src/road_editor.rs::move_nodes_linked(&[(i32,f64,f64)])`：同一世界增量逐个 `session.move_node_linked`，任一失败恢复快照并记录错误；成功标脏并合入一次撤销步。
+- `gui/src/app.rs`：拖拽起点落在框选节点内时 `node_batch_drag=true`，拖拽中把同一 delta 应用到全部 `node_box_selected`；松开/异常结束清标志。普通单节点拖拽不变。
+- 画布绘制新路段/几何未做，拆 T-1064。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 296 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1063/final-gate.txt` |
+
+**否证清单 / 边界**
+- 批量拖拽未新增独立单测（现有 GUI 全绿，路径复用单节点联动测试覆盖的 `move_node_linked`）；失败回滚基于会话快照。
+- 不改模型/协议/G1；画布绘制未做。
+
 ## 批次 258（2026-12-26）—— 节点框选高亮（T-1061，缩小范围）
 
 基线 `f30ed0c`；提交见 `git log --grep T-1061`。用户选择先做节点框选高亮；批量拖拽/画布绘制拆 T-1063。

@@ -295,6 +295,8 @@ pub struct GuiApp {
     node_box: Option<(egui::Pos2, egui::Pos2)>,
     /// 框选高亮的节点号（按升序；只读选择，不联动移动/删除）。
     node_box_selected: Vec<i32>,
+    /// 当前节点拖拽是否批量移动 `node_box_selected` 中的全部节点。
+    node_batch_drag: bool,
     /// NMV 最近位置轨迹（按 id，最多 `NMV_TRAIL_LEN` 点；epoch 变化清空）。
     nmv_trails: std::collections::HashMap<i32, Vec<[f64; 2]>>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
@@ -424,6 +426,7 @@ impl GuiApp {
             node_drag: None,
             node_box: None,
             node_box_selected: Vec::new(),
+            node_batch_drag: false,
             nmv_trails: std::collections::HashMap::new(),
             events: EventLog::default(),
             bottom_tab: BottomTab::default(),
@@ -1257,6 +1260,7 @@ impl GuiApp {
                     ) {
                         let press_world = self.camera.screen_to_world(p, rect);
                         self.node_drag = Some((num, press_world));
+                        self.node_batch_drag = self.node_box_selected.contains(&num);
                         self.editor.begin_node_drag();
                     }
                 }
@@ -1266,7 +1270,16 @@ impl GuiApp {
                     let world = self.camera.screen_to_world(p, rect);
                     let (dx, dy) = (world[0] - last[0], world[1] - last[1]);
                     if dx != 0.0 || dy != 0.0 {
-                        let _ = self.editor.move_node_linked(num, dx, dy);
+                        if self.node_batch_drag && !self.node_box_selected.is_empty() {
+                            let targets: Vec<(i32, f64, f64)> = self
+                                .node_box_selected
+                                .iter()
+                                .map(|&n| (n, dx, dy))
+                                .collect();
+                            let _ = self.editor.move_nodes_linked(&targets);
+                        } else {
+                            let _ = self.editor.move_node_linked(num, dx, dy);
+                        }
                         self.node_drag = Some((num, world));
                     }
                 }
@@ -1276,10 +1289,12 @@ impl GuiApp {
                     self.editor.end_node_drag();
                 }
                 self.node_drag = None;
+                self.node_batch_drag = false;
             }
         } else if self.node_drag.is_some() {
             self.editor.end_node_drag();
             self.node_drag = None;
+            self.node_batch_drag = false;
         }
         if self.editor.visible && self.editor.edits_net(&self.net_path) && self.editor.node_edit_enabled()
         {

@@ -3974,6 +3974,38 @@ impl RoadEditor {
         self.push_undo_mark_pending(before);
     }
 
+    /// 批量拖拽节点（同一世界增量）；任一失败整批回滚并记录错误。
+    pub fn move_nodes_linked(&mut self, nodes: &[(i32, f64, f64)]) -> Result<(), String> {
+        let before = self.session.as_ref().map(EditorSession::snapshot);
+        let result = self
+            .session
+            .as_mut()
+            .ok_or_else(|| "尚未打开路网".to_string())
+            .and_then(|session| {
+                for &(num, dx, dy) in nodes {
+                    session.move_node_linked(num, dx, dy)?;
+                }
+                Ok(())
+            });
+        match result {
+            Ok(()) => {
+                self.error = None;
+                if let Some(session) = self.session.as_mut() {
+                    session.draft_dirty = true;
+                }
+                self.node_drag.mark_changed();
+                Ok(())
+            }
+            Err(err) => {
+                if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
+                    session.restore(before);
+                }
+                self.error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
     /// 拖拽中按世界坐标增量联动节点；失败恢复快照并记录错误。
     pub fn move_node_linked(&mut self, num: i32, dx: f64, dy: f64) -> Result<(), String> {
         let before = self.session.as_ref().map(EditorSession::snapshot);
