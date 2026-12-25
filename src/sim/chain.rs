@@ -44,7 +44,10 @@ impl Simulator {
         // 本循环中所有速度链辅助方法都是 `&self`，只需把对 `vehicles` 的写回延迟到
         // 本车计算结束（`spawn_hold` 递减与 `ped_stopped_frame_count` 统一在尾部写）。
         // 只借用车辆快照，写回统一延后。
-        let Some(v) = self.vehicles.get(id) else { return };
+        let Some(v) = (|| {
+            let _g = crate::prof::guard(crate::prof::SL_VEH_GET);
+            self.vehicles.get(id)
+        })() else { return };
         let params = v.params;
         let road = {
             let _g = crate::prof::guard(crate::prof::SL_ROAD_CLONE);
@@ -116,7 +119,10 @@ impl Simulator {
             // 写回延迟到本车计算结束（此时 `v` 的不可变借用仍存活，不能提前 get_mut）。
             decrement_spawn = true;
         }
-        let cap = self.lane_speed_cap(v.edge, v.lane, &params);
+        let cap = {
+            let _g = crate::prof::guard(crate::prof::SL_LANE_CAP);
+            self.lane_speed_cap(v.edge, v.lane, &params)
+        };
         // 前车：连接器相位与路段相位口径不同
         // * **连接器上**（`conn == Some`）：只跟**同一连接器**的前车（原版 transfer 分支），
         //   没有则看下游车道的第一辆车（原版 transfer 分支的第二段）。
@@ -285,7 +291,8 @@ impl Simulator {
     pub(super) fn cap_lc_target(&self, ctx: &SpeedChainCtx<'_>) -> Option<f64> {
         let lc = ctx.v.change?;
         let (gap, pred_speed, pred_decel) =
-            self.leader_in_lane(ctx.index, ctx.v.edge, lc.target, ctx.v.pos, ctx.id)?;
+            self.leader_in_lane_with_len(ctx.index, ctx.v.edge, lc.target, ctx.v.pos, ctx.id,
+                                         ctx.params.length)?;
         Some(follow::follow_speed_for(self.dt, self.cfg.min_gap_extra, self.cfg.entry_zone, self.cfg.entry_gap_extra,
             ctx.v.pos, ctx.v.speed, gap, pred_speed, pred_decel, ctx.params))
     }

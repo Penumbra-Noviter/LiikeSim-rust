@@ -151,12 +151,12 @@ impl Simulator {
     }
 
     /// 测试夹具：车辆历史统计表只读。
-    pub(crate) fn test_veh_stats(&self) -> &BTreeMap<String, VehStats> {
+    pub(crate) fn test_veh_stats(&self) -> &HashMap<String, VehStats> {
         &self.veh_stats
     }
 
     /// 测试夹具：车辆历史统计表可写（`vehicle_api` 测试造条目）。
-    pub(crate) fn test_veh_stats_mut(&mut self) -> &mut BTreeMap<String, VehStats> {
+    pub(crate) fn test_veh_stats_mut(&mut self) -> &mut HashMap<String, VehStats> {
         &mut self.veh_stats
     }
 

@@ -363,7 +363,7 @@ pub struct Simulator {
     /// 「曾出现过」全部车辆的逐边统计（`getAllVehiclesStatistics` 的数据源）。
     ///
     /// 出生即建（`try_spawn`）、移除与驶出都**不删**（原版读 `allVehicleMap`）。
-    veh_stats: BTreeMap<String, VehStats>,
+    veh_stats: HashMap<String, VehStats>,
     /// 车型 id → 车型中文名（`vehicleType` 属性）。静态路网数据，构造时建一次。
     type_class_name: HashMap<i32, String>,
     /// 路段族 4 个 `time*` 属性的数据源：边号 → 三张时间桶表。
@@ -555,7 +555,7 @@ impl Simulator {
             cfg: cfg.clone(),
             departed_tick: Vec::new(),
             arrived_tick: Vec::new(),
-            veh_stats: BTreeMap::new(),
+            veh_stats: HashMap::new(),
             type_class_name: HashMap::new(),
             edge_time_stats: BTreeMap::new(),
             lanes: crate::lane_state::LaneOverlay::default(),
@@ -1169,27 +1169,12 @@ impl Simulator {
         }
     }
 
-    fn other_info(&self, id: &str) -> Option<Other> {
-        self.vehicles.get(id).map(|o| Other {
-            speed: o.speed,
-            decel: o.params.max_decel,
-            length: o.params.length,
-        })
-    }
-
     // BSM 读面（`last_bsm_sequence` / `first_available_bsm_sequence`）位于
     // `src/sim/vsl.rs` 的 `impl Simulator`，与写面（`emit_bsms` / `trim_bsms`）相邻。
 
     pub fn vehicle_count(&self) -> usize {
         self.vehicles.len()
     }
-}
-
-/// 跨车道读车信息用的小结构
-struct Other {
-    speed: f64,
-    decel: f64,
-    length: f64,
 }
 
 #[cfg(test)]

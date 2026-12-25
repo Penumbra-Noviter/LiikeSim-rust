@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use crate::network::{pos_within_road, LaneInfo, Road};
 
 use super::{
-    follow, lcg, LaneChange, LaneIndex, Other, SimStats, Simulator, Vehicle, VehicleParams,
+    follow, lcg, LaneChange, LaneIndex, SimStats, Simulator, Vehicle, VehicleParams,
 };
 
 // ---- LC2013 常量（docs/03 §4、§8 SimPropertyConst）---------------------------
@@ -594,6 +594,10 @@ pub(super) struct LcTarget {
     pub(super) target: i32,
     /// 该目标是否由加速车道逃逸规则选定（决定 `lc_esc_*` 的归因）
     pub(super) from_escape: bool,
+    /// 选定目标的安全性（`is_safe_to_change` 的结果）；安全闸门复用本次判定，
+    /// 避免对同一目标重复做前车/后车搜索。增益分支复用 `LcPickInput` 的
+    /// `safe_left`/`safe_right`，强制/逃逸分支在此补算一次。
+    pub(super) safe: bool,
 }
 
 ///
@@ -645,7 +649,10 @@ impl Simulator {
         // 的引用来自本地表，不占用 `&mut self`，故四个 `lc_*` 可继续取 `&mut self`。
         // 车辆侧不再 `clone()` 整辆 `Vehicle`：只拷贝决策读取的标量字段到 `LcVehicleView`
         // 注意 `view.id` 借用的是 `ids` 里的 id，与 `self.vehicles` 无关。
-        let roads: HashMap<i32, Road> = self.net.roads.iter().map(|(&k, v)| (k, v.clone())).collect();
+        let roads: HashMap<i32, Road> = {
+            let _g = crate::prof::guard(crate::prof::LC_ROADS_CLONE);
+            self.net.roads.iter().map(|(&k, v)| (k, v.clone())).collect()
+        };
         for id in ids {
             let Some(veh) = self.vehicles.get(id) else { continue };
             if veh.change.is_some() {
@@ -683,23 +690,36 @@ impl Simulator {
             };
 
             // 第 1 步：意愿与方向可用性。`None` = 本车本步决策到此结束。
-            let Some(intent) = self.lc_forced_intent(&ctx, dt, &mut stats_delta) else { continue };
+            let Some(intent) = (|| {
+                let _g = crate::prof::guard(crate::prof::LC_FORCED);
+                self.lc_forced_intent(&ctx, dt, &mut stats_delta)
+            })() else { continue };
 
             // 第 2 步：目标车道选择。`None` = 本步无目标。
-            let Some(picked) = self.lc_pick_target(&ctx, &intent, &mut stats_delta) else {
+            let Some(picked) = (|| {
+                let _g = crate::prof::guard(crate::prof::LC_PICK);
+                self.lc_pick_target(&ctx, &intent, &mut stats_delta)
+            })() else {
                 if intent.willing {
                     stats_delta.lc_no_target += 1;
                 }
                 continue;
             };
 
-            // 第 3 步：安全闸门（唯一的安全判定点）。
-            if !self.lc_safety_gate(&ctx, &picked, &mut stats_delta) {
+            // 第 3 步：安全闸门（唯一执行闸门与不安全计数点；判定结果由 lc_pick_target 传入）。
+            let safe = {
+                let _g = crate::prof::guard(crate::prof::LC_SAFETY);
+                self.lc_safety_gate(&ctx, &picked, &mut stats_delta)
+            };
+            if !safe {
                 continue;
             }
 
             // 第 4 步：概率闸门 + 发起换道。
-            self.lc_probability_gate(&ctx, &intent, &picked, &mut stats_delta);
+            {
+                let _g = crate::prof::guard(crate::prof::LC_PROB);
+                self.lc_probability_gate(&ctx, &intent, &picked, &mut stats_delta);
+            }
         }
         stats_delta
     }
@@ -909,14 +929,20 @@ impl Simulator {
         let gain_ok_left = left_ok && self.change_target_admissible(v.edge, v.lane - 1, v.params.type_id);
         let gain_ok_right = right_ok && self.change_target_admissible(v.edge, v.lane + 1, v.params.type_id);
         let reaches = |cand: i32| next_edge.map(|ne| self.lane_reaches(v.edge, cand, ne)).unwrap_or(true);
+        // 增益分支才消费 `safe_left`/`safe_right`；强制/逃逸分支由 `lc_pick_decide`
+        // 直接按方向/逃逸侧选道，不看这两项。只给增益分支做双侧安全搜索，强制/逃逸
+        // 在选中后只对目标侧算一次，结果随 `LcTarget` 交给安全闸门复用。
+        let gain_branch = !mandatory && escape_side.is_none();
         let inp = LcPickInput {
             lane: v.lane,
             left_ok,
             right_ok,
             gain_ok_left,
             gain_ok_right,
-            safe_left: gain_ok_left && self.is_safe_to_change(&v, v.edge, v.lane - 1, index),
-            safe_right: gain_ok_right && self.is_safe_to_change(&v, v.edge, v.lane + 1, index),
+            safe_left: gain_branch && gain_ok_left
+                && self.is_safe_to_change(&v, v.edge, v.lane - 1, index),
+            safe_right: gain_branch && gain_ok_right
+                && self.is_safe_to_change(&v, v.edge, v.lane + 1, index),
             left_benefit,
             right_benefit,
             mandatory,
@@ -929,7 +955,12 @@ impl Simulator {
         };
         match lc_pick_decide(&inp) {
             LcPickDecision::Target { lane, from_escape } => {
-                Some(LcTarget { target: lane, from_escape })
+                let safe = if gain_branch {
+                    if lane < v.lane { inp.safe_left } else { inp.safe_right }
+                } else {
+                    self.is_safe_to_change(&v, v.edge, lane, index)
+                };
+                Some(LcTarget { target: lane, from_escape, safe })
             }
             LcPickDecision::NoTarget(reason) => {
                 Self::account_lc_no_target(stats_delta, reason);
@@ -964,16 +995,18 @@ impl Simulator {
     /// 返回 `false` 表示本步不换道。计数器归属（本步）：`lc_left_unsafe` /
     /// `lc_right_unsafe` / `lc_esc_unsafe`。
     pub(super) fn lc_safety_gate(&self, ctx: &LcStepCtx<'_>, picked: &LcTarget, stats_delta: &mut SimStats) -> bool {
-        let LcStepCtx { v, index, .. } = *ctx;
+        let LcStepCtx { v, .. } = *ctx;
         let target = picked.target;
         let from_escape = picked.from_escape;
 
         // --- 安全性（源码两段式的第二段：执行闸门一票否决）---
         // `LC2013ModelImpl.changeLane:87` 拿到 `getTargetLane` 返回的车道后，才用
-        // `isSafeToChangeLane` 决定是否真的换。**这是唯一的安全判定点**：
+        // `isSafeToChangeLane` 决定是否真的换。**这里是唯一的执行闸门与不安全计数点**：
         // 强制分支也不再在 `pick_mandatory_target` 里预筛，
         // 于是「强制换道但目标车道间隙不够」计为不安全，而不是无目标。
-        if !self.is_safe_to_change(&v, v.edge, target, index) {
+        // 判定结果在 `lc_pick_target` 对选定目标计算并随 `LcTarget.safe` 传入；
+        // 此处只消费结果，不再重复搜索前车/后车（同一状态、同一判定函数）。
+        if !picked.safe {
             if from_escape {
                 stats_delta.lc_esc_unsafe += 1;
             }
@@ -1074,13 +1107,14 @@ impl Simulator {
         if self.leader_of(index, v).is_none() {
             return 0.0;
         }
+        let my_len = v.params().length;
         let (follower_speed, safe_distance) =
-            match self.follower_in_lane(index, v.edge(), target, v.pos(), v.id()) {
+            match self.follower_in_lane_with_len(index, v.edge(), target, v.pos(), v.id(), my_len) {
                 Some((gap, sp, _dec)) => (sp, gap),
                 None => (1.0, v.pos()),
             };
         let leader_gap = self
-            .leader_in_lane(index, v.edge(), target, v.pos(), v.id())
+            .leader_in_lane_with_len(index, v.edge(), target, v.pos(), v.id(), my_len)
             .map(|(g, _, _)| g)
             .unwrap_or(road.length - v.pos());
         let gap2pred = self.leader_of(index, v).map(|(g, _, _)| g).unwrap_or(0.0);
@@ -1127,8 +1161,9 @@ impl Simulator {
         target: i32,
         index: &LaneIndex,
     ) -> bool {
-        let leader = self.leader_in_lane(index, edge, target, v.pos(), v.id());
-        let follower = self.follower_in_lane(index, edge, target, v.pos(), v.id());
+        let my_len = v.params().length;
+        let leader = self.leader_in_lane_with_len(index, edge, target, v.pos(), v.id(), my_len);
+        let follower = self.follower_in_lane_with_len(index, edge, target, v.pos(), v.id(), my_len);
         let accel2speed = |decel: f64| decel * self.dt;
         let safe = |gap: f64, braker_speed: f64, ahead_speed: f64, braker_decel: f64| {
             gap >= (braker_speed - accel2speed(braker_decel) - ahead_speed).max(LC_SAFE_DISTANCE)
@@ -1162,13 +1197,16 @@ impl Simulator {
         left_safe || right_safe
     }
 
-    pub(super) fn follower_in_lane(
+    /// 目标车道后车（返回 `(gap, speed, maxDecel)`）；调用方给出自身车长，热路径免一次
+    /// `index.rank` 的字典序二分。
+    pub(super) fn follower_in_lane_with_len(
         &self,
         index: &LaneIndex,
         edge: i32,
         lane: i32,
         pos: f64,
         me: &str,
+        my_len: f64,
     ) -> Option<(f64, f64, f64)> {
         let list = index.list(edge, lane)?;
         let idx = list.partition_point(|x| {
@@ -1178,20 +1216,19 @@ impl Simulator {
             return None;
         }
         let (fpos, frank) = list[idx - 1];
-        let fid = index.id(frank);
-        if fid == me {
+        if index.id(frank) == me {
             return None;
         }
-        let Other { speed, decel, length } = self.other_info(fid)?;
-        let my_len = index.rank(me).map(|r| index.lens[r as usize]).unwrap_or(5.0);
-        Some(((pos - fpos) - 0.5 * (my_len + length), speed, decel))
+        let r = frank as usize;
+        Some(((pos - fpos) - 0.5 * (my_len + index.lens[r]),
+              index.speed_at(r, &self.vehicles), index.max_decels[r]))
     }
 
     pub(super) fn count_lane(&self, edge: i32, lane: i32, index: &LaneIndex) -> usize {
         index.list(edge, lane).map(|l| l.len()).unwrap_or(0)
     }
 
-    /// 同车道后车（返回 `(后车 id, gap)`；gap 口径与 `follower_in_lane` 一致）。
+    /// 同车道后车（返回 `(后车 id, gap)`；gap 口径与 `follower_in_lane_with_len` 一致）。
     pub(super) fn follower_with_id(
         &self,
         index: &LaneIndex,
@@ -1268,7 +1305,8 @@ impl Simulator {
     /// 预计下一步速度（`anticipateNextSpeed`）：用目标车道的自由流/跟驰速度估计
     pub(super) fn anticipate_speed<V: LcVehicle + ?Sized>(&self, v: &V, lane: i32, index: &LaneIndex) -> f64 {
         let cap = self.lane_speed_cap(v.edge(), lane, &v.params());
-        match self.leader_in_lane(index, v.edge(), lane, v.pos(), v.id()) {
+        match self.leader_in_lane_with_len(
+            index, v.edge(), lane, v.pos(), v.id(), v.params().length) {
             Some((gap, sp, dec)) => {
                 follow::follow_speed_at(self.dt, self.cfg.min_gap_extra, v.speed(), gap, sp, dec, &v.params())
             }

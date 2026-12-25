@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1044 | 服务端热路径剖析与优化（保 G1/确定性/协议） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/内核 |
 | T-1046 | 训练侧低开销路径 spike（原生/优化客户端/批量接口） | 📝 已录入 | ADR-32 / alignment-roadmap | 性能/训练吞吐 |
 | T-1047 | 主库拓扑编辑：`add_route` / `remove_route(DeletePolicy)` / `move_node_linked` | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
 | T-1048 | GUI 拓扑编辑：新增/删除路段、节点拖拽、撤销/保存闭环 | 📝 已录入 | ADR-32 / `research/gui-topology-decision.md` | GUI/编辑器 |
@@ -27,6 +26,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 241（2026-12-25）—— 服务端热路径剖析与优化（T-1044）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1044 | 前车/后车查询用 `LaneIndex` 快照（冻结车实时回读）、已知车长免 rank 二分、LC 安全判定复用、`veh_stats` 改 HashMap、BSM 去 Rsu clone；`traj_diag` A/B 中位 1.173×，G1/全测试通过；详见 `benchmarks/alignment/T1044.md` |
 
 ### 批次 240（2026-12-25）—— 并行 episode 训练 runner 与吞吐验收（T-1045）
 

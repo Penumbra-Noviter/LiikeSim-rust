@@ -12,6 +12,39 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 241（2026-12-25）—— 服务端热路径剖析与优化（T-1044）
+
+基线 `7e77a23`；提交见 `git log --grep T-1044`。
+
+**预检（project-kickoff 全自动档）**
+- 知识库 persona 已读；相关经验精读 3 条（均摘要+正文要点）：〈突变实验的还原必须由机械判据确认〉、〈并行 worktree 不要共用 target 目录〉、〈突变测试报全绿时先怀疑测量装置〉。
+- `git rev-parse HEAD` = `7e77a23`；`src/sim.rs` 基线 SHA256 `E131AB32…B7990`（本轮允许变）；worktree 可用；pytest 9.1.1 / cargo 可用；本地 pre-commit hook 存在（软门禁），CI 为远端正门禁；无 requirements/lock 漏洞扫描（既有降级项，本轮无新依赖）。
+- 技术债候选区空；无现成可复用性能方案；不新增依赖/`LS_*`。交付形态：源码跑通（4.5 冒烟）。
+
+**动机与改动**
+- 剖析：`LIIKESIM_PROFILE=1 traj_diag ... 3600`；热点为 `uv.speed_loop` / `uv.lane_change_decisions` / `uv.veh_stats_loop` / 前车查询。
+- `LaneIndex` 快照 `speed`/`maxDecel`/`length`；`leader_in_lane_with_len`、`follower_in_lane_with_len` 免 `rank(me)` 二分与回查车辆表；普通车前车/后车/连接器/前视查询用快照，冻结车 `speed` 在速度循环中途改写，查询经 `speed_at` 回读实时值。
+- 新增测试 `leader_and_follower_with_known_length_match_rank_based_lookup`、`frozen_injected_speed_is_visible_to_later_follower_in_same_step`；报告 `benchmarks/alignment/T1044.md`。
+- `LcTarget.safe` 复用安全判定，`lc_safety_gate` 不再重复搜索；`veh_stats` 改 HashMap（`protocol_veh_stats_iter` 显式按 id 排序）；`emit_bsms` 拷贝 RSU 字段代替 clone；新增 `prof` 槽位。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --release` | 全绿（新增测试通过；既有 wireless 测试 `unused_mut` 警告非本轮） |
+| `python tools/gate.py --full --only g1` | PASS：`447232A8…920EAB` / 89,437,420 B |
+| `traj_diag` A/B（5 对交替，无 profile） | 基线中位 2339.0 ms → 1994.2 ms（1.173×）；报告见 `T1044.md` |
+| 单回合（T-1043 基线 vs 本次） | 步合计 7.993→6.882 s；p50 0.2202→0.1724 ms；mean_reward 逐位一致 |
+| `python tools/gate.py --full` | 14/14 PASS；证据 `.scratch/t1044-profile/final-gate.txt` |
+
+**期末四轴评审（全自动档）**
+- 1 个 Critical（三轴同根因）：`LaneIndex.speeds` 快照在速度循环中被冻结车 `chain.rs` 写速路径过期，后车会读到旧速度。修复：`LaneIndex.frozen` 快照 + `speed_at` 对冻结车回读 `vehicles` 实时速度；新增回归测试 `frozen_injected_speed_is_visible_to_later_follower_in_same_step`。
+- Recommended 已修：报告测点/改动陈述校正（`T1044.md`）；`follower_in_lane` 旧名注释；`lc_safety_gate` 注释自相矛盾；`protocol_veh_stats_iter` 显式按 id 排序；`prof` 槽位数组编译期长度断言；报告补被测二进制 SHA256。
+
+**否证清单 / 边界**
+- 普通车用索引快照；冻结车在速度循环中途写 `speed`，查询经 `speed_at` 回读实时值。若未来其他分支也在 LC/速度链阶段改 `speed`/`maxDecel`/`length`，必须同样回读或同步快照。
+- `traj_diag` 墙钟受频率/负载影响；A/B 用交替对消，单回合前后非严格配对。
+- 未改协议/算法/依赖/`LS_*`；默认 G1 逐字节不变。
+
 ## 批次 240（2026-12-25）—— 并行 episode 训练 runner 与吞吐验收（T-1045）
 
 基线 `d863c56`；提交见 `git log --grep T-1045`。

@@ -59,7 +59,7 @@
 | `src/obstacle_api.rs` | 1203 |
 | `src/people.rs` | 405 |
 | `src/people_api.rs` | 1611 |
-| `src/prof.rs` | 144 |
+| `src/prof.rs` | 160 |
 | `src/proto_util.rs` | 889 |
 | `src/protocol.rs` | 1069 |
 | `src/queue_stat.rs` | 429 |
@@ -71,16 +71,16 @@
 | `src/server_state.rs` | 140 |
 | `src/signal.rs` | 2454 |
 | `src/signal_api.rs` | 1779 |
-| `src/sim/chain.rs` | 364 |
+| `src/sim/chain.rs` | 371 |
 | `src/sim/config.rs` | 668 |
 | `src/sim/demand.rs` | 695 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
-| `src/sim/lane_change.rs` | 1988 |
-| `src/sim/lane_index.rs` | 361 |
+| `src/sim/lane_change.rs` | 2026 |
+| `src/sim/lane_index.rs` | 414 |
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
-| `src/sim/protocol.rs` | 347 |
+| `src/sim/protocol.rs` | 351 |
 | `src/sim/routing.rs` | 265 |
 | `src/sim/stats.rs` | 358 |
 | `src/sim/test_support.rs` | 179 |
@@ -96,7 +96,7 @@
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4632 |
+| `src/sim/tests.rs` | 4685 |
 | `src/sim/vehicle.rs` | 560 |
 | `src/sim/view/tests.rs` | 2050 |
 | `src/sim/view.rs` | 1196 |
@@ -110,10 +110,10 @@
 | `src/sim/wireless_mac/tests.rs` | 539 |
 | `src/sim/wireless_mac.rs` | 655 |
 | `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1203 |
+| `src/sim.rs` | 1188 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **74062** |
+| **合计** | **74218** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

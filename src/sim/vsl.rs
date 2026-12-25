@@ -590,8 +590,8 @@ impl Simulator {
         if self.wireless.is_phy() {
             self.update_vsl_phy(ids);
         }
-        let rsu = match self.net.rsu.clone() {
-            Some(r) if r.enabled => r,
+        let (rsu_x, rsu_y, rsu_radius, rsu_radio) = match self.net.rsu.as_ref() {
+            Some(r) if r.enabled => (r.x, r.y, r.radius, r.radio),
             _ => return,
         };
         let now = self.current_time();
@@ -629,15 +629,15 @@ impl Simulator {
                         accel,
                     },
                     &params.obu_radio,
-                    &rsu.radio,
-                    (rsu.x, rsu.y),
+                    &rsu_radio,
+                    (rsu_x, rsu_y),
                 );
                 continue;
             }
             // Ideal（原实现逐行保留）：圆内直接入缓存，生成 = 接收时刻，按生成序自增序号。
-            let dx = x - rsu.x;
-            let dy = y - rsu.y;
-            if dx * dx + dy * dy <= rsu.radius * rsu.radius {
+            let dx = x - rsu_x;
+            let dy = y - rsu_y;
+            if dx * dx + dy * dy <= rsu_radius * rsu_radius {
                 // 航向 = 本车所在路段折线的纵向角（`geom::segment_longitudinal_radian`）。
                 // 这在单段直线上与真实位移方向一致；多段折线在段交界处是**段角**而非位移角
                 // （原版 `VehicleDto.setCurrentPoint` 用相邻帧坐标差 ⇒ 位移角）。

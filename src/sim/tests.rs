@@ -4375,6 +4375,59 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(s, 11.0, "回落前车速度取 down 的 11.0");
     }
 
+    /// 已知车长的前车/后车查询必须与旧 `index.rank` 版本逐项一致：
+    /// 索引内的速度/最大减速度/车长快照与车辆表同源，热路径免回查车辆表。
+    #[test]
+    fn leader_and_follower_with_known_length_match_rank_based_lookup() {
+        let mut sim = Simulator::new(straight_net(1, 300.0, 2, 0.0), 0.1);
+        put_car(&mut sim, "me", 1, 1, 10.0);
+        put_car(&mut sim, "front", 1, 1, 40.0);
+        put_car(&mut sim, "back", 1, 2, 0.0);
+        sim.vehicles.get_mut("front").expect("车在网").speed = 9.0;
+        sim.vehicles.get_mut("back").expect("车在网").speed = 13.0;
+        let index = sim.build_lane_index();
+        let my_len = 5.0;
+        let old_leader = sim.leader_in_lane(&index, 1, 1, 10.0, "me");
+        let new_leader = sim.leader_in_lane_with_len(&index, 1, 1, 10.0, "me", my_len);
+        assert_eq!(old_leader, new_leader, "已知车长前车查询必须与 rank 版逐项一致");
+        let follower = sim.follower_in_lane_with_len(&index, 1, 2, 10.0, "me", my_len)
+            .expect("目标车道 2 的后车 back 应命中");
+        assert!((follower.0 - 5.0).abs() < 1e-9, "gap = 10 − 0 − 5 = 5，实际 {}", follower.0);
+        assert_eq!(follower.1, 13.0, "后车速度取 back 的 13.0");
+        assert_eq!(follower.2, VehicleParams::default().max_decel, "后车 maxDecel 取默认车型值");
+    }
+
+    /// 冻结车在速度循环中途写 `speed` 后，同一步中排在其后的后车必须读到新速度。
+    ///
+    /// 构型：`a`（pos 50，冻结，注入速度 2.0）在 `b`（pos 20）前方；`ids` 字典序 `a` 先于 `b`。
+    /// 对照：另一仿真的 `a` 预先设为 speed 2.0（不注入），两步后 `b` 的结果必须一致。
+    /// 可失败性：若后车查询读建索引时的 `index.speeds` 快照（20.0），`b` 的下一步速度与对照不同。
+    #[test]
+    fn frozen_injected_speed_is_visible_to_later_follower_in_same_step() {
+        let net = straight_net(1, 300.0, 2, 0.0);
+        let mut live = Simulator::new(net.clone(), 0.1);
+        put_car(&mut live, "a", 1, 1, 50.0);
+        put_car(&mut live, "b", 1, 1, 20.0);
+        let a = live.vehicles.get_mut("a").expect("a 在网");
+        a.frozen = true;
+        a.inject_next_speed = Some(2.0);
+        live.step();
+
+        let mut pre = Simulator::new(net, 0.1);
+        put_car(&mut pre, "a", 1, 1, 50.0);
+        put_car(&mut pre, "b", 1, 1, 20.0);
+        let a = pre.vehicles.get_mut("a").expect("a 在网");
+        a.frozen = true;
+        a.speed = 2.0;
+        pre.step();
+
+        assert_eq!(live.vehicles["a"].speed, 2.0, "冻结车本步应写入注入速度");
+        assert_eq!(
+            live.vehicles["b"].speed, pre.vehicles["b"].speed,
+            "后车必须看到冻结车本步的新速度，而不是建索引时的旧快照"
+        );
+    }
+
     /// `conn_tail_progress` 走 `LaneIndex` 连接器占位后的口径：
     /// 同连接器最小进度、排除 `me`、异连接器不计、无车 `INFINITY`、非法 `len` 兜底 0。
     ///

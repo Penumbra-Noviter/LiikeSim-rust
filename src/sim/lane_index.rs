@@ -7,15 +7,15 @@
 //!
 //! **行为等价**：未改任何算术表达式、项序、阈值或计数器归属。判据是默认路径 G1 逐字节相同。
 //!
-//! **可见性**：父模块 `sim` 与 `sim::tests` 需要访问的项为 `pub(super)`——`LaneIndex` 的
-//! 四个字段里只有 `ids`（`sim.rs` 的 `update_vehicles` 直接读）与 `lens`（`lane_change.rs`
-//! 读）被外部用到，`lists` / `conns` 仅本模块内使用故保持私有（仅本模块内部可见，不入公开）；
-//! 不新增对外 `pub` API。本模块作为 `sim` 后代，可直接访问父模块的私有字段与私有函数
-//! （`self.vehicles` / `self.cfg`）。
+//! **可见性**：父模块 `sim` 与 `sim::tests` 需要访问的项为 `pub(super)`——`ids`（`sim.rs`
+//! 的 `update_vehicles` 直接读）、`lens`/`speeds`/`max_decels`（`lane_change.rs` 与链式查询读）
+//! 跨模块可见；`lists` / `conn_lists` / `conns` / `frozen` 仅本模块内使用故保持私有
+//! （仅本模块内部可见，不入公开）；不新增对外 `pub` API。本模块作为 `sim` 后代，可直接访问
+//! 父模块的私有字段与私有函数（`self.vehicles` / `self.cfg`）。
 
 use std::collections::HashMap;
 
-use super::{Conn, Other, Simulator, Vehicle};
+use super::{Conn, Simulator, Vehicle};
 use super::lane_change::LcVehicle;
 use crate::network::Road;
 
@@ -35,8 +35,20 @@ pub(super) struct LaneIndex {
     conn_lists: HashMap<(i32, i32), Vec<(f64, u32)>>,
     /// 按字典序升序的全部车辆 id（`rank` = 下标）。
     pub(super) ids: Vec<String>,
-    /// 与 `ids` 同下标：车长（`leader_in_lane` / `follower_in_lane` 的自身车长回退用）。
+    /// 与 `ids` 同下标：车长（`leader_in_lane` 回退与 `leader_in_lane_with_len` /
+    /// `follower_in_lane_with_len` 查询用）。
     pub(super) lens: Vec<f64>,
+    /// 与 `ids` 同下标：建索引时的车速/最大减速度快照。
+    ///
+    /// 前车/后车查询只读这两个量与车长；LC/速度链阶段一般不改写这些字段，故可直接从索引取，
+    /// 免去每次查询 `self.vehicles.get(pred_id)` 的 HashMap 查找。**例外**：冻结车在速度循环
+    /// 中途会把 `veh.speed` 写成注入值（`chain.rs` frozen 分支）；因此 `speed_at` 对冻结车
+    /// 回读 `vehicles` 的实时速度，非冻结车才使用本快照。查询仍按 `(pos, id)` 全序与
+    /// `same_conn` 过滤选前车；快照只替代「取选中前车的属性」这一步。
+    pub(super) speeds: Vec<f64>,
+    pub(super) max_decels: Vec<f64>,
+    /// 与 `ids` 同下标：`frozen` 快照（冻结车在速度循环中途会写 `speed`，查询需回读实时值）。
+    frozen: Vec<bool>,
     /// 与 `ids` 同下标：`conn` 快照（`LS_CONN_LEADER_SAME_CONN` / 前视同连接器判定）。
     conns: Vec<Option<Conn>>,
 }
@@ -53,6 +65,18 @@ impl LaneIndex {
 
     pub(super) fn id(&self, rank: u32) -> &str {
         &self.ids[rank as usize]
+    }
+
+    /// 选中前车/后车的速度：普通车用建索引时快照；冻结车在速度循环中途可能被写入
+    /// `inject_next_speed`，必须回读实时值，否则同一步中排在其后的车辆会读到旧速度。
+    pub(super) fn speed_at(&self, rank: usize, vehicles: &HashMap<String, Vehicle>) -> f64 {
+        if self.frozen[rank] {
+            vehicles
+                .get(self.id(rank as u32))
+                .map_or(self.speeds[rank], |v| v.speed)
+        } else {
+            self.speeds[rank]
+        }
     }
 
     /// 车辆 id → 字典序 rank（不在索引里返回 `None`；测试夹具可能传未入网的 `me`）。
@@ -90,6 +114,9 @@ impl Simulator {
         }
         let mut ids = Vec::with_capacity(entries.len());
         let mut lens = Vec::with_capacity(entries.len());
+        let mut speeds = Vec::with_capacity(entries.len());
+        let mut max_decels = Vec::with_capacity(entries.len());
+        let mut frozen = Vec::with_capacity(entries.len());
         let mut conns = Vec::with_capacity(entries.len());
         let mut lists: HashMap<(i32, i32), Vec<(f64, u32)>> = HashMap::new();
         let mut conn_lists: HashMap<(i32, i32), Vec<(f64, u32)>> = HashMap::new();
@@ -107,6 +134,9 @@ impl Simulator {
                 ids.push((*id).clone());
             }
             lens.push(v.params.length);
+            speeds.push(v.speed);
+            max_decels.push(v.params.max_decel);
+            frozen.push(v.frozen);
             conns.push(v.conn);
             lists.entry((v.edge, v.lane)).or_default().push((v.pos, r));
             if let Some(lc) = v.change {
@@ -136,12 +166,12 @@ impl Simulator {
                     .then_with(|| a.1.cmp(&b.1))
             });
         }
-        LaneIndex { lists, conn_lists, ids, lens, conns }
+        LaneIndex { lists, conn_lists, ids, lens, speeds, max_decels, frozen, conns }
     }
 
     /// 同车道前车：(gap, 前车速度, 前车 maxDecel)
     pub(super) fn leader_of<V: LcVehicle + ?Sized>(&self, index: &LaneIndex, v: &V) -> Option<(f64, f64, f64)> {
-        self.leader_in_lane(index, v.edge(), v.lane(), v.pos(), v.id())
+        self.leader_in_lane_with_len(index, v.edge(), v.lane(), v.pos(), v.id(), v.params().length)
     }
 
     pub(super) fn leader_in_lane(
@@ -152,11 +182,70 @@ impl Simulator {
         pos: f64,
         me: &str,
     ) -> Option<(f64, f64, f64)> {
-        let pred = self.leader_vehicle_in_lane(index, edge, lane, pos, me)?;
-        let length = pred.params.length;
         let my_len = index.rank(me).map(|r| index.lens[r as usize]).unwrap_or(5.0);
-        let gap = (pred.pos - pos) - 0.5 * (my_len + length);
-        Some((gap, pred.speed, pred.params.max_decel))
+        self.leader_in_lane_with_len(index, edge, lane, pos, me, my_len)
+    }
+
+    /// 同 `leader_in_lane`，但由调用方给出自身车长（热路径已知 `params.length`，
+    /// 免掉一次 `index.rank(me)` 的字典序二分查找）。
+    pub(super) fn leader_in_lane_with_len(
+        &self,
+        index: &LaneIndex,
+        edge: i32,
+        lane: i32,
+        pos: f64,
+        me: &str,
+        my_len: f64,
+    ) -> Option<(f64, f64, f64)> {
+        let (pred_pos, rank) = self.leader_rank_in_lane(index, edge, lane, pos, me)?;
+        let r = rank as usize;
+        let gap = (pred_pos - pos) - 0.5 * (my_len + index.lens[r]);
+        Some((gap, index.speed_at(r, &self.vehicles), index.max_decels[r]))
+    }
+
+    /// 同车道前车的 `(pos, rank)`；搜索规则与 `leader_vehicle_in_lane` 完全相同。
+    ///
+    /// `rank` 只在本步 `LaneIndex` 构建时快照过车辆状态后有效；LC/速度链阶段一般不改
+    /// `speed`/`maxDecel`/`length`，但冻结车会在速度循环中途写 `speed`，因此速度读取
+    /// 必须经 [`Self::speed_at`]（冻结车回读 `vehicles`），不能直接取 `speeds`。
+    fn leader_rank_in_lane(
+        &self,
+        index: &LaneIndex,
+        edge: i32,
+        lane: i32,
+        pos: f64,
+        me: &str,
+    ) -> Option<(f64, u32)> {
+        let list = index.list(edge, lane)?;
+        // 严格全序：第一个 (pos', id') > (pos, me) 的元素即前车
+        // （逐字段比较，且条目只存字典序 rank，零分配）
+        let mut idx = list.partition_point(|x| {
+            x.0 < pos || (x.0 == pos && index.id(x.1) <= me)
+        });
+        let same_conn = self.cfg.conn_leader_same_conn;
+        let mine_conn = if same_conn {
+            index.rank(me).and_then(|r| index.conns[r as usize])
+        } else {
+            None
+        };
+        loop {
+            let (lpos, lrank) = *list.get(idx)?;
+            if index.id(lrank) == me {
+                return None;
+            }
+            let skip = match (same_conn, mine_conn) {
+                (true, Some(mc)) => match index.conns[lrank as usize] {
+                    Some(oc) => (oc.from_edge, oc.from_lane) != (mc.from_edge, mc.from_lane),
+                    // 下游路段车（`pos > 0`）按源码是**允许**的回落前车，不剔
+                    None => false,
+                },
+                _ => false,
+            };
+            if !skip {
+                return Some((lpos, lrank));
+            }
+            idx += 1;
+        }
     }
 
     /// 同车道前车的**车辆本体**（[`Self::leader_in_lane`] 的「身份版」）。
@@ -176,42 +265,8 @@ impl Simulator {
         pos: f64,
         me: &str,
     ) -> Option<&Vehicle> {
-        let list = index.list(edge, lane)?;
-        // 严格全序：第一个 (pos', id') > (pos, me) 的元素即前车
-        // （逐字段比较，且条目只存字典序 rank，零分配）
-        let mut idx = list.partition_point(|x| {
-            x.0 < pos || (x.0 == pos && index.id(x.1) <= me)
-        });
-        // `LS_CONN_LEADER_SAME_CONN`（默认关）：连接器相只认同**一条**连接器的前车。
-        // 源码依据：`VehicleDto.findPredVehicle:192-223` 对 transfer 车先按 `getNextConnection()`
-        // 等值过滤，两股合流车在节点内互不可见（跨 lane 冲突只由 zipper 仲裁）；
-        // 本实现按 `(edge,lane)` 建索引，两条 3→4 连接器都落在 `(4,2)` ⇒ 默认会把另一股车
-        // 当成本车道前车（缺口少减 5 m）⇒ 跨 lane 冲突被双重计数。开关打开后跳过这些候选项。
-        let same_conn = self.cfg.conn_leader_same_conn;
-        let mine_conn = if same_conn {
-            index.rank(me).and_then(|r| index.conns[r as usize])
-        } else {
-            None
-        };
-        loop {
-            let (_, lrank) = list.get(idx)?;
-            let lid = index.id(*lrank);
-            if lid == me {
-                return None;
-            }
-            let skip = match (same_conn, mine_conn) {
-                (true, Some(mc)) => match index.conns[*lrank as usize] {
-                    Some(oc) => (oc.from_edge, oc.from_lane) != (mc.from_edge, mc.from_lane),
-                    // 下游路段车（`pos > 0`）按源码是**允许**的回落前车，不剔
-                    None => false,
-                },
-                _ => false,
-            };
-            if !skip {
-                return self.vehicles.get(lid);
-            }
-            idx += 1;
-        }
+        let (_, rank) = self.leader_rank_in_lane(index, edge, lane, pos, me)?;
+        self.vehicles.get(index.id(rank))
     }
 
     /// 跨连接器前车：目标车道里 `pos > -conn_len` 的最近车辆（返回 `(gap, speed, decel)`）。
@@ -267,9 +322,9 @@ impl Simulator {
             }
         }
         let (lpos, lrank) = best?;
-        let Other { speed, decel, length } = self.other_info(index.id(lrank))?;
-        let gap = (road.length - v.pos) + conn_len + lpos - 0.5 * (v.params.length + length);
-        Some((gap, speed, decel))
+        let r = lrank as usize;
+        let gap = (road.length - v.pos) + conn_len + lpos - 0.5 * (v.params.length + index.lens[r]);
+        Some((gap, index.speed_at(r, &self.vehicles), index.max_decels[r]))
     }
 
     // ---------------------------------------------- 连接器前车查询（连接器前车查询，与前车查询族同属本模块的职责）
@@ -350,11 +405,9 @@ impl Simulator {
             if !(p > progress) || index.id(rank) == me {
                 continue;
             }
-            let Some(pred) = self.vehicles.get(index.id(rank)) else {
-                continue;
-            };
-            let gap = (p - progress) - 0.5 * (my_len + pred.params.length);
-            return Some((gap, pred.speed, pred.params.max_decel));
+            let r = rank as usize;
+            let gap = (p - progress) - 0.5 * (my_len + index.lens[r]);
+            return Some((gap, index.speed_at(r, &self.vehicles), index.max_decels[r]));
         }
         None
     }

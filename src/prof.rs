@@ -35,8 +35,15 @@ pub const SL_LOOKAHEAD: usize = 20;
 pub const SL_LEADER: usize = 21;
 pub const SL_INSERT: usize = 22;
 pub const SL_COMMIT: usize = 23;
+pub const LC_ROADS_CLONE: usize = 24;
+pub const LC_FORCED: usize = 25;
+pub const LC_PICK: usize = 26;
+pub const LC_SAFETY: usize = 27;
+pub const LC_PROB: usize = 28;
+pub const SL_LANE_CAP: usize = 29;
+pub const SL_VEH_GET: usize = 30;
 
-const N: usize = 24;
+const N: usize = 31;
 
 /// 槽位名（与常量顺序一一对应）。
 pub const NAMES: [&str; N] = [
@@ -64,7 +71,16 @@ pub const NAMES: [&str; N] = [
     "sl.leader_search",
     "sl.next_speed_insert",
     "sl.final_commit",
+    "lc.roads_clone",
+    "lc.forced_intent",
+    "lc.pick_target",
+    "lc.safety_gate",
+    "lc.probability_gate",
+    "sl.lane_speed_cap",
+    "sl.veh_get",
 ];
+
+const _: () = assert!(NAMES.len() == N);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static INIT: Once = Once::new();

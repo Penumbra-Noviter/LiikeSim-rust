@@ -251,7 +251,11 @@ impl Simulator {
 
     /// 「曾出现过」车辆的逐边统计（只读迭代）。
     pub(crate) fn protocol_veh_stats_iter(&self) -> impl Iterator<Item = (&String, &VehStats)> {
-        self.veh_stats.iter()
+        // `veh_stats` 用 HashMap 存（热路径按 id 访问）；协议读面仍按 id 字典序输出，
+        // 不把确定性交给唯一消费者的 `serde_json::Map` 实现细节。
+        let mut items: Vec<(&String, &VehStats)> = self.veh_stats.iter().collect();
+        items.sort_by(|a, b| a.0.cmp(b.0));
+        items.into_iter()
     }
 
     // ------------------------------------------------------------ 行人协议命令
