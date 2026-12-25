@@ -1,4 +1,4 @@
-//! 合流门控（批次 125 / T-125E，C4：routing 与合流分家）。
+//! 合流门控（C4：routing 与合流分家）。
 //!
 //! 本模块拥有**合流表**（[`MergePoint`] + [`build_merge_points`] + [`build_conn_index`]）
 //! 与**合流准入**（[`Simulator::zipper_conn_admitted`] /
@@ -6,12 +6,12 @@
 //! 它**不**拥有路径与下一跳 —— 那在 [`super::routing`]。
 //!
 //! 为什么分家（架构审查 C4 的实测前提）：合流表与消费它的 `cap_zip` 相隔约 1,100 行，
-//! 而合流准入还要反查连接器本体。搬到这里后「表 + 索引 + 准入 + 约束生成」四件事相邻。
+//! 而合流准入还要反查连接器本体。本模块内「表 + 索引 + 准入 + 约束生成」四件事相邻。
 //!
 //! 可见性边界：子模块的私有项父模块读不到（E0624），故这些入口写 `pub(super)`；
 //! 内容与 `sim` 既有行为不变。
 //!
-//! **`MergeControl` 结构体（批次 126 / T-126C，TD-195）**：`merges` 与 `conn_index` 两张表
+//! **`MergeControl` 结构体**：`merges` 与 `conn_index` 两张表
 //! 从 `Simulator` 的平铺字段收为 [`MergeControl`] 一个子结构（与 `VslControl` 同型）；
 //! 只改字段归属、不改任何算术或次序。
 
@@ -32,16 +32,16 @@ pub(super) struct MergePoint {
     pub(super) approaches: Vec<(i32, i32)>,
 }
 
-/// 合流控制状态（批次 126 / T-126C，TD-195）：`merges` 与 `conn_index` 两张表的共同宿主。
+/// 合流控制状态：`merges` 与 `conn_index` 两张表的共同宿主。
 ///
 /// 两字段都**只由 `net` 推导**：`Simulator::new_with_config` 调 [`MergeControl::new`] 建一次，
-/// `reset()` 不重建（`reset` 全程不改 `net`）。字段私有 + 只读访问方法（批次 126 收尾评审）：
+/// `reset()` 不重建（`reset` 全程不改 `net`）。字段私有 + 只读访问方法：
 /// 外部（含 `sim::tests`）只能读，构造只有 [`MergeControl::new`] 一条路 ⇒ 不能凭空 `default()`
 /// 出空表（`zipper_constraints` 会静默返回空、`connector_of_conn` 会恒 `None`）。
 pub(super) struct MergeControl {
     /// 合流点：to_lane 由多条 from_lane 汇入 → (node_id, from_edge, from_lane, to_edge, to_lane, conn_len)
     merges: Vec<MergePoint>,
-    /// 连接器四元组 `(from_edge, from_lane, to_edge, to_lane)` → `net.connectors` 下标（TD-46）。
+    /// 连接器四元组 `(from_edge, from_lane, to_edge, to_lane)` → `net.connectors` 下标。
     conn_index: HashMap<(i32, i32, i32, i32), usize>,
 }
 
@@ -103,7 +103,7 @@ impl Simulator {
     /// `(from_edge, from_lane, to_edge, to_lane)` 在本项目数据里唯一确定一条连接器
     /// （`link_index` 是节点内的灯位号，不参与跨节点识别）。
     ///
-    /// 查表而非线性扫描（TD-46）：下标来自构造时建好的 [`MergeControl::conn_index`]。
+    /// 查表而非线性扫描：下标来自构造时建好的 [`MergeControl::conn_index`]。
     /// 重复四元组的 winner 由 [`build_conn_index`] 的 first-wins 语义决定，与旧的
     /// 「首次命中」逐案一致。
     ///
@@ -114,7 +114,7 @@ impl Simulator {
     }
     /// 合流控速：对每个合流点按「到达顺序」排序，后车以「前车 + 额外 5 m」为虚拟前车。
     ///
-    /// **作用区口径（2026-11-25 源码核实，`VehicleFollower.zipperMergeVehicles:120`）**：
+    /// **作用区口径（源码核实，`VehicleFollower.zipperMergeVehicles:120`）**：
     /// 原版只把「到合流点（连接器末端）的剩余距离 < 30 m」的车纳入同一队列——
     /// `travelPosRe < 30.0 - connection.getLength()` 等价于
     /// `(路段长度 - pos) + 连接器长度 < 30`，即**以连接器末端为原点量 30 m**，
@@ -123,7 +123,7 @@ impl Simulator {
     /// （本路网 3→4 的连接器 30.29 m → 原版该合流点的进口车道根本不在作用区内，
     /// 只有已经驶入连接器的车参与排序）。
     ///
-    /// **T-210 绿灯过滤（同上源码 `:96-107`）**：两处收录点（进口车道候选 / 连接器内车）
+    /// **绿灯过滤（同上源码 `:96-107`）**：两处收录点（进口车道候选 / 连接器内车）
     /// 都先过 [`Self::zipper_conn_admitted`] —— 非绿连接器整条剔除，剔除后组内 ≤1 辆
     /// 由下方 `windows(2)` 自然跳过。全绿时过滤逐元素不可观测（G1 前提）。
     pub(super) fn zipper_constraints(&self) -> HashMap<String, (f64, f64, f64)> {
@@ -159,7 +159,7 @@ impl Simulator {
                 //
                 // **偏离源码的标定项**：源码 `zipperMergeVehicles` 只把**还在节点上**的车
                 // （`intersectionVehicleNum`）+ 进口车道尾部车纳入队列，已经落到下游车道的不进。
-                // 本轮实测把下溢 30 m 的下游车也排除后（更忠于源码）：停车 384→425（更接近原版
+                // 实测把下溢 30 m 的下游车也排除后（更忠于源码）：停车 384→425（更接近原版
                 // 493），但 merge 速度 11.27→11.05 跌破护栏、lane_changes 2243→2251 出界。
                 // 与第 4 轮「照抄 zipper 源码口径反而离原版更远」同方向，故保留旧口径。
                 if v.edge == m.to_edge && v.lane == m.to_lane
@@ -227,7 +227,7 @@ impl Simulator {
         // 改输出 `min(链上当前速度, 虚拟前车速度)`；伙伴停着时行为不变。
         //
         // **标定项而非源码事实**：原版 `zipperMergeVehicles` 的合流约束没有帧数上限。
-        // 依据 = `DEV_LOG.md`〈批次 50A〉：`≥20` 帧的停驶尾巴 `real_queue` 0.0%，
+        // 依据 = `DEV_LOG.md` 的实测记录：`≥20` 帧的停驶尾巴 `real_queue` 0.0%，
         // 直行道 3-1 本实现 46 段 / 原版 0 段。
         //
         // 停驶帧数**复用** `Vehicle::ped_stopped_frame_count`（原版停稳计时器），不新增逐车
@@ -244,8 +244,8 @@ impl Simulator {
         let out = if released { cur.min(pred_speed) } else { zipped };
         if out < cur - 1e-9 {
             stats.zip_slow += 1;
-            // dwell 深度诊断：触发后压到 < 0.5 m/s（明显减速）与停驶谓词口径（f32 收窄，
-            // TD-171）的样本分别记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。
+            // dwell 深度诊断：触发后压到 < 0.5 m/s（明显减速）与停驶谓词口径
+            // （f32 收窄）的样本分别记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。
             if out < 0.5 {
                 stats.zip_cap_sub_half += 1;
             }
@@ -295,7 +295,7 @@ pub(super) fn build_merge_points(net: &Network) -> Vec<MergePoint> {
     out.sort_by_key(|m| (m.to_edge, m.to_lane));
     out
 }
-/// 连接器四元组 `(from_edge, from_lane, to_edge, to_lane)` → `net.connectors` 下标（TD-46）。
+/// 连接器四元组 `(from_edge, from_lane, to_edge, to_lane)` → `net.connectors` 下标。
 ///
 /// 服务 [`Simulator::connector_of_conn`]：合流控速每步每车都要反查一次「这辆车踩的那条
 /// 连接器本体」，此前是 `net.connectors` 的线性扫描，本索引把它变成一次哈希查找。

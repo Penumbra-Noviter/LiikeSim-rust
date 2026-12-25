@@ -6,10 +6,10 @@
 //!
 //! ## 认领集合：2 条（`CONSENSUS.md` §1）
 //!
-//! | 票 | 命令 | 状态 |
-//! |---|---|---|
-//! | T-501a | `addObstacle`（写侧） | 已认领 |
-//! | T-501b | `getAllObstaclesInfo`（读侧） | 已认领 |
+//! | 命令 | 状态 |
+//! |---|---|
+//! | `addObstacle`（写侧） | 已认领 |
+//! | `getAllObstaclesInfo`（读侧） | 已认领 |
 //!
 //! 终态：**两条都在 [`COMMANDS`] 命令表里**（[`dispatch`] 查表后返回 `Some`），
 //! 不再有任何命令落回 `请求失败：未实现 <func>` 兜底。
@@ -19,13 +19,13 @@
 //! [`prefix::REQUEST`]（外层参数解析）/ [`prefix::ADD`]（`addObstacle` 族内分派）/
 //! [`prefix::OBSTACLE_INFO`]（`getAllObstaclesInfo` 族内分派）。
 //!
-//! **时点说明（别把它读成禁令）**：T-501a 时点只声明前 2 个 —— 读侧未落地 ⇒ 第 3 个是
-//! 零消费者的 `pub const` ⇒ `dead_code` ⇒ 破 `^warning: ≤ 18`（票面「不得使用」第 2 条）。
-//! T-501b 读侧落地后第 3 个有了消费者 ⇒ **3 个都可声明**。⇒「不得提前声明 X」是
-//! **时点约束（有消费者之前）**，不是永久禁令：读到这类注释先用
+//! **声明约束（别把它读成禁令）**：前 2 个之外，读侧未落地时第 3 个是
+//! 零消费者的 `pub const` ⇒ `dead_code` ⇒ 破 `^warning: ≤ 18`。
+//! 读侧落地后第 3 个有了消费者 ⇒ **3 个都可声明**。⇒「不得提前声明 X」是
+//! **有消费者之前的约束**，不是永久禁令：读到这类注释先用
 //! `git grep -n 'OBSTACLE_INFO' -- src/` 确认有无消费者，再决定删不删。
 //!
-//! ## 解析顺序（本批最易写错的一处）
+//! ## 解析顺序（最易写错的一处）
 //!
 //! 源码 `socket/ClientRequest.java:1657-1660` 的四个外层解析**全部在 `FutureTask` 之前**，
 //! 顺序是 `type` → `size` → `x` → `y`；两条族内错误串
@@ -58,7 +58,7 @@ pub(crate) mod prefix {
     /// 同前缀（同一句法、不同正文）。契约：`CONSENSUS.md` §3-d-2 第 1–6 行 +
     /// `PROJECT_REFERENCE.md` §4 #22（用户裁决 D3：缺必填键**不关连接**）。
     ///
-    /// **T-801-09a 起改为 `pub use`**（原为 4 份逐字副本之一，TD-51 第二阶段收敛）：
+    /// **以 `pub use` 再导出**（原为 4 份逐字副本之一，已收敛）：
     /// 常量本体在 [`crate::proto_util::REQUEST`]，本行只做再导出 ⇒ 调用点
     /// `prefix::REQUEST` **一字未改**。
     pub use crate::proto_util::REQUEST;
@@ -72,7 +72,7 @@ pub(crate) mod prefix {
 
     /// `getAllObstaclesInfo` 的**族内**失败前缀（`获取障碍物信息失败：`，全角冒号）。
     ///
-    /// 本票（T-501b）是它的**首个写入点**。三处来源逐字一致：源码 `ClientRequest.java:1651`
+    /// 本常量是它的**首个写入点**。三处来源逐字一致：源码 `ClientRequest.java:1651`
     /// 的 `throw new Exception("\u83b7\u53d6\u969c\u788d\u7269\u4fe1\u606f\u5931\u8d25\uff1a" + …)`、
     /// 在线实测 P3a/P3b/P4、`CONSENSUS.md` §3-d-1。
     ///
@@ -81,7 +81,7 @@ pub(crate) mod prefix {
     pub const OBSTACLE_INFO: &str = "获取障碍物信息失败：";
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（共享前缀由协议层单独断言一次）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -121,10 +121,10 @@ impl ObstacleError {
     }
 }
 
-/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源（T-128G / T-130A）。
+/// 本族**命令表**：`命令名 → (效果, 处理函数)`，[`dispatch`] 的唯一分派来源。
 ///
-/// 终态认领 **2 条**：`addObstacle`（写侧，[`CommandHandler::Write`]，T-501a）与
-/// `getAllObstaclesInfo`（读侧，[`CommandHandler::Read`]，T-501b）。
+/// 终态认领 **2 条**：`addObstacle`（写侧，[`CommandHandler::Write`]）与
+/// `getAllObstaclesInfo`（读侧，[`CommandHandler::Read`]）。
 pub(crate) const COMMANDS: &[(&str, CommandHandler)] = &[
     ("addObstacle", CommandHandler::Write(add_obstacle)),
     ("getAllObstaclesInfo", CommandHandler::Read(get_all_obstacles_info)),
@@ -143,7 +143,7 @@ pub fn dispatch(func: &str, params: &Value, sim: &mut Simulator) -> Option<Strin
 
 /// `getAllObstaclesInfo`（`ObstacleValueRetrieval.java:26-70` + `ClientRequest.java:1634-1654`）。
 ///
-/// ## 控制流形状**不可换**（`CONSENSUS.md` §3-c，本票最易写错的一处）
+/// ## 控制流形状**不可换**（`CONSENSUS.md` §3-c）
 ///
 /// ```text
 /// 1. attributes 是不是 List            ← 循环外，恒执行（源码 :27-33）
@@ -178,7 +178,7 @@ fn get_all_obstacles_info(params: &Value, sim: &Simulator) -> String {
     };
 
     let mut result = serde_json::Map::new();
-    // 段 3：遍历**全部**障碍物（本批视图恒单键，但列表可能多块 ⇒ 逐块 put 即等价顶替）
+    // 段 3：遍历**全部**障碍物（当前视图恒单键，但列表可能多块 ⇒ 逐块 put 即等价顶替）
     for obstacle in sim.protocol_obstacles() {
         let mut info = serde_json::Map::new();
         // 段 3a：属性循环（未知属性在这里抛）
@@ -214,7 +214,7 @@ fn get_all_obstacles_info(params: &Value, sim: &Simulator) -> String {
     Value::Object(result).to_string()
 }
 
-// `finite_f32_param` 已**升格**进 `crate::proto_util`（T-601b1，TD-51 附带迁移，零行为变化）：
+// `finite_f32_param` 已**升格**进 `crate::proto_util`（零行为变化）：
 // 本文件与 `people_api` 现在共用同一份实现，语义与三条边界见该函数的文档、
 // 判别对见 `proto_util::tests::finite_f32_param_narrows_at_1e6`。
 // 行为不变的证据 = 本文件既有测试一字不改全绿 + `m2_parity_diff` 的 m5 语料 exit 0。
@@ -231,7 +231,7 @@ fn get_all_obstacles_info(params: &Value, sim: &Simulator) -> String {
 /// - 族内分派失败 ⇒ [`prefix::ADD`] 的 `塌方事件尚未实现` / `未知的障碍物类型: X`。
 ///
 /// 成功 ⇒ 逐字 `添加障碍物成功`，且状态表恰好多 1 项（形状在此时**固化**，
-/// 读侧（T-501b）读两次必须逐位相同，不得惰性重算）。
+/// 读侧重复读取必须逐位相同，不得惰性重算）。
 ///
 /// 坐标系：`x`/`y` 是**屏幕坐标原样**，不做任何投影 / 合法性校验（那属 `addVehicleXY`，
 /// `CONSENSUS.md` §3-f）。负坐标、离路网很远的坐标都必须成功。
@@ -622,12 +622,12 @@ mod tests {
 
     // ================================================================ AC8
 
-    /// 验收 8（AC8·1/3，T-501a 时点）：本票只认领 `addObstacle` 一条。
+    /// 验收 8（AC8·1/3）：`addObstacle` 与 `getAllObstaclesInfo` 都必须被认领，
+    /// 其它族与未知命令一律 `None`（钩子不越界）。
     ///
-    /// **⚠ T-501b 起本测试的「读侧不认领」那半已失效**（T-501b 认领了 `getAllObstaclesInfo`）——
-    /// 认领集合的**当前**断言归 `dispatch_claims_all_two_obstacle_commands`。
-    /// 本函数保留下来只锁一件当时点成立且现在仍成立的事：**其它族与未知命令一律 `None`**
-    ///（钩子不越界）。读侧那半在此显式改写，避免文件内出现两条互相矛盾的断言。
+    /// 认领集合的**当前**断言归 `dispatch_claims_all_two_obstacle_commands`；本函数并列
+    /// 读侧 `getAllObstaclesInfo` 认领，两份断言保持同一口径，避免文件内出现两条
+    /// 互相矛盾的认领断言。
     #[test]
     fn dispatch_claims_add_obstacle_only() {
         let mut sim = new_sim();
@@ -635,7 +635,7 @@ mod tests {
             dispatch("addObstacle", &legal_params(), &mut sim).is_some(),
             "addObstacle 必须认领"
         );
-        // T-501b：读侧已认领（当时点不认领的断言在此改写，见 `dispatch_claims_all_two_*`）
+        // 读侧已认领（与 `dispatch_claims_all_two_*` 同一口径）
         assert!(
             dispatch("getAllObstaclesInfo", &json!({"attributes": ["obstacleType"]}), &mut sim).is_some(),
             "T-501b 起读侧也必须认领"
@@ -681,7 +681,7 @@ mod tests {
 
     /// 验收 8（AC8·3/3）：`reset()` **复位形状种子** ⇒ 同参数重新加块，多边形逐位相同。
     ///
-    /// 这是「清表」的**证伪对**（票面「高不确定实现点」第 4 条）：只清列表但不复位种子，
+    /// 这是「清表」的**证伪对**：只清列表但不复位种子，
     /// 本测试红而 `reset_clears_obstacles` 仍绿 —— 两条互相掩护不了。
     /// 可失败性：漏写 `self.obstacle_rng = OBSTACLE_RNG_SEED` ⇒ 红。
     #[test]
@@ -739,7 +739,7 @@ mod tests {
         let _ = ROCK_TYPE;
     }
 
-    // ================================================================ T-501b：读侧
+    // ================================================================ 读侧
     //
     // 期望值来源：`ObstacleValueRetrieval.java:26-70` 的逐行字面（控制流形状）+
     // `socket/ClientRequest.java:1634-1654`（外层零解析）+ 在线实测 P1–P4 / P9 / P11
@@ -1072,7 +1072,7 @@ mod tests {
 
     /// 验收 7（AC7·1/3）：加 1 块 → `reset()` ⇒ 视图 `{}`。
     ///
-    /// 与 `reset_clears_obstacles`（T-501a 的状态层版本）分层：这条走**读侧**口径
+    /// 与 `reset_clears_obstacles`（状态层版本）分层：这条走**读侧**口径
     /// （`getAllObstaclesInfo` 回 `{}`），那条看 `obstacles.len()`。
     #[test]
     fn reset_makes_the_read_side_return_empty_object() {
@@ -1093,7 +1093,7 @@ mod tests {
 
     /// 验收 7（AC7·3/3）：`reset()` 复位形状种子 ⇒ 同参数再放形状逐位相同（读侧口径）。
     ///
-    /// 与 T-501a 的状态层版本互为对照：那条断言 `points()`，这条断言**回读 JSON 文本**。
+    /// 与状态层版本互为对照：那条断言 `points()`，这条断言**回读 JSON 文本**。
     #[test]
     fn reset_restores_shape_sequence_on_the_read_side() {
         let mut sim = new_sim();
@@ -1107,8 +1107,8 @@ mod tests {
 
     /// 验收 7（AC7·认领边界）：**两条障碍物族命令都认领**。
     ///
-    /// 与 T-501a 的 `dispatch_claims_add_obstacle_only` 相反（那条在 T-501a 时点上正确，
-    /// 本票已把它改成双命令口径 —— 同一文件内不得留两条互相矛盾的认领断言）。
+    /// 与 `dispatch_claims_add_obstacle_only` 相反（那条已改成双命令口径 ——
+    /// 同一文件内不得留两条互相矛盾的认领断言）。
     #[test]
     fn dispatch_claims_all_two_obstacle_commands() {
         let mut sim = new_sim();
@@ -1138,7 +1138,7 @@ mod tests {
     /// 验收 7（AC7·结构判据）：本文件对族入口的**字面命中数恰好为 1**。
     ///
     /// 同一文件内 `dispatch` 只能有一个（防有人再补一个入口）。
-    /// 扫描面先经 `src_scan::code_only` 掩成纯代码（T-1029）；needle 仍用 `concat!` 拼（双保险）。
+    /// 扫描面先经 `src_scan::code_only` 掩成纯代码；needle 仍用 `concat!` 拼（双保险）。
     #[test]
     fn obstacle_family_entry_appears_exactly_once_this_file() {
         let src = crate::src_scan::code_only(include_str!("obstacle_api.rs"));

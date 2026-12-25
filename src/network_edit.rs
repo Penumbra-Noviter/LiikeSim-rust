@@ -5,7 +5,7 @@
 //! 设计边界：
 //! - 不重建整份 XML，未知元素/属性/顺序/注释/文本/CDATA 全部保留（见 `network_doc`）；
 //! - 标量字段 + 路段折线几何（`route.geom`，写回时同步 `length`）；`laneNum` 外侧增减与
-//!   路宽同步在本层；节点元数据与连接器拓扑重建留给后续工单；
+//!   路宽同步在本层；节点元数据与连接器拓扑重建不在本层；
 //! - NMV 输入仅编辑 `<nonMotorizedVehicles><nonMotorizedVehInput .../>`，不绑定仿真运行时；
 //! - 车辆输入只编辑 `<carInput>` 自身十个属性，嵌套 `<vehicleProperties>` 原样保留；
 //! - 采集点编辑 `<dataCapturePoints><capturePoint .../>` 六属性；
@@ -322,7 +322,7 @@ pub struct StaticCarRouteEdit {
 ///
 /// 编辑器选择最后一条可用记录，保留其余 `<rsu>` 和未知属性。读取时跳过坐标不足两个数、
 /// 名称为空或半径不大于 0 的记录——判据与仿真加载（`network.rs` 的 `handle_rsu`）相同，
-/// `NaN` 半径两边都跳过（TD-257）。更新或新增时要求坐标有限、半径为有限正数。
+/// `NaN` 半径两边都跳过。更新或新增时要求坐标有限、半径为有限正数。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RsuEdit {
     /// `rsuName`（非空文本）。
@@ -672,7 +672,7 @@ impl NetworkEditModel {
     }
 
     /// 底层文档可变引用：**仅供测试**构造「能进入模型、但删除后重读会失败」的不可达状态，
-    /// 用来钉死 TD-240 的「失败不改模型」不变量。
+    /// 用来钉死「失败不改模型」不变量。
     #[cfg(test)]
     pub(crate) fn doc_mut(&mut self) -> &mut NetworkDoc {
         &mut self.doc
@@ -2076,7 +2076,7 @@ impl NetworkEditModel {
 
     /// 删除主 `trunkLine`（按文档重读，前面还有则接任；删后无 `trunkLine` 返回 `None`）。
     ///
-    /// TD-240：先在文档副本上删除并重读，成功后才整体替换 `self.doc`——重读失败时
+    /// 先在文档副本上删除并重读，成功后才整体替换 `self.doc`——重读失败时
     /// 文档、`trunk_line`、`trunk_line_index` 与 `dirty` 全部保持调用前状态（失败不改模型）。
     pub fn remove_trunk_line(&mut self) -> Result<(), String> {
         self.trunk_table().remove()
@@ -2148,7 +2148,7 @@ const EDIT_TABLE_SECTIONS: &[&str] = &[
     <DroneRouteEdit as table_family::SectionRow>::SECTION,
 ];
 
-/// TD-241：已知表段在 `<root>` 下只允许一个副本。
+/// 已知表段在 `<root>` 下只允许一个副本。
 ///
 /// 读侧一律按「第一个同名段」取值，写侧的索引/删除也按同一假设；出现多副本时模型与文档的
 /// 索引语义会永久错位（删首段后次段成孤儿行）。真实路网全部是单副本，故把多副本判为非法并
@@ -2804,7 +2804,7 @@ fn remove_nested_child_preserving_unknown(
     removed
 }
 
-/// 有限非负判据的唯一 owner（TD-251）：`is_finite()` 且**符号位不为负**。
+/// 有限非负判据的唯一 owner：`is_finite()` 且**符号位不为负**。
 ///
 /// `-0.0` 过 `value < 0.0` 为假（旧判据放行），却经 `to_string()` 渲染成 `-0` —— 与输入
 /// `-0.0` 字节不同（review-949a F5）。原版 `DroneRouteService` / `ExpectedSpeedService` /
@@ -2822,7 +2822,7 @@ fn validate_positive_finite(value: f64, label: &str) -> Result<(), String> {
 }
 
 /// 校验用户输入的文本不含 XML 1.0 不允许的字符（判据与写盘守卫**同一个**：
-/// `network_doc::first_illegal_xml_char`，见 TD-250）。
+/// `network_doc::first_illegal_xml_char`）。
 fn validate_xml_text(value: &str, label: &str) -> Result<(), String> {
     match crate::network_doc::first_illegal_xml_char(value) {
         None => Ok(()),
@@ -3003,7 +3003,7 @@ mod tests {
         assert!(!model.dirty());
     }
 
-    /// TD-251：`-0.0` 能穿透旧的「有限非负」判据（`-0.0 < 0.0` 为假），回写渲染成 `-0`。
+    /// `-0.0` 能穿透旧的「有限非负」判据（`-0.0 < 0.0` 为假），回写渲染成 `-0`。
     /// 统一判据 [`is_finite_non_negative`]（`is_finite() && !is_sign_negative()`）把它拒掉；
     /// `+0.0` 仍放行；NaN / inf 语义不变。覆盖 11 个「有限非负」判据点 + `carInput.endTime`。
     #[test]
@@ -4103,7 +4103,7 @@ mod tests {
         NetworkEditModel::from_text(EXTRA_SAMPLE).expect("解析扩展样本")
     }
 
-    /// T-949E：ca1ac51 的更新、删除首行、删除末行快照。末行删除连同未知兄弟一起删段。
+    /// 更新、删除首行、删除末行快照。末行删除连同未知兄弟一起删段。
     #[test]
     fn legacy_sections_preserve_edit_and_last_row_xml_bytes() {
         const EXPECTED: [&str; 3] = [
@@ -5104,8 +5104,8 @@ mod tests {
         let _ = std::fs::remove_file(&out);
     }
 
-    /// TD-241 语义变更：同名表段多副本自本批起在**解析期**拒绝（此前是「容忍 + 只删首个空段」，
-    /// 本用例原名 `removing_last_car_route_keeps_later_duplicate_car_routes_section`）。
+    /// 同名表段多副本在**解析期**拒绝（不再容忍 + 只删首个空段）。
+    /// 相关旧用例名：`removing_last_car_route_keeps_later_duplicate_car_routes_section`。
     /// 保留本用例是为了钉死「多副本不再静默进入模型」——它替代旧的删除路径守卫。
     #[test]
     fn duplicate_car_routes_section_is_rejected_at_parse_time() {
@@ -5123,9 +5123,9 @@ mod tests {
         assert!(err.contains('2'), "错误串应给出副本数: {err}");
     }
 
-    /// T-949J 逐字节 golden：`carRoutes` / `staticCarRoutes` 迁移前后保存出的 XML 必须逐字节相同。
+    /// `carRoutes` / `staticCarRoutes` 逐字节 golden：保存出的 XML 必须逐字节相同。
     ///
-    /// 期望串来自 `.scratch/b196/old_raw.txt`（迁移前基线 `ed810ac` 采集，不重采、不改期望值），
+    /// 期望串来自 `.scratch/b196/old_raw.txt`（逐字节基线，不重采、不改期望值），
     /// 二十一个场景：a 原样往返（缺省 carRouteNo 回落父值但读不改写）/ b 更新第二父 /
     /// c 更新首父保留未知属性与未知子 / d 父编号级联 / e 追加父 / f 无段新增父 /
     /// g 删首父 / h 删完父移除段 / i 删完父但段内未知子保留段 / j 更新首静态 /
@@ -5950,7 +5950,7 @@ mod tests {
         assert_eq!(NetworkEditModel::from_text(&cleaned).expect("重读").static_car_routes(0).unwrap().len(), 1);
     }
 
-    /// T-949F：1cd6dae 预采集。更新、删末行、再新增，两个段的未知子节点处理不同。
+    /// 更新、删末行、再新增，两个段的未知子节点处理不同。
     #[test]
     fn rsu_and_nmv_saved_xml_matches_pre_migration_bytes() {
         const EXPECTED: [&str; 3] = [
@@ -6220,7 +6220,7 @@ mod tests {
         assert!(rsu.enabled, "缺 status 默认启用");
     }
 
-    /// TD-257：读侧排除条件与仿真加载（`Network::handle_rsu`）同口径。
+    /// 读侧排除条件与仿真加载（`Network::handle_rsu`）同口径。
     /// 同一份文本两边各读一次，断言「编辑器取到主 RSU」与「仿真加载到 RSU」结论一致。
     #[test]
     fn rsu_read_eligibility_matches_simulation_loader() {
@@ -6250,7 +6250,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// TD-256：未知兄弟不占序号，坏 RSU 占序号但不能接任。
+    /// 未知兄弟不占序号，坏 RSU 占序号但不能接任。
     #[test]
     fn rsu_mixed_children_update_targets_last_valid_even_before_invalid_tail() {
         let xml = concat!(
@@ -6334,7 +6334,7 @@ mod tests {
         assert!(out.contains("<rsus>"), "段内有未知子节点时保留段: {out}");
     }
 
-    /// T-949D：47cdb1e 采集，依次更新/删除非首行、保留未知节点、创建/清空两段。
+    /// 依次更新/删除非首行、保留未知节点、创建/清空两段。
     #[test]
     fn transect_and_greenbelt_preserve_saved_xml_bytes() {
         const EXPECTED: [&str; 5] = [
@@ -7088,7 +7088,7 @@ mod tests {
 
     /// 删除非首行（排队计数器）：段内 2 行删第 2 行，视图 / 文档 / 重读都只剩第 1 行。
     ///
-    /// 守护点：删除若恒取 index 0（批次 190 Falsify 盲区），这里会删错行。
+    /// 守护点：删除若恒取 index 0（Falsify 盲区），这里会删错行。
     #[test]
     fn queue_counter_remove_second_row_keeps_first_and_unknown_children() {
         let xml = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><queueCounters><queueCounter id="1" roadNo="1" qcNo="1" qcName="Q1" location="10" nodeId="1"/><queueCounter id="2" roadNo="1" qcNo="2" qcName="Q2" location="20" nodeId="2" keep="b"/><z c="3"/></queueCounters></root>"#;
@@ -7675,7 +7675,7 @@ mod tests {
         assert!(model.trunk_line().is_none());
     }
 
-    /// TD-240：重读失败时文档、模型与 dirty 全部保持调用前状态（不可达分支，用 doc_mut 注入）。
+    /// 重读失败时文档、模型与 dirty 全部保持调用前状态（不可达分支，用 doc_mut 注入）。
     #[test]
     fn remove_trunk_line_keeps_document_when_reread_fails() {
         let xml = r#"<root>
@@ -7708,7 +7708,7 @@ mod tests {
         assert!(!model.dirty(), "失败不得置 dirty");
     }
 
-    /// TD-241：已知表段同名多副本 ⇒ 解析期拒绝并点名段名；未知段名重复不受影响。
+    /// 已知表段同名多副本 ⇒ 解析期拒绝并点名段名；未知段名重复不受影响。
     #[test]
     fn duplicate_known_table_sections_are_rejected() {
         let err = NetworkEditModel::from_text(
@@ -7735,7 +7735,7 @@ mod tests {
         .expect("单副本正常");
     }
 
-    /// TD-239：`droneRoute` 的编辑死锁——只校验用户改动的字段；既有非法字段不阻断，新错误拒绝。
+    /// `droneRoute` 的编辑死锁——只校验用户改动的字段；既有非法字段不阻断，新错误拒绝。
     ///
     /// 覆盖 review-187 F2：一行同时有两个既有错误（`endTime < startTime` + 重复 `dno`）时，
     /// 修好其中一个也必须放行（旧的「错误串相同才放行」判据在此会死锁）。
@@ -7947,7 +7947,7 @@ mod tests {
         assert_eq!(reloaded.drone_routes(), &[route]);
     }
 
-    /// TD-250 用户路径：既有坏值**读得进**（读侧宽容，TD-239 口径），修好之后才能保存；
+    /// 用户路径：既有坏值**读得进**（读侧宽容），修好之后才能保存；
     /// 保存被拒时目标文件与临时文件都不留。
     #[test]
     fn save_refuses_preexisting_illegal_char_until_the_field_is_fixed() {
@@ -8147,7 +8147,7 @@ mod tests {
                 ("nodeId", AttrKind::RequiredI32),
             ]
         );
-        // 批次 195（T-949G）：`pedInfos/*` 嵌套三族的属性名、顺序与口径（含 TrimmedText）。
+        // `pedInfos/*` 嵌套三族的属性名、顺序与口径（含 TrimmedText）。
         assert_eq!(
             schema(PedAreaEdit::ATTRS),
             [
@@ -8181,7 +8181,7 @@ mod tests {
                 ("area2Id", OptionalI32),
             ]
         );
-        // 批次 196（T-949I）：`carRoutes` / `staticCarRoutes` 父子两族属性名、顺序与口径（含 BoolOrFalse）。
+        // `carRoutes` / `staticCarRoutes` 父子两族属性名、顺序与口径（含 BoolOrFalse）。
         assert_eq!(
             schema(CarRouteEdit::ATTRS),
             [
@@ -8205,7 +8205,7 @@ mod tests {
         assert_eq!(QueueCounterEdit::SECTION, "queueCounters");
         assert_eq!(ExpectedSpeedEdit::TAG, "expectedSpeed");
         assert_eq!(ExpectedSpeedEdit::SECTION, "expectedSpeeds");
-        // 批次 195（T-949G）：嵌套三族的标签/段名/外层段名 + 删除前钩子声明面。
+        // 嵌套三族的标签/段名/外层段名 + 删除前钩子声明面。
         assert_eq!(PedAreaEdit::TAG, "area");
         assert_eq!(PedAreaEdit::SECTION, "pedAreas");
         assert_eq!(PedAreaEdit::OUTER, Some("pedInfos"));
@@ -8219,7 +8219,7 @@ mod tests {
         assert!(PedAreaEdit::REMOVE_GUARD.is_some(), "pedAreas 声明了删除前引用检查");
         assert!(PedInputEdit::REMOVE_GUARD.is_none());
         assert!(ZebraCrossingEdit::REMOVE_GUARD.is_none());
-        // 批次 196（T-949I）：父子两族的标签/段名/中文标签与父类型关系。
+        // 父子两族的标签/段名/中文标签与父类型关系。
         assert_eq!(CarRouteEdit::TAG, "carRoute");
         assert_eq!(CarRouteEdit::SECTION, "carRoutes");
         assert_eq!(CarRouteEdit::OUTER, None);
@@ -8228,10 +8228,10 @@ mod tests {
         assert_eq!(<StaticCarRouteEdit as ChildSectionRow>::LABEL, "静态车辆路径");
     }
 
-    /// T-949A 逐字节 golden：表族读路径迁移前后保存出的 XML 必须完全相同。
+    /// 表族读路径逐字节 golden：保存出的 XML 必须完全相同。
     ///
     /// 期望串来自 `.scratch/td246-stage1-20261223/golden/capture_pre_migration.txt`
-    /// （迁移前基线 `daea302` 采集，不重采、不改期望值），七个场景与 spec §4 第 1 条一一对应：
+    /// （逐字节基线，不重采、不改期望值），七个场景与 spec §4 第 1 条一一对应：
     /// a 原样往返 / b update_trunk / c add_trunk / d update_drone / e add_drone /
     /// f 新建段 / g 删 drone。比对含末尾换行。
     #[test]
@@ -8422,10 +8422,10 @@ mod tests {
         assert_eq!(model.doc().to_xml(), G_REMOVE_DRONE, "场景 g remove_drone");
     }
 
-    /// T-949C 逐字节 golden：`queueCounter` / `expectedSpeed` 两族迁移前后保存出的 XML 必须逐字节相同。
+    /// `queueCounter` / `expectedSpeed` 两族逐字节 golden：保存出的 XML 必须逐字节相同。
     ///
     /// 期望串来自 `.scratch/b191-20261223/golden/capture_pre_migration.txt`
-    /// （迁移前基线 `e6b91e6` 采集，不重采、不改期望值），十二个场景与 spec §4 第 1 条一一对应：
+    /// （逐字节基线，不重采、不改期望值），十二个场景与 spec §4 第 1 条一一对应：
     /// 排队计数器 a 原样往返 / b update / c add / d remove / e 新建段 / f 删空段；
     /// 期望速度 g 原样往返 / h update / i add / j remove / k 新建段 / l 删空段。比对含末尾换行。
     #[test]
@@ -8716,10 +8716,10 @@ mod tests {
         assert!(model.dirty());
     }
 
-    /// ADR-20 阶段 1 验收条 3 的**可重跑**证据：真实路网 `highM` 的保存产物必须与迁移前逐字节相同。
+    /// ADR-20 的**可重跑**证据：真实路网 `highM` 的保存产物必须与冻结基线逐字节相同。
     ///
     /// `testdata/highm_decoded.xml` 是 `runs/highM_decoded.xml` 的冻结副本（单行 15,646 B）；
-    /// `testdata/highm_saved_baseline.xml` 是迁移前（`daea302`）`from_file` → `save_to` 产物的冻结副本
+    /// `testdata/highm_saved_baseline.xml` 是 `from_file` → `save_to` 产物的冻结副本
     /// （107 行 / 15,753 B / SHA256 `7CDFF854…`）。两者都**原样复制、不重采、不改期望值**，
     /// 用 `include_str!` 纳入 ⇒ 本用例 hermetic，不读 `runs/`、不依赖外部路径。
     ///
@@ -8788,7 +8788,7 @@ mod tests {
             "落盘内容应与冻结基线逐字节相同"
         );
         validate_saved_network(&path).expect("原始落盘产物应可被主库解析器读取");
-        // 阶段 2：在真实路网上新增、更新、保存并重读，再删掉新增段恢复冻结字节。
+        // 在真实路网上新增、更新、保存并重读，再删掉新增段恢复冻结字节。
         let route = DroneRouteEdit {
             start_time: 2, end_time: 3, dno: 5, d_name: "A".into(),
             start: "1,2".into(), end: "3,4".into(), speed: 1.0, height: 2.0,
@@ -8813,10 +8813,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// T-949G 逐字节 golden：`pedInfos/*` 嵌套三族迁移前后保存出的 XML 必须逐字节相同。
+    /// `pedInfos/*` 嵌套三族逐字节 golden：保存出的 XML 必须逐字节相同。
     ///
     /// 期望串来自 `.scratch/b195/golden/capture_pre_migration.txt`
-    /// （迁移前基线 `00fa02a` 采集，不重采、不改期望值），十八个场景与 spec §4 第 1 条一一对应：
+    /// （逐字节基线，不重采、不改期望值），十八个场景与 spec §4 第 1 条一一对应：
     /// pedAreas a 原样往返 / b 更新第 2 行 / c 追加 / d 改绑后删首行 / e 外层有未知兄弟 / f 两层删空；
     /// pedInputs g 更新第 2 行 / h 追加 / i 删第 2 行 / j 两层删空；
     /// zebraCrossings k 文本 trim 与空串移除属性 / l 空路网新增（空白文本不写属性）/ m 追加后删首行 / n 两层删空；
@@ -9495,7 +9495,7 @@ mod tests {
     }
 
     /// add 路径的上下文校验：`pedInputs` 读 `ped_areas`、`zebraCrossings` 读 `routes + ped_areas`；
-    /// 失败时 doc/视图/dirty 全不变；首错顺序与迁移前一致。
+    /// 失败时 doc/视图/dirty 全不变；首错顺序保持不变。
     #[test]
     fn nested_families_add_validation_uses_declared_context() {
         let fixture = r#"<root><routes><route roadNo="1" laneNum="1" geom="[0,0,0;100,0,0]"/></routes><pedInfos><pedAreas><area id="1" length="10" x="0" y="0"/></pedAreas><pedInputs/><zebraCrossings/></pedInfos></root>"#;

@@ -1,21 +1,21 @@
 //! 运动转移（`update_vehicles` 第 4 阶段的位移循环）：路段相位内推 / 跨节点进连接器 /
 //! 连接器相位推进与落地 / 一步走完连接器 / 驶出移除，以及位移段的采集点采样与进出边记账。
 //!
-//! 批次 128 / T-128B（TD-196 后半）从 `sim.rs::update_vehicles` 整块搬入：
+//! 本模块持有 `sim.rs::update_vehicles` 第 4 阶段的位移路径：
 //! - [`Simulator::apply_motion`] —— 位移循环整段（遍历 `ids` + `next_speed[idx]`）；
 //! - [`Simulator::sample_capture_points`] —— 四个调用点共用的唯一调用形状（4 支，文档逐字保留）；
 //! - [`Simulator::stat_enter_edge`] / [`Simulator::stat_leave_edge`] —— 仅被位移路径调用的
-//!   进出边记账（`edgeEntranceTime` / `edgeTravelTime`）；实现已归位 `sim/history.rs`
-//!   （批次 130 / T-130C），本模块只在原调用时点调用它们。
+//!   进出边记账（`edgeEntranceTime` / `edgeTravelTime`）；实现归 `sim/history.rs`，
+//!   本模块只在原调用时点调用它们。
 //!
-//! **纯搬移**：分支条件（含 `!(new_progress < conn.len)` 的 NaN 同形写法）、`prof` guard
+//! **行为等价**：分支条件（含 `!(new_progress < conn.len)` 的 NaN 同形写法）、`prof` guard
 //! （`UV_DISPLACE_LOOP`）、`sample_capture_points` 的 4 个区间口径与末实参 `d`、
 //! `route_map_nonempty` 闸门、`conn_kind == ConnKind::Connection` 的 `reset_hop`、
 //! `exited` 的移除顺序、`arrived_tick` / `stat_*` 写入次序逐字未动；判据是默认路径 G1 逐字节相同。
 //!
-//! **不搬的**：编排（VSL switch、建索引、LC 决策、合流/让行表、速度链、`veh_stats` 第 4b 段
-//! 调用、`advance_lane_changes`、`step_ids` 移交）留在 `sim.rs::update_vehicles`；速度链在
-//! `sim/chain.rs`；历史统计的写读实现归 `sim/history.rs`（批次 130 / T-130C）。
+//! **职责边界**：编排（VSL switch、建索引、LC 决策、合流/让行表、速度链、`veh_stats` 第 4b 段
+//! 调用、`advance_lane_changes`、`step_ids` 移交）仍在 `sim.rs::update_vehicles`；速度链在
+//! `sim/chain.rs`；历史统计的写读实现归 `sim/history.rs`。
 
 use super::{has_moved, Conn, ConnKind, Simulator};
 
@@ -31,14 +31,14 @@ impl Simulator {
     /// * **连接器相位**（`conn == Some`）：`pos = -(len - progress)`，进度只在本连接器内
     ///   推进；进度走满 `len` 才落到下游车道（溢出量成为下游车道里程）。
     ///
-    /// 驶出车进 `exited` 表，循环结束后统一 `remove`（顺序与只搬一次与原实现一致）。
+    /// 驶出车进 `exited` 表，循环结束后统一 `remove`（顺序与原实现一致）。
     pub(super) fn apply_motion(&mut self, ids: &[String], next_speed: &[Option<f64>]) {
         let mut exited: Vec<String> = Vec::new();
         {
         let _g = crate::prof::guard(crate::prof::UV_DISPLACE_LOOP);
         for (idx, id) in ids.iter().enumerate() {
             let Some(speed) = next_speed[idx] else { continue };
-            // 只借字段快照，不再每车每步 `clone()` 整辆 `Vehicle`（批次 119 / TD-183）；
+            // 只借字段快照，不再每车每步 `clone()` 整辆 `Vehicle`；
             // 跨节点支才需要 `route` / `route_map` 的克隆（与旧实现相同，且只在跨段那一步）。
             let Some(v) = self.vehicles.get(id) else { continue };
             let conn = v.conn;
@@ -97,14 +97,14 @@ impl Simulator {
                 continue;
             }
             // 跨节点：进入连接器相位（取连接器本体：分类 `Connection`/`RdConnector` 决定是否按
-            // 源码 `initAllParameter` 清增益 —— TD-150 / `LS_NO_LC_RESET_HOP`）
+            // 源码 `initAllParameter` 清增益 —— `LS_NO_LC_RESET_HOP`）
             let reset_hop = self.cfg.lc_reset_hop;
             let Some(conn) = self.next_conn(v_edge, v_lane, &v.route, v.params.type_id)
             else {
                 // 驶出路网（终点边走到头且无下一连接）：入「本步驶离」表后移除。
                 // `remove_vehicle` 移除的车**不**走这支（共识 §4.6 / research §2.12）。
                 //
-                // 钩子③（驶出支，T-419 / C2 缺口 1）：这一步在**本路段上**已走完
+                // 钩子③（驶出支）：这一步在**本路段上**已走完
                 // `(pos_before, road_len)`，必须采样 —— 原版次序是**先** `throughLane`
                 // （内部 `:404` 采样）**后**判 `getNextConnection() == null`
                 // （`UpdateVehicleLocation.java:183-213`）⇒ 末段落在采样并集内。
@@ -123,8 +123,8 @@ impl Simulator {
             let (to_edge, to_lane, conn_len, conn_kind) =
                 (conn.to_edge, conn.to_lane, conn.length, conn.kind);
             // 跨进新边 ⇒ 路径计划应用（原版 `planVehicleNextRouteWhenRunning` 的唯一触发点）：
-            // override/命中/耗尽/自然续行规则全部收在 `sim/routing.rs::route_on_edge_entry`
-            // （批次 131 / T-131A）；本模块只把跨边前的路径状态交给 seam，再写回新边。
+            // override/命中/耗尽/自然续行规则全部收在 `sim/routing.rs::route_on_edge_entry`；
+            // 本模块只把跨边前的路径状态交给 seam，再写回新边。
             let (route, route_edge) =
                 self.route_on_edge_entry(&v.route, v.route_edge, to_edge, &v.route_map);
             // 离开当前边：写 `edgeTravelTime`（进连接器那一刻，原版同点）
@@ -165,11 +165,11 @@ impl Simulator {
                 }
                 // 跨路段后旧换道状态失效
                 veh.change = None;
-                // **TD-150（`LS_NO_LC_RESET_HOP`，默认开、`=1` 关）**：原版
+                // **`LS_NO_LC_RESET_HOP`（默认开、`=1` 关）**：原版
                 // `UpdateVehicleLocation:219-230` 在进入 **`Connection` 型**连接器时调
                 // `initAllParameter`（清 4 个增益）；`RdConnection`（edge2→3）只清换道状态。
-                // 批次 79 实测：默认开 ⇒ `lane_changes` 2338→2135（进带）、6/7；`=1` 关 ⇒ 旧默认
-                // 逐字节复现（`DEV_LOG.md`〈批次 79〉）。
+                // 实测：默认开 ⇒ `lane_changes` 2338→2135（进带）、6/7；`=1` 关 ⇒ 旧默认
+                // 逐字节复现（实测记录见 `DEV_LOG.md`）。
                 if reset_hop && conn_kind == ConnKind::Connection {
                     veh.left_speed_gain = 0.0;
                     veh.left_space_gain = 0.0;
@@ -184,7 +184,7 @@ impl Simulator {
             self.sample_capture_points(v_edge, v_lane, v_pos, road_len, speed, d);
             // 一步走完连接器 ⇒ 本步就落到新边（进入时刻 = 当前时刻，与 `edge_enter_time` 同点）
             if landed {
-                // 钩子④（落地支，T-419 / C2 缺口 2）：落地后剩余里程落在**新边**上，
+                // 钩子④（落地支）：落地后剩余里程落在**新边**上，
                 // 原版 `:104` 的 `while (dis > 0.01)` 在 `:195` 处不 break ⇒ 继续按新路段
                 // 走一遍 `throughLane`（`:185`）⇒ 新边 `(0, overflow)` 上的采集点被采样。
                 // 不采则每段落地的下游点静默少计（评审探针 F4：下游点 `num = 0`）。
@@ -206,7 +206,7 @@ impl Simulator {
         }
     }
 
-    /// 位移段采集点采样 —— 四个调用点共用的**唯一调用形状**（T-419 起为 4 支）。
+    /// 位移段采集点采样 —— 四个调用点共用的**唯一调用形状**（4 支）。
     ///
     /// 四个调用点（全部在 road 相位，连接器相位不采样 —— `spec.md` §6.5「跨节点支」行，假设 A2）：
     /// 1. 钩子① road 相位内推支：`(pos_before, pos_before + step_len)`；
@@ -216,7 +216,7 @@ impl Simulator {
     /// 4. 钩子④ 落地支（一步走完连接器）：新边 `(0.0, overflow)`，
     ///    `overflow = step_len − remaining − conn_len` —— 原版剩余里程继续走新路段（`:185`）。
     ///
-    /// **`step_len` 与区间宽是两个量**（TD-71）：形参 `step_len` 是**本步用于算位移的速度**
+    /// **`step_len` 与区间宽是两个量**：形参 `step_len` 是**本步用于算位移的速度**
     /// `next_speed × dt`，不是 `v.speed` 旧值（`spec.md` §6.5「速度值」行），四支传同一个值；
     /// 而区间宽 `pos_after − pos_before` 逐支不同（见上列四支：`step_len` / `road_len − pos` /
     /// 连接器溢出量）。旧代码把守卫写成裸比较，读者得自己换算出「守卫判的不是区间宽」。
@@ -245,9 +245,9 @@ impl Simulator {
         self.detector.sample(edge, lane, pos_before, pos_after, speed, sec);
     }
 
-    // 进出边记账（`stat_enter_edge` / `stat_leave_edge`）已归位 `sim/history.rs`
-    // （批次 130 / T-130C）：本模块仍按原调用时点调用同名 Simulator 方法；历史表
-    // 的写入语义只由 history 拥有。
+    // 进出边记账（`stat_enter_edge` / `stat_leave_edge`）归 `sim/history.rs` 持有：
+    // 本模块仍按原调用时点调用同名 Simulator 方法；历史表的写入语义只由 history
+    // 拥有。
 }
 
 #[cfg(test)]

@@ -10,26 +10,26 @@
 //! 选子模块而非平铺 `pub mod`：仿真核 `Simulator` 的其余状态字段是私有的，外部模块读不到；
 //! 但子模块是 `sim` 的**后代模块**，可直接访问父模块私有字段（`net` / `lanes` / `vehicles` /
 //! `whole_second_tick` / `dt` / `current_time()` 均经父模块私有可见性访问）。
-//! 因此搬进来的方法**调用点一个都没改名**，diff 面收到最小（此后有增有删 —— 方法数
+//! 因此本文件的方法**调用点一个都没改名**，改动面最小（方法数
 //! **以本文件 `impl Simulator` 为准**，不在此写死）。
 //!
-//! **搬移来源（TD-162 / T-110B）**：内容整块搬自 `src/sim.rs`，是纯搬移 ——
+//! **归属与等价**：内容由本文件持有（原在 `src/sim.rs`），行为等价 ——
 //! 没有改任何算术表达式、项序、调用次序、阈值，也没有改注释里的数字与口径。
 //! 判据不是人工比对，而是 `traj_diag` 默认路径的 G1 逐字节相同（`tools/gate.py` 的 `g1` 段）。
-//! 搬移带来的**唯一**非文本差异是字段访问路径：`self.<字段>` → `self.vsl.<字段>`。
+//! 与 `src/sim.rs` 相比的**唯一**非文本差异是字段访问路径：`self.<字段>` → `self.vsl.<字段>`。
 //!
 //! **可见性**：`VslControl` 的字段是 `pub(super)`（只有父模块 `sim` 及其后代 —— 即仿真核本体与
 //! 它的 `mod tests` —— 读得到）；协议层（`legacy_api` / `server`）读不到字段，只能走
 //! [`Simulator::rsu_status`] / [`Simulator::bsms_after`] / [`Simulator::has_vsl_zone`] 等方法，
-//! 或本文件末尾的两条 `pub(crate)` 访问器。唯一新增的公开名字是 [`RsuStatus`]（T-111B 的
+//! 或本文件末尾的两条 `pub(crate)` 访问器。唯一新增的公开名字是 [`RsuStatus`]（
 //! `rsu_status` 返回类型，见下），字段面仍全部是 `pub(super)`。
 //!
-//! **状态自持（TD-167 / TD-177 / T-112D）**：`VslControl` 状态的**构造**（[`VslControl::default`]）
+//! **状态自持**：`VslControl` 状态的**构造**（[`VslControl::default`]）
 //! 与 BSM 的**读面**（[`Simulator::last_bsm_sequence`] / [`Simulator::first_available_bsm_sequence`]，
 //! 与写面 `emit_bsms` / `trim_bsms` 相邻）都已内聚在本文件；`src/sim.rs` 只剩「持有 `pub(crate) vsl`
 //! 字段 + `new_with_config` 里 `VslControl::default()` + 调 `build_vsl_zone()` 重建派生字段」。
 //! 新增字段时，编译器会在 `Default` 的结构体字面量处点名；`Simulator::reset()` 为重建式
-//! （T-112D：`*self = Self::new_with_config(..)`）⇒ 自动复用同一默认值，新字段自动纳入复位，
+//! （`*self = Self::new_with_config(..)`）⇒ 自动复用同一默认值，新字段自动纳入复位，
 //! 不再靠人肉记得清（派生 4 字段仍由 `build_vsl_zone()` 重建）。
 
 use std::collections::{HashMap, VecDeque};
@@ -87,10 +87,10 @@ pub(crate) struct VslControl {
     pub(super) phy_vsl: HashMap<String, PhyVslState>,
 }
 
-/// 构造默认状态（TD-167）：**唯一的构造入口** —— `Simulator::new_with_config` 走 `Default::default()`，
+/// 构造默认状态：**唯一的构造入口** —— `Simulator::new_with_config` 走 `Default::default()`，
 /// 本文件之外不再有 `VslControl` 构造字面量。新增字段时只需改这里。
 ///
-/// 取值**逐项**等于搬移前 `src/sim.rs` 的构造字面量（TD-162 / T-110B 搬移时的原样），
+/// 取值**逐项**等于 `src/sim.rs` 原有的构造字面量，
 /// 每个字段的语义锚点见 [`VslControl`] 的字段注释。特别注意两处**非零**默认：
 /// `bsm_first_seq = 1`（空缓存时仍可读取的最早序号 = `lastSequence + 1`）、
 /// `last_broadcast_time = 0.0`（未广播过 ⇒ 时刻未推进）。
@@ -143,7 +143,7 @@ impl VslControl {
 
 /// RSU 目标限速与广播记账的**读面快照**（[`Simulator::rsu_status`] 的返回值）。
 ///
-/// **为什么是具名结构体而不是 5 元组（TD-169）**：元组的第 0 位 `has_target` 与第 2 位
+/// **为什么是具名结构体而不是 5 元组**：元组的第 0 位 `has_target` 与第 2 位
 /// `has_broadcast` **都是 `bool`**，位置解构写反时类型检查照样通过 ⇒ 协议层的
 /// `hasBroadcast` 会被静默错标。具名字段让编译器不再对这种交换保持沉默。
 ///
@@ -190,7 +190,7 @@ pub(crate) fn vsl_zone_edges(net: &Network) -> Vec<i32> {
 }
 
 /// 是否有 VSL 控制区 —— 判据唯一 owner（内核 `Simulator::has_vsl_zone` 与只读投影
-/// `sim::view::rsu_view` 共用，TD-222 / T-147B）。
+/// `sim::view::rsu_view` 共用）。
 ///
 /// 判据 = 存在带加速车道的路段（[`vsl_zone_edges`] 非空）。`build_vsl_zone` 只在
 /// `to_edge ∈ zone_edges` 且 `from_edge > 0` 的 connector 上写 `vsl_upstream`
@@ -262,7 +262,7 @@ pub fn try_rsu_set_speed_limit(
     Ok(())
 }
 
-/// `setRsuSpeedLimit` 的协议文本 adapter（TD-247）：校验与文案仍只在上面的 seam。
+/// `setRsuSpeedLimit` 的协议文本 adapter：校验与文案仍只在上面的 seam。
 pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) -> String {
     match try_rsu_set_speed_limit(sim, rsu_id, kmh) {
         Ok(()) => RSU_SET_SPEED_OK.to_string(),
@@ -270,7 +270,7 @@ pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) 
     }
 }
 
-/// 单车的只读 VSL 诊断快照（T-977；不改变任何仿真状态）。
+/// 单车的只读 VSL 诊断快照（不改变任何仿真状态）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VslVehicleState {
     /// 是否位于 VSL 控制区（与内核 `in_vsl_zone` 同一判据）。
@@ -312,7 +312,7 @@ impl Simulator {
 
     /// 车道限速上限（`CalculateSpeed`：目标速度 = min(车道限速, 车型 maxSpeed)）。
     ///
-    /// **限速的读取面（T-309 / TD-48 修复）**：车道限速是**可变**的，必须走覆盖层
+    /// **限速的读取面**：车道限速是**可变**的，必须走覆盖层
     /// [`LaneOverlay::speed_limit`]，XML 的 `lane.speed` 只作默认值。
     ///
     /// 源码依据：`CalculateSpeed.java:79`
@@ -329,7 +329,7 @@ impl Simulator {
     /// （`lane_state.rs:82-84`），空表直接返回 `default` ⇒ 不做 map 查找。
     /// 这是 G1 逐字节不变的前提。
     ///
-    /// **VSL 语义（2026-11-25 实测 + 源码核实）**：限速写的是**按车型共享**的
+    /// **VSL 语义（实测 + 源码核实）**：限速写的是**按车型共享**的
     /// `VehicleType.maxSpeed`（`VehicleInterface.changeVehicleSpeedLimit`），只有
     /// `freeSpeed` 的 `min(车道限速, maxSpeed)` 用到它；跟驰分支的上限走
     /// `maxSpeedCopy`（构造时定值，VSL 不改）。且写入是「进区 apply / 出区 clear」的
@@ -345,7 +345,7 @@ impl Simulator {
             .and_then(|r| r.lane(lane))
             .map(|l| l.speed)
             .unwrap_or(30.0);
-        // T-309 / TD-48：覆盖层优先，XML 仅作默认值
+        // 覆盖层优先，XML 仅作默认值
         let lane_speed = self.lanes.speed_limit(edge, lane, default);
         let type_cap = self.vsl.type_max_speed.get(&params.type_id).copied().unwrap_or(params.max_speed);
         lane_speed.min(type_cap)
@@ -371,14 +371,14 @@ impl Simulator {
     /// apply 的 10 倍）。这个不对称正是原版「限速只有约 20% 时间真正生效」的原因。
     pub(super) fn update_vsl_switch(&mut self) {
         if self.wireless.is_phy() || self.wireless_mac.is_active() {
-            return; // PHY 走逐车收包/10 Hz 清出（见 `update_vsl_phy`）；PhyMac 走 M3 事件驱动（T-1013）
+            return; // PHY 走逐车收包/10 Hz 清出（见 `update_vsl_phy`）；PhyMac 走 M3 事件驱动
         }
         // `None` = 从未提交目标（原版 `targetSpeedLimitKmh == null`）；`Some(0.0)` 是**合法目标**。
         let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {
             return;
         };
         let limit_ms = target_kmh / 3.6;
-        // 只借 keys 做字典序遍历，不每步克隆全部 id String（TD-185 / 批次 124）；
+        // 只借 keys 做字典序遍历，不每步克隆全部 id String；
         // 真正需要落表 `vsl_latched` 的 id 才在 insert 时克隆。
         let mut ids: Vec<&str> = self.vehicles.keys().map(String::as_str).collect();
         ids.sort_unstable();
@@ -411,7 +411,7 @@ impl Simulator {
         for t in applies {
             self.vsl.type_max_speed.insert(t, limit_ms);
         }
-        // 广播记账（批次 91 / TD-152）：原版 `updateAndBroadcastVsl:122-131` **只在 1 s 广播相位**
+        // 广播记账：原版 `updateAndBroadcastVsl:122-131` **只在 1 s 广播相位**
         // 写 `lastBroadcastSpeedLimitKmh/lastBroadcastTimeSeconds`；提交本身不置位
         // ⇒ 训练侧「RSU 已广播本次限速 / 广播时间已推进」的自检有真实观测意义。
         let now = self.current_time();
@@ -444,7 +444,7 @@ impl Simulator {
     /// 入区 apply / 区外 clear 语义。广播相位沿用本实现整秒格点（与 Ideal 的 1 Hz 记账同相）。
     pub(super) fn update_vsl_phy(&mut self, ids: &[String]) {
         if self.wireless_mac.is_active() {
-            return; // `phy_mac`（M3）不走 M2 单 RSU 下行 VSL 调度（T-1013 起由 RSU 1 Hz 事件接 M3 交付）
+            return; // `phy_mac`（M3）不走 M2 单 RSU 下行 VSL 调度（由 RSU 1 Hz 事件接 M3 交付）
         }
         // 10 Hz：已激活 VSL 的车若已离开控制区则清出（不受 RSU 是否启用影响）。
         let mut clears: Vec<(String, i32)> = Vec::new();
@@ -515,13 +515,13 @@ impl Simulator {
     ///
     /// `active_vsl_source` 在单 RSU 下恒为 true（与 Java `activeVslSource` 字段对齐，
     /// 多 RSU 时再泛化）；保留 `!active` 分支作为未来多来源语义的显式落点，
-    /// 当前状态存在即来源活跃（TD-288 已登记，不改变单 RSU 行为）。
+    /// 当前状态存在即来源活跃（不改变单 RSU 行为）。
     /// 到达时重查车辆存在/OBU 与当前区位置（接收方存活守卫；发送方 RSU 停用不撤回在途）。
     pub(super) fn deliver_vsl_downlink(&mut self, event: PendingVsl) {
         self.deliver_vsl_message(&event.vehicle_id, event.limit_kmh);
     }
 
-    /// `phy_mac`（M3 / T-1013）到达的 VSL 消息交付：与 M2 `deliver_vsl_downlink` 同一实现体
+    /// `phy_mac`（M3）到达的 VSL 消息交付：与 M2 `deliver_vsl_downlink` 同一实现体
     /// （`handleTextCommand` 的入区 apply / 区外 clear 语义），不经过 M2 的 `PendingVsl` 调度结构。
     pub(super) fn deliver_vsl_message(&mut self, vehicle_id: &str, limit_kmh: f64) {
         let id = vehicle_id;
@@ -577,13 +577,13 @@ impl Simulator {
 
     /// BSM 发射：Ideal = RSU 圆内每步一条（docs/06：BSM 10 Hz，迟到 >0.1 s 丢弃；headless 不模拟丢包）；
     /// PHY = 有 OBU 的在网车全部广播，经 `wireless` 单 RSU 上行传播/收包判决后由到达事件交付
-    /// （批次 224 / ADR-30；默认 Ideal 逐字节不变）。
+    /// （ADR-30；默认 Ideal 逐字节不变）。
     ///
     /// 入参 `ids` = 本步 `update_vehicles` 产出的有序车队快照（同一步显式传值，
-    /// TD-199 / 批次 129；**不读 `self.step_ids` 字段**）。
+    /// **不读 `self.step_ids` 字段**）。
     pub(super) fn emit_bsms(&mut self, ids: &[String]) {
         if self.wireless_mac.is_active() {
-            // `phy_mac`（M3 / T-1010）：BSM 由事件时钟的 OBU 10 Hz 定时拍驱动（应用请求入队），
+            // `phy_mac`（M3）：BSM 由事件时钟的 OBU 10 Hz 定时拍驱动（应用请求入队），
             // 不走 Ideal 圆内路径也不走 M2 单 RSU 路径（避免双跑，见 `wireless_mac.rs`）。
             return;
         }
@@ -681,7 +681,7 @@ impl Simulator {
     /// 已发出的最后一条 BSM 序号（原版 `lastSequence`）；用于 `getRsuReceivedBsms` 的游标校验。
     ///
     /// 读面与写面（[`Self::emit_bsms`] 自增、[`Self::trim_bsms`] 淘汰后改 `bsm_first_seq`）
-    /// 同在本文件（TD-177）。
+    /// 同在本文件。
     pub fn last_bsm_sequence(&self) -> u64 {
         self.vsl.next_bsm_seq
     }
@@ -712,7 +712,7 @@ impl Simulator {
     /// 是否有 VSL 控制区（原版 `zoneProvider.isVslEnabled()`）：无区时 `setRsuSpeedLimit` 必须失败。
     ///
     /// 与只读投影 [`crate::sim::view::StaticView`] 的 `rsu.has_vsl_zone` 共用同一纯函数
-    /// [`has_vsl_zone`]（判据唯一 owner，TD-222 / T-147B）；不读 `self.vsl` 派生缓存。
+    /// [`has_vsl_zone`]（判据唯一 owner）；不读 `self.vsl` 派生缓存。
     pub fn has_vsl_zone(&self) -> bool {
         crate::sim::vsl::has_vsl_zone(&self.net)
     }
@@ -805,7 +805,7 @@ impl Simulator {
 
     /// 写按车型共享的速度上限（`setSingleVehicleMaxSpeed` / `setMultipleVehiclesMaxSpeed`
     /// 的**唯一写入口**，对应原版 `VehicleType.setMaxSpeed`）。**不返回旧值**：生产两处调用
-    /// 均丢弃返回值（TD-25），需要旧值时用 [`Self::type_max_speed`] 先读。
+    /// 均丢弃返回值，需要旧值时用 [`Self::type_max_speed`] 先读。
     ///
     /// 副作用与原版一致：该车型**所有**车一起变；下一次 VSL「出区 clear」会用
     /// `type_base_max_speed` 覆盖回 XML 原值。只做表读写，不改动力学路径。
@@ -813,7 +813,7 @@ impl Simulator {
         self.vsl.type_max_speed.insert(type_id, v);
     }
     /// 测试夹具：把 `messages` 整体灌成 BSM 缓存，并由缓冲区**派生**两个游标
-    /// （TD-213 / T-138A）。
+    ///
     ///
     /// - 非空：`next_bsm_seq`（已发出的最后一条序号）= 尾条序号，
     ///   `bsm_first_seq`（仍可读的最早序号）= 首条序号 ⇒ 生产不变量
@@ -848,8 +848,8 @@ impl Simulator {
     }
 }
 
-/// 验证用测试：`trim_bsms` 的**超容淘汰路径**（TD-173）+ `build_vsl_zone` 的
-/// **上游 100 m 截断**（TD-174）。
+/// 验证用测试：`trim_bsms` 的**超容淘汰路径** + `build_vsl_zone` 的
+/// **上游 100 m 截断**。
 ///
 /// 不写「恰满边界」的夹具：`bsms.len() == BSM_CAP` 时把 `<=` 改成 `<` 是**等价变异**
 /// （生产不变量 `bsms` 非空 ⇒ `bsm_first_seq == bsms[0].sequence` 成立时，变异写回的正是原值），
@@ -937,8 +937,8 @@ mod tests {
     }
 
     /// 与 `src/sim.rs` 的 `straight_road_t102` 同形：`lanes` 条 3.5 m 车道、`lanes` 表留空
-    /// （`lane_speed_cap` 走「车道限速缺省 30」分支）—— T-112B 从 `sim.rs` 迁来的 4 条 VSL
-    /// 契约测试的夹具随行，保持与原夹具逐字段一致。
+    /// （`lane_speed_cap` 走「车道限速缺省 30」分支）—— 4 条 VSL
+    /// 契约测试的夹具，保持与原夹具逐字段一致。
     fn straight_road(edge: i32, len: f64, lanes: usize) -> Road {
         Road {
             edge,
@@ -971,7 +971,7 @@ mod tests {
         net
     }
 
-    /// 合成网（TD-174）：路段 1（长 300 m）→ 连接器 → 路段 2（车道 2 是加速车道 ⇒
+    /// 合成网：路段 1（长 300 m）→ 连接器 → 路段 2（车道 2 是加速车道 ⇒
     /// 路段 2 进 `vsl_zone_edges`，其上游路段 1 进 `vsl_upstream`）。
     ///
     /// `car_inputs` 只带一条 `volume = 0` 的源：让 `type_max_speed` 表里有默认车型
@@ -1010,13 +1010,13 @@ mod tests {
         net
     }
 
-    /// **超一条（`len == BSM_CAP + 1`）⇒ 淘汰最旧一条、游标推进到新的 `bsms[0]`**（TD-173）。
+    /// **超一条（`len == BSM_CAP + 1`）⇒ 淘汰最旧一条、游标推进到新的 `bsms[0]`**。
     ///
     /// 这是 `trim_bsms` 淘汰路径唯一的边界样本（既有测试**零覆盖**该路径）。
     /// 夹具只经测试专用 [`Simulator::seed_bsms`] 灌缓冲（`1..=CAP+1`）：游标由缓冲区派生
     /// （`first = bsms[0].sequence = 1`），生产不变量由 `seed_bsms` 维护。
     ///
-    /// 可失败性：`drop = CAP - len` ⇒ usize 下溢 panic（本轮实测：编译不报、运行 panic ⇒ 红）；
+    /// 可失败性：`drop = CAP - len` ⇒ usize 下溢 panic（实测：编译不报、运行 panic ⇒ 红）；
     /// 漏写 `bsm_first_seq` ⇒ 游标停在 1 ⇒ 红。
     #[test]
     fn trim_bsms_drops_oldest_when_over_capacity() {
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(sim.first_available_bsm_sequence(), 2, "游标推进到新的最早序号");
     }
 
-    /// TD-247：`setRsuSpeedLimit` seam 唯一拥有校验顺序与四条文案，且成功时提交目标。
+    /// `setRsuSpeedLimit` seam 唯一拥有校验顺序与四条文案，且成功时提交目标。
     ///
     /// 可失败性：把 seam 里的活跃判定删掉 ⇒ 第一条断言红；把 VSL 判定删掉 ⇒ 第三条红。
     #[test]
@@ -1105,7 +1105,7 @@ mod tests {
         }
     }
 
-    /// **TD-174**：`build_vsl_zone` 的上游延伸是 `tail = 100.0.min(路段长)`（源码语义
+    /// `build_vsl_zone` 的上游延伸是 `tail = 100.0.min(路段长)`（源码语义
     /// `createUpstreamExtension(..., 100.0)`）。
     ///
     /// 夹具：上游路段 1 长 300 m > 100 ⇒ 期望 `vsl_upstream == [(1, 100.0)]`；
@@ -1139,7 +1139,7 @@ mod tests {
         );
     }
 
-    /// **TD-174 下界（期末四轴 Falsify 补）**：短上游路段（`len = 50 < 100`）⇒ `tail = min(100, 50) = 50`。
+    /// **下界（期末四轴 Falsify 补）**：短上游路段（`len = 50 < 100`）⇒ `tail = min(100, 50) = 50`。
     ///
     /// 判别点：把 `min` 丢掉（`tail = 100.0` 常量）时既有 3 条 vsl 测试**全绿**（夹具固定
     /// len=300 只锁上限侧）；本用例断言 `vsl_upstream == [(1, 50.0)]` 并锁连接器相位车的
@@ -1153,7 +1153,7 @@ mod tests {
         assert!(!sim.in_vsl_zone(1, -25.0), "连接器相位车（距末端 75 m > 50）⇒ 区外；tail=100 常量会误判区内");
     }
 
-    /// T-977：逐车 VSL 诊断读面只读；前车间距按 `(edge,lane,pos,id)` 取最近前车，
+    /// 逐车 VSL 诊断读面只读；前车间距按 `(edge,lane,pos,id)` 取最近前车，
     /// 且 latch 状态与 `update_vsl_switch` 同源。
     #[test]
     fn vsl_vehicle_state_reports_zone_latch_and_leader_gap() {
@@ -1181,7 +1181,7 @@ mod tests {
         assert!(state.latched, "整秒相位内进区的车被 latch");
     }
 
-    /// **TD-174 阳性对照**：同一合成网、同一 60 km/h 目标，车停在路段 1 的 `pos = 250`
+    /// **阳性对照**：同一合成网、同一 60 km/h 目标，车停在路段 1 的 `pos = 250`
     /// （距末端 50 m < 100 ⇒ **区内**）⇒ 1 s 广播相位内被限到 `60 / 3.6 = 16.666… m/s`。
     ///
     /// 作用：锁住上一条「区外不限速」不是空断言（若 apply 链路根本不生效，本条红）。
@@ -1204,7 +1204,7 @@ mod tests {
         );
     }
 
-    /// **批次 90 / TD-151**：BSM 必须带全原版 11 项属性（`ReceivedBsmRecord.java:14`），
+    /// BSM 必须带全原版 11 项属性（`ReceivedBsmRecord.java:14`），
     /// 且 `hypot(vx,vy) == speedMs`（本实现 vx/vy 由链速 × 车道纵向角派生）。
     #[test]
     fn bsm_carries_source_attribute_set() {
@@ -1236,7 +1236,7 @@ mod tests {
         assert_eq!(sim.first_available_bsm_sequence(), 1);
     }
 
-    /// **TD-167 / T-111A**：`VslControl` 的构造与复位由它自己持有 —— `Default` 的 13 个取值
+    /// `VslControl` 的构造与复位由它自己持有 —— `Default` 的 13 个取值
     /// 必须与 `VslControl` 的字段清单**逐项相同**，`Simulator::reset()` 后本用例断言 8 个
     /// 有状态字段送回默认（`phy_vsl` 由 PHY 用例覆盖）。
     ///
@@ -1318,7 +1318,7 @@ mod tests {
         );
     }
 
-    /// **批次 91 / TD-152**：`setRsuSpeedLimit` 只记目标，广播记账延到 1 s 相位（源码
+    /// `setRsuSpeedLimit` 只记目标，广播记账延到 1 s 相位（源码
     /// `RSUAppLayer.java:104-112` 只写 `targetSpeedLimitKmh`；`:122-131` 在周期任务里写
     /// `lastBroadcastSpeedLimitKmh/lastBroadcastTimeSeconds`），且 `0 km/h` 是**合法目标**。
     #[test]
@@ -1375,7 +1375,7 @@ mod tests {
         );
     }
 
-    /// **TD-169**：`rsu_status()` 的读面是**具名字段**（[`RsuStatus`]），不是 5 元组。
+    /// `rsu_status()` 的读面是**具名字段**（[`RsuStatus`]），不是 5 元组。
     ///
     /// 为什么要有这条：5 元组的第 0 位 `has_target` 与第 2 位 `has_broadcast` **都是 `bool`**，
     /// 位置解构写反时类型检查照样通过 ⇒ `legacy_api` 的 `hasBroadcast` 会被静默错标。

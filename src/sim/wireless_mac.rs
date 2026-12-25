@@ -1,7 +1,7 @@
 //! M3 无线通信（`LS_WIRELESS_MODE=phy_mac`）底座：全节点注册、应用/MAC 定时与通信事件时钟
-//! （T-1010 / 批次 229；ADR-31 拟定）。
+//! （见 ADR-31）。
 //!
-//! **源码锚（T-1010 范围）**
+//! **源码锚**
 //! - 节点注册：`NodeV2XRegistry.syncFromDirector:26-70`（在网且 `load_obu` 车辆 → OBU 节点，id = 车辆 id，
 //!   `NodeOBU.java:19-30`；启用 RSU → `RSU_<rsuNo>`，`NodeRSU.java:37-53`；不在列表 → deactivate 移出）。
 //! - 应用定时：OBU `startBSMBroadcast` 0.1 s 一拍、首拍 = 激活时刻（`OBUAppLayer.java:86-91`）；RSU
@@ -14,8 +14,8 @@
 //!   同口径）；Java `PriorityQueue` 同刻无稳定序 ⇒ Rust 显式 `(event_time, 插入序)`。周期续排照
 //!   `schedulePeriodic:41-52`：`time + interval` 重复加法；`start >= end_time` 不排（`:42-44`）。
 //!
-//! **接线状态**：T-1012 已接 MAC 状态机/握手，T-1013 已接应用交付/缓存/去重/统计（见 `app_tests` 与
-//! `Simulator::phy_mac_stats`）；T-1010 的每拍请求观察队列已删除（TD-289 / T-1020；应用定时语义由
+//! **接线状态**：MAC 状态机/握手与应用交付/缓存/去重/统计均已接入（见 `app_tests` 与
+//! `Simulator::phy_mac_stats`）；每拍请求观察队列已删除（应用定时语义由
 //! 每节点的 [`TimerRecord`] 保留，生产交付走 `app_actions` outbox）。
 //! **默认路径零影响**：仅 `PhyMac` 激活（[`WirelessMacControl::is_active`]）；全部容器 `BTreeMap`/有序
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
@@ -61,7 +61,7 @@ pub(super) enum NodeKind {
 }
 
 /// 事件（周期拍 + 一次性 PHY/MAC 收发事件）单枚举：每个变体自带全部载荷，
-/// 结构上不存在「kind 与 payload 不匹配」的非法组合（TD-292b / T-1023）。
+/// 结构上不存在「kind 与 payload 不匹配」的非法组合。
 #[derive(Debug, Clone)]
 enum Event {
     /// MAC tick 定时拍（`NodeV2X.activate` → `MacLayer.tick`）；`stream ∈ {0, 1}` 对应两次 `activate`。
@@ -247,14 +247,14 @@ impl TimerRecord {
     }
 }
 
-/// 已注册的无线节点（T-1010 定时/记录；T-1011 起带位置/无线电快照与 PHY 接收/发送/NAV 状态）。
+/// 已注册的无线节点（定时/记录 + 位置/无线电快照与 PHY 接收/发送/NAV 状态）。
 pub(super) struct MacNode {
     /// 节点类别。
     pub(super) kind: NodeKind,
     /// 注册代次：同一 id 重新注册是新代次（旧代次在途事件按 alive 守卫丢弃）。
     generation: u64,
-    /// 激活时刻（`syncFromDirector(currentTime)` 的 `currentTime`）；T-1010 消费者仅测试断言
-    /// （首拍基准 / `current_time()` 口径），T-1011 起若需复算基线时刻即成为生产读面。
+    /// 激活时刻（`syncFromDirector(currentTime)` 的 `currentTime`）；当前消费者仅测试断言
+    /// （首拍基准 / `current_time()` 口径）；若需复算基线时刻才成为生产读面。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) activate_time: f64,
     /// 两条 MAC tick 定时流（`activate` 被调用两次，`NodeV2XRegistry.java:35-36,47-51`）。
@@ -271,9 +271,9 @@ pub(super) struct MacNode {
     pub(super) is_transmitting: bool,
     /// NAV 表：信道名 → 占用到时刻（`MacLayer.navTable`）。
     pub(super) nav_table: BTreeMap<String, f64>,
-    /// 本节点成功交付给 MAC 的接收次数（T-1011 观察面；T-1013 起对外暴露）。
+    /// 本节点成功交付给 MAC 的接收次数（观察面）。
     pub(super) rx_delivered: u64,
-    /// 最近一次成功交付的接收记录（T-1011 观察面；T-1012/T-1013 消费）。
+    /// 最近一次成功交付的接收记录（观察面；MAC 与应用交付消费）。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) last_delivery: Option<DeliveredRx>,
     /// MAC 状态（`MacLayer.MacState`）。
@@ -299,7 +299,7 @@ struct ScheduledEvent {
 }
 
 /// 事件时钟时间键：`total_cmp` 总序（`NaN` 排最后、`-0.0 < +0.0`），可直接做 `BTreeMap` 键。
-/// `PartialEq` 与 `Ord` 同用 `total_cmp`（TD-292a / T-1023）：`NaN == NaN`、`-0.0 != +0.0`。
+/// `PartialEq` 与 `Ord` 同用 `total_cmp`：`NaN == NaN`、`-0.0 != +0.0`。
 #[derive(Debug, Clone, Copy)]
 struct EventTime(f64);
 
@@ -338,7 +338,7 @@ enum AppAction {
 }
 
 /// 每步同步的车辆应用快照（OBU BSM 负载中不重复 `MacNode.state` 的坐标/速度分量：
-/// `x/y/vx/vy` 直接取 `MacNode.state`，本结构只存应用层字段，TD-292c / T-1023）。
+/// `x/y/vx/vy` 直接取 `MacNode.state`，本结构只存应用层字段）。
 #[derive(Debug, Clone)]
 struct BsmSnapshot {
     speed_ms: f64,
@@ -420,11 +420,11 @@ pub(super) struct WirelessMacControl {
     /// 测试观察：实际派发顺序 `(time, node_id, kind)`（仅测试构建记录）。
     #[cfg(test)]
     trace: Vec<(f64, String, EventKind)>,
-    /// 共享信道状态（T-1011：活跃传输表、阴影缓存、失败原因计数）。
+    /// 共享信道状态（活跃传输表、阴影缓存、失败原因计数）。
     channel: ChannelState,
-    /// 应用层异步动作 outbox（T-1013；`Simulator::advance_wireless_mac_events` 在步末排空）。
+    /// 应用层异步动作 outbox（`Simulator::advance_wireless_mac_events` 在步末排空）。
     app_actions: Vec<AppAction>,
-    /// 每步 OBU 应用快照（T-1013；`Simulator::sync_wireless_mac_nodes` 每步重建）。
+    /// 每步 OBU 应用快照（`Simulator::sync_wireless_mac_nodes` 每步重建）。
     bsm_snapshots: BTreeMap<String, BsmSnapshot>,
     /// RSU 目标限速（`RSUAppLayer.targetSpeedLimitKmh`；`None` = 未提交）。
     rsu_target_kmh: Option<f64>,

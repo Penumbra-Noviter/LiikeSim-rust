@@ -1,11 +1,11 @@
-//! 结果记账容器与两份文本序列化（T-801-03 骨架 → T-801-04 轨迹行 → T-801-05 队列行）。
+//! 结果记账容器与两份文本序列化（轨迹行 + 队列行）。
 //!
 //! 分工：本模块只管**数据形态**（两张表）、**每步采样口径**（`record_step` 的只读观察）与
 //! **文本形态**（表头逐字 + CRLF + 数值文本入口），完全不碰 IO —— 建目录/创建/写入/
 //! 错误吞掉在 `crate::result_api`。
 //!
 //! **队列聚合口径不在本模块**：哪些车参与排队、每车道怎么算、每步产几行在
-//! `crate::queue_stat`（TD-91 切走的第四种变化原因，见其模块头）。序列化**刻意不搬**：
+//! `crate::queue_stat`（第四种变化原因，见其模块头）。序列化**刻意不搬**：
 //! 队列 CSV 与轨迹 CSV 共享同一种「数值文本契约」原因，拆开会让那一种原因反而分裂两处。
 //!
 //! # 源码依据（反编译源 `F:\rs\decompiled\com\nj\simapp\`）
@@ -25,10 +25,10 @@
 //! `crate::queue_stat` 的模块头 —— 那张表只登记本模块还在管的部分。
 //!
 //! 数据行的数值文本一律走 `crate::java_number::float_text`（本地别名 `java_float_text`）
-//! 与 `crate::proto_util::java_double_text`（T-801-02 升格的两个全库唯一入口），
+//! 与 `crate::proto_util::java_double_text`（两个全库唯一入口），
 //! **不得**在本模块新写第 N 份数值格式。
 //!
-//! 为什么容器放在这里而不是仿真器里：`src/sim.rs` 全批零 diff 是 G1 结构性护栏
+//! 为什么容器放在这里而不是仿真器里：`src/sim.rs` 零 diff 是 G1 结构性护栏
 //! （`spec.md` §4.2 / §8.1）—— 记账是**服务端构造期持有的只读观察者**，
 //! 仿真器的字段、构造函数、`step()` 一个字都不动。
 
@@ -56,7 +56,7 @@ pub const CRLF: &str = "\r\n";
 ///
 /// 字段类型刻意区分 `f32` / `f64`：原版的 `simTime` / `speed` 是 `Float`（`Float.toString` 文本），
 /// `x` / `y` / `z` / `radian` 是 `double`（`Double.toString` 文本）。类型分开写，
-/// T-801-04 拼行时才不会把两种 Java 文本口径混成一份（`proto_util` 的两个入口签名也不同）。
+/// 拼行时不会把两种 Java 文本口径混成一份（`proto_util` 的两个入口签名也不同）。
 pub struct TrajectorySample {
     /// 仿真时刻（`CarTrajectory.getSimTime()`，`Float`）。
     pub sim_time: f32,
@@ -102,7 +102,7 @@ pub struct ResultRecorder {
     trajectories: BTreeMap<String, Vec<TrajectorySample>>,
     /// 队列表：按步追加的行（原版 `VehicleStatistics.getQueueDataDtoList()`）。
     queue_rows: Vec<QueueRow>,
-    /// 只读统计观察者（批次 157 / T-913A）：相位通行能力/延误、exitTime/delayIndex、stopTimeList。
+    /// 只读统计观察者：相位通行能力/延误、exitTime/delayIndex、stopTimeList。
     stats: crate::result_stats::ResultStats,
 }
 
@@ -160,7 +160,7 @@ impl ResultRecorder {
     /// [`crate::queue_stat::record_queue`] —— 队列聚合是**独立的变化原因**，本函数只是
     /// 在有它之前采完轨迹、再调它一次。
     ///
-    /// 只读观察：不写 `Simulator` 的任何字段（`src/sim.rs` 全批零 diff 的结构性护栏）。
+    /// 只读观察：不写 `Simulator` 的任何字段（`src/sim.rs` 零 diff 的结构性护栏）。
     pub fn record_step(&mut self, sim: &Simulator) {
         let sim_time = sim.current_time() as f32;
         for sample in sim.vehicle_samples() {
@@ -381,7 +381,7 @@ mod tests {
     /// AC4（字节级）：两份文件的全文**恰好**是「表头 + `0x0D 0x0A`」。
     ///
     /// 用字节断言而不是字符串断言，是为了同时锁住三件事：① 表头逐字；② `\r\n` 而非裸 `\n`；
-    /// ③ 本票**没有**数据行、文件末尾也没有多余空行（`spec.md` §4.5）。
+    /// ③ **没有**数据行、文件末尾也没有多余空行（`spec.md` §4.5）。
     ///
     /// 可失败性：用 `\n` 结尾 ⇒ 字节不等 ⇒ 红；末尾多一个 CRLF（空行）⇒ 红；
     /// 表头改一个字 ⇒ 红。
@@ -515,7 +515,7 @@ mod tests {
     }
 
     /// 分组键必须是**车辆编号**且按**字典序**（原版 `Collections.sort`）——
-    /// 这条只锁容器层的排序契约，真正的「文件里按 id 分组」断言归 T-801-04。
+    /// 这条只锁容器层的排序契约，真正的「文件里按 id 分组」断言由序列化测试承担。
     ///
     /// 判别样本：`10_x` 与 `9_x` —— 字典序（`"10" < "9"`）与「自然数字序」给出相反顺序，
     /// 用插入序 `9` 在前更能区分「BTreeMap 真的按 key 排」与「碰巧按插入序」。
