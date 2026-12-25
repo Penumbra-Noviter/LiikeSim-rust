@@ -235,6 +235,9 @@ struct RouteRow {
     capacity: String,
     width: String,
     road_level: String,
+    type_id: String,
+    up_node_id: String,
+    down_node_id: String,
     /// 路段车道数（只读展示；由「＋/－」按钮经模型 `set_lane_num` 改变）。
     lane_num: String,
     /// 路段长度（只读预览；几何保存后由模型折线长回填）。
@@ -257,6 +260,8 @@ struct LaneRow {
     change_left: String,
     change_right: String,
     node_id: String,
+    direction: String,
+    la_function: String,
     emergency: bool,
 }
 
@@ -475,6 +480,9 @@ row_json!(RouteRow {
     "capacity": capacity: str,
     "width": width: str,
     "road_level": road_level: str,
+    "type_id": type_id: str,
+    "up_node_id": up_node_id: str,
+    "down_node_id": down_node_id: str,
     "lane_num": lane_num: str,
     "length": length: f64,
     "geom": geom: geom,
@@ -492,6 +500,8 @@ row_json!(LaneRow {
     "change_left": change_left: str,
     "change_right": change_right: str,
     "node_id": node_id: str,
+    "direction": direction: str,
+    "la_function": la_function: str,
     "emergency": emergency: bool,
 });
 
@@ -1122,6 +1132,9 @@ macro_rules! snapshot_families {
                         capacity: r.capacity.to_string(),
                         width: r.width.to_string(),
                         road_level: r.road_level.clone(),
+                        type_id: r.type_id.to_string(),
+                        up_node_id: r.up_node_id.to_string(),
+                        down_node_id: r.down_node_id.to_string(),
                         lane_num: r.lane_num.to_string(),
                         length: r.length,
                         geom: r.geom.clone(),
@@ -1142,6 +1155,8 @@ macro_rules! snapshot_families {
                         change_left: l.change_left.clone(),
                         change_right: l.change_right.clone(),
                         node_id: l.node_id.to_string(),
+                        direction: l.direction.clone(),
+                        la_function: l.la_function.clone(),
                         emergency: false,
                     })
                     .collect();
@@ -1819,6 +1834,8 @@ impl EditorSession {
                 change_left: l.change_left.clone(),
                 change_right: l.change_right.clone(),
                 node_id: l.node_id.to_string(),
+                direction: l.direction.clone(),
+                la_function: l.la_function.clone(),
                 emergency: previous
                     .iter()
                     .find(|(edge, lane, _)| *edge == l.road_no && *lane == l.lane_no)
@@ -1847,6 +1864,9 @@ impl EditorSession {
                 capacity: r.capacity.to_string(),
                 width: r.width.to_string(),
                 road_level: r.road_level.clone(),
+                type_id: r.type_id.to_string(),
+                up_node_id: r.up_node_id.to_string(),
+                down_node_id: r.down_node_id.to_string(),
                 lane_num: r.lane_num.to_string(),
                 length: r.length,
                 geom: r.geom.clone(),
@@ -2594,6 +2614,9 @@ fn apply_drafts_to(
             capacity: Some(parse_i32(&row.capacity, "通行能力")?),
             width: Some(parse_f64(&row.width, "路段宽度")?),
             road_level: Some(row.road_level.clone()),
+            type_id: Some(parse_i32(&row.type_id, "路段 typeId")?),
+            up_node_id: Some(parse_i32(&row.up_node_id, "上游节点")?),
+            down_node_id: Some(parse_i32(&row.down_node_id, "下游节点")?),
             geom: row.geom_dirty.then(|| row.geom.clone()),
             ..Default::default()
         };
@@ -2609,6 +2632,8 @@ fn apply_drafts_to(
             change_left: Some(row.change_left.clone()),
             change_right: Some(row.change_right.clone()),
             node_id: Some(parse_i32(&row.node_id, "节点号")?),
+            direction: Some(row.direction.clone()),
+            la_function: Some(row.la_function.clone()),
             ..Default::default()
         };
         model.update_lane(row.road_no, row.lane_no, update)?;

@@ -12,7 +12,7 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1049 | 编辑器字段与画布补全（route/lane、节点连接器、信号、画布绘制） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
+| T-1055 | 编辑器节点连接器生成、信号灯头/PhaseState、画布绘制/框选（T-1049 剩余范围） | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1050 | 查看器补齐：RSU 精确坐标、NMV 分色/轨迹/检查器 | 📝 已录入 | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/查看器 |
 | T-1051 | 任意路网/当前地图实验模板与多场景实验平台 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 | T-1052 | 多场景 RL、独立评价与训练方法复验 | 📝 已录入 | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
@@ -23,6 +23,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 245（2026-12-25）—— 编辑器 route/lane 字段补全（T-1049）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1049 | 主库 `RouteUpdate` 增 `type_id/up_node_id/down_node_id`，`LaneUpdate`/`LaneEdit` 增 `direction/la_function`；GUI route/lane 表补字段并接入草稿/保存/撤销；T-1049 剩余（节点连接器生成/信号灯头/画布绘制）拆为 T-1055；提交见 `git log --grep T-1049` |
 
 ### 批次 244（2026-12-25）—— GUI 拓扑编辑（T-1048）
 

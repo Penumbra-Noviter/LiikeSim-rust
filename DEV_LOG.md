@@ -12,6 +12,27 @@
 
 > **2026-12-25 批次 236 预检召回**：`persona.md` 已读；经验「长文档追加小节用最小锚点插入勿整节替换」「自指计数写死必然对不上」「文档命令必须按文档实跑一遍再发布」「批次文档收尾须与审核窗口对齐」已按摘要精读；守卫反查按摘要（相关笔记均带 summary）。预检：baseline `f8c6049`、`src/sim.rs` `E131AB32…CEB7990` / 70,618 B、工作区干净、worktree 可用、pre-commit + CI 双门禁；三道文档门禁 exit 0；Python 无 requirements lock 记可选降级项。本轮目标 = TD-303（`AGENTS.md` §4/§6 历史外迁）。
 
+## 批次 245（2026-12-25）—— 编辑器 route/lane 字段补全（T-1049）
+
+基线 `dd6ef14`；提交见 `git log --grep T-1049`。T-1049 原范围含节点连接器生成/信号灯头/画布绘制，范围过大；本票只做可验证的 route/lane 字段补全，剩余拆为 T-1055（避免一票超 1000 行与夹带未验证大功能）。
+
+**实现**
+- 主库 `RouteUpdate` 增 `type_id` / `up_node_id` / `down_node_id`（非负校验、写 `typeId`/`upNodeId`/`downNodeId`、同步视图）；`LaneUpdate` 与 `LaneEdit` 增 `direction`（原样文本，缺失按 `"2"`）/`la_function`（原样文本，缺失空串），写 `direction`/`laFunction`、同步视图。
+- GUI `RouteRow`/`LaneRow` 增字段与 JSON 键；`open`/`refresh_topology_drafts`/`refresh_lane_drafts`/`apply_drafts_to` 接线；route 表增 typeId/上/下游节点列，lane 表增方向/功能列。
+- 新增主库测试 `route_and_lane_extra_fields_update_atomically`；GUI 旧快照夹具 `session_v1.json` 补新键（缺失键会报错的既有 v1 语义保留）。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --release --lib network_edit::tests` | 103 passed（含新增字段测试） |
+| `cargo test --manifest-path gui/Cargo.toml --release` | 292 passed |
+| `python tools/gate.py --full` | 收尾执行，证据 `.scratch/t1049/final-gate.txt` |
+
+**否证清单 / 边界**
+- `direction` 保持原样文本（原版真实样例含 `"2"` 与测试夹具 `"left"`），不强行整数化。
+- 旧会话快照若缺少新键会报错（未做向后兼容默认填充）；本票以夹具更新锁定 v1 契约。
+- 节点连接器生成、信号灯头/PhaseState、画布绘制/框选未做，已拆 T-1055；未改协议/仿真/G1。
+
 ## 批次 244（2026-12-25）—— GUI 拓扑编辑（T-1048）
 
 基线 `0e9e451`；提交见 `git log --grep T-1048`。

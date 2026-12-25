@@ -57,6 +57,12 @@ pub struct RouteUpdate {
     pub road_level: Option<String>,
     /// `geom` 折线控制点（至少 2 点、有限且总长 > 0；写回时同步 `length` 属性）。
     pub geom: Option<Vec<RoutePoint>>,
+    /// `typeId`（非负整数；原版路段类型，GUI 只读下拉之外允许编辑）。
+    pub type_id: Option<i32>,
+    /// `upNodeId`（非负整数；0 表示不衔接）。
+    pub up_node_id: Option<i32>,
+    /// `downNodeId`（非负整数；0 表示不衔接）。
+    pub down_node_id: Option<i32>,
 }
 
 /// 新增路段输入：编号由调用方指定（GUI 默认 `max(roadNo)+1`），模型只校验唯一性与字段。
@@ -151,6 +157,10 @@ pub struct LaneUpdate {
     pub input_left_line: Option<String>,
     /// `inputRightLine` 原样字符串。
     pub input_right_line: Option<String>,
+    /// `direction` 原样文本（原版可为 `"2"`/`"left"` 等；缺失按 `"2"` 读）。
+    pub direction: Option<String>,
+    /// `laFunction`（车道功能文本，原样写回）。
+    pub la_function: Option<String>,
 }
 
 /// 路段编辑视图。
@@ -249,6 +259,10 @@ pub struct LaneEdit {
     pub input_left_line: String,
     /// `inputRightLine` 原样文本。
     pub input_right_line: String,
+    /// `direction` 原样文本（缺失按 `"2"` 读）。
+    pub direction: String,
+    /// `laFunction`（缺失按空串读）。
+    pub la_function: String,
 }
 
 /// 节点可编辑视图：只暴露 `<node x/y/z>` 三个坐标属性。
@@ -938,6 +952,21 @@ impl NetworkEditModel {
         if let Some(points) = &update.geom {
             validate_geom_points(points, road_no)?;
         }
+        if let Some(type_id) = update.type_id {
+            if type_id < 0 {
+                return Err(format!("路段 {road_no} typeId 不能为负: {type_id}"));
+            }
+        }
+        if let Some(up_node_id) = update.up_node_id {
+            if up_node_id < 0 {
+                return Err(format!("路段 {road_no} upNodeId 不能为负: {up_node_id}"));
+            }
+        }
+        if let Some(down_node_id) = update.down_node_id {
+            if down_node_id < 0 {
+                return Err(format!("路段 {road_no} downNodeId 不能为负: {down_node_id}"));
+            }
+        }
         let index = self
             .routes
             .iter()
@@ -965,6 +994,15 @@ impl NetworkEditModel {
             element.set_attr("geom", format_geom(points));
             element.set_attr("length", format!("{length:?}"));
         }
+        if let Some(type_id) = update.type_id {
+            element.set_attr("typeId", type_id.to_string());
+        }
+        if let Some(up_node_id) = update.up_node_id {
+            element.set_attr("upNodeId", up_node_id.to_string());
+        }
+        if let Some(down_node_id) = update.down_node_id {
+            element.set_attr("downNodeId", down_node_id.to_string());
+        }
         let route = &mut self.routes[index];
         if let Some(name) = update.name {
             route.name = name;
@@ -984,6 +1022,15 @@ impl NetworkEditModel {
         if let Some(points) = update.geom {
             route.length = geom_length(&points);
             route.geom = points;
+        }
+        if let Some(type_id) = update.type_id {
+            route.type_id = type_id;
+        }
+        if let Some(up_node_id) = update.up_node_id {
+            route.up_node_id = up_node_id;
+        }
+        if let Some(down_node_id) = update.down_node_id {
+            route.down_node_id = down_node_id;
         }
         self.dirty = true;
         Ok(())
@@ -1347,6 +1394,8 @@ impl NetworkEditModel {
             ("changeRight", &update.change_right),
             ("inputLeftLine", &update.input_left_line),
             ("inputRightLine", &update.input_right_line),
+            ("direction", &update.direction),
+            ("laFunction", &update.la_function),
         ] {
             if let Some(value) = value {
                 validate_xml_text(value, &format!("车道 {road_no}/{lane_no} {label}"))?;
@@ -1412,6 +1461,12 @@ impl NetworkEditModel {
         if let Some(input_right_line) = &update.input_right_line {
             element.set_attr("inputRightLine", input_right_line.clone());
         }
+        if let Some(direction) = &update.direction {
+            element.set_attr("direction", direction.clone());
+        }
+        if let Some(la_function) = &update.la_function {
+            element.set_attr("laFunction", la_function.clone());
+        }
         let lane = &mut self.lanes[index];
         if let Some(speed) = update.speed {
             lane.speed = speed;
@@ -1442,6 +1497,12 @@ impl NetworkEditModel {
         }
         if let Some(input_right_line) = update.input_right_line {
             lane.input_right_line = input_right_line;
+        }
+        if let Some(direction) = update.direction {
+            lane.direction = direction;
+        }
+        if let Some(la_function) = update.la_function {
+            lane.la_function = la_function;
         }
         if let Some(width) = synced_route_width {
             if let Some(element) = find_route_element_mut(&mut self.doc, road_no) {
@@ -2653,6 +2714,8 @@ fn read_lanes(doc: &NetworkDoc) -> Result<Vec<LaneEdit>, String> {
             node_id: optional_i32(element, "nodeId")?.unwrap_or(0),
             input_left_line: element.attr("inputLeftLine").unwrap_or_default().to_string(),
             input_right_line: element.attr("inputRightLine").unwrap_or_default().to_string(),
+            direction: element.attr("direction").unwrap_or("2").to_string(),
+            la_function: element.attr("laFunction").unwrap_or_default().to_string(),
         });
     }
     Ok(lanes)
@@ -10520,6 +10583,51 @@ mod tests {
         assert!(loaded.routes().iter().all(|route| route.road_no != 5));
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn route_and_lane_extra_fields_update_atomically() {
+        let mut model = model();
+        model
+            .update_route(
+                1,
+                RouteUpdate {
+                    type_id: Some(7),
+                    up_node_id: Some(3),
+                    down_node_id: Some(4),
+                    ..Default::default()
+                },
+            )
+            .expect("更新路段 typeId/节点");
+        model
+            .update_lane(
+                1,
+                1,
+                LaneUpdate {
+                    direction: Some("left".into()),
+                    la_function: Some("直行".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("更新车道 direction/laFunction");
+        let route = model.routes().iter().find(|r| r.road_no == 1).unwrap();
+        assert_eq!((route.type_id, route.up_node_id, route.down_node_id), (7, 3, 4));
+        let lane = model.lanes().iter().find(|l| l.road_no == 1 && l.lane_no == 1).unwrap();
+        assert_eq!((lane.direction.as_str(), lane.la_function.as_str()), ("left", "直行"));
+        let route_el = model.doc().section("routes").unwrap().child("route").unwrap();
+        assert_eq!(route_el.attr("typeId"), Some("7"));
+        assert_eq!(route_el.attr("upNodeId"), Some("3"));
+        assert_eq!(route_el.attr("downNodeId"), Some("4"));
+        let lane_el = model.doc().section("lanes").unwrap().child("lane").unwrap();
+        assert_eq!(lane_el.attr("direction"), Some("left"));
+        assert_eq!(lane_el.attr("laFunction"), Some("直行"));
+        let reread = NetworkEditModel::from_text(&model.doc().to_xml()).expect("重读");
+        assert_eq!(reread.routes()[0].type_id, 7);
+        assert_eq!(reread.lanes()[0].direction, "left");
+        let before = model.doc().clone();
+        assert!(model.update_route(1, RouteUpdate { up_node_id: Some(-1), ..Default::default() }).is_err());
+        assert!(model.update_lane(1, 1, LaneUpdate { direction: Some("\u{1}".into()), ..Default::default() }).is_err());
+        assert_eq!(model.doc(), &before);
     }
 
     #[test]

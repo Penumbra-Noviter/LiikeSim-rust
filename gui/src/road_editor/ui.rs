@@ -209,7 +209,7 @@ impl RoadEditor {
                     egui::Grid::new("road_editor_routes_grid")
                         .striped(true)
                         .show(ui, |ui| {
-                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级", "车道数", "操作"] {
+                            for h in ["路段号", "名称", "描述", "通行能力", "宽度", "等级", "typeId", "上游节点", "下游节点", "车道数", "操作"] {
                                 ui.label(h);
                             }
                             ui.end_row();
@@ -221,9 +221,12 @@ impl RoadEditor {
                                     &mut row.capacity,
                                     &mut row.width,
                                     &mut row.road_level,
+                                    &mut row.type_id,
+                                    &mut row.up_node_id,
+                                    &mut row.down_node_id,
                                 ] {
                                     let r = ui.add(
-                                        egui::TextEdit::singleline(field).desired_width(70.0),
+                                        egui::TextEdit::singleline(field).desired_width(58.0),
                                     );
                                     if r.changed() {
                                         session.draft_dirty = true;
@@ -399,7 +402,7 @@ impl RoadEditor {
                         .show(ui, |ui| {
                             for h in [
                                 "路段", "车道", "限速", "宽度", "加速", "允许", "限行",
-                                "左换道", "右换道", "节点", "应急",
+                                "左换道", "右换道", "节点", "方向", "功能", "应急",
                             ] {
                                 ui.label(h);
                             }
@@ -419,6 +422,8 @@ impl RoadEditor {
                                     &mut row.change_left,
                                     &mut row.change_right,
                                     &mut row.node_id,
+                                    &mut row.direction,
+                                    &mut row.la_function,
                                 ] {
                                     changed |= ui
                                         .add(egui::TextEdit::singleline(field).desired_width(48.0))
