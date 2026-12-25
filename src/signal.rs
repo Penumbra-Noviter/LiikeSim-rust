@@ -46,7 +46,7 @@ pub struct Phase {
 ///
 /// **写面只走 [`Intersection::apply_state`] / [`Intersection::apply_duration`] /
 /// [`Intersection::apply_phase`]**：相位表、灯色映射与时钟字段都是私有的，
-/// 外部只经只读访问器读取（批次 134 / T-134C，TD-209）。
+/// 外部只经只读访问器读取。
 #[derive(Debug, Clone, Default)]
 pub struct Intersection {
     /// 节点号（= XML `<node num>`）
@@ -57,9 +57,9 @@ pub struct Intersection {
     phase_time: BTreeMap<i32, i32>,
     /// 相位环：当前相位 → 下一相位。
     ///
-    /// **私有**（TD-44 / T-724）：环只有两个内部读者 —— 本模块的
+    /// **私有**：环只有两个内部读者 —— 本模块的
     /// [`Intersection::remaining_green_time`] 与 [`IntersectionTable::phase_change`]。
-    /// 「剩余绿灯时间」的计算搬回本模块后，本字段失去唯一外部读者（仿真内核），故撤 `pub`。
+    /// 「剩余绿灯时间」的计算在本模块内完成，本字段无外部读者，故撤 `pub`。
     /// 相位号/灯色/时钟的对外读面仍走只读访问器。
     now_to_next: BTreeMap<i32, i32>,
     /// 每个相位下「灯位号(1 基) → 灯」
@@ -152,7 +152,7 @@ impl Intersection {
 /// **冒号不对称**（`ChangeTrafficLightsState.java:25` = `交叉口{id}不存在` 无冒号，
 /// `:49` = `交叉口:{id}不存在` 有冒号），这是原版缺陷但**必须逐字复刻**。
 /// 把数字与前缀留在协议层由两条独立分支各自装配，就在结构上杜绝了
-/// 「用一个格式化函数同时服务两条命令」这个 bug（票面点名的最易写错处 #1）。
+/// 「用一个格式化函数同时服务两条命令」这个 bug（最易写错处 #1）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
     /// 交叉口不存在（`ChangeTrafficLightsState:24-26` / `:48-50`）
@@ -172,7 +172,7 @@ pub enum RejectReason {
 /// 那两个 match 各加一个不可达分支（编译器会要求穷尽），等于为了第三条命令污染前两条的
 /// 类型面。本命令的拒因自成一枚举，前两条代码一字不动。
 ///
-/// 为什么不直接让内核返回 `String`（票面第 19 行的签名）：T-207 已把三条写入命令的
+/// 为什么不直接让内核返回 `String`：三条写入命令的
 /// 错误串装配**统一收在协议层**，内核只回「哪一类拒因」，这让「交叉口不存在」的冒号
 /// 不对称（`setCurrentPhaseId` 无冒号 / 另两条有冒号）在结构上不可能被抹平。沿用该分工。
 ///
@@ -217,7 +217,7 @@ impl Intersection {
     ///
     /// 与 [`Self::apply_state`] 的关键差异：**本方法立刻对车辆生效**，`apply_state` 不。
     ///
-    /// `phase_time` 缺该相位键时按 **0** 处理（票面高不确定点 #1 的处置：照源码字面
+    /// `phase_time` 缺该相位键时按 **0** 处理（处置口径：照源码字面
     /// 直接取 `getPhaseTime().get(phaseId)`，缺失即 NPE，本实现降级为 0 而不 panic）。
     pub fn apply_phase(&mut self, phase_id: i32) -> Result<(), RejectReason> {
         let Some(phase) = self.phases.get(&phase_id) else {
@@ -237,12 +237,12 @@ impl Intersection {
     /// 改写某个相位的灯色串并重建该相位的灯映射，
     /// **不**刷新 `now_light`（原版 `setPhaseState:46-81`）。
     ///
-    /// 校验顺序**即语义**（票面验收 2 的反例：长度错且字符也错时必须先报长度）：
+    /// 校验顺序**即语义**（反例：长度错且字符也错时必须先报长度）：
     /// ① 相位存在（`:51-54`）；② 长度相等（`:55-57`）；③ 逐字符 ∈ `{G,R,Y}`（`:58-62`）；
     /// ④ 写 `phase.state`（`:63`）；⑤ 重建 `{linkIndex → 灯}`（`:64-80`）。
     ///
     /// 第 ⑤ 步之后**不调** `connectionSignalChange` ⇒ 新串要等下一次
-    /// [`IntersectionTable::phase_change`] 才被车辆看到（**可失败断言**，票面要求显式锁住）。
+    /// [`IntersectionTable::phase_change`] 才被车辆看到（**可失败断言**，显式锁住）。
     ///
     /// 字符位用 `chars()`（**字符**索引）而非字节索引：`link_index` 是 1 基，
     /// 故取 `chars()[link_index − 1]`；`link_index <= 0` 与「`state` 短于灯位号」两种越界
@@ -307,7 +307,7 @@ impl Intersection {
     /// ```
     ///
     /// 语义是「把当前时刻挪到**等价的新位置**」，不是重置、不是按比例缩放。
-    /// 值得注意的**数学性质**（本票推导并写进测试注释，不是实现取巧）：相位的「起点」=
+    /// 值得注意的**数学性质**（推导见测试注释，不是实现取巧）：相位的「起点」=
     /// 环上它**之前**各相位时长之和，而改某相位自己的时长**不改变它自己的起点**
     /// ⇒ 位移量恒为 **0** ⇒ 合法构型下「照抄公式」与「不动 `now_cycle_time`」**数学等价**。
     /// 公式本身的可观测面只在「`phase_time` 与原始 `duration` 已分叉」的降级构型上出现
@@ -317,7 +317,7 @@ impl Intersection {
     /// ## 两处**本实现自定，非源码事实**
     ///
     /// 1. **环断裂不挂死**（用户裁决 D2）：原版 `while` 无环守卫，`next` 断裂 ⇒ NPE、
-    ///    自环 ⇒ 死循环。合并后走查在 `ring_order` 内完成（与建表期**同一份**实现），
+    ///    自环 ⇒ 死循环。走查在 `ring_order` 内完成（与建表期**同一份**实现），
     ///    步数超过 `phases.len() + 1` 即中止；其四个变体一律收敛为
     ///    [`DurationError::BrokenChain`]（不细化拒因，见该步的注释）。
     /// 2. **防越界守卫**：平移结果落在 `1..=cycle_time` 之外（`<= 0` 或 `> cycle_time`）时
@@ -343,7 +343,7 @@ impl Intersection {
         if let Some(p) = self.phases.get_mut(&phase_id) {
             p.duration = duration;
         }
-        // ⑤ 重走整环（`:99-118`）：环走查与建表期**共用** [`ring_order`]（TD-43）。
+        // ⑤ 重走整环（`:99-118`）：环走查与建表期**共用** [`ring_order`]。
         let rebuilt = ring_order(&self.phases).map(|order| ring_times(&self.phases, &order));
         let (phase_time, cycle_time) = match rebuilt {
             Ok(rebuilt) => rebuilt,
@@ -401,7 +401,7 @@ impl Intersection {
     /// 减法与加法同源，一并加固（防止 `now_cycle_time > phase_time` 的降级构型下溢）。
     ///
     /// 本方法**只回答「还剩多少秒」，不回答「要不要停」**：3 s 前瞻阈值属门控策略，
-    /// 留在仿真内核（`sim.rs` 的 `GREEN_LOOKAHEAD_SECONDS`），不随相位数据搬入本模块。
+    /// 留在仿真内核（`sim.rs` 的 `GREEN_LOOKAHEAD_SECONDS`），不在本模块。
     pub fn remaining_green_time(&self, link_index: i32) -> i32 {
         let now_phase = self.now_phase;
         let mut green_light_time = self
@@ -440,8 +440,8 @@ fn clamp_cycle_clock(value: i32, cycle_time: i32) -> i32 {
 #[derive(Debug, Clone, Default)]
 pub struct IntersectionTable {
     map: BTreeMap<i32, Intersection>,
-    /// 到期：T-213 判定是否保留为排障面（唯一读者是 `warnings()` 访问器，而它自身尚无
-    /// 生产消费者）。判定后删除本字段与访问器上的两处 allow。
+    /// 保留为排障面（唯一读者是 `warnings()` 访问器，而它自身尚无
+    /// 生产消费者）。删除时须删本字段与访问器上的两处 allow。
     #[allow(dead_code)]
     warnings: Vec<String>,
 }
@@ -480,7 +480,7 @@ impl IntersectionTable {
 
     /// 建表期警告（降级原因）。
     ///
-    /// 到期：T-213 判定（见 `warnings` 字段注释）后删除下面这行。
+    /// 若决定删除排障面（见 `warnings` 字段注释），同时删除下面这行。
     #[allow(dead_code)]
     pub fn warnings(&self) -> &[String] {
         &self.warnings
@@ -522,7 +522,7 @@ impl IntersectionTable {
     /// 语义见 [`Intersection::apply_state`]）。
     ///
     /// 校验顺序（顺序即语义）：交叉口存在 → 相位存在 → 长度 → 字符。
-    /// 与 [`Self::apply_phase`] 的生效时机差异是本票的核心：
+    /// 与 [`Self::apply_phase`] 的生效时机差异是接口的核心：
     /// 本方法返回后**车辆看到的灯没变**，要到下一次 [`Self::phase_change`] 才变。
     pub fn apply_state(
         &mut self,
@@ -641,11 +641,11 @@ fn light_of_char(ch: char) -> Option<Light> {
     }
 }
 
-/// 相位环走查的失败原因（**两侧语义差异的唯一显式载体**，TD-43）。
+/// 相位环走查的失败原因（**两侧语义差异的唯一显式载体**）。
 ///
-/// 合并前有两份走查实现：建表期（[`build_one`]）用「已访问集合」区分三种降级原因并给三条
+/// 建表期（[`build_one`]）用「已访问集合」区分三种降级原因并给三条
 /// 不同警告；运行期（改时长时的整环重算）只靠步数上限，一律收敛为单一拒因。
-/// 合并后走查只有 [`ring_order`] 一份，差异**全部落在本枚举的四个变体上**：
+/// 走查只有 [`ring_order`] 一份，差异**全部落在本枚举的四个变体上**：
 ///
 /// | 变体 | 建表期出口 | 运行期出口 |
 /// |---|---|---|
@@ -688,7 +688,7 @@ enum RingBreak {
 ///
 /// 因此下面的 `seen` 集合**只做归类**（`EarlyClosure` 的 `at` 取首个被重复访问的相位号），
 /// **不参与循环终止**：若改成「集合一命中就退出」，`1→2→2` 会由集合提前决定结局，
-/// 判定路径与原实现不同（票面高不确定点 #4 明令禁止）。
+/// 判定路径必须与原实现相同。
 fn ring_order(phases: &BTreeMap<i32, Phase>) -> Result<Vec<i32>, RingBreak> {
     let Some(&first) = phases.keys().next() else {
         return Err(RingBreak::Empty);
@@ -727,8 +727,8 @@ fn ring_order(phases: &BTreeMap<i32, Phase>) -> Result<Vec<i32>, RingBreak> {
 
 /// 由走环顺序重建 `(phase_time, cycle_time)`：边沿环累计秒，边写每个相位的累计末时刻。
 ///
-/// 与合并前两份实现的累计式**逐字同构**：`acc = acc.saturating_add(duration.max(0))`
-/// （饱和 = 防溢出守卫，`max(0)` = 负时长降级，两者都是既有行为，不是本票引入）。
+/// 累计式**逐字不变**：`acc = acc.saturating_add(duration.max(0))`
+/// （饱和 = 防溢出守卫，`max(0)` = 负时长降级，两者都是既有行为）。
 ///
 /// `order` 必须来自 [`ring_order`] 的 `Ok`（其中每个相位号都能在 `phases` 里查到）。
 fn ring_times(
@@ -762,7 +762,7 @@ fn build_one(
             warnings.push(format!("路口 {node_id} 的相位 {0} 重复定义，已忽略后者", p.phase_no));
             continue;
         }
-        // 同一节点的 offset 取首条；不一致时只是警告（本批不做对齐，字段仅存）
+        // 同一节点的 offset 取首条；不一致时只是警告（不做对齐，字段仅存）
         match offset {
             None => offset = Some(p.offset),
             Some(o) if o != p.offset => warnings.push(format!(
@@ -784,14 +784,14 @@ fn build_one(
     }
     let offset = offset.unwrap_or(0);
     if offset != 0 {
-        // 本批明确不做 offset 对齐（共识 §2）；只警告，时钟仍从 min(phases) 起
+        // 明确不做 offset 对齐（共识 §2）；只警告，时钟仍从 min(phases) 起
         warnings.push(format!("路口 {node_id} 的 offset = {offset}，本实现不做相位对齐（按 0 处理）"));
     }
 
     // 走环：从 min(phases) 起沿 next 走回起点，边算累计秒边记相位环。
     //
-    // **TD-43**：环走查只有 [`ring_order`] 一份实现（建表期/运行期共用），两侧语义差异由
-    // [`RingBreak`] 的四个变体显式承载。三条警告模板**逐字取自合并前的实现**（既有测试断言
+    // 环走查只有 [`ring_order`] 一份实现（建表期/运行期共用），两侧语义差异由
+    // [`RingBreak`] 的四个变体显式承载。三条警告模板**逐字保持既有实现**（既有测试断言
     // 其子串、`PROJECT_REFERENCE` §4 #23 依赖其语义），任何一条都不许改写。
     let order = match ring_order(&table) {
         Ok(order) => order,
@@ -931,7 +931,7 @@ mod tests {
         net
     }
 
-    /// 本路网节点 1/2 的配时事实（T-201 已用真实 XML 逐字锁住；此处用其解析结果作输入）。
+    /// 本路网节点 1/2 的配时事实（配时事实已用真实 XML 逐字锁住；此处用其解析结果作输入）。
     fn real_network() -> Network {
         let mut net = net_with_nodes(&[1, 2]);
         net.signal_phases = vec![
@@ -1016,7 +1016,7 @@ mod tests {
         assert_eq!(table.light_of(&conn(1, -2, ConnKind::Connection)), None, "负灯位号");
     }
 
-    /// 语义读面的顺序与限定契约（TD-217 / 批次 143）：相位按相位号升序、灯位按灯位号升序，
+    /// 语义读面的顺序与限定契约：相位按相位号升序、灯位按灯位号升序，
     /// `phase_lights(no)` 只给该相位自己的灯映射（无该相位 ⇒ 空迭代）。
     ///
     /// 可失败性：`phases_in_order` 改成逆序 / `now_lights`/`phase_lights` 逆序 / `now_lights`
@@ -1089,7 +1089,7 @@ mod tests {
         assert_eq!(inter.now_light, inter.phase_light[&1]);
     }
 
-    // ---------------- 剩余绿灯时间（TD-44 / T-724） ----------------
+    // ---------------- 剩余绿灯时间 ----------------
 
     /// 剩余绿灯时间 = **本相位累计末时刻 − 周期内秒数**；下一相位对同一灯位**不是绿**
     /// 时不叠加。
@@ -1166,7 +1166,7 @@ mod tests {
     /// 且仍 **≥ 内核的 3 s 前瞻阈值**（内核只在 `remaining < 3` 时才设停线）。
     ///
     /// 构型：相位 1 时长 `i32::MAX`、相位 2 = 20，两相位全绿 ⇒ 走 `+= duration` 的加法分支
-    /// （这正是 T-209 修复轮 1 的攻击面）。累计末时刻饱和成 `i32::MAX`，再加 20 仍饱和。
+    /// （这正是饱和算术要防的攻击面）。累计末时刻饱和成 `i32::MAX`，再加 20 仍饱和。
     #[test]
     fn remaining_green_time_saturates_on_huge_duration() {
         let mut net = net_with_nodes(&[1]);
@@ -1302,7 +1302,7 @@ mod tests {
         assert_eq!(inter2.cycle_time, 25);
     }
 
-    /// `offset != 0`：字段存住、留警告、仍从 `min(phases)` 起步（本批不做相位对齐）。
+    /// `offset != 0`：字段存住、留警告、仍从 `min(phases)` 起步（不做相位对齐）。
     #[test]
     fn nonzero_offset_is_stored_with_warning_and_not_aligned() {
         let mut net = net_with_nodes(&[1]);
@@ -1466,17 +1466,17 @@ mod tests {
         assert_eq!(b.phases, a.phases, "相位表与时钟无关");
     }
 
-    // ---------------- 写入入口 `apply_phase` / `apply_state`（T-207） ----------------
+    // ---------------- 写入入口 `apply_phase` / `apply_state` ----------------
     //
     // 源码依据 `ChangeTrafficLightsState.java:22-43`（setCurrentPhaseId）与 `:46-81`（setPhaseState）。
-    // 两条命令的**生效时机不同**是本票的核心：
+    // 两条命令的**生效时机不同**是接口的核心：
     // ① `setCurrentPhaseId` 调 `connectionSignalChange(phaseId, dto)` ⇒ 命令内立刻刷 `now_light`；
     // ② `setPhaseState` **不调** ⇒ 新灯串只在下一次 `phaseChange()` 才被车辆看到（延迟一拍）。
 
     /// 验收 3（内核侧，**可失败断言**）：`apply_state` 返回后 `now_light` **一位不动**；
     /// 要到下一次 `phase_change()` 才换成新灯。
     ///
-    /// 这条锁的是「不顺手刷新」这件**照抄原版缺陷**的事（票面点名最易写错处 #2）：
+    /// 这条锁的是「不顺手刷新」这件**照抄原版缺陷**的事（最易写错处 #2）：
     /// 原版 `setPhaseState:64-80` 只 `replace` 该相位的映射，**不调** `connectionSignalChange`
     /// ⇒ 车辆看到的变化被推迟到下一次 `phaseChange()`（≤1 s）。
     /// 若实现在 `apply_state` 里顺手刷了 `now_light`，本条的第一组断言即红。
@@ -1521,7 +1521,7 @@ mod tests {
     /// 期望的拒因来自源码行序（`ChangeTrafficLightsState.java:55` 在 `:58` 之前），
     /// 串字面量取自实测 `err.state_len` / `err.state_char`。
     ///
-    /// 反例构型（票面点名）：长度错**且**字符也错的输入（如 `"XX"`，长度 2 ≠ 3 且有非法字符）
+    /// 反例构型：长度错**且**字符也错的输入（如 `"XX"`，长度 2 ≠ 3 且有非法字符）
     /// ⇒ 必须报**长度**。若实现先查字符，本条第一步即红。
     /// 同一断言同时否掉「先校验后拒因不分」这类实现。
     #[test]
@@ -1559,7 +1559,7 @@ mod tests {
     /// **Falsify：`now_cycle_time > phase_time[now_phase]` 之后连跑大量 tick** ——
     /// 不得 panic、不得 `saturating_add` 溢出、不得越界索引。
     ///
-    /// 这是本票唯一「时钟处于不该出现的值」的状态入口（由零时长相位 + 环回归产生）。
+    /// 这是唯一「时钟处于不该出现的值」的状态入口（由零时长相位 + 环回归产生）。
     /// 长跑 500 拍（远超 `cycle_time`）后仍要求：相位始终是表内存在的号、
     /// `now_cycle_time >= 1`（环尾归 1 的语义）、`now_light` 键集始终 ⊆ 灯位全集。
     #[test]
@@ -1637,7 +1637,7 @@ mod tests {
     /// 重建灯映射必须遍历**本节点全部灯位号**（= 原版 `connectionHashMap.keySet()`），
     /// 而不是「旧映射里已有的键」。
     ///
-    /// 判别构型（本票「极端突变抽查」抓出的**第二个伪测试修正**）：旧 `state` 含脏字符
+    /// 判别构型（**第二个伪测试修正**）：旧 `state` 含脏字符
     /// （`"g?G"` ⇒ 灯位 1、2 无映射，只有灯位 3 有），再写入合法 `"RRR"`：
     /// - 遍历全集（正确）：三个灯位全部映射为红；
     /// - 遍历旧键（突变）：只有灯位 3 变红，灯位 1、2 **永久**失去映射
@@ -1685,7 +1685,7 @@ mod tests {
     /// - 字符口径（正确）：长度 3 == 3 ⇒ 过长度校验，落到**字符非法**；
     /// - 字节口径（突变）：字节 5 != 3 ⇒ 直接报**长度不匹配**。
     ///
-    /// 这是本票「极端突变抽查」抓出的**伪测试修正**：原先只用 `"东"×1e5` 断言长度不匹配，
+    /// 这是**伪测试修正**：原先只用 `"东"×1e5` 断言长度不匹配，
     /// 那种构型在两种口径下都报长度，无法区分（把 `chars().count()` 改成 `len()` 仍全绿）。
     #[test]
     fn apply_state_counts_chars_not_bytes() {
@@ -1735,16 +1735,16 @@ mod tests {
     /// **`now_cycle_time > phase_time[now_phase]`**；本测试构造出该状态并断言其行为，
     /// 于是把判据改成 `<=` 后本测试必红（主会话实测：仅改这一处，改造前 231 条全绿）。
     ///
-    /// ## 构型推导（本票实测结论，**订正票面/分配 prompt 给出的示例**）
+    /// ## 构型推导（实测结论，**订正原示例**）
     ///
-    /// 分配 prompt 给的构型（两相位各 20 s，`phase_time={1:20,2:40}`，「先 tick 到 25 再切到
+    /// 原示例的构型（两相位各 20 s，`phase_time={1:20,2:40}`，「先 tick 到 25 再切到
     /// 更早相位」）**不可能**产出该状态，证明如下：
     ///
     /// - `build_one` 里 `phase_time[pid] = Σ duration.max(0)`（到 `pid` 为止），
     /// - `apply_phase` 里 `now_cycle_time = phase_time[pid] − duration[pid]`，
     /// - 故 **`duration >= 0` ⇒ `now_cycle_time <= phase_time[pid]` 恒成立**，
     ///   即「切完相位立刻 `now_cycle_time > phase_time[新相位]`」在合法配时下**不可达**。
-    ///   代入 prompt 自己的数：切到相位 2 ⇒ `40−20=20`，而 `phase_time[2]=40`，`20 > 40` 为假；
+    ///   代入原示例的数：切到相位 2 ⇒ `40−20=20`，而 `phase_time[2]=40`，`20 > 40` 为假；
     ///   切到相位 1 ⇒ `20−20=0`，而 `phase_time[1]=20`，`0 > 20` 也为假。
     ///   相位时长不对称（40/20 ⇒ `phase_time={1:40,2:60}`）同样为假：`60−20=40 <= 60`。
     ///
@@ -1836,7 +1836,7 @@ mod tests {
     /// 位移量 = −被改相位的旧起点 + 被改相位的新起点，而「起点」= 环上它**之前**各相位
     /// 时长之和 ⇒ 改某相位**自己**的时长不改它自己的起点 ⇒ 位移恒 0 ⇒ 时钟保持不变。
     ///
-    /// 本测试同时锁住票面点名的两个反例：
+    /// 本测试同时锁住两个反例：
     /// - **写 0** 的实现：第一步断言 `now_cycle_time == 5` 即红；
     /// - **按比例缩放**（如 `5 × 50/40` ≈ 6.25 或 `5 × 30/20` = 7.5）的实现：同样即红。
     #[test]
@@ -1935,7 +1935,7 @@ mod tests {
     /// 验收 5（**D2 核心断言，可失败性所在**）：相位环断裂时**有限步内返回错误**，不挂死、不 panic。
     ///
     /// 原版 `ChangeTrafficLightsState:104-116` 的 `while` **无环长度守卫**，三种断裂形态的
-    /// 原版后果各不相同（本票实测推导，逐一对应下面的构型）：
+    /// 原版后果各不相同（实测推导，逐一对应下面的构型）：
     ///
     /// | 构型 | 原版后果 | 本实现靠哪一层拦住 |
     /// |---|---|---|
@@ -2029,7 +2029,7 @@ mod tests {
     /// 原版 `setPhaseDuration:96-121` 全程无 `connectionSignalChange` ⇒ 与 `setPhaseState`
     /// 同样「延迟到下一次 `phaseChange`」。
     ///
-    /// ## 构型必须让「刷」与「不刷」**必然分叉**（本票突变抽查抓出的伪测试修正）
+    /// ## 构型必须让「刷」与「不刷」**必然分叉**（伪测试修正）
     ///
     /// 朴素写法（「改 duration 后比 `now_light` 前后是否相同」）**零灵敏度**：
     /// 合法构型下 `now_light` 恒等于 `phase_light[now_phase]`，「重刷一次同样的映射」
@@ -2184,7 +2184,7 @@ mod tests {
 
     /// 真实路网整盘解析后建表（**默认跳过**）：`NET_REAL_XML=<路网.xml>` 时执行。
     ///
-    /// 上面用的 `real_network()` 是 T-201 已核对过的事实数据；这条走完整
+    /// 上面用的 `real_network()` 是已核对过的事实数据；这条走完整
     /// `load_network`（含 base64 解包）路径，保证中间没有手工转录误差。
     #[test]
     fn real_network_build_matches_embedded_facts() {
@@ -2212,7 +2212,7 @@ mod tests {
         eprintln!("[signal] 真实路网：交叉口 {ids:?}，6 个连接器全绿");
     }
 
-    /// C8 字符串 seam 的**跨模块采用**（批次 126 / T-126E，TD-193）：**不依赖磁盘**地经
+    /// C8 字符串 seam 的**跨模块采用**：**不依赖磁盘**地经
     /// `crate::network::parse_network_text` 喂一段内联路网 XML 建表。
     ///
     /// 与上面的 `real_network_build_matches_embedded_facts` 的区别：那条按 `NET_REAL_XML`
@@ -2251,7 +2251,7 @@ mod tests {
         assert_eq!(greens, 3, "3 个连接器全绿（phaseState=GGG）");
     }
 
-    // ---------------- 相位环走查合一（TD-43 / T-725） ----------------
+    // ---------------- 相位环走查合一 ----------------
 
     /// 直接构造 [`Phase`] 表：`(相位号, next)` 列表 + 统一时长。
     ///
@@ -2285,7 +2285,7 @@ mod tests {
     ///
     /// 最后一行的构型同时是「步数上限」那条守卫的形态：`2→2` 的每一步 `phases.get` 都成功、
     /// `cur` 也永不等于起点，只有步数上限能停住它（若把上限换成「已访问集合即退出」，
-    /// 判定路径就变了 —— 票面高不确定点 #4 明令禁止）。
+    /// 判定路径就变了）。
     #[test]
     fn ring_order_classifies_four_outcomes() {
         assert_eq!(ring_order(&phase_map(&[(1, 2), (2, 1)], 20)), Ok(vec![1, 2]), "合法两相位环");
@@ -2310,7 +2310,7 @@ mod tests {
     }
 
     /// 时间重建：期望值手算 `20 / 20+25=45`；负时长按 `max(0)` 不计入累计
-    /// （与合并前建表期/运行期的累计式同口径，不是本票引入的语义）。
+    /// （与建表期/运行期的累计式同口径）。
     #[test]
     fn ring_times_accumulates_end_times_with_floor_at_zero() {
         let (phase_time, cycle_time) = ring_times(&phase_map(&[(1, 2), (2, 1)], 20), &[1, 2]);

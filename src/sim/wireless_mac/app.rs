@@ -1,4 +1,4 @@
-//! M3 应用层交付与 `Simulator` 接线（T-1013；T-1024 从 `wireless_mac.rs` 纯搬移）：
+//! M3 应用层交付与 `Simulator` 接线：
 //! BSM/VSL 入队、网络层去重交付、`Simulator::sync_wireless_mac_nodes` /
 //! `advance_wireless_mac_events` / `phy_mac_stats`。
 
@@ -11,7 +11,7 @@ use crate::sim::{Bsm, Simulator};
 
 impl WirelessMacControl {
     /// `MacLayer.enqueueDataFrame`（`MacLayer.java:41-47`）：分配节点序号、构造 DATA 帧并追加到队列。
-    /// T-1012 由测试驱动；T-1013 应用层（BSM/VSL）接线后去掉过渡 `allow`。
+    /// 仅测试驱动（生产直接调 `enqueue_app_frame`），故保留过渡 `allow`。
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn enqueue_data_frame(
         &mut self,
@@ -137,7 +137,7 @@ impl Simulator {
         if let Some(rsu) = self.net.rsu.as_ref().filter(|r| r.enabled) {
             active.push((format!("RSU_{}", rsu.rsu_no), NodeKind::Rsu));
         }
-        // 位置/速度/无线电快照（T-1011）：OBU 取当前车辆样本（`x_y`/`heading_radian`/`speed`），
+        // 位置/速度/无线电快照：OBU 取当前车辆样本（`x_y`/`heading_radian`/`speed`），
         // RSU 静止（vx = vy = 0，`Node.java:10-11` 默认 0）。节点先 sync（注销/新代次）再写状态。
         let mut states: Vec<(String, NodeState)> = Vec::with_capacity(active.len());
         for (id, kind) in &active {
@@ -179,7 +179,7 @@ impl Simulator {
         for (id, state) in states {
             self.wireless_mac.update_node_state(&id, state);
         }
-        // T-1013：每步重建 OBU 应用快照（BSM 负载 / 区位置 / 限速状态）与 RSU 广播参数；
+        // 每步重建 OBU 应用快照（BSM 负载 / 区位置 / 限速状态）与 RSU 广播参数；
         // 车流观测在步初固定，步内事件循环只读快照。
         let mut snapshots: BTreeMap<String, BsmSnapshot> = BTreeMap::new();
         for (id, kind) in &active {

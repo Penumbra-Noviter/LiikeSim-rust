@@ -9,13 +9,13 @@ use crate::proto_util::fail_with;
 use crate::server_state::ServerState;
 use crate::vehicle_api;
 
-// ---------------------------------------------------------------- 失败串（TD-214）
+// ---------------------------------------------------------------- 失败串
 
-/// 本族失败前缀的唯一组织点，正文由 [`fail_with`] 拼接（TD-214 / 批次 140）。
+/// 本族失败前缀的唯一组织点，正文由 [`fail_with`] 拼接。
 ///
 /// 前缀文本是**契约文本**：`proto_smoke.py` 的 211 项断言会逐字节对齐实际输出，
-/// 改动任何一个字都是行为差异。本次只把「前缀放哪」从闭包/内联字面量换成 `mod prefix`，
-/// **文本一字未改**。
+/// 改动任何一个字都是行为差异。前缀集中在 `mod prefix`，文本与原闭包/内联字面量
+/// **一字未改**。
 pub(crate) mod prefix {
     /// **参数解析失败**的前缀（`请求失败：`，全角冒号；不带族前缀）。
     ///
@@ -24,14 +24,14 @@ pub(crate) mod prefix {
     pub use crate::proto_util::REQUEST;
 
     /// `setRsuSpeedLimit` 的族内失败前缀 —— **文本 owner 在主库 seam**
-    /// （[`crate::sim::RSU_SET_SPEED_FAIL_PREFIX`]，TD-247），本行只做再导出，
+    /// （[`crate::sim::RSU_SET_SPEED_FAIL_PREFIX`]），本行只做再导出，
     /// 避免 GUI 适配器与协议适配器各存一份。生产路径已不再直接使用它（seam 自带前缀），
     /// 保留给协议层的族前缀契约审计（[`PREFIXES`] / `protocol.rs` 中央清单）。
     #[cfg(test)]
     pub const RSU_SET_SPEED: &str = crate::sim::RSU_SET_SPEED_FAIL_PREFIX;
 
     /// **全族前缀表**：`(名字, 文本)`。协议层 `protocol.rs` 的契约审计从这里枚举
-    /// （TD-214 / 批次 140）。新增前缀必须同时登记到此表与协议层中央契约清单。
+    /// 新增前缀必须同时登记到此表与协议层中央契约清单。
     /// 表内**只放族内前缀**，不含 `REQUEST`（共享前缀由协议层单独断言一次）。
     ///
     /// **测试期常量**：协议层 `protocol.rs` 的契约审计（`Family::prefix_table`）在测试里
@@ -84,7 +84,7 @@ fn get_simulation_speed(_params: &Value, _state: &ServerState) -> String {
     "0.016666666666666666".to_string()
 }
 
-/// `setRsuSpeedLimit`：协议保真（批次 91 / TD-152，源码 `ClientRequest.java:298-321` +
+/// `setRsuSpeedLimit`：协议保真（源码 `ClientRequest.java:298-321` +
 /// `CommunicationInterface.java:27-37` + `RSUAppLayer.java:104-112`）：
 /// 成功串 `设置RSU目标限速成功`；失败串 `设置RSU目标限速失败：{原因}`，原因三条：
 /// `RSU does not exist or is inactive: {id}` / `speedLimitKmh must be finite and non-negative`
@@ -92,7 +92,7 @@ fn get_simulation_speed(_params: &Value, _state: &ServerState) -> String {
 fn set_rsu_speed_limit(params: &Value, state: &ServerState) -> String {
     let rsu_id = params.get("rsuId").and_then(|v| v.as_str()).unwrap_or("");
     let kmh = params.get("speedLimitKmh").and_then(|v| v.as_f64());
-    // TD-247：校验顺序、活跃判定与四条文案由主库 seam 唯一拥有；本函数只做参数取用与锁内适配。
+    // 校验顺序、活跃判定与四条文案由主库 seam 唯一拥有；本函数只做参数取用与锁内适配。
     state.with_sim(|sim| crate::sim::rsu_set_speed_limit(sim, rsu_id, kmh))
 }
 
@@ -111,7 +111,7 @@ fn get_vehicle_id_list(_params: &Value, state: &ServerState) -> String {
 }
 
 /// 本族**命令表**：`命令名 → 处理函数`（11 条回合/时钟/RSU/车辆快照命令），
-/// [`dispatch`] 的唯一分派来源（T-128H）。
+/// [`dispatch`] 的唯一分派来源。
 pub(crate) const COMMANDS: &[(&str, Handler)] = &[
     ("start", start),
     ("simulationStep", simulation_step),
@@ -140,14 +140,14 @@ const MAX_BSM_PER_RESPONSE: usize = 2000;
 /// vxMs,vyMs,speedMs,headingRad,accelerationMs2}],
 /// hasTargetSpeedLimit, targetSpeedLimitKmh, hasBroadcast, lastBroadcastSpeedLimitKmh, lastBroadcastTimeSeconds
 ///
-/// **协议保真（批次 90 / TD-151，源码 `CommunicationInterface.java:31-37` +
+/// **协议保真（源码 `CommunicationInterface.java:31-37` +
 /// `RSUAppLayer.java:67-102` + `ReceivedBsmRecord.java:14,41-56`）**：
 /// - `rsuId` 未知/停用 ⇒ 原版错误串 `RSU does not exist or is inactive: {id}`；
 /// - `afterSequence` 越界（> 已发出的最后一条）⇒ 原版错误串
 ///   `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；
 /// - `attributes` 非列表 ⇒ `attributes不是列表类型`；未知属性 ⇒ `未知BSM属性：{a}`；
 /// - `firstAvailableSequence` / `truncated` 按缓存头算（不再恒 1 / 恒 false）。
-/// BSM 的 11 项属性：名字与取值函数同一张表（批次 127 / T-127D）。
+/// BSM 的 11 项属性：名字与取值函数同一张表。
 ///
 /// 原版属性集是 `ReceivedBsmRecord.java:14` 的 11 个字段；白名单与消息投影
 /// 共用本表 ⇒ 加字段不会出现「校验通过但投影忘写、客户端静默缺键」。
@@ -234,7 +234,7 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
 /// getAllVehiclesInfo：返回 {vehicleId: {attributes...}} dict
 ///
 /// 属性装配走 `vehicle_api::vehicle_attrs`（22 属性唯一实现）；`attributes` 为空 = 全量、
-/// 未知键静默忽略（既有命令口径，属 Q-A 的 B 半，本批不改）。
+/// 未知键静默忽略（既有命令口径，属 Q-A 的 B 半，不改）。
 fn handle_get_all_vehicles(params: &serde_json::Value, state: &ServerState) -> String {
     let attributes: Vec<String> = params.get("attributes")
         .and_then(|v| v.as_array())
@@ -431,7 +431,7 @@ mod tests {
 
     /// `afterSequence` 是**排他游标**（原版 `ReceivedBsmRecord.sequence > afterSequence`）。
     ///
-    /// 回归背景（批次 110 / T-110B）：把 `bsms_after` 的比较从 `>` 改成 `>=` 后
+    /// 回归背景：把 `bsms_after` 的比较从 `>` 改成 `>=` 后
     /// **全部既有测试仍绿** —— 既有 BSM 测试只放 1 条消息、且只从 `afterSequence=0` 读，
     /// 游标的「排他」语义从未被任何断言碰到。本测试用 3 条消息 + 三个游标位置把语义钉死：
     /// 把 `>` 改成 `>=` ⇒ 第一条断言（只应剩 1 条）变红；把 `nextSequence` 的

@@ -30,7 +30,7 @@ const LINE_LIMIT: usize = 64 * 1024;
 /// 单线程串行的（`accept_loop` 一次只处理一个连接），连接空闲到点即断连、服务继续监听。
 const READ_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// 一条请求行从**首字节到换行**的总完成期限（T-105B）。
+/// 一条请求行从**首字节到换行**的总完成期限。
 ///
 /// `READ_TIMEOUT` 是单次读的空闲超时：慢速分段（每段间隔都小于空闲超时、始终不发换行）
 /// 会不断重置它。这里用单调钟给整行加总期限，超期即关闭该连接、继续接受新连接。
@@ -39,7 +39,7 @@ const LINE_COMPLETION_DEADLINE: Duration = Duration::from_secs(10);
 /// 落盘请求日志（调试用，默认关闭）。设置环境变量 `LIIKESIM_LOG_REQ=1` 开启。
 ///
 /// 写进程**当前工作目录**下的 `_req.log`（与原版在 CWD 写通信日志同风格）—— 不再硬编码
-/// 开发机绝对路径（换机器即失效，批次 144 / TD-218）。打开失败静默忽略；它**不是** `LS_*`
+/// 开发机绝对路径（换机器即失效）。打开失败静默忽略；它**不是** `LS_*`
 /// 开关（新增开关需批准，且调试日志不值得占一个 `LS_*` 名额）。
 fn log_req(req: &str, resp: &str) {
     if std::env::var("LIIKESIM_LOG_REQ").map(|v| v != "1").unwrap_or(true) {
@@ -61,11 +61,11 @@ fn req_log_path() -> PathBuf {
 /// 启动 socket 服务并阻塞（单客户端）。net_path 为路网 XML，dt 为仿真步长。
 ///
 /// 落盘目录由 `result_dir` 决定：`None` ⇒ 生产默认值，`Some` ⇒ 该目录（CLI `--result-dir`）；
-/// 解析归 `result_api::resolve_result_dir`（落盘根概念的单一 owner，批次 144 / TD-218）。
+/// 解析归 `result_api::resolve_result_dir`（落盘根概念的单一 owner）。
 ///
 /// **非法步长在此拒绝**（[`sim::validate_dt`]）：这是库级 choke point，`main.rs` 的 CLI
 /// 校验只是让用户早点看到提示；直接调用本函数的库/测试代码同样走这一道，
-/// 因此 `dt = NaN` 一类值无法绕过入口溜进仿真内核（波次 B 审核 F2）。
+/// 因此 `dt = NaN` 一类值无法绕过入口溜进仿真内核。
 pub fn serve(net_path: &Path, dt: f64, port: u16, result_dir: Option<&Path>) -> Result<(), String> {
     crate::sim::validate_dt(dt)?;
     let net = load_network(net_path)?;
@@ -166,7 +166,7 @@ enum LineOutcome {
     InvalidUtf8,
 }
 
-/// **请求行帧的唯一实现**（批次 131 / T-131B）：字节源 + 两个期限 + 可注入时钟 → `LineOutcome`。
+/// **请求行帧的唯一实现**：字节源 + 两个期限 + 可注入时钟 → `LineOutcome`。
 ///
 /// 把原先缠在 `handle_client_with_limits` 里的 64 KiB 上限、首字节前空闲超时、
 /// 首字节后行完成期限、半行 EOF、非法 UTF-8 判定收进一个纯逻辑 seam：
@@ -253,7 +253,7 @@ where
 }
 
 /// 处理单个客户端连接：首字节前空闲受 `read_timeout` 约束，一条请求行从首字节到换行
-/// 受 `line_deadline` 总期限约束（T-105B；超期/超限/超时只断该连接并返回 `Ok(())`）。
+/// 受 `line_deadline` 总期限约束（超期/超限/超时只断该连接并返回 `Ok(())`）。
 fn handle_client_with_limits(
     stream: TcpStream,
     state: SharedState,
@@ -368,7 +368,7 @@ mod tests {
     ///
     /// 返回 `(状态, 目录守卫)`：守卫析构即递归删除目录，故临时目录不跨用例残留。
     /// 绑定务必用 `_tmp`（带下划线前缀但**不是** `_` —— 后者会当场析构，目录在用例中途消失）。
-    /// 本批所有落盘断言都跑在这个注入目录上，**绝不**往生产的 `C:\simfiles\` 写测试垃圾。
+    /// 所有落盘断言都跑在这个注入目录上，**绝不**往生产的 `C:\simfiles\` 写测试垃圾。
     fn state_and_dir() -> (SharedState, TempDir) {
         state_and_dir_with(Network::default())
     }
@@ -403,7 +403,7 @@ mod tests {
         net
     }
 
-    /// **批次 91 / TD-152**：`setRsuSpeedLimit` 的三条失败串（源码 `ClientRequest.java:298-321` 把
+    /// `setRsuSpeedLimit` 的三条失败串（源码 `ClientRequest.java:298-321` 把
     /// `IllegalArgumentException/IllegalStateException` 包成 `设置RSU目标限速失败：{msg}`）。
     #[test]
     fn set_rsu_speed_limit_validates_parameters_and_rsu() {
@@ -430,7 +430,7 @@ mod tests {
         );
     }
 
-    /// **批次 90 / TD-151**：`getRsuReceivedBsms` 的 id 校验（源码 `CommunicationInterface.java:31-37`）。
+    /// `getRsuReceivedBsms` 的 id 校验（源码 `CommunicationInterface.java:31-37`）。
     #[test]
     fn bsm_unknown_rsu_id_reports_original_error() {
         let (state, _tmp) = state_and_dir_with(net_with_rsu());
@@ -441,7 +441,7 @@ mod tests {
         );
     }
 
-    /// **批次 90 / TD-151**：游标越界（源码 `RSUAppLayer.java:67-102`）。
+    /// 游标越界（源码 `RSUAppLayer.java:67-102`）。
     #[test]
     fn bsm_cursor_beyond_last_sequence_reports_invalid_cursor() {
         let (state, _tmp) = state_and_dir_with(net_with_rsu());
@@ -452,7 +452,7 @@ mod tests {
         );
     }
 
-    /// **批次 90 / TD-151**：`attributes` 非列表 / 未知属性的两条错误串
+    /// `attributes` 非列表 / 未知属性的两条错误串
     /// （源码 `ReceivedBsmRecord.java:41-56`），以及 `firstAvailableSequence` / `truncated` 的真实口径。
     #[test]
     fn bsm_attribute_validation_and_empty_buffer_fields() {
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(v["truncated"], false, "after=4 = first-1 ⇒ truncated 必须 false，实得 {resp}");
     }
 
-    /// T-204 验收 5：`getTrafficLightIdList` 经 `server::dispatch` 端到端可答，
+    /// 验收 5：`getTrafficLightIdList` 经 `server::dispatch` 端到端可答，
     /// 且既有命令的响应**一字不变**（不因新增钩子而改变去向）。
     ///
     /// 判别式用「**不是** `请求失败：未实现 …`」而不是断言 id 列表内容：
@@ -509,14 +509,14 @@ mod tests {
                    "未知命令仍落到既有兜底：{unknown:?}");
     }
 
-    /// T-302 验收 7（AC7）：**10 条**路段/车道命令经 `server::dispatch` 全部**不落**
+    /// 验收 7（AC7）：**10 条**路段/车道命令经 `server::dispatch` 全部**不落**
     /// 既有兜底 `请求失败：未实现 <func>`。
     ///
-    /// 判别式用「不等于兜底串」而非「不含『未实现』子串」：T-302 的占位串按票面 §2
+    /// 判别式用「不等于兜底串」而非「不含『未实现』子串」：占位串
     /// 形态是 `请求失败：T-30x 未实现 {func}`，字面上含「未实现」——两者对子串的要求
-    /// 互相矛盾，故取整串判等这个可同时满足的口径（本票 concern，见证据文件）。
+    /// 互相矛盾，故取整串判等这个可同时满足的口径。
     ///
-    /// 本测试只证明**路由**通了（内容正确性归 `road_api` / `lane_api` 的单测与 T-304/T-305），
+    /// 本测试只证明**路由**通了（内容正确性归 `road_api` / `lane_api` 的单测），
     /// 于是实体实现变化不会碎掉这条路由测试。
     #[test]
     fn server_routes_road_and_lane_commands_to_their_modules() {
@@ -548,7 +548,7 @@ mod tests {
         assert_eq!(ask(&state, "不存在的命令", "{}"), "请求失败：未实现 不存在的命令");
     }
 
-    /// 期末四轴 Critical 回归：**响应体里的裸换行不得把帧拆开**。
+    /// **响应体里的裸换行不得把帧拆开**。
     /// 复现：同一连接依次发 `removeVehicle{vehicleId:"a\nb"}` → `getVehicleCount` →
     /// `getSimulationTime`。修复前（写帧不做消毒）第 2 个请求读到 `b不在路网中`、
     /// 第 3 个读到 `0`——每条响应此后固定错一格且无任何报错。
@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(lines[3], "", "帧尾空串");
     }
 
-    /// TD-28：**只发字节不发换行**的客户端必须被断开，且**服务仍在监听**。
+    /// **只发字节不发换行**的客户端必须被断开，且**服务仍在监听**。
     ///
     /// 复现：连上去连发 100 KiB 不含 `\n` 的字节。修复前 `read_line` 无上限 ⇒ 该连接无限吃内存，
     /// 而接受循环是单线程串行 ⇒ 后续客户端全部连不上。
@@ -622,12 +622,12 @@ mod tests {
         assert_eq!(&reply, b"0.0000\n", "服务仍应对正常请求作答");
     }
 
-    /// TD-28：**读超时必须断连且不报错上抛**。
+    /// **读超时必须断连且不报错上抛**。
     ///
     /// 复现：连上后只发 `abc`（无换行）就静默。修复前无 `set_read_timeout` ⇒ `read_line` 永久阻塞，
     /// 单线程接受循环被冻死。断言：① 服务端在超时后关闭连接（客户端读到 EOF）；
     /// ② `handle_client` 返回 `Ok(())`——超时属**该连接的正常终结**，不能把错误抛给接受循环
-    /// （工单要求：不要让整个服务退出）。
+    /// （不要让整个服务退出）。
     ///
     /// 超时值经 `handle_client_with` 注入 200 ms，测试不必真等 300 s；
     /// 走的是与生产同一条读取路径，只换超时参数。
@@ -658,7 +658,7 @@ mod tests {
         assert!(result.is_ok(), "读超时不是连接错误，必须返回 Ok(())，实际 {result:?}");
     }
 
-    /// TD-28 的正向护栏：加读侧防护**不得**改变正常请求的响应字节。
+    /// 正向护栏：加读侧防护**不得**改变正常请求的响应字节。
     ///
     /// 断言逐字节相等（含帧尾 `\n`），期望值来自协议契约本身：
     /// `getSimulationTime` 在 `start` 之前返回 `0.0000`（`Simulator::new` 未推进）。
@@ -804,7 +804,7 @@ mod tests {
         )
     }
 
-    /// T-131B：一条帧可跨多次 `fill_buf`，同一缓冲区里的第二条帧留待下一次调用；EOF 单独返回。
+    /// 一条帧可跨多次 `fill_buf`，同一缓冲区里的第二条帧留待下一次调用；EOF 单独返回。
     #[test]
     fn line_framing_reads_chunked_lines_and_refills_buffer() {
         let mut reader = ScriptReader::new(vec![
@@ -845,7 +845,7 @@ mod tests {
         assert_eq!(third, LineOutcome::Eof);
     }
 
-    /// T-131B：64 KiB 上限按内容字节算（不含帧尾换行），恰好 64 KiB 合法 / 多 1 字节 TooLong。
+    /// 64 KiB 上限按内容字节算（不含帧尾换行），恰好 64 KiB 合法 / 多 1 字节 TooLong。
     #[test]
     fn line_framing_enforces_limit_at_exact_boundary() {
         let exact = vec![b'a'; LINE_LIMIT];
@@ -903,7 +903,7 @@ mod tests {
         );
     }
 
-    /// T-131B：半行 EOF 仍产出一条 `Line`，下一次调用才 `Eof`；非法 UTF-8 单独返回 `InvalidUtf8`。
+    /// 半行 EOF 仍产出一条 `Line`，下一次调用才 `Eof`；非法 UTF-8 单独返回 `InvalidUtf8`。
     #[test]
     fn line_framing_handles_partial_eof_and_invalid_utf8() {
         let mut reader = ScriptReader::new(vec![Ok(b"abc".to_vec()), Ok(Vec::new())]);
@@ -942,7 +942,7 @@ mod tests {
         );
     }
 
-    /// T-131B：时钟注入把三种期限结果分开 —— 首字节前空闲、行总期限、计时器早醒继续等待。
+    /// 时钟注入把三种期限结果分开 —— 首字节前空闲、行总期限、计时器早醒继续等待。
     #[test]
     fn line_framing_distinguishes_idle_timeout_line_deadline_and_early_timer() {
         assert_eq!(
@@ -1025,7 +1025,7 @@ mod tests {
         }
     }
 
-    /// T-105B AC3/AC2：慢速分段（段间隔 < read_timeout、总时长跨过 line_deadline）必须被
+    /// AC3/AC2：慢速分段（段间隔 < read_timeout、总时长跨过 line_deadline）必须被
     /// 断连、零响应；接受循环继续运行，新客户端正常得到逐字节响应（服务恢复）。
     #[test]
     fn slow_segmented_request_exceeding_line_deadline_disconnects_and_service_recovers() {
@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(read_line_bytes(&mut fresh, Duration::from_secs(5)), b"0.0000\n");
     }
 
-    /// T-105B AC4/AC6（期限内侧）：分段发送但总时长远小于 line_deadline ⇒ 正常应答，
+    /// AC4/AC6（期限内侧）：分段发送但总时长远小于 line_deadline ⇒ 正常应答，
     /// 不误杀分段请求，响应逐字节不变。
     #[test]
     fn segmented_request_within_line_deadline_gets_exact_response() {
@@ -1084,7 +1084,7 @@ mod tests {
         assert_eq!(read_line_bytes(&mut client, Duration::from_secs(5)), b"0.0000\n");
     }
 
-    /// T-105B AC4：长连接每行期限独立重置——两请求各在期限内完成，但累计时间跨过期限，
+    /// AC4：长连接每行期限独立重置——两请求各在期限内完成，但累计时间跨过期限，
     /// 两请求都必须成功（期限不是连接级累计）。
     #[test]
     fn line_deadline_resets_for_each_request_on_long_connection() {
@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(read_line_bytes(&mut client, Duration::from_secs(5)), b"0.0000\n");
     }
 
-    /// T-105B AC5：首字节后静默的半行由 line_deadline 断连、返回 Ok(())（不让服务退出）。
+    /// AC5：首字节后静默的半行由 line_deadline 断连、返回 Ok(())（不让服务退出）。
     #[test]
     fn idle_half_line_is_disconnected_by_line_deadline_without_failing_the_server() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind 随机端口");
@@ -1136,7 +1136,7 @@ mod tests {
         assert!(result.is_ok(), "行期限超时返回 Ok(())，实际 {result:?}");
     }
 
-    /// T-105B AC5：首字节前空闲由注入的 read_timeout 断连，不被 line_deadline 抢跑。
+    /// AC5：首字节前空闲由注入的 read_timeout 断连，不被 line_deadline 抢跑。
     #[test]
     fn idle_before_first_byte_is_disconnected_by_read_timeout_not_line_deadline() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind 随机端口");
@@ -1158,7 +1158,7 @@ mod tests {
         assert!(result.is_ok(), "空闲读超时返回 Ok(())，实际 {result:?}");
     }
 
-    /// T-105B AC7：对端在半个请求上断开（EOF 无换行）时，未超限未超期的半行照旧处理。
+    /// AC7：对端在半个请求上断开（EOF 无换行）时，未超限未超期的半行照旧处理。
     #[test]
     fn partial_request_without_newline_at_eof_is_still_processed() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind 随机端口");
@@ -1179,7 +1179,7 @@ mod tests {
         assert!(result.is_ok(), "EOF 半行正常终结，实际 {result:?}");
     }
 
-    /// **T-108C**：请求行是非法 UTF-8 时必须断开该连接且零响应；接受循环继续服务新连接。
+    /// 请求行是非法 UTF-8 时必须断开该连接且零响应；接受循环继续服务新连接。
     ///
     /// 断言三层：① 非法字节连接被关闭且无任何响应字节；② 接受循环未退出；③ 新客户端合法请求
     /// 逐字得到 `0.0000\n`（协议契约，与 `well_formed_request_still_gets_its_exact_bytes_over_the_socket` 同源）。
@@ -1210,7 +1210,7 @@ mod tests {
         assert_eq!(read_line_bytes(&mut fresh, Duration::from_secs(5)), b"0.0000\n");
     }
 
-    /// **T-108C**：空行与纯空白行被跳过且不产生响应；同连接后续合法请求照常得到逐字响应。
+    /// 空行与纯空白行被跳过且不产生响应；同连接后续合法请求照常得到逐字响应。
     #[test]
     fn blank_lines_are_skipped_without_response() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind 随机端口");
@@ -1256,13 +1256,13 @@ mod tests {
         assert_eq!(String::from_utf8(frame_response("a\r\nb")).expect("utf8"), "a  b\n");
     }
 
-    // ============ T-413：第 5 个钩子（检测器族）============
+    // ============ 第 5 个钩子（检测器族）============
 
-    /// T-413 验收 7（AC7）第 1 条：检测器族命令经 `server::dispatch` **端到端可达**。
+    /// 验收 7（AC7）第 1 条：检测器族命令经 `server::dispatch` **端到端可达**。
     ///
     /// 判别式两层（缺一不可）：
-    /// 1. **不是**兜底串 `请求失败：未实现 …` —— 证明被检测器族入口认领（接线生效；
-    ///    T-801-01 前这里写的是「第 5 个钩子」，改表驱动分派后钩子序号已不存在）；
+    /// 1. **不是**兜底串 `请求失败：未实现 …` —— 证明被检测器族入口认领
+    ///    （接线生效；族路由由族表派生，不依赖钩子序号）；
     /// 2. **逐字等于 `[7, 8, 9]`** —— 证明路由到的是**检测器族**，而不是被别的族误认领
     ///    后给出了形态碰巧相似的响应（例如 `getEdgeIdList` 也返回 Java List 文本）。
     ///
@@ -1286,12 +1286,12 @@ mod tests {
         assert_eq!(resp, "[7, 8, 9]", "必须路由到检测器族并返回采集点 id 列表");
     }
 
-    // ============ T-501a：第 6 个钩子（障碍物族）============
+    // ============ 第 6 个钩子（障碍物族）============
 
-    /// T-501a 验收 1（AC1）后半：障碍物族命令经 `server::dispatch` **端到端可达**。
+    /// 验收 1（AC1）后半：障碍物族命令经 `server::dispatch` **端到端可达**。
     ///
     /// 判别式两层（缺一不可，口径同 `server_routes_detector_command_to_detector_api`）：
-    /// 1. **不含** `未实现` —— 证明被障碍物族入口认领（接线生效；T-801-01 前写「第 6 个钩子」）；
+    /// 1. **不含** `未实现` —— 证明被障碍物族入口认领（接线生效）；
     /// 2. **逐字等于 `添加障碍物成功`** —— 证明路由到的是**障碍物族**，而不是被别的族
     ///    误认领后给出了形态碰巧相似的响应。
     ///
@@ -1310,8 +1310,8 @@ mod tests {
             "障碍物族命令必须已被第 6 个钩子认领，实际得到 {resp:?}"
         );
         assert_eq!(resp, "添加障碍物成功", "必须路由到障碍物族并返回逐字成功串");
-        // 读侧同样经**同一个**第 6 钩子可达（T-501b 起认领；T-501a 时点此断言是
-        // 「仍回兜底」，本票把时点推进到「双命令」—— 钩子本身没变，只是族内多认领一条）。
+        // 读侧同样经**同一个**第 6 钩子可达（写侧与读侧都认领；钩子本身没变，
+        // 只是族内多认领一条）。
         assert!(
             !ask(&state, "getAllObstaclesInfo", r#"{"attributes":["obstacleType"]}"#)
                 .contains("未实现"),
@@ -1321,7 +1321,7 @@ mod tests {
         assert_eq!(ask(&state, "不存在的命令", "{}"), "请求失败：未实现 不存在的命令");
     }
 
-    /// M5 期末评审 M2（变异存活修复）：`start` 分支的**清空契约**必须由**服务层分派**
+    /// 变异存活修复：`start` 分支的**清空契约**必须由**服务层分派**
     /// 直接锁住，而不是由 `obstacle_api` 侧直调 `Simulator::reset()` 冒充
     /// （评审实测：把本文件 `"start"` 臂的 `reset()` 换成空语句后，旧的
     /// `obstacle_api::start_path_clears_obstacles` 仍绿 ⇒ 529 全绿，契约零覆盖）。
@@ -1373,17 +1373,17 @@ mod tests {
         );
     }
 
-    // ============ T-601b1：第 7 个钩子（行人族）============
+    // ============ 第 7 个钩子（行人族）============
 
     /// 一条合法的 `addPeopleXY` 参数（六个必填键；形态 = 官方客户端
     /// `interface_socket.py:2951-2956`：`peopleId` 是字符串、坐标是 `float`）。
     const LEGAL_ADD_PEOPLE: &str =
         r#"{"peopleId":"1","peopleTypeId":1,"x":10.5,"y":20.25,"z":0,"angle":0}"#;
 
-    /// T-601b1 验收 8（AC8）第 1 条：行人族命令经 `server::dispatch` **端到端可达**。
+    /// 验收 8（AC8）第 1 条：行人族命令经 `server::dispatch` **端到端可达**。
     ///
     /// 判别式两层（缺一不可，口径同 `server_routes_obstacle_command_to_obstacle_api`）：
-    /// 1. **不含** `未实现` —— 证明被行人族入口认领（接线生效；T-801-01 前写「第 7 个钩子」）；
+    /// 1. **不含** `未实现` —— 证明被行人族入口认领（接线生效）；
     /// 2. **逐字等于** `添加行人成功` —— 证明路由到的是**行人族**，而不是被别的族
     ///    误认领后给出了形态碰巧相似的响应。
     ///
@@ -1398,7 +1398,7 @@ mod tests {
         );
         assert_eq!(resp, "添加行人成功", "必须路由到行人族并返回逐字成功串");
 
-        // T-601b2：写侧另两条也经**同一个**第 7 钩子可达（钩子本身没变，只是族内多认领两条）。
+        // 写侧另两条也经**同一个**第 7 钩子可达（钩子本身没变，只是族内多认领两条）。
         // 判别式同上层：先证明「不落兜底」，再证明「回的是本族专属串」。
         assert_eq!(ask(&state, "simulationStep", "{}"), "仿真步进成功", "前置：让 id=1 落地");
         let moved = ask(
@@ -1417,17 +1417,17 @@ mod tests {
         assert_eq!(ask(&state, "不存在的命令", "{}"), "请求失败：未实现 不存在的命令");
     }
 
-    /// T-601b1 验收 8（AC8）第 3 条 / 用户裁决 Q4-A：`start` 臂经 `reset()` **同时**清
+    /// 验收 8（AC8）第 3 条 / 用户裁决 Q4-A：`start` 臂经 `reset()` **同时**清
     /// 已落地的表与**未落地的 pending**。
     ///
-    /// 为什么必须锁「pending 也清」：本票的 `addPeopleXY` **不立即落地**，所以
+    /// 为什么必须锁「pending 也清」：`addPeopleXY` **不立即落地**，所以
     /// 「清表」与「清 pending」是两件事 —— 只清表时，`start` 之后的第一次 `simulationStep`
-    /// 会把早先入队的行人在新一局里「复活」。这条断言是本票唯一能抓到该形态的地方。
+    /// 会把早先入队的行人在新一局里「复活」。这条断言是唯一能抓到该形态的地方。
     ///
     /// 可失败性：把 `src/sim.rs` 的 `reset()` 的整对象重建（`*self = Self::new_with_config(..)`）
     /// 换成只复位部分字段、且**漏掉 `people` 表或它的 pending 队列**；或把 `server.rs` 的
     /// `"start"` 臂 `reset()` 换成空语句 ⇒ 对应断言红（与 M5 的 `server_start_clears_obstacles` 同型）。
-    /// 注意 `reset()` 自 TD-165 起不再逐表调用 `clear()`：三表的复位由整对象重建完成，
+    /// 注意 `reset()` 不再逐表调用 `clear()`：三表的复位由整对象重建完成，
     /// 故本测试锁的是「`start` → `reset()` → 重建」这条链，不是某次 `clear()` 调用。
     #[test]
     fn server_start_clears_people() {
@@ -1468,12 +1468,12 @@ mod tests {
         }
     }
 
-    /// 验收 AC7（T-601b2）第 3 条 / 用户裁决 Q4-A：`simulationRestart` 臂**也**清空行人表与
+    /// 验收 AC7 第 3 条 / 用户裁决 Q4-A：`simulationRestart` 臂**也**清空行人表与
     /// **三个** pending 队列，且与 `"start"` 臂**分开断言**（不得合并成一条）。
     ///
     /// 为什么分开：两条复位命令在 `src/server.rs` 是**两个不同的匹配臂**，各自调 `reset()`。
     /// 合并写成一个测试时，「只接了一条臂」的缺陷会被另一条臂的绿灯掩盖 —— 这正是
-    /// M5 修复轮 M2 抓到的伪测试形态。
+    /// 伪测试形态。
     ///
     /// 可失败性：把 `"simulationRestart"` 臂的 `reset()` 换成空语句 ⇒ 三条断言全红。
     #[test]
@@ -1537,13 +1537,13 @@ mod tests {
         }
     }
 
-    // ============ T-602a：第 8 个钩子（非机动车族）============
+    // ============ 第 8 个钩子（非机动车族）============
 
-    /// 验收 AC1（T-602a）第 3 条：非机动车族命令经 `server::dispatch` **端到端可达**，
+    /// 验收 AC1 第 3 条：非机动车族命令经 `server::dispatch` **端到端可达**，
     /// 且返回的是**未绑定**串（不是兜底 `未实现`）。
     ///
     /// 判别式两层（缺一不可，口径同前七个钩子）：
-    /// 1. **不含** `未实现` —— 证明被非机动车族入口认领（接线生效；T-801-01 前写「第 8 个钩子」）；
+    /// 1. **不含** `未实现` —— 证明被非机动车族入口认领（接线生效）；
     /// 2. **逐字等于** `请求失败：非机动车运行管理器尚未绑定` —— 证明路由到的是**非机动车族**，
     ///    而不是被别的族误认领后给了形态相似的响应。
     ///
@@ -1578,9 +1578,9 @@ mod tests {
         assert_eq!(ask(&state, "不存在的命令", "{}"), "请求失败：未实现 不存在的命令");
     }
 
-    // ============ T-801-01 → T-128H：命令族表的传输侧取用 ============
+    // ============ 命令族表的传输侧取用 ============
     //
-    // T-128H 起族路由由 10 张族表（各族 `COMMANDS`）派生（`Family::ALL` + `Family::claims`），
+    // 族路由由 10 张族表（各族 `COMMANDS`）派生（`Family::ALL` + `Family::claims`），
     // 协议层不再有手写 68 行路由表与 10 份手写认领清单；本文件只保留需要 `ServerState` 的
     // 端到端断言（AC3/AC4/AC6）与其 helper（命令名从族表派生枚举）。
 
@@ -1714,7 +1714,7 @@ mod tests {
         }
     }
 
-    /// AC1（T-801-10 → T-128H 族表口径）：车辆族（最大的族，23 条）的认领集合 ——
+    /// AC1（族表口径）：车辆族（最大的族，23 条）的认领集合 ——
     /// 条数 + 逐条族表认领（唯一归属）+ 逐条族入口可答 + 逐条顶层分派不落兜底串。
     ///
     /// 可失败性：车辆族表少一条 ⇒ 条数断言红；某条被别的族表也认领 ⇒ 唯一归属红；
@@ -1754,7 +1754,7 @@ mod tests {
         }
     }
 
-    // ============ T-801-03：第 9 族（结果族，1 条命令）============
+    // ============ 第 9 族（结果族，1 条命令）============
 
     /// 一条最小轨迹采样（值取自原版实测首行，见
     /// `evidence/orig_show_result_probe.json` 的 `files[...].head_text[1]`）。
@@ -1776,7 +1776,7 @@ mod tests {
     /// 1. **逐字**等于成功串 —— 证明命令被第 9 族认领并走到了命令本体（不是兜底串）；
     /// 2. 紧随其后的 `getSimulationTime` / `getVehicleCount` 回到**它们自己的**正常值 ——
     ///    证明命令没有把分派状态/锁弄坏（R1 的「连接仍可用」在 `dispatch` 层的等价形态；
-    ///    真 socket 层的存活由 T-801-06 的协议冒烟断言）；
+    ///    真 socket 层的存活由协议冒烟断言）；
     /// 3. 副作用落在这个用例的构造期目录里、恰好 2 个文件。
     ///
     /// 可失败性：返回失败串 / 返回兜底串 ⇒ 第 1 条红；命令内部提前 return 或 panic ⇒
@@ -1784,7 +1784,7 @@ mod tests {
     #[test]
     fn server_routes_result_command_to_result_api() {
         let (state, tmp) = state_and_dir();
-        // T-801-04 收窄了 03 的恒写：轨迹**没有采样就不建文件** ⇒ 先放一条采样，
+        // 轨迹**没有采样就不建文件** ⇒ 先放一条采样，
         // 这样「一次调用恰 2 个文件」仍是本测试要锁的副作用（空场景语义由
         // `empty_scene_does_not_create_a_trajectory_file` 单独锁）。
         state.test_recorder().push_trajectory("1_1_1", sample_trajectory());
@@ -1821,7 +1821,7 @@ mod tests {
     fn client_params_never_change_where_result_files_land() {
         let (state, tmp) = state_and_dir();
         // 同 `server_routes_result_command_to_result_api`：先放一条轨迹采样，
-        // 让每次调用都真的写 2 个文件（T-801-04 起「无采样不建轨迹文件」）。
+        // 让每次调用都真的写 2 个文件（「无采样不建轨迹文件」）。
         state.test_recorder().push_trajectory("1_1_1", sample_trajectory());
         let variants = [
             r#"{"path":"D:\\tmp"}"#,
@@ -1917,7 +1917,7 @@ mod tests {
         assert_eq!((rec.trajectory_row_count(), rec.queue_row_count()), (0, 0));
     }
 
-    // ============ T-801-04：轨迹行（每步每车采样 + 序列化）============
+    // ============ 轨迹行（每步每车采样 + 序列化）============
 
     /// 合成路网：沿 +x 的两点直线（`(0,0) → (100,0)`），2 条 3.5 m 车道。
     /// 车道中心 y = −1.75 / +1.75（手算期望坐标用，不复用实现表达式）。
@@ -1971,7 +1971,7 @@ mod tests {
     }
 
     /// AC1 + AC6（形态）：2 辆车站稳后跑 3 步调用 ⇒ 轨迹文件行数 == `1 + 3×2`，
-    /// 同一编号的行**连续**；队列文件（05 之前只有表头）仍**恒写**。
+    /// 同一编号的行**连续**；队列文件仍**恒写**。
     ///
     /// 可失败性：只在调用时刻采一次 ⇒ 行数 3 ⇒ 红；按时间交错（不分车）⇒ 连续性断言红；
     /// 未接线 `record_step`（不采样）⇒ 轨迹文件不存在 ⇒ 红。
@@ -2184,7 +2184,7 @@ mod tests {
         assert_eq!(ask(&state, "getSimulationTime", "{}"), "0.1000");
     }
 
-    /// 调试请求日志路径（批次 144 / TD-218）：必须是进程 CWD 相对路径，不硬编码机器绝对路径。
+    /// 调试请求日志路径：必须是进程 CWD 相对路径，不硬编码机器绝对路径。
     ///
     /// 可失败性：改回 `PathBuf::from(r"D:\Desktop\ai-course\liikesim-rs\_req.log")` ⇒ `is_relative` 红。
     #[test]
@@ -2199,14 +2199,14 @@ mod tests {
         );
     }
 
-    /// `serve` 的 `--result-dir` 接线守卫（批次 144 审查 P1 / T-144B）：`serve` 必须把 `result_dir`
+    /// `serve` 的 `--result-dir` 接线守卫：`serve` 必须把 `result_dir`
     /// 原样交给 `result_api::resolve_result_dir(result_dir)` 再注入 `ServerState`，不得自己拼默认值或丢参。
     ///
     /// 为什么是源码扫描（`include_str!`）而不是端到端单测：`serve` 会 `TcpListener::bind` 并阻塞
     /// `accept_loop`，单测不拉起真实服务；审查实测过，把 `serve` 改成 `resolve_result_dir(None)`
     /// 既有单测仍全绿 —— 接线层外部由 `tools/proto_smoke.py --result-dir` 注入并读回落盘文件兜底。
     ///
-    /// 扫描面先经 `src_scan::code_only` 掩掉注释/字符串（T-1029）：这是正向 `.contains` 判据，
+    /// 扫描面先经 `src_scan::code_only` 掩掉注释/字符串：这是正向 `.contains` 判据，
     /// 注释里写一句同样的调用名不再能冒充接线（假绿已修）。
     ///
     /// 可失败性：`serve` 改 `resolve_result_dir(None)` ⇒ 本测试红。
@@ -2225,7 +2225,7 @@ mod tests {
         );
     }
 
-    /// 波次 B 审核 F2：`serve` 是**库级**的 choke point —— 非法步长必须在
+    /// `serve` 是**库级**的 choke point —— 非法步长必须在
     /// 「读路网 / 绑端口」之前就返回 `Err`，不能先起服务再让矛盾读数暴露给客户端。
     ///
     /// 判据取法：故意给**不存在的路网路径**。若校验发生在 `load_network` 之后，

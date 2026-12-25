@@ -32,7 +32,7 @@ pub struct LaneInfo {
     /// `VehicleStatistics.vehicleCountStatistics` 的 `if (laneDto.getLane().getNodeId() != 0)`，
     /// `simulation/car/statistics/VehicleStatistics.java:388`）。缺属性 / 坏值 / 兜底合成路径 ⇒ `0`。
     ///
-    /// **为什么是字段而不是 `Network` 上的侧表**（TD-98）：侧表靠运行期 `insert` 维护，将来新增
+    /// **为什么是字段而不是 `Network` 上的侧表**：侧表靠运行期 `insert` 维护，将来新增
     /// 第三条车道构造路径时忘了写**不会**编译失败，只会在队列表里静默少行；做成字段后漏写即编译失败。
     ///
     /// **不进协议面**：`getAllLanesInfo` 的 7 属性白名单里没有 `nodeId`
@@ -122,11 +122,11 @@ pub struct Road {
     ///
     /// 源码依据：`RdSection.java:49` 的 `this.name = route.getName()` —— 原版把路网
     /// `<route name>` 存进路段对象，`EdgeValueRetrieval.java:179-182` 的 `case "name"`
-    /// 再原样返回它。此前本结构不保留该属性，`name` 属性只能恒回 `""`（真实缺口，
-    /// 见 T-310）；本路网五个 `<route name="">` 恰好全空，掩盖了这个缺口。
+    /// 原样返回它。本路网五个 `<route name="">` 全为空，缺属性 ⇒ 空串，
+    /// 非空 `name` 的透传由合成 XML 测试独立锁定。
     ///
     /// 取值为属性字节的 UTF-8 解码结果，与其它属性同口径：本解析器**不做 XML 实体反转义**，
-    /// 故 `&amp;` 之类会原样保留（见 T-310 证据「顺带报告」）。
+    /// 故 `&amp;` 之类会原样保留。
     pub name: String,
 }
 
@@ -347,7 +347,7 @@ pub struct Rsu {
     pub road_no: i32,
     pub enabled: bool,
     /// RSU 侧无线电参数（XML `<rsu>` 的 `txPower` 等；缺省 `RadioConfig::default()`）。
-    /// M2a 只用接收侧 `sensitivity_dbm`/`min_sir_db`/`noise_floor_dbm`；`tx_power_dbm` 给 T-997 下行用。
+    /// M2a 只用接收侧 `sensitivity_dbm`/`min_sir_db`/`noise_floor_dbm`；`tx_power_dbm` 给下行用。
     pub radio: RadioConfig,
 }
 
@@ -409,7 +409,7 @@ pub struct Network {
     /// 路段 → `(upNodeId, downNodeId)`（`<route upNodeId/downNodeId>`，缺省/坏值 0）。
     ///
     /// 只供 `StaticView::from_network` 按原版 `NodeUI.showNo` 口径计算路口编号位置
-    /// （批次 171 / ADR-18）；不参与仿真/G1 默认路径。
+    /// （ADR-18）；不参与仿真/G1 默认路径。
     pub road_nodes: HashMap<i32, (i32, i32)>,
     /// 仿真结束时刻 = 所有 carInput.endTime 最大值（docs/03 §1）
     pub end_time: f64,
@@ -417,7 +417,7 @@ pub struct Network {
 
 /// 解析路网 XML（自动识别 base64 包装）。path 指向 .xml 文件。
 ///
-/// 只做**读文件**这一件事，之后整段文本交给 [`parse_network_text`]（批次 125 / T-125H）：
+/// 只做**读文件**这一件事，之后整段文本交给 [`parse_network_text`]：
 /// 文本侧的 BOM 剥离 / base64 或明文嗅探 / 解析全部收在那个函数里，这样不依赖磁盘的调用方
 /// （测试、未来的内存路网源）可以直接喂字符串。
 pub fn load_network(path: &Path) -> Result<Network, String> {
@@ -428,14 +428,14 @@ pub fn load_network(path: &Path) -> Result<Network, String> {
 
 /// 解析**路网文本**（不是文件）：剔除 BOM → 嗅探 base64/明文 → 调 `parse_xml`。
 ///
-/// 批次 125 / T-125H（C8）从 `load_network` 里抽出的字符串级 seam。
+/// 从 `load_network` 里抽出的字符串级 seam（C8）。
 ///
 /// **为什么单独存在**：此前唯一入口是 `load_network(&Path)`，而 `parse_xml` 私有 ⇒ 外部
 /// 测试要么读 `runs/` 下的本地产物（CI 没有），要么用 `NET_REAL_XML` 环境变量门控跳过。
 /// 抽出本函数后，路网解析有两个适配器——文件与字符串——都落到同一段 `parse_xml` 上；
 /// 测试可以直接喂 `&str`，不必先写一个临时文件。
 ///
-/// **跨模块采用（批次 126 / T-126E，TD-193）**：`geom.rs` / `queue_stat.rs` / `signal.rs`
+/// **跨模块采用**：`geom.rs` / `queue_stat.rs` / `signal.rs`
 /// 与 `sim/tests.rs` 的真实路网桩改读文件文本后走本函数；`signal.rs` 另有一条**不依赖
 /// 磁盘**的内联 XML 测试走本函数（`signal_table_builds_from_an_inline_network_text_string`）。
 /// 注意：真实路网桩仍按 env 门控——真值只在磁盘上（`runs/` 不入库），换入口不改变这一点。
@@ -562,11 +562,11 @@ fn capture_point_attr_diag(index: usize, attrs: &[(Vec<u8>, Vec<u8>)]) -> Option
     ))
 }
 
-/// XML 解析期的**唯一可变状态**（批次 127 / T-127C）。
+/// XML 解析期的**唯一可变状态**。
 ///
-/// 旧实现把 10 个临时变量逐个穿过 `parse_xml_with_diag` 与 11 参数的
-/// `handle_element`；收进 builder 后解析循环只持有它，标签处理各自成为私有方法。
-/// 所有字段的初始值、读取顺序与回填时机逐字保持原逻辑。
+/// 解析循环只持有 builder，标签处理各自成为私有方法；
+/// 相比逐个透传临时变量的写法，所有字段的初始值、读取顺序与回填时机
+/// 逐字保持原逻辑。
 struct NetworkBuilder<'a> {
     net: Network,
     diag: &'a mut dyn std::io::Write,
@@ -577,7 +577,7 @@ struct NetworkBuilder<'a> {
     lane_nums: HashMap<i32, Vec<i32>>,
     /// 车道完整属性（含加速车道标记与实线区间）
     lane_infos: HashMap<i32, Vec<LaneInfo>>,
-    /// 连接器 XML `length` 属性值（连接器元组 -> 属性值）：TD-118 票 A 起属性值只作
+    /// 连接器 XML `length` 属性值（连接器元组 -> 属性值）：属性值只作
     /// 后置 pass `resolve_connector_lengths` 的**退化回落值**，不再直接当 `Connector.length`。
     conn_attr_lengths: HashMap<(i32, i32, i32, i32), f64>,
     in_routes: bool,
@@ -605,7 +605,7 @@ impl<'a> NetworkBuilder<'a> {
     fn handle_element(&mut self, e: &quick_xml::events::BytesStart<'_>) -> Result<(), String> {
         let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
         // 属性迭代器的任何 `Err`（语法错误：未加引号/缺 `=`/缺值；或重复属性）都让整次解析
-        // fail-fast（T-105A，威胁模型 Tampering：静默丢弃 ⇒ 缺路段/错拓扑却返回 `Ok`）。
+        // fail-fast（威胁模型 Tampering：静默丢弃 ⇒ 缺路段/错拓扑却返回 `Ok`）。
         // `collect::<Result<Vec<_>, _>>()` 在首个 `Err` 短路；错误串只含**元素标签 + quick-xml
         // 原始错误摘要**（位置/原因），不回显 XML 原文或属性值负载。
         let attrs: Vec<(Vec<u8>, Vec<u8>)> = e
@@ -658,7 +658,7 @@ impl<'a> NetworkBuilder<'a> {
     fn handle_route(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
         let edge = attr_i32(attrs, "roadNo").unwrap_or(0);
         // 属性 `length` **只作准入门槛**（「这条 `<route>` 是否是有效路段声明」的
-        // XML 完整性判据，与里程口径无关）；动力学用的 `Road.length` 取几何长（TD-38）。
+        // XML 完整性判据，与里程口径无关）；动力学用的 `Road.length` 取几何长。
         let attr_length = attr_f64(attrs, "length").unwrap_or(0.0);
         let lane_num = attr_i32(attrs, "laneNum").unwrap_or(0) as usize;
         let width = attr_f64(attrs, "width").unwrap_or(lane_num as f64 * 3.5);
@@ -730,7 +730,7 @@ impl<'a> NetworkBuilder<'a> {
         let to_lane = attr_i32(attrs, "toLane").unwrap_or(0);
         let node = attr_i32(attrs, "nodeId").unwrap_or(0);
         let speed = attr_f64(attrs, "speed").unwrap_or(30.0);
-        // TD-118 票 A：XML `length` 属性**不再是** `Connector.length` 的最终取值。
+        // XML `length` 属性**不再是** `Connector.length` 的最终取值。
         // 原版 `Connection`（构造函数 `:75-97`）忽略该属性；`Connection.length` 是运行时
         // 从路段端点几何现算的（`extractPath()` `:132` 的 `fromEnd.distance(toStart)`）。
         // 这里只把属性值存进 `attr_length` 作占位 + 退化回落值；真正的几何长由后置 pass
@@ -956,7 +956,7 @@ impl<'a> NetworkBuilder<'a> {
             }
         }
 
-        // TD-118 票 A：连接器长度后置 pass —— 把 `Connector.length` 从 XML 属性占位值回填成
+        // 连接器长度后置 pass —— 把 `Connector.length` 从 XML 属性占位值回填成
         // 路段端点几何长。必须在道路回填循环**之后**（依赖车道宽/车道号/`length` 已回填，否则
         // 端点反解读到空车道宽 ⇒ 全部回落属性值）、`infer_edge_order` **之前**。
         resolve_connector_lengths(&mut net, diag, &conn_attr_lengths);
@@ -997,7 +997,7 @@ fn parse_xml(xml: &str) -> Result<Network, String> {
 /// 必须等 `parse_xml_with_diag` 的道路回填循环（车道宽/车道号/`length` 都已回填）之后
 /// 才能反解两端点。调用点在回填循环之后、`infer_edge_order` 之前。
 ///
-/// **退化守卫（照抄 TD-38 形态，三禁止）**：几何长不可解 / 非正 / 非有限 ⇒ **回落 XML
+/// **退化守卫（三禁止）**：几何长不可解 / 非正 / 非有限 ⇒ **回落 XML
 /// `length` 属性**（不是 0）+ 一行 `[net-warn]` 诊断点名连接器与回落值；连接器**仍入网**
 /// （不丢）。诊断走生产同一条 `diag` 通道（与坏采集点/退化 `<route>` 共用）。
 ///
@@ -1131,17 +1131,17 @@ mod tests {
 
     const SAMPLE: &str = r#"PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48cm9vdD4gIDxyb3V0ZXM+ICAgIDxyb3V0ZSByb2FkTm89IjEiIGNhcGFjaXR5PSIwIiBsYW5lTnVtPSIyIiBsZW5ndGg9IjIwOS4yNCIgd2lkdGg9IjcuMCIgdHlwZT0iMSIgdXBOb2RlSWQ9IjAiIGRvd25Ob2RlSWQ9IjEiIGdlb209IlsyNjEyLjEzLDE5ODEuODEsMDsyODIxLjM2LDE5ODAuNzgsMF0iLz4gICAgPHJvdXRlIHJvYWRObz0iMiIgY2FwYWNpdHk9IjAiIGxhbmVOdW09IjMiIGxlbmd0aD0iMTEyLjU0IiB3aWR0aD0iMTAuNSIgdHlwZT0iMSIgdXBOb2RlSWQ9IjEiIGRvd25Ob2RlSWQ9IjIiIGdlb209IlsyODQxLjY4LDE5ODIuNTcsMDsyOTU0LjIyLDE5ODIuNTAsMF0iLz4gIDwvcm91dGVzPiAgPGxhbmVzPiAgICA8bGFuZSByb2Fkc2VnSWQ9IjEiIGxhbmVObz0iMSIgc3BlZWQ9IjMwLjAiIHdpZHRoPSIzLjUiLz4gICAgPGxhbmUgcm9hZHNlZ0lkPSIxIiBsYW5lTm89IjIiIHNwZWVkPSIzMC4wIiB3aWR0aD0iMy41Ii8+ICA8L2xhbmVzPjwvcm9vdD4="#;
 
-    /// base64 包装的**字符串**直喂 [`parse_network_text`]（C8 之前只能先写文件再
-    /// `load_network`）。`SAMPLE` 是本模块里唯一保留的真 base64 样本。
+    /// base64 包装的**字符串**直喂 [`parse_network_text`]（不写临时文件）。
+    /// `SAMPLE` 是本模块里唯一保留的真 base64 样本。
     ///
-    /// **本测试此前是哑的**（函数体只有 `let _ = SAMPLE;`，零断言 —— 批次 125 / T-125H
-    /// 实测发现并修好）：它有 `SAMPLE` 与断言性名字，却什么都没验。C8 的字符串缝
-    /// 让「base64 直喂」第一次可以不碰磁盘地测，故顺手把它写成真的。
+    /// 断言 `SAMPLE` 解出的路段、车道与长度值（期望值由 XML 属性/几何独立手算）；
+    /// 没有断言时 `SAMPLE` 与断言性名字都只是摆设。C8 的字符串缝
+    /// 让「base64 直喂」可以不碰磁盘地测。
     #[test]
     fn decodes_base64_and_parses_roads() {
         let net = parse_network_text(SAMPLE).expect("base64 字符串应能解析");
         assert_eq!(net.roads.len(), 2, "SAMPLE 有两条 <route>（roadNo 1 / 2）");
-        // `Road.length` 是 `<route geom>` 的几何折线长（TD-38），不是 XML `length` 属性。
+        // `Road.length` 是 `<route geom>` 的几何折线长，不是 XML `length` 属性。
         // 期望值由 SAMPLE 解码出的 geom 顶点**独立手算**（不读实现返回值）。
         let len_1 = (2821.36_f64 - 2612.13).hypot(1980.78 - 1981.81);
         let len_2 = (2954.22_f64 - 2841.68).hypot(1982.50 - 1982.57);
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(lane.width, 3.5, "车道宽来自 <lane width> 属性");
     }
 
-    /// C8（T-125H）：**base64 字符串**直喂 [`parse_network_text`]，且两侧空白被 `trim` 掉。
+    /// C8：**base64 字符串**直喂 [`parse_network_text`]，且两侧空白被 `trim` 掉。
     ///
     /// 与 `decodes_base64_and_parses_roads` 分开的理由：那条测「base64 能解出正确路网」，
     /// 这条测「嗅探分支**不需要**输入以 `<` 开头、且首尾空白会被剥掉」——
@@ -1170,7 +1170,7 @@ mod tests {
         assert!(err.contains("非法 base64 字符"), "错误串应点名字符问题，实际：{err}");
     }
 
-    /// C8（T-125H）：**明文 XML 字符串**直喂 [`parse_network_text`]，不写临时文件。
+    /// C8：**明文 XML 字符串**直喂 [`parse_network_text`]，不写临时文件。
     ///
     /// 顺带锁住 BOM 与「`<` 之前有空白」两条嗅探分支：两者在旧实现里都只在
     /// `load_network` 内被测，现在字符串入口与文件入口共用同一段代码。
@@ -1198,7 +1198,7 @@ mod tests {
         assert_eq!(blank_net.roads.len(), 1, "trim_start 后才嗅探 '<'");
     }
 
-    /// 批次 224 / ADR-30：`<obu>` 与 `<rsu>` 的无线电属性进入 `RadioConfig`；缺省/坏值回落默认。
+    /// ADR-30：`<obu>` 与 `<rsu>` 的无线电属性进入 `RadioConfig`；缺省/坏值回落默认。
     ///
     /// 判据是 JAR `config.properties` 的 `NodeV2X.*` 默认值（25.0/-92.0/10.0/-100.0/6e6/200.0），
     /// 不是拿实现默认反抄；`sensitivityr` 保留原版缺 `i` 的拼写。
@@ -1268,7 +1268,7 @@ mod tests {
         );
     }
 
-    /// 批次 224 评审 F1：`phyRate` 非正（0 / 负）或非有限必须回落默认 6e6（与其他坏值同口径），
+    /// `phyRate` 非正（0 / 负）或非有限必须回落默认 6e6（与其他坏值同口径），
     /// 否则 PHY 时延 = 1872 / phyRate 变 +∞ 或负值 ⇒ 到达事件永不交付/时间倒流。
     #[test]
     fn radio_attrs_reject_non_positive_or_non_finite_phy_rate() {
@@ -1371,7 +1371,7 @@ mod tests {
         assert!(!pos_within_road(f64::NAN, 300.0));
     }
 
-    // ---------------- 信号族前置事实（T-201） ----------------
+    // ---------------- 信号族前置事实 ----------------
     //
     // 三条事实的来源各不相同，测试也分开写，避免「合成 fixture 冒充真实分布」：
     // 1. 标签名 → 类别、`linkIndex` 属性 → 灯位号：合成最小 XML（只验证解析路径本身）。
@@ -1704,11 +1704,11 @@ mod tests {
         );
     }
 
-    // ---------------- 车道所属节点编号（`<lane nodeId>`，T-801-05 / TD-98） ----------------
+    // ---------------- 车道所属节点编号（`<lane nodeId>`） ----------------
     //
     // 队列结果只覆盖 `node_id != 0` 的车道（源码事实 `VehicleStatistics.java:388`）。
     // 期望值全部是 XML **属性字面量**，不是实现重算。
-    // TD-98 起节点号是 `LaneInfo` 的字段（不再是 `Network` 上的侧表）⇒ 下列断言一律读字段，
+    // 节点号是 `LaneInfo` 的字段（不再是 `Network` 上的侧表）⇒ 下列断言一律读字段，
     // 「有没有写进车道」与「值对不对」是同一次读取，不再有两套口径。
 
     /// `<lane nodeId="…">` 的三类取值：正常 / 显式 0 / 坏值；缺属性 ⇒ 0；无该车道 ⇒ 无车道可读。
@@ -1738,11 +1738,11 @@ mod tests {
         assert!(net.roads[&1].lane(9).is_none(), "不存在的车道读不到字段（旧侧表缺键兜底 0 的等价形态）");
     }
 
-    /// 解析**完备性**（T-801-11 起，TD-98 改为字段口径）：凡来自 `<lane>` 元素的车道，都必须
+    /// 解析**完备性**（字段口径）：凡来自 `<lane>` 元素的车道，都必须
     /// 以 `(路段, 车道, 节点号)` 三元组原样出现在 `road.lanes` 里 —— 这条断言是「构造路径漏写
     /// 节点号 ⇒ 队列文件静默少行」的守卫。
     ///
-    /// 加字段把「整条漏写」变成了编译错误（本票买到的性质）；本用例补的是编译期管不到的另一半：
+    /// 加字段把「整条漏写」变成了编译错误（字段化的收益）；本用例补的是编译期管不到的另一半：
     /// 字段**写了但写错位置/写错值**（抄了别的属性、或构造路径给错兜底值）。
     ///
     /// 可失败性：`"lane"` 臂不解析 `nodeId`（恒 0）⇒ ①的三元组集合少值 ⇒ 红；
@@ -1802,7 +1802,7 @@ mod tests {
     /// 本路网走的是「有 `<lane>`」的主路径，故必须用合成 XML 覆盖兜底路径
     /// （`parse_xml` 回填段的 `road.lanes.is_empty()` 分支）。
     ///
-    /// **前提事实（实测，2026-12-06）**：无 `<lane>` 时 `lane_widths` 也为空，
+    /// **前提事实（实测）**：无 `<lane>` 时 `lane_widths` 也为空，
     /// 兜底分支的 `lane_numbers.zip(lane_widths)` 因此长度 0 ⇒ `road.lanes` 仍为空表。
     /// ⇒ 兜底路径「全 0」的表现形态是「每条车道号都读不到车道对象」，与旧侧表「缺键」同形。
     ///
@@ -1829,7 +1829,7 @@ mod tests {
         }
     }
 
-    /// 兜底合成分支**真的产出车道**时的节点号：全 0（TD-98）。
+    /// 兜底合成分支**真的产出车道**时的节点号：全 0。
     ///
     /// 触发条件是「有 `<lane>` 元素但条数 ≠ `<route laneNum>`」：`road.lane_widths` 被重填成
     /// `[3.5; lane_num]`、`lane_numbers` 被重填成 `1..=lane_num`，而 `lane_infos` 因条数不符被
@@ -1911,7 +1911,7 @@ mod tests {
         assert_eq!(net.roads[&5].lane(1).expect("车道").node_id, 1);
     }
 
-    // ---------------- 道路长度口径（TD-38：`Road.length` = `<route geom>` 几何折线长） ----------------
+    // ---------------- 道路长度口径（`Road.length` = `<route geom>` 几何折线长） ----------------
     //
     // 源码依据 `simulation/car/sprite/Road.java:86-105`（`calculateSegmentProperties`）：
     // 原版构造路网时逐段 `p1.distance(p2)` 累加，末行 `this.length = totalLength`（`:104`）
@@ -2030,7 +2030,7 @@ mod tests {
 
     /// A3 / F2：`points.len() < 2`（单点 / 缺 `geom`）⇒ 路段**不入网**，解析不报错不 panic。
     ///
-    /// 准入门槛语义本票**不动**：属性 `length > 0` 与 `points.len() >= 2` 仍是入网条件
+    /// 准入门槛语义**不变**：属性 `length > 0` 与 `points.len() >= 2` 仍是入网条件
     /// （spec §4-D2：门槛是「XML 路段声明完整性判据」，与里程口径无关）。
     ///
     /// 可失败性：把 `points.len() >= 2` 从准入 `if` 里删掉 ⇒ 前两条断言红；
@@ -2055,7 +2055,7 @@ mod tests {
         );
     }
 
-    // ---------------- 连接器长度口径（TD-118 票 A：`Connector.length` = 路段端点几何长） ----------------
+    // ---------------- 连接器长度口径（`Connector.length` = 路段端点几何长） ----------------
     //
     // 源码依据 `Connection.extractPath()`（`Connection.java:132`，近直分支）：原版
     // `Connection.length` 既不是 XML `length` 属性、也不是 `<shape>` 折线，而是运行时从
@@ -2142,8 +2142,8 @@ mod tests {
     }
 
     /// 测试 5：真实路网（**默认跳过**，`NET_REAL_NET=<路网.xml>` 时执行）9 条连接器的长度口径与
-    /// **分支归属**：只有 `5→2(1/3)` 走 Bezier（端点夹角 24.37°），其余 8 条走直线且长度与 TD-118
-    /// 的直线口径**逐位相同**（`5→2` 由 39.226024 → 39.525771）。
+    /// **分支归属**：只有 `5→2(1/3)` 走 Bezier（端点夹角 24.37°），其余 8 条走直线且长度与直线口径
+    /// **逐位相同**（`5→2` 由 39.226024 → 39.525771）。
     #[test]
     fn real_network_connector_lengths_are_geometric() {
         let Ok(path) = std::env::var("NET_REAL_NET") else { return };
@@ -2181,14 +2181,14 @@ mod tests {
         assert_eq!((bezier, turnaround), (1, 0), "本路网恰好 1 条走 10~175° Bezier、0 条走掉头分支");
         assert!(differing >= 1, "本路网至少一条连接器长度≠属性值（证明口径切到几何）");
 
-        // 锚值 ①：`5→2(1/3)` = 原版口径（Bezier），夹角 24.37°（批次 26 的旧错口径给 12.22°）。
+        // 锚值 ①：`5→2(1/3)` = 原版口径（Bezier），夹角 24.37°。
         let c52 = find_conn(&net, (5, 1), (2, 3));
         let (_, ang52) = connector_chord_and_angle(&net, c52);
         assert!((c52.length - 39.525771).abs() < 1e-6,
                 "5→2 长度须为 39.525771±1e-6，实际 {}", c52.length);
         assert!((ang52 - 24.37).abs() < 0.01, "5→2 端点夹角须为 24.37°±0.01，实际 {ang52}");
 
-        // 锚值 ②：其余 8 条与改前（TD-118 直线口径，17 位实测值）**逐位相同**。
+        // 锚值 ②：其余 8 条与直线口径（17 位实测值）**逐位相同**。
         let expected: [((i32, i32), (i32, i32), f64); 8] = [
             ((3, 1), (4, 1), 30.06892006908995185),
             ((3, 2), (4, 2), 30.07016627822350330),
@@ -2271,7 +2271,7 @@ mod tests {
     /// （`acos` 归一化点积，值域 `[0,180]`）。方向直接用**路段原始顶点**算（横向偏移是沿段法向的
     /// 整体平移 ⇒ 不改变方向），不经过生产的 `geom::lane_vertex_at` ⇒ 独立第二套算法。
     ///
-    /// 可失败性：换回批次 26 的旧口径（**弦方向** vs 上游**路段**末段方向）⇒ `5→2` 得 12.22°
+    /// 可失败性：换回旧口径（**弦方向** vs 上游**路段**末段方向）⇒ `5→2` 得 12.22°
     /// 而非 24.37° ⇒ `real_network_connector_lengths_are_geometric` 的 `24.37 ± 0.01` 立刻红。
     fn connector_chord_and_angle(net: &Network, conn: &Connector) -> (f64, f64) {
         let Some(from) = net.roads.get(&conn.from_edge) else { return (f64::NAN, f64::NAN) };
@@ -2296,7 +2296,7 @@ mod tests {
         (chord, val.acos().to_degrees())
     }
 
-    // ---------------- 属性解析错误 fail-fast（T-105A） ----------------
+    // ---------------- 属性解析错误 fail-fast ----------------
     // 契约：Start/Empty 共用 `handle_element`，首个属性 `Err`（语法/重复）立即整体失败；
     // 错误串含元素标签 + quick-xml 原始原因，不含 XML 原文/属性负载。断言只锚定语义子串。
 

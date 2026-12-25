@@ -1,5 +1,5 @@
 //! 非机动车（NMV）运行时：复刻原版 `nmvsim` 的生成计划、跨路段路径、多类型个体与
-//! Social Force 跟驰/避让/墙力模型（TD-232 / T-917B）。
+//! Social Force 跟驰/避让/墙力模型。
 //!
 //! 绑定链与 `SceneManager` 对应：`RootLayout.allNMVInputs` 非空 → `NmvRuntime::bind`；
 //! 空表返回 `None`（原版 `NonMotorRuntimeRegistry` 未绑定）。更新顺序逐项对齐

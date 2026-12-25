@@ -1,4 +1,4 @@
-//! 内核协议视图 / 命令 seam（TD-187 / T-120B）：车辆、行人、信号三个协议族只做
+//! 内核协议视图 / 命令 seam：车辆、行人、信号三个协议族只做
 //! 参数解析与响应格式化，对 `Simulator` 状态的读写一律经本模块的方法。
 //!
 //! **为什么需要这层**：协议族模块此前直接伸手读写 `sim.vehicles` / `sim.people` /
@@ -7,9 +7,9 @@
 //! 与命令」收回 `sim` 的后代模块：属性装配只表达要什么（坐标、加速度、车型名、
 //! 最大速度），命令只表达做什么（注入速度、写目标车道、写路线并重算）。
 //!
-//! **可见性**：全部方法 `pub(crate)`，不新增对外 `pub` API。批次 134 / T-134D（TD-208）起
-//! `Simulator` 的全部字段已私有 ⇒ 同 crate 的协议族/`queue_stat`/`result`/bin 无法直读字段，
-//! **编译器就是 seam**。批次 135 / T-135A 删除了原 source-scan 词法扫描器与其 8 条自测
+//! **可见性**：全部方法 `pub(crate)`，不新增对外 `pub` API。`Simulator` 的全部字段已私有
+//! ⇒ 同 crate 的协议族/`queue_stat`/`result`/bin 无法直读字段，
+//! **编译器就是 seam**。原 source-scan 词法扫描器与其 8 条自测已删除
 //! （私有化后已无守护对象）；本文件只保留 production seam 与 1 条行为测试。
 //!
 //! **默认路径零影响**：只有调用相应协议命令才会进入这些方法；`traj_diag` 不经过
@@ -88,8 +88,8 @@ impl Simulator {
         self.net.roads.get(&edge)
     }
 
-    /// 全部路段只读迭代（`queue_stat::record_queue` 的读面；替代 `sim.net.roads` 直读；
-    /// 批次 134 / T-134D，TD-208）。
+    /// 全部路段只读迭代（替代 `sim.net.roads` 直读；`queue_stat::record_queue` 用）。
+    /// 只读，不暴露底层容器。
     pub(crate) fn protocol_roads(&self) -> impl Iterator<Item = (&i32, &Road)> {
         self.net.roads.iter()
     }
@@ -105,7 +105,7 @@ impl Simulator {
             .is_some_and(|r| r.enabled && r.name == id)
     }
 
-    /// 全部路段号，**升序**（替代 `sim.net.roads.keys()` + 就地排序，批次 125 / T-125F）。
+    /// 全部路段号，**升序**（替代 `sim.net.roads.keys()` + 就地排序）。
     ///
     /// 排序放在这里而不是调用方：`getEdgeIdList` / `getAllEdgesInfo` / `getAllLanesInfo`
     /// 三处都要「升序」，各排一次就把同一口径复制三份。
@@ -115,43 +115,43 @@ impl Simulator {
         ids
     }
 
-    /// 内核时钟（替代 `sim.time` 的读，批次 125 / T-125F）。
+    /// 内核时钟（替代 `sim.time` 的读）。
     pub(crate) fn protocol_time(&self) -> f64 {
         self.time
     }
 
-    /// 全部车辆 id（替代 `sim.vehicles.keys().cloned()`，批次 125 / T-125F）。
+    /// 全部车辆 id（替代 `sim.vehicles.keys().cloned()`）。
     pub(crate) fn protocol_vehicle_ids(&self) -> Vec<String> {
         self.vehicles.keys().cloned().collect()
     }
 
-    /// 车表全量只读迭代（替代 `&sim.vehicles`，批次 125 / T-125F）。
+    /// 车表全量只读迭代（替代 `&sim.vehicles`）。
     pub(crate) fn protocol_vehicles(&self) -> impl Iterator<Item = (&String, &Vehicle)> {
         self.vehicles.iter()
     }
 
-    /// 障碍物全量只读迭代（替代 `sim.obstacles.iter()`，批次 125 / T-125F）。
+    /// 障碍物全量只读迭代（替代 `sim.obstacles.iter()`）。
     pub(crate) fn protocol_obstacles(&self) -> impl Iterator<Item = &crate::obstacle::Obstacle> {
         self.obstacles.iter()
     }
 
-    /// 数据采集点 id 表（替代 `sim.detector.id_list()`，批次 125 / T-125F）。
+    /// 数据采集点 id 表（替代 `sim.detector.id_list()`）。
     pub(crate) fn protocol_detector_ids(&self) -> Vec<i32> {
         self.detector.id_list()
     }
 
-    /// 单个数据采集点视图（替代 `sim.detector.point(id)`，批次 125 / T-125F）。
+    /// 单个数据采集点视图（替代 `sim.detector.point(id)`）。
     pub(crate) fn protocol_detector_point(&self, id: i32) -> Option<&crate::detector::CapturePoint> {
         self.detector.point(id)
     }
 
-    // ------------------------------------------------------------ 车道覆盖层视图（批次 125 收尾补漏）
+    // ------------------------------------------------------------ 车道覆盖层视图
     //
-    // C6 的守护清单原先只列了 `sim.vehicles`…`sim.stats` 十一个名字，**漏了
-    // `sim.lanes` / `sim.obstacles` / `sim.detector`** 三个字段：扩到 8 族时
-    // `lane_api.rs` 的 6 处 `sim.lanes.*` 直读因此一直没被扫出来（守门测试仍绿）。
-    // 收尾把三个字段名补进清单，并给这 6 处补上访问器 —— 否则「8 族生产段零直接
-    // 字段访问」这句宣称对 `lane_api` 是假的。
+    // 守护清单覆盖 `sim.lanes`/`sim.obstacles`/`sim.detector`：
+    // 协议族不得直读 `sim.lanes.*`，否则「8 族生产段零直接字段访问」这句宣称
+    // 对 `lane_api` 是假的。
+    // 下面 6 个访问器是 `lane_api` 读写车道覆盖层的唯一入口。
+    //
 
     /// 车道覆盖层：限速（替代 `sim.lanes.speed_limit(edge, lane, default)`）。
     pub(crate) fn protocol_lane_speed_limit(&self, edge: i32, lane: i32, default: f64) -> f64 {

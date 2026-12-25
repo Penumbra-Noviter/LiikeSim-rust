@@ -389,7 +389,7 @@
 
     #[test]
     fn update_node_state_normalizes_bad_phy_rate_like_xml_fallback() {
-        // TD-290 / T-1021：程序化构造绕过 XML 过滤的坏 phyRate 在 M3 节点状态入口回落默认 6e6；
+        // 程序化构造绕过 XML 过滤的坏 phyRate 在 M3 节点状态入口回落默认 6e6；
         // 合法正有限值原样保留（与 RadioConfig::from_attrs 的坏值回落口径一致）。
         let default_rate = RadioConfig::default().phy_rate_bps;
         let mut c = control_with(
