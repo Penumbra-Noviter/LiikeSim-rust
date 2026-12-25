@@ -1149,6 +1149,18 @@
 - 1150 `downlink_vsl_uses_rsu_tx_power_and_not_obu_tx_power`
 - 1175 `downlink_vsl_arrival_formula_and_drain_order`
 
+#### `src/sim/wireless_mac/app_tests.rs`
+
+- 59 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
+- 90 `network_dedup_drops_repeated_source_sequence`
+- 111 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
+- 147 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
+- 180 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
+- 192 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
+- 221 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
+- 245 `bad_phy_rate_programmatic_network_still_transmits_bsm`
+- 272 `defer_nav_and_tx_counters_visible_through_stats_accessor`
+
 #### `src/sim/wireless_mac/channel.rs`
 
 - 657 `broadcast_reaches_all_other_nodes_and_sender_ends_transmitting`
@@ -1163,49 +1175,43 @@
 - 918 `unicast_only_schedules_target_and_missing_target_is_not_sent`
 - 942 `frame_duration_matches_fixed_six_mbps_java_formula`
 
-#### `src/sim/wireless_mac.rs`
+#### `src/sim/wireless_mac/mac_tests.rs`
 
-- 1371 `event_time_equality_matches_total_order`
-- 1386 `advance_to_uses_strict_less_than_boundary`
-- 1404 `same_instant_events_dispatch_in_insertion_order`
-- 1431 `application_and_mac_periodic_timers_match_java_schedule`
-- 1474 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
-- 1494 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
-- 1518 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
-- 1548 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
-- 1576 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
-- 1607 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
-- 1648 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
-- 1679 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
-- 1703 `reset_restores_initial_state_and_replay_matches_fresh_sim`
-- 1750 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
-- 1773 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
-- 1825 `empty_node_set_steps_are_harmless`
-- 1838 `production_source_has_no_unbounded_app_request_queue`
-- 1874 `data_retry_after_lost_ack_succeeds`
-- 1911 `rts_retry_after_lost_cts_succeeds`
-- 1996 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
-- 2020 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
-- 2051 `unicast_small_data_direct_and_ack_completes`
-- 2068 `unicast_large_data_uses_rts_cts_ack_handshake`
-- 2088 `rts_threshold_is_strictly_greater_than_1500_bits`
-- 2099 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
-- 2123 `retry_exhaustion_drops_unicast_data_after_four_attempts`
-- 2146 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
-- 2167 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
-- 2191 `ack_is_scheduled_sifs_after_data_reception_end`
-- 2208 `broadcast_queue_chains_next_frame_after_first_tx_end`
-- 2223 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
-- 2240 `update_node_state_normalizes_bad_phy_rate_like_xml_fallback`
-- 2327 `obu_bsm_ticks_reach_rsu_cache_in_arrival_order`
-- 2358 `network_dedup_drops_repeated_source_sequence`
-- 2379 `rsu_vsl_tick_enqueues_broadcast_with_m2b_frame_bits_and_accounts`
-- 2415 `obu_vsl_delivery_applies_in_zone_and_clears_on_expiry_tick`
-- 2448 `phy_mac_prunes_phy_vsl_when_vehicle_no_longer_has_obu`
-- 2460 `stats_are_none_outside_phy_mac_and_zero_for_empty_phy_mac`
-- 2489 `phy_mac_seed_replays_identically_and_never_moves_trajectory`
-- 2513 `bad_phy_rate_programmatic_network_still_transmits_bsm`
-- 2540 `defer_nav_and_tx_counters_visible_through_stats_accessor`
+- 24 `data_retry_after_lost_ack_succeeds`
+- 61 `rts_retry_after_lost_cts_succeeds`
+- 146 `enqueue_assigns_sequence_and_tick_is_noop_when_empty_or_busy`
+- 170 `broadcast_transmits_after_difs_plus_backoff_then_returns_idle`
+- 201 `unicast_small_data_direct_and_ack_completes`
+- 218 `unicast_large_data_uses_rts_cts_ack_handshake`
+- 238 `rts_threshold_is_strictly_greater_than_1500_bits`
+- 249 `nav_busy_delays_difs_and_backoff_starts_only_after_idle`
+- 273 `retry_exhaustion_drops_unicast_data_after_four_attempts`
+- 296 `rts_timeout_retries_and_drops_at_data_limit_source_quirk`
+- 317 `ack_timeout_after_cts_switches_back_to_rts_without_retry_increment`
+- 341 `ack_is_scheduled_sifs_after_data_reception_end`
+- 358 `broadcast_queue_chains_next_frame_after_first_tx_end`
+- 373 `second_unicast_frame_dropped_due_to_zero_ack_sequence_source_quirk`
+- 390 `update_node_state_normalizes_bad_phy_rate_like_xml_fallback`
+
+#### `src/sim/wireless_mac/tests.rs`
+
+- 52 `event_time_equality_matches_total_order`
+- 67 `advance_to_uses_strict_less_than_boundary`
+- 85 `same_instant_events_dispatch_in_insertion_order`
+- 112 `application_and_mac_periodic_timers_match_java_schedule`
+- 155 `rsu_vsl_periodic_ticks_continue_without_target_or_zone`
+- 175 `stepping_deadlines_matches_single_horizon_without_loss_or_duplicate`
+- 199 `independent_rng_seed_reproduces_sequence_and_moves_only_mac_offsets`
+- 229 `periodic_streams_are_not_scheduled_when_start_reaches_end_time`
+- 257 `removed_node_events_are_dropped_and_reregistration_is_a_new_generation`
+- 288 `phy_mac_registers_obu_vehicles_and_enabled_rsu_only`
+- 329 `first_step_timers_start_at_current_time_and_advance_to_current_plus_dt`
+- 360 `removed_vehicle_and_disabled_rsu_stop_new_events_and_drop_scheduled`
+- 384 `reset_restores_initial_state_and_replay_matches_fresh_sim`
+- 431 `phy_mac_never_runs_ideal_circle_or_m2_single_rsu_paths`
+- 454 `phy_mac_wireless_seed_moves_wireless_timers_but_not_traffic`
+- 506 `empty_node_set_steps_are_harmless`
+- 519 `production_source_has_no_unbounded_app_request_queue`
 
 #### `src/vehicle_api.rs`
 
