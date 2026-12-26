@@ -29,6 +29,12 @@
 - app 级指针测试 `canvas_box_select_suppresses_pan`（egui Shift+拖拽框选不平移相机）；GUI 301 → 319 passed。
 - 复位语义以 T-1066 落地后为准：`reset_reload_close_clear_transient_but_keep_selection`（T-1065 语义）已被 T-1066 的 `reload_close_clear_node_selection_workspace_switch_keeps_it` 与 `reset_closes_active_editor_drag_once` 取代。
 
+**评审修复**（提交见 `git log --grep 评审修复`，按 code review F1–F7）
+- F1：新增 `shift_press_on_geometry_point_starts_geometry_only`（Shift+按几何控制点只启几何拖拽、不框选、旧选择不变、拖拽期不平移）。
+- F2：`CanvasPaintState` 增 `geometry_overlay`/`node_overlay`/`editor_overlay` 门控（`handle` 每帧按同源/可见/开关算一次），`canvas_ui` 不再重复 `visible && edits_net && *_enabled`，新增 `paint_gates_follow_visible_same_net_and_tool_switches`。
+- F3：新增 `press_origin_none_falls_back_to_pointer_for_press_picks`；F6 `CanvasRightClick` 文档指向 `canvas_interaction.rs`；F7 `geometry_snap_tolerance` 降为模块私有。
+- F4/F5 保留：`car_route_marker` 绘制字段留作后续叠加层；右键/双击 app 级测试保留（改为经控制器驱动）并另有控制器级复证。GUI 319 → 322 passed。
+
 ## 批次 260（2026-12-26）—— 交付确认（T-1064/T-1058 留作后续）
 
 用户确认接受当前交付：`master` HEAD `68c5ca6`；**T-1064**（编辑器画布绘制新路段/几何）与 **T-1058**（多场景 RL 训练方法复验，需训练资源）标记为「⏸ 留作后续」；goal 完成。已完成票、门禁与边界见各批次记录及最终交付总结。

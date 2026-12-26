@@ -3261,7 +3261,7 @@ impl DragSession {
 /// 画布右键的动作优先级（TD-249）。
 ///
 /// 优先级即语义：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
-/// 判定收在 [`RoadEditor::canvas_right_click`]，`app.rs` 只按返回的动作执行拾取，
+/// 判定收在 [`RoadEditor::canvas_right_click`]，`canvas_interaction.rs` 只按返回的动作执行拾取，
 /// 不再自己拼「是否同源 / 哪个开关优先」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CanvasRightClick {

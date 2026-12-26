@@ -75,6 +75,12 @@ pub struct CanvasPaintState<'a> {
     pub selected_nodes: &'a [i32],
     /// 是否有任何活跃拖拽（含框选）：为真时抑制相机平移。
     pub drag_active: bool,
+    /// 几何控制点叠加层门控：同源 + 可见 + 几何拖拽开关开 + 几何草稿存在。
+    pub geometry_overlay: bool,
+    /// 节点叠加层门控：同源 + 可见 + 节点拖拽开关开。
+    pub node_overlay: bool,
+    /// 车辆路径叠加层门控：编辑器与当前查看路网同源且可见。
+    pub editor_overlay: bool,
 }
 
 /// 画布交互复位原因（决定已提交框选选择是否保留；活跃拖拽一律经对应 `end_*` 闭合）。
@@ -106,6 +112,14 @@ enum ActiveDrag {
     NodeBox { from: egui::Pos2, to: egui::Pos2 },
 }
 
+/// 每帧叠加层门控（[`CanvasInteraction::handle`] 计算一次，绘制层直接读 [`CanvasPaintState`]）。
+#[derive(Debug, Clone, Copy, Default)]
+struct CanvasGates {
+    geometry_overlay: bool,
+    node_overlay: bool,
+    editor_overlay: bool,
+}
+
 /// 画布指针交互控制器。
 ///
 /// 拥有：单槽活跃拖拽、已提交的框选节点选择；每帧 [`Self::handle`] 把输入翻译成对
@@ -115,10 +129,11 @@ enum ActiveDrag {
 pub struct CanvasInteraction {
     active: ActiveDrag,
     selected_nodes: Vec<i32>,
+    gates: CanvasGates,
 }
 
 /// 几何拖拽吸附容差（世界米）：屏幕 12 px 换算；相机 scale 非有限或 ≤0 时为 0（不吸附）。
-pub fn geometry_snap_tolerance(scale: f64) -> f64 {
+fn geometry_snap_tolerance(scale: f64) -> f64 {
     if scale.is_finite() && scale > 0.0 {
         12.0 / scale
     } else {
@@ -144,6 +159,12 @@ impl CanvasInteraction {
             && editor.geometry_draft().is_some();
         let marker_on = same_net_visible && editor.car_route_marker_edit_enabled();
         let node_on = same_net_visible && editor.node_edit_enabled();
+        // 叠加层门控：与准入同源，一次算好供绘制层读取（不在 GuiApp 里重复拼判据）。
+        self.gates = CanvasGates {
+            geometry_overlay: geometry_on,
+            node_overlay: node_on,
+            editor_overlay: same_net_visible,
+        };
 
         // 1) 准入失效即结束活跃拖拽（释放唯一槽）；框选一旦开始不受准入/Shift 影响。
         match self.active {
@@ -334,6 +355,9 @@ impl CanvasInteraction {
             node_box,
             selected_nodes: &self.selected_nodes,
             drag_active: !matches!(self.active, ActiveDrag::None),
+            geometry_overlay: self.gates.geometry_overlay,
+            node_overlay: self.gates.node_overlay,
+            editor_overlay: self.gates.editor_overlay,
         }
     }
 }
@@ -1155,6 +1179,105 @@ mod tests {
         assert!(fx.editor.undo());
         assert!(!fx.editor.can_undo(), "一段拖拽只有一步撤销");
         assert_eq!(fx.node_position(3), [200.0, 0.0]);
+    }
+
+    #[test]
+    fn shift_press_on_geometry_point_starts_geometry_only() {
+        let mut fx = EpochFixture::new("shift_geometry_priority");
+        fx.editor.set_geometry_edit_for_test(true);
+        fx.editor.set_node_edit_for_test(true);
+        fx.box_select();
+        assert_eq!(fx.canvas.paint_state().selected_nodes, [1, 2], "先框选旧选择");
+        // Shift+按下落在几何控制点 0（与节点 1 同点）：几何优先，框不启动、旧选择不变。
+        let p = fx.screen([0.0, 0.0]);
+        fx.handle(CanvasInput { pointer: Some(p), press_origin: Some(p), drag_started: true, shift: true, ..Default::default() });
+        let paint = fx.canvas.paint_state();
+        assert_eq!(paint.geometry_point, Some(0), "Shift+按下几何点只启动几何拖拽");
+        assert_eq!(paint.node_box, None, "不得同时开始框选");
+        assert_eq!(paint.node, None);
+        assert_eq!(paint.selected_nodes, [1, 2], "旧选择不变");
+        assert!(paint.drag_active, "拖拽期间抑制平移");
+        // 按住 Shift 拖动：几何点移动、不画框、选择不变。
+        let to = fx.screen([50.0, 10.0]);
+        fx.handle(CanvasInput { pointer: Some(to), dragged: true, shift: true, ..Default::default() });
+        let paint = fx.canvas.paint_state();
+        assert_eq!(paint.geometry_point, Some(0));
+        assert_eq!(paint.node_box, None);
+        assert_eq!(paint.selected_nodes, [1, 2]);
+        let pts = fx.editor.geometry_draft().unwrap().1;
+        assert!((pts[0].x - 50.0).abs() < 1e-3 && (pts[0].y - 10.0).abs() < 1e-3, "{:?}", (pts[0].x, pts[0].y));
+        assert_eq!(fx.node_position(1), [0.0, 0.0], "节点 1 未被拖走");
+        // 松开：几何拖拽闭合为 1 步撤销；选择仍保留。
+        fx.handle(CanvasInput { pointer: Some(to), drag_stopped: true, shift: true, ..Default::default() });
+        let paint = fx.canvas.paint_state();
+        assert_eq!(paint.geometry_point, None);
+        assert_eq!(paint.node_box, None);
+        assert!(!paint.drag_active, "结束后恢复平移");
+        assert_eq!(paint.selected_nodes, [1, 2]);
+        assert!(fx.editor.undo());
+        assert!(!fx.editor.can_undo(), "整次拖拽只压一步撤销");
+        let pts = fx.editor.geometry_draft().unwrap().1;
+        assert_eq!((pts[0].x, pts[0].y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn press_origin_none_falls_back_to_pointer_for_press_picks() {
+        let mut fx = EpochFixture::new("press_fallback");
+        fx.editor.set_car_route_marker_edit(true);
+        fx.editor.set_node_edit_for_test(true);
+        // 标记：press_origin=None → 回落到当前指针。
+        let marker = fx.screen([11.0, 0.0]);
+        fx.handle(CanvasInput { pointer: Some(marker), press_origin: None, drag_started: true, ..Default::default() });
+        assert_eq!(fx.canvas.paint_state().car_route_marker, Some(parent_marker()), "标记拾取回落到指针");
+        fx.handle(fx.release([11.0, 0.0]));
+        // 框选：press_origin=None → 起点回落到当前指针。
+        let a = egui::pos2(60.0, 40.0);
+        fx.handle(CanvasInput { pointer: Some(a), press_origin: None, drag_started: true, shift: true, ..Default::default() });
+        assert_eq!(fx.canvas.paint_state().node_box, Some((a, a)), "框选起点回落到指针");
+        fx.handle(shift_release(a));
+        // 节点：press_origin=None → 回落到当前指针。
+        let node2 = fx.screen([100.0, 0.0]);
+        fx.handle(CanvasInput { pointer: Some(node2), press_origin: None, drag_started: true, ..Default::default() });
+        assert_eq!(fx.canvas.paint_state().node, Some(2), "节点拾取回落到指针");
+        fx.handle(fx.release([100.0, 0.0]));
+        assert!(!fx.editor.can_undo(), "三次均未改动，不压撤销");
+    }
+
+    #[test]
+    fn paint_gates_follow_visible_same_net_and_tool_switches() {
+        let mut fx = EpochFixture::new("paint_gates");
+        // 初始未调用 handle：门控默认 false。
+        let paint = fx.canvas.paint_state();
+        assert!(!paint.geometry_overlay && !paint.node_overlay && !paint.editor_overlay);
+        // 同源可见、开关全关：仅车辆路径（编辑器）叠加层开。
+        fx.handle(CanvasInput::default());
+        let paint = fx.canvas.paint_state();
+        assert!(!paint.geometry_overlay, "几何开关关");
+        assert!(!paint.node_overlay, "节点开关关");
+        assert!(paint.editor_overlay, "同源可见即开车辆路径叠加层");
+        // 打开几何 / 节点开关。
+        fx.editor.set_geometry_edit_for_test(true);
+        fx.editor.set_node_edit_for_test(true);
+        fx.handle(CanvasInput::default());
+        let paint = fx.canvas.paint_state();
+        assert!(paint.geometry_overlay, "同源可见 + 几何开关 + 有草稿");
+        assert!(paint.node_overlay, "同源可见 + 节点开关");
+        assert!(paint.editor_overlay);
+        // 编辑器隐藏：三个门控全关。
+        fx.editor.visible = false;
+        fx.handle(CanvasInput::default());
+        let paint = fx.canvas.paint_state();
+        assert!(!paint.geometry_overlay && !paint.node_overlay && !paint.editor_overlay, "隐藏时全关");
+        // 异源（编辑会话指向别的文件）：三个门控全关。
+        let mut fx = EpochFixture::new("paint_gates_foreign");
+        fx.editor.set_geometry_edit_for_test(true);
+        fx.editor.set_node_edit_for_test(true);
+        let other = temp_network("paint_gates_other", EPOCH_XML);
+        fx.editor.open_path(&other).unwrap();
+        fx.handle(CanvasInput::default());
+        let paint = fx.canvas.paint_state();
+        assert!(!paint.geometry_overlay && !paint.node_overlay && !paint.editor_overlay, "异源时全关");
+        let _ = std::fs::remove_file(other);
     }
 
     fn attempt_all_drags(fx: &mut EpochFixture, tag: &str) {

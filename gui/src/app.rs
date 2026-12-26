@@ -1014,16 +1014,8 @@ impl GuiApp {
             self.select_target(picked, false);
         }
         let paint = self.canvas.paint_state();
-        // 不把其他文件的草稿叠加到当前地图。
-        let geo_points = if self.editor.visible
-            && self.editor.edits_net(&self.net_path)
-            && self.editor.geometry_edit_enabled()
-        {
-            self.editor.geometry_draft().map(|(_, pts)| pts)
-        } else {
-            None
-        };
-        if geo_points.is_some() {
+        // 不把其他文件的草稿叠加到当前地图；叠加层门控由控制器按同源/可见/开关一次算好。
+        if paint.geometry_overlay {
             let latest = self
                 .editor
                 .geometry_draft()
@@ -1037,8 +1029,7 @@ impl GuiApp {
                 paint.geometry_point,
             );
         }
-        if self.editor.visible && self.editor.edits_net(&self.net_path) && self.editor.node_edit_enabled()
-        {
+        if paint.node_overlay {
             let node_positions = self.editor.node_draft_positions();
             road_editor::draw_node_overlay(
                 &painter,
@@ -1072,7 +1063,7 @@ impl GuiApp {
             }
         }
 
-        if self.editor.visible && self.editor.edits_net(&self.net_path) {
+        if paint.editor_overlay {
             if let (Some(static_view), Some(state)) =
                 (&self.view.static_view, self.editor.canvas_car_route_state())
             {
