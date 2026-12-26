@@ -2644,20 +2644,11 @@ impl NetworkEditModel {
         Ok(())
     }
 
-    /// 写回前先落临时文件用主库解析器验证，验证通过才原子替换目标并清除脏标记；
-    /// 验证/写回失败都不碰原目标文件。
+    /// 写回前先落隔离临时文件用主库解析器验证，验证通过才原子替换目标并清除脏标记；
+    /// 验证/写回失败都不碰原目标文件，也不碰目标旁既有同名相邻文件。
     pub fn save_and_validate(&mut self, path: &Path) -> Result<(), String> {
         self.validate_connector_refs()?;
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| format!("写回目标缺少文件名: {path:?}"))?;
-        let mut check_name = file_name.to_os_string();
-        check_name.push(".validate.tmp");
-        let check_path = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            Some(dir) => dir.join(check_name),
-            None => Path::new(&check_name).to_path_buf(),
-        };
-        self.doc.save_to(&check_path)?;
+        let check_path = self.doc.save_temp_for_validation(path)?;
         let validation = load_network(&check_path);
         let _ = std::fs::remove_file(&check_path);
         validation.map_err(|err| format!("路网校验失败（未覆盖目标文件）: {err}"))?;
@@ -8808,6 +8799,101 @@ mod tests {
         model.update_trunk_line(fixed).expect("改成合法值");
         model.save_and_validate(&path).expect("修好后必须能保存");
         assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 保存/校验不得消耗预先存在的同名相邻文件（`a.xml.tmp` / `a.xml.validate.tmp`）：
+    /// 成功、校验失败与写回失败三条路径的哨兵字节都必须原样保留，且不留本轮临时文件。
+    #[test]
+    fn save_and_validate_preserves_preexisting_sibling_tmp_files() {
+        let dir = std::env::temp_dir().join(format!("liikesim_td318_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.xml");
+        let tmp = dir.join("a.xml.tmp");
+        let validate = dir.join("a.xml.validate.tmp");
+        std::fs::write(&tmp, b"sentinel-tmp").unwrap();
+        std::fs::write(&validate, b"sentinel-validate").unwrap();
+
+        // 成功：目标写出并可回读，两份哨兵字节不变。
+        let mut saved = model();
+        saved
+            .update_route(
+                1,
+                RouteUpdate {
+                    name: Some("成功保存".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        saved.save_and_validate(&path).unwrap();
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"sentinel-tmp");
+        assert_eq!(std::fs::read(&validate).unwrap(), b"sentinel-validate");
+        let loaded = NetworkEditModel::from_file(&path).unwrap();
+        assert_eq!(loaded.routes()[0].name, "成功保存");
+
+        // 校验失败（连接器引用不存在的路段）：目标字节不变，哨兵不变，不留本轮临时文件。
+        let before = std::fs::read(&path).unwrap();
+        let mut bad = model();
+        bad.connectors.push(ConnectorEdit {
+            node_id: 1,
+            from_edge: 99,
+            from_lane: 1,
+            to_edge: 1,
+            to_lane: 1,
+            link_index: 0,
+            speed: 10.0,
+            length: 5.0,
+            shape: String::new(),
+        });
+        let err = bad.save_and_validate(&path).unwrap_err();
+        assert!(err.contains("连接器"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "失败时目标文件不变");
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"sentinel-tmp");
+        assert_eq!(std::fs::read(&validate).unwrap(), b"sentinel-validate");
+
+        // 写回目标失败（目标被同名目录占住）：目标目录与两份哨兵字节不变，不留本轮临时文件。
+        let blocked = dir.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let blocked_tmp = dir.join("blocked.tmp");
+        let blocked_validate = dir.join("blocked.validate.tmp");
+        std::fs::write(&blocked_tmp, b"blocked-tmp").unwrap();
+        std::fs::write(&blocked_validate, b"blocked-validate").unwrap();
+        let mut ok = model();
+        ok.update_route(
+            1,
+            RouteUpdate {
+                name: Some("写回失败".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let err = ok.save_and_validate(&blocked).unwrap_err();
+        assert!(err.contains("写回目标"), "{err}");
+        assert_eq!(std::fs::read(&blocked_tmp).unwrap(), b"blocked-tmp");
+        assert_eq!(
+            std::fs::read(&blocked_validate).unwrap(),
+            b"blocked-validate"
+        );
+        assert!(blocked.is_dir(), "目标目录不得被替换");
+
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "a.xml",
+                "a.xml.tmp",
+                "a.xml.validate.tmp",
+                "blocked",
+                "blocked.tmp",
+                "blocked.validate.tmp",
+            ],
+            "不得残留本轮临时文件或改动哨兵"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

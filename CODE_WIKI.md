@@ -49,9 +49,9 @@
 | `src/lib.rs` | 305 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2427 |
-| `src/network_doc.rs` | 1079 |
+| `src/network_doc.rs` | 1126 |
 | `src/network_edit/table_family.rs` | 2116 |
-| `src/network_edit.rs` | 10764 |
+| `src/network_edit.rs` | 10850 |
 | `src/nmv_api.rs` | 1031 |
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 728 |
@@ -114,7 +114,7 @@
 | `src/sim_round.rs` | 644 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **76200** |
+| **合计** | **76333** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

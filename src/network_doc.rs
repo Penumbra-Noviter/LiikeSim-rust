@@ -10,7 +10,8 @@
 //! - [`NetworkDoc::save_to`] 先写同目录临时文件再原子替换目标，失败时清理临时文件。
 //! - 根元素必须是 `<root>`（与原版路网文件一致），其余标签不解释，交给上层编辑器校验。
 
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -242,21 +243,30 @@ impl NetworkDoc {
         }
     }
 
-    /// 原子写回文件：先写同目录临时文件，再重命名替换目标；失败清理临时文件。
+    /// 原子写回文件：先写同目录独占临时文件，再重命名替换目标；失败清理临时文件。
+    ///
+    /// 临时文件名带类型标签、进程号与序号并用 `create_new` 独占创建：不会截断或消耗
+    /// 目标旁已存在的 `<文件名>.tmp` / `<文件名>.validate.tmp` 等同名相邻文件。
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
         if path.is_dir() {
             return Err(format!("写回目标不是文件: {path:?}"));
         }
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| format!("写回目标缺少文件名: {path:?}"))?;
-        let mut tmp_name = file_name.to_os_string();
-        tmp_name.push(".tmp");
-        let tmp_path = match parent {
-            Some(dir) => dir.join(tmp_name),
-            None => Path::new(&tmp_name).to_path_buf(),
-        };
+        let tmp_path = self.write_encoded_to_temp(path, "save")?;
+        if let Err(err) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("替换路网文件失败 {path:?}: {err}"));
+        }
+        Ok(())
+    }
+
+    /// 写出一份隔离临时副本（与正式写回同样的包装与合法性守卫），供上层只读校验；
+    /// 返回临时文件路径，调用方负责校验后删除。
+    pub(crate) fn save_temp_for_validation(&self, path: &Path) -> Result<PathBuf, String> {
+        self.write_encoded_to_temp(path, "validate")
+    }
+
+    /// 校验整棵树的 XML 合法性后编码；写盘守卫在创建任何临时文件之前执行。
+    fn encode_checked(&self) -> Result<String, String> {
         // 读侧宽容（能打开既有坏文件去修），但**不得把非法字符写出去**——
         // XML 1.0 里 C0 连字符引用都不合法，写出去的文件会被其它 XML 消费者拒收。
         // 放在临时文件创建之前：拒绝时磁盘一个字节都不动。
@@ -272,17 +282,54 @@ impl NetworkDoc {
                 "路网含 XML 结构不合法内容（{location}）；请先修正该处再保存"
             ));
         }
-        let encoded = self.encode();
-        if let Err(err) = std::fs::write(&tmp_path, encoded.as_bytes()) {
+        Ok(self.encode())
+    }
+
+    /// 把编码结果写入目标旁一个独占创建的新临时文件并返回其路径；失败清理该临时文件。
+    fn write_encoded_to_temp(&self, path: &Path, tag: &str) -> Result<PathBuf, String> {
+        let encoded = self.encode_checked()?;
+        let (tmp_path, mut file) = create_temp_sibling(path, tag)?;
+        if let Err(err) = file.write_all(encoded.as_bytes()) {
+            drop(file);
             let _ = std::fs::remove_file(&tmp_path);
             return Err(format!("写入临时路网文件失败 {tmp_path:?}: {err}"));
         }
-        if let Err(err) = std::fs::rename(&tmp_path, path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("替换路网文件失败 {path:?}: {err}"));
-        }
-        Ok(())
+        Ok(tmp_path)
     }
+}
+
+/// 在 `path` 同目录以独占方式（`create_new`）创建临时文件，返回路径与写句柄。
+///
+/// 文件名形如 `<原文件名>.<tag>.<pid>.<序号>.tmp`：与调用方可能预置的
+/// `<原文件名>.tmp` / `<原文件名>.validate.tmp` 不相交，且同名并发创建时后到者自动换序号。
+pub(crate) fn create_temp_sibling(
+    path: &Path,
+    tag: &str,
+) -> Result<(PathBuf, std::fs::File), String> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("写回目标缺少文件名: {path:?}"))?;
+    let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    for attempt in 0..1000u32 {
+        let mut temp_name = file_name.to_os_string();
+        temp_name.push(format!(".{tag}.{}.{}.tmp", std::process::id(), attempt));
+        let candidate = match parent {
+            Some(dir) => dir.join(&temp_name),
+            None => PathBuf::from(&temp_name),
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("创建临时路网文件失败 {candidate:?}: {err}")),
+        }
+    }
+    Err(format!(
+        "无法在 {path:?} 旁创建独占临时文件：同名序号已用尽"
+    ))
 }
 
 fn parse_document(xml: &str) -> Result<XmlElement, String> {
