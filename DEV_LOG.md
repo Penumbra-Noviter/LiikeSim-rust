@@ -1,5 +1,24 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 261（2026-12-26）—— C1 画布交互控制器（`CanvasInteraction`）
+
+基线 `417d7d2`；提交见 `git log --grep T-1065`（T-1066/T-1067 见各自 commit）。
+
+**T-1065 实现**
+- 新增 `gui/src/canvas_interaction.rs`：`CanvasInteraction::{handle, reset, paint_state}` + `CanvasInput`/`CanvasFrame`/`CanvasOutcome`/`CanvasPaintState`/`CanvasReset`（私有单槽 `ActiveDrag`）；`geometry_snap_tolerance` 迁入。
+- `gui/src/app.rs`：删 6 个画布工具字段与 `canvas_click_action`/`canvas_car_route_click`/`canvas_add_rsu_at_pointer`/`marker_drag_allowed`，改持 `canvas`；`canvas_ui` 只构造输入、调 `handle`、按 `outcome`/`paint_state` 绘制与抑制平移；工作区切换/重载/关闭走 `reset`。
+- `gui/src/road_editor.rs`：删 `canvas_drag_active`，增 `canvas_reject_foreign_net(picking)`（两条原异源错误串）与 `cfg(test)` 夹具 setter。
+- 收紧：单槽互斥（四类拖拽至多一个）、框选抑制平移；reload/close 暂保留原语义（保留框选选择、不调 `end_*`，T-1066 改）。
+
+**验证**
+| 检查 | 结果 |
+|---|---|
+| `cargo test --manifest-path gui/Cargo.toml --release` | 296 passed |
+| `cargo build --manifest-path gui/Cargo.toml --release` | 干净 |
+| 变更量/证据 | `git show --numstat HEAD` 与证据 `.scratch/arch-deepen-20261226/c1/evidence/T-1065.md` |
+
+**拆票**：控制器回归矩阵（标记/节点/框选/互斥/准入/复位/坏输入 + 框选不平移指针级）超出单票 1000 行人写上限 ⇒ 拆到 T-1067；T-1065 保留迁移的几何吸附测试与几何拖拽控制器测试。
+
 ## 批次 260（2026-12-26）—— 交付确认（T-1064/T-1058 留作后续）
 
 用户确认接受当前交付：`master` HEAD `68c5ca6`；**T-1064**（编辑器画布绘制新路段/几何）与 **T-1058**（多场景 RL 训练方法复验，需训练资源）标记为「⏸ 留作后续」；goal 完成。已完成票、门禁与边界见各批次记录及最终交付总结。

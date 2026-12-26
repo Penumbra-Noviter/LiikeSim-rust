@@ -4063,13 +4063,6 @@ impl RoadEditor {
         self.push_undo_mark_pending(before);
     }
 
-    /// 是否有画布拖拽正在进行（几何控制点 / 车辆路径标记 / 节点联动）。
-    ///
-    /// 三套拖拽互斥由 `app.rs` 的拖拽闸门 + 本方法共同维持，调用方只需问「是否有拖拽」。
-    pub fn canvas_drag_active(&self) -> bool {
-        self.geometry_drag.is_active() || self.car_route_drag.is_active() || self.node_drag.is_active()
-    }
-
     /// 画布右键删除标记：父标记删整条车辆路径（`RemoveCarRoute`），静态标记删该静态路径
     /// （`RemoveStaticCarRoute`）。
     ///
@@ -4437,6 +4430,18 @@ impl RoadEditor {
         self.session.as_ref().is_some_and(|s| s.canvas_rsu_add)
     }
 
+    /// 测试夹具：设置「地图拖拽节点」开关（正式界面由面板复选框改写会话字段）。
+    #[cfg(test)]
+    pub(crate) fn set_node_edit_for_test(&mut self, enabled: bool) {
+        if let Some(s) = self.session.as_mut() { s.node_edit = enabled; }
+    }
+
+    /// 测试夹具：设置「地图拖拽控制点」开关（正式界面由面板复选框改写会话字段）。
+    #[cfg(test)]
+    pub(crate) fn set_geometry_edit_for_test(&mut self, enabled: bool) {
+        if let Some(s) = self.session.as_mut() { s.geometry_edit = enabled; }
+    }
+
     /// 画布编辑准入：当前编辑会话是否就是这条正在查看的路网（TD-249）。
     ///
     /// 画布几何来自仿真视图、写入目标却是编辑器模型；两者必须同源，否则按同号路段
@@ -4497,6 +4502,21 @@ impl RoadEditor {
     pub fn canvas_pick_miss(&mut self) {
         self.error = Some("未命中路段：请在画布上右键点击路段中心线附近".into());
         self.message = None;
+    }
+
+    /// 画布交互异源拒绝：编辑中的路网与当前查看路网不同，记录错误并拒绝写入。
+    ///
+    /// `picking` 为真用画布选线文案，否则用其它画布交互（标记删除 / 新增 RSU）文案；
+    /// 两条错误串与拒绝判据 `edits_net` 同处一处，调用方不再自己拼文案。
+    pub fn canvas_reject_foreign_net(&mut self, picking: bool) {
+        self.error = Some(
+            if picking {
+                "编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入"
+            } else {
+                "编辑中的路网与当前查看路网不同，无法画布交互；请先保存/另存为并重新载入"
+            }
+            .into(),
+        );
     }
 
     /// 画布右键新增主 RSU：在 `(x, y)` 新增主 RSU。
@@ -8511,23 +8531,26 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
-    /// TD-244：两套拖拽会话互相独立，`canvas_drag_active` 反映「任一进行中」。
+    /// TD-244：拖拽会话互相独立（一个结束不复位另一个），未改动不压撤销。
     #[test]
-    fn canvas_drag_sessions_are_independent_and_active_flag_tracks_both() {
+    fn canvas_drag_sessions_are_independent_until_ended() {
         let p = temp_file_with("canvas_drag_sessions", &canvas_car_route_xml());
         let mut ed = RoadEditor::default();
         ed.open_path(&p).unwrap();
-        assert!(!ed.canvas_drag_active(), "初始无拖拽");
+        assert!(
+            !ed.geometry_drag.is_active() && !ed.car_route_drag.is_active(),
+            "初始无拖拽"
+        );
         ed.begin_geometry_drag();
-        assert!(ed.canvas_drag_active());
         ed.begin_car_route_marker_drag();
-        assert!(ed.canvas_drag_active());
+        assert!(ed.geometry_drag.is_active() && ed.car_route_drag.is_active());
         // 结束几何拖拽（未改动 ⇒ 不压撤销），标记拖拽仍在进行。
         ed.end_geometry_drag();
-        assert!(ed.canvas_drag_active(), "标记拖拽仍进行中");
+        assert!(!ed.geometry_drag.is_active());
+        assert!(ed.car_route_drag.is_active(), "标记拖拽仍进行中");
         assert!(!ed.can_undo(), "未改动的拖拽不得压撤销");
         ed.end_car_route_marker_drag();
-        assert!(!ed.canvas_drag_active(), "两者都结束后复位");
+        assert!(!ed.car_route_drag.is_active(), "两者都结束后复位");
         assert!(!ed.can_undo());
         let _ = std::fs::remove_file(p);
     }

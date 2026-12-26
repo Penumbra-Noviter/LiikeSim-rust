@@ -21,6 +21,12 @@
 
 ## 已完成归档
 
+### 批次 261（2026-12-26）—— C1 画布交互控制器（架构审查候选 1）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1065 | 抽出 `gui/src/canvas_interaction.rs`（`CanvasInteraction::{handle, reset, paint_state}` + `CanvasInput`/`CanvasFrame`/`CanvasOutcome`/`CanvasPaintState`/`CanvasReset`）：单槽互斥、框选抑制平移、`GuiApp` 只做输入翻译/绘制/相机动作；`RoadEditor` 删 `canvas_drag_active`、增 `canvas_reject_foreign_net`；回归矩阵拆 T-1067，提交见 `git log --grep T-1065` |
+
 ### 批次 259（2026-12-26）—— 框选节点批量拖拽（T-1063，缩小范围）
 
 | 票 | 结果一句话 |

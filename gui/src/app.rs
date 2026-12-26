@@ -15,6 +15,7 @@ use eframe::egui::{
 use liikesim_rs::sim::view::StaticView;
 
 use crate::camera::Camera;
+use crate::canvas_interaction::{CanvasFrame, CanvasInput, CanvasInteraction, CanvasReset};
 use crate::control::RuntimeOp;
 use crate::controller::{
     DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
@@ -285,18 +286,8 @@ pub struct GuiApp {
     layers: render::LayerOptions,
     /// 最近一帧叠加层绘制计数（诊断用）。
     overlay_stats: render::OverlayStats,
-    /// 正在拖拽的路段几何控制点下标（画布几何编辑模式）。
-    geo_drag: Option<usize>,
-    /// 正在拖拽的车辆路径标记（画布标记编辑模式）。
-    car_route_drag: Option<road_editor::CarRouteMarkerRef>,
-    /// 正在拖拽的节点（节点号, 上一次世界坐标）。
-    node_drag: Option<(i32, [f64; 2])>,
-    /// 节点框选拖拽起点/终点（屏幕坐标；Shift+拖拽）。
-    node_box: Option<(egui::Pos2, egui::Pos2)>,
-    /// 框选高亮的节点号（按升序；只读选择，不联动移动/删除）。
-    node_box_selected: Vec<i32>,
-    /// 当前节点拖拽是否批量移动 `node_box_selected` 中的全部节点。
-    node_batch_drag: bool,
+    /// 画布指针交互控制器（工具状态、拖拽生命周期、框选、准入与复位）。
+    canvas: CanvasInteraction,
     /// NMV 最近位置轨迹（按 id，最多 `NMV_TRAIL_LEN` 点；epoch 变化清空）。
     nmv_trails: std::collections::HashMap<i32, Vec<[f64; 2]>>,
     /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
@@ -335,15 +326,6 @@ pub struct GuiApp {
     smoke_accepted_frames: u64,
     /// 用户已确认退出（允许窗口关闭请求通过）。
     allow_close: bool,
-}
-
-/// 几何拖拽吸附容差（世界米）：屏幕 12 px 换算；相机 scale 非有限或 ≤0 时为 0（不吸附）。
-pub fn geometry_snap_tolerance(scale: f64) -> f64 {
-    if scale.is_finite() && scale > 0.0 {
-        12.0 / scale
-    } else {
-        0.0
-    }
 }
 
 /// 是否在本次事件吸收后自动请求结果快照：状态由「未结束」变为「已到达 end_time」且结果面板可见。
@@ -421,12 +403,7 @@ impl GuiApp {
             selection: Selection::default(),
             layers: render::LayerOptions::default(),
             overlay_stats: render::OverlayStats::default(),
-            geo_drag: None,
-            car_route_drag: None,
-            node_drag: None,
-            node_box: None,
-            node_box_selected: Vec::new(),
-            node_batch_drag: false,
+            canvas: CanvasInteraction::default(),
             nmv_trails: std::collections::HashMap::new(),
             events: EventLog::default(),
             bottom_tab: BottomTab::default(),
@@ -562,15 +539,8 @@ impl GuiApp {
         if self.workspace() == next {
             return;
         }
-        if self.geo_drag.take().is_some() {
-            self.editor.end_geometry_drag();
-        }
-        if self.car_route_drag.take().is_some() {
-            self.editor.end_car_route_marker_drag();
-        }
-        if self.node_drag.take().is_some() {
-            self.editor.end_node_drag();
-        }
+        self.canvas
+            .reset(CanvasReset::WorkspaceSwitch, &mut self.editor);
         self.results.visible = next == Workspace::Analyze;
         self.editor.visible = next == Workspace::Edit;
         if self.editor.visible && !self.editor.edits_net(&self.net_path) {
@@ -907,100 +877,6 @@ impl GuiApp {
         });
     }
 
-    /// 画布点击分支（与 egui `Response` 解耦，便于单测）：双击 = 适配视图 + 画布选线复位起点态；
-    /// 右键 = 画布选线拾取。返回 `true` 表示本次点击已被处理（调用方不再做车辆选中）。
-    fn canvas_click_action(
-        &mut self,
-        double_clicked: bool,
-        secondary_clicked: bool,
-        pointer: Option<egui::Pos2>,
-        rect: egui::Rect,
-    ) -> bool {
-        if double_clicked {
-            self.auto_fit = true;
-            if self.editor.visible && self.editor.car_route_picking_enabled() {
-                self.editor.reset_car_route_pick_start();
-            }
-            if let Some(static_view) = &self.view.static_view {
-                self.camera.fit(&static_view.bounds, rect, 24.0);
-            }
-            true
-        } else if secondary_clicked {
-            if let Some(pointer) = pointer {
-                self.canvas_car_route_click(pointer, rect);
-            }
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 画布右键：准入与优先级由 [`road_editor::RoadEditor::canvas_right_click`] 单点判定
-    /// （TD-249），本函数只执行拾取与写入。
-    ///
-    /// 画布几何来自仿真视图 `view.static_view`，写入目标却是编辑器模型；两者必须是同一路网文件，
-    /// 否则按同号路段写入会静默得到错误里程（F2/A1）——不同源时拒绝并提示。
-    fn canvas_car_route_click(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
-        use road_editor::CanvasRightClick;
-        let mode = self.editor.canvas_right_click();
-        if mode == CanvasRightClick::None {
-            return;
-        }
-        if !self.editor.edits_net(&self.net_path) {
-            self.editor.error = Some(
-                match mode {
-                    CanvasRightClick::PickCarRoute => {
-                        "编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入"
-                    }
-                    _ => "编辑中的路网与当前查看路网不同，无法画布交互；请先保存/另存为并重新载入",
-                }
-                .into(),
-            );
-            return;
-        }
-        match mode {
-            CanvasRightClick::PickCarRoute => {
-                let picked = self.view.static_view.as_ref().and_then(|view| {
-                    road_editor::pick_road_location(&self.camera, rect, view, pointer, 12.0)
-                });
-                match picked {
-                    Some((road_no, location)) => {
-                        let _ = self.editor.canvas_pick_car_route(road_no, location);
-                    }
-                    None => self.editor.canvas_pick_miss(),
-                }
-            }
-            CanvasRightClick::RemoveMarker | CanvasRightClick::RemoveMarkerThenAddRsu => {
-                let picked = match (&self.view.static_view, self.editor.canvas_car_route_state()) {
-                    (Some(view), Some(state)) => road_editor::pick_car_route_marker(
-                        &self.camera, rect, view, &state, pointer, 12.0,
-                    ),
-                    _ => None,
-                };
-                if let Some(marker) = picked {
-                    let _ = self.editor.remove_car_route_marker(marker);
-                    return;
-                }
-                // 标记未命中：仅当编辑器判定「删除后仍要回落新增 RSU」时才写 RSU。
-                if mode == CanvasRightClick::RemoveMarkerThenAddRsu {
-                    self.canvas_add_rsu_at_pointer(pointer, rect);
-                }
-            }
-            CanvasRightClick::AddRsu => self.canvas_add_rsu_at_pointer(pointer, rect),
-            CanvasRightClick::None => {}
-        }
-    }
-
-    /// 右键新增 RSU：命中路段（24 px 容差）时取该路段，否则回落首路段（由编辑器决定）。
-    fn canvas_add_rsu_at_pointer(&mut self, pointer: egui::Pos2, rect: egui::Rect) {
-        let road_no = self.view.static_view.as_ref().and_then(|view| {
-            road_editor::pick_road_location(&self.camera, rect, view, pointer, 24.0)
-                .map(|(road_no, _)| road_no)
-        });
-        let world = self.camera.screen_to_world(pointer, rect);
-        let _ = self.editor.canvas_add_rsu_at(world[0], world[1], road_no);
-    }
-
     fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -1099,43 +975,53 @@ impl GuiApp {
                 painter.circle_stroke(center, 10.0, (2.0, Color32::from_rgb(255, 205, 78)));
             }
         }
+        // 画布交互：app 只翻译 egui 输入并执行控制器回报的动作，工具状态机在 CanvasInteraction。
+        let input = CanvasInput {
+            pointer: response.interact_pointer_pos(),
+            press_origin: ui.input(|i| i.pointer.press_origin()),
+            drag_started: response.drag_started(),
+            dragged: response.dragged(),
+            drag_stopped: response.drag_stopped(),
+            clicked: response.clicked(),
+            double_clicked: response.double_clicked(),
+            secondary_clicked: response.secondary_clicked(),
+            shift: ui.input(|i| i.modifiers.shift),
+        };
+        let frame = CanvasFrame {
+            rect,
+            camera: &self.camera,
+            static_view: self.view.static_view.as_deref(),
+            net_path: &self.net_path,
+        };
+        let outcome = self.canvas.handle(&input, &frame, &mut self.editor);
+        if outcome.fit_view {
+            self.auto_fit = true;
+            if let Some(static_view) = &self.view.static_view {
+                self.camera.fit(&static_view.bounds, rect, 24.0);
+            }
+        }
+        if let Some(pointer) = outcome.select_at {
+            let picked = inspect::pick_for_map(
+                &self.camera,
+                rect,
+                self.view.static_view.as_deref(),
+                self.view.frame.as_ref().map(|f| f.view.as_ref()),
+                pointer,
+                self.workspace() != Workspace::Observe,
+            );
+            self.select_target(picked, false);
+        }
+        let paint = self.canvas.paint_state();
         // 不把其他文件的草稿叠加到当前地图。
-        let geo_drag_enabled = self.editor.visible
+        let geo_points = if self.editor.visible
             && self.editor.edits_net(&self.net_path)
-            && self.editor.geometry_edit_enabled();
-        let geo_points = if geo_drag_enabled {
+            && self.editor.geometry_edit_enabled()
+        {
             self.editor.geometry_draft().map(|(_, pts)| pts)
         } else {
             None
         };
-        if let Some(points) = &geo_points {
-            let pointer = response.interact_pointer_pos();
-            if response.drag_started() {
-                if let Some(p) = pointer {
-                    self.geo_drag = road_editor::pick_geometry_point(
-                        &self.camera, rect, points, p, 12.0,
-                    );
-                    if self.geo_drag.is_some() {
-                        self.editor.begin_geometry_drag();
-                    }
-                }
-            }
-            if response.dragged() {
-                if let (Some(idx), Some(p)) = (self.geo_drag, pointer) {
-                    let world = self.camera.screen_to_world(p, rect);
-                    let tolerance = geometry_snap_tolerance(self.camera.scale);
-                    let world =
-                        self.editor
-                            .snap_geometry_point(idx, world[0], world[1], tolerance);
-                    let _ = self.editor.move_geometry_point(idx, world[0], world[1]);
-                }
-            }
-            if response.drag_stopped() {
-                if self.geo_drag.is_some() {
-                    self.editor.end_geometry_drag();
-                }
-                self.geo_drag = None;
-            }
+        if geo_points.is_some() {
             let latest = self
                 .editor
                 .geometry_draft()
@@ -1146,155 +1032,8 @@ impl GuiApp {
                 &self.camera,
                 rect,
                 &latest,
-                self.geo_drag,
+                paint.geometry_point,
             );
-        } else {
-            if self.geo_drag.is_some() {
-                self.editor.end_geometry_drag();
-            }
-            self.geo_drag = None;
-        }
-
-        // 车辆路径标记拖拽：与几何控制点拖拽互斥，仅在路网同源且勾选「画布编辑标记」时生效。
-        let marker_drag_enabled = self.editor.visible
-            && self.editor.edits_net(&self.net_path)
-            && self.editor.car_route_marker_edit_enabled();
-        if marker_drag_enabled
-            && marker_drag_allowed(
-                self.car_route_drag.is_some(),
-                self.editor.canvas_drag_active(),
-            )
-        {
-            let pointer = response.interact_pointer_pos();
-            if response.drag_started() {
-                // 命中判定用「按下点」：`drag_started` 帧的指针已移动出拖拽阈值（≥ 6 px），
-                // 用当前指针会因快速拖动而漏拾标记。
-                let press = ui.input(|i| i.pointer.press_origin()).or(pointer);
-                if let Some(p) = press {
-                    let picked = match (&self.view.static_view, self.editor.canvas_car_route_state())
-                    {
-                        (Some(view), Some(state)) => road_editor::pick_car_route_marker(
-                            &self.camera, rect, view, &state, p, 12.0,
-                        ),
-                        _ => None,
-                    };
-                    if let Some(marker) = picked {
-                        self.car_route_drag = Some(marker);
-                        self.editor.begin_car_route_marker_drag();
-                    }
-                }
-            }
-            if response.dragged() {
-                if let (Some(marker), Some(p)) = (self.car_route_drag, pointer) {
-                    let picked = self.view.static_view.as_ref().and_then(|view| {
-                        road_editor::pick_road_location(&self.camera, rect, view, p, 24.0)
-                    });
-                    if let Some((road_no, location)) = picked {
-                        // TD-245：上界取渲染/拾取同一份首车道中心线折线长。
-                        if let Some(bound) = self
-                            .view
-                            .static_view
-                            .as_ref()
-                            .and_then(|view| road_editor::marker_bound(view, road_no))
-                        {
-                            let _ =
-                                self.editor
-                                    .move_car_route_marker(marker, road_no, location, bound);
-                        }
-                    }
-                }
-            }
-            if response.drag_stopped() {
-                if self.car_route_drag.is_some() {
-                    self.editor.end_car_route_marker_drag();
-                }
-                self.car_route_drag = None;
-            }
-        } else if self.car_route_drag.is_some() {
-            self.editor.end_car_route_marker_drag();
-            self.car_route_drag = None;
-        }
-
-        // 节点框选（Shift+拖拽）：只读高亮，不移动/删除节点；与节点拖拽互斥。
-        let node_box_enabled = self.editor.visible
-            && self.editor.edits_net(&self.net_path)
-            && self.editor.node_edit_enabled();
-        if node_box_enabled && response.drag_started() && ui.input(|i| i.modifiers.shift) {
-            let press = ui
-                .input(|i| i.pointer.press_origin())
-                .or(response.interact_pointer_pos());
-            if let Some(p) = press {
-                self.node_box = Some((p, p));
-                self.node_box_selected.clear();
-            }
-        }
-        if let Some((from, _)) = self.node_box {
-            let pointer = response.interact_pointer_pos().unwrap_or(from);
-            self.node_box = Some((from, pointer));
-            if response.drag_stopped() {
-                let nodes = self.editor.node_draft_positions();
-                self.node_box_selected = road_editor::pick_nodes_in_rect(
-                    &self.camera, rect, &nodes, from, pointer,
-                );
-                self.node_box = None;
-            }
-        } else if response.clicked() {
-            self.node_box_selected.clear();
-        }
-
-        // 节点拖拽联动：与几何控制点/车辆路径标记拖拽互斥；仅路网同源且勾选「地图拖拽节点」时生效。
-        let node_drag_enabled = self.editor.visible
-            && self.editor.edits_net(&self.net_path)
-            && self.editor.node_edit_enabled();
-        if node_drag_enabled
-            && !ui.input(|i| i.modifiers.shift)
-            && marker_drag_allowed(self.node_drag.is_some(), self.editor.canvas_drag_active())
-        {
-            let pointer = response.interact_pointer_pos();
-            if response.drag_started() {
-                let press = ui.input(|i| i.pointer.press_origin()).or(pointer);
-                if let Some(p) = press {
-                    let positions = self.editor.node_draft_positions();
-                    if let Some(num) = road_editor::pick_node(
-                        &self.camera, rect, &positions, p, 12.0,
-                    ) {
-                        let press_world = self.camera.screen_to_world(p, rect);
-                        self.node_drag = Some((num, press_world));
-                        self.node_batch_drag = self.node_box_selected.contains(&num);
-                        self.editor.begin_node_drag();
-                    }
-                }
-            }
-            if response.dragged() {
-                if let (Some((num, last)), Some(p)) = (self.node_drag, pointer) {
-                    let world = self.camera.screen_to_world(p, rect);
-                    let (dx, dy) = (world[0] - last[0], world[1] - last[1]);
-                    if dx != 0.0 || dy != 0.0 {
-                        if self.node_batch_drag && !self.node_box_selected.is_empty() {
-                            let targets: Vec<(i32, f64, f64)> = self
-                                .node_box_selected
-                                .iter()
-                                .map(|&n| (n, dx, dy))
-                                .collect();
-                            let _ = self.editor.move_nodes_linked(&targets);
-                        } else {
-                            let _ = self.editor.move_node_linked(num, dx, dy);
-                        }
-                        self.node_drag = Some((num, world));
-                    }
-                }
-            }
-            if response.drag_stopped() {
-                if self.node_drag.is_some() {
-                    self.editor.end_node_drag();
-                }
-                self.node_drag = None;
-                self.node_batch_drag = false;
-            }
-        } else if self.node_drag.is_some() {
-            self.editor.end_node_drag();
-            self.node_drag = None;
-            self.node_batch_drag = false;
         }
         if self.editor.visible && self.editor.edits_net(&self.net_path) && self.editor.node_edit_enabled()
         {
@@ -1304,9 +1043,9 @@ impl GuiApp {
                 &self.camera,
                 rect,
                 &node_positions,
-                self.node_drag.map(|(num, _)| num),
+                paint.node,
             );
-            for num in &self.node_box_selected {
+            for num in paint.selected_nodes {
                 if let Some((_, position)) = node_positions.iter().find(|(n, _)| n == num) {
                     let screen = self.camera.world_to_screen(*position, rect);
                     if screen.x.is_finite() && screen.y.is_finite() {
@@ -1318,7 +1057,7 @@ impl GuiApp {
                     }
                 }
             }
-            if let Some((a, b)) = self.node_box {
+            if let Some((a, b)) = paint.node_box {
                 let stroke = egui::Stroke::new(1.5, Color32::from_rgb(255, 220, 90));
                 let tl = egui::pos2(a.x.min(b.x), a.y.min(b.y));
                 let br = egui::pos2(a.x.max(b.x), a.y.max(b.y));
@@ -1363,29 +1102,10 @@ impl GuiApp {
             );
         }
 
-        // TD-244：拖拽互斥改由编辑器单点判定（几何 / 车辆路径标记两套拖拽统一在 `DragSession`）。
-        if response.dragged() && !self.editor.canvas_drag_active() {
+        // 任意活跃拖拽（含框选）期间不平移相机；结束后恢复平移。
+        if input.dragged && !paint.drag_active {
             self.auto_fit = false;
             self.camera.pan_by_screen_delta(response.drag_delta());
-        }
-        if !self.canvas_click_action(
-            response.double_clicked(),
-            response.secondary_clicked(),
-            response.interact_pointer_pos(),
-            rect,
-        ) && response.clicked()
-        {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let picked = inspect::pick_for_map(
-                    &self.camera,
-                    rect,
-                    self.view.static_view.as_deref(),
-                    self.view.frame.as_ref().map(|f| f.view.as_ref()),
-                    pointer,
-                    self.workspace() != Workspace::Observe,
-                );
-                self.select_target(picked, false);
-            }
         }
         if let Some(hover) = response.hover_pos() {
             let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
@@ -1547,9 +1267,7 @@ impl GuiApp {
         }
         match editor_action {
             Some(RoadEditorAction::Reload(path)) => {
-                self.geo_drag = None;
-                self.car_route_drag = None;
-                self.node_drag = None;
+                self.canvas.reset(CanvasReset::Reload, &mut self.editor);
                 self.request_load(path);
             }
             Some(RoadEditorAction::SetLaneEmergency {
@@ -1621,9 +1339,7 @@ impl GuiApp {
         if let Some(outcome) = self.editor.close_modal_ui(ui.ctx()) {
             match outcome {
                 EditorCloseOutcome::HidePanel { reload } => {
-                    self.geo_drag = None;
-                    self.car_route_drag = None;
-                    self.node_drag = None;
+                    self.canvas.reset(CanvasReset::Close, &mut self.editor);
                     if let Some(path) = reload {
                         self.request_load(path);
                     }
@@ -1691,15 +1407,6 @@ pub fn run_native_with_smoke(
     .map_err(|err| err.to_string())
 }
 
-/// 标记拖拽门（review-187 F4）：**续拖必须放行**——本标记的拖拽已经 active 时，
-/// 不能再被「其它拖拽进行中」挡掉，否则首帧 `begin` 之后次帧就会走 else 提前 `end`
-/// 并清掉 marker，长按拖动最多生效一帧。
-///
-/// 只有**新起**拖拽才要求没有其它拖拽在进行（几何拖拽互斥）。
-fn marker_drag_allowed(marker_drag_active: bool, other_drag_active: bool) -> bool {
-    marker_drag_active || !other_drag_active
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1708,18 +1415,8 @@ mod tests {
     use liikesim_rs::network::load_network;
     use liikesim_rs::sim::SimConfig;
 
+    use crate::canvas_interaction::CanvasOutcome;
     use crate::controller::{WorkerCore, apply_command};
-
-    /// review-187 F4：续拖必须放行，新起拖拽才要求没有其它拖拽。
-    #[test]
-    fn marker_drag_gate_allows_continuation_but_blocks_new_drag_while_other_is_active() {
-        // 本标记已 active（续拖）：其它拖拽标志即使为真也不得结束本拖拽。
-        assert!(marker_drag_allowed(true, true));
-        assert!(marker_drag_allowed(true, false));
-        // 新起拖拽：没有其它拖拽才允许。
-        assert!(marker_drag_allowed(false, false));
-        assert!(!marker_drag_allowed(false, true));
-    }
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -2123,6 +1820,21 @@ mod tests {
         let _ = std::fs::remove_file(bad);
     }
 
+    /// 把一帧画布输入交给 `GuiApp` 持有的控制器（右键/双击分支测试用；不经 egui 事件层）。
+    fn drive_canvas(app: &mut GuiApp, input: CanvasInput, rect: egui::Rect) -> CanvasOutcome {
+        let frame = CanvasFrame {
+            rect,
+            camera: &app.camera,
+            static_view: app.view.static_view.as_deref(),
+            net_path: &app.net_path,
+        };
+        app.canvas.handle(&input, &frame, &mut app.editor)
+    }
+
+    fn secondary(pos: Option<egui::Pos2>) -> CanvasInput {
+        CanvasInput { pointer: pos, secondary_clicked: true, ..Default::default() }
+    }
+
     const CANVAS_APP_XML: &str = r#"<root><routes>
       <route roadNo="1" laneNum="1" length="100.0" width="10.0" typeId="10" upNodeId="0" downNodeId="11" geom="[0,0,0;100,0,0]"/>
       <route roadNo="2" laneNum="1" length="100.0" width="10.0" typeId="10" upNodeId="11" downNodeId="22" geom="[100,0,0;200,0,0]"/>
@@ -2157,7 +1869,8 @@ mod tests {
         let center = rect.center();
 
         // 右键路段中心：起点态创建父（世界 50 m，路段 1）。
-        app.canvas_car_route_click(center, rect);
+        let out = drive_canvas(&mut app, secondary(Some(center)), rect);
+        assert_eq!(out.select_at, None, "右键应被消费");
         let state = app.editor.canvas_car_route_state().unwrap();
         assert_eq!(state.car_routes.len(), 1);
         assert_eq!(state.car_routes[0].road_no, 1);
@@ -2165,14 +1878,14 @@ mod tests {
         assert_eq!(state.active_parent, Some(1));
 
         // 再次右键：终点态给父追加静态路径。
-        app.canvas_car_route_click(center, rect);
+        drive_canvas(&mut app, secondary(Some(center)), rect);
         let state = app.editor.canvas_car_route_state().unwrap();
         assert_eq!(state.static_routes[0].len(), 1);
         assert_eq!(state.static_routes[0][0].des_road_no, 1);
         assert!((state.static_routes[0][0].location - 50.0).abs() < 1e-6);
 
         // 右键空白：报未命中且不改模型。
-        app.canvas_car_route_click(egui::Pos2::new(0.0, 0.0), rect);
+        drive_canvas(&mut app, secondary(Some(egui::Pos2::ZERO)), rect);
         assert!(app
             .editor
             .error
@@ -2189,7 +1902,7 @@ mod tests {
 
         // 关闭画布选线后右键不再创建。
         app.editor.set_car_route_picking(false);
-        app.canvas_car_route_click(center, rect);
+        drive_canvas(&mut app, secondary(Some(center)), rect);
         assert_eq!(
             app.editor
                 .canvas_car_route_state()
@@ -2247,7 +1960,7 @@ mod tests {
         // 两个开关默认关闭：右键不改模型、不报错。
         assert!(!app.editor.car_route_marker_edit_enabled());
         assert!(!app.editor.canvas_rsu_add_enabled());
-        app.canvas_car_route_click(parent_screen, rect);
+        drive_canvas(&mut app, secondary(Some(parent_screen)), rect);
         assert_eq!(
             app.editor.canvas_car_route_state().unwrap().car_routes.len(),
             1
@@ -2260,7 +1973,7 @@ mod tests {
         assert!(app.editor.error.is_none());
         // 只开「画布右键新增 RSU」：空白/路段右键新增 RSU，标记处也不删除。
         app.editor.set_canvas_rsu_add(true);
-        app.canvas_car_route_click(empty_screen, rect);
+        drive_canvas(&mut app, secondary(Some(empty_screen)), rect);
         assert!(
             app.editor
                 .diff_lines()
@@ -2278,7 +1991,7 @@ mod tests {
         // 只开「画布编辑标记」：标记上右键删除整条车辆路径；撤销可恢复。
         app.editor.set_canvas_rsu_add(false);
         app.editor.set_car_route_marker_edit(true);
-        app.canvas_car_route_click(parent_screen, rect);
+        drive_canvas(&mut app, secondary(Some(parent_screen)), rect);
         assert!(
             app.editor
                 .canvas_car_route_state()
@@ -2296,7 +2009,7 @@ mod tests {
         );
         // 画布选线开启时右键优先选线（新建一条父路径，而不是删除已有标记）。
         app.editor.set_car_route_picking(true);
-        app.canvas_car_route_click(parent_screen, rect);
+        drive_canvas(&mut app, secondary(Some(parent_screen)), rect);
         assert_eq!(
             app.editor.canvas_car_route_state().unwrap().car_routes.len(),
             2,
@@ -2414,13 +2127,15 @@ mod tests {
             scale: 2.0,
         };
         // 右键分支：有指针 → 拾取；无指针 → 忽略（不报误导弹错）。
-        assert!(app.canvas_click_action(false, true, Some(rect.center()), rect));
+        let out = drive_canvas(&mut app, secondary(Some(rect.center())), rect);
+        assert_eq!(out.select_at, None, "右键应被消费");
         assert_eq!(
             app.editor.canvas_car_route_state().unwrap().car_routes.len(),
             1
         );
         assert!(app.editor.error.is_none());
-        assert!(app.canvas_click_action(false, true, None, rect));
+        let out = drive_canvas(&mut app, secondary(None), rect);
+        assert_eq!(out.select_at, None, "无指针右键仍被消费");
         assert!(app.editor.error.is_none());
         assert_eq!(
             app.editor.canvas_car_route_state().unwrap().car_routes.len(),
@@ -2431,14 +2146,20 @@ mod tests {
             app.editor.canvas_car_route_state().unwrap().active_parent,
             Some(1)
         );
-        assert!(app.canvas_click_action(true, false, None, rect));
+        let dbl = CanvasInput { double_clicked: true, ..Default::default() };
+        let out = drive_canvas(&mut app, dbl, rect);
+        assert!(out.fit_view, "双击应请求适配视图");
+        assert_eq!(out.select_at, None);
         assert_eq!(
             app.editor.canvas_car_route_state().unwrap().active_parent,
             None
         );
         assert!(app.editor.car_route_picking_enabled());
-        // 普通左键分支不由该 helper 处理（返回 false，交给车辆选中）。
-        assert!(!app.canvas_click_action(false, false, Some(rect.center()), rect));
+        // 普通左键分支交回 viewer 拾取（select_at = 当前指针）。
+        let click = CanvasInput { pointer: Some(rect.center()), clicked: true, ..Default::default() };
+        let out = drive_canvas(&mut app, click, rect);
+        assert!(!out.fit_view);
+        assert_eq!(out.select_at, Some(rect.center()));
         let _ = std::fs::remove_file(path);
     }
 
@@ -2466,12 +2187,11 @@ mod tests {
             center_y: 0.0,
             scale: 2.0,
         };
-        app.canvas_car_route_click(rect.center(), rect);
-        assert!(app
-            .editor
-            .error
-            .as_deref()
-            .is_some_and(|err| err.contains("不同")));
+        drive_canvas(&mut app, secondary(Some(rect.center())), rect);
+        assert_eq!(
+            app.editor.error.as_deref(),
+            Some("编辑中的路网与当前查看路网不同，无法画布选线；请先保存/另存为并重新载入")
+        );
         assert!(app
             .editor
             .canvas_car_route_state()
@@ -2480,16 +2200,6 @@ mod tests {
             .is_empty());
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
-    }
-
-    #[test]
-    fn geometry_snap_tolerance_uses_12px_and_rejects_bad_scale() {
-        assert_eq!(geometry_snap_tolerance(10.0), 1.2);
-        assert_eq!(geometry_snap_tolerance(0.5), 24.0);
-        assert_eq!(geometry_snap_tolerance(0.0), 0.0);
-        assert_eq!(geometry_snap_tolerance(-3.0), 0.0);
-        assert_eq!(geometry_snap_tolerance(f64::NAN), 0.0);
-        assert_eq!(geometry_snap_tolerance(f64::INFINITY), 0.0);
     }
 
     #[test]

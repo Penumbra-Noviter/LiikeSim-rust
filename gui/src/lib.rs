@@ -7,6 +7,7 @@
 pub mod app;
 pub mod bench;
 pub mod camera;
+pub mod canvas_interaction;
 pub mod chart_export;
 pub mod control;
 pub mod control_panel;
