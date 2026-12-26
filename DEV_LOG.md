@@ -2,7 +2,7 @@
 
 ## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
-基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit）。
+基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit；评审修复见 `git log --grep 评审修复`）。
 
 **T-1070 实现**
 - `gui/src/road_editor.rs` 新增私有网关：`DraftApply::{Auto,Direct}`、`DraftSync::{None,Lanes,RouteBackfill,FamiliesRefuse,FamiliesOverwrite,Topology}`、`ChangedTables`、`Committed<T>` 与 `EditorSession::commit_model(apply, sync, op)`：模型副本上可选 `apply_drafts_to` + 闭包 → 旧/新模型 DTO 差分得受影响表 → 按策略检查受影响族未应用草稿（Refuse/Topology 命中即整体拒绝）→ 成功才提交并按策略刷新。
@@ -17,13 +17,23 @@
 - `EditorSession::update_car_route_marker`（父/静态标记只改 `roadNo`/`desRoadNo`/`location` 并同步草稿行同名字段；值未变 `Ok(false)` noop；草稿行缺失在提交前拒绝）与 `EditorSession::pick_car_route_endpoint`（起点新建父 / 终点追加静态 + 同父 `volume` 平均分配，模型写单次 `commit_model(Direct, None, …)` 提交后同步草稿行）。
 - `RoadEditor::move_car_route_marker` / `canvas_pick_car_route` 只保留参数校验、快照回滚、成功消息与撤销/脏标记；`session.model.update_car_route`/`update_static_car_route`/`add_car_route`/`add_static_car_route` 直调消失（源码扫描断言）。
 - **T-1072 测试**：`car_route_marker_and_canvas_pick_go_through_gateway_with_unchanged_behavior`（A11；含无变化 noop 不压撤销、同族静态子行 pending 原文保留、起点/终点画布选线与 volume 重分配）；既有 marker/canvas 回归全绿；GUI 343 → 344 passed。
-- **T-1072 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 344 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（去草稿行字段同步 → A11 红；去 noop 守卫 → A11 红；跳过新建父草稿行 push → A11 红）；实测人写 `+259/−155`（`-w` 同，搬移 0；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1072.md`）。
+- **T-1072 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 344 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（去草稿行字段同步 → A11 红；去 noop 守卫 → A11 红；跳过新建父草稿行 push → A11 红）；实测 `gui/src/road_editor.rs` +259/−155（整票 +266/−156：DEV_LOG +6、TO-TICKETS +1/−1），`-w` 同，`color-moved=blocks` +46/−49 ⇒ 人写 327（证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1072.md`）。
 
 **T-1071 实现**（表族/车辆路径行级命令接入网关 + 全局干净草稿不变式）
 - 宏生成 12 个 list 族 `$l_oa/$l_ou/$l_or` 与 2 个 single 族 `$s_oa/$s_ou` 的模型写改走 `commit_model(Direct, None, …)` + 原有行级配对（add push 表单原文 / remove 删行 / update 保留行原文；不重建整族）；手写 `add/update/remove_car_route`、`add/update/remove_static_car_route` 同样改走网关；`update_car_route` 的父子编号级联与 `car_route_pick_parent` 补丁保留。
 - 至此非测试区 `self.model =` 仅剩网关与 `restore` 两处；全部模型变更（表族 CRUD/车辆路径手工方法/非表族写入口）均经 `commit_model`。
 - **T-1071 测试**（新 4 条，GUI 344 → 348 passed）：`every_model_mutating_command_keeps_table_drafts_consistent`（B1；源码扫描门禁 + 50 条命令矩阵 + 连接器四命令）、`manual_car_route_commands_preserve_pending_sibling_rows`（B2）、`family_command_single_value_overwrite_and_raw_text`（B3）、`restored_session_after_topology_ops_stays_consistent`（B4；v1 样本恢复 pending 集合不变 + 恢复态级联拒绝/应用/保存 + v1 键形）。
 - **T-1071 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 348 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（宏 list 新增保留 `self.model` 直写 → B1 源码门禁红；手写车辆路径更新保留 `self.model` 直写 → B1 源码门禁红；`$l_or` 漏删草稿行 → B1 矩阵 `RemoveNmv` 红）；实测 `gui/src/road_editor.rs` +387/−15（整票 +394/−16，`-w` 同，搬移 0；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1071.md`）。
+
+**评审修复**（提交见 `git log --grep 评审修复`；证据 `.scratch/arch-deepen-20261226/c3/evidence/review_fix.md`）
+- **Critical（Falsify 🔴）**：旧 `FamiliesOverwrite` 按模型差分刷新，显式替换产生**等值 DTO** 时 pending 草稿不被覆盖（模型 `offset=7` + 草稿 `offset="99"` + 等值 `ImportSignalTimingXml` ⇒ 返回 Ok 但草稿仍 99、保存阻断、应用写回 99）。修复：`DraftApply`/`DraftSync` 合并为 `CommitPolicy`（`SaveBackfill`/`ApplyLanes`/`ApplyNone`/`DirectNone`/`Topology`/`DirectOverwrite(&'static [&'static str])`；`FamiliesRefuse` 折叠进 `Topology`），`commit_model(policy, op)` 一次穷举拆出写前应用/写前守卫/写后刷新三轴；`DirectOverwrite(&["signal_timings"])`/`(&["rsu"])`/`(&["trunk_line"])` **无条件**重建目标表族（不看差分）；`DirectNone` 文档明确「调用方负责行级同步草稿，网关不刷新」；`#[allow(dead_code)]` 改 `#[cfg_attr(not(test), allow(dead_code))]`（`FamiliesRefuse` 消失后仅剩 2 处）。
+- **回归测试**（新 3 条，GUI 348 → 351 passed）：`import_signal_timing_equal_value_overwrites_pending_draft_and_saves`（直调网关验证等值导入 `changed.families == []` 仍重建草稿 + 命令路径 offset 99→7、`unapplied_table_drafts()` 空、save 成功、重读 offset=7）、`remove_rsu_and_trunk_line_takeover_overwrites_pending_draft`（三条 RSU〔A,B,B〕等值接任 + 两条干线〔前,后〕接任；pending 均被覆盖、草稿显示接任行、save 成功、文件 rsu 2 条/trunkLine 1 条）、`source_scan_gate_ignores_comments_and_string_literals`（掩码自测）。既有 A6 `explicit_replace_ops_overwrite_pending_family_drafts` 仍绿。
+- **D6（行为差异）**：多 `<rsu>` 文档删主 RSU 后，前一条有效 `<rsu>` 接任并进入草稿（旧 GUI `self.rsu = None` 无条件清空）；主干线删除由前一条 `<trunkLine>` 接任；显式替换/删除无条件覆盖该族 pending（已记 CONSENSUS §4 D6 + spec 显式差异）。
+- **B1 矩阵补全**：补 `AddSignalTiming`/`UpdateSignalTiming`/`RemoveSignalTiming`（15 族全覆盖；矩阵 50 → 53 条命令）。
+- **Standards**：源码扫描门禁改为代码掩码扫描——`mask_code_only`（词法掩掉 `//`/嵌套 `/* */` 注释、普通/原始/字节字符串、字符字面量；同口径改写自 `src/lib.rs::src_scan`）→ `compact_code` 去空白，门禁/自测共用；两份新测试的 `keys` 闭包去重为 `sorted_json_keys`。
+- **NIT/A1**：A1 的 `changed.families` 按 `snapshot_families!` 宏声明顺序断言为 `["nmv","car_inputs","capture_points","car_routes","transects"]`（spec/CONSENSUS 原字面数组顺序与声明顺序不一致，按 §3.1「按声明顺序输出」实现）；T-1072 变更量按 gate 同口径（`color-moved=blocks` +46/−49 ⇒ 人写 327）已与证据对齐。
+- **残余（不阻断）**：20/28 个 `CommitPolicy::DirectNone` 写入点仍由调用方手工配对草稿行（主会话另记 TECH_DEBT 候选）；`DEV_LOG.md` 超滚动提示留给收尾。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 351 passed；`cargo build --release` 无新增 warning；`python scripts/doc_sync.py --check` 通过；定向变异 2 条全红并 `git diff --exit-code` 复原（`DraftRefresh::Families` 改为仅差分命中时刷新 → 等值导入与 RSU 接任两条新测试红、A6 仍绿；`mask_code_only` 跳过 `//` → 掩码自测红）；实测原始 `+461/−106`（`-w` 455/100，color-moved `+1/−1` ⇒ 人写 553）见证据。
 
 ## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
 

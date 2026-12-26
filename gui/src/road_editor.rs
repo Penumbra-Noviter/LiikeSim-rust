@@ -851,7 +851,7 @@ macro_rules! snapshot_families {
                 $(
                     fn $l_oa(&mut self) -> Result<(), String> {
                         let edit = self.$form.parse()?;
-                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        self.commit_model(CommitPolicy::DirectNone, |m| {
                             m.$l_ma(edit)
                         })?;
                         self.$table.push(self.$form.clone());
@@ -864,14 +864,14 @@ macro_rules! snapshot_families {
                             .get(index)
                             .ok_or_else(|| format!("{}索引越界: {index}", $l_label))?
                             .parse()?;
-                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        self.commit_model(CommitPolicy::DirectNone, |m| {
                             m.$l_mu(index, edit)
                         })
                         .map(|_| ())
                     }
 
                     fn $l_or(&mut self, index: usize) -> Result<(), String> {
-                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        self.commit_model(CommitPolicy::DirectNone, |m| {
                             m.$l_mr(index)
                         })?;
                         self.$table.remove(index);
@@ -881,7 +881,7 @@ macro_rules! snapshot_families {
                 $(
                     fn $s_oa(&mut self) -> Result<(), String> {
                         let edit = self.$form.parse()?;
-                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        self.commit_model(CommitPolicy::DirectNone, |m| {
                             m.$s_oa(edit)
                         })?;
                         self.$table = Some(self.$form.clone());
@@ -894,7 +894,7 @@ macro_rules! snapshot_families {
                             .as_ref()
                             .ok_or_else(|| $s_absent.to_string())?
                             .parse()?;
-                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        self.commit_model(CommitPolicy::DirectNone, |m| {
                             m.$s_ou(edit)
                         })
                         .map(|_| ())
@@ -1283,8 +1283,8 @@ macro_rules! snapshot_families {
                 self.draft_dirty = snapshot.draft_dirty;
             }
 
-            /// 按模型前后差分重建指定表族草稿（未列出的族原样保留，含其中的未应用编辑）。
-            fn refresh_changed_families(&mut self, families: &[&'static str]) {
+            /// 从当前模型重建列出的表族草稿（无条件；未列出的族原样保留，含其中的未应用编辑）。
+            fn refresh_family_drafts(&mut self, families: &[&'static str]) {
                 let model = self.model.clone();
                 $(
                     if families.contains(&stringify!($table)) {
@@ -1775,38 +1775,53 @@ enum DiscardAction {
     Open(PathBuf),
 }
 
-/// 模型写入前是否把路由/车道/节点草稿应用进模型副本（两条提交策略的「自动应用」侧）。
+/// 网关一次模型提交的策略：把「写前应用手写草稿」与「写后刷新派生草稿」绑定成原子选项。
+///
+/// 单一枚举经 `commit_model` 内的穷举 `match` 同时拆出三轴（写前应用 / 写前守卫 / 写后刷新），
+/// 调用方拼不出「不应用手写草稿却按拓扑刷新」这类会静默丢草稿的组合。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DraftApply {
-    /// 路由/车道/节点/连接器/保存路径：先用 `apply_drafts_to` 把三张手写草稿填进副本。
-    Auto,
-    /// 表族/单行/应急线/画布标记等：直接改模型副本，不自动应用草稿。
-    Direct,
+enum CommitPolicy {
+    /// 保存前应用：先把 routes/lanes/nodes 草稿填进模型副本，成功后回填路段摘要。
+    SaveBackfill,
+    /// 车道数调整：先应用手写草稿，成功后重建车道草稿（保留应急内存标志）。
+    ApplyLanes,
+    /// 连接器新增/重建：先应用手写草稿；成功后**不刷新任何草稿**（连接器不入草稿表）。
+    ApplyNone,
+    /// 直接改写：不应用手写草稿；成功后**不刷新任何草稿**——调用方负责在提交后按变更
+    /// 同步对应草稿行（表族 CRUD / 车辆路径行级命令 / 应急线 / 画布标记等行级配对写入点）。
+    DirectNone,
+    /// 拓扑增删/节点联动：先应用手写草稿；成功后重建 routes/nodes/lanes 草稿与模型实际
+    /// 变化的表族；受影响族存在未应用草稿则整体拒绝。
+    Topology,
+    /// 显式整表替换/单值删除：不应用手写草稿；成功后**无条件**从模型重建列出的表族草稿
+    /// （不依赖模型前后差分：DTO 相等也覆盖未应用草稿），未列出的族原样保留。
+    DirectOverwrite(&'static [&'static str]),
 }
 
-/// 模型写入成功后按模型差分执行的草稿同步方式（两条提交策略的「表族显式应用」侧）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DraftSync {
-    /// 不刷新任何草稿（连接器/应急线：草稿行无对应变更字段）。
+/// 写前守卫：哪些未应用草稿会阻止提交。
+enum CommitGuard {
+    /// 不做 pending 检查。
     None,
-    /// 重建车道草稿（保留应急内存标志与路段车道数/宽度摘要）。
+    /// 模型实际变化的表族有未应用草稿则整体拒绝。
+    ChangedFamilies,
+}
+
+/// 写后刷新：成功后如何重建派生草稿。
+enum DraftRefresh {
+    None,
     Lanes,
-    /// 保存前回填路段摘要（折线长/几何/车道数/宽度）。
     RouteBackfill,
-    /// 只重建模型实际变化的表族；受影响族有未应用草稿则整体拒绝。
-    /// （带拓扑重建的写入口经 [`DraftSync::Topology`] 共用同一拒绝路径。）
-    #[allow(dead_code)]
-    FamiliesRefuse,
-    /// 只重建模型实际变化的表族；显式整表替换/删除覆盖该族未应用草稿。
-    FamiliesOverwrite,
-    /// 重建路由/节点/车道草稿 + 受影响表族（受影响族有未应用草稿则整体拒绝）。
+    /// 无条件重建列出的表族。
+    Families(&'static [&'static str]),
+    /// 重建 routes/nodes/lanes 草稿 + 模型实际变化的表族。
     Topology,
 }
 
 /// 模型前后差分得到的受影响表（表族按声明顺序）。
 ///
-/// 刷新决策在网关内部完成；字段供调用方/测试断言受影响面。
-#[allow(dead_code)]
+/// 刷新/守卫决策由网关按 [`CommitPolicy`] 完成；`routes`/`lanes`/`nodes` 标志与
+/// [`Committed::changed`] 仅测试断言读取。
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ChangedTables {
     routes: bool,
@@ -1819,26 +1834,36 @@ struct ChangedTables {
 /// 网关提交结果：闭包业务返回值 + 受影响表。
 struct Committed<T> {
     value: T,
-    /// 仅诊断/测试断言读取；刷新已由网关按策略完成。
-    #[allow(dead_code)]
+    /// 仅测试断言读取（守卫与刷新已由网关按策略完成）。
+    #[cfg_attr(not(test), allow(dead_code))]
     changed: ChangedTables,
 }
 
 impl EditorSession {
     /// 所有模型写入的唯一入口。
     ///
-    /// 顺序固定：可选用路由/车道/节点草稿填模型副本（[`DraftApply::Auto`]）→ 在副本上执行 `op`
-    /// → 旧模型与副本差分得到 [`ChangedTables`] → 按 [`DraftSync`] 检查受影响表族的未应用草稿
-    /// → 成功才提交副本并按策略刷新派生草稿。`op`、草稿解析、差分或守卫任一失败时
-    /// 模型/草稿/撤销状态均不变。
+    /// 顺序固定：按 [`CommitPolicy`] 的穷举表拆出三轴（写前手写草稿应用 / 写前 pending 守卫 /
+    /// 写后派生草稿刷新）→ 在模型副本上执行 `op` → 旧模型与副本差分得到 [`ChangedTables`]
+    /// → 守卫命中即整体拒绝 → 成功才提交副本并按策略刷新。`op`、草稿解析、差分或守卫任一
+    /// 失败时模型/草稿/撤销状态均不变。
     fn commit_model<T>(
         &mut self,
-        apply: DraftApply,
-        sync: DraftSync,
+        policy: CommitPolicy,
         op: impl FnOnce(&mut NetworkEditModel) -> Result<T, String>,
     ) -> Result<Committed<T>, String> {
+        // 穷举匹配：新增策略必须同时表态写前应用/守卫/刷新，不会漏守卫或拼出丢草稿组合。
+        let (apply_drafts, guard, refresh) = match policy {
+            CommitPolicy::SaveBackfill => (true, CommitGuard::None, DraftRefresh::RouteBackfill),
+            CommitPolicy::ApplyLanes => (true, CommitGuard::None, DraftRefresh::Lanes),
+            CommitPolicy::ApplyNone => (true, CommitGuard::None, DraftRefresh::None),
+            CommitPolicy::DirectNone => (false, CommitGuard::None, DraftRefresh::None),
+            CommitPolicy::Topology => (true, CommitGuard::ChangedFamilies, DraftRefresh::Topology),
+            CommitPolicy::DirectOverwrite(families) => {
+                (false, CommitGuard::None, DraftRefresh::Families(families))
+            }
+        };
         let mut next = self.model.clone();
-        if apply == DraftApply::Auto {
+        if apply_drafts {
             apply_drafts_to(&mut next, &self.routes, &self.lanes, &self.nodes)?;
         }
         let value = op(&mut next)?;
@@ -1848,31 +1873,32 @@ impl EditorSession {
             nodes: self.model.nodes() != next.nodes(),
             families: self.changed_families(&self.model, &next),
         };
-        if matches!(sync, DraftSync::FamiliesRefuse | DraftSync::Topology) {
-            let pending = self.pending_changed_families(&changed.families);
-            if !pending.is_empty() {
-                return Err(format!(
-                    "存在未应用的表格草稿（{}）；请先点击行内「应用」或撤销后再执行该操作",
-                    pending.join("、")
-                ));
+        match guard {
+            CommitGuard::None => {}
+            CommitGuard::ChangedFamilies => {
+                let pending = self.pending_changed_families(&changed.families);
+                if !pending.is_empty() {
+                    return Err(format!(
+                        "存在未应用的表格草稿（{}）；请先点击行内「应用」或撤销后再执行该操作",
+                        pending.join("、")
+                    ));
+                }
             }
         }
         self.model = next;
-        match sync {
-            DraftSync::None => {}
-            DraftSync::Lanes => self.refresh_lane_drafts(),
-            DraftSync::RouteBackfill => self.backfill_route_drafts(),
-            DraftSync::FamiliesRefuse | DraftSync::FamiliesOverwrite => {
-                self.refresh_changed_families(&changed.families);
-            }
-            DraftSync::Topology => self.refresh_topology_drafts(&changed.families),
+        match refresh {
+            DraftRefresh::None => {}
+            DraftRefresh::Lanes => self.refresh_lane_drafts(),
+            DraftRefresh::RouteBackfill => self.backfill_route_drafts(),
+            DraftRefresh::Families(families) => self.refresh_family_drafts(families),
+            DraftRefresh::Topology => self.refresh_topology_drafts(&changed.families),
         }
         Ok(Committed { value, changed })
     }
 
     /// 把路由/车道/节点草稿全部应用到模型并回填路段摘要；失败不留任何模型改动。
     fn apply_drafts(&mut self) -> Result<(), String> {
-        self.commit_model(DraftApply::Auto, DraftSync::RouteBackfill, |_| Ok(()))
+        self.commit_model(CommitPolicy::SaveBackfill, |_| Ok(()))
             .map(|_| ())
     }
 
@@ -1901,7 +1927,7 @@ impl EditorSession {
             (true, true) => LaneChangeMode::InnerIncrease,
             (true, false) => LaneChangeMode::InnerDecrease,
         };
-        self.commit_model(DraftApply::Auto, DraftSync::Lanes, |m| {
+        self.commit_model(CommitPolicy::ApplyLanes, |m| {
             m.set_lane_num_mode(road_no, new_lane_num, mode)
         })
         .map(|committed| committed.value)
@@ -1918,7 +1944,7 @@ impl EditorSession {
     /// 新增一条普通连接器（表单值来自 `new_connector`），成功后选中最末连接器。
     fn add_connector(&mut self) -> Result<(), String> {
         let fields = self.new_connector.clone();
-        self.commit_model(DraftApply::Auto, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::ApplyNone, |m| {
             m.add_connector(
                 parse_i32(&fields[0], "起点路段")?,
                 parse_i32(&fields[1], "起点车道")?,
@@ -1947,7 +1973,7 @@ impl EditorSession {
                 to_lane: conn.to_lane,
             })
             .ok_or_else(|| format!("连接器下标越界: {index}"))?;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.remove_connector(key)
         })?;
         self.selected_connector = None;
@@ -1956,7 +1982,7 @@ impl EditorSession {
 
     /// 重算全部普通连接器的 shape/length。
     fn rebuild_connectors(&mut self) -> Result<(), String> {
-        self.commit_model(DraftApply::Auto, DraftSync::None, |m| m.rebuild_connectors())
+        self.commit_model(CommitPolicy::ApplyNone, |m| m.rebuild_connectors())
             .map(|_| ())
     }
 
@@ -1971,7 +1997,7 @@ impl EditorSession {
             .get(index)
             .ok_or("连接器下标越界")?
             .node_id;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             let added = m.generate_node_connectors(node_id)?;
             if added == 0 {
                 return Err(format!("节点 {node_id} 没有缺失的普通连接器"));
@@ -2044,7 +2070,7 @@ impl EditorSession {
             .collect();
         self.nodes = self.model.nodes().iter().map(NodeRow::from_edit).collect();
         self.refresh_lane_drafts();
-        self.refresh_changed_families(families);
+        self.refresh_family_drafts(families);
         if self
             .selected_route
             .is_none_or(|road_no| !self.model.routes().iter().any(|r| r.road_no == road_no))
@@ -2055,7 +2081,7 @@ impl EditorSession {
 
     /// 在已应用草稿的模型副本上新增路段，成功后刷新拓扑草稿。
     fn add_route(&mut self, input: RouteCreateInput) -> Result<RouteChangeReport, String> {
-        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| m.add_route(input))
+        self.commit_model(CommitPolicy::Topology, |m| m.add_route(input))
             .map(|committed| committed.value)
     }
 
@@ -2065,7 +2091,7 @@ impl EditorSession {
         road_no: i32,
         policy: DeletePolicy,
     ) -> Result<RouteChangeReport, String> {
-        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+        self.commit_model(CommitPolicy::Topology, |m| {
             m.remove_route(road_no, policy)
         })
         .map(|committed| committed.value)
@@ -2078,7 +2104,7 @@ impl EditorSession {
         dx: f64,
         dy: f64,
     ) -> Result<RouteChangeReport, String> {
-        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+        self.commit_model(CommitPolicy::Topology, |m| {
             m.move_node_linked(num, dx, dy)
         })
         .map(|committed| committed.value)
@@ -2113,7 +2139,7 @@ impl EditorSession {
         let prev = pos.checked_sub(1).map(|i| siblings[i]);
         let next = siblings.get(pos + 1).copied();
         // 多次 update_lane 同入一次副本提交：中途失败整体不落盘。
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             if emergency {
                 m.update_lane(
                     road_no,
@@ -2588,7 +2614,7 @@ impl EditorSession {
     }
 
     fn remove_rsu(&mut self) -> Result<(), String> {
-        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&["rsu"]), |m| {
             m.remove_rsu()
         })
         .map(|_| ())
@@ -2596,7 +2622,7 @@ impl EditorSession {
 
     /// 删除干线；删除后按模型重建草稿（前面还有有效 `<trunkLine>` 时接任）。
     fn remove_trunk_line(&mut self) -> Result<(), String> {
-        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&["trunk_line"]), |m| {
             m.remove_trunk_line()
         })
         .map(|_| ())
@@ -2611,7 +2637,7 @@ impl EditorSession {
         }
         let text = std::fs::read_to_string(path)
             .map_err(|err| format!("读取配时 XML 失败 {path:?}: {err}"))?;
-        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
             m.import_signal_timings_xml(&text)
         })
         .map(|committed| committed.value)
@@ -2687,7 +2713,7 @@ impl EditorSession {
                 let mut edit = current;
                 edit.road_no = road_no;
                 edit.location = location;
-                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                self.commit_model(CommitPolicy::DirectNone, |m| {
                     m.update_car_route(marker.parent_index, edit)
                 })?;
                 // 草稿行存在性已在上方核对。
@@ -2725,7 +2751,7 @@ impl EditorSession {
                 let mut edit = current;
                 edit.des_road_no = road_no;
                 edit.location = location;
-                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                self.commit_model(CommitPolicy::DirectNone, |m| {
                     m.update_static_car_route(marker.parent_index, static_index, edit)
                 })?;
                 // 草稿子行存在性已在上方核对。
@@ -2780,7 +2806,7 @@ impl EditorSession {
                     node_id: parent_edit.node_id,
                 };
                 let volumes = self
-                    .commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                    .commit_model(CommitPolicy::DirectNone, |m| {
                         m.add_static_car_route(parent_model_idx, edit.clone())?;
                         let count = m.static_car_routes(parent_model_idx).unwrap_or(&[]).len();
                         let volumes = redistribute_static_volumes(count);
@@ -2832,7 +2858,7 @@ impl EditorSession {
                     all_car_type: false,
                     node_id: down_node_id,
                 };
-                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                self.commit_model(CommitPolicy::DirectNone, |m| {
                     m.add_car_route(edit.clone())
                 })?;
                 self.car_routes.push(CarRouteRow::from_edit(&edit, &[]));
@@ -2843,7 +2869,7 @@ impl EditorSession {
 
     fn add_car_route(&mut self) -> Result<(), String> {
         let edit = self.new_car_route.parse()?;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.add_car_route(edit.clone())
         })?;
         self.car_routes.push(CarRouteRow::from_edit(&edit, &[]));
@@ -2863,7 +2889,7 @@ impl EditorSession {
             .ok_or_else(|| format!("车辆路径索引越界: {index}"))?
             .car_route_no;
         let new_no = edit.car_route_no;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.update_car_route(index, edit)
         })?;
         let row = &mut self.car_routes[index];
@@ -2882,7 +2908,7 @@ impl EditorSession {
 
     fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
         let removed_no = self.model.car_routes().get(index).map(|route| route.car_route_no);
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.remove_car_route(index)
         })?;
         self.car_routes.remove(index);
@@ -2907,7 +2933,7 @@ impl EditorSession {
             .clone();
         new_row.car_route_no = parent_no.to_string();
         let edit = new_row.parse()?;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.add_static_car_route(car_route_index, edit)
         })?;
         self.car_routes[car_route_index].statics.push(new_row);
@@ -2925,7 +2951,7 @@ impl EditorSession {
             .and_then(|row| row.statics.get(static_index))
             .ok_or_else(|| format!("静态路径索引越界: 父 {car_route_index} # {static_index}"))?
             .parse()?;
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.update_static_car_route(car_route_index, static_index, edit)
         })
         .map(|_| ())
@@ -2936,7 +2962,7 @@ impl EditorSession {
         car_route_index: usize,
         static_index: usize,
     ) -> Result<(), String> {
-        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+        self.commit_model(CommitPolicy::DirectNone, |m| {
             m.remove_static_car_route(car_route_index, static_index)
         })?;
         self.car_routes[car_route_index].statics.remove(static_index);
@@ -10825,12 +10851,205 @@ mod tests {
         source[..end].to_string()
     }
 
-    /// 去掉全部空白后的非测试区源码（跨行调用也能被字符串扫描命中）。
-    fn compact_production_source() -> String {
-        production_source()
+    /// 词法掩码：把注释（`//` 行注释、可嵌套 `/* */` 块注释）与字符串/字符字面量
+    /// （含 `r#"…"#`、`b"…"`、`b'x'`）逐字节换成空格，保留 `\n`/`\r` 与字节偏移。
+    ///
+    /// 口径同 `src/lib.rs::src_scan::code_only`（那个模块是 lib crate 的测试私有，GUI 测试
+    /// 不可直接引用，故在此保留一份同口径实现）。已知边界：不展开宏，也不做语法分析。
+    fn mask_code_only(src: &str) -> String {
+        let bytes = src.as_bytes();
+        let mut out = bytes.to_vec();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    mask_blank_range(&mut out, start, i);
+                }
+                b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                    let start = i;
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i < bytes.len() && depth > 0 {
+                        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                            depth += 1;
+                            i += 2;
+                        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    mask_blank_range(&mut out, start, i);
+                }
+                _ => {
+                    if let Some(end) = scan_raw_string_end(bytes, i) {
+                        mask_blank_range(&mut out, i, end);
+                        i = end;
+                    } else if bytes[i] == b'"' {
+                        let end = scan_string_end(bytes, i);
+                        mask_blank_range(&mut out, i, end);
+                        i = end;
+                    } else if bytes[i] == b'\'' {
+                        if let Some(end) = scan_char_literal_end(bytes, i) {
+                            mask_blank_range(&mut out, i, end);
+                            i = end;
+                        } else {
+                            // 生命周期 / 标签（`'a` / `'static`）：不是字面量。
+                            i += 1;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+        }
+        String::from_utf8(out).expect("掩码只写 ASCII 空格与换行 ⇒ 结果仍是合法 UTF-8")
+    }
+
+    /// 把 `out[from..to]` 换成空格，保留 `\n` / `\r`（行结构与字节偏移都不变）。
+    fn mask_blank_range(out: &mut [u8], from: usize, to: usize) {
+        let end = to.min(out.len());
+        for b in &mut out[from..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b' ';
+            }
+        }
+    }
+
+    /// ASCII 标识符字符（多字节 UTF-8 字节 `>= 0x80` 也算：不可能与词法分隔符混淆）。
+    fn scan_is_ident(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+    }
+
+    /// 若 `i` 处是原始字符串起始（`r"…"` / `r#"…"#` / `br#"…"#` / `cr#"…"#`）返回结束偏移。
+    fn scan_raw_string_end(bytes: &[u8], i: usize) -> Option<usize> {
+        if i > 0 && scan_is_ident(bytes[i - 1]) {
+            return None;
+        }
+        let r_pos = if bytes[i] == b'r' && !scan_is_ident(bytes.get(i + 1).copied().unwrap_or(b' ')) {
+            i
+        } else if matches!(bytes[i], b'b' | b'c') && bytes.get(i + 1) == Some(&b'r') {
+            i + 1
+        } else {
+            return None;
+        };
+        let mut j = r_pos + 1;
+        let mut hashes = 0usize;
+        while bytes.get(j) == Some(&b'#') {
+            hashes += 1;
+            j += 1;
+        }
+        if bytes.get(j) != Some(&b'"') {
+            return None;
+        }
+        let mut k = j + 1;
+        while k < bytes.len() {
+            let closed = bytes[k] == b'"'
+                && bytes
+                    .get(k + 1..k + 1 + hashes)
+                    .is_some_and(|tail| tail.iter().all(|b| *b == b'#'));
+            if closed {
+                return Some(k + 1 + hashes);
+            }
+            k += 1;
+        }
+        Some(bytes.len())
+    }
+
+    /// 普通字符串字面量的结束偏移（`\` 转义其后一个字节）。
+    fn scan_string_end(bytes: &[u8], i: usize) -> usize {
+        let mut j = i + 1;
+        while j < bytes.len() {
+            match bytes[j] {
+                b'\\' => j += 2,
+                b'"' => return j + 1,
+                _ => j += 1,
+            }
+        }
+        bytes.len()
+    }
+
+    /// `'` 处若是字符字面量（`'a'` / `'\n'` / `'\u{1F600}'`）返回结束偏移；生命周期返回 `None`。
+    fn scan_char_literal_end(bytes: &[u8], i: usize) -> Option<usize> {
+        let first = *bytes.get(i + 1)?;
+        if first == b'\\' {
+            let mut j = i + 1;
+            let limit = (i + 16).min(bytes.len());
+            while j < limit {
+                match bytes[j] {
+                    b'\\' => j += 2,
+                    b'\'' => return Some(j + 1),
+                    b'\n' => return None,
+                    _ => j += 1,
+                }
+            }
+            return None;
+        }
+        if first == b'\'' {
+            return None;
+        }
+        let quote = i + 1 + scan_utf8_width(first);
+        (bytes.get(quote) == Some(&b'\'')).then_some(quote + 1)
+    }
+
+    fn scan_utf8_width(lead: u8) -> usize {
+        match lead {
+            0xF0..=0xF7 => 4,
+            0xE0..=0xEF => 3,
+            0xC0..=0xDF => 2,
+            _ => 1,
+        }
+    }
+
+    /// 把源码掩掉注释/字面量后去掉全部空白（跨行调用也能被字符串扫描命中；门禁与自测共用）。
+    fn compact_code(src: &str) -> String {
+        mask_code_only(src)
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect()
+    }
+
+    /// 去掉全部空白后的**代码**（非测试区源码）；源码扫描门禁只看真正的代码，
+    /// 注释/字符串里的同形文本既不会假红也不会假绿。
+    fn compact_production_source() -> String {
+        compact_code(&production_source())
+    }
+
+    /// JSON 对象排序键列表（v1 形状断言共用：payload 顶层键与 `current` 快照键）。
+    fn sorted_json_keys(value: &serde_json::Value) -> Vec<String> {
+        let mut keys: Vec<String> = value
+            .as_object()
+            .expect("v1 载荷必须是 JSON 对象")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    /// 源码门禁只扫代码：注释/字符串/原始字符串里的同形文本不得触发门禁，真代码保留。
+    #[test]
+    fn source_scan_gate_ignores_comments_and_string_literals() {
+        let raw = concat!(
+            "let keep = self.model; // self.model = x; .model.update_y(\n",
+            "/* 嵌套 /* self.model = z; .model.remove_q( */ .model.add_w(\"n\") */ let c = '\\'';\n",
+            "let s = \"self.model = q; .model.update_w(\";\n",
+            "let r = r#\"self.model = raw; .model.remove_e(\"x\")\"#;\n",
+        );
+        let masked = mask_code_only(raw);
+        assert_eq!(masked.len(), raw.len(), "掩码不得改变字节长度");
+        assert_eq!(masked.lines().count(), raw.lines().count(), "行数必须不变");
+        let compact = compact_code(raw);
+        assert!(!compact.contains("self.model="), "注释/字符串里的 self.model= 不得触发门禁；{compact}");
+        assert!(!compact.contains(".model.update_"), "同形文本不得触发门禁；{compact}");
+        assert!(!compact.contains(".model.remove_"), "原始字符串同样被掩掉；{compact}");
+        assert!(!compact.contains(".model.add_"), "嵌套块注释同样被掩掉；{compact}");
+        assert!(compact.contains("letkeep=self.model;"), "真代码必须保留（否则门禁恒绿）：{compact}");
     }
 
     #[test]
@@ -10840,7 +11059,7 @@ mod tests {
         ed.open_path(&p).unwrap();
         let s = ed.session.as_mut().unwrap();
         let committed = s
-            .commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+            .commit_model(CommitPolicy::Topology, |m| {
                 m.remove_route(1, DeletePolicy::Cascade)
             })
             .expect("级联删路段");
@@ -10861,7 +11080,7 @@ mod tests {
         ed2.open_path(&p2).unwrap();
         let s2 = ed2.session.as_mut().unwrap();
         let added = s2
-            .commit_model(DraftApply::Auto, DraftSync::None, |m| m.add_connector(1, 2, 2, 2))
+            .commit_model(CommitPolicy::ApplyNone, |m| m.add_connector(1, 2, 2, 2))
             .expect("新增连接器");
         assert!(added.changed.families.is_empty());
         assert_eq!(s2.model.connectors().len(), 2);
@@ -10881,7 +11100,7 @@ mod tests {
         ed3.open_path(&p3).unwrap();
         let s3 = ed3.session.as_mut().unwrap();
         let moved = s3
-            .commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+            .commit_model(CommitPolicy::Topology, |m| {
                 m.move_node_linked(2, 5.0, -2.0)
             })
             .expect("联动节点");
@@ -10895,7 +11114,7 @@ mod tests {
         let s4 = ed4.session.as_mut().unwrap();
         let text = r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="A" phaseState="GGR" nxtPhaseState="2" phaseDuration="20" offset="1"/><signalTiming nodeId="2" phaseNo="2" phaseName="B" phaseState="GGG" pedPhaseState="r" nxtPhaseState="1" phaseDuration="30" offset="0"/></signalTimings></root>"#;
         let imported = s4
-            .commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+            .commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
                 m.import_signal_timings_xml(text)
             })
             .expect("导入配时");
@@ -10970,10 +11189,10 @@ mod tests {
         assert!(!ed.can_undo(), "失败操作不压撤销栈");
         assert_eq!(std::fs::read(&p).unwrap(), disk, "失败不改磁盘");
 
-        // 直接调网关：FamiliesRefuse 与 Topology 共用拒绝语义。
+        // 直接调网关：Topology 的 pending 守卫在写前拒绝（不依赖拓扑行重建）。
         {
             let s = ed.session.as_mut().unwrap();
-            let err = match s.commit_model(DraftApply::Direct, DraftSync::FamiliesRefuse, |m| {
+            let err = match s.commit_model(CommitPolicy::Topology, |m| {
                 m.remove_car_input(0)
             }) {
                 Ok(_) => panic!("受影响族 pending 必须拒绝"),
@@ -11319,13 +11538,16 @@ mod tests {
         ed.persist_to(&file).unwrap();
         let before_payload = crate::editor_persist::read_session(&file).unwrap().unwrap();
         let legacy = legacy_session();
-        let keys = |v: &serde_json::Value| {
-            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
-            keys.sort();
-            keys
-        };
-        assert_eq!(keys(&before_payload), keys(&legacy), "v1 payload 顶层键形不变");
-        assert_eq!(keys(&before_payload["current"]), keys(&legacy["current"]), "快照键集合不变");
+        assert_eq!(
+            sorted_json_keys(&before_payload),
+            sorted_json_keys(&legacy),
+            "v1 payload 顶层键形不变"
+        );
+        assert_eq!(
+            sorted_json_keys(&before_payload["current"]),
+            sorted_json_keys(&legacy["current"]),
+            "快照键集合不变"
+        );
 
         // 恢复会话上执行级联删除：仍保持 clean、可保存、可撤销/重做。
         let mut restored = RoadEditor::default();
@@ -11347,8 +11569,11 @@ mod tests {
         let file2 = dir.join("editor_session2.json");
         restored.persist_to(&file2).unwrap();
         let after_payload = crate::editor_persist::read_session(&file2).unwrap().unwrap();
-        assert_eq!(keys(&after_payload), keys(&before_payload));
-        assert_eq!(keys(&after_payload["current"]), keys(&before_payload["current"]));
+        assert_eq!(sorted_json_keys(&after_payload), sorted_json_keys(&before_payload));
+        assert_eq!(
+            sorted_json_keys(&after_payload["current"]),
+            sorted_json_keys(&before_payload["current"])
+        );
         let _ = std::fs::remove_file(net);
         let _ = std::fs::remove_file(file);
         let _ = std::fs::remove_file(file2);
@@ -11485,6 +11710,9 @@ mod tests {
             (EditorCommand::AddCapturePoint, "AddCapturePoint"),
             (EditorCommand::UpdateCapturePoint(1), "UpdateCapturePoint"),
             (EditorCommand::RemoveCapturePoint(1), "RemoveCapturePoint"),
+            (EditorCommand::AddSignalTiming, "AddSignalTiming"),
+            (EditorCommand::UpdateSignalTiming(1), "UpdateSignalTiming"),
+            (EditorCommand::RemoveSignalTiming(1), "RemoveSignalTiming"),
             (EditorCommand::AddGreenbelt, "AddGreenbelt"),
             (EditorCommand::UpdateGreenbelt(1), "UpdateGreenbelt"),
             (EditorCommand::RemoveGreenbelt(1), "RemoveGreenbelt"),
@@ -11695,11 +11923,6 @@ mod tests {
 
     #[test]
     fn restored_session_after_topology_ops_stays_consistent() {
-        let keys = |v: &serde_json::Value| {
-            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
-            keys.sort();
-            keys
-        };
         // (a) v1 样本恢复：所有 15 族均带 pending，非表族操作成功后 pending 集合不变。
         let net = temp_file_with("b4_legacy", &snapshot_all_tables_xml());
         let dir = temp_dir("b4_legacy");
@@ -11733,8 +11956,11 @@ mod tests {
         let file2 = dir.join("editor_session2.json");
         ed.persist_to(&file2).unwrap();
         let payload = crate::editor_persist::read_session(&file2).unwrap().unwrap();
-        assert_eq!(keys(&payload), keys(&legacy));
-        assert_eq!(keys(&payload["current"]), keys(&legacy["current"]));
+        assert_eq!(sorted_json_keys(&payload), sorted_json_keys(&legacy));
+        assert_eq!(
+            sorted_json_keys(&payload["current"]),
+            sorted_json_keys(&legacy["current"])
+        );
         let _ = std::fs::remove_file(net);
         let _ = std::fs::remove_file(file);
         let _ = std::fs::remove_file(file2);
@@ -11774,11 +12000,128 @@ mod tests {
         restored.persist_to(&file4).unwrap();
         let payload = crate::editor_persist::read_session(&file4).unwrap().unwrap();
         let legacy_for_keys = legacy_session();
-        assert_eq!(keys(&payload), keys(&legacy_for_keys));
-        assert_eq!(keys(&payload["current"]), keys(&legacy_for_keys["current"]));
+        assert_eq!(sorted_json_keys(&payload), sorted_json_keys(&legacy_for_keys));
+        assert_eq!(
+            sorted_json_keys(&payload["current"]),
+            sorted_json_keys(&legacy_for_keys["current"])
+        );
         let _ = std::fs::remove_file(net2);
         let _ = std::fs::remove_file(file3);
         let _ = std::fs::remove_file(file4);
         let _ = std::fs::remove_dir(dir2);
+    }
+
+    /// 等值显式整表替换必须无条件重建目标表族草稿（不依赖模型前后差分）。
+    #[test]
+    fn import_signal_timing_equal_value_overwrites_pending_draft_and_saves() {
+        const EQUAL_SIGNAL_XML: &str = r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="3" phaseName="相位3" phaseState="GGR" pedPhaseState="RRG" nxtPhaseState="1" phaseDuration="35" offset="7"/></signalTimings></root>"#;
+        // 前提验证：与夹具等值的导入不改变模型 DTO（差分不含 signal_timings），仍要重建草稿。
+        let p_probe = temp_file_with("equal_signal_probe", &cascade_five_families_xml());
+        let mut probe = RoadEditor::default();
+        probe.open_path(&p_probe).unwrap();
+        let committed = probe
+            .session
+            .as_mut()
+            .unwrap()
+            .commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
+                m.import_signal_timings_xml(EQUAL_SIGNAL_XML)
+            })
+            .expect("等值导入");
+        assert_eq!(committed.value, 1);
+        assert_eq!(
+            committed.changed.families,
+            Vec::<&'static str>::new(),
+            "等值导入不改变模型 DTO（旧实现只看差分就不会刷新草稿）"
+        );
+        assert_eq!(probe.session.as_ref().unwrap().signal_timings[0].offset, "7");
+
+        // 回归：pending 草稿 + 等值导入 ⇒ 草稿重置为模型值，保存不再被阻断。
+        let p = temp_file_with("equal_signal_pending", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().signal_timings[0].offset = "99".into();
+        assert_eq!(
+            ed.session.as_ref().unwrap().unapplied_table_drafts(),
+            vec!["signal_timings"]
+        );
+        let equal_import = temp_file_with("equal_signal_xml", EQUAL_SIGNAL_XML);
+        let outcome = ed.apply_command(EditorCommand::ImportSignalTimingXml(
+            equal_import.to_string_lossy().into_owned(),
+        ));
+        assert!(outcome.history_barrier, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.signal_timings.len(), 1);
+            assert_eq!(
+                s.signal_timings[0].offset, "7",
+                "等值显式替换必须重置该族 pending 草稿"
+            );
+            assert!(s.unapplied_table_drafts().is_empty());
+        }
+        ed.save().expect("等值替换重建草稿后保存成功");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(saved.signal_timings()[0].offset, 7);
+        let _ = std::fs::remove_file(equal_import);
+        let _ = std::fs::remove_file(p_probe);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// 单值显式删除的接任语义（D6）：删除主 RSU / 主干线后前一条有效行接任，
+    /// 草稿被无条件重建为接任行（覆盖 pending，而非旧 GUI 的清空 None）。
+    #[test]
+    fn remove_rsu_and_trunk_line_takeover_overwrites_pending_draft() {
+        let xml = cascade_five_families_xml()
+            .replace(
+                r#"<rsus><rsu rsuName="RSU_9" location="[112.5,30.5]" radius="150.5" rsuNo="9" roadNo="2" status="false"/></rsus>"#,
+                r#"<rsus><rsu rsuName="RSU_A" location="[10.0,20.0]" radius="100.0" rsuNo="1" roadNo="1" status="true"/><rsu rsuName="RSU_B" location="[30.0,40.0]" radius="120.0" rsuNo="2" roadNo="1" status="false"/><rsu rsuName="RSU_B" location="[30.0,40.0]" radius="120.0" rsuNo="2" roadNo="1" status="false"/></rsus>"#,
+            )
+            .replace(
+                r#"<trunkLine trunkNo="6" trunkName="干线6" maxEdgeClo="7" minEdgeClo="8" maxEdgeId="9" minEdgeId="10"/>"#,
+                r#"<trunkLine trunkNo="1" trunkName="干线前" maxEdgeClo="1" minEdgeClo="1" maxEdgeId="2" minEdgeId="2"/><trunkLine trunkNo="2" trunkName="干线后" maxEdgeClo="1" minEdgeClo="1" maxEdgeId="2" minEdgeId="2"/>"#,
+            );
+        let p = temp_file_with("takeover_overwrite", &xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.rsu.as_ref().unwrap().name, "RSU_B");
+            assert_eq!(s.trunk_line.as_ref().unwrap().trunk_name, "干线后");
+        }
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.rsu.as_mut().unwrap().name = "pending".into();
+            s.trunk_line.as_mut().unwrap().trunk_name = "pending".into();
+        }
+        assert_eq!(
+            ed.session.as_ref().unwrap().unapplied_table_drafts(),
+            vec!["rsu", "trunk_line"]
+        );
+        // 末两条 RSU 等值：删主 RSU 后前一条有效行接任，前后 DTO 相等（差分不命中）仍重建草稿。
+        assert!(ed.apply_command(EditorCommand::RemoveRsu).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(
+                s.rsu.as_ref().unwrap().name, "RSU_B",
+                "接任的前一条有效 RSU 进入草稿（非旧 GUI 的清空 None），pending 被覆盖"
+            );
+            assert_eq!(s.model.rsu().unwrap().name, "RSU_B");
+            assert_eq!(s.unapplied_table_drafts(), vec!["trunk_line"]);
+        }
+        // 两条干线：删主干线后前一条接任并重建草稿（覆盖 pending）。
+        assert!(ed.apply_command(EditorCommand::RemoveTrunkLine).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.trunk_line.as_ref().unwrap().trunk_name, "干线前");
+            assert_eq!(s.model.trunk_line().unwrap().trunk_name, "干线前");
+            assert!(s.unapplied_table_drafts().is_empty(), "两个显式替换族草稿均已重建");
+        }
+        ed.save().expect("接任重建草稿后保存成功");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(saved.rsu().unwrap().name, "RSU_B");
+        assert_eq!(saved.trunk_line().unwrap().trunk_name, "干线前");
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(raw.matches("<rsu ").count(), 2, "删掉最后一条有效 rsu，剩 A/B 两条");
+        assert_eq!(raw.matches("<trunkLine ").count(), 1);
+        let _ = std::fs::remove_file(p);
     }
 }
