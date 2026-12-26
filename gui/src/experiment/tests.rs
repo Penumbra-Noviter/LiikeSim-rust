@@ -451,6 +451,101 @@
     }
 
     #[test]
+    fn spawn_failure_sets_failed_diagnostic_and_allows_retry() {
+        let tmp = scratch("exp-spawn-fail");
+        let dir1 = tmp.join("attempt-1");
+        let mut panel = ExperimentPanel::default();
+        panel.config.output_dir = tmp.display().to_string();
+        panel.spawn_failure = Some("模拟线程创建失败".into());
+        let launch1 = helper_launch(&dir1, 1, "progress", "progress", "done");
+        let err = panel.start_launch(launch1, None).unwrap_err();
+        assert!(err.contains("模拟线程创建失败"), "{err}");
+        assert_eq!(panel.state, ExperimentState::Failed);
+        assert!(!panel.state.is_active(), "线程创建失败必须可重试，不得卡在 Queued");
+        assert_eq!(panel.detail, "实验启动失败：模拟线程创建失败");
+        assert_eq!(panel.last_error.as_deref(), Some("模拟线程创建失败"));
+        assert!(panel.runner.is_none());
+        assert!(!dir1.join("plan.json").exists(), "线程未启动不得写计划或产物");
+        // 重试：新 attempt 正常启动并完成。
+        let dir2 = tmp.join("attempt-2");
+        let launch2 = helper_launch(&dir2, 2, "progress", "progress", "done");
+        panel.start_launch(launch2, None).unwrap();
+        assert_eq!(
+            wait_terminal(&mut panel, Duration::from_secs(10)),
+            ExperimentState::Done
+        );
+        assert!(panel.last_error.is_none());
+        assert!(dir2.join("plan.json").is_file());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn channel_disconnect_before_terminal_reports_failure_and_unblocks_retry() {
+        let mut panel = ExperimentPanel::default();
+        // 排队态无事件即断连。
+        let (cmd_tx1, _keep1) = mpsc::channel();
+        let (tx1, rx1) = mpsc::channel();
+        drop(tx1);
+        panel.attempt = 5;
+        panel.state = ExperimentState::Queued;
+        panel.runner = Some(RunnerHandle {
+            cmd_tx: cmd_tx1,
+            event_rx: rx1,
+            join: None,
+        });
+        panel.poll();
+        assert_eq!(panel.state, ExperimentState::Failed);
+        assert!(!panel.state.is_active(), "断连失败必须可重试");
+        assert!(panel.runner.is_none());
+        assert!(
+            panel
+                .last_error
+                .as_deref()
+                .is_some_and(|err| err.contains("通道在终态前断开")),
+            "{:?}",
+            panel.last_error
+        );
+        assert!(panel.detail.contains("断开"));
+
+        // 已收到 Running 后、终态前断连。
+        let (cmd_tx2, _keep2) = mpsc::channel();
+        let (tx2, rx2) = mpsc::channel();
+        tx2.send(ExperimentEvent {
+            attempt: 6,
+            state: ExperimentState::Running,
+            progress: ExperimentProgress::default(),
+            detail: "运行中".into(),
+        })
+        .unwrap();
+        drop(tx2);
+        panel.attempt = 6;
+        panel.state = ExperimentState::Queued;
+        panel.last_error = None;
+        panel.detail.clear();
+        panel.runner = Some(RunnerHandle {
+            cmd_tx: cmd_tx2,
+            event_rx: rx2,
+            join: None,
+        });
+        panel.poll();
+        assert_eq!(panel.state, ExperimentState::Failed);
+        assert!(panel.detail.contains("断开"), "{}", panel.detail);
+        assert!(panel.runner.is_none());
+        assert!(!panel.state.is_active());
+
+        let tmp = scratch("exp-disconnect-retry");
+        let dir = tmp.join("attempt-7");
+        panel
+            .start_launch(helper_launch(&dir, 7, "progress", "progress", "done"), None)
+            .unwrap();
+        assert_eq!(
+            wait_terminal(&mut panel, Duration::from_secs(10)),
+            ExperimentState::Done
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn client_and_demand_seeds_are_validated_and_planned() {
         let mut config = ExperimentConfig::default();
         assert_eq!(config.plan_json("e")["client_seed"], 42);

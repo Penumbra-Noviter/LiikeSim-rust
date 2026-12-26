@@ -674,14 +674,14 @@ impl RunnerHandle {
     fn spawn(
         launch: ExperimentLaunch,
         notify: Option<Arc<dyn Fn() + Send + Sync>>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let join = thread::Builder::new()
             .name("liikesim-experiment".to_string())
             .spawn(move || runner_main(launch, event_tx, cmd_rx, notify))
-            .ok();
-        Self { cmd_tx, event_rx, join }
+            .map_err(|err| format!("创建实验后台线程失败：{err}"))?;
+        Ok(Self { cmd_tx, event_rx, join: Some(join) })
     }
 
     fn cancel(&self) {
@@ -1053,6 +1053,9 @@ pub struct ExperimentPanel {
     pub log_tail: Vec<String>,
     runner: Option<RunnerHandle>,
     next_attempt: u64,
+    /// 测试注入：下一次 `start_launch` 模拟线程创建失败（真实失败路径由 `RunnerHandle::spawn` 返回）。
+    #[cfg(test)]
+    spawn_failure: Option<String>,
 }
 
 impl Default for ExperimentPanel {
@@ -1069,6 +1072,8 @@ impl Default for ExperimentPanel {
             log_tail: Vec::new(),
             runner: None,
             next_attempt: 0,
+            #[cfg(test)]
+            spawn_failure: None,
         }
     }
 }
@@ -1110,13 +1115,30 @@ impl ExperimentPanel {
         self.detail.clear();
         self.log_tail.clear();
         self.last_error = None;
-        self.state = ExperimentState::Queued;
         let notify: Option<Arc<dyn Fn() + Send + Sync>> = ctx.map(|ctx| {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint()) as Arc<dyn Fn() + Send + Sync>
         });
-        self.runner = Some(RunnerHandle::spawn(launch, notify));
+        #[cfg(test)]
+        if let Some(reason) = self.spawn_failure.take() {
+            return self.fail_start(reason);
+        }
+        let runner = match RunnerHandle::spawn(launch, notify) {
+            Ok(runner) => runner,
+            Err(err) => return self.fail_start(err),
+        };
+        self.state = ExperimentState::Queued;
+        self.runner = Some(runner);
         Ok(())
+    }
+
+    /// 启动失败统一收口：进入可重试的终态并保留诊断信息，不留下永久 Queued。
+    fn fail_start(&mut self, err: String) -> Result<(), String> {
+        self.state = ExperimentState::Failed;
+        self.detail = format!("实验启动失败：{err}");
+        self.last_error = Some(err.clone());
+        self.runner = None;
+        Err(err)
     }
 
     pub fn retry(&mut self, ctx: Option<&egui::Context>) -> Result<(), String> {
@@ -1147,9 +1169,17 @@ impl ExperimentPanel {
 
     pub fn poll(&mut self) {
         let mut events = Vec::new();
+        let mut disconnected = false;
         if let Some(runner) = &self.runner {
-            while let Ok(event) = runner.try_recv() {
-                events.push(event);
+            loop {
+                match runner.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
         }
         let mut terminal = false;
@@ -1159,6 +1189,13 @@ impl ExperimentPanel {
             }
         }
         if terminal {
+            self.runner = None;
+        } else if disconnected && !self.state.is_terminal() {
+            let message =
+                "实验后台线程事件通道在终态前断开（线程可能异常退出），未收到终态事件".to_string();
+            self.state = ExperimentState::Failed;
+            self.detail = message.clone();
+            self.last_error = Some(message);
             self.runner = None;
         }
         if let Some(dir) = &self.attempt_dir {
