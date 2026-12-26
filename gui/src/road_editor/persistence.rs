@@ -95,6 +95,7 @@ fn decode_session_payload(
         EditorSession::restored(
             current,
             path,
+            source_hash,
             baseline,
             undo_stack,
             redo_stack,
@@ -103,6 +104,22 @@ fn decode_session_payload(
         undo,
         redo,
     ))
+}
+
+impl EditorSession {
+    /// 确认磁盘上的路网文件仍与当前会话所基于的版本一致；不一致或读不到时拒绝原地保存。
+    pub(super) fn ensure_source_unchanged(&self) -> Result<(), String> {
+        match crate::editor_persist::file_fingerprint(&self.path) {
+            Ok(current) if current == self.source_hash => Ok(()),
+            Ok(_) => Err(format!(
+                "路网文件已被外部修改，已阻止覆盖新版：{}；请另存为新路径或重新载入",
+                self.path.display()
+            )),
+            Err(err) => Err(format!(
+                "无法确认路网文件是否被外部修改（{err}）；已阻止原地保存，请另存为新路径或重新载入"
+            )),
+        }
+    }
 }
 
 impl RoadEditor {
@@ -149,8 +166,10 @@ impl RoadEditor {
     /// 把当前会话序列化写入指定文件（ADR-19 payload）。
     ///
     /// payload 顶层键：`version` / `path` / `source_hash` / `model_dirty` / `baseline` / `current` /
-    /// `undo` / `redo`。`source_hash` 是会话路网文件当前字节的 FNV-1a 64 hex：读不到文件、
-    /// 栈深超 [`MAX_UNDO_STEPS`] 都返回中文 `Err`（不写半截文件）。
+    /// `undo` / `redo`。`source_hash` 是当前会话所基于的路网文件版本指纹（FNV-1a 64 hex，
+    /// 打开/保存/恢复时记录），不是写盘瞬间重读的磁盘指纹：磁盘文件在会话期间被外部修改时，
+    /// 快照仍保留旧版本指纹，恢复与原地保存都会据它拒绝覆盖新版。栈深超 [`MAX_UNDO_STEPS`]
+    /// 返回中文 `Err`（不写半截文件）。
     pub fn persist_to(&self, file: &Path) -> Result<(), String> {
         let Some(session) = self.session.as_ref() else {
             return Err("尚未打开路网".into());
@@ -162,7 +181,7 @@ impl RoadEditor {
                 session.redo_stack.len()
             ));
         }
-        let source_hash = crate::editor_persist::file_fingerprint(&session.path)?;
+        let source_hash = session.source_hash.clone();
         let mut payload = serde_json::Map::new();
         payload.insert(
             "version".to_string(),

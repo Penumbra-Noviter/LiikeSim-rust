@@ -1137,6 +1137,8 @@ macro_rules! snapshot_families {
         struct EditorSession {
             model: NetworkEditModel,
             path: PathBuf,
+            /// 当前模型所基于的路网文件指纹（打开/保存/恢复时采集）；原地保存与恢复均按它识别外部修改。
+            source_hash: String,
             routes: Vec<RouteRow>,
             lanes: Vec<LaneRow>,
             nodes: Vec<NodeRow>,
@@ -1187,6 +1189,7 @@ macro_rules! snapshot_families {
         impl EditorSession {
             fn open(path: &Path) -> Result<Self, String> {
                 let model = NetworkEditModel::from_file(path)?;
+                let source_hash = crate::editor_persist::file_fingerprint(path)?;
                 let routes: Vec<RouteRow> = model
                     .routes()
                     .iter()
@@ -1244,6 +1247,7 @@ macro_rules! snapshot_families {
                 Ok(Self {
                     model,
                     path: path.to_path_buf(),
+                    source_hash,
                     routes,
                     lanes,
                     nodes,
@@ -1278,6 +1282,7 @@ macro_rules! snapshot_families {
             fn restored(
                 current: EditorSnapshot,
                 path: PathBuf,
+                source_hash: String,
                 baseline: EditorSnapshot,
                 undo_stack: Vec<EditorSnapshot>,
                 redo_stack: Vec<EditorSnapshot>,
@@ -1287,6 +1292,7 @@ macro_rules! snapshot_families {
                 Self {
                     model: current.model,
                     path,
+                    source_hash,
                     routes: current.routes,
                     lanes: current.lanes,
                     nodes: current.nodes,
@@ -2729,10 +2735,12 @@ impl EditorSession {
     }
 
     fn save(&mut self) -> Result<PathBuf, String> {
+        self.ensure_source_unchanged()?;
         self.ensure_table_drafts_applied()?;
         self.apply_drafts()?;
         let path = self.path.clone();
         self.model.save_and_validate(&path)?;
+        self.source_hash = crate::editor_persist::file_fingerprint(&path)?;
         self.draft_dirty = false;
         self.restored_dirty = false;
         self.reset_history();
@@ -2748,6 +2756,7 @@ impl EditorSession {
         self.apply_drafts()?;
         let path = PathBuf::from(target);
         self.model.save_and_validate(&path)?;
+        self.source_hash = crate::editor_persist::file_fingerprint(&path)?;
         self.path = path.clone();
         self.draft_dirty = false;
         self.restored_dirty = false;
@@ -10468,7 +10477,8 @@ mod tests {
         assert_eq!(empty.flush_persistence(1.0), None);
         assert_eq!(empty.flush_persistence_now(), None);
 
-        // 路网文件在写盘前被删 ⇒ `persist_to` 报错且不落盘（`source_hash` 读不到）。
+        // 路网文件在写盘前被删 ⇒ `persist_to` 仍写出快照（`source_hash` 是打开时记录的版本，
+        // 不再在写盘瞬间重读磁盘），但恢复时因路网缺失被丢弃。
         let net = temp_file_with("persist_edges_net", &snapshot_all_tables_xml());
         let mut ed = RoadEditor::default();
         ed.open_path(&net).unwrap();
@@ -10482,9 +10492,16 @@ mod tests {
             ed.error
         );
         let _ = std::fs::remove_file(&net);
-        let err = ed.persist_to(&file).unwrap_err();
-        assert!(err.contains("读取路网文件失败"), "{err}");
-        assert!(!file.exists(), "指纹读不到时不得写出会话文件");
+        ed.persist_to(&file).unwrap();
+        assert!(file.is_file(), "快照仍可落盘，恢复时再按磁盘状态校验");
+        let mut missing = RoadEditor::default();
+        match missing.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("已变化或不可用"), "{reason}")
+            }
+            other => panic!("路网缺失应 Discarded：{other:?}"),
+        }
+        assert!(!file.exists());
 
         // 合法 payload 改造：`path` 缺失 / 为空 ⇒ Discarded + 文件被删。
         let net2 = temp_file_with("persist_edges_net2", &snapshot_all_tables_xml());
@@ -10544,6 +10561,113 @@ mod tests {
         assert!(fresh.path().is_none());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net2);
+    }
+
+    /// 外部修改发生在会话快照之前：快照必须仍记录打开时的路网指纹，
+    /// 恢复不得吞并新版，原地保存拒绝覆盖，草稿可另存到新路径。
+    #[test]
+    fn external_edit_before_snapshot_blocks_restore_and_in_place_save() {
+        let original = snapshot_all_tables_xml();
+        let external = format!("{original}<!-- 快照前外部修改 -->");
+        let net = temp_file_with("external_before_snapshot", &original);
+        let dir = temp_dir("external_before_snapshot");
+        let file = dir.join("editor_session.json");
+
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(ed
+            .apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 })
+            .mutated);
+        std::fs::write(&net, &external).unwrap();
+        ed.persist_to(&file).unwrap();
+
+        let mut fresh = RoadEditor::default();
+        match fresh.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("已变化或不可用"), "{reason}");
+            }
+            other => panic!("快照前的外部修改不得被旧快照吞并：{other:?}"),
+        }
+        assert!(fresh.path().is_none(), "冲突恢复不得安装会话");
+        assert!(!file.exists(), "冲突会话文件必须清理");
+
+        let err = ed.save().unwrap_err();
+        assert!(err.contains("外部"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&net).unwrap(),
+            external,
+            "原地保存不得覆盖外部新版"
+        );
+        assert!(ed.dirty(), "保存被拒后草稿必须保留");
+        assert!(ed.can_undo(), "保存被拒后撤销历史必须保留");
+
+        let draft = dir.join("draft.xml");
+        ed.save_as_to(draft.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&net).unwrap(),
+            external,
+            "另存不得触碰原路网"
+        );
+        assert!(draft.is_file(), "草稿必须能另存为新文件");
+        assert_ne!(std::fs::read(&draft).unwrap(), external.as_bytes());
+        // 另存成功后会话基于新文件，再改再保存不再误报冲突。
+        assert!(ed
+            .apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 })
+            .mutated);
+        assert_eq!(ed.save().unwrap(), draft);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// 外部修改发生在会话快照之后：恢复拒绝；已恢复与原编辑器都不得原地覆盖新版；
+    /// 草稿仍可另存。
+    #[test]
+    fn external_edit_after_snapshot_blocks_restore_and_in_place_save() {
+        let original = snapshot_all_tables_xml();
+        let external = format!("{original}<!-- 快照后外部修改 -->");
+        let net = temp_file_with("external_after_snapshot", &original);
+        let dir = temp_dir("external_after_snapshot");
+        let file = dir.join("editor_session.json");
+
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        assert!(ed
+            .apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 })
+            .mutated);
+        ed.persist_to(&file).unwrap();
+
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { .. }
+        ));
+        std::fs::write(&net, &external).unwrap();
+
+        let mut after = RoadEditor::default();
+        match after.restore_from(&file) {
+            RestoreOutcome::Discarded(reason) => {
+                assert!(reason.contains("已变化或不可用"), "{reason}");
+            }
+            other => panic!("快照后的外部修改必须拒绝恢复：{other:?}"),
+        }
+        assert!(after.path().is_none());
+
+        for editor in [&mut ed, &mut restored] {
+            let err = editor.save().unwrap_err();
+            assert!(err.contains("外部"), "{err}");
+            assert_eq!(
+                std::fs::read_to_string(&net).unwrap(),
+                external,
+                "原地保存不得覆盖外部新版"
+            );
+            assert!(editor.dirty(), "保存被拒后草稿必须保留");
+        }
+        let draft = dir.join("restored_draft.xml");
+        restored.save_as_to(draft.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(&net).unwrap(), external);
+        assert!(draft.is_file());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
     }
 
     /// T-956（批次 198 Q1 变异补漏）：`snapshot_families!` 的 `[ui ...]` 字段表生成
