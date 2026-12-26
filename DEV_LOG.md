@@ -19,6 +19,12 @@
 - **T-1072 测试**：`car_route_marker_and_canvas_pick_go_through_gateway_with_unchanged_behavior`（A11；含无变化 noop 不压撤销、同族静态子行 pending 原文保留、起点/终点画布选线与 volume 重分配）；既有 marker/canvas 回归全绿；GUI 343 → 344 passed。
 - **T-1072 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 344 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（去草稿行字段同步 → A11 红；去 noop 守卫 → A11 红；跳过新建父草稿行 push → A11 红）；实测人写 `+259/−155`（`-w` 同，搬移 0；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1072.md`）。
 
+**T-1071 实现**（表族/车辆路径行级命令接入网关 + 全局干净草稿不变式）
+- 宏生成 12 个 list 族 `$l_oa/$l_ou/$l_or` 与 2 个 single 族 `$s_oa/$s_ou` 的模型写改走 `commit_model(Direct, None, …)` + 原有行级配对（add push 表单原文 / remove 删行 / update 保留行原文；不重建整族）；手写 `add/update/remove_car_route`、`add/update/remove_static_car_route` 同样改走网关；`update_car_route` 的父子编号级联与 `car_route_pick_parent` 补丁保留。
+- 至此非测试区 `self.model =` 仅剩网关与 `restore` 两处；全部模型变更（表族 CRUD/车辆路径手工方法/非表族写入口）均经 `commit_model`。
+- **T-1071 测试**（新 4 条，GUI 344 → 348 passed）：`every_model_mutating_command_keeps_table_drafts_consistent`（B1；源码扫描门禁 + 50 条命令矩阵 + 连接器四命令）、`manual_car_route_commands_preserve_pending_sibling_rows`（B2）、`family_command_single_value_overwrite_and_raw_text`（B3）、`restored_session_after_topology_ops_stays_consistent`（B4；v1 样本恢复 pending 集合不变 + 恢复态级联拒绝/应用/保存 + v1 键形）。
+- **T-1071 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 348 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（宏 list 新增保留 `self.model` 直写 → B1 源码门禁红；手写车辆路径更新保留 `self.model` 直写 → B1 源码门禁红；`$l_or` 漏删草稿行 → B1 矩阵 `RemoveNmv` 红）；实测 `gui/src/road_editor.rs` +387/−15（整票 +394/−16，`-w` 同，搬移 0；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1071.md`）。
+
 ## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
 
 基线 `74addd3`；提交见 `git log --grep T-1068`（T-1069 见其 commit）。

@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1071 | 表族/车辆路径行级命令接入网关 + 全局干净草稿不变式 | 🔄 进行中 | TD-308 / 架构审查 C3（中） | GUI/编辑器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -28,6 +27,7 @@
 |---|---|
 | T-1070 | `EditorSession::commit_model(apply, sync, op)` 单一模型写网关（模型副本原子提交 + 模型前后差分 `ChangedTables` + 受影响表族刷新/pending 守卫）；宏 `@changed` 与 `refresh_changed_families`/`changed_families`/`pending_changed_families`；迁移 13 处非表族写入（apply_drafts/车道数/连接器新增删除重建与节点生成/拓扑三法/应急/ RSU/干线/配时导入）；D1 受影响族 pending 拒绝、D2 未受影响族 pending 保留、D3 应急写线原子化、D4 副本本地回滚、D5 简单节点拖动不重建表族；提交见 `git log --grep T-1070`；拆票至 T-1072（RoadEditor 直写，见 spec 修订日志） |
 | T-1072 | 自 T-1070 拆出：`EditorSession::update_car_route_marker` / `pick_car_route_endpoint` 接入网关，`RoadEditor::move_car_route_marker` / `canvas_pick_car_route` 只做校验/快照/消息/撤销（外层回滚与错误串不变，同族其它行 pending 原文保留）；提交见 `git log --grep T-1072` |
+| T-1071 | 宏生成 15 族 list/single CRUD 与手写 `car_routes`/static 六个方法改走 `commit_model(Direct, None, …)` + 行级配对（不重建整族、保留原文与同族 pending）；B1 命令矩阵（50+ 条命令后 `unapplied_table_drafts()` 空）+ 源码门禁（`self.model =` 仅网关/restore，无 `.model.<写方法>` 直调）、B2 手动车辆路径保留 pending 兄弟行、B3 单值族原文/错误串/撤销重做、B4 恢复态一致性与 v1 形状；提交见 `git log --grep T-1071` |
 
 ### 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（架构审查候选 2）
 

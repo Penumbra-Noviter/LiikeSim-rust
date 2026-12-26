@@ -851,7 +851,9 @@ macro_rules! snapshot_families {
                 $(
                     fn $l_oa(&mut self) -> Result<(), String> {
                         let edit = self.$form.parse()?;
-                        self.model.$l_ma(edit)?;
+                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                            m.$l_ma(edit)
+                        })?;
                         self.$table.push(self.$form.clone());
                         Ok(())
                     }
@@ -862,11 +864,16 @@ macro_rules! snapshot_families {
                             .get(index)
                             .ok_or_else(|| format!("{}索引越界: {index}", $l_label))?
                             .parse()?;
-                        self.model.$l_mu(index, edit)
+                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                            m.$l_mu(index, edit)
+                        })
+                        .map(|_| ())
                     }
 
                     fn $l_or(&mut self, index: usize) -> Result<(), String> {
-                        self.model.$l_mr(index)?;
+                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                            m.$l_mr(index)
+                        })?;
                         self.$table.remove(index);
                         Ok(())
                     }
@@ -874,7 +881,9 @@ macro_rules! snapshot_families {
                 $(
                     fn $s_oa(&mut self) -> Result<(), String> {
                         let edit = self.$form.parse()?;
-                        self.model.$s_oa(edit)?;
+                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                            m.$s_oa(edit)
+                        })?;
                         self.$table = Some(self.$form.clone());
                         Ok(())
                     }
@@ -885,7 +894,10 @@ macro_rules! snapshot_families {
                             .as_ref()
                             .ok_or_else(|| $s_absent.to_string())?
                             .parse()?;
-                        self.model.$s_ou(edit)
+                        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                            m.$s_ou(edit)
+                        })
+                        .map(|_| ())
                     }
                 )?
                 $(
@@ -2831,7 +2843,9 @@ impl EditorSession {
 
     fn add_car_route(&mut self) -> Result<(), String> {
         let edit = self.new_car_route.parse()?;
-        self.model.add_car_route(edit.clone())?;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.add_car_route(edit.clone())
+        })?;
         self.car_routes.push(CarRouteRow::from_edit(&edit, &[]));
         Ok(())
     }
@@ -2848,8 +2862,10 @@ impl EditorSession {
             .get(index)
             .ok_or_else(|| format!("车辆路径索引越界: {index}"))?
             .car_route_no;
-        self.model.update_car_route(index, edit)?;
-        let new_no = self.model.car_routes()[index].car_route_no;
+        let new_no = edit.car_route_no;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.update_car_route(index, edit)
+        })?;
         let row = &mut self.car_routes[index];
         row.car_route_no = new_no.to_string();
         if old_no != new_no {
@@ -2866,7 +2882,9 @@ impl EditorSession {
 
     fn remove_car_route(&mut self, index: usize) -> Result<(), String> {
         let removed_no = self.model.car_routes().get(index).map(|route| route.car_route_no);
-        self.model.remove_car_route(index)?;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.remove_car_route(index)
+        })?;
         self.car_routes.remove(index);
         if removed_no.is_some() && self.car_route_pick_parent == removed_no {
             self.car_route_pick_parent = None;
@@ -2889,8 +2907,9 @@ impl EditorSession {
             .clone();
         new_row.car_route_no = parent_no.to_string();
         let edit = new_row.parse()?;
-        self.model
-            .add_static_car_route(car_route_index, edit)?;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.add_static_car_route(car_route_index, edit)
+        })?;
         self.car_routes[car_route_index].statics.push(new_row);
         Ok(())
     }
@@ -2906,8 +2925,10 @@ impl EditorSession {
             .and_then(|row| row.statics.get(static_index))
             .ok_or_else(|| format!("静态路径索引越界: 父 {car_route_index} # {static_index}"))?
             .parse()?;
-        self.model
-            .update_static_car_route(car_route_index, static_index, edit)
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.update_static_car_route(car_route_index, static_index, edit)
+        })
+        .map(|_| ())
     }
 
     fn remove_static_car_route(
@@ -2915,8 +2936,9 @@ impl EditorSession {
         car_route_index: usize,
         static_index: usize,
     ) -> Result<(), String> {
-        self.model
-            .remove_static_car_route(car_route_index, static_index)?;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.remove_static_car_route(car_route_index, static_index)
+        })?;
         self.car_routes[car_route_index].statics.remove(static_index);
         Ok(())
     }
@@ -11408,5 +11430,355 @@ mod tests {
             assert_eq!(s.car_routes[1].statics[0].volume, "100");
         }
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn every_model_mutating_command_keeps_table_drafts_consistent() {
+        // 源码门禁：非测试区模型写只在网关（`self.model =` 仅网关与 restore），无 `.model.<写方法>` 直调。
+        let compact = compact_production_source();
+        assert_eq!(compact.matches("self.model=").count(), 2, "模型赋值只允许网关与 restore");
+        for pattern in [
+            ".model.add_",
+            ".model.update_",
+            ".model.remove_",
+            ".model.set_lane_num",
+            ".model.move_node_linked",
+            ".model.rebuild_connectors",
+            ".model.generate_node_connectors",
+            ".model.import_signal",
+            ".model.apply_",
+            ".model.$l_ma(",
+            ".model.$l_mu(",
+            ".model.$l_mr(",
+            ".model.$s_oa(",
+            ".model.$s_ou(",
+        ] {
+            assert!(!compact.contains(pattern), "模型写必须经网关: {pattern}");
+        }
+
+        // 命令矩阵：干净会话上每条模型变更命令后表族草稿必须仍与模型一致。
+        let p = temp_file_with("cmd_matrix", &snapshot_all_tables_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let import = temp_file_with(
+            "cmd_matrix_signal",
+            r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="9" phaseName="M" phaseState="G" nxtPhaseState="1" phaseDuration="10" offset="0"/></signalTimings></root>"#,
+        );
+        let import_path = import.to_string_lossy().into_owned();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_car_route.car_route_no = "8".into();
+            s.new_car_route.cr_name = "矩阵新增".into();
+            s.new_ped_input.area_id = "2".into();
+        }
+        ed.new_route.road_no = "3".into();
+        ed.new_route.name = "矩阵路段".into();
+        ed.new_route.lane_num = "1".into();
+        ed.new_route.geom = "[200,0,0;250,0,0]".into();
+        let commands: Vec<(EditorCommand, &str)> = vec![
+            (EditorCommand::AddNmv, "AddNmv"),
+            (EditorCommand::UpdateNmv(1), "UpdateNmv"),
+            (EditorCommand::RemoveNmv(1), "RemoveNmv"),
+            (EditorCommand::AddCarInput, "AddCarInput"),
+            (EditorCommand::UpdateCarInput(1), "UpdateCarInput"),
+            (EditorCommand::RemoveCarInput(1), "RemoveCarInput"),
+            (EditorCommand::AddCapturePoint, "AddCapturePoint"),
+            (EditorCommand::UpdateCapturePoint(1), "UpdateCapturePoint"),
+            (EditorCommand::RemoveCapturePoint(1), "RemoveCapturePoint"),
+            (EditorCommand::AddGreenbelt, "AddGreenbelt"),
+            (EditorCommand::UpdateGreenbelt(1), "UpdateGreenbelt"),
+            (EditorCommand::RemoveGreenbelt(1), "RemoveGreenbelt"),
+            (EditorCommand::AddTransect, "AddTransect"),
+            (EditorCommand::UpdateTransect(1), "UpdateTransect"),
+            (EditorCommand::RemoveTransect(1), "RemoveTransect"),
+            (EditorCommand::AddQueueCounter, "AddQueueCounter"),
+            (EditorCommand::UpdateQueueCounter(1), "UpdateQueueCounter"),
+            (EditorCommand::RemoveQueueCounter(1), "RemoveQueueCounter"),
+            (EditorCommand::AddExpectedSpeed, "AddExpectedSpeed"),
+            (EditorCommand::UpdateExpectedSpeed(1), "UpdateExpectedSpeed"),
+            (EditorCommand::RemoveExpectedSpeed(1), "RemoveExpectedSpeed"),
+            (EditorCommand::AddPedArea, "AddPedArea"),
+            (EditorCommand::UpdatePedArea(1), "UpdatePedArea"),
+            (EditorCommand::RemovePedArea(1), "RemovePedArea"),
+            (EditorCommand::AddPedInput, "AddPedInput"),
+            (EditorCommand::UpdatePedInput(1), "UpdatePedInput"),
+            (EditorCommand::RemovePedInput(1), "RemovePedInput"),
+            (EditorCommand::AddZebraCrossing, "AddZebraCrossing"),
+            (EditorCommand::UpdateZebraCrossing(1), "UpdateZebraCrossing"),
+            (EditorCommand::RemoveZebraCrossing(1), "RemoveZebraCrossing"),
+            (EditorCommand::AddDroneRoute, "AddDroneRoute"),
+            (EditorCommand::UpdateDroneRoute(1), "UpdateDroneRoute"),
+            (EditorCommand::RemoveDroneRoute(1), "RemoveDroneRoute"),
+            (EditorCommand::AddCarRoute, "AddCarRoute"),
+            (EditorCommand::UpdateCarRoute(1), "UpdateCarRoute"),
+            (EditorCommand::RemoveCarRoute(1), "RemoveCarRoute"),
+            (EditorCommand::AddStaticCarRoute(0), "AddStaticCarRoute"),
+            (EditorCommand::UpdateStaticCarRoute(0, 1), "UpdateStaticCarRoute"),
+            (EditorCommand::RemoveStaticCarRoute(0, 1), "RemoveStaticCarRoute"),
+            (EditorCommand::UpdateRsu, "UpdateRsu"),
+            (EditorCommand::RemoveRsu, "RemoveRsu"),
+            (EditorCommand::AddRsu, "AddRsu"),
+            (EditorCommand::UpdateTrunkLine, "UpdateTrunkLine"),
+            (EditorCommand::RemoveTrunkLine, "RemoveTrunkLine"),
+            (EditorCommand::AddTrunkLine, "AddTrunkLine"),
+            (EditorCommand::ImportSignalTimingXml(import_path), "ImportSignalTimingXml"),
+            (EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }, "ChangeLaneNum"),
+            (EditorCommand::ToggleEmergency(0), "ToggleEmergency"),
+            (EditorCommand::AddRoute, "AddRoute"),
+            (EditorCommand::ConfirmRemoveRoute(3), "ConfirmRemoveRoute"),
+        ];
+        for (command, label) in commands {
+            let outcome = ed.apply_command(command);
+            assert!(outcome.mutated, "{label}: {:?}", ed.error);
+            assert_eq!(
+                ed.session.as_ref().unwrap().unapplied_table_drafts(),
+                Vec::<&'static str>::new(),
+                "{label} 后草稿必须与模型一致"
+            );
+        }
+        ed.save().expect("矩阵执行后保存成功");
+
+        // 连接器四命令（含 GenerateNodeConnectors）同样保持干净。
+        let conn_xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/><route roadNo="2" laneNum="2" width="7.0" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/></lanes><connectors><connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="1" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/></connectors></root>"#;
+        let p2 = temp_file_with("cmd_matrix_conn", conn_xml);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        ed2.session.as_mut().unwrap().new_connector = ["1".into(), "2".into(), "2".into(), "2".into()];
+        for (command, label) in [
+            (EditorCommand::AddConnector, "AddConnector"),
+            (EditorCommand::RebuildConnectors, "RebuildConnectors"),
+        ] {
+            let outcome = ed2.apply_command(command);
+            assert!(outcome.mutated, "{label}: {:?}", ed2.error);
+            assert!(ed2.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        }
+        {
+            let s = ed2.session.as_mut().unwrap();
+            s.selected_connector = Some(0);
+        }
+        assert!(ed2.apply_command(EditorCommand::GenerateNodeConnectors).mutated, "{:?}", ed2.error);
+        assert!(ed2.apply_command(EditorCommand::RemoveConnector).mutated, "{:?}", ed2.error);
+        assert!(ed2.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        for file in [p, p2, import] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[test]
+    fn manual_car_route_commands_preserve_pending_sibling_rows() {
+        let p = temp_file_with("b2_car_routes", &snapshot_all_tables_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_car_route.car_route_no = "5".into();
+            s.new_car_route.cr_name = "第二路径".into();
+            s.add_car_route().expect("新增第二父");
+            s.car_routes[1].cr_name = "pending-sibling".into();
+            assert_eq!(s.unapplied_table_drafts(), vec!["car_routes"]);
+        }
+        // 对第 0 行改位置 + 父编号重命名（静态子行级联与 pick_parent 跟随）。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_routes[0].location = "9.5".into();
+            s.car_routes[0].car_route_no = "7".into();
+            s.car_route_pick_parent = Some(4);
+        }
+        assert!(ed.apply_command(EditorCommand::UpdateCarRoute(0)).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.car_routes()[0].car_route_no, 7);
+            assert_eq!(s.model.car_routes()[0].location, 9.5);
+            assert_eq!(s.model.static_car_routes(0).unwrap()[0].car_route_no, 7);
+            assert_eq!(s.car_routes[0].statics[0].car_route_no, "7");
+            assert_eq!(s.car_route_pick_parent, Some(7));
+            assert_eq!(s.car_routes[1].cr_name, "pending-sibling", "兄弟行 pending 原文保留");
+            assert_eq!(s.unapplied_table_drafts(), vec!["car_routes"]);
+        }
+        // AddStaticCarRoute / AddCarRoute / RemoveStaticCarRoute 均不触碰兄弟行 pending。
+        assert!(ed.apply_command(EditorCommand::AddStaticCarRoute(0)).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_car_route.car_route_no = "8".into();
+            s.new_car_route.cr_name = "第三路径".into();
+        }
+        assert!(ed.apply_command(EditorCommand::AddCarRoute).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::RemoveStaticCarRoute(0, 0)).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.car_routes.len(), 3);
+            assert_eq!(s.car_routes[1].cr_name, "pending-sibling");
+            assert_eq!(s.unapplied_table_drafts(), vec!["car_routes"]);
+        }
+        // 保存仍按原规则阻断；应用后成功。
+        let err = ed.save().unwrap_err();
+        assert_eq!(err, "存在未应用的表格草稿（car_routes）；请先点击行内「应用」或撤销后再保存");
+        assert!(ed.apply_command(EditorCommand::UpdateCarRoute(1)).mutated, "{:?}", ed.error);
+        assert!(ed.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        ed.save().expect("应用 pending 行后保存成功");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(saved.car_routes().len(), 3);
+        assert_eq!(saved.car_routes()[1].cr_name, "pending-sibling");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn family_command_single_value_overwrite_and_raw_text() {
+        let p = temp_file_with("b3_single", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let start = ed.session.as_ref().unwrap().snapshot();
+        // 无 RSU 时 UpdateRsu 报错串原样、无变更。
+        let outcome = ed.apply_command(EditorCommand::UpdateRsu);
+        assert!(!outcome.mutated);
+        assert_eq!(ed.error.as_deref(), Some("当前路网没有 RSU"));
+        // AddRsu：表单原文保留在草稿行（数字不规范化）。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.new_rsu.name = "RSU_A".into();
+            s.new_rsu.rsu_no = "3".into();
+            s.new_rsu.radius = "3.50".into();
+            s.new_rsu.x = "12.5".into();
+            s.new_rsu.y = "6.25".into();
+        }
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.rsu.as_ref().unwrap().radius, "3.50", "表单原文保留");
+            assert_eq!(s.model.rsu().unwrap().radius, 3.5);
+            assert!(s.unapplied_table_drafts().is_empty());
+        }
+        // UpdateRsu：行原文保留（改 x 为 "7.50"），模型取值生效。
+        ed.session.as_mut().unwrap().rsu.as_mut().unwrap().x = "7.50".into();
+        assert!(ed.apply_command(EditorCommand::UpdateRsu).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.rsu.as_ref().unwrap().x, "7.50");
+            assert_eq!(s.model.rsu().unwrap().x, 7.5);
+            assert!(s.unapplied_table_drafts().is_empty());
+        }
+        let lines = ed.diff_lines();
+        assert!(lines.iter().any(|l| l.contains("RSU 新增: 名称\"RSU_A\"")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("位置[7.5,6.25]")), "{lines:?}");
+        // 撤销/重做恢复草稿原文。
+        ed.session.as_mut().unwrap().push_undo(start);
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.rsu.is_none() && s.model.rsu().is_none());
+        }
+        assert!(ed.redo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.rsu.as_ref().unwrap().name, "RSU_A");
+            assert_eq!(s.rsu.as_ref().unwrap().x, "7.50");
+            assert!(s.unapplied_table_drafts().is_empty());
+        }
+        // 单值族干线：无干线时 Update 报错原串，新增/删除走 None 语义。
+        let outcome = ed.apply_command(EditorCommand::UpdateTrunkLine);
+        assert!(!outcome.mutated);
+        assert_eq!(ed.error.as_deref(), Some("当前路网没有 trunkLine"));
+        assert!(ed.apply_command(EditorCommand::AddTrunkLine).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.trunk_line().unwrap().trunk_name, "干线");
+            assert!(s.trunk_line.is_some());
+            assert!(s.unapplied_table_drafts().is_empty());
+        }
+        assert!(ed.apply_command(EditorCommand::RemoveTrunkLine).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.trunk_line.is_none() && s.model.trunk_line().is_none());
+        }
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn restored_session_after_topology_ops_stays_consistent() {
+        let keys = |v: &serde_json::Value| {
+            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        // (a) v1 样本恢复：所有 15 族均带 pending，非表族操作成功后 pending 集合不变。
+        let net = temp_file_with("b4_legacy", &snapshot_all_tables_xml());
+        let dir = temp_dir("b4_legacy");
+        let file = dir.join("editor_session.json");
+        let mut legacy = legacy_session();
+        legacy["path"] = net.to_string_lossy().into_owned().into();
+        std::fs::write(&file, legacy.to_string()).unwrap();
+        let mut ed = RoadEditor::default();
+        assert_eq!(ed.restore_from(&file), RestoreOutcome::Restored { undo: 1, redo: 1 });
+        let pending_before = ed.session.as_ref().unwrap().unapplied_table_drafts();
+        assert!(pending_before.contains(&"car_routes"), "{pending_before:?}");
+        let before = ed.session.as_ref().unwrap().snapshot().to_json();
+        let outcome = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 });
+        assert!(outcome.mutated, "{:?}", ed.error);
+        assert_eq!(
+            ed.session.as_ref().unwrap().unapplied_table_drafts(),
+            pending_before,
+            "非表族操作保留既有 pending 集合"
+        );
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), before);
+        assert_eq!(ed.session.as_ref().unwrap().unapplied_table_drafts(), pending_before);
+        let err = ed.save().unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "存在未应用的表格草稿（{}）；请先点击行内「应用」或撤销后再保存",
+                pending_before.join("、")
+            )
+        );
+        let file2 = dir.join("editor_session2.json");
+        ed.persist_to(&file2).unwrap();
+        let payload = crate::editor_persist::read_session(&file2).unwrap().unwrap();
+        assert_eq!(keys(&payload), keys(&legacy));
+        assert_eq!(keys(&payload["current"]), keys(&legacy["current"]));
+        let _ = std::fs::remove_file(net);
+        let _ = std::fs::remove_file(file);
+        let _ = std::fs::remove_file(file2);
+        let _ = std::fs::remove_dir(dir);
+
+        // (b) 恢复态带受影响族 pending：级联拒绝 → 应用后级联成功并保存。
+        let net2 = temp_file_with("b4_pending", &cascade_five_families_xml());
+        let dir2 = temp_dir("b4_pending");
+        let file3 = dir2.join("editor_session.json");
+        {
+            let mut ed2 = RoadEditor::default();
+            ed2.open_path(&net2).unwrap();
+            ed2.session.as_mut().unwrap().car_inputs[0].volume = "400".into();
+            ed2.persist_to(&file3).unwrap();
+        }
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&file3),
+            RestoreOutcome::Restored { .. }
+        ));
+        let before3 = restored.session.as_ref().unwrap().snapshot().to_json();
+        let outcome = restored.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(!outcome.mutated);
+        assert!(restored
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("未应用") && e.contains("car_inputs")), "{:?}", restored.error);
+        assert_eq!(restored.session.as_ref().unwrap().snapshot().to_json(), before3);
+        assert!(restored.apply_command(EditorCommand::UpdateCarInput(0)).mutated, "{:?}", restored.error);
+        assert!(restored.apply_command(EditorCommand::ConfirmRemoveRoute(1)).mutated, "{:?}", restored.error);
+        assert!(restored.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        restored.save().expect("恢复态应用 pending 后级联并保存");
+        let saved = NetworkEditModel::from_file(&net2).unwrap();
+        assert!(saved.routes().iter().all(|r| r.road_no != 1));
+        assert!(saved.car_inputs().is_empty());
+        let file4 = dir2.join("editor_session2.json");
+        restored.persist_to(&file4).unwrap();
+        let payload = crate::editor_persist::read_session(&file4).unwrap().unwrap();
+        let legacy_for_keys = legacy_session();
+        assert_eq!(keys(&payload), keys(&legacy_for_keys));
+        assert_eq!(keys(&payload["current"]), keys(&legacy_for_keys["current"]));
+        let _ = std::fs::remove_file(net2);
+        let _ = std::fs::remove_file(file3);
+        let _ = std::fs::remove_file(file4);
+        let _ = std::fs::remove_dir(dir2);
     }
 }
