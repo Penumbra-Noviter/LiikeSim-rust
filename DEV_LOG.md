@@ -10,7 +10,7 @@
 
 **独立复核**　18 份行程 `config.json` 的 `exe_sha256` 均等于实际 `trip_observe.exe`，6 份在线 `config.json` 的 `build.exe_sha256` 均等于实际 `liikesim-rs.exe`；6 份在线 `windows.jsonl` 各 114 窗，`policy_runner.py --replay-log` 六份 `ok=True`、0 不匹配，`control_policy.replay_decisions` 独立复算无差异；行程 `schedule.json` 与 `schedule_from_policy_log` 重建结果一致，`source_policy_log` 指向对应在线日志。9 个场景路网字节由原始 highM 经 `sweep.scenario_net` 重算，SHA256 与运行目录 `sc<id>.xml` / `net_sha256` 一致；场景定义、六项有效 carInput 量与双种子均与预注册清单一致，在线客户端种子均为 42。全部 18 份行程 `summarize_run` 返回 `valid=true`、`edge_exit_difference=0`。原始记录在 `runs/b273/` 与 `.scratch/batch273/evidence/`。
 
-**否证与边界**　未用正式测试结果回调本版参数，未修改仿真源码、预注册文件或场景清单，未训练；结论仅约束本反馈规则（14/17 m/s 滞回）、控制权限与本组测试场景，不能排除其他动态策略或据此恢复训练。六场出口损失均触发护栏先于区间判定，因此无需依赖区间符号作主裁决；辅助比较（胜者替换 108）与主比较相同。收尾三道文档门禁与 `python tools/gate.py --full` 见本机 `.scratch/batch273/gate_final.log`。
+**否证与边界**　未用正式测试结果回调本版参数，未修改仿真源码、预注册文件或场景清单，未训练；结论仅约束本反馈规则（14/17 m/s 滞回）、控制权限与本组测试场景，不能排除其他动态策略或据此恢复训练。六场出口损失均触发护栏先于区间判定，因此无需依赖区间符号作主裁决；辅助比较（胜者替换 108）与主比较相同。收尾三道文档门禁均 exit 0；`python tools/gate.py --full` **15/15 PASS**（warnings 0、Rust 测试 1143、G1 `447232A8…920EAB` / 89437420 B 逐字节相同、proto_smoke 211/211、语料 7/7、LS_* 42），日志见本机 `.scratch/batch273/gate_final.log`。
 
 ## 批次 272（2026-12-27）—— VSL 策略可辨识性预注册与 BSM 越界响应
 
