@@ -134,8 +134,6 @@ pub fn dispatch(func: &str, params: &Value, state: &ServerState) -> Option<Strin
     Some(handler(params, state))
 }
 
-const MAX_BSM_PER_RESPONSE: usize = 2000;
-
 /// getRsuReceivedBsms：返回符合 Python 端契约的 dict。
 /// 需要的字段：rsuId, lastEventTimeSeconds, firstAvailableSequence, nextSequence,
 /// truncated, messages[list of {sequence,vehicleId,generationTimeSeconds,receiveTimeSeconds,x,y,
@@ -204,9 +202,6 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
         }
         last_seq = b.sequence;
         msgs.push(serde_json::Value::Object(m));
-        if msgs.len() >= MAX_BSM_PER_RESPONSE {
-            break;
-        }
     }
     // nextSequence == 最后一条的 sequence（Python 端强校验）；无新消息时保持 cursor
     let next_seq = last_seq;
@@ -477,5 +472,77 @@ mod tests {
         let end_v: Value = serde_json::from_str(&end).expect("合法 JSON");
         assert_eq!(end_v["messages"].as_array().map(|a| a.len()), Some(0), "末尾之后无消息");
         assert_eq!(end_v["nextSequence"], 3, "无新消息时 nextSequence 保持请求游标");
+    }
+
+    fn bsm(seq: u64) -> Bsm {
+        Bsm {
+            sequence: seq,
+            vehicle_id: format!("v{seq}"),
+            generation_time: seq as f64 / 10.0,
+            receive_time: seq as f64 / 10.0,
+            x: seq as f64,
+            y: 0.0,
+            speed_ms: 10.0,
+            vx: 10.0,
+            vy: 0.0,
+            heading: 0.0,
+            accel: 0.0,
+        }
+    }
+
+    fn bsm_response(state: &ServerState, after: u64) -> Value {
+        let resp = ask(
+            state,
+            "getRsuReceivedBsms",
+            &format!(r#"{{"rsuId":"RSU_1","afterSequence":{after}}}"#),
+        )
+        .expect("legacy 认领");
+        serde_json::from_str(&resp).expect("合法 JSON")
+    }
+
+    /// 1999 / 2000 / 2001 条未读都在单次响应里全部返回，游标到最新；
+    /// 缓存淘汰区间按 `firstAvailableSequence`/`truncated` 报告且不重放旧数据。
+    #[test]
+    fn bsm_response_returns_all_unread_batches_and_handles_eviction() {
+        let (state, _tmp) = state_and_dir(net_with_rsu_and_accel_lane());
+        for count in [1999u64, 2000, 2001] {
+            {
+                let mut sim = state.test_sim();
+                sim.seed_bsms((1..=count).map(bsm));
+            }
+            let v = bsm_response(&state, 0);
+            let msgs = v["messages"].as_array().expect("messages 是列表");
+            assert_eq!(msgs.len() as u64, count, "单次必须返回全部 {count} 条未读");
+            assert_eq!(msgs.last().unwrap()["sequence"], count);
+            assert_eq!(v["nextSequence"], count, "游标必须推进到最新序号");
+            assert_eq!(v["firstAvailableSequence"], 1);
+            assert_eq!(v["truncated"], false);
+
+            let again = bsm_response(&state, count);
+            assert!(again["messages"].as_array().expect("messages 是列表").is_empty());
+            assert_eq!(again["nextSequence"], count, "无新消息时游标不前进也不重放");
+        }
+
+        {
+            let mut sim = state.test_sim();
+            sim.seed_bsms((5..=10u64).map(bsm));
+            sim.set_bsm_seq_cursor(10, 5);
+        }
+        let evicted = bsm_response(&state, 0);
+        let seqs: Vec<u64> = evicted["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["sequence"].as_u64().unwrap())
+            .collect();
+        assert_eq!(seqs, vec![5, 6, 7, 8, 9, 10], "淘汰后只返回仍可用的全部未读");
+        assert_eq!(evicted["firstAvailableSequence"], 5);
+        assert_eq!(evicted["nextSequence"], 10);
+        assert_eq!(evicted["truncated"], true, "请求起点早于淘汰区间必须报告 truncated");
+        let from_edge = bsm_response(&state, 4);
+        assert_eq!(from_edge["truncated"], false, "after=4=first-1 不算截断");
+        let at_end = bsm_response(&state, 10);
+        assert!(at_end["messages"].as_array().unwrap().is_empty());
+        assert_eq!(at_end["nextSequence"], 10);
     }
 }
