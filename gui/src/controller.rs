@@ -1,7 +1,8 @@
 //! 仿真 worker 与 GUI 之间的只读控制契约。
 //!
 //! 核心约束（见 `.scratch/gui-g0-g1/SPEC.md` §1）：
-//! - `Simulator` 由 worker 独占，GUI 不持有 `Simulator` 引用，也不加锁渲染；
+//! - 仿真回合（内核 + 结果记账）归回合 owner `SimRound` 独占（`WorkerCore.round`）：
+//!   GUI 不持有 `Simulator` 引用，也不加锁渲染；步进/记账、复位、替换内核、导出都经 owner；
 //! - `seq` 由 worker 单独拥有（`view_frame(seq)` 的调用方自增语义落在 [`WorkerCore`]）；
 //! - `Reset` 语义固定：`seq = 0`、`epoch += 1`、`playing = false`、静态视图重建并重发；
 //!   旧 epoch 的延迟帧由消费者按 `epoch` 丢弃。
@@ -14,11 +15,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use liikesim_rs::network::{load_network, Network};
+#[cfg(test)]
 use liikesim_rs::result::ResultRecorder;
-use liikesim_rs::result_api;
 use liikesim_rs::sim::view::{FrameView, StaticView};
 use liikesim_rs::sim::{SimConfig, Simulator};
-use serde_json::json;
+use liikesim_rs::sim_round::SimRound;
 
 use crate::control::{self, RuntimeOp};
 
@@ -45,12 +46,12 @@ pub enum SimCommand {
     Pause,
     /// 推进一个物理步且不改变播放状态（暂停态单步后仍暂停）。
     Step,
-    /// 复位：重建 `Simulator`，seq 归零、epoch 加一、暂停。
+    /// 复位：重置回合（内核与结果记账同清，经 `SimRound::reset`），seq 归零、epoch 加一、暂停。
     Reset,
     /// 设置速度倍率（自动 clamp 到 `[MIN_SPEED, MAX_SPEED]`）。
     SetSpeed(f64),
-    /// 原子切换路网：加载成功才替换仿真（沿用当前 dt 与构造时的 `SimConfig`），
-    /// `seq = 0`、`epoch += 1`、暂停、清 finished，重发 `Static` + `Frame`；
+    /// 原子切换路网：加载成功才替换回合内核并清账（`SimRound::replace_sim`，沿用当前 dt 与
+    /// 构造时的 `SimConfig`），`seq = 0`、`epoch += 1`、暂停、清 finished，重发 `Static` + `Frame`；
     /// 加载失败保持当前仿真与 epoch/seq 不变，仅回 `Error`。
     LoadNetwork(PathBuf),
     /// 请求 worker 线程退出。
@@ -58,8 +59,9 @@ pub enum SimCommand {
     /// 运行期控制操作（信号/车道/RSU/障碍物/行人）：由 worker 在独占的 `Simulator` 上执行，
     /// 回一条 `WorkerEvent::ControlResult`（成功附同 seq 刷新帧）。
     Control(RuntimeOp),
-    /// 把当前结果记账导出到指定目录（与 socket `showSimulationResult` 共用 `result_api`），
-    /// 回一条 `WorkerEvent::ExportResult`；不推进仿真、不改 seq。
+    /// 把当前结果记账导出到指定目录（经 `SimRound::export_results`，与 socket
+    /// `showSimulationResult` 共用 `result_api::dispatch`），回一条 `WorkerEvent::ExportResult`；
+    /// 不推进仿真、不改 seq。
     /// `epoch`/`seq` 是用户所见结果快照的标识：与 worker 当前不一致时拒绝导出（防混用时刻）。
     ExportResults {
         dir: PathBuf,
@@ -194,11 +196,14 @@ pub fn steps_due(elapsed_secs: f64, interval: f64, max_steps: usize) -> usize {
     due.clamp(1, max_steps)
 }
 
-/// 纯逻辑 worker 核心：持有 `Simulator` 与 seq/epoch/播放态。
+/// 纯逻辑 worker 核心：持有回合 owner（`SimRound`：内核 + 结果记账）与 seq/epoch/播放态。
 ///
 /// 线程封装见 [`WorkerHandle::spawn`]；本结构可独立单测（不需要窗口或 socket）。
+/// 回合不变量（每步恰记一次、复位/替换同清、导出只读）由 [`SimRound`] 持有，本结构只做
+/// GUI 的 seq/epoch/playing/speed/finished 调度与帧构建。
 pub struct WorkerCore {
-    sim: Simulator,
+    /// 仿真回合 owner：内核 + 结果记账观察者（与服务端 `ServerState` 共用同一 owner 类型）。
+    round: SimRound,
     /// 构造时的配置（`LoadNetwork` 重建 `Simulator` 时沿用，保证环境变量口径一致）。
     cfg: SimConfig,
     seq: u64,
@@ -206,8 +211,6 @@ pub struct WorkerCore {
     playing: bool,
     speed: f64,
     finished: bool,
-    /// 与 socket 路径同一 `ResultRecorder`：每步 `record_step`，导出经 `result_api`。
-    recorder: ResultRecorder,
 }
 
 impl WorkerCore {
@@ -219,20 +222,14 @@ impl WorkerCore {
     /// 显式配置构造（测试用，避免进程环境变量干扰）。
     pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
         Self {
-            sim: Simulator::new_with_config(net, dt, cfg),
+            round: SimRound::new(Simulator::new_with_config(net, dt, cfg)),
             cfg: cfg.clone(),
             seq: 0,
             epoch: 0,
             playing: false,
             speed: DEFAULT_SPEED,
             finished: false,
-            recorder: ResultRecorder::default(),
         }
-    }
-
-    /// 当前 NMV 运行时（未绑定时 `None`；诊断/测试用）。
-    pub fn nmv(&self) -> Option<&liikesim_rs::nmv_runtime::NmvRuntime> {
-        self.sim.nmv()
     }
 
     /// 当前复位代数。
@@ -257,33 +254,41 @@ impl WorkerCore {
 
     /// 当前物理步长（秒）。
     pub fn dt(&self) -> f64 {
-        self.sim.dt()
+        self.round.with_sim(|sim| sim.dt())
     }
 
     /// 当前状态快照。
     pub fn state(&self) -> WorkerState {
+        let (sim_time, vehicle_count, dt, end_time) = self.round.with_sim(|sim| {
+            (
+                sim.current_time(),
+                sim.vehicles().len(),
+                sim.dt(),
+                sim.net().end_time,
+            )
+        });
         WorkerState {
             epoch: self.epoch,
             seq: self.seq,
             playing: self.playing,
             speed: self.speed,
-            sim_time: self.sim.current_time(),
-            vehicle_count: self.sim.vehicles().len(),
-            dt: self.sim.dt(),
-            end_time: self.sim.net().end_time,
+            sim_time,
+            vehicle_count,
+            dt,
+            end_time,
             finished: self.finished,
         }
     }
 
     /// 静态视图（`Simulator::view_static()` 的只读投影）。
     pub fn static_view(&self) -> StaticView {
-        self.sim.view_static()
+        self.round.with_sim(|sim| sim.view_static())
     }
 
     /// 构建当前 seq 对应的帧（不推进仿真、不改 seq；只读）。
     pub fn build_frame(&self) -> FrameEnvelope {
         let started = Instant::now();
-        let view = self.sim.view_frame(self.seq);
+        let view = self.round.with_sim(|sim| sim.view_frame(self.seq));
         let elapsed = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
         FrameEnvelope {
             epoch: self.epoch,
@@ -314,18 +319,21 @@ impl WorkerCore {
     /// 连续推进 `steps` 个物理步（**不构建帧**）；到达 `end_time` 立即停止并置
     /// `finished`/暂停；返回实际推进的步数（已 `finished` 或 `steps == 0` 返回 0）。
     ///
-    /// 每步 `sim.step()` + `recorder.record_step` + `seq += 1`（seq 是物理步计数，不是帧计数）。
+    /// 每步经 [`SimRound::step_and_record`]（内核一步 + 恰好一次 `record_step`）+ `seq += 1`
+    /// （seq 是物理步计数，不是帧计数）。
     pub fn advance_steps(&mut self, steps: usize) -> usize {
         if self.finished || steps == 0 {
             return 0;
         }
         let mut ran = 0usize;
         for _ in 0..steps {
-            self.sim.step();
-            self.recorder.record_step(&self.sim);
+            self.round.step_and_record();
             self.seq += 1;
             ran += 1;
-            if reached_end(self.sim.current_time(), self.sim.net().end_time) {
+            if self
+                .round
+                .with_sim(|sim| reached_end(sim.current_time(), sim.net().end_time))
+            {
                 self.finished = true;
                 self.playing = false;
                 break;
@@ -351,15 +359,14 @@ impl WorkerCore {
     pub fn load_network(&mut self, path: &std::path::Path) -> Result<(StaticView, FrameEnvelope), String> {
         // 先在局部变量里完成解析与构造：任何一步失败都不触碰 self。
         let net = liikesim_rs::network::load_network(path)?;
-        let dt = self.sim.dt();
+        let dt = self.round.with_sim(|sim| sim.dt());
         let new_sim = Simulator::new_with_config(net, dt, &self.cfg);
-        self.sim = new_sim;
-        self.recorder = ResultRecorder::default();
+        self.round.replace_sim(new_sim);
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
         self.finished = false;
-        let static_view = self.sim.view_static();
+        let static_view = self.round.with_sim(|sim| sim.view_static());
         let frame = self.build_frame();
         Ok((static_view, frame))
     }
@@ -369,7 +376,7 @@ impl WorkerCore {
     /// 语义：成功 = `ok=true` + 同 epoch/同 seq 的刷新帧（不推进时间、不递增 seq、不改
     /// `playing`/`finished`）；失败 = `ok=false` + `refresh=None`，协议原文照抄。
     pub fn apply_control(&mut self, op: RuntimeOp) -> WorkerEvent {
-        let outcome = control::execute(&mut self.sim, &op);
+        let outcome = self.round.with_sim(|sim| control::execute(sim, &op));
         let refresh = if outcome.ok {
             Some(self.build_frame())
         } else {
@@ -385,21 +392,21 @@ impl WorkerCore {
         }
     }
 
-    /// 复位：重建仿真、`seq = 0`、`epoch += 1`、暂停、清除 finished；
-    /// 返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
+    /// 复位：重置回合（`SimRound::reset` 同时清内核与记账）、`seq = 0`、`epoch += 1`、暂停、
+    /// 清除 finished；返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
-        self.sim.reset();
-        self.recorder.clear();
+        self.round.reset();
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
         self.finished = false;
-        let static_view = self.sim.view_static();
+        let static_view = self.round.with_sim(|sim| sim.view_static());
         let frame = self.build_frame();
         (static_view, frame)
     }
 
-    /// 导出当前结果记账：与 socket 路径共用 `result_api::dispatch("showSimulationResult", …)`。
+    /// 导出当前结果记账：经 `SimRound::export_results`（内部与 socket 路径共用
+    /// `result_api::dispatch("showSimulationResult", …)`）。
     ///
     /// `files` 只列本次在 `dir` 下新增的 `.csv` 文件（按名字升序）；写盘失败仍回主库成功串
     /// （主库 R1 吞掉 IO 错误），此时 `files` 为空。不推进仿真、不改 seq/epoch。
@@ -421,13 +428,10 @@ impl WorkerCore {
             };
         }
         let before = result_file_names(dir);
-        let message = result_api::dispatch(
-            "showSimulationResult",
-            &json!({}),
-            &mut self.recorder,
-            dir,
-        )
-        .unwrap_or_else(|| "请求失败：未实现 showSimulationResult".to_string());
+        let message = self
+            .round
+            .export_results(dir)
+            .unwrap_or_else(|| "请求失败：未实现 showSimulationResult".to_string());
         let after = result_file_names(dir);
         let files = after
             .difference(&before)
@@ -442,28 +446,41 @@ impl WorkerCore {
     }
 
     /// 构建结果快照（只读查询；检测器命令不推进仿真）。
+    ///
+    /// 持 sim 守卫时嵌套取 recorder（锁序 sim → recorder，与 `SimRound` 的 I5 同序）。
     pub fn result_snapshot(&mut self) -> WorkerEvent {
-        let snapshot = crate::results::build_snapshot(
-            self.epoch,
-            self.seq,
-            &mut self.sim,
-            self.recorder.queue_rows(),
-            self.recorder.trajectory_row_count(),
-            self.recorder.stats(),
-        );
+        let snapshot = self.round.with_sim(|sim| {
+            self.round.with_recorder(|rec| {
+                crate::results::build_snapshot(
+                    self.epoch,
+                    self.seq,
+                    sim,
+                    rec.queue_rows(),
+                    rec.trajectory_row_count(),
+                    rec.stats(),
+                )
+            })
+        });
         WorkerEvent::ResultSnapshot(snapshot)
     }
 
-    /// 测试用：只读/可变访问内部 `Simulator`（生产代码不暴露，保持 worker 独占）。
+    /// 测试用：直接借用回合内核（经 `SimRound::sim_mut`，独占访问；生产代码不暴露）。
     #[cfg(test)]
     pub(crate) fn sim_for_test(&mut self) -> &mut Simulator {
-        &mut self.sim
+        self.round.sim_mut()
     }
 
-    /// 测试用：读取记账器（验证复位清空与步进记账）。
+    /// 测试用：读取记账器（验证复位清空与步进记账；经 `SimRound::recorder_mut` 独占访问）。
     #[cfg(test)]
-    pub(crate) fn recorder_for_test(&self) -> &ResultRecorder {
-        &self.recorder
+    pub(crate) fn recorder_for_test(&mut self) -> &ResultRecorder {
+        self.round.recorder_mut()
+    }
+
+    /// 测试用：NMV 运行时当前个体数（未绑定时 `None`；经回合 owner 的作用域访问读投影，
+    /// 不暴露 `&NmvRuntime` 引用以防守卫逃逸）。
+    #[cfg(test)]
+    pub(crate) fn nmv_agent_count(&self) -> Option<usize> {
+        self.round.with_sim(|sim| sim.nmv().map(|n| n.agent_count()))
     }
 }
 

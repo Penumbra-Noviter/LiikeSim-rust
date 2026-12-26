@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1077 | GUI `WorkerCore` 接入 `SimRound` 回合 owner + GUI 不变量测试 | 🔄 进行中 | TD-310 / 架构审查 C5（中） | GUI/控制器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -27,6 +26,7 @@
 | 票 | 结果一句话 |
 |---|---|
 | T-1076 | 新增 `src/sim_round.rs`（`SimRound`：`Mutex<Simulator>` + `Mutex<ResultRecorder>`；`step_and_record` 每步恰记一次、`reset` 同清、`replace_sim` 换内核清账、`export_results` 经 `result_api::dispatch`；锁序 sim → recorder）+ `ServerState` 变薄委托（签名逐字保持、零调用点改动）+ `result.rs`/`server_state.rs`/`legacy_api.rs`/`wiki/*` 文档真实化；A1–A8 主库测试（lib 1104→1114）+ 5 条定向突变红证；提交见 `git log --grep T-1076` |
+| T-1077 | GUI `WorkerCore` 持 `round: SimRound`（`advance_steps`/`reset`/`load_network`/`export_results`/`result_snapshot` 全经 owner，测试改 `nmv_agent_count()`/`recorder_for_test(&mut self)`）；B1–B8 新增 7 条 GUI 测试（371→378）+ 7 条定向突变红证；A6 GUI 条款经 `src/sim_round.rs` 测试段扫描清单 4→5（声明范围扩展）收口；提交见 `git log --grep T-1077` |
 
 ### 批次 264（2026-12-26）—— C4 编辑事务 seam（架构审查候选 4）
 

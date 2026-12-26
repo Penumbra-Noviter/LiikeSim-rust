@@ -429,15 +429,22 @@ mod tests {
         assert_eq!(round.recorder_mut().queue_row_count(), 1);
     }
 
-    /// 源码生产段：止于 `#[cfg(test)]` + `mod tests` 行对（与 `protocol.rs` 的同类扫描器同判据）。
+    /// 源码生产段：止于 `#[cfg(test)]` +（可选属性行）+ `mod tests` 行组。
+    ///
+    /// 属性行容忍 `#[path = "…"]` 这类夹层（`gui/src/controller.rs` 的测试模块就是
+    /// `#[cfg(test)]` + `#[path = "controller/tests.rs"]` + `mod tests;`）。
     fn production_lines<'a>(file: &str, code: &'a str) -> Vec<(usize, &'a str)> {
         let lines: Vec<&str> = code.lines().collect();
         let mut cut = None;
-        for i in 0..lines.len().saturating_sub(1) {
+        for i in 0..lines.len() {
             if lines[i].trim() != "#[cfg(test)]" {
                 continue;
             }
-            let next = lines[i + 1].trim_start();
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim_start().starts_with("#[") {
+                j += 1;
+            }
+            let next = lines.get(j).map(|l| l.trim_start()).unwrap_or("");
             if next.starts_with("mod tests") || next.starts_with("pub(crate) mod tests") {
                 cut = Some(i);
                 break;
@@ -452,25 +459,32 @@ mod tests {
         lines[..cut].iter().enumerate().map(|(i, l)| (i + 1, *l)).collect()
     }
 
-    /// A6：生产步进入口唯一 —— 除 `SimRound` 外的主库生产段不得出现 `.step()` / `record_step(`。
+    /// A6：生产步进入口唯一 —— 除 `SimRound` 外，生产段不得出现 `.step()` / `record_step(`。
     ///
     /// 扫描面经 `src_scan::code_only` 掩掉注释与字符串（注释里提到入口名不算违规，也不会
     /// 被注释冒充命中）；边界取 `#[cfg(test)]` + `mod tests` 行对之前。
     ///
-    /// 豁免清单（有意不扫）：
+    /// 实际扫描清单（5 份）：`src/server_state.rs`、`src/legacy_api.rs`、`src/protocol.rs`、
+    /// `gui/src/controller.rs`（GUI 回合宿主，`include_str!("../gui/src/controller.rs")`）、
+    /// `src/sim_round.rs`（owner 自身：恰 1 处 `.step()` + 1 处 `record_step(`）。
+    ///
+    /// 有意不扫（无回合宿主或内核自身，不是槽位遗漏）：
     /// - `src/sim.rs` / `src/sim/**`：内核自身（`Simulator::step` 定义与内核单测）；
     /// - `src/bin/**`：诊断二进制直接持有裸 `Simulator`，不是回合宿主；
     /// - `src/main.rs` / `src/lib.rs`：无回合宿主；
-    /// - `gui/**`：GUI 的 `WorkerCore` 接入回合 owner 属另一票，本票不动 GUI。
+    /// - 其余 `src/*.rs`（各 `*_api` / 数据模块）：不是回合宿主；将来新增宿主须加进
+    ///   `SCAN_TARGETS`，否则本守卫对新宿主静默放行。
     ///
-    /// 可失败性：把 `ServerState::step_and_record` 改回手写 `sim.step()` 或
-    /// `recorder.record_step(...)`，或删掉 `SimRound::step_and_record` 里的记账 ⇒ 本测试红。
+    /// 可失败性：把 `ServerState::step_and_record` 改回手写 `sim.step()` /
+    /// `recorder.record_step(...)`、删掉 `SimRound::step_and_record` 里的记账，或在
+    /// `gui/src/controller.rs` 生产段直接 `sim.step()` / `record_step(...)` ⇒ 本测试红。
     #[test]
     fn production_step_calls_only_go_through_round_owner() {
-        const SCAN_TARGETS: [(&str, &str); 4] = [
+        const SCAN_TARGETS: [(&str, &str); 5] = [
             ("server_state.rs", include_str!("server_state.rs")),
             ("legacy_api.rs", include_str!("legacy_api.rs")),
             ("protocol.rs", include_str!("protocol.rs")),
+            ("gui/src/controller.rs", include_str!("../gui/src/controller.rs")),
             ("sim_round.rs", include_str!("sim_round.rs")),
         ];
         let mut violations: Vec<String> = Vec::new();
