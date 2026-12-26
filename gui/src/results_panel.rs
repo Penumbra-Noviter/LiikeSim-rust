@@ -91,7 +91,10 @@ impl ResultsPanel {
         self.snapshot = Some(snapshot.clone());
     }
 
-    /// 记录 CSV 导出回执（`files` 只含本次写成的文件绝对路径；`failures` 为失败原因）。
+    /// 记录 CSV 导出回执（`files` 只含本次写成的文件路径，原样展示；`failures` 为失败原因）。
+    ///
+    /// 非协议成功串（如过期快照拒绝）只显示原文；协议成功串按成功数与失败数显示
+    /// 成功／部分成功／全部失败，并附本次文件/失败明细。
     pub fn set_export_result(
         &mut self,
         epoch: u64,
@@ -99,7 +102,16 @@ impl ResultsPanel {
         files: &[String],
         failures: &[String],
     ) {
-        let mut parts = Vec::new();
+        if message != liikesim_rs::result_api::SUCCESS_TEXT {
+            self.last_export = Some((epoch, message.to_string()));
+            return;
+        }
+        let status = match (files.is_empty(), failures.is_empty()) {
+            (_, true) => "成功",
+            (true, false) => "全部失败",
+            (false, false) => "部分成功",
+        };
+        let mut parts = vec![status.to_string()];
         if files.is_empty() {
             parts.push("未新增文件".to_string());
         } else {
@@ -108,7 +120,7 @@ impl ResultsPanel {
         if !failures.is_empty() {
             parts.push(format!("失败 {} 项：{}", failures.len(), failures.join("；")));
         }
-        self.last_export = Some((epoch, format!("{message} · {}", parts.join(" · "))));
+        self.last_export = Some((epoch, parts.join(" · ")));
     }
 
     /// epoch 转换时清空 epoch 作用域状态：快照、检测器历史、CSV 导出回执、周期 CSV 导出回执。
@@ -472,6 +484,47 @@ mod tests {
         assert!(panel.last_cycle_export.is_none(), "周期导出回执随 epoch 清空");
         assert_eq!(panel.cycle_road, "12", "周期图路段选择不因 epoch 复位");
         assert_eq!(panel.export_dir, "temp/out", "导出目录不因 epoch 复位");
+    }
+
+    #[test]
+    fn export_result_status_reflects_receipt_and_stale_message_stays_separate() {
+        let success = liikesim_rs::result_api::SUCCESS_TEXT;
+        let mut panel = ResultsPanel::default();
+
+        panel.set_export_result(1, success, &["a.csv".into(), "b.csv".into()], &[]);
+        let text = &panel.last_export.as_ref().expect("回执").1;
+        assert!(text.starts_with("成功 · 新增 2 个文件"), "{text}");
+        assert!(!text.contains(success), "GUI 不直接复读协议成功串：{text}");
+
+        panel.set_export_result(
+            1,
+            success,
+            &["a.csv".into()],
+            &["写轨迹结果文件失败：磁盘满".into()],
+        );
+        let text = &panel.last_export.as_ref().expect("回执").1;
+        assert!(text.starts_with("部分成功 · 新增 1 个文件"), "{text}");
+        assert!(text.contains("失败 1 项"), "{text}");
+        assert!(!text.contains(success), "{text}");
+
+        panel.set_export_result(
+            1,
+            success,
+            &[],
+            &[
+                "结果目录不可用：bad".into(),
+                "写轨迹结果文件失败：拒绝访问".into(),
+            ],
+        );
+        let text = &panel.last_export.as_ref().expect("回执").1;
+        assert!(text.starts_with("全部失败"), "{text}");
+        assert!(text.contains("未新增文件") && text.contains("失败 2 项"), "{text}");
+        assert!(!text.contains(success), "全败不得出现成功标题：{text}");
+
+        let stale = "结果快照已过期（快照 epoch 1 seq 2，当前 epoch 1 seq 3），请刷新后再导出";
+        panel.set_export_result(1, stale, &[], &[]);
+        let text = &panel.last_export.as_ref().expect("回执").1;
+        assert_eq!(text, stale, "过期快照只显示拒绝原因，不叠加成功/未新增文件");
     }
 
     #[test]

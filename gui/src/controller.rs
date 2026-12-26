@@ -139,16 +139,18 @@ pub enum WorkerEvent {
         /// 成功时的同 seq 刷新帧。
         refresh: Option<FrameEnvelope>,
     },
-    /// 结果导出结果：`message` 为主库成功串，`files` 只列本次写成的结果文件绝对路径，
-    /// `failures` 为本次逐项写盘失败原因（socket 协议仍按 R1 回成功串）。
+    /// 结果导出结果：`message` 为底层协议文本（非过期时为主库 R1 成功串；过期快照为拒绝原因），
+    /// `files` 只列本次写成的结果文件路径（回执写入顺序；目录为相对时保留相对），
+    /// `failures` 为本次逐项写盘失败原因（socket 协议仍按 R1 回成功串）。GUI 展示状态由
+    /// `ResultsPanel::set_export_result` 按成功/失败数派生。
     ExportResult {
         /// 所属复位代数。
         epoch: u64,
         /// 当前帧序号（不因导出改变）。
         seq: u64,
-        /// 主库 `showSimulationResult` 返回文本。
+        /// 主库 `showSimulationResult` 返回文本（非过期时恒为 R1 成功串）或过期快照拒绝原因。
         message: String,
-        /// 本次写成结果文件的绝对路径（按名字升序）。
+        /// 本次写成结果文件路径（按回执写入顺序：队列、轨迹）。
         files: Vec<String>,
         /// 本次写盘失败原因（空 = 全部成功）。
         failures: Vec<String>,
@@ -419,7 +421,8 @@ impl WorkerCore {
     /// `showSimulationResult` 共用 `result_api` 落盘实现），回执只列本次真实写成的文件并附失败原因。
     ///
     /// 不推进仿真、不改 seq/epoch。socket 协议仍按 R1 在写盘失败时回成功串；
-    /// 此处的 `files`/`failures` 供 GUI 如实展示本次写盘结果。
+    /// 此处的 `message` 保留底层协议文本，`files`/`failures` 供 GUI 按回执如实展示本次写盘结果
+    /// （`files` 按回执写入顺序，目录为相对时保留相对路径）。
     pub fn export_results(
         &mut self,
         dir: &Path,
