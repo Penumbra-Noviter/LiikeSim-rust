@@ -12,8 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1081 | SimRound 小项收口（不可重入文档 + 测试直借私有化 + export_results 去不可达 Option + bench 不扫登记） | 🔄 进行中 | TD-315 / 批次 265 期末四轴小项（弱） | 内核/服务端 |
-| T-1082 | 信号灯色反向映射单一 owner + phase_state_preview 显式越界守卫 | 🔄 进行中 | TD-316 / 批次 266 期末四轴 Architecture（弱） | GUI/信号 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -22,6 +20,13 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 268（2026-12-26）—— 消费 TD-315 + TD-316：SimRound 小项收口 + 信号灯色反向映射 owner
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1081 | `with_sim`/`with_recorder` 不可重入写入 I5 与文档；A6 不扫清单加 `gui/src/bench.rs`；`sim_mut`/`recorder_mut` 改 `#[cfg(test)] fn`（私有），GUI 测试访问器闭包化（`with_sim_for_test`/`with_recorder_for_test`，44 处调用迁移）；`result_api::show_simulation_result_output`（`pub(crate)`，同一 handler）+ `SimRound::export_results -> String`（GUI host 去不可达回落后备）；新增 `direct_borrow_accessors_are_test_only` 门禁；A1–A4 测试（lib 1117→1118）+ 2 条定向突变红证；`API-SURFACE` 声明 3 项；提交 `d2b579e` |
+| T-1082 | `src/signal.rs` 新增 `Light::from_display_name`（按 `display_name` 反查）；`gui/src/signals.rs::light_color` 经 `Light` 类型映射既有调色板（去字面量）；`gui/src/road_editor.rs::phase_state_preview` 移除上游过滤依赖，改 `checked_sub(1)`+`usize::try_from` 显式越界守卫；B1–B3 测试（lib 1118→1119、GUI 386→388）+ 2 条定向突变红证；提交 `bf1cf46` |
 
 ### 批次 267（2026-12-26）—— 消费 TD-312：C3 写入网关残余（表族键类型化 + 行级草稿差分对账）
 

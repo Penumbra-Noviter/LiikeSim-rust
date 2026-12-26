@@ -1,5 +1,35 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 268（2026-12-26）—— 消费 TD-315 + TD-316：SimRound 小项收口 + 信号灯色反向映射 owner
+
+基线 `f94d363`（立项；消费 `TECH_DEBT.md` TD-315 / TD-316，弱）；提交 `d2b579e`（T-1081）/ `bf1cf46`（T-1082）/ `50e7551`（评审修复：导出路径注释对齐）。
+
+**预检召回**：沿用同 session 已读 persona 与 2 条经验笔记（`不变量护栏下沉模块受保护写`、`变异实验的还原必须由机械判据确认`）；本批无需新召回（无新增缺 summary 笔记）。技术债预检消费 TD-315/TD-316；活跃工单 T-1064/T-1058 ⏸ 不认领。先搜开源：仓内收敛无新增依赖。证据 `.scratch/batch268-td315-316/`（`preflight.md`、`CONSENSUS.md`、`spec.md`、`issues/`、`evidence/`）。
+
+**T-1081 实现**
+- `src/sim_round.rs`：I5 增补 `with_sim`/`with_recorder` 不可重入（同线程持锁再嵌套会自锁；持 sim 守卫只能嵌套 `with_recorder`）；方法文档同步。A6 不扫清单增加 `gui/src/bench.rs`（基准工具直接持裸 `Simulator`，非回合宿主）。
+- `sim_mut`/`recorder_mut` 从公开 API 移出 → `#[cfg(test)] fn`（私有直借，仅本文件单测使用）；`gui/src/controller.rs` `#[cfg(test)]` 访问器改闭包式 `with_sim_for_test`/`with_recorder_for_test`（委托 `with_sim`/`with_recorder`），`gui/src/controller/tests.rs` 44 处调用机械迁移（`with_sim_for_test(|sim| sim.insert_external_vehicle(...))`、`with_recorder_for_test(|r| r.method())`）；行为不变。
+- `src/result_api.rs` 新增 `pub(crate) fn show_simulation_result_output(recorder, dir) -> String`（复用 `show_simulation_result` handler）；`SimRound::export_results(&self, dir) -> String` 改调用它（去掉不可达 `Option::None` 分支）；`gui/src/controller.rs` 删除不可达 `"请求失败：未实现 showSimulationResult"` 回落后备。
+- 新增源码门禁 `direct_borrow_accessors_are_test_only`：断言 `sim_mut`/`recorder_mut` 定义前一行是 `#[cfg(test)]`、非 `pub`，且 `sim_round.rs`/`gui/src/controller.rs`/`server_state.rs` 生产段无 `.sim_mut(`/`.recorder_mut(` 调用。
+- **T-1081 验证**：`cargo test --release` = lib 1117→1118 + main 7 + traj_diag 1；GUI 386 passed（迁移后不变）；`python scripts/api_surface_check.py --base d2b579e^ --head d2b579e` = `[OK]`（旧侧 25 / 新侧 24，移除或改签名 3 项均已用 `API-SURFACE: SimRound::sim_mut, SimRound::recorder_mut, SimRound::export_results` 声明）；定向突变 2 条红证（M1 去掉 `sim_mut` 的 `#[cfg(test)]` → `direct_borrow_accessors_are_test_only` 红；M2 `export_results` 返回 `String::new()` → `export_results_writes_files...` 红 `left "" right "显示仿真结果成功"`），均复原重跑通过。
+
+**T-1082 实现**
+- `src/signal.rs`：`impl Light` 新增 `pub fn from_display_name(name: &str) -> Option<Light>`（`[Red, Yellow, Green].into_iter().find(|l| l.display_name() == name)`，显示名唯一 owner，无第二份字面量）+ 单测 `light_from_display_name_round_trips_and_rejects_unknown`。
+- `gui/src/signals.rs`：`light_color(&str)` 改 `match Light::from_display_name(light) { Some(Red) => LIGHT_RED, Some(Yellow) => LIGHT_YELLOW, Some(Green) => LIGHT_GREEN, None => LIGHT_UNKNOWN }`；签名、`LIGHT_*` RGB 与未知回退不变；测试 `light_color_follows_light_display_names`。
+- `gui/src/road_editor.rs`：`phase_state_preview` 移除 `conn.link_index > 0` 上游过滤依赖，循环内 `link.checked_sub(1).and_then(|v| usize::try_from(v).ok())` 显式守卫跳过非正/越界，注释写明；新增测试 `phase_state_preview_skips_nonpositive_links_with_explicit_guard`（linkIndex 0/-1/1/2，输出 `[(1,"green"),(2,"red")]`）。
+- **T-1082 验证**：`cargo test --release` = lib 1118→1119；GUI 386→388（+2 新测试）；定向突变 2 条红证（M1 `from_display_name` 候选列表删 Yellow/Green → 新 lib 测试红 `yellow ... left None right Some(Yellow)`；M2 `light_color` Red 分支映射到 `LIGHT_GREEN` → GUI 测试红 `left #4C_D9_64_FF right #FF_52_52_FF`），均复原重跑通过。
+
+**变更量**
+- T-1081：`+165/−96`（机械 14 = `CODE_WIKI.md` 3/3 + `wiki/test-list.md` 4/4；人写 +158/−89 = 247）；符合预估 +180/−90（偏差在文档机械行）。
+- T-1082：`+96/−15`（机械 12 = `CODE_WIKI.md` 2/2 + `wiki/test-list.md` 4/4；人写 +90/−9 = 99）；符合预估 +90/−40。
+- 评审修复 `50e7551`：`+9/−7` 注释/文档标记对齐（无行为改动）。`src/sim.rs` 零 diff（SHA256 `58471914…C71A`）；`Cargo.*` 零 diff。
+
+**收尾验收**（实现 HEAD `bf1cf46`；评审修复 `50e7551`；证据 `.scratch/batch268-td315-316/evidence/`）
+- 独立四轴 review **需修 Recommended**（仅 4 处过时文档注释：`src/sim_round.rs` I4/A4、`gui/src/controller.rs` 两处仍写 `dispatch("showSimulationResult")`，实际已走 `show_simulation_result_output` 同一 handler）→ 已在 `50e7551` 修复（改 4 处措辞 + `doc_sync --write` 重算 `src_size`），复审确认文档与实现一致；无 Critical、行为/测试/门禁无缺陷。
+- 主树全量：`cargo test --release` = lib 1119 + main 7 + traj_diag 1；`cargo test --manifest-path gui/Cargo.toml --release` = 388 passed；GUI release 构建仅既有 1 条 `SignalTimingRow` 提示；`gui_smoke_check.py` 真实窗口通过（`ok: true`）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `bf1cf46`）：tests 1127（lib 1119 + main 7 + 1）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface PASS、churn（本提交）+96/−15。
+- 债务处置：TD-315 / TD-316 消费完毕（T-1081/T-1082 入 TO-TICKETS 批次 268 归档；TECH_DEBT 处置记录新增 268 节并滚动 266 节至 `devlog/2026-12-private-history-2.md`）；候选区仅余 TD-313 / TD-314（待批次 269 裁决）。
+
 ## 批次 267（2026-12-26）—— 消费 TD-312：C3 写入网关残余（表族键类型化 + 行级草稿差分对账）
 
 基线 `a617a0b`（立项；消费 `TECH_DEBT.md` TD-312，中，批次 263 期末四轴 Architecture 残余）；提交 `8f0dd5a`（T-1079）/ `ee084ee`（T-1080）/ 收尾见 `git log --grep T-1080`。
@@ -56,4 +86,4 @@
 
 > 2026-12-21 至 2026-12-25 批次 229 的预检召回记要、旧 `## 索引` 表与历史滚动横幅、`## 维护` 各节（2026-12-24 架构审查 / 文档体量整理 / 2026-12-22 期末架构审查 / 2026-12-21 CI 逻辑修复与复核 / 全库检查与大清扫 / 2026-12-19 取消不做 GUI 定位）、以及〈附录：`LS_*` 开关登记历史〉已**逐字迁入** `devlog/2026-12-private-history.md`（原节逐字搬移、编号不变）；批次 231 与其预检召回于批次 232 收尾逐字滚动追加至同卷。
 > 2026-12-26 批次 266 收尾滚动：批次 265–232 逐字迁入 `devlog/2026-12-batches265-232.md`（原节逐字搬移、编号不变）。
-> 现行区只保留文件头、最新批 267、266 与其预检记要；历史检索入口 = `devlog/INDEX.md` 与归档卷。
+> 现行区只保留文件头、最新批 268、267、266 与其预检记要；历史检索入口 = `devlog/INDEX.md` 与归档卷。

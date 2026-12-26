@@ -186,3 +186,15 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-310 | 立项 T-1076 / T-1077 | 新增 `src/sim_round.rs` `SimRound { sim: Mutex<Simulator>, recorder: Mutex<ResultRecorder> }`：`step_and_record`（每步恰一次 record，锁序 sim→recorder）/`reset`（不同锁嵌套）/`replace_sim`（换内核+清账）/`export_results`（`result_api::dispatch("showSimulationResult")`）；`ServerState` 薄委托保持全部既有签名；GUI `WorkerCore` 持 `round: SimRound`，`advance_steps`/`load_network`/`reset`/`export_results` 经 owner；过期文档真实化 + A6 扫描含 `gui/src/controller.rs`；提交 `2255c02` / `3d7e733`；主库 1114+7、GUI 378 passed、冒烟通过、gate 14/14 PASS（G1 逐字节不变）；残余 → TD-314 / TD-315 |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 268 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 268 新增「2026-12-26 批次 268」节后，保留最近 2 节（批次 268 / 批次 267）需移出批次 266 旧节；原文逐字未改、编号不变。
+
+### 2026-12-26 批次 266（TD-311 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-311 | 立项 T-1078 | `src/signal.rs` 暴露 `pub fn light_of_char` 并新增 `Light::display_name`（red/yellow/green）；`src/sim/view.rs` 与 GUI `road_editor::phase_state_light`/`phase_state_light_kind` 消费同一映射；`gui/src/road_editor/ui.rs` 两份 RGB match 合并为 `light_color(Option<Light>)`；`src/sim.rs` 零 diff、G1 逐字节不变；提交 `d0c4f1a`；主库 1117+7、GUI 380 passed、冒烟通过、gate 14/14 PASS；残余 → TD-316 |
