@@ -101,15 +101,13 @@ impl ResultsPanel {
         self.last_export = Some((epoch, format!("{message} · {detail}")));
     }
 
-    /// 与当前视图 epoch 对齐：旧 epoch 的快照/回执清空，检测器历史同步。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        self.history.sync_epoch(epoch);
-        if self.snapshot.as_ref().is_some_and(|s| s.epoch != epoch) {
-            self.snapshot = None;
-        }
-        if self.last_export.as_ref().is_some_and(|(e, _)| *e != epoch) {
-            self.last_export = None;
-        }
+    /// epoch 转换时清空 epoch 作用域状态：快照、检测器历史、CSV 导出回执、周期 CSV 导出回执。
+    ///
+    /// 导出目录、周期图路段/车道选择与图表导出回执不随 epoch 复位（由各自流程维护）。
+    pub fn reset_for_epoch(&mut self) {
+        self.snapshot = None;
+        self.history.clear();
+        self.last_export = None;
         self.last_cycle_export = None;
     }
 
@@ -430,17 +428,23 @@ mod tests {
     }
 
     #[test]
-    fn push_snapshot_updates_history_and_sync_epoch_clears_old() {
+    fn results_panel_reset_for_epoch_clears_snapshot_history_export_and_cycle_receipt() {
         let mut panel = ResultsPanel::default();
         panel.push_snapshot(&snapshot(1));
         assert!(panel.snapshot.is_some());
         assert_eq!(panel.history.len_for(5), 1);
         panel.set_export_result(1, "显示仿真结果成功", &["a.csv".to_string()]);
         assert!(panel.last_export.as_ref().unwrap().1.contains("新增 1 个文件"));
-        panel.sync_epoch(2);
+        panel.last_cycle_export = Some("周期回执".to_string());
+        panel.cycle_road = "12".to_string();
+        panel.export_dir = "temp/out".to_string();
+        panel.reset_for_epoch();
         assert!(panel.snapshot.is_none());
         assert!(panel.last_export.is_none());
         assert_eq!(panel.history.len_for(5), 0);
+        assert!(panel.last_cycle_export.is_none(), "周期导出回执随 epoch 清空");
+        assert_eq!(panel.cycle_road, "12", "周期图路段选择不因 epoch 复位");
+        assert_eq!(panel.export_dir, "temp/out", "导出目录不因 epoch 复位");
     }
 
     #[test]

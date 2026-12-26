@@ -9,6 +9,12 @@
 - **D1（行为差异）**：旧实现在喂帧后才 `nmv_trails.clear()`，同一次 drain 内新 epoch 帧的轨迹被清掉；现在先复位再喂帧，同 drain 新 epoch 的轨迹/事件/曲线/插值保留（旧 epoch 数据不残留）。
 - **T-1068 测试**：`viewer_session_feeds_accepted_frames_in_acceptance_order`、`nmv_trails_skip_non_finite_and_cap_at_40`、`epoch_bump_resets_every_session_derived_state`、`epoch_bump_keeps_new_epoch_state_from_same_drain`、`same_epoch_static_and_duplicate_frames_do_not_clear_derived_state`、`stale_epoch_frame_and_status_are_dropped_without_resetting`；迁移 `interpolator_extrapolates_on_increasing_seq_and_resets_on_reset`、`selection_clear_empties_only_on_clear`、`series_history_capped_and_clear_empties`、`clear_empties_entries`。
 - 验证：`cargo test --manifest-path gui/Cargo.toml --release` = 328 passed（基线 322 + 新 6）；release 构建干净（1 条既有 warning）；定向变异 4 条全红并复原（先喂后清、漏清 interp、喂后再比 epoch、关掉轨迹 40 点上限）；证据 `.scratch/arch-deepen-20261226/c2/evidence/T-1068.md`。
+- **T-1069 实现**（提交见 `git log --grep T-1069`）：
+  - `ControlPanel` 删 `log_epoch`/`sync_epoch` → `reset_for_epoch()`（只清日志，保留表单输入与可见性）；`push_result` 的 `epoch` 仅作 `ControlLogEntry.epoch` 元数据，不再跨 epoch 自清。`DetectorHistory` 删 `epoch`/`sync_epoch`/`epoch()` → `clear()`，`push_snapshot` 不再按 epoch 清空。`ResultsPanel::sync_epoch` → `reset_for_epoch()`（清 snapshot、history、last_export、last_cycle_export；保留导出目录与周期图选择）。
+  - `app.rs` 新增私有纯函数 `route_event_to_panels(&WorkerEvent, current_epoch, &mut ControlPanel, &mut ResultsPanel)`：同 epoch 的 `ControlResult`/`ResultSnapshot`/`ExportResult` 转发，过时 epoch 载荷直接丢弃；`drain_events` 改用该路由并在 `session.epoch()` 变化处调 `reset_after_epoch_change()`（`controls.reset_for_epoch` + `results.reset_for_epoch` + `canvas.reset(EpochChange)`），删除末尾面板 `sync_epoch` 调用与旧顺序；`gui/src/*.rs` 中 `sync_epoch|log_epoch|cur_epoch` 零命中。
+  - **D2（行为差异）**：周期 CSV 导出回执 `last_cycle_export` 只在 epoch 转换清空（旧实现每 drain 清一次、只活一帧）。
+  - **D3（行为差异）**：旧 epoch 面板载荷在进入面板前丢弃，不再先写后清（不误伤当前 epoch 日志/检测器历史/快照/导出回执）。
+  - **T-1069 测试**：`control_panel_log_newest_first_capped_and_reset_for_epoch_clears`、`results_panel_reset_for_epoch_clears_snapshot_history_export_and_cycle_receipt`、`detector_history_push_dedups_and_clear_empties`、`stale_epoch_panel_payloads_are_dropped_without_touching_current_state`、`same_epoch_panel_payloads_are_forwarded`、`app_epoch_bump_clears_every_derived_state`、`cycle_export_receipt_persists_until_epoch_change`；`cargo test --manifest-path gui/Cargo.toml --release` = 332 passed；定向变异 4 条全红并复原（去掉载荷 epoch 守卫、drain 每轮清周期回执、漏调 controls 复位、reset_for_epoch 漏清周期回执）；证据 `.scratch/arch-deepen-20261226/c2/evidence/T-1069.md`。
 
 ## 批次 261（2026-12-26）—— C1 画布交互控制器（`CanvasInteraction`）
 

@@ -236,6 +236,30 @@ pub fn should_auto_refresh_on_pause(
     was_playing && !now_playing && results_visible && same_epoch
 }
 
+/// 把会改动面板状态的 worker 事件路由到控制面板 / 结果面板。
+///
+/// 过时 epoch 的 `ControlResult` / `ResultSnapshot` / `ExportResult` 直接丢弃（不触碰面板），
+/// 同 epoch 载荷原样转发；其余事件（Error / Static / Frame / Status）不在此处理。
+fn route_event_to_panels(
+    event: &WorkerEvent,
+    current_epoch: u64,
+    controls: &mut ControlPanel,
+    results: &mut ResultsPanel,
+) {
+    match event {
+        WorkerEvent::ControlResult { epoch, op, ok, message, .. } if *epoch == current_epoch => {
+            controls.push_result(*epoch, op, *ok, message.clone());
+        }
+        WorkerEvent::ResultSnapshot(snapshot) if snapshot.epoch == current_epoch => {
+            results.push_snapshot(snapshot);
+        }
+        WorkerEvent::ExportResult { epoch, message, files, .. } if *epoch == current_epoch => {
+            results.set_export_result(*epoch, message, files);
+        }
+        _ => {}
+    }
+}
+
 impl GuiApp {
     /// 创建应用并启动 worker（`notify` 会把 `ctx.request_repaint` 交给 worker）。
     pub fn new(cc: &eframe::CreationContext<'_>, net_path: PathBuf, dt: f64) -> Self {
@@ -498,46 +522,29 @@ impl GuiApp {
         let was_epoch = self.session.epoch();
         let mut accepted_count = 0_u64;
         while let Ok(event) = self.handle.try_recv() {
-            match &event {
-                WorkerEvent::Error(message) => {
-                    // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
-                    self.fail_pending_load(message.clone());
-                }
-                WorkerEvent::ControlResult {
-                    epoch,
-                    op,
-                    ok,
-                    message,
-                    ..
-                } => {
-                    self.controls.push_result(*epoch, op, *ok, message.clone());
-                }
-                WorkerEvent::ResultSnapshot(snapshot) => {
-                    self.results.push_snapshot(snapshot);
-                }
-                WorkerEvent::ExportResult {
-                    epoch,
-                    message,
-                    files,
-                    ..
-                } => {
-                    self.results.set_export_result(*epoch, message, files);
-                }
-                _ => {}
+            if let WorkerEvent::Error(message) = &event {
+                // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
+                self.fail_pending_load(message.clone());
             }
+            // 过时 epoch 面板载荷在进入面板前丢弃；epoch 前进就地复位面板与画布，
+            // 同一次 drain 后续的新 epoch 载荷不被旧状态污染、也不会被末尾误清。
+            route_event_to_panels(
+                &event,
+                self.session.epoch(),
+                &mut self.controls,
+                &mut self.results,
+            );
+            let before_epoch = self.session.epoch();
             if self.session.apply_event(event).is_some() {
                 accepted_count += 1;
             }
-        }
-        if was_epoch != self.session.epoch() {
-            // Reset / 新路网：清画布框选选择与进行中的框/批标志，并闭合活跃拖拽。
-            self.canvas.reset(CanvasReset::EpochChange, &mut self.editor);
+            if self.session.epoch() != before_epoch {
+                self.reset_after_epoch_change();
+            }
         }
         self.smoke_accepted_frames = self
             .smoke_accepted_frames
             .saturating_add(accepted_count);
-        self.controls.sync_epoch(self.session.epoch());
-        self.results.sync_epoch(self.session.epoch());
         if self.session.selection().target().is_none() {
             self.focus_pending = false;
         }
@@ -563,6 +570,14 @@ impl GuiApp {
                 self.results.cycle_lane.clear();
             }
         }
+    }
+
+    /// epoch 前进时唯一的跨组件复位点：清面板 epoch 作用域状态并复位画布选择/拖拽。
+    fn reset_after_epoch_change(&mut self) {
+        self.controls.reset_for_epoch();
+        self.results.reset_for_epoch();
+        // Reset / 新路网：清画布框选选择与进行中的框/批标志，并闭合活跃拖拽。
+        self.canvas.reset(CanvasReset::EpochChange, &mut self.editor);
     }
 
     /// 无窗口跑一帧完整 UI：tick fps、吸收 worker 事件、然后布局全部面板（`--bench` 用）。
@@ -1262,9 +1277,13 @@ mod tests {
 
     use liikesim_rs::network::load_network;
     use liikesim_rs::sim::SimConfig;
+    use liikesim_rs::sim::view::{
+        FrameEvents, FrameView, NmvView, SignalStateView, VehicleFrame, VIEW_SCHEMA_VERSION,
+    };
 
     use crate::canvas_interaction::CanvasOutcome;
-    use crate::controller::{WorkerCore, WorkerState, apply_command};
+    use crate::controller::{FrameEnvelope, WorkerCore, WorkerState, apply_command};
+    use crate::results::{DetectorSample, DetectorSnapshot, ResultSnapshot};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -2394,6 +2413,294 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(app.results.snapshot.is_none(), "关闭面板不触发刷新");
+        drop(app);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cycle_export_receipt_persists_until_epoch_change() {
+        let path = temp_network("cycle_receipt", MINIMAL_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .session
+                .view()
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        let epoch = app.session.epoch();
+        app.results.last_cycle_export = Some("周期 CSV 回执".to_string());
+        // 同 epoch 下连续 drain：回执保留（旧实现每 drain 都清一次，回执只活一帧）。
+        for _ in 0..5 {
+            app.drain_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            app.results.last_cycle_export.as_deref(),
+            Some("周期 CSV 回执"),
+            "同 epoch 连续 drain 不得清掉周期导出回执"
+        );
+        // epoch 前进（Reset）才清。
+        app.reset_simulation();
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a.session.epoch() > epoch),
+            "Reset 后 epoch 未前进"
+        );
+        assert!(app.results.last_cycle_export.is_none(), "epoch 转换清周期导出回执");
+        drop(app);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn snapshot(epoch: u64, sim_time: f64) -> ResultSnapshot {
+        ResultSnapshot {
+            epoch,
+            seq: 1,
+            sim_time,
+            detectors: vec![DetectorSnapshot {
+                id: 5,
+                road_no: 1,
+                lane_no: 1,
+                sample: Some(DetectorSample {
+                    sim_time,
+                    count: 1,
+                    avg_speed: Some(5.0),
+                    interval: 1,
+                }),
+                error: None,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stale_epoch_panel_payloads_are_dropped_without_touching_current_state() {
+        let mut controls = ControlPanel::default();
+        let mut results = ResultsPanel::default();
+        let op = controls.request_set_phase();
+        // 当前 epoch = 2 已有日志 / 快照 / 检测器历史 / CSV 回执 / 周期回执。
+        controls.push_result(2, &op, true, "当前日志");
+        results.push_snapshot(&snapshot(2, 1.0));
+        results.set_export_result(2, "当前导出", &["a.csv".to_string()]);
+        results.last_cycle_export = Some("当前周期回执".to_string());
+
+        let stale_control = WorkerEvent::ControlResult {
+            epoch: 1,
+            seq: 1,
+            op: op.clone(),
+            ok: false,
+            message: "过时控制结果".to_string(),
+            refresh: None,
+        };
+        let stale_export = WorkerEvent::ExportResult {
+            epoch: 1,
+            seq: 1,
+            message: "过时导出".to_string(),
+            files: vec!["b.csv".to_string()],
+        };
+        for event in [
+            stale_control,
+            WorkerEvent::ResultSnapshot(snapshot(1, 9.0)),
+            stale_export,
+        ] {
+            route_event_to_panels(&event, 2, &mut controls, &mut results);
+        }
+
+        // 当前 epoch 的面板状态原样保留。
+        assert_eq!(controls.log.len(), 1);
+        assert_eq!(controls.log[0].message, "当前日志");
+        assert_eq!(controls.log[0].epoch, 2);
+        let snap = results.snapshot.as_ref().expect("当前快照保留");
+        assert_eq!((snap.epoch, snap.sim_time), (2, 1.0));
+        assert_eq!(results.history.len_for(5), 1, "旧快照不误清检测器历史");
+        assert_eq!(results.history.samples(5)[0].sim_time, 1.0);
+        let (epoch, text) = results.last_export.as_ref().expect("当前 CSV 回执保留");
+        assert_eq!(*epoch, 2);
+        assert!(text.contains("当前导出"), "{text}");
+        assert_eq!(results.last_cycle_export.as_deref(), Some("当前周期回执"));
+    }
+
+    #[test]
+    fn same_epoch_panel_payloads_are_forwarded() {
+        let mut controls = ControlPanel::default();
+        let mut results = ResultsPanel::default();
+        let op = controls.request_set_phase();
+        let control = WorkerEvent::ControlResult {
+            epoch: 3,
+            seq: 7,
+            op: op.clone(),
+            ok: true,
+            message: "设置信号灯相位成功".to_string(),
+            refresh: None,
+        };
+        route_event_to_panels(&control, 3, &mut controls, &mut results);
+        assert_eq!(controls.log.len(), 1);
+        assert_eq!(controls.log[0].message, "设置信号灯相位成功");
+        assert_eq!(controls.log[0].epoch, 3, "ControlLogEntry.epoch 记录载荷 epoch");
+        assert_eq!(controls.log[0].label, op.label());
+        assert!(controls.log[0].ok);
+
+        let snap_event = WorkerEvent::ResultSnapshot(snapshot(3, 2.5));
+        route_event_to_panels(&snap_event, 3, &mut controls, &mut results);
+        let snap = results.snapshot.as_ref().expect("同 epoch 快照写入");
+        assert_eq!((snap.epoch, snap.sim_time), (3, 2.5));
+        assert_eq!(results.history.len_for(5), 1);
+
+        let export = WorkerEvent::ExportResult {
+            epoch: 3,
+            seq: 7,
+            message: "显示仿真结果成功".to_string(),
+            files: vec!["x.csv".to_string()],
+        };
+        route_event_to_panels(&export, 3, &mut controls, &mut results);
+        let (epoch, text) = results.last_export.as_ref().expect("同 epoch 导出回执写入");
+        assert_eq!(*epoch, 3);
+        assert!(text.contains("新增 1 个文件"), "{text}");
+
+        // 不相关事件不触碰面板。
+        let error = WorkerEvent::Error("x".to_string());
+        route_event_to_panels(&error, 3, &mut controls, &mut results);
+        assert_eq!(controls.log.len(), 1);
+        assert_eq!(results.history.len_for(5), 1);
+    }
+
+    fn fake_frame(
+        epoch: u64,
+        seq: u64,
+        sim_time: f64,
+        departed: &str,
+        nmv: Vec<NmvView>,
+    ) -> FrameEnvelope {
+        let view = FrameView {
+            schema_version: VIEW_SCHEMA_VERSION,
+            seq,
+            sim_time,
+            vehicles: vec![VehicleFrame {
+                id: "fake-veh".to_string(),
+                x: 1.0,
+                y: 2.0,
+                heading: 0.0,
+                speed: 3.0,
+                accel: 0.0,
+                length: 4.0,
+                width: 2.0,
+                type_id: 1,
+                edge: 1,
+                lane: 1,
+                pos: 0.0,
+                conn: None,
+            }],
+            events: FrameEvents {
+                departed: if departed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![departed.to_string()]
+                },
+                arrived: Vec::new(),
+            },
+            signals: Vec::<SignalStateView>::new(),
+            lane_overlays: Vec::new(),
+            rsu: None,
+            obstacles: Vec::new(),
+            people: Vec::new(),
+            detectors: Vec::new(),
+            nmv,
+        };
+        FrameEnvelope {
+            epoch,
+            build_us: 0,
+            state: WorkerState {
+                epoch,
+                seq,
+                playing: false,
+                speed: 1.0,
+                sim_time,
+                vehicle_count: 1,
+                dt: 0.1,
+                end_time: 100.0,
+                finished: false,
+            },
+            view: Arc::new(view),
+        }
+    }
+
+    #[test]
+    fn app_epoch_bump_clears_every_derived_state() {
+        let path = temp_network("epoch_clear", MINIMAL_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .session
+                .view()
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        let epoch = app.session.epoch();
+        let next_seq = app.session.view().last_seq.map_or(0, |s| s + 1);
+        let fake = fake_frame(
+            epoch,
+            next_seq,
+            7.0,
+            "fake-departed",
+            vec![NmvView {
+                id: 9,
+                x: 1.0,
+                y: 2.0,
+                angle: 0.0,
+                speed: 1.0,
+                type_id: 1,
+                external_controlled: false,
+            }],
+        );
+        assert!(
+            app.session.apply_event(WorkerEvent::Frame(fake)).is_some(),
+            "伪造帧应被接受"
+        );
+        app.select_target(Some(Target::Road(1)), false);
+        let op = app.controls.request_set_phase();
+        app.controls.push_result(epoch, &op, true, "旧 epoch 日志");
+        app.results.push_snapshot(&snapshot(epoch, 1.0));
+        app.results.set_export_result(epoch, "旧 epoch 导出", &["a.csv".to_string()]);
+        app.results.last_cycle_export = Some("旧周期回执".to_string());
+        // 预置非空自检。
+        assert!(!app.session.events().is_empty());
+        assert!(app
+            .session
+            .history()
+            .points()
+            .any(|p| (p.sim_time - 7.0).abs() < 1e-9));
+        assert_eq!(app.session.nmv_trails().len(), 1);
+        assert!(app.session.selection().target().is_some());
+        assert_eq!(app.controls.log.len(), 1);
+        assert!(app.results.snapshot.is_some());
+        assert_eq!(app.results.history.len_for(5), 1);
+        assert!(app.results.last_export.is_some());
+        assert!(app.results.last_cycle_export.is_some());
+
+        app.reset_simulation();
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| {
+                a.session.epoch() > epoch && !a.session.history().is_empty()
+            }),
+            "Reset 后 epoch 未前进或新 epoch 帧未到"
+        );
+        assert_eq!(app.session.epoch(), epoch + 1);
+        assert!(app.controls.log.is_empty(), "控制日志清空");
+        assert!(app.results.snapshot.is_none(), "结果快照清空");
+        assert_eq!(app.results.history.len_for(5), 0, "检测器历史清空");
+        assert!(app.results.last_export.is_none(), "CSV 导出回执清空");
+        assert!(app.results.last_cycle_export.is_none(), "周期导出回执清空");
+        assert!(app.session.selection().target().is_none(), "选中态清空");
+        assert!(app.session.events().is_empty(), "事件日志无旧 epoch 残留");
+        let points: Vec<_> = app.session.history().points().cloned().collect();
+        assert_eq!(points.len(), 1, "曲线只剩新 epoch 帧");
+        assert_eq!(points[0].sim_time, 0.0, "旧伪造帧 (7.0) 不残留");
+        assert!(app.session.nmv_trails().is_empty(), "NMV 轨迹清空");
+        assert!(!app.session.interp().has_previous(), "插值器复位无前帧");
+        assert!(app.session.view().static_view.is_some(), "静态视图仍可用");
         drop(app);
         let _ = std::fs::remove_file(&path);
     }

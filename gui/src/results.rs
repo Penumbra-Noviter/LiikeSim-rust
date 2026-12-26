@@ -167,25 +167,17 @@ pub const CYCLE_CHART_TITLES: [&str; 3] = [
     "周期-停车次数统计",
 ];
 
-/// 检测器历史（GUI 每次 `RefreshResults` 追加一点；epoch 变化清空）。
+/// 检测器历史（GUI 每次 `RefreshResults` 追加一点；epoch 转换由 owner 调 [`DetectorHistory::clear`]）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetectorHistory {
-    epoch: u64,
     samples: BTreeMap<i32, Vec<DetectorSample>>,
 }
 
 impl DetectorHistory {
-    /// 与当前 epoch 对齐：变化即清空历史。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        if epoch != self.epoch {
-            self.samples.clear();
-            self.epoch = epoch;
-        }
-    }
-
     /// 消费一个快照；同采集点同/旧时刻不重复追加（防止重发同一帧产生重复点）。
+    ///
+    /// 不按快照 epoch 清空历史——epoch 转换由 owner 调 [`DetectorHistory::clear`]。
     pub fn push_snapshot(&mut self, snapshot: &ResultSnapshot) {
-        self.sync_epoch(snapshot.epoch);
         for detector in &snapshot.detectors {
             let Some(sample) = &detector.sample else {
                 continue;
@@ -205,9 +197,9 @@ impl DetectorHistory {
         self.samples.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// 当前 epoch。
-    pub fn epoch(&self) -> u64 {
-        self.epoch
+    /// 清空全部采集点历史（epoch 转换时由 owner 调用）。
+    pub fn clear(&mut self) {
+        self.samples.clear();
     }
 
     /// 某采集点已记录点数。
@@ -823,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn detector_history_dedupes_same_time_and_clears_on_epoch() {
+    fn detector_history_push_dedups_and_clear_empties() {
         let mut history = DetectorHistory::default();
         let mut snapshot = ResultSnapshot {
             epoch: 1,
@@ -851,10 +843,17 @@ mod tests {
         history.push_snapshot(&snapshot);
         history.push_snapshot(&snapshot);
         assert_eq!(history.len_for(5), 1);
+        // 快照 epoch 变化本身不清空历史；同采集点按 sim_time 严格递增去重追加。
         snapshot.epoch = 2;
         history.push_snapshot(&snapshot);
-        assert_eq!(history.epoch(), 2);
-        assert_eq!(history.len_for(5), 1, "新 epoch 清空后重建");
+        assert_eq!(history.len_for(5), 1, "同 sim_time 不重复追加");
+        snapshot.detectors[0].sample.as_mut().unwrap().sim_time = 2.0;
+        history.push_snapshot(&snapshot);
+        assert_eq!(history.len_for(5), 2, "更晚 sim_time 追加");
+        assert_eq!(history.samples(5)[0].sim_time, 1.0, "保留更早样本");
+        history.clear();
+        assert_eq!(history.len_for(5), 0, "clear 清空历史");
+        assert!(history.samples(5).is_empty());
     }
 
     #[test]

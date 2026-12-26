@@ -86,8 +86,6 @@ pub struct ControlPanel {
     pub log: VecDeque<ControlLogEntry>,
     /// 最近一次本地输入错误。
     pub last_error: Option<String>,
-    /// 日志所属 epoch（`None` = 尚无日志）。
-    log_epoch: Option<u64>,
 }
 
 impl Default for ControlPanel {
@@ -114,7 +112,6 @@ impl Default for ControlPanel {
             person_angle: 0.0,
             log: VecDeque::new(),
             last_error: None,
-            log_epoch: None,
         }
     }
 }
@@ -236,12 +233,9 @@ impl ControlPanel {
 
     /// 记录一条 worker 回传的控制结果（最新在前，超限丢最旧）。
     ///
-    /// 若结果来自新 epoch，先清空旧 epoch 日志。
+    /// `epoch` 只作为 [`ControlLogEntry::epoch`] 元数据记录，不触发清空；epoch 转换由
+    /// epoch 唯一 owner 调 [`ControlPanel::reset_for_epoch`] 处理。
     pub fn push_result(&mut self, epoch: u64, op: &RuntimeOp, ok: bool, message: impl Into<String>) {
-        if self.log_epoch != Some(epoch) {
-            self.log.clear();
-            self.log_epoch = Some(epoch);
-        }
         self.log.push_front(ControlLogEntry {
             epoch,
             ok,
@@ -251,12 +245,9 @@ impl ControlPanel {
         self.log.truncate(MAX_LOG_ENTRIES);
     }
 
-    /// 同步当前 epoch：与日志所属 epoch 不一致时清空日志（复位 / 切换路网）。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        if self.log_epoch != Some(epoch) {
-            self.log.clear();
-            self.log_epoch = None;
-        }
+    /// epoch 转换时清空结果日志；可见性与表单输入（`signal_node` 等）保持不变。
+    pub fn reset_for_epoch(&mut self) {
+        self.log.clear();
     }
 }
 
@@ -611,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn log_is_newest_first_capped_at_50_and_cleared_on_epoch_change() {
+    fn control_panel_log_newest_first_capped_and_reset_for_epoch_clears() {
         let mut panel = ControlPanel::default();
         let op = panel.request_set_phase();
         for i in 0..60 {
@@ -623,20 +614,26 @@ mod tests {
         assert_eq!(panel.log[0].epoch, 0);
         assert_eq!(panel.log[0].label, op.label());
 
-        // 同 epoch 同步不清空。
-        panel.sync_epoch(0);
-        assert_eq!(panel.log.len(), MAX_LOG_ENTRIES);
+        // push_result 不再因 epoch 变化自清：epoch 只是条目元数据。
+        panel.push_result(1, &op, false, "新 epoch 条目");
+        assert_eq!(panel.log.len(), MAX_LOG_ENTRIES, "只按上限截断，不因 epoch 变化清空");
+        assert_eq!(panel.log[0].message, "新 epoch 条目");
+        assert_eq!(panel.log[0].epoch, 1);
+        assert_eq!(panel.log[1].message, "结果59", "旧 epoch 条目不被 push_result 清除");
 
-        // epoch 变化清空。
-        panel.sync_epoch(1);
+        // reset_for_epoch：只清日志，不动表单输入与可见性。
+        panel.visible = true;
+        panel.signal_node = 9;
+        panel.signal_phase = 3;
+        panel.lane_edge = 4;
+        panel.reset_for_epoch();
         assert!(panel.log.is_empty());
-
-        // 新 epoch 的第一条结果：先清旧 epoch 残留。
-        panel.push_result(0, &op, false, "旧");
-        panel.push_result(0, &op, false, "旧2");
-        panel.push_result(1, &op, true, "新");
-        assert_eq!(panel.log.len(), 1);
-        assert_eq!(panel.log[0].message, "新");
+        assert_eq!(
+            (panel.signal_node, panel.signal_phase, panel.lane_edge),
+            (9, 3, 4),
+            "表单输入保留"
+        );
+        assert!(panel.visible, "可见性保留");
     }
 
     #[test]
