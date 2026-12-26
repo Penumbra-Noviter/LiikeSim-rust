@@ -213,7 +213,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 ### 3.2 `entry_gap_extra = 2.0 m`（`LS_ENTRY_GAP`，第 5 轮引入）
 
 入口区（车心距路段起点 < 15 m = 原版 `isAvailableDepartureForVehicle` 门槛）单独用更小的余量。
-**两个余量都是标定项，都不是源码事实。** 当前 `entry_gap_extra = 2.0 m`；**这是一条刀锋上的标定**（只动 0.5 m 到 2.5，`merge` 就从 11.27 ✓ 翻到 11.19 ✗）；历史扫描表与 dwell 归因已迁 `devlog/2026-12-project-reference-history.md`。
+**两个余量都是标定项，都不是源码事实。** 当前 `entry_gap_extra = 2.0 m`；在默认 `min_gap_extra = 3.5 m` 下，把 `LS_ENTRY_GAP` 从 2.0 调到 2.5 的实测为 `merge` 11.356 → 11.432（均在带 10.7–11.7 内）、`lane_changes` 2145 → 2114（余量 32 → 1.3，仍在带内）、`stop_events` 392 → 426（仍在带内）——**当前并未翻带，但 `lane_changes` 余量已很薄**（复核报告 §3.1 / `DEV_LOG.md` 批次 271）。旧记录「11.27 ✓ 翻到 11.19 ✗」来自 `min_gap_extra = 5.0` 的历史码基，不能当作当前默认的刀锋判据；历史扫描表与 dwell 归因仍见 `devlog/2026-12-project-reference-history.md`。
 
 ### 3.3 `ZIP_APPROACH_ZONE = 30 m`（`LS_ZIP_APPROACH`）
 
