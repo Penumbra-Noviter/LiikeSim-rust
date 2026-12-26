@@ -145,7 +145,8 @@ pub fn dispatch(func: &str, params: &Value, state: &ServerState) -> Option<Strin
 /// - `rsuId` 未知/停用 ⇒ 原版错误串 `RSU does not exist or is inactive: {id}`；
 /// - `afterSequence` 越界（> 已发出的最后一条）⇒ 原版错误串
 ///   `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；
-/// - `attributes` 非列表 ⇒ `attributes不是列表类型`；未知属性 ⇒ `未知BSM属性：{a}`；
+/// - `attributes` 缺失/null/空列表 ⇒ 全字段；非列表 ⇒ `attributes不是列表类型`；
+///   成员非字符串 ⇒ `attributes中包含非字符串类型`；未知属性 ⇒ `未知BSM属性：{a}`；
 /// - `firstAvailableSequence` / `truncated` 按缓存头算（不再恒 1 / 恒 false）。
 /// BSM 的 11 项属性：名字与取值函数同一张表。
 ///
@@ -176,18 +177,24 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
         return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation".to_string();
     }
     let attributes: Vec<String> = match params.get("attributes") {
-        None => Vec::new(),
+        None | Some(Value::Null) => Vec::new(),
         Some(v) => match v.as_array() {
             None => return "attributes不是列表类型".to_string(),
-            Some(arr) => arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+            Some(arr) => {
+                let mut out = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let Some(name) = item.as_str() else {
+                        return "attributes中包含非字符串类型".to_string();
+                    };
+                    if !BSM_FIELDS.iter().any(|(field, _)| *field == name) {
+                        return format!("未知BSM属性：{name}");
+                    }
+                    out.push(name.to_string());
+                }
+                out
+            }
         },
     };
-    if let Some(bad) = attributes
-        .iter()
-        .find(|a| !BSM_FIELDS.iter().any(|(name, _)| name == &a.as_str()))
-    {
-        return format!("未知BSM属性：{bad}");
-    }
     let wants = |field: &str| attributes.is_empty() || attributes.iter().any(|a| a == field);
 
     let first_available = sim.first_available_bsm_sequence();
@@ -498,6 +505,65 @@ mod tests {
         )
         .expect("legacy 认领");
         serde_json::from_str(&resp).expect("合法 JSON")
+    }
+
+    /// BSM `attributes`：缺失/null/空列表返回全字段，显式列表只投影指定字段，
+    /// 非字符串成员与未知属性按原版报错（逐成员顺序）。兼容键集合照抄
+    /// `ReceivedBsmRecord.checkAttributes/toMap`（11 字段；null 视为全字段，列表成员必须为字符串）。
+    #[test]
+    fn bsm_attribute_selection_matches_original_null_and_validation() {
+        let (state, _tmp) = state_and_dir(net_with_rsu_and_accel_lane());
+        {
+            let mut sim = state.test_sim();
+            sim.seed_bsms([bsm(1)]);
+        }
+        let call = |params: Value| {
+            ask(&state, "getRsuReceivedBsms", &params.to_string()).expect("legacy 认领")
+        };
+        for params in [
+            serde_json::json!({"rsuId":"RSU_1","afterSequence":0}),
+            serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":null}),
+            serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":[]}),
+        ] {
+            let v: Value = serde_json::from_str(&call(params.clone())).expect("合法 JSON");
+            let obj = v["messages"][0].as_object().expect("消息对象");
+            assert_eq!(obj.len(), 11, "缺失/null/空列表必须返回全字段：{params} → {obj:?}");
+            assert_eq!(obj["sequence"], 1);
+            assert_eq!(obj["vehicleId"], "v1");
+        }
+        let selected: Value = serde_json::from_str(&call(serde_json::json!({
+            "rsuId":"RSU_1","afterSequence":0,"attributes":["vehicleId","sequence"]
+        })))
+        .expect("合法 JSON");
+        let obj = selected["messages"][0].as_object().expect("消息对象");
+        assert_eq!(obj.len(), 2, "显式列表只投影指定字段：{obj:?}");
+        assert_eq!(obj["vehicleId"], "v1");
+        assert_eq!(obj["sequence"], 1);
+        assert!(obj.get("x").is_none());
+
+        for (attrs, want) in [
+            (serde_json::json!([42]), "attributes中包含非字符串类型"),
+            (serde_json::json!(["sequence", 42]), "attributes中包含非字符串类型"),
+            (serde_json::json!(["sequence", null]), "attributes中包含非字符串类型"),
+            (serde_json::json!(["nope"]), "未知BSM属性：nope"),
+            (serde_json::json!(["sequence", "nope"]), "未知BSM属性：nope"),
+            (serde_json::json!("sequence"), "attributes不是列表类型"),
+            (serde_json::json!(42), "attributes不是列表类型"),
+        ] {
+            let resp = call(serde_json::json!({
+                "rsuId":"RSU_1","afterSequence":0,"attributes":attrs
+            }));
+            assert_eq!(resp, want, "attributes={attrs}");
+        }
+        // 逐成员顺序：未知先于非字符串 / 非字符串先于未知。
+        assert_eq!(
+            call(serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":["nope",42]})),
+            "未知BSM属性：nope"
+        );
+        assert_eq!(
+            call(serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":[42,"nope"]})),
+            "attributes中包含非字符串类型"
+        );
     }
 
     /// 1999 / 2000 / 2001 条未读都在单次响应里全部返回，游标到最新；
