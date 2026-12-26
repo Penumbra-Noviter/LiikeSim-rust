@@ -143,7 +143,7 @@ pub fn dispatch(func: &str, params: &Value, state: &ServerState) -> Option<Strin
 /// **协议保真（源码 `CommunicationInterface.java:31-37` +
 /// `RSUAppLayer.java:67-102` + `ReceivedBsmRecord.java:14,41-56`）**：
 /// - `rsuId` 未知/停用 ⇒ 原版错误串 `RSU does not exist or is inactive: {id}`；
-/// - `afterSequence` 越界（> 已发出的最后一条）⇒ 原版错误串
+/// - `afterSequence` 越界（负值或 > 已发出的最后一条）⇒ 原版错误串
 ///   `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；
 /// - `attributes` 缺失/null/空列表 ⇒ 全字段；非列表 ⇒ `attributes不是列表类型`；
 ///   成员非字符串 ⇒ `attributes中包含非字符串类型`；未知属性 ⇒ `未知BSM属性：{a}`；
@@ -172,7 +172,26 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
     if !sim.protocol_rsu_active(&rsu_id) {
         return format!("RSU does not exist or is inactive: {rsu_id}");
     }
-    let after = params.get("afterSequence").and_then(|v| v.as_u64()).unwrap_or(0);
+    let after = match params.get("afterSequence") {
+        None => 0u64,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => n as u64,
+            Some(_) => {
+                return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
+                    .to_string();
+            }
+            None => match v.as_u64() {
+                Some(n) => n,
+                None => match v.as_f64() {
+                    Some(f) if f.is_finite() && f >= 0.0 => f as u64,
+                    _ => {
+                        return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
+                            .to_string();
+                    }
+                },
+            },
+        },
+    };
     if after > sim.last_bsm_sequence() {
         return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation".to_string();
     }
@@ -564,6 +583,63 @@ mod tests {
             call(serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":[42,"nope"]})),
             "attributes中包含非字符串类型"
         );
+    }
+
+    /// 游标校验：负值 / 超过末序号返回原版游标错误；0、末序号、已淘汰区间按契约处理。
+    #[test]
+    fn bsm_cursor_rejects_negative_and_past_last_and_accepts_evicted_range() {
+        let (state, _tmp) = state_and_dir(net_with_rsu_and_accel_lane());
+        {
+            let mut sim = state.test_sim();
+            sim.seed_bsms((5..=10u64).map(bsm));
+            sim.set_bsm_seq_cursor(10, 5);
+        }
+        let cursor_error = "Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
+        for bad in ["-1", "-2", "-1.5"] {
+            let resp = ask(
+                &state,
+                "getRsuReceivedBsms",
+                &format!(r#"{{"rsuId":"RSU_1","afterSequence":{bad}}}"#),
+            )
+            .expect("legacy 认领");
+            assert_eq!(resp, cursor_error, "afterSequence={bad}");
+        }
+        let past = ask(
+            &state,
+            "getRsuReceivedBsms",
+            r#"{"rsuId":"RSU_1","afterSequence":11}"#,
+        )
+        .expect("legacy 认领");
+        assert_eq!(past, cursor_error);
+        let non_number = ask(
+            &state,
+            "getRsuReceivedBsms",
+            r#"{"rsuId":"RSU_1","afterSequence":"1"}"#,
+        )
+        .expect("legacy 认领");
+        assert_eq!(non_number, cursor_error);
+
+        let start = bsm_response(&state, 0);
+        assert_eq!(start["firstAvailableSequence"], 5);
+        assert_eq!(start["nextSequence"], 10);
+        assert_eq!(start["truncated"], true);
+        let start_seqs: Vec<u64> = start["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["sequence"].as_u64().unwrap())
+            .collect();
+        assert_eq!(start_seqs, vec![5, 6, 7, 8, 9, 10]);
+
+        let evicted = bsm_response(&state, 2);
+        assert_eq!(evicted["truncated"], true, "已淘汰区间内的起点仍返回可用记录并标截断");
+        assert_eq!(evicted["nextSequence"], 10);
+        assert_eq!(evicted["messages"].as_array().unwrap().len(), 6);
+
+        let last = bsm_response(&state, 10);
+        assert!(last["messages"].as_array().unwrap().is_empty());
+        assert_eq!(last["nextSequence"], 10);
+        assert_eq!(last["truncated"], false);
     }
 
     /// 1999 / 2000 / 2001 条未读都在单次响应里全部返回，游标到最新；
