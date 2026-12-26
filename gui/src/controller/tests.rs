@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use liikesim_rs::sim::{Landing, VehicleParams};
 
@@ -1134,11 +1134,138 @@ fn export_failure_reports_receipt_failures_while_message_keeps_r1_success() {
 }
 
 #[test]
-fn export_receipt_does_not_infer_files_from_directory_diff() {
-    let src = include_str!("../controller.rs");
-    assert!(src.contains("export_results_with_receipt"));
-    assert!(!src.contains("result_file_names"));
-    assert!(!src.contains(".difference(&before)"));
+fn export_receipt_source_gate_ignores_comments_and_string_literals() {
+    let raw = include_str!("../controller.rs");
+    let code = crate::test_scan::mask_code_only(raw);
+    assert!(
+        code.contains("self.round.export_results_with_receipt(dir)"),
+        "导出实现必须调用真实回执接口"
+    );
+    assert_eq!(
+        code.matches("export_results_with_receipt").count(),
+        1,
+        "只有真实调用应计入；注释/字符串里再写方法名不得满足门禁"
+    );
+    assert!(!code.contains("result_file_names"));
+    assert!(!code.contains(".difference(&before)"));
+
+    // 反例：只剩注释/字符串提到方法名时必须判为未出现（旧门禁会被它满足）。
+    let only_comment =
+        "// self.round.export_results_with_receipt(dir);\nlet s = \"export_results_with_receipt\";\n";
+    let masked = crate::test_scan::mask_code_only(only_comment);
+    assert!(
+        !masked.contains("export_results_with_receipt"),
+        "注释/字符串不得满足源码门禁：{masked:?}"
+    );
+}
+
+#[test]
+fn export_results_receipt_lists_only_files_written_this_call() {
+    let mut core = minimal_core("export_receipt");
+    core.with_sim_for_test(|sim| {
+        sim.insert_external_vehicle(
+            "v1",
+            &VehicleParams::default(),
+            Landing::on_road(1, 1, 10.0),
+        )
+    });
+    core.step_once().expect("step");
+    let before = core.state();
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "liikesim_gui_export_receipt_{}_{}",
+        std::process::id(),
+        id
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // 预先存在的无关文件 + 旧残件（上次导出留下的轨迹文件）绝不能进本次回执。
+    let unrelated = dir.join("unrelated.csv");
+    std::fs::write(&unrelated, b"other-writer").unwrap();
+    let residual = dir.join("1700000000000-simTrajectory.csv");
+    std::fs::write(&residual, b"stale-residual").unwrap();
+
+    // 导出期间另一个写者持续新增无关文件（异步新增），回执仍只列本次真实写成的文件。
+    let writer_dir = dir.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_writer = Arc::clone(&stop);
+    let writer = std::thread::spawn(move || {
+        let mut n = 0u32;
+        while !stop_writer.load(Ordering::Relaxed) && n < 200 {
+            let _ = std::fs::write(writer_dir.join(format!("async-{n}.csv")), b"async-writer");
+            n += 1;
+        }
+    });
+    let event = core.export_results(&dir, before.epoch, before.seq);
+    stop.store(true, Ordering::Relaxed);
+    writer.join().expect("异步写者线程不得 panic");
+
+    let WorkerEvent::ExportResult {
+        epoch,
+        seq,
+        message,
+        files,
+        failures,
+    } = event
+    else {
+        panic!("应为 ExportResult");
+    };
+    assert_eq!((epoch, seq), (before.epoch, before.seq));
+    assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert!(failures.is_empty(), "成功导出不得报告失败：{failures:?}");
+    assert_eq!(files.len(), 2, "只列本次真实写成的队列+轨迹：{files:?}");
+    let queue_file = files
+        .iter()
+        .find(|f| f.ends_with("-simQueue.csv"))
+        .expect("队列文件");
+    let traj_file = files
+        .iter()
+        .find(|f| f.ends_with("-simTrajectory.csv"))
+        .expect("轨迹文件");
+    assert_ne!(queue_file, &residual.to_string_lossy().to_string());
+    assert_eq!(
+        std::fs::read_to_string(queue_file).unwrap(),
+        core.with_recorder_for_test(|r| r.queue_csv_text()),
+        "队列文件与本次记账同源"
+    );
+    assert_eq!(
+        std::fs::read_to_string(traj_file).unwrap(),
+        core.with_recorder_for_test(|r| r.trajectory_csv_text()),
+        "轨迹文件与本次记账同源"
+    );
+    assert_eq!(std::fs::read(&unrelated).unwrap(), b"other-writer");
+    assert_eq!(std::fs::read(&residual).unwrap(), b"stale-residual");
+    assert!(
+        files.iter().all(|f| !f.contains("unrelated.csv") && !f.contains("async-")),
+        "无关文件与异步新增不得混入回执：{files:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_result_event_keeps_partial_receipt_and_reports_failures() {
+    let receipt = liikesim_rs::result_api::ExportReceipt {
+        files: vec![PathBuf::from(r"C:\out\111-simQueue.csv")],
+        failures: vec!["写轨迹结果文件失败：模拟磁盘错误".to_string()],
+    };
+    let event = export_result_event(7, 11, receipt);
+    let WorkerEvent::ExportResult {
+        epoch,
+        seq,
+        message,
+        files,
+        failures,
+    } = event
+    else {
+        panic!("应为 ExportResult");
+    };
+    assert_eq!((epoch, seq), (7, 11));
+    assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert_eq!(files, vec![r"C:\out\111-simQueue.csv".to_string()]);
+    assert_eq!(
+        failures,
+        vec!["写轨迹结果文件失败：模拟磁盘错误".to_string()]
+    );
 }
 
 #[test]

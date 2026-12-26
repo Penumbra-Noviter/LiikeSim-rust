@@ -31,6 +31,9 @@ pub mod signals;
 pub mod smoke;
 pub mod viewer_session;
 
+#[cfg(test)]
+pub(crate) mod test_scan;
+
 /// 无头运行一帧 egui，并显式清空输出里的纹理增量。
 ///
 /// 无渲染器消费 `FullOutput.textures_delta`；epaint 0.38.1 在 debug 构建下会在 Drop

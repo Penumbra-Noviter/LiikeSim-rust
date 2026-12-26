@@ -200,6 +200,27 @@ pub fn steps_due(elapsed_secs: f64, interval: f64, max_steps: usize) -> usize {
     due.clamp(1, max_steps)
 }
 
+/// 把一次真实写盘回执映射为 GUI 导出事件：`files` 只取回执（保持写入顺序），
+/// `failures` 原样带出；协议层 `message` 仍为固定成功串（socket R1 语义）。
+fn export_result_event(
+    epoch: u64,
+    seq: u64,
+    receipt: liikesim_rs::result_api::ExportReceipt,
+) -> WorkerEvent {
+    let files = receipt
+        .files
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    WorkerEvent::ExportResult {
+        epoch,
+        seq,
+        message: liikesim_rs::result_api::SUCCESS_TEXT.to_string(),
+        files,
+        failures: receipt.failures,
+    }
+}
+
 /// 纯逻辑 worker 核心：持有回合 owner（`SimRound`：内核 + 结果记账）与 seq/epoch/播放态。
 ///
 /// 线程封装见 [`WorkerHandle::spawn`]；本结构可独立单测（不需要窗口或 socket）。
@@ -442,18 +463,7 @@ impl WorkerCore {
             };
         }
         let receipt = self.round.export_results_with_receipt(dir);
-        let files = receipt
-            .files
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        WorkerEvent::ExportResult {
-            epoch: self.epoch,
-            seq: self.seq,
-            message: liikesim_rs::result_api::SUCCESS_TEXT.to_string(),
-            files,
-            failures: receipt.failures,
-        }
+        export_result_event(self.epoch, self.seq, receipt)
     }
 
     /// 构建结果快照（不推进仿真、不改 seq、不追加样本；读取前按信号指纹刷新派生表缓存）。
