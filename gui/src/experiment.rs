@@ -397,11 +397,13 @@ impl ExperimentConfig {
                 defaults.speeds.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("/")
             ));
         }
-        if self.seeds.is_empty() {
-            return Err("至少选择一个交互种子".into());
-        }
-        if self.seeds.iter().any(|s| !defaults.seeds.contains(s)) {
-            return Err(format!("交互种子只能是 {}", defaults.seeds.join(" / ")));
+        if !scenario_mode {
+            if self.seeds.is_empty() {
+                return Err("至少选择一个交互种子".into());
+            }
+            if self.seeds.iter().any(|s| !defaults.seeds.contains(s)) {
+                return Err(format!("交互种子只能是 {}", defaults.seeds.join(" / ")));
+            }
         }
         for (label, list) in [("需求", &self.demands), ("限速", &self.speeds)] {
             let mut seen = std::collections::BTreeSet::new();

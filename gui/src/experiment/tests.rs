@@ -546,6 +546,35 @@
     }
 
     #[test]
+    fn scenario_mode_allows_empty_interactive_seeds_and_omits_them_from_plan() {
+        let mut scenario = ExperimentConfig::default();
+        scenario.scenario_id = "train-base-d7-i7".into();
+        scenario.seeds.clear();
+        assert!(
+            scenario.validate().is_ok(),
+            "场景自带种子：清空表单交互种子仍应可启动"
+        );
+        let plan = scenario.plan_json("exp");
+        assert!(plan.get("scenario").is_some());
+        assert!(plan.get("seeds").is_none(), "计划不得混入表单交互种子：{plan}");
+        assert!(plan.get("demands").is_none());
+        let launch = build_launch(&scenario, 1).expect("场景模式空交互种子应能构建启动计划");
+        let built: Value = serde_json::from_str(&launch.plan_json).unwrap();
+        assert!(built.get("seeds").is_none(), "{built}");
+
+        // 场景模式下表单里残留的非默认交互种子也不影响启动（计划同样不写该字段）。
+        scenario.seeds = vec!["not-a-form-seed".into()];
+        assert!(scenario.validate().is_ok());
+        assert!(scenario.plan_json("exp").get("seeds").is_none());
+
+        // 普通需求模式仍拒绝空种子。
+        let mut demands = ExperimentConfig::default();
+        demands.seeds.clear();
+        let err = demands.validate().unwrap_err();
+        assert!(err.contains("至少选择一个交互种子"), "{err}");
+    }
+
+    #[test]
     fn client_and_demand_seeds_are_validated_and_planned() {
         let mut config = ExperimentConfig::default();
         assert_eq!(config.plan_json("e")["client_seed"], 42);
