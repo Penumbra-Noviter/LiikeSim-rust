@@ -26,11 +26,11 @@
 //! 1. 队列文件是**文本 CSV**，原版是 HSSF/BIFF8 二进制（零新增依赖硬门 ⇒ 不写 OLE2）。
 //! 2. 建目录统一用 `create_dir_all`；原版队列侧是 `mkdir()`（只建一级）、轨迹侧是 `mkdirs()`
 //!    —— 超集行为，只影响「父目录也不存在」这种原版会失败的场景。
-//! 3. 撞名去重（见 [`fresh_file_path`]）：原版靠 HSSF 写盘耗时天然避撞（实测两文件相差
+//! 3. 撞名去重（见 [`create_fresh_result_file`]）：原版靠 HSSF 写盘耗时天然避撞（实测两文件相差
 //!    412 ms），本实现写盘是微秒级 ⇒ 同毫秒内重复调用必须显式让位，否则违反
 //!    `spec.md` §4.6「每次调用必然生成新名字 ⇒ 永不覆盖」。
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,10 +66,6 @@ pub fn resolve_result_dir(override_dir: Option<&Path>) -> PathBuf {
 /// 抛异常时产生（`:1506`/`:1516`），而本实现的落盘错误一律吞掉（R1）⇒ 该分支不可达
 /// （`spec.md` §4.1）。
 pub const SUCCESS_TEXT: &str = "显示仿真结果成功";
-
-/// 撞名让位的上界（毫秒）。1000 次足够覆盖「同一毫秒里连打 1000 次」的极端情况；
-/// 有界是为了不在异常文件系统上死循环。
-const MAX_NAME_BUMP: u128 = 1000;
 
 /// 一份结果文件的种类：决定**文件名后缀**、**内容来源**与**该不该写**。
 ///
@@ -271,64 +267,75 @@ pub(crate) fn show_simulation_result_output(
 /// 错误处理口径（R1/R2，`spec.md` §4.7）：
 /// - 建目录 / 创建 / 写入失败 ⇒ 只往 stderr 记一行（原版是 `e.printStackTrace()`），
 ///   不 panic、不向上传播。
-/// - 句柄释放靠作用域：`file` 在 `return None` 与正常返回两条路径上都被 drop。
+/// - 文件名以 `create_new` 原子占位：已存在的同名结果文件只被跳过，绝不以截断方式打开；
+///   并发写者撞到同一毫秒戳时由文件系统仲裁，各得独立文件。
 fn write_result_file(
     kind: ResultFileKind,
     recorder: &ResultRecorder,
     dir: &Path,
 ) -> Option<PathBuf> {
+    write_result_file_from(kind, recorder, dir, now_millis())
+}
+
+/// [`write_result_file`] 的可注入基准毫秒版本（撞名/占满窗口分支可由测试确定复现）。
+fn write_result_file_from(
+    kind: ResultFileKind,
+    recorder: &ResultRecorder,
+    dir: &Path,
+    base_ms: u128,
+) -> Option<PathBuf> {
     if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!("[liikesim-rs] 结果目录不可用（{}）：{e}", dir.display());
         return None;
     }
-    let path = fresh_file_path(dir, kind);
-    let mut file = match File::create(&path) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("[liikesim-rs] 创建{}结果文件失败：{e}", kind.label());
+    let (mut file, path) = match create_fresh_result_file(dir, kind, base_ms) {
+        Ok(created) => created,
+        Err(err) => {
+            eprintln!("[liikesim-rs] {err}");
             return None;
         }
     };
-    // 写入中途失败（磁盘满 / 句柄被外部关闭 / 介质掉线）**可以在测试里构造**（以下构造在测试中可复现：
-    // 早先曾经一度误把这里的这支登记成「测试环境造不出把柄」，那是错的）：`write_all` 需要一个
-    // **已打开但写不进**的句柄，用「占满让位窗口 + 把兜底名做成被 `File::lock()` 拿住的空文件」
-    // 就能确定性地造出来 —— 见 `write_failure_still_returns_success_and_leaves_an_empty_file`：
-    // 空文件的 `CREATE_ALWAYS` 截断是 no-op ⇒ `create` 成功，随后的写入必然
-    // `ERROR_LOCK_VIOLATION`（实测 `os error 33`，原文见
-    // `.scratch/t801-simresult/evidence/T-801-11.md`）。
-    // 失败语义（R1/R2 不变）：错误只进 stderr、返回值仍是成功串；副作用是**留下一个
-    // 0 字节、命名合法的产物**（原版 `printStackTrace` 后同样留下未写完的文件）。
-    if let Err(e) = file.write_all(kind.text(recorder).as_bytes()) {
-        eprintln!("[liikesim-rs] 写{}结果文件失败：{e}", kind.label());
+    if let Err(err) = write_result_text(kind, recorder, &mut file) {
+        eprintln!("[liikesim-rs] {err}");
         return None;
     }
     Some(path)
 }
 
-/// 取一个**未被占用**的 `<millis><suffix>` 路径。
-///
-/// 为什么需要让位：原版每份文件各取一次 `System.currentTimeMillis()`，靠 HSSF 写盘的
-/// 百毫秒级耗时天然错开（实测同一对文件相差 412 ms，见
-/// `evidence/orig_show_result_probe.json`）；本实现写盘是微秒级，同一毫秒内连打两次会
-/// **撞名并覆盖**，与 `spec.md` §4.6「永不覆盖」冲突。故：撞名就把戳 +1 ms 再试。
-///
-/// 三条纪律：① 文件名形态不变（仍 13 位毫秒戳 ⇒ 客户端脚本的匹配规则不受影响）；
-/// ② 不引入随机源（同一毫秒的调用序列可复现）；③ 先试 [`MAX_NAME_BUMP`] 个连号候选，
-/// 全被占用时退回 `base + MAX_NAME_BUMP` 那个确定的名字，让 `File::create` 自己决定成败
-/// （等价于原版「慢到不会撞、但真撞了就覆盖」的行为）。
-fn fresh_file_path(dir: &Path, kind: ResultFileKind) -> PathBuf {
-    fresh_file_path_from(dir, kind, now_millis())
+/// 往已打开的结果文件写入本类全文；失败只返回错误串（由调用方记 stderr 并回 `None`）。
+fn write_result_text(
+    kind: ResultFileKind,
+    recorder: &ResultRecorder,
+    file: &mut File,
+) -> Result<(), String> {
+    file.write_all(kind.text(recorder).as_bytes())
+        .map_err(|err| format!("写{}结果文件失败：{err}", kind.label()))
 }
 
-/// [`fresh_file_path`] 的可注入基准毫秒版本（`base_ms` 由调用方给 ⇒ 撞名分支可**确定**复现）。
-fn fresh_file_path_from(dir: &Path, kind: ResultFileKind, base_ms: u128) -> PathBuf {
-    for bump in 0..MAX_NAME_BUMP {
-        let candidate = dir.join(format!("{}{}", base_ms + bump, kind.suffix()));
-        if !candidate.exists() {
-            return candidate;
+/// 从 `base_ms` 起按毫秒戳递增，以 `create_new` 原子创建一份新结果文件并返回句柄与路径。
+///
+/// 为什么必须原子占位：原版靠 HSSF 写盘的百毫秒级耗时天然错开同名（实测同一对文件相差
+/// 412 ms，见 `evidence/orig_show_result_probe.json`）；本实现写盘是微秒级，不做占位就直接
+/// 创建会在检查与创建之间被其它写者抢占或截断既有旧结果。文件名形态不变（仍 13 位毫秒戳 +
+/// 后缀 ⇒ 客户端脚本的匹配规则不受影响），不引入随机源。`AlreadyExists`（同名文件或目录）
+/// ⇔ 让到下一个毫秒戳，不设固定回落名；只有其它 IO 错误才立即失败。
+fn create_fresh_result_file(
+    dir: &Path,
+    kind: ResultFileKind,
+    base_ms: u128,
+) -> Result<(File, PathBuf), String> {
+    let mut bump: u128 = 0;
+    loop {
+        let stamp = base_ms
+            .checked_add(bump)
+            .ok_or_else(|| format!("{}结果文件名毫秒戳溢出", kind.label()))?;
+        let path = dir.join(format!("{stamp}{}", kind.suffix()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => bump += 1,
+            Err(err) => return Err(format!("创建{}结果文件失败：{err}", kind.label())),
         }
     }
-    dir.join(format!("{}{}", base_ms + MAX_NAME_BUMP, kind.suffix()))
 }
 
 /// 当前 Unix 毫秒时间戳（`System.currentTimeMillis()` 同义）。
@@ -354,7 +361,6 @@ pub(crate) mod test_support {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::now_millis;
 
     /// 进程内自增序号：多用例、多线程同时建目录也不会撞名。
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -431,36 +437,11 @@ pub(crate) mod test_support {
         }
     }
 
-    /// 量一次「建 `window` 个占位条目」的耗时（毫秒），**就在 `dir` 里量**（运行期实测值，方案 A）。
-    ///
-    /// 存在理由：两条概率性用例（`create_failure_...` / `write_failure_...`）原先用硬编码
-    /// `LEAD = 1500 ms` 等「将来窗口」到位。那个数字是按**本机** `%TEMP%`（`D:\tmp`）建 1701 个
-    /// 目录实测 **322 ms** 反推的 ×4.6；换到慢介质（机械盘 / 杀软扫描 / CI 容器）上就不够，
-    /// 于是重试 3 次耗尽 ⇒ 假红。本函数把「这台机器建一个窗口要多久」变成运行期实测值，
-    /// 让常量退化为**下限**而不是绝对值。
-    ///
-    /// 为什么必须在**同一个 `dir`** 里量（票面〈可失败性说明〉第一条）：建目录的开销取决于
-    /// **该目录所在的文件系统与卷**（杀软会按路径策略扫描）。在 `temp_dir()` 根下另建一处测出来的
-    /// 数字与占位窗口不可比。
-    ///
-    /// 探针目录量完立刻删掉：占位窗口的守恒断言用的是**调用前后快照**（对目录数绝对值不敏感），
-    /// 探针残留不会让它假红，但会在 `%TEMP%` 里多出千余条目、拖慢 `Drop` 的递归清理。
-    pub(crate) fn measure_dir_setup_ms(dir: &Path, window: u128, tag: &str) -> u128 {
-        let start = now_millis();
-        for index in 0..window {
-            let _ = std::fs::create_dir(dir.join(format!("probe-{tag}-{index}")));
-        }
-        let elapsed = now_millis().saturating_sub(start);
-        for index in 0..window {
-            let _ = std::fs::remove_dir(dir.join(format!("probe-{tag}-{index}")));
-        }
-        elapsed
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{is_millis_name, measure_dir_setup_ms, TempDir};
+    use super::test_support::{is_millis_name, TempDir};
     use super::*;
     use crate::result::{ResultRecorder, TrajectorySample, CRLF, QUEUE_HEADER, TRAJECTORY_HEADER};
     use serde_json::json;
@@ -735,371 +716,144 @@ mod tests {
         );
     }
 
-    /// AC4（创建失败分支的复核记录 A-2）：`File::create` 失败分支 —— 目标**文件名被同名目录占住**。
-    ///
-    /// 为什么这样构造（票面 U3 选型）：落盘函数内部先 `fresh_file_path` 让位、再 `File::create`，
-    /// 只占住**一个**候选名只会让它让位到下一个空闲名、反而写成功 —— 那测的不是失败分支。
-    /// 故把整段候选毫秒戳 `[base, base + MAX_NAME_BUMP]`（共 `MAX_NAME_BUMP + 1` 个）
-    /// 都建成**同名目录**：无论让位多少次、还是退回兜底的 `base + MAX_NAME_BUMP`，取到的路径
-    /// 都必定是一个已存在的目录，而 `File::create(<已存在目录>)` 在 Windows 上是
-    /// `ERROR_ACCESS_DENIED`、在类 Unix 上是 `EISDIR` —— **两种平台都必然 `Err`**。
-    /// 刻意不用「只读目录 / 拒绝写 ACL」那条路：Windows 下 ACL 语义不稳定（票面 U3 已否）。
-    /// 实际建出 `MAX_NAME_BUMP + SLACK + 1`（= 1701）个：调用起点允许比 `base` 晚 `SLACK`
-    /// ⇒ 窗口右端要多让出 `SLACK` 毫秒的候选名。
-    ///
-    /// 时序：候选起点来自 `now_millis()`（真实时钟，无法注入），故窗口开在**将来**的
-    /// `base = now + lead`，建完占位目录后自旋等到 `now >= base` 再调用；`lead` 不够就放大重试。
-    ///
-    /// # 动态 `lead`（实测耗时×4，方案 A）
-    /// 首轮 `lead` **不再是硬编码绝对值**，而是进入循环前实测「在本用例的 `tmp` 目录里建
-    /// `placeholders` 个目录要多久」，取 `max(LEAD_BASE, 实测 × 4)` 并打进日志。理由见
-    /// `evidence/TD-113`：绝对值的 4.6× 余量只在**本机** `%TEMP%`（`D:\tmp`，322 ms）上成立，
-    /// 慢介质（机械盘 / 杀软 / CI 容器）上重试 3 次仍可能耗尽 ⇒ 概率性假红。
-    /// **上限刻意不设**：某次异常慢的建目录只会把 `lead` 推大（用例多等几百毫秒），
-    /// 而「等得久」只会**多等**、不会让失败分支假绿（窗口盖不住时是 `continue` 重试，不是放行）。
-    ///
-    /// # Probabilistic（真实时钟对齐，**不得据此宣称「已修复」**）
-    /// 本用例靠**真实时钟**对齐占位窗口（`now_millis()` 无法注入），是概率性判据：
-    /// 40 次连续全绿只说明「本机在本轮没有撞见假红」，**不构成「宿主依赖已消除」的证明** ——
-    /// 慢介质（机械盘 / 杀软扫描 / CI 容器）上的行为只能在那些机器上验证。
-    /// 动态 `lead` 能做的是两件事：① 把常量退化成**下限**，慢机上自动放大；
-    /// ② 万一重试耗尽，断言会写明「**环境太慢**（实测 X ms、已放大到 Y ms 仍不够）」，
-    /// 而不是让人在判据里找 bug（把环境变慢误当成判据错误）。
-    ///
-    /// # 判据口径（本用例的判据已订正，本用例原先量错了对象）
-    /// 旧写法在**自旋之前**判 `now > base + SLACK`，量的是「**窗口建立完成时**是否还在窗口内」；
-    /// 真正要紧的是「`dispatch` **调用起点**是否还在窗口内」。两者之间隔着
-    /// `while now_millis() < base { spin_loop() }` —— 自旋退出后若发生一次长调度，
-    /// `fresh_file_path` 取 `now_millis()` 时窗口已滑出 ⇒ 让位找到空闲名 ⇒ 写成功 ⇒ 撞上
-    /// 假的「create 失败分支没被走到」。故改成兄弟用例
-    /// ``write_failure_still_returns_success_and_leaves_an_empty_file`` 的同构形态：
-    /// **调用实际发生之后**立即取 `now_millis()`，超窗则 `continue` 重试。
-    /// （那个用例是 `#[cfg(windows)]`，此处刻意不用 `[...]` 文档内链接 —— 非 Windows 上
-    /// 它不存在，rustdoc 会报失效链接。）
-    ///
-    /// 断言四件事：① 命令仍回**逐字**成功串（R1）；② 不 panic（能走到断言即证明）；
-    /// ③ 该次调用**不产生**任何文件 —— 口径是「**调用前后的文件名快照相同**」（快照而非
-    /// 「目录必须为空」，是为了对重试不敏感：上一轮滑窗真写出的文件不该算到本轮账上）；
-    /// ④ 占位窗口没被写坏 —— 口径是「**调用前后目录数不变**」，不是「等于 `placeholders`」
-    /// （重试不清上一轮的占位目录 ⇒ 拿常量比必然假红，详见 `before` 处注释）。
-    ///
-    /// 可失败性：把 `create` 的 `Err` 分支改成 `unwrap` ⇒ `dispatch` 当场 panic ⇒ 本用例红
-    /// （实测原文见 `evidence/T-801-10.md` 突变③）。
+    /// 占满 t..=t+1000 的同类文件：旧内容逐字节不变，新产物落到下一个空闲毫秒戳且内容独立。
     #[test]
-    fn create_failure_still_returns_success_and_writes_no_queue_file() {
-        /// 调用起点的允许余量（毫秒）：**不参与**「窗口建好了没」的判定，只界定
-        /// 「`dispatch` 调用起点允许比 `base` 晚多少」⇒ 占位窗口要覆盖
-        /// `[base, base + SLACK + MAX_NAME_BUMP]`（见 `placeholders`）。与兄弟用例
-        /// `write_failure_...` 同为 700：旧值 64 是**偏紧**的，它当时被当成「建窗口耗时」的
-        /// 容忍度，而这里要覆盖「自旋退出 → `fresh_file_path` 取 `now_millis()`」的一次长调度。
-        const SLACK: u128 = 700;
-        /// 首轮提前量**下限**（毫秒）：须大于「建 `MAX_NAME_BUMP + SLACK + 1` 个占位目录」的耗时
-        /// —— 本机实测 **322 ms / 1701 个**，取 1.5 s 留 4.6× 余量。**它只是下限**（实测耗时×4，方案 A）：
-        /// 运行期还会用本机实测耗时 ×4 与它取 `max`，慢机上 `lead` 会自动变大。
-        const LEAD_BASE: u128 = 1_500;
-
-        let tmp = TempDir::new("create-fail");
-        // 不放轨迹采样 ⇒ 一次调用只尝试写**队列**这一份，失败分支单一。
-        let mut rec = ResultRecorder::default();
-
-        let placeholders = MAX_NAME_BUMP + SLACK + 1;
-        // 动态 lead（实测耗时×4，方案 A）：先在本用例的 `tmp` 里量一次「建 placeholders 个目录」的耗时。
-        let setup_ms = measure_dir_setup_ms(tmp.path(), placeholders, "create-fail");
-        let mut lead = LEAD_BASE.max(setup_ms * 4);
-        eprintln!(
-            "[result_api] create 分支：实测建 {placeholders} 个目录 {setup_ms} ms ⇒ \
-             首轮 LEAD {lead} ms（下限 {LEAD_BASE}，上限不设：等不到窗口只会重试，不会假绿）"
+    fn occupied_t_to_t_plus_1000_never_overwrites_old_files() {
+        let tmp = TempDir::new("occupied-1001");
+        let base: u128 = 1_700_000_000_000;
+        for bump in 0..=1000u128 {
+            let name = format!("{}{}", base + bump, ResultFileKind::Queue.suffix());
+            std::fs::write(tmp.path().join(name), format!("old-{bump}")).expect("预置占位文件");
+        }
+        let before = tmp.file_names();
+        let rec = ResultRecorder::default();
+        let path = write_result_file_from(ResultFileKind::Queue, &rec, tmp.path(), base)
+            .expect("占满窗口后仍必须成功写出下一份结果文件");
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(format!("{}-simQueue.csv", base + 1001).as_str()),
+            "新产物必须让位到 t+1001，不得覆盖或回落固定名"
         );
-        let mut attempt = 0u8;
-        loop {
-            attempt += 1;
-            let base = now_millis() + lead;
-            for bump in 0..placeholders {
-                // 重试时可能撞上上一轮已建的窗口 ⇒ `AlreadyExists` 是预期结果，忽略。
-                let _ = std::fs::create_dir(
-                    tmp.path()
-                        .join(format!("{}{}", base + bump, ResultFileKind::Queue.suffix())),
-                );
-            }
-
-            // 建目录太慢（**窗口建立完成时**起点已过期）⇒ 放大 LEAD 重试。
-            // 注意这条只管「窗口还盖不盖得住候选名」，判不了「调用起点」—— 后者由下面
-            // `after_command` 的判据负责（这两类判据必须各自分别负责管「建立完成时」与「调用时」）。
-            if now_millis() > base + SLACK {
-                // 动态实测口径：耗尽时的断言必须如实指向**环境**，否则下一个人会在判据里找 bug。
-                assert!(
-                    attempt < 4,
-                    "环境太慢（不是判据失效，也不是 create 分支没被走到）：占位窗口连续 3 次没赶上 —— \
-                     本机实测建 {placeholders} 个目录 {setup_ms} ms，LEAD 已放大到 {lead} ms 仍不够，\
-                     第 {attempt} 次窗口在 {base}..{} 已过期 %TEMP% 建目录异常慢？",
-                    base + SLACK
-                );
-                lead *= 4;
-                continue;
-            }
-            while now_millis() < base {
-                std::hint::spin_loop();
-            }
-
-            // 守恒基线：**调用前**快照目录数，重试轮次无关。
-            //
-            // 为什么不拿 `placeholders` 当期望值（T-FIXRA 的根因）：重试会在**同一个**
-            // 临时目录里留下上一轮的整窗占位 —— 每轮 `base` 不同 ⇒ 旧目录既不复用也不清理，
-            // 于是「重试 1 次 = 2×placeholders」。拿常量比就等于让「为防止假红而加的重试」
-            // 自己把守恒断言判红（负载下实测 `left: 2130 / right: 1065`），
-            // 那是**假红**：见红就改的反射会因此去改本来正确的代码。
-            // 快照式断言对重试次数不敏感，且不比常量弱 —— 它同时禁止「多建」与「少建」。
-            let before = std::fs::read_dir(tmp.path()).expect("读目录").count() as u128;
-            assert!(
-                before >= placeholders,
-                "前提：本轮占位窗口必须真的建出来（≥{placeholders} 个条目，含历轮遗留），\
-                 实际 {before} 个 —— 窗口没盖满时让位会找到空闲名、本用例测不到失败分支"
-            );
-
-            // 文件名基线：**调用前**快照（只数文件、不数占位目录）。快照式对重试不敏感 ——
-            // 上一轮滑窗时真写出的文件不算到本轮账上，等价于「本轮不得新增任何文件」。
-            let files_before = tmp.file_names();
-            let resp = dispatch("showSimulationResult", &json!({}), &mut rec, tmp.path())
-                .expect("本族必须认领该命令");
-            // ★ 这里强调的核心纪律：**调用实际发生之后**才取时刻。旧写法在自旋之前判窗口，
-            //   量的是「窗口建立完成时」；`after_command` 才是「调用起点」的上界
-            //   （`fresh_file_path` 读到的 `now_millis()` 必落在 `[base, after_command]` 内）。
-            let after_command = now_millis();
-            eprintln!(
-                "[result_api] create 分支：调用返回于 base+{} ms（窗口 base..base+{SLACK}）",
-                after_command.saturating_sub(base)
-            );
-            // 调用起点滑出窗口 ⇒ 本轮结论不可信（窗口盖不住候选名 ⇒ 写入本会成功）
-            // ⇒ 放大 LEAD 重试，**不**让断言假红。这是本用例唯一的重试原因。
-            if after_command > base + SLACK {
-                assert!(
-                    attempt < 4,
-                    "环境太慢（不是判据失效，也不是 create 分支没被走到）：create 调用起点连续 3 次\
-                     滑出占位窗口 —— 本机实测建 {placeholders} 个目录 {setup_ms} ms，LEAD 已放大到 \
-                     {lead} ms，第 {attempt} 次调用返回于 base+{} ms（窗口 base..base+{SLACK}）",
-                    after_command.saturating_sub(base)
-                );
-                lead *= 4;
-                continue;
-            }
-
-            let files = tmp.file_names();
+        for bump in 0..=1000u128 {
+            let name = format!("{}{}", base + bump, "-simQueue.csv");
             assert_eq!(
-                files, files_before,
-                "create 失败分支没被走到：已建 {placeholders} 个同名目录占位，本次调用仍写出\
-                 （调用前 {files_before:?} → 调用后 {files:?}，窗口毫秒 {base}..{}，响应 {resp:?}）",
-                base + placeholders - 1
+                std::fs::read_to_string(tmp.path().join(&name)).unwrap(),
+                format!("old-{bump}"),
+                "既有文件 {name} 的原字节不得变化"
             );
-            assert_eq!(resp, WANT_SUCCESS, "创建结果文件失败仍必须回逐字成功串（R1）");
-            let after = std::fs::read_dir(tmp.path()).expect("读目录").count() as u128;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rec.queue_csv_text(),
+            "新产物内容必须来自本次调用"
+        );
+        assert_eq!(tmp.file_names().len(), before.len() + 1);
+    }
+
+    /// 并发多写者争用同一基准毫秒：各自独占不同文件，互不覆盖，旧内容不变。
+    #[test]
+    fn concurrent_writers_get_distinct_files_and_keep_old_contents() {
+        use std::sync::{Arc, Barrier};
+        let tmp = TempDir::new("concurrent-writers");
+        let base: u128 = 1_700_000_000_000;
+        for bump in 0..32u128 {
+            std::fs::write(
+                tmp.path()
+                    .join(format!("{}{}", base + bump, "-simTrajectory.csv")),
+                format!("sentinel-{bump}"),
+            )
+            .unwrap();
+        }
+        let dir = Arc::new(tmp.path().to_path_buf());
+        let barrier = Arc::new(Barrier::new(8));
+        let mut handles = Vec::new();
+        for writer in 0..8u32 {
+            let dir = Arc::clone(&dir);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let mut rec = ResultRecorder::default();
+                seed_trajectory(&mut rec);
+                rec.push_trajectory(
+                    &format!("1_{writer}_1"),
+                    TrajectorySample {
+                        sim_time: 12.0 + writer as f32,
+                        x: writer as f64,
+                        y: 0.0,
+                        z: 0.0,
+                        radian: 0.0,
+                        speed: 10.0 + writer as f32,
+                    },
+                );
+                barrier.wait();
+                let expected = rec.trajectory_csv_text();
+                let path = write_result_file_from(ResultFileKind::Trajectory, &rec, &dir, base)
+                    .expect("并发写者也必须成功写出独立产物");
+                (path, expected)
+            }));
+        }
+        let mut paths = Vec::new();
+        for handle in handles {
+            let (path, expected) = handle.join().expect("写者线程不得 panic");
             assert_eq!(
-                after, before,
-                "占位目录数必须守恒（本次调用不得额外建出/删掉条目；\
-                 快照 {before} → {after}，重试留下的旧窗口不回退、只比调用前后）"
+                std::fs::read_to_string(&path).unwrap(),
+                expected,
+                "产物内容必须属于本写者"
             );
-            return;
+            paths.push(path);
+        }
+        let mut names: Vec<String> = paths
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 8, "8 个并发写者必须各得独立文件名：{names:?}");
+        for name in &names {
+            assert!(is_millis_name(name, "-simTrajectory.csv"), "{name}");
+            let stamp: u128 = name
+                .strip_suffix("-simTrajectory.csv")
+                .and_then(|stem| stem.parse().ok())
+                .unwrap();
+            assert!(stamp >= base + 32, "已占用窗口不得被分配：{name}");
+        }
+        for bump in 0..32u128 {
+            let name = format!("{}{}", base + bump, "-simTrajectory.csv");
+            assert_eq!(
+                std::fs::read_to_string(tmp.path().join(&name)).unwrap(),
+                format!("sentinel-{bump}"),
+                "既有文件 {name} 的原字节不得变化"
+            );
         }
     }
 
-    /// 写入失败分支（评审 Falsify 🟡 所指出并复现的机器佐证）：**已打开但写不进**的句柄
-    /// ⇒ 命令仍回成功串，只留下 0 字节产物。
-    ///
-    /// # 注入手法（为什么在 Windows 上确定）
-    /// `write_all` 的 `Err` 需要一个「已经打开成功、但写不进」的目标，故不能靠「目标不可创建」
-    /// （那是上一条 `create_failure_...` 测的 `File::create` 分支）。唯一同时满足
-    /// 「可打开」+「写不进」的构造是**字节范围锁**：
-    /// 1. 用一个**空**文件接 `std::fs::File::lock()`（std 1.89+，Windows 落 `LockFileEx`）
-    ///    —— 空文件的 `CREATE_ALWAYS` 截断是 no-op ⇒ 别人 `File::create` 仍成功，
-    ///    但写入必然 `ERROR_LOCK_VIOLATION`（本机实测 `Os { code: 33, .. }`）；
-    /// 2. `fresh_file_path` 会先让位找空闲毫秒戳，故还要占满整段候选窗口
-    ///    `[t, t + MAX_NAME_BUMP]`（`t` = 调用瞬间的毫秒戳）。`t` 取真实时钟、无法注入 ⇒
-    ///    开**将来**窗口再自旋等到期，并留 `SLACK` 毫秒余量覆盖「自旋退出 → 最后一次
-    ///    生产调用」的全部耗时（一次调用要扫 1000 个候选名，实测百毫秒级）⇒ 占位范围取
-    ///    `[base, base + SLACK + MAX_NAME_BUMP]`；
-    /// 3. 这些占位名全部 `hard_link` 到**少数几个**被锁文件 ⇒ 无论让位落到哪个名字，
-    ///    拿到的都是被锁的空文件（千余个真文件会拖垮用例清理，硬链接只花目录项）。
-    ///    NTFS 单个文件的硬链接上限是 **1024**（实测 `New-Item -ItemType HardLink` 超限即
-    ///    「试图在文件上创建超过文件系统支持的链接数」）⇒ 每 1000 个名字换一个锚文件，
-    ///    每个锚都锁住；`hard_link` 失败必须 panic 而非忽略 —— 窗口有洞就会退化成
-    ///    「写入其实成功了」，那是**假绿**。
-    ///
-    /// **前置自检**（防「测错分支」）：先在同一个锁下用 std 复演 `create` + `write_all`，
-    /// 断言 create 成功、write 失败 —— 平台行为若变，红点落在机制上而不是生产分支上。
-    ///
-    /// # Probabilistic（真实时钟对齐，**不得据此宣称「已修复」**）
-    /// 与兄弟用例同构：真实时钟对齐占位窗口 ⇒ 概率性判据。40 次连续全绿只说明「本机没撞见
-    /// 假红」，**不构成「宿主依赖已消除」的证明**；重试耗尽时断言会写明「**环境太慢**」。
-    ///
-    /// # 断言
-    /// ① `write_result_file` 回 `None` —— **只有** `Err` 分支会这样返回（把分支改成
-    ///    `let _ = file.write_all(...)` 就变 `Some(..)` ⇒ 红；改成 `unwrap()` ⇒ panic ⇒ 红）；
-    /// ② 命令层仍回**逐字**成功串（威胁模型 R1）；
-    /// ③ 目录里没有任何**非空**文件（失败只留 0 字节产物，不留半份数据）；
-    /// ④ 不 panic（能走到断言即证明）。
-    ///
-    /// 时序纪律：任何一次「窗口已滑出」都走 `continue` 重试（放大 `LEAD`），**不**让断言假红；
-    /// 相反，若让位真的写出文件，`dirty` 断言会红 —— 失败方向是「红」，不是「假绿」。
-    ///
-    /// # 动态 `lead`（实测耗时×4，方案 A）
-    /// 与兄弟用例 `create_failure_...` 同构：进入循环前在本用例的 `tmp` 里实测「建
-    /// `window` 个占位条目」的耗时，取 `max(LEAD_BASE, 实测 × 4)`。这里量的是**建目录**（与票面
-    /// 方案 A 同一手法）—— 它是「同一卷上的目录项操作有多贵」的代理指标；本用例**自己**的
-    /// 建链耗时另外由下面的 `[result_api] 占位窗口：… 建链耗时 X ms` 日志打出，两者都可查。
-    /// 上限刻意不设：等不到窗口只会重试，不会假绿。
-    /// # 平台门（Windows 上强制锁有效，CI 实测）
-    /// 本用例的注入手法**只在 Windows 上成立**：`File::lock()` 在 Windows 落 `LockFileEx`
-    /// = **强制**字节范围锁 ⇒ 别人 `write_all` 必 `ERROR_LOCK_VIOLATION`；在 Linux/macOS 上
-    /// std 落 `flock`，那是**劝告式**锁，对另一句柄的 `write()` 毫无约束 ⇒ `write_all` 照常成功、
-    /// 前置自检当场 panic（GitHub Actions `ubuntu-latest` 实测：本文件第 970 行
-    /// `expect_err("被锁区写入必须失败…")` 失败，756 passed / 1 failed）。
-    /// 故加 `#[cfg(windows)]`：非 Windows 上它**不存在**，而不是「跑一半静默放行」——
-    /// 后者正是本仓反复拒绝的假绿（「没判成」必须与「判了且合格」分开）。
-    /// **代价**（如实记账）：Linux/macOS 上 `write` 失败分支无机器覆盖，由 CI 的
-    /// `windows-latest` job 承担；本仓 `cargo test` 的 lib 地板 757 仍在 Windows 上成立。
+    /// 既有同名条目（含目录与被锁文件）由 `create_new` 跳过，绝不打开或截断；
+    /// 写入失败分支单独经 [`write_result_text`] 注入验证（锁定句柄只挡写入，不挡占位）。
     #[cfg(windows)]
     #[test]
-    fn write_failure_still_returns_success_and_leaves_an_empty_file() {
-        /// 余量（毫秒）：覆盖「自旋退出 → 最后一次生产调用」的全部耗时（含 2 次千名扫描；
-        /// 实测本机单次 `fresh_file_path` 千名 `exists()` ≈ 100–150 ms）。
-        const SLACK: u128 = 700;
-        /// 首轮窗口起点相对现在的提前量**下限**（毫秒）：须大于「建 2 个锚 + 千余硬链接」耗时
-        /// （实测约 550 ms）。**它只是下限**（实测耗时×4，方案 A）：运行期用本机实测耗时 ×4 与它取 `max`。
-        const LEAD_BASE: u128 = 1_500;
-        /// 每个锚文件挂多少个占位名（NTFS 硬链接上限 1024，留余量）。
-        const CHUNK: u128 = 1_000;
-
-        let tmp = TempDir::new("write-fail");
-        let mut rec = ResultRecorder::default();
-
-        let window = SLACK + MAX_NAME_BUMP + 1;
-        let setup_ms = measure_dir_setup_ms(tmp.path(), window, "write-fail");
-        let mut lead = LEAD_BASE.max(setup_ms * 4);
-        eprintln!(
-            "[result_api] write 分支：实测建 {window} 个目录 {setup_ms} ms ⇒ \
-             首轮 LEAD {lead} ms（下限 {LEAD_BASE}，上限不设：等不到窗口只会重试，不会假绿）"
+    fn write_result_text_reports_locked_handle_failure() {
+        let tmp = TempDir::new("locked-write");
+        let anchor = tmp.path().join("locked-anchor");
+        let holder = File::create(&anchor).expect("建锚文件");
+        holder
+            .lock()
+            .expect("File::lock 失败（std < 1.89 或平台不支持？）");
+        let mut probe = File::create(&anchor).expect("锁定文件仍可打开（截断空文件）");
+        let rec = ResultRecorder::default();
+        let err = write_result_text(ResultFileKind::Queue, &rec, &mut probe)
+            .expect_err("被锁区写入必须失败（锁没生效 ⇒ 本用例测不到写失败分支）");
+        assert!(err.contains("写队列结果文件失败"), "{err}");
+        assert!(
+            write_result_file_from(ResultFileKind::Queue, &rec, tmp.path(), 1_700_000_000_000)
+                .is_some(),
+            "写失败分支不影响后续新的结果文件落盘"
         );
-        let mut attempt = 0u8;
-        loop {
-            attempt += 1;
-            let base = now_millis() + lead;
-            // ① 被锁的空文件（占位名的硬链接目标；每 1000 个名字一个锚）。
-            // 锚名带 `attempt`：重试必须换新锚，否则同一文件再挂 1000 个链接会超 NTFS 上限
-            // （os error 1142 ERROR_TOO_MANY_LINKS）。
-            let mut anchors: Vec<(PathBuf, File)> = Vec::new();
-            let setup_start = now_millis();
-            for bump in 0..window {
-                let idx = (bump / CHUNK) as usize;
-                while anchors.len() <= idx {
-                    let path = tmp
-                        .path()
-                        .join(format!("locked-anchor-{attempt}-{}", anchors.len()));
-                    let file = File::create(&path).expect("建锚文件");
-                    file.lock().expect("File::lock 失败（std < 1.89 或平台不支持？）");
-                    anchors.push((path, file));
-                }
-                let name = format!("{}{}", base + bump, ResultFileKind::Queue.suffix());
-                let target = tmp.path().join(&name);
-                match std::fs::hard_link(&anchors[idx].0, &target) {
-                    Ok(()) => {}
-                    // 重试时可能撞上上一轮已建的窗口 ⇒ 已存在是预期结果
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => panic!(
-                        "占位硬链接失败（{name}）：{e}（窗口出洞 ⇒ 让位会找到空闲名 ⇒ 本用例假绿）"
-                    ),
-                }
-            }
-            eprintln!(
-                "[result_api] 占位窗口：{} 个名字 / {} 个锚，建链耗时 {} ms",
-                window,
-                anchors.len(),
-                now_millis().saturating_sub(setup_start)
-            );
-
-            // 前置自检：锁只挡写入、不挡打开 —— 否则本用例测的是 create 分支
-            let mut probe = File::create(&anchors[0].0).expect("create 必须成功（否则测的是 create 分支）");
-            let probe_err = probe
-                .write_all(b"x")
-                .expect_err("被锁区写入必须失败（锁没生效 ⇒ 本用例测不到 write 分支）");
-            eprintln!("[result_api] 注入自检：write_all 的失败原样 = {probe_err:?}");
-
-            // 建链接太慢（窗口起点已过期）⇒ 放大 LEAD 重试，而不是让断言假红。
-            if now_millis() > base + SLACK {
-                // 动态实测口径：耗尽时的断言必须如实指向**环境**（宿主/介质慢），
-                // 不得说成「判据失效」或「write 分支没被走到」。
-                assert!(
-                    attempt < 4,
-                    "环境太慢（不是判据失效，也不是 write 分支没被走到）：占位窗口连续 3 次没赶上 —— \
-                     实测建 {window} 个条目 {setup_ms} ms，LEAD 已放大到 {lead} ms 仍不够，\
-                     第 {attempt} 次窗口在 {base}..{} 已过期（%TEMP% 建硬链接异常慢？）",
-                    base + SLACK
-                );
-                lead *= 4;
-                continue;
-            }
-            while now_millis() < base {
-                std::hint::spin_loop();
-            }
-
-            // 断言①：落盘函数必须回 None（`Err` 分支独有的返回形态）
-            let direct = write_result_file(ResultFileKind::Queue, &rec, tmp.path());
-            let after_direct = now_millis();
-            // 断言②：命令层仍回成功串
-            let resp = dispatch("showSimulationResult", &json!({}), &mut rec, tmp.path())
-                .expect("本族必须认领该命令");
-            let after_command = now_millis();
-            eprintln!(
-                "[result_api] 两次落盘耗时：{} ms / {} ms（窗口 {}..{}）",
-                after_direct.saturating_sub(base),
-                after_command.saturating_sub(base),
-                base,
-                base + SLACK
-            );
-
-            // 两次调用都必须落在覆盖窗口内；否则本轮结论不可信 ⇒ 重试（不假红、更不假绿）。
-            if after_direct > base + SLACK || after_command > base + SLACK {
-                assert!(
-                    attempt < 4,
-                    "环境太慢（不是判据失效，也不是 write 分支没被走到）：两轮落盘调用超出占位窗口 —— \
-                     实测建 {window} 个条目 {setup_ms} ms，LEAD 已放大到 {lead} ms，第 {attempt} 次\
-                     返回于 base+{} / base+{} ms（窗口 base..base+{SLACK}）",
-                    after_direct.saturating_sub(base),
-                    after_command.saturating_sub(base)
-                );
-                lead *= 4;
-                continue;
-            }
-
-            assert!(
-                direct.is_none(),
-                "写入失败必须回 None（回 Some(..) 说明 Err 分支被绕过）"
-            );
-            assert_eq!(resp, WANT_SUCCESS, "写盘失败仍必须回逐字成功串（R1）");
-
-            // 断言③：目录里没有任何非空文件 ⇒ 失败只留 0 字节产物
-            let mut dirty: Vec<(String, u64)> = Vec::new();
-            let mut queue_files = 0u128;
-            for entry in std::fs::read_dir(tmp.path()).expect("读目录") {
-                let entry = entry.expect("目录项");
-                if !entry.path().is_file() {
-                    continue;
-                }
-                let len = entry.metadata().expect("stat").len();
-                let name = entry.file_name().into_string().unwrap_or_default();
-                if name.ends_with("-simQueue.csv") {
-                    queue_files += 1;
-                }
-                if len > 0 {
-                    dirty.push((name, len));
-                }
-            }
-            assert!(
-                queue_files >= window,
-                "占位窗口必须被覆盖（≥{window} 个候选名），实际 {queue_files} 个 —— \
-                 窗口没盖满时让位会找到空闲名、写入成功，本用例就测不到失败分支"
-            );
-            assert!(dirty.is_empty(), "写入失败不得留下非空文件，实际 {dirty:?}");
-            return;
-        }
+        assert!(
+            std::fs::read_dir(tmp.path())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .any(|entry| entry.file_name().to_string_lossy().ends_with("-simQueue.csv")),
+            "后续落盘必须产出独立结果文件"
+        );
     }
 
     /// AC7（评审项的机器佐证 / R2）：落盘路径上**不得**出现会 panic 的错误处理写法。
@@ -1290,14 +1044,8 @@ mod tests {
         );
     }
 
-    /// 撞名让位分支的**确定性**复现（`two_calls_...` 只在真撞上毫秒时才走到这条分支 ⇒ 概率性覆盖）。
-    ///
-    /// 做法：把基准毫秒 `base` 注入进来，先在 `base` 与 `base+1` 各放一个同名文件，再问一次
-    /// —— 必须跳过这两个、给出 `base+2`。第二次调用同一个函数再问 ⇒ `base+3`（说明它只看磁盘、
-    /// 不看内存里的调用次数）。
-    ///
-    /// 可失败性：去掉 `exists()` 判断（总回 `base`）⇒ 两条断言都红；把 `+1` 步进写成 `+0`
-    /// （原地重试）⇒ 红；把后缀按 kind 混用 ⇒ 文件名断言红。
+    /// 撞名让位分支的**确定性**复现：注入基准毫秒 `base`，占用 `base` 与 `base+1`
+    /// 后原子创建必须落到 `base+2`；再次创建落到 `base+3`；轨迹后缀命名空间独立。
     #[test]
     fn name_collision_bumps_the_millisecond_until_free() {
         let tmp = TempDir::new("bump");
@@ -1307,27 +1055,35 @@ mod tests {
                 .expect("预置占位文件");
         }
 
-        let first = fresh_file_path_from(tmp.path(), ResultFileKind::Queue, base);
+        let (_first_file, first) = create_fresh_result_file(tmp.path(), ResultFileKind::Queue, base)
+            .expect("原子占位应跳过已占用毫秒戳");
         assert_eq!(
             first.file_name().and_then(|n| n.to_str()),
             Some(format!("{}-simQueue.csv", base + 2).as_str()),
             "已占用的毫秒戳必须逐个让位（连续 2 个被占 ⇒ 取 base+2）"
         );
-        std::fs::write(&first, b"x").expect("占住 base+2");
 
-        let second = fresh_file_path_from(tmp.path(), ResultFileKind::Queue, base);
+        let (_second_file, second) = create_fresh_result_file(tmp.path(), ResultFileKind::Queue, base)
+            .expect("第二次原子占位应继续让位");
         assert_eq!(
             second.file_name().and_then(|n| n.to_str()),
             Some(format!("{}-simQueue.csv", base + 3).as_str()),
             "让位只看磁盘占用，与调用次数无关"
         );
         // 轨迹后缀不受队列占位影响（两种 kind 的命名空间独立）
-        let traj = fresh_file_path_from(tmp.path(), ResultFileKind::Trajectory, base);
+        let (_traj_file, traj) =
+            create_fresh_result_file(tmp.path(), ResultFileKind::Trajectory, base)
+                .expect("轨迹命名空间独立");
         assert_eq!(
             traj.file_name().and_then(|n| n.to_str()),
             Some(format!("{}-simTrajectory.csv", base).as_str()),
             "轨迹文件不受队列文件占用影响"
         );
+        // 预置的两个旧文件原字节仍在。
+        for bump in 0..2u128 {
+            let name = format!("{}{}", base + bump, "-simQueue.csv");
+            assert_eq!(std::fs::read(tmp.path().join(&name)).unwrap(), b"x");
+        }
     }
 
     /// 生产路径常量逐字（`SimResultUtilsV3.java:870`）。
