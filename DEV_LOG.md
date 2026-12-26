@@ -24,6 +24,12 @@
 - **T-1075 测试**（新 4 条，GUI 365 → 369 passed）：`edit_txn_matrix_ui_table_canvas_and_drag_lock_step_label_rollback_persist_dirty`（B1）、`canvas_click_failure_restores_snapshot_keeps_undo_history_and_error`（B2）、`canvas_pick_and_drags_do_not_record_history_while_marker_delete_and_add_rsu_do`（B7）、`undo_redo_after_canvas_and_drag_transactions_restores_state_and_dirty`（B8）；B9 全量回归（T-1073/T-1074 新测试 + `canvas_interaction.rs` + C3 网关）全绿。
 - **T-1075 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 369 passed；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；定向变异 4 条全红并复原（去 `新增 RSU` 历史标签 → B7 红；去标记删除历史标签 → B7 红；去 pick typeId 守卫 → B2 红；`extend_geometry_tail` 记历史 → B7 红）；证据 `.scratch/arch-deepen-20261226/c4/evidence/T-1075.md`。
 
+**C4 评审修复（2026-12-26）**（评审结论：需修 Recommended，无 Critical）
+- **F1a/F1b**：新增锁定测试 `geometry_move_and_extend_success_clear_prior_error_through_seam`（accepted delta：`run_edit` 成功统一清 error，几何点移动/`extend_geometry_tail` 成功后清先前 error）与 `canvas_entry_inside_open_frame_commits_one_step_and_one_history_label`（UI 帧打开期间画布单击入口走 Immediate 屏障：恰 1 步 undo + 1 条历史标签，帧末不补压）；spec 修订日志同步；两条测试均有定向突变红证（去 `error=None` → F1a 红；去 `immediate_committed` → F1b 红）。
+- **F2**：修正 `canvas_add_rsu_at` 文档（改述 `run_edit` + `history_label()`）、`road_editor.rs` 顶部状态归属补 `txn`、`txn::drag_active` 文档注明 `commit_drag_move` 共用；订正证据 T-1073/T-1074/T-1075 的 color-moved 记录（gate 口径分别 +14/−14、+3/−3、+8/−1 ⇒ 人写 928/570/445，仍远低于 1000）。
+- **F3**：`transact` 保留为 `remove_geometry_point` 唯一生产调用方的薄兼容壳并在文档注明。**F4**：`run_edit` 每次调用拍全量 `EditorSnapshot`（含几何拖拽 move，旧几何路径拖拽中不拍）为已知性能权衡记此，列为后续候选（本票不重构）。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 371 passed（369→371）；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；`doc_sync --check` 通过；证据 `.scratch/arch-deepen-20261226/c4/evidence/review_fix.md`。
+
 ## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
 基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit；评审修复见 `git log --grep 评审修复`）。

@@ -19,6 +19,8 @@
 //!   `undo`/`redo` 只从快照恢复，并把 `restored_dirty` 设为当前内容相对 `baseline` 的实际差异。
 //! - `persistence`：会话 payload 编解码、`persist_*` 编辑/持久化代号、防抖冲刷与恢复。
 //!   保存成功后由本文件清脏并重置历史；恢复时由本模块校验路径/指纹/栈深并重建会话。
+//! - `txn`：编辑事务 seam（`EditTransactions`、`RoadEditor::run_edit`、帧末合并、拖拽槽与
+//!   撤销/待写/历史/错误收口时机）；各写入入口只声明事务时机与可选标签/文案。
 //! - `ui`：面板与关闭确认窗渲染；只读状态/提交命令，不直接改历史栈或持久化 payload。
 //!
 //! **四条一致性约束**（回归：TD-278/TD-279 对应测试）：
@@ -3758,8 +3760,8 @@ impl RoadEditor {
     }
 
 
-    /// 在编辑器会话上执行一次原子编辑（立即撤销时机、不记历史）：薄壳委托 [`Self::run_edit`]，
-    /// 供非命令直调与画布入口复用。
+    /// 在编辑器会话上执行一次原子编辑（立即撤销时机、不记历史）：薄壳委托 [`Self::run_edit`]。
+    /// 唯一生产调用方是 `remove_geometry_point`；保留作薄兼容壳以免调用点与测试扩散。
     fn transact<T>(
         &mut self,
         op: impl FnOnce(&mut EditorSession) -> Result<T, String>,
@@ -4752,7 +4754,10 @@ impl RoadEditor {
     /// 画布右键新增主 RSU：在 `(x, y)` 新增主 RSU。
     ///
     /// `road_no` 优先用传入（调用方用 [`pick_road_location`] 的结果），`None` 时回落第一条路段；
-    /// 名称固定 `RSU_1`、编号 1、半径 200、启用。走 [`EditorCommand::AddRsu`]（记历史）并压一步撤销。
+    /// 名称固定 `RSU_1`、编号 1、半径 200、启用。前置校验在事务外（只设 `error`）；`new_rsu`
+    /// 赋值与 `add_rsu` 经 [`Self::run_edit`]（Immediate、历史标签取 [`EditorCommand::AddRsu`]
+    /// 的 `history_label()`）执行：成功记历史「新增 RSU」、压一步撤销并标待写；失败回滚快照
+    /// （含旧表单）并记 `error`。
     /// 拒绝：坐标非有限、无会话（「尚未打开路网」）、已存在主 RSU、无路段、`road_no` 不存在。
     pub fn canvas_add_rsu_at(&mut self, x: f64, y: f64, road_no: Option<i32>) -> Result<(), String> {
         if !x.is_finite() || !y.is_finite() {
@@ -12905,6 +12910,50 @@ mod tests {
         assert!(!out.history_barrier && !out.mutated);
         assert_eq!(ed.history().len(), history_len, "空栈 undo 不记历史");
         assert!(!ed.persist_pending(), "空栈 undo 不标待写");
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// C4 评审 F1(a)：`run_edit` 成功统一清 `error` 的 accepted delta 锁定（旧手写几何路径不清）。
+    #[test]
+    fn geometry_move_and_extend_success_clear_prior_error_through_seam() {
+        let p = temp_file_with("review_geom_error", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.error = Some("旧错误".into());
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        assert!(ed.error.is_none(), "几何点移动成功经 seam 清 error（accepted delta）");
+        ed.error = Some("旧错误".into());
+        ed.extend_geometry_tail();
+        assert!(ed.error.is_none(), "extend_geometry_tail 成功经 seam 清 error（accepted delta）");
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// C4 评审 F1(b)：UI 帧打开期间画布单击入口（Immediate 时机）受立即屏障保护，帧末不补压第二步。
+    #[test]
+    fn canvas_entry_inside_open_frame_commits_one_step_and_one_history_label() {
+        let p = temp_file_with("review_canvas_frame", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.begin_frame();
+        assert!(ed.canvas_add_rsu_at(10.0, 20.0, Some(1)).is_ok());
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "立即屏障：帧末不再补压第二步");
+        assert_eq!(
+            ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["新增 RSU"]
+        );
+
+        ed.begin_frame();
+        assert!(ed.remove_car_route_marker(CarRouteMarkerRef {
+            parent_index: 0,
+            static_index: Some(0),
+        }));
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 2, "第二次帧内画布入口仍只加一步");
+        assert_eq!(
+            ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["删除静态车辆路径", "新增 RSU"]
+        );
         let _ = std::fs::remove_file(p);
     }
 }

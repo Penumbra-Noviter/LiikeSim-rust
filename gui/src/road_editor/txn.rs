@@ -259,7 +259,7 @@ impl RoadEditor {
         self.edits.drags = Default::default();
     }
 
-    /// 拖拽槽是否进行中（仅供测试与诊断）。
+    /// 拖拽槽是否进行中（`commit_drag_move` 的成功收口与测试/诊断共用）。
     pub(super) fn drag_active(&self, slot: DragSlot) -> bool {
         self.edits.drags[slot.index()].before.is_some()
     }
