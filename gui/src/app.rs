@@ -2261,6 +2261,63 @@ mod tests {
     }
 
     #[test]
+    fn canvas_box_select_suppresses_pan() {
+        let path = temp_network("canvas_box_pan", CANVAS_APP_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .view
+                .static_view
+                .as_ref()
+                .is_some_and(|v| v.roads.len() == 2)),
+            "框选平移测试路网加载超时"
+        );
+        app.editor.visible = true;
+        app.editor.open_path(&path).unwrap();
+        app.editor.set_node_edit_for_test(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let shift = egui::Modifiers { shift: true, ..Default::default() };
+        let raw = |events: Vec<egui::Event>, time: f64| egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(time),
+            events: std::iter::once(egui::Event::ModifiersChanged(shift))
+                .chain(events)
+                .collect(),
+            ..Default::default()
+        };
+        let _ = crate::run_ui_headless(&ctx, raw(Vec::new(), 0.0), |ui| app.canvas_ui(ui));
+        app.auto_fit = false;
+        app.camera = Camera { center_x: 100.0, center_y: 0.0, scale: 2.0 };
+        let from = egui::pos2(50.0, 40.0);
+        let to = egui::pos2(150.0, 160.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: shift,
+        };
+        let _ = crate::run_ui_headless(
+            &ctx,
+            raw(vec![egui::Event::PointerMoved(from), button(from, true)], 0.01),
+            |ui| app.canvas_ui(ui),
+        );
+        let _ = crate::run_ui_headless(
+            &ctx,
+            raw(vec![egui::Event::PointerMoved(to)], 0.02),
+            |ui| app.canvas_ui(ui),
+        );
+        let _ = crate::run_ui_headless(
+            &ctx,
+            raw(vec![egui::Event::PointerMoved(to), button(to, false)], 0.03),
+            |ui| app.canvas_ui(ui),
+        );
+        assert_eq!(app.camera.center_x, 100.0, "框选拖拽不应平移相机");
+        assert_eq!(app.camera.center_y, 0.0, "框选拖拽不应平移相机");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn auto_refresh_requires_finished_transition_and_visible_results() {
         assert!(should_auto_refresh_results(false, true, true));
         assert!(!should_auto_refresh_results(false, true, false));

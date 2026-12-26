@@ -24,6 +24,11 @@
 - `Reload`/`Close`/`EpochChange` 清空已提交节点框选选择（`WorkspaceSwitch` 保留）；epoch 前进同时清进行中的框与批标志，旧选择不能恢复批量拖拽。
 - 新增 4 条控制器测试 + 1 条 app 级测试；GUI 296 → 301 passed。
 
+**T-1067 实现**（`git log --grep T-1067`，自 T-1065 拆出的回归矩阵）
+- 控制器级测试 17 条：标记 press-origin/bound/跨路/撤销；右键与双击（`canvas_right_click_*` 断言自 app 迁入控制器，含两条异源错误串逐字与双击优先）；框选升序去重/新框清旧选择/点击清空/松手帧 clicked 不清/抑制平移；节点单/批量 1 步撤销与 Shift 抑制/取消；四工具互斥矩阵；准入（隐藏/异源/开关关）与续拖失去准入；`WorkspaceSwitch` 闭合拖拽且保留选择；坏输入（scale 0/NaN、NaN 指针、无指针）。
+- app 级指针测试 `canvas_box_select_suppresses_pan`（egui Shift+拖拽框选不平移相机）；GUI 301 → 319 passed。
+- 复位语义以 T-1066 落地后为准：`reset_reload_close_clear_transient_but_keep_selection`（T-1065 语义）已被 T-1066 的 `reload_close_clear_node_selection_workspace_switch_keeps_it` 与 `reset_closes_active_editor_drag_once` 取代。
+
 ## 批次 260（2026-12-26）—— 交付确认（T-1064/T-1058 留作后续）
 
 用户确认接受当前交付：`master` HEAD `68c5ca6`；**T-1064**（编辑器画布绘制新路段/几何）与 **T-1058**（多场景 RL 训练方法复验，需训练资源）标记为「⏸ 留作后续」；goal 完成。已完成票、门禁与边界见各批次记录及最终交付总结。
