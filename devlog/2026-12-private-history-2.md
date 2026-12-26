@@ -208,3 +208,16 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-312 | 立项 T-1079 / T-1080 | `snapshot_families!` 生成 `TableFamily`（15 族，声明同源）；`DirectOverwrite`/`DraftRefresh::Families`/`refresh_family_drafts`/`refresh_topology_drafts` 改类型化族键；`CommitPolicy::DirectNone` 拆 `DirectRows`（15 行级写入点，网关按模型前后 DTO 差分回写变化字段、未变字段原文保留）/`DirectNoDraft`（连接器/应急 3 点）；删除 marker/update_car_route/pick volume 手工镜像；提交 `8f0dd5a` / `ee084ee`；GUI 380→386 passed、冒烟通过、gate 14/14 PASS；`src/sim.rs` 零 diff；残余观察（非阻断）见 DEV_LOG 批次 267 |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 270 第一批滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 270 第一批登记消费结果后保留批次 270 第一批、270 立项两节。以下批次 268 原文逐字迁入，编号不变。
+
+### 2026-12-26 批次 268（TD-315 / TD-316 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-315 | 立项 T-1081 | `with_sim`/`with_recorder` 不可重入写入 I5 与文档；A6 不扫清单加 `gui/src/bench.rs`；`sim_mut`/`recorder_mut` 改 `#[cfg(test)] fn`（私有）+ GUI 测试访问器闭包化（`with_sim_for_test`/`with_recorder_for_test`，44 处调用迁移）；`result_api::show_simulation_result_output` + `SimRound::export_results -> String` 去掉不可达 Option 分支；新增 `direct_borrow_accessors_are_test_only` 门禁；提交 `d2b579e` + 评审修复 `50e7551`；API-SURFACE 3 项已声明；lib 1118、GUI 386、gate 14/14 PASS（HEAD bf1cf46；评审修复 50e7551 注释对齐） |
+| TD-316 | 立项 T-1082 | `src/signal.rs` `Light::from_display_name`（按 `display_name` 反查）；`gui/src/signals.rs::light_color` 经 `Light` 类型映射调色板；`phase_state_preview` 移除上游 `link_index > 0` 过滤依赖并改 `checked_sub(1)`+`usize::try_from` 显式守卫；提交 `bf1cf46`；lib 1119、GUI 388、冒烟通过、gate 14/14 PASS（HEAD bf1cf46） |

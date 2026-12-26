@@ -23,7 +23,15 @@
 
 ## 技术债处置记录
 
-> 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）、265（随 267 滚动）、266（随 268 滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+> 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）、265（随 267 滚动）、266（随 268 滚动）、267（随 270 滚动）、268（随 270 第一批滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+
+### 2026-12-26 批次 270 第一批（TD-317 / TD-318 / TD-319 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-317 | 立项 T-1083 | `EditorSession` 记录打开/保存/恢复时指纹 `source_hash`（`persist_to` 写已记录值、不再重读磁盘）；`ensure_source_unchanged` 在 `save` 前拒绝覆盖外部新版并保留草稿可另存；恢复侧快照前/后修改均拒绝；新增 GUI 2 测试（388→390），修前 2 条红；ADR-19 修订；提交 `ebea3e6` |
+| TD-318 | 立项 T-1084 | `network_doc::create_temp_sibling`（`create_new` 独占名 `<name>.<tag>.<pid>.<seq>.tmp`）+ `save_temp_for_validation`；`save_to`/`save_and_validate` 用隔离提示文件并清理本轮临时文件，预置 `a.xml.tmp`/`a.xml.validate.tmp` 哨兵在成功与失败路径均保原字节；新增主库测试（1119→1120），修前成功路径消耗哨兵红；提交 `b405104` |
+| TD-319 | 立项 T-1085 | 结果文件改用 `create_fresh_result_file` 以 `create_new` 原子占位逐号让位，删除 1000 上限与固定回落名；占满 t..t+1000 旧字节不变、新产物落 t+1001、8 并发写者各自独立；R1 保持；新增主库 3 测试（1120→1121），修前占满窗口截断旧文件与并发内容互串均红；提交 `eb96226` |
 
 ### 2026-12-26 批次 270（0.3.1 工程评审，TD-317 至 TD-333 立项）
 
@@ -48,13 +56,6 @@
 | TD-331 | F4 | 强 · 实测 | `gui/src/road_editor.rs:4306` 移走源文件后放弃修改，重载失败仍返回收起结果，草稿保持脏状态。 | 立项 T-1097 |
 | TD-332 | S3 | 中 · 静态 | `gui/src/experiment.rs:656` 线程启动错误被丢弃，事件通道断开未处理，任务可能永久排队。 | 立项 T-1098 |
 | TD-333 | S4 | 强 · 实测 | `gui/src/experiment.rs:379` 场景自带种子，清空不写入场景计划的交互种子仍被拒绝。 | 立项 T-1099 |
-
-### 2026-12-26 批次 268（TD-315 / TD-316 消费）
-
-| 编号 | 处置 | 结果（可由源码/文档事实复核） |
-|---|---|---|
-| TD-315 | 立项 T-1081 | `with_sim`/`with_recorder` 不可重入写入 I5 与文档；A6 不扫清单加 `gui/src/bench.rs`；`sim_mut`/`recorder_mut` 改 `#[cfg(test)] fn`（私有）+ GUI 测试访问器闭包化（`with_sim_for_test`/`with_recorder_for_test`，44 处调用迁移）；`result_api::show_simulation_result_output` + `SimRound::export_results -> String` 去掉不可达 Option 分支；新增 `direct_borrow_accessors_are_test_only` 门禁；提交 `d2b579e` + 评审修复 `50e7551`；API-SURFACE 3 项已声明；lib 1118、GUI 386、gate 14/14 PASS（HEAD bf1cf46；评审修复 50e7551 注释对齐） |
-| TD-316 | 立项 T-1082 | `src/signal.rs` `Light::from_display_name`（按 `display_name` 反查）；`gui/src/signals.rs::light_color` 经 `Light` 类型映射调色板；`phase_state_preview` 移除上游 `link_index > 0` 过滤依赖并改 `checked_sub(1)`+`usize::try_from` 显式守卫；提交 `bf1cf46`；lib 1119、GUI 388、冒烟通过、gate 14/14 PASS（HEAD bf1cf46） |
 
 ## 清出机制（防膨胀）
 

@@ -281,10 +281,13 @@
     `baseline` / `current` / `undo` / `redo`。`baseline`/`current` 是 `EditorSnapshot` 的 JSON 编码，
     其中 `model` 走 `NetworkDoc::encode()`（保留 base64 / 明文包装），行草稿与 `new_*` 表单逐字段
     原生 JSON（String→字符串、i32/f64→数字、bool→布尔、`RouteRow.geom`→`format_geom` 文本）。
-  - **校验（`source_hash`）**：持久化时对**磁盘路网文件字节**算 FNV-1a 64 并写成小写 16 位 hex
-    （`editor_persist::fnv1a64_hex`，自实现，不依赖 `std` 的 `DefaultHasher`——后者是随机种子的
-    SipHash，**跨进程不稳定**，不能用来判断「文件是否被外部改过」）。恢复时重算比对，不符
-    （文件缺失 / 被外部改动）⇒ 丢弃 + 删文件 + `Discarded(reason)`。
+  - **校验（`source_hash`）**：打开/保存/另存/恢复时对**磁盘路网文件字节**算 FNV-1a 64 并记为
+    当前模型所基于版本的指纹（小写 16 位 hex；`editor_persist::fnv1a64_hex`，自实现，不依赖
+    `std` 的 `DefaultHasher`——后者是随机种子的 SipHash，**跨进程不稳定**，不能用来判断
+    「文件是否被外部改过」）。持久化时写这份**已记录**的指纹，不在写盘瞬间重读磁盘；恢复时
+    重算比对，不符（文件缺失 / 被外部改动）⇒ 丢弃 + 删文件 + `Discarded(reason)`。原地保存
+    （`save`）前也重算比对，不符或读不到 ⇒ 拒绝覆盖并保留草稿，用户可另存为（`save_as` 切换
+    会话路径与指纹）。
     同理，JSON 损坏 / 顶层非对象 / `version` 不受支持 / 字段缺失或类型错 / 栈深超
     `MAX_UNDO_STEPS`（100）一律丢弃 + 删文件 + `Discarded`，绝不 panic、绝不安装半个会话。
     **review-184 补**：`version` 严格按 `u64` 比对，JSON 浮点 `1.0`、字符串 `"1"`、`null` 均拒绝

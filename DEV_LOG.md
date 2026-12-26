@@ -1,5 +1,30 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 270 第一批（2026-12-26）—— 消费 TD-317 / TD-318 / TD-319：防文件丢失
+
+基线 `fe3214b`；提交 `ebea3e6`（T-1083）/ `b405104`（T-1084）/ `eb96226`（T-1085）。`src/sim.rs` 零 diff，G1 仍逐字节一致，默认轨迹不受影响。
+
+**T-1083 实现**
+- `EditorSession` 新增 `source_hash`：打开/保存/另存/恢复时记录当前模型所基于的路网文件指纹；`persist_to` 写这份已记录的指纹，不再在写盘瞬间重读磁盘。
+- `EditorSession::ensure_source_unchanged` 在 `save` 前重算磁盘指纹，不一致或读不到即拒绝原地保存并保留草稿/历史，可 `save_as_to` 另存；恢复侧沿用旧指纹比对，外部修改后一律 `Discarded`。
+- 新增 2 条 GUI 测试（388→390）：快照前、快照后外部修改分别断言恢复拒绝、原地保存拒绝且磁盘保持外部新版、草稿能另存并切换后续保存基线；修前 2 条均红（旧实现把新版指纹配给旧快照/直接覆盖）。ADR-19 指纹语义同步修订。
+
+**T-1084 实现**
+- `network_doc` 新增 `create_temp_sibling`（`<文件名>.<tag>.<pid>.<序号>.tmp`，`create_new` 独占创建）与 `save_temp_for_validation`；`save_to` 改用独占临时文件；`save_and_validate` 的校验副本也走隔离名并只清理本轮临时文件。
+- 新增主库测试 `save_and_validate_preserves_preexisting_sibling_tmp_files`（lib 1119→1120）：预置 `a.xml.tmp` / `a.xml.validate.tmp` 两份哨兵，成功、连接器引用校验失败、目标被目录占住写回失败三条路径均保留哨兵原字节且目标不变；修前成功路径即消耗哨兵变红。
+
+**T-1085 实现**
+- 删除 `MAX_NAME_BUMP` 有界让位与「检查存在→`File::create`」两步路径；新增 `create_fresh_result_file` 从基准毫秒戳起逐号 `create_new` 原子占位，`AlreadyExists` 只让位不截断、不回落固定名；`write_result_file_from` 抽出写入错误串 helper，R1 仍由命令层吞错返回成功串。
+- 新增 `occupied_t_to_t_plus_1000_never_overwrites_old_files`（占满 t..t+1000 旧字节不变、新产物落 t+1001）、`concurrent_writers_get_distinct_files_and_keep_old_contents`（8 写者争用同一基准毫秒各自独占且内容归属正确）；Windows 锁句柄写失败用例改为直达 `write_result_text`（lib 1120→1121）。修前占满窗口回落到 t+1000 截断旧文件、并发写者内容互串均红。
+
+**否证与口径**
+- 反例覆盖：外部修改在快照前/后、t..t+1000 占满、8 并发写者、锁定句柄写失败；R1 的创建失败路径由既有 `unwritable_target_still_returns_success_and_recovers_afterwards` 覆盖，协议入口与语料门禁见收尾 `gate --full`。
+- 变更量：T-1083 `+150/−7`；T-1084 `+170/−37`（机械 14，人写 193）；T-1085 `+194/−438`（机械 12，人写 620；`-w` 后 608），三票均在 1000 人写行上限内。
+
+**验证**
+- 主库 `cargo test --release --locked`：lib 1121 + main 7 + traj_diag 1 全绿；GUI `cargo test --release --locked --manifest-path gui/Cargo.toml`：390 passed。
+- 收尾 `python tools/gate.py --full`：14/14 PASS（build 0 warning、G1 `447232A8…` / 89,437,420 B、proto_smoke 211/211、corpora 7/7、bands 7 项进带）。
+
 ## 批次 270（2026-12-26）—— 0.3.1 工程评审分批立项
 
 基线 `f2a7027`。按用户要求把 17 项评审发现逐项立项。优先保护已有文件，再处理实验可信度、边界行为与界面恢复。原始证据和转票关系见 `TECH_DEBT.md`，排期与验收条件见 `TO-TICKETS.md`。批次 267 处置记录原样迁至 `devlog/2026-12-private-history-2.md`。
