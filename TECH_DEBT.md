@@ -25,18 +25,36 @@
 
 > 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）、265（随 267 滚动）、266（随 268 滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
 
+### 2026-12-26 批次 270（0.3.1 工程评审，TD-317 至 TD-333 立项）
+
+评审基线为 `f2a7027`，下表行号均指该快照。原编号 S / P / A / F 分别对应规范、协议、架构与反例。强度衡量证据，执行优先级和验收条件见 `TO-TICKETS.md` 活跃表。此处记录立项，修复尚待验证。
+
+| 编号 | 原编号 | 强度与依据 | 缺陷及触发条件 | 处置 |
+|---|---|---|---|---|
+| TD-317 | F1 | 强 · 实测 | `gui/src/road_editor/persistence.rs:165` 旧草稿配上外部新版指纹，恢复后保存让相位时长从 33 秒退回 20 秒。 | 立项 T-1083 |
+| TD-318 | F2 | 强 · 实测 | `src/network_edit.rs:2655` 保存 a.xml 会消耗已有的 a.xml.tmp 和 a.xml.validate.tmp，写入路径另见 src/network_doc.rs:276。 | 立项 T-1084 |
+| TD-319 | S1 | 中 · 静态 | `src/result_api.rs:285` 第 331 行的兜底文件名可能已被占用，检查与创建分离也会造成并发覆盖。 | 立项 T-1085 |
+| TD-320 | F5 | 强 · 实测 | `tools/band_selfcheck.py:46` 原版轨迹单个速度改为 NaN 后合流速度仍判通过，缺值也未计失败。另见 tools/r5_accept.py:110。 | 立项 T-1086 |
+| TD-321 | S2 | 强 · 启动计划实测 | `gui/src/experiment.rs:353` GUI 与子进程按不同目录解析同一相对路径，实测两份路网字节不同，未跑完整 sweep。 | 立项 T-1087 |
+| TD-322 | A1 | 强 · 实测 | `src/result_stats.rs:530` 路口 1 配时从 20+20 改成 30+20 后，旧记录器仍报 40 秒，新记录器报 50 秒。 | 立项 T-1088 |
+| TD-323 | P1 | 强 · 实测 | `src/legacy_api.rs:207` highM 前 100 秒累计 8197 条 BSM，同刻从 0 读取仅返回 2000 条且仍有积压。 | 立项 T-1089 |
+| TD-324 | P2 | 强 · 实测 | `src/legacy_api.rs:183` 训练客户端默认 attributes=null 抛异常，含数字的属性列表反被接受。 | 立项 T-1090 |
+| TD-325 | F6 | 强 · 边界计算 | `tools/r5_accept.py:92` 2042/3300 低于 0.619，先取三位小数会误判合格。 | 立项 T-1091 |
+| TD-326 | A2 | 中 · 静态 | `gui/src/controller.rs:434` 目录差集可误收写入失败的残件或同期产生的其他 CSV。 | 立项 T-1092 |
+| TD-327 | P3 | 强 · 实测 | `src/legacy_api.rs:176` afterSequence 为 −1 时静默从 0 重放 2000 条记录。 | 立项 T-1093 |
+| TD-328 | P4 | 中 · 静态 | `src/legacy_api.rs:217` lastEventTimeSeconds 取交通时钟，phy_mac 的最近通信事件可能与之错开。 | 立项 T-1094 |
+| TD-329 | P5 | 中 · 静态 | `src/sim/vsl.rs:521` PHY 下行消息只按 ID 找接收者，原车退出后复用 ID 的新车可能接收旧限速。 | 立项 T-1095 |
+| TD-330 | F3 | 中 · 静态 | `gui/src/road_editor.rs:2524` 保存预览漏掉路段类型、上下游节点及车道方向、la_function，仍可实际写回。 | 立项 T-1096 |
+| TD-331 | F4 | 强 · 实测 | `gui/src/road_editor.rs:4306` 移走源文件后放弃修改，重载失败仍返回收起结果，草稿保持脏状态。 | 立项 T-1097 |
+| TD-332 | S3 | 中 · 静态 | `gui/src/experiment.rs:656` 线程启动错误被丢弃，事件通道断开未处理，任务可能永久排队。 | 立项 T-1098 |
+| TD-333 | S4 | 强 · 实测 | `gui/src/experiment.rs:379` 场景自带种子，清空不写入场景计划的交互种子仍被拒绝。 | 立项 T-1099 |
+
 ### 2026-12-26 批次 268（TD-315 / TD-316 消费）
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-315 | 立项 T-1081 | `with_sim`/`with_recorder` 不可重入写入 I5 与文档；A6 不扫清单加 `gui/src/bench.rs`；`sim_mut`/`recorder_mut` 改 `#[cfg(test)] fn`（私有）+ GUI 测试访问器闭包化（`with_sim_for_test`/`with_recorder_for_test`，44 处调用迁移）；`result_api::show_simulation_result_output` + `SimRound::export_results -> String` 去掉不可达 Option 分支；新增 `direct_borrow_accessors_are_test_only` 门禁；提交 `d2b579e` + 评审修复 `50e7551`；API-SURFACE 3 项已声明；lib 1118、GUI 386、gate 14/14 PASS（HEAD bf1cf46；评审修复 50e7551 注释对齐） |
 | TD-316 | 立项 T-1082 | `src/signal.rs` `Light::from_display_name`（按 `display_name` 反查）；`gui/src/signals.rs::light_color` 经 `Light` 类型映射调色板；`phase_state_preview` 移除上游 `link_index > 0` 过滤依赖并改 `checked_sub(1)`+`usize::try_from` 显式守卫；提交 `bf1cf46`；lib 1119、GUI 388、冒烟通过、gate 14/14 PASS（HEAD bf1cf46） |
-
-### 2026-12-26 批次 267（TD-312 消费）
-
-| 编号 | 处置 | 结果（可由源码/文档事实复核） |
-|---|---|---|
-| TD-312 | 立项 T-1079 / T-1080 | `snapshot_families!` 生成 `TableFamily`（15 族，声明同源）；`DirectOverwrite`/`DraftRefresh::Families`/`refresh_family_drafts`/`refresh_topology_drafts` 改类型化族键；`CommitPolicy::DirectNone` 拆 `DirectRows`（15 行级写入点，网关按模型前后 DTO 差分回写变化字段、未变字段原文保留）/`DirectNoDraft`（连接器/应急 3 点）；删除 marker/update_car_route/pick volume 手工镜像；提交 `8f0dd5a` / `ee084ee`；GUI 380→386 passed、冒烟通过、gate 14/14 PASS；`src/sim.rs` 零 diff；残余观察（非阻断）见 DEV_LOG 批次 267 |
 
 ## 清出机制（防膨胀）
 

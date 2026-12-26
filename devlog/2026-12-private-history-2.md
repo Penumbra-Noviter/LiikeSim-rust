@@ -198,3 +198,13 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-311 | 立项 T-1078 | `src/signal.rs` 暴露 `pub fn light_of_char` 并新增 `Light::display_name`（red/yellow/green）；`src/sim/view.rs` 与 GUI `road_editor::phase_state_light`/`phase_state_light_kind` 消费同一映射；`gui/src/road_editor/ui.rs` 两份 RGB match 合并为 `light_color(Option<Light>)`；`src/sim.rs` 零 diff、G1 逐字节不变；提交 `d0c4f1a`；主库 1117+7、GUI 380 passed、冒烟通过、gate 14/14 PASS；残余 → TD-316 |
+
+## 技术债处置记录滚动归档（2026-12-26 批次 270 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 270 登记评审立项后保留批次 270、268 两节。以下批次 267 原文逐字迁入，编号不变。
+
+### 2026-12-26 批次 267（TD-312 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-312 | 立项 T-1079 / T-1080 | `snapshot_families!` 生成 `TableFamily`（15 族，声明同源）；`DirectOverwrite`/`DraftRefresh::Families`/`refresh_family_drafts`/`refresh_topology_drafts` 改类型化族键；`CommitPolicy::DirectNone` 拆 `DirectRows`（15 行级写入点，网关按模型前后 DTO 差分回写变化字段、未变字段原文保留）/`DirectNoDraft`（连接器/应急 3 点）；删除 marker/update_car_route/pick volume 手工镜像；提交 `8f0dd5a` / `ee084ee`；GUI 380→386 passed、冒烟通过、gate 14/14 PASS；`src/sim.rs` 零 diff；残余观察（非阻断）见 DEV_LOG 批次 267 |
