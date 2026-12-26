@@ -47,7 +47,7 @@ cargo build --release --locked
 .\target\release\liikesim-gui.exe --net ..\runs\highM_decoded.xml
 ```
 
-完整验证：`python tools/gate.py --full`；只检查文档一致性：`python scripts/doc_sync.py --check`。
+完整验证：`python tools/gate.py --full`；本地两套 Cargo 测试入口（根 crate + GUI）：`python tools/local_verify.py`（`--gui-debug` 追加 GUI debug）；只检查文档一致性：`python scripts/doc_sync.py --check`。
 
 ## 范围与边界
 

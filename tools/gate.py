@@ -237,7 +237,7 @@ CORPORA: tuple[str, ...] = (
 
 SEGMENTS_FAST = ("build", "warnings", "tests", "doc_sync")
 SEGMENTS_EXTRA = ("python", "g1", "proto_smoke", "corpora", "bands", "self_test", "switches", "deps", "churn",
-                  "api_surface")
+                  "api_surface", "test_names")
 SEGMENTS_FULL = SEGMENTS_FAST + SEGMENTS_EXTRA
 PASS, FAIL, UNDETERMINED, PARTIAL = "PASS", "FAIL", "无法判定", "部分"
 
@@ -731,6 +731,17 @@ def _python_tests(root: Path, verbose: bool) -> Verdict:
     rc, out = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests",
                     "-p", "test_*.py"], root, verbose)
     return judge_exit("python", "exit 0（tests/ 全部 unittest 自动发现）", rc, out)
+
+
+def _test_names(root: Path, verbose: bool) -> Verdict:
+    """`test_names` 段：相对基线缺失测试名（未申报缺失 = FAIL；跨平台/Windows 特有分列）。"""
+    rc, out = _run([sys.executable, str(root / "tools" / "test_name_diff.py"),
+                    "--root", str(root)], root, verbose)
+    verdict = judge_exit("test_names", "exit 0（相对基线无未申报缺失测试名）", rc, out)
+    if verdict.status != PASS:
+        for line in out.splitlines():
+            _emit(f"       {line}")
+    return verdict
 
 
 def _tests(root: Path, log_dir: Path, verbose: bool) -> Verdict:
@@ -1511,7 +1522,8 @@ def main(argv: list[str] | None = None) -> int:
         "switches": lambda: _switches(root),
         "deps": lambda: _deps(root, args.verbose),
         "churn": lambda: _churn(root, args.verbose, estimate),
-        "api_surface": lambda: _api_surface(root, args.verbose)}
+        "api_surface": lambda: _api_surface(root, args.verbose),
+        "test_names": lambda: _test_names(root, args.verbose)}
 
     print(f"gate.py：{'--full' if args.full else '--fast'} 共 {len(todo)} 段；仓库根 {root}"
           + (f"；并发 {args.jobs} 路（build/tests 串行，其余并发）" if args.jobs > 1 else ""))

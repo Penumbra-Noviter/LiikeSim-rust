@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "note": "T-1109 显式例外：renames 映射 旧键 -> 新键（新键必须在当前源码中存在）；merged 映射 旧键 -> 合并/删除理由。键形如 src/foo.rs::test_name。",
+  "renames": {},
+  "merged": {}
+}
