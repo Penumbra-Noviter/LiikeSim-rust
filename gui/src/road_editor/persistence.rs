@@ -212,8 +212,8 @@ impl RoadEditor {
                 self.session = Some(session);
                 self.save_preview = None;
                 self.pending_discard = None;
-                self.geometry_drag.reset();
-                self.car_route_drag.reset();
+                self.reset_drag(DragSlot::Geometry);
+                self.reset_drag(DragSlot::CarRouteMarker);
                 self.close_intent = None;
                 self.error = None;
                 self.message = Some(format!(

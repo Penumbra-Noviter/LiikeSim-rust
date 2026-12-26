@@ -12,7 +12,7 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1074 | 画布单击与拖拽路径接入编辑事务 seam | 🔄 进行中 | TD-309 / 架构审查 C4（中） | GUI/编辑器 |
+| T-1075 | 画布单击与几何写入路径接入编辑事务 seam + 四路径矩阵/undo-redo 闭环 | 🔄 进行中 | TD-309 / 架构审查 C4（中）；自 T-1074 拆出 | GUI/编辑器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -27,6 +27,7 @@
 | 票 | 结果一句话 |
 |---|---|
 | T-1073 | 新增 `gui/src/road_editor/txn.rs`：`EditTransactions` + `RoadEditor::run_edit`（Immediate/Frame）+ `begin_frame`/`note_frame_mutation`/`end_frame`；UI 帧末合并从 `ui.rs` 移入 seam，`apply_command` 注入 outcome 并防重复记历史；表族/立即命令/`ToggleEmergency` 接入 seam 与失败回滚；A1–A10 测试（GUI 351→361）；提交见 `git log --grep T-1073` |
+| T-1074 | 拖拽槽 seam（自原 T-1074 拆分，画布单击/矩阵拆 T-1075）：`DragSlot`×3 + `TxnTiming::Drag` + `Edit::noop` 取代 `DragSession` 字段；`begin/end/reset_drag(s)/drag_active` 接管拖拽生命周期；`move_geometry_point`/`move_car_route_marker`/`move_nodes_linked`/`move_node_linked` 与 `persistence::restore_from` 复位点接入 `run_edit`；B3–B6 测试（GUI 361→365）；提交见 `git log --grep T-1074` |
 
 ### 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 

@@ -45,7 +45,7 @@ mod persistence;
 mod txn;
 mod ui;
 use self::persistence::{decode_connector, decode_model};
-use self::txn::{Edit, EditTransactions, TxnTiming};
+use self::txn::{DragSlot, Edit, EditTransactions, TxnTiming};
 use liikesim_rs::sim::view::StaticView;
 
 /// 车辆路径画布选线状态（供 `GuiApp` 绘制叠加层与显示提示）。
@@ -3589,53 +3589,6 @@ fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
     Ok(v)
 }
 
-/// 一次画布拖拽的会话状态：拖拽前快照 + 是否实际改动。
-///
-/// TD-244：几何拖拽与车辆路径标记拖拽原本各持一对同构字段（`*_snapshot` / `*_changed`），
-/// 两套 `begin_*`/`end_*` 逐字复制；统一到这里后「开始/标脏/取快照并复位」只有一份实现。
-/// `before` 为 `Some` 表示拖拽进行中（未 `begin` 就 `take` 返回 `None`，不会误压撤销）。
-#[derive(Default)]
-struct DragSession {
-    before: Option<EditorSnapshot>,
-    changed: bool,
-}
-
-impl DragSession {
-    /// 开始一次拖拽：记录拖拽前快照（无会话时保持空闲）。
-    fn begin(&mut self, session: &EditorSession) {
-        self.before = Some(session.snapshot());
-        self.changed = false;
-    }
-
-    /// 拖拽中确实改动过：只有进行中的会话才接受标脏。
-    fn mark_changed(&mut self) {
-        if self.before.is_some() {
-            self.changed = true;
-        }
-    }
-
-    /// 拖拽是否进行中。
-    fn is_active(&self) -> bool {
-        self.before.is_some()
-    }
-
-    /// 结束拖拽：实际改动过时返回拖拽前快照（供压一步撤销），并复位；未改动/未开始返回 `None`。
-    fn take(&mut self) -> Option<EditorSnapshot> {
-        let before = self.before.take();
-        let changed = std::mem::take(&mut self.changed);
-        if changed {
-            before
-        } else {
-            None
-        }
-    }
-
-    /// 丢弃拖拽状态（重载/恢复/复位等路径）。
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
-}
-
 /// 画布右键的动作优先级（TD-249）。
 ///
 /// 优先级即语义：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
@@ -3673,13 +3626,7 @@ pub struct RoadEditor {
     save_preview: Option<SavePreview>,
     /// 未保存修改丢弃前待确认的动作。
     pending_discard: Option<DiscardAction>,
-    /// 画布几何拖拽会话（整次拖拽合并为一步撤销）。
-    geometry_drag: DragSession,
-    /// 车辆路径标记拖拽会话（整次拖拽合并为一步撤销）。
-    car_route_drag: DragSession,
-    /// 节点拖拽联动会话（整次拖拽合并为一步撤销）。
-    node_drag: DragSession,
-    /// 编辑事务 seam：UI 帧合并状态。
+    /// 编辑事务 seam：UI 帧合并状态与三个拖拽槽。
     edits: EditTransactions,
     /// 新增路段表单（UI 草稿）。
     new_route: RouteCreateForm,
@@ -3726,9 +3673,6 @@ impl Default for RoadEditor {
             recent: Vec::new(),
             save_preview: None,
             pending_discard: None,
-            geometry_drag: DragSession::default(),
-            car_route_drag: DragSession::default(),
-            node_drag: DragSession::default(),
             edits: EditTransactions::default(),
             new_route: RouteCreateForm::default(),
             pending_route_delete: None,
@@ -3759,9 +3703,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.pending_discard = None;
                 self.pending_route_delete = None;
-                self.geometry_drag.reset();
-                self.car_route_drag.reset();
-                self.node_drag.reset();
+                self.reset_drags();
                 self.new_route = RouteCreateForm::default();
                 if let Some(session) = self.session.as_ref() {
                     self.new_route.road_no = session.model.next_route_no().to_string();
@@ -4139,9 +4081,7 @@ impl RoadEditor {
                 };
                 match result {
                     Ok(path) => {
-                        self.geometry_drag.reset();
-                        self.car_route_drag.reset();
-                self.node_drag.reset();
+                        self.reset_drags();
                         CommandOutcome {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
@@ -4168,7 +4108,7 @@ impl RoadEditor {
                     _ => None,
                 };
                 if self.confirm_discard() {
-                    self.geometry_drag.reset();
+                    self.reset_drag(DragSlot::Geometry);
                     CommandOutcome {
                         action: opened.map(RoadEditorAction::Reload),
                         history_barrier: true,
@@ -4325,46 +4265,36 @@ impl RoadEditor {
 
     /// 开始节点拖拽：整次拖拽合并为一步撤销。
     pub fn begin_node_drag(&mut self) {
-        if let Some(session) = &self.session {
-            self.node_drag.begin(session);
-        }
+        self.begin_drag(DragSlot::Node);
     }
 
     /// 结束节点拖拽：实际移动过则压入一步撤销。
     pub fn end_node_drag(&mut self) {
-        let Some(before) = self.node_drag.take() else {
-            return;
-        };
-        self.push_undo_mark_pending(before);
+        self.end_drag(DragSlot::Node);
     }
 
     /// 批量拖拽节点（同一世界增量）；任一失败整批回滚并记录错误。
     pub fn move_nodes_linked(&mut self, nodes: &[(i32, f64, f64)]) -> Result<(), String> {
-        let before = self.session.as_ref().map(EditorSession::snapshot);
+        let had_session = self.session.is_some();
         let result = self
-            .session
-            .as_mut()
-            .ok_or_else(|| "尚未打开路网".to_string())
-            .and_then(|session| {
-                for &(num, dx, dy) in nodes {
-                    session.move_node_linked(num, dx, dy)?;
-                }
-                Ok(())
-            });
-        match result {
-            Ok(()) => {
-                self.error = None;
-                if let Some(session) = self.session.as_mut() {
+            .run_edit(
+                TxnTiming::Drag(DragSlot::Node),
+                None,
+                |session| {
+                    for &(num, dx, dy) in nodes {
+                        session.move_node_linked(num, dx, dy)?;
+                    }
                     session.draft_dirty = true;
-                }
-                self.node_drag.mark_changed();
-                Ok(())
-            }
+                    Ok(Edit::changed(()))
+                },
+                |_| None,
+            );
+        match result {
+            Ok(_) => Ok(()),
             Err(err) => {
-                if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
-                    session.restore(before);
+                if !had_session {
+                    self.error = Some(err.clone());
                 }
-                self.error = Some(err.clone());
                 Err(err)
             }
         }
@@ -4372,26 +4302,24 @@ impl RoadEditor {
 
     /// 拖拽中按世界坐标增量联动节点；失败恢复快照并记录错误。
     pub fn move_node_linked(&mut self, num: i32, dx: f64, dy: f64) -> Result<(), String> {
-        let before = self.session.as_ref().map(EditorSession::snapshot);
+        let had_session = self.session.is_some();
         let result = self
-            .session
-            .as_mut()
-            .ok_or_else(|| "尚未打开路网".to_string())
-            .and_then(|session| session.move_node_linked(num, dx, dy));
-        match result {
-            Ok(_) => {
-                self.error = None;
-                if let Some(session) = self.session.as_mut() {
+            .run_edit(
+                TxnTiming::Drag(DragSlot::Node),
+                None,
+                |session| {
+                    session.move_node_linked(num, dx, dy)?;
                     session.draft_dirty = true;
-                }
-                self.node_drag.mark_changed();
-                Ok(())
-            }
+                    Ok(Edit::changed(()))
+                },
+                |_| None,
+            );
+        match result {
+            Ok(_) => Ok(()),
             Err(err) => {
-                if let (Some(session), Some(before)) = (self.session.as_mut(), before) {
-                    session.restore(before);
+                if !had_session {
+                    self.error = Some(err.clone());
                 }
-                self.error = Some(err.clone());
                 Err(err)
             }
         }
@@ -4399,32 +4327,22 @@ impl RoadEditor {
 
     /// 画布开始拖拽控制点时调用：记录拖拽前快照，整次拖拽合并为一步撤销。
     pub fn begin_geometry_drag(&mut self) {
-        if let Some(session) = &self.session {
-            self.geometry_drag.begin(session);
-        }
+        self.begin_drag(DragSlot::Geometry);
     }
 
     /// 画布结束拖拽控制点时调用：若实际移动过则压入一步撤销。
     pub fn end_geometry_drag(&mut self) {
-        let Some(before) = self.geometry_drag.take() else {
-            return;
-        };
-        self.push_undo_mark_pending(before);
+        self.end_drag(DragSlot::Geometry);
     }
 
     /// 开始一次车辆路径标记的画布拖拽：记录快照，整次拖拽合并为一步撤销（仿 [`Self::begin_geometry_drag`]）。
     pub fn begin_car_route_marker_drag(&mut self) {
-        if let Some(session) = &self.session {
-            self.car_route_drag.begin(session);
-        }
+        self.begin_drag(DragSlot::CarRouteMarker);
     }
 
     /// 结束车辆路径标记拖拽：若实际移动过标记则压入一步撤销；复位拖拽状态。
     pub fn end_car_route_marker_drag(&mut self) {
-        let Some(before) = self.car_route_drag.take() else {
-            return;
-        };
-        self.push_undo_mark_pending(before);
+        self.end_drag(DragSlot::CarRouteMarker);
     }
 
     /// 画布右键删除标记：父标记删整条车辆路径（`RemoveCarRoute`），静态标记删该静态路径
@@ -4467,47 +4385,43 @@ impl RoadEditor {
         location: f64,
         max_location: f64,
     ) -> Result<(), String> {
-        let Some(session) = self.session.as_mut() else {
+        if self.session.is_none() {
             let err = "尚未打开路网".to_string();
             self.error = Some(err.clone());
             return Err(err);
-        };
-        let before = session.snapshot();
-        let result = (|| -> Result<bool, String> {
-            if !location.is_finite() || location < 0.0 {
-                return Err(format!("画布标记位置非法: {location}"));
-            }
-            // TD-245：上界必须与渲染/拾取同源（首车道中心线折线长，容差 1e-6 与
-            // `car_route_marker_world` 的 `location > total + 1e-6` 一致）。
-            if location > max_location + 1e-6 {
-                return Err(format!(
-                    "画布标记位置超出路段 {road_no} 的里程上界 {max_location}: {location}"
-                ));
-            }
-            session.update_car_route_marker(marker, road_no, location)
-        })();
-        match result {
-            Ok(true) => {
-                session.draft_dirty = true;
-                if self.car_route_drag.is_active() {
-                    self.car_route_drag.mark_changed();
-                } else {
-                    session.push_undo(before);
+        }
+        let result = self.run_edit(
+            TxnTiming::Drag(DragSlot::CarRouteMarker),
+            None,
+            |session| {
+                if !location.is_finite() || location < 0.0 {
+                    return Err(format!("画布标记位置非法: {location}"));
                 }
-                self.error = None;
-                self.mark_persist_pending();
+                // TD-245：上界必须与渲染/拾取同源（首车道中心线折线长，容差 1e-6 与
+                // `car_route_marker_world` 的 `location > total + 1e-6` 一致）。
+                if location > max_location + 1e-6 {
+                    return Err(format!(
+                        "画布标记位置超出路段 {road_no} 的里程上界 {max_location}: {location}"
+                    ));
+                }
+                if session.update_car_route_marker(marker, road_no, location)? {
+                    session.draft_dirty = true;
+                    Ok(Edit::changed(()))
+                } else {
+                    Ok(Edit::noop(()))
+                }
+            },
+            |_| None,
+        );
+        match result {
+            Ok(committed) => {
+                if !committed.changed {
+                    // 现状保留：同值 no-op 清 error（与 seam no-op 无副作用契约并存，入口显式保留）。
+                    self.error = None;
+                }
                 Ok(())
             }
-            Ok(false) => {
-                // 值未变：不改脏、不压撤销、不标待持久化（回滚掉快照等价，无需 restore）。
-                self.error = None;
-                Ok(())
-            }
-            Err(err) => {
-                session.restore(before);
-                self.error = Some(err.clone());
-                Err(err)
-            }
+            Err(err) => Err(err),
         }
     }
 
@@ -4571,9 +4485,7 @@ impl RoadEditor {
                 self.error = None;
                 self.record_recent(&path);
                 self.save_preview = None;
-                self.geometry_drag.reset();
-                self.car_route_drag.reset();
-                self.node_drag.reset();
+                self.reset_drags();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -4596,9 +4508,7 @@ impl RoadEditor {
                 self.error = None;
                 self.record_recent(&path);
                 self.save_preview = None;
-                self.geometry_drag.reset();
-                self.car_route_drag.reset();
-                self.node_drag.reset();
+                self.reset_drags();
                 self.mark_persist_pending();
                 Ok(path)
             }
@@ -4659,22 +4569,19 @@ impl RoadEditor {
 
     /// 画布拖拽：移动当前选中路段的第 `index` 个控制点到世界坐标 `(x, y)`。
     pub fn move_geometry_point(&mut self, index: usize, x: f64, y: f64) -> bool {
-        let dragging = self.geometry_drag.is_active();
-        let Some(session) = self.session.as_mut() else {
-            return false;
-        };
-        let before = (!dragging).then(|| session.snapshot());
-        if session.move_geometry_point(index, x, y) {
-            if let Some(before) = before {
-                session.push_undo(before);
-            } else {
-                self.geometry_drag.mark_changed();
-            }
-            self.mark_persist_pending();
-            true
-        } else {
-            false
-        }
+        self.run_edit(
+            TxnTiming::Drag(DragSlot::Geometry),
+            None,
+            |session| {
+                Ok(if session.move_geometry_point(index, x, y) {
+                    Edit::changed(true)
+                } else {
+                    Edit::noop(false)
+                })
+            },
+            |_| None,
+        )
+        .is_ok_and(|committed| committed.value)
     }
 
     /// 在末尾控制点后延长插入一个新控制点（面板「＋」内部也用中间点规则）。
@@ -8756,19 +8663,19 @@ mod tests {
         let mut ed = RoadEditor::default();
         ed.open_path(&p).unwrap();
         assert!(
-            !ed.geometry_drag.is_active() && !ed.car_route_drag.is_active(),
+            !ed.drag_active(DragSlot::Geometry) && !ed.drag_active(DragSlot::CarRouteMarker),
             "初始无拖拽"
         );
         ed.begin_geometry_drag();
         ed.begin_car_route_marker_drag();
-        assert!(ed.geometry_drag.is_active() && ed.car_route_drag.is_active());
+        assert!(ed.drag_active(DragSlot::Geometry) && ed.drag_active(DragSlot::CarRouteMarker));
         // 结束几何拖拽（未改动 ⇒ 不压撤销），标记拖拽仍在进行。
         ed.end_geometry_drag();
-        assert!(!ed.geometry_drag.is_active());
-        assert!(ed.car_route_drag.is_active(), "标记拖拽仍进行中");
+        assert!(!ed.drag_active(DragSlot::Geometry));
+        assert!(ed.drag_active(DragSlot::CarRouteMarker), "标记拖拽仍进行中");
         assert!(!ed.can_undo(), "未改动的拖拽不得压撤销");
         ed.end_car_route_marker_drag();
-        assert!(!ed.car_route_drag.is_active(), "两者都结束后复位");
+        assert!(!ed.drag_active(DragSlot::CarRouteMarker), "两者都结束后复位");
         assert!(!ed.can_undo());
         let _ = std::fs::remove_file(p);
     }
@@ -12481,4 +12388,201 @@ mod tests {
         assert!(ed.error.is_none());
         let _ = std::fs::remove_file(p);
     }
+
+    /// 节点联动夹具：路段 1 端点挂节点 1/2（geom[0]=(0,0)、geom[1]=(100,0)）。
+    fn txn_node_xml() -> String {
+        multi_lane_xml()
+            .replace(
+                r#"<route roadNo="1" capacity="10""#,
+                r#"<route roadNo="1" upNodeId="1" downNodeId="2" capacity="10""#,
+            )
+            .replace(
+                "</root>",
+                r#"<nodes><node num="1" x="0" y="0" z="3"/><node num="2" x="100" y="0" z="4"/></nodes></root>"#,
+            )
+    }
+
+    #[test]
+    fn drag_slots_begin_move_end_and_reset_keep_one_undo_step_and_zero_for_noop() {
+        // 几何槽。
+        let p = temp_file_with("txn_b3_geom", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        assert!(!ed.drag_active(DragSlot::Geometry));
+        ed.begin_drag(DragSlot::Geometry);
+        assert!(ed.drag_active(DragSlot::Geometry));
+        assert!(!ed.can_undo(), "begin 不压撤销");
+        assert!(ed.move_geometry_point(1, 30.0, 40.0) && ed.move_geometry_point(1, 50.0, 60.0));
+        assert!(!ed.can_undo(), "拖拽中多次 move 仍 0 步");
+        assert!(ed.persist_pending(), "Geometry 每次成功移动标待写");
+        ed.end_drag(DragSlot::Geometry);
+        assert!(!ed.drag_active(DragSlot::Geometry));
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "end 提交恰 1 步");
+        ed.end_drag(DragSlot::Geometry);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "重复 end 无额外步");
+        assert!(ed.history().is_empty(), "拖拽不记历史");
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "撤销回拖拽前");
+        ed.clear_persist_pending();
+        ed.begin_drag(DragSlot::Geometry);
+        ed.end_drag(DragSlot::Geometry);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "无改动拖拽 0 步");
+        assert!(!ed.persist_pending());
+        ed.begin_drag(DragSlot::Geometry);
+        assert!(ed.move_geometry_point(1, 70.0, 80.0));
+        ed.reset_drag(DragSlot::Geometry);
+        assert!(!ed.drag_active(DragSlot::Geometry));
+        ed.end_drag(DragSlot::Geometry);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "reset 后 end 不压撤销");
+        ed.begin_drag(DragSlot::Geometry);
+        ed.begin_drag(DragSlot::CarRouteMarker);
+        ed.begin_drag(DragSlot::Node);
+        ed.reset_drag(DragSlot::Geometry);
+        assert!(!ed.drag_active(DragSlot::Geometry));
+        assert!(ed.drag_active(DragSlot::CarRouteMarker) && ed.drag_active(DragSlot::Node));
+        ed.reset_drags();
+        assert!(!ed.drag_active(DragSlot::Geometry)
+            && !ed.drag_active(DragSlot::CarRouteMarker)
+            && !ed.drag_active(DragSlot::Node));
+        let _ = std::fs::remove_file(p);
+
+        // 标记槽。
+        let p = temp_file_with("txn_b3_marker", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let parent = CarRouteMarkerRef { parent_index: 0, static_index: None };
+        ed.begin_drag(DragSlot::CarRouteMarker);
+        assert!(ed.move_car_route_marker(parent, 2, 33.5, 100.0).is_ok());
+        assert!(ed.move_car_route_marker(parent, 2, 44.5, 100.0).is_ok());
+        assert!(!ed.can_undo(), "标记拖拽中 0 步");
+        assert!(ed.persist_pending(), "CarRouteMarker 每次成功移动标待写");
+        ed.end_drag(DragSlot::CarRouteMarker);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert!(ed.history().is_empty());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "标记撤销");
+        ed.clear_persist_pending();
+        ed.begin_drag(DragSlot::CarRouteMarker);
+        ed.end_drag(DragSlot::CarRouteMarker);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "标记无改动 0 步");
+        assert!(!ed.persist_pending());
+        let _ = std::fs::remove_file(p);
+
+        // 节点槽：拖拽中不标待写，end 时才标。
+        let p = temp_file_with("txn_b3_node", &txn_node_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        ed.begin_drag(DragSlot::Node);
+        assert!(ed.move_node_linked(2, 5.0, -2.0).is_ok());
+        assert!(ed.move_node_linked(2, 1.0, 0.0).is_ok());
+        assert!(!ed.can_undo(), "节点拖拽中 0 步");
+        assert!(!ed.persist_pending(), "Node 拖拽中不标待写（现状）");
+        assert!(ed.dirty());
+        ed.end_drag(DragSlot::Node);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert!(ed.history().is_empty());
+        assert!(ed.persist_pending());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "节点撤销");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn standalone_move_geometry_and_marker_push_one_step_while_node_move_preserves_current_behavior() {
+        let p = temp_file_with("txn_b4_geom", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        assert!(ed.move_geometry_point(1, 30.0, 40.0));
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "几何单步 1 步");
+        assert!(ed.persist_pending());
+        assert!(ed.history().is_empty());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "几何单步撤销");
+        let _ = std::fs::remove_file(p);
+
+        let p = temp_file_with("txn_b4_marker", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let parent = CarRouteMarkerRef { parent_index: 0, static_index: None };
+        assert!(ed.move_car_route_marker(parent, 2, 33.5, 100.0).is_ok());
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "标记单步 1 步");
+        assert!(ed.persist_pending());
+        assert!(ed.history().is_empty());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "标记单步撤销");
+        ed.error = Some("旧错误".into());
+        assert!(ed.move_car_route_marker(parent, 1, 11.0, 100.0).is_ok());
+        assert!(ed.error.is_none(), "同值 no-op 清 error（现状保留）");
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "同值 no-op 不压撤销");
+        let _ = std::fs::remove_file(p);
+
+        // 已知不对称（现状保留）：Node 未 begin 时 move 不压撤销、不标待写。
+        let p = temp_file_with("txn_b4_node", &txn_node_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        assert!(ed.move_node_linked(2, 5.0, -2.0).is_ok());
+        assert!(ed.move_nodes_linked(&[(2, 1.0, 0.0)]).is_ok());
+        assert!(!ed.can_undo(), "Node 未 begin 不压撤销（现状）");
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0);
+        assert!(!ed.persist_pending(), "Node 未 begin 不标待写（现状）");
+        assert!(ed.dirty());
+        ed.end_node_drag();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "未 begin 的 end 无操作");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn drag_move_failure_restores_per_move_snapshot_and_records_error() {
+        let p = temp_file_with("txn_b5_marker", &canvas_car_route_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let parent = CarRouteMarkerRef { parent_index: 0, static_index: None };
+        ed.begin_car_route_marker_drag();
+        assert!(ed.move_car_route_marker(parent, 2, 33.5, 100.0).is_ok());
+        let err = ed.move_car_route_marker(parent, 2, -1.0, 100.0).unwrap_err();
+        assert_eq!(err, "画布标记位置非法: -1");
+        assert_eq!(ed.error.as_deref(), Some(err.as_str()));
+        {
+            let s = ed.session.as_ref().unwrap();
+            let row = &s.model.car_routes()[0];
+            assert_eq!((row.road_no, row.location), (2, 33.5), "失败回滚到调前，第一次结果保留");
+            assert!(s.undo_stack.is_empty(), "未 end 不压撤销");
+        }
+        assert!(ed.persist_pending(), "第一次成功移动已标待写");
+        ed.end_car_route_marker_drag();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.car_routes()[0].location, 11.0);
+        let _ = std::fs::remove_file(p);
+
+        // 节点批量拖拽中途失败：整批回滚到调用前并记录错误。
+        let p = temp_file_with("txn_b5_nodes", &txn_node_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        ed.begin_node_drag();
+        let err = ed.move_nodes_linked(&[(2, 5.0, -2.0), (999, 1.0, 0.0)]).unwrap_err();
+        assert_eq!(err, "节点不存在: 999");
+        assert_eq!(ed.error.as_deref(), Some(err.as_str()));
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "批次失败整批回滚");
+        assert!(!ed.persist_pending());
+        ed.end_node_drag();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0, "失败拖拽 0 步");
+        assert!(ed.history().is_empty());
+        let _ = std::fs::remove_file(p);
+    }
+
 }

@@ -15,6 +15,30 @@ pub(super) enum TxnTiming {
     Immediate,
     /// 成功只记入当前 UI 帧，由 `end_frame` 用帧首快照合并压一步撤销。
     Frame,
+    /// 拖拽会话：成功只标该槽 changed，由 `end_drag` 用拖拽前快照压一步撤销。
+    Drag(DragSlot),
+}
+
+/// 拖拽槽：与三个画布拖拽会话一一对应，三者相互独立、可同时进行。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DragSlot {
+    /// 几何控制点拖拽。
+    Geometry,
+    /// 车辆路径标记拖拽。
+    CarRouteMarker,
+    /// 节点联动拖拽。
+    Node,
+}
+
+impl DragSlot {
+    /// 拖拽槽在 `EditTransactions::drags` 中的下标。
+    fn index(self) -> usize {
+        match self {
+            DragSlot::Geometry => 0,
+            DragSlot::CarRouteMarker => 1,
+            DragSlot::Node => 2,
+        }
+    }
 }
 
 /// 事务的业务结果：`changed = false` 表示 no-op（不压撤销/不标待写/不记历史/不改提示）。
@@ -31,6 +55,14 @@ impl<T> Edit<T> {
         Self {
             value,
             changed: true,
+        }
+    }
+
+    /// 无变更的 no-op 结果。
+    pub(super) fn noop(value: T) -> Self {
+        Self {
+            value,
+            changed: false,
         }
     }
 }
@@ -56,10 +88,20 @@ struct FrameTxn {
     immediate_committed: bool,
 }
 
-/// `RoadEditor` 上的编辑事务状态：当前 UI 帧的合并快照与变更累积。
+/// 单槽拖拽会话状态：拖拽前快照 + 是否发生实际改动。
+#[derive(Default)]
+struct DragTxn {
+    /// 拖拽前快照；`Some` 表示该槽拖拽进行中。
+    before: Option<EditorSnapshot>,
+    /// 本次拖拽是否发生过至少一次成功移动。
+    changed: bool,
+}
+
+/// `RoadEditor` 上的编辑事务状态：当前 UI 帧的合并快照与三个拖拽槽。
 #[derive(Default)]
 pub(super) struct EditTransactions {
     frame: Option<FrameTxn>,
+    drags: [DragTxn; 3],
 }
 
 impl RoadEditor {
@@ -97,17 +139,21 @@ impl RoadEditor {
                 if let Some(label) = label {
                     self.record_history(label);
                 }
-                if immediate {
-                    self.push_undo_mark_pending(before);
-                    if let Some(frame) = self.edits.frame.as_mut() {
-                        frame.mutated = true;
-                        frame.immediate_committed = true;
+                match timing {
+                    TxnTiming::Immediate => {
+                        self.push_undo_mark_pending(before);
+                        if let Some(frame) = self.edits.frame.as_mut() {
+                            frame.mutated = true;
+                            frame.immediate_committed = true;
+                        }
                     }
-                } else {
-                    self.mark_persist_pending();
-                    if let Some(frame) = self.edits.frame.as_mut() {
-                        frame.mutated = true;
+                    TxnTiming::Frame => {
+                        self.mark_persist_pending();
+                        if let Some(frame) = self.edits.frame.as_mut() {
+                            frame.mutated = true;
+                        }
                     }
+                    TxnTiming::Drag(slot) => self.commit_drag_move(slot, before),
                 }
                 if let Some(text) = message(&value) {
                     self.message = Some(text);
@@ -166,5 +212,55 @@ impl RoadEditor {
         if frame.mutated && !frame.immediate_committed {
             self.push_undo_mark_pending(frame.before);
         }
+    }
+
+    /// 拖拽槽内一次成功移动的收口：活动槽只标 `changed` 并按槽标待写；
+    /// 空闲槽等价于单步事务（Geometry/CarRouteMarker 压一步撤销+待写；Node 维持现状无操作）。
+    fn commit_drag_move(&mut self, slot: DragSlot, call_before: EditorSnapshot) {
+        let index = slot.index();
+        if self.drag_active(slot) {
+            self.edits.drags[index].changed = true;
+            if !matches!(slot, DragSlot::Node) {
+                self.mark_persist_pending();
+            }
+        } else if !matches!(slot, DragSlot::Node) {
+            self.push_undo_mark_pending(call_before);
+        }
+    }
+
+    /// 开始拖拽槽：拍拖拽前快照（无会话时保持空闲）。
+    pub(super) fn begin_drag(&mut self, slot: DragSlot) {
+        if let Some(session) = self.session.as_ref() {
+            let drag = &mut self.edits.drags[slot.index()];
+            drag.before = Some(session.snapshot());
+            drag.changed = false;
+        }
+    }
+
+    /// 结束拖拽槽：有实际改动时用拖拽前快照压一步撤销并标待写（重复调用幂等）。
+    pub(super) fn end_drag(&mut self, slot: DragSlot) {
+        let index = slot.index();
+        let Some(before) = self.edits.drags[index].before.take() else {
+            return;
+        };
+        let changed = std::mem::take(&mut self.edits.drags[index].changed);
+        if changed {
+            self.push_undo_mark_pending(before);
+        }
+    }
+
+    /// 丢弃拖拽槽状态（不压撤销、不回滚）：精确对应现有各 reset 调用点。
+    pub(super) fn reset_drag(&mut self, slot: DragSlot) {
+        self.edits.drags[slot.index()] = DragTxn::default();
+    }
+
+    /// 丢弃三个拖拽槽状态（打开/保存/另存/确认保存成功）。
+    pub(super) fn reset_drags(&mut self) {
+        self.edits.drags = Default::default();
+    }
+
+    /// 拖拽槽是否进行中（仅供测试与诊断）。
+    pub(super) fn drag_active(&self, slot: DragSlot) -> bool {
+        self.edits.drags[slot.index()].before.is_some()
     }
 }

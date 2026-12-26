@@ -5,7 +5,7 @@
 //! 的节点框选选择；[`CanvasInput`] / [`CanvasFrame`] 是 `GuiApp` 每帧翻译的只读输入，
 //! [`CanvasOutcome`] / [`CanvasPaintState`] 是控制器回给 `GuiApp` 的相机动作与绘制状态。
 //!
-//! `RoadEditor` 仍拥有模型、会话、撤销栈与 `DragSession` 快照：控制器只调用既有语义命令
+//! `RoadEditor` 仍拥有模型、会话、撤销栈与编辑事务 seam 的拖拽槽：控制器只调用既有语义命令
 //! （`begin_*_drag` / `move_*` / `end_*_drag` / 右键写入命令），不直接改模型或撤销栈。
 
 use std::path::Path;
@@ -505,6 +505,26 @@ mod tests {
         assert!(!fx.editor.can_undo(), "整次拖拽只压一步撤销");
         let pts = fx.editor.geometry_draft().unwrap().1;
         assert_eq!((pts[1].x, pts[1].y), (100.0, 0.0), "撤销应恢复拖拽前控制点");
+    }
+
+    #[test]
+    fn canvas_interaction_drag_commits_through_txn_seam() {
+        let mut fx = GeometryFixture::new("txn_seam_drag");
+        let hold = fx.screen([100.0, 0.0]);
+        fx.handle(CanvasInput { pointer: Some(hold), drag_started: true, ..Default::default() });
+        for x in [90.0, 80.0, 70.0] {
+            let p = fx.screen([x, 0.0]);
+            fx.handle(CanvasInput { pointer: Some(p), dragged: true, ..Default::default() });
+        }
+        assert!(!fx.editor.can_undo(), "拖拽期间不产生撤销步");
+        assert!(fx.editor.history().is_empty(), "拖拽期间不记历史");
+        fx.handle(CanvasInput { pointer: Some(hold), drag_stopped: true, ..Default::default() });
+        assert!(fx.editor.can_undo(), "松手后经 seam 提交一步撤销");
+        assert!(fx.editor.history().is_empty(), "拖拽不记历史");
+        assert!(fx.editor.undo());
+        assert!(!fx.editor.can_undo(), "整次拖拽恰一步");
+        let pts = fx.editor.geometry_draft().unwrap().1;
+        assert_eq!((pts[1].x, pts[1].y), (100.0, 0.0), "撤销回到拖拽前");
     }
 
     /// 复位/epoch 夹具：两条相接路段 + 三个节点（1/2 在框内、3 在框外）+ 一个父标记（路段 1 里程 11）。
