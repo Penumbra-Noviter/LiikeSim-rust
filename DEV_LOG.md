@@ -19,6 +19,12 @@
 - **T-1077 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 378 passed / 0 failed；`cargo build --manifest-path gui/Cargo.toml --release` exit 0（仅既有 `SignalTimingRow` 提示 1 条，与基线同）；主库 `cargo test --release` = lib 1114 / main 7 / doc 1 全绿、`cargo build --release` 0 warning；定向突变 7 条全红并复原（GUI 绕过 owner 手写 step+record（行为等价）→ 主库 A6 红 `gui/src/controller.rs: .step()×1 / record_step(×1`；`advance_steps` 漏记 → 11 红；`reset` 只清 sim → 5 红；`load_network` 失败先 reset → 2 红；去掉 stale 守卫 → 2 红；到达 end_time 先 break 后计数 → 5 红；`result_snapshot` 推进一步 → 2 红）；`python scripts/doc_sync.py --check` 通过；证据 `.scratch/arch-deepen-20261226/c5/evidence/T-1077.md`。
 - **变更量**：实测 `+489/−80`（`-w` `+486/−77`；机械 +2/−2 = `CODE_WIKI.md` 的 `src_size` 标记；`color-moved=blocks` 搬移 0 ⇒ 人写 `+484/−75 = 559 ≤ 1000`）。超预估：`+484/−75` 实测 vs `+190/−150` 预估（新增 2.55× / 删除 0.5×），原因：GUI 测试新增 7 条（B1–B7，约 377 行含注释与断言）超预估约 170 行；`controller.rs` 适配与文档 +78/−61；`src/sim_round.rs` A6 扫描扩展（仅测试段）+23/−9 为声明范围扩展；旧实现约 60 行被改写/替换 ⇒ 删除侧仅 75 行。
 
+**收尾验收**（HEAD `3d7e733`；证据 `.scratch/arch-deepen-20261226/c5/evidence/`；编排 `.scratch/arch-deepen-20261226/c5/orchestration.md`）
+- 波 1 增量审核「通过（可进入波 2）」（2 Recommended 已由 T-1077 闭环：GUI 文档兑现、A6 扫描含 `gui/src/controller.rs`）；期末四轴 review **通过（无需继续修改）**：无 Critical/Recommended；仅 1 条既有并发窗口（`reset` 释放 sim 锁后才清 recorder，与并发 `step_and_record` 交错可丢一行；旧 `ServerState::reset_round` 同形、两宿主目前串行不可达）⇒ 记录 **TD-314**；另有 SimRound 小项（`with_sim` 不可重入文档、bench 扫外清单、`sim_mut`/`recorder_mut` 测试面、`export_results` `None` 支路）记 **TD-315**。
+- 主树全量：`cargo test --release` = lib 1114 + main 7 + doc 1；`cargo test --manifest-path gui/Cargo.toml --release` = 378 passed；GUI release 构建干净（1 条既有 `SignalTimingRow` 提示）；`gui_smoke_check.py` 真实窗口通过（`ok: true`）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `3d7e733`）：tests 1122（lib 1114 + main 7 + 1）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface 0、churn 559（HEAD=3d7e733）。
+- 债务处置：TD-310 消费完毕（T-1076/T-1077 已入 TO-TICKETS 批次 265 归档；TECH_DEBT 处置记录新增 265 节并滚动 263 节至 `devlog/2026-12-private-history-2.md`）；`src/sim.rs` 零 diff（SHA256 不变）。
+
 ## 批次 264（2026-12-26）—— C4 编辑事务 seam（undo/rollback/persist 单一入口，架构审查候选 4）
 
 基线 `c67ad0f`（master 含 C3 收尾与 T-1073/T-1074 立项）；提交见 `git log --grep T-1073`（T-1074 见其 commit）。

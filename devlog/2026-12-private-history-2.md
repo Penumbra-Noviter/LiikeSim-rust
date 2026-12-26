@@ -150,3 +150,15 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-307 | 立项 T-1068 / T-1069 | 新增 `gui/src/viewer_session.rs` 单一 owner（`ViewState` + events/history/selection/interp/NMV 轨迹；epoch 前进先复位再喂帧）；`ControlPanel`/`DetectorHistory`/`ResultsPanel` 去 epoch 游标 + `route_event_to_panels` 过时载荷守卫；D1–D3 行为差异与验收见 `DEV_LOG.md` 批次 262；提交 `e957829` / `f90c1d0` / `76aa200`；GUI 333 passed、冒烟通过、gate 14/14 PASS；`sync_epoch|log_epoch|cur_epoch` 在 `gui/src` 零命中 |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 265 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 265 新增「2026-12-26 批次 265」节后，保留最近 2 节（批次 265 / 批次 264）需移出批次 263 旧节；原文逐字未改、编号不变。
+
+### 2026-12-26 批次 263（TD-308 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-308 | 立项 T-1070 / T-1072 / T-1071 | `gui/src/road_editor.rs` 私有网关 `commit_model(policy, op)`（`CommitPolicy` 穷举三轴：写前应用/写前守卫/写后刷新；`DirectOverwrite` 无条件重建命名表族）+ 模型 DTO 差分只刷新受影响表 + 全部模型写入点经网关 + B1 命令矩阵/源码掩码门禁；修复 T-1048 级联陈旧草稿类（A2 保存成功）；D1–D6 行为差异与验收见 `DEV_LOG.md` 批次 263；提交 `4fdd5a6` / `6c9617d` / `7ce30d7` / `ba3f985`；GUI 351 passed、冒烟通过、gate 14/14 PASS；残余 → TD-312 |
