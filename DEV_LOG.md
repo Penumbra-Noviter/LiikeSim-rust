@@ -1,5 +1,29 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 270 第二批（2026-12-26）—— 消费 TD-320 ~ TD-324：保障实验与训练结果可信
+
+基线 `ca94851`；提交 `a183ff9`（T-1086）/ `4693887`（T-1087）/ `dfee9f3`（T-1088）/ `9af45ee`（T-1089）/ `4bd73dc`（T-1090）。
+
+**T-1086 实现**
+- `tools/r5_accept.py::verdict` 拒绝缺失、NaN、±inf（仅有限且带内判 ✓）；`tools/band_selfcheck.py` 缺值行改为 `[FAIL]` 并纳入退出码 1。新增 `tests/test_acceptance_metrics.py` 3 条测试（非有限/缺值逐项 `[FAIL]`、正常原版仍通过）；真实 `runs/orig_sock_highM/traj.csv` 自检仍 7 项全 OK。
+
+**T-1087 实现**
+- `ExperimentConfig` 以 `net_path_in(base_dir)` 把相对路网路径按 GUI 进程目录解析为绝对路径；`validate_in`/`plan_json_in` 共用该路径，计划 JSON 写绝对 `net_path`，子进程切到仓库根后 `sweep.py` 读取同一份字节。GUI 测试 +1（390→391）覆盖两工作目录同名异内容；`tests/test_vsl_sweep.py` +1 验证绝对 `net_path` 按字节复制为 `current.xml`。
+
+**T-1088 实现**
+- `StaticTables` 增信号构型指纹（FNV-1a 覆盖相位表/名称/状态/时长/灯色/周期）；`observe` 每步比对，运行期改时长或灯色后重建表，通行能力/周期/灯色归属立即更新，未变路口保持原值。
+- 跨配时变更的历史分桶规则：静态表按最新构型重建，周期桶/图表/CSV 用最新周期重算整个 `[0, time)` 历史（不保留旧周期边界）；原始 `exit_time`/`stop_times` 样本不改写。测试 +2（lib 1121→1123），修前 2 条红。
+
+**T-1089 实现**
+- 删除 `MAX_BSM_PER_RESPONSE = 2000` 截断，`getRsuReceivedBsms` 单次返回 `bsms_after` 的全部可用未读并把 `nextSequence` 推进到最新；`truncated` 仍只表示缓存淘汰。测试 +1（lib 1123→1124）覆盖 1999/2000/2001 条、游标不重放与淘汰区间。
+
+**T-1090 实现**
+- BSM `attributes` 缺失/null/空列表均返回全 11 字段；显式列表只投影指定字段；非字符串成员返回 `attributes中包含非字符串类型`，未知属性返回 `未知BSM属性：{a}`（逐成员顺序），非列表返回 `attributes不是列表类型`。测试 +1（lib 1124→1125）。
+
+**否证与口径**
+- 反例覆盖：NaN/±inf/缺值、两个工作目录同名异内容路网、运行期改配时与灯色（含未变路口）、2001 条 BSM 与淘汰区间、null/非字符串/未知属性的 `attributes`。
+- 验证：主库 lib 1125 + main 7 + traj_diag 1 全绿；GUI 391 passed；Python 全量测试由收尾门禁覆盖。本批不触碰 `src/sim.rs` 默认轨迹路径，G1 由收尾 `gate --full` 复核。
+
 ## 批次 270 第一批（2026-12-26）—— 消费 TD-317 / TD-318 / TD-319：防文件丢失
 
 基线 `fe3214b`；提交 `ebea3e6`（T-1083）/ `b405104`（T-1084）/ `eb96226`（T-1085）。`src/sim.rs` 零 diff，G1 仍逐字节一致，默认轨迹不受影响。

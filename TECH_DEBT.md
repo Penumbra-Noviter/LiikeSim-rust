@@ -25,10 +25,15 @@
 
 > 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）、265（随 267 滚动）、266（随 268 滚动）、267（随 270 滚动）、268（随 270 第一批滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
 
-### 2026-12-26 批次 270 第一批（TD-317 / TD-318 / TD-319 消费）
+### 2026-12-26 批次 270（0.3.1 评审消费）
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
+| TD-320 | 立项 T-1086 | `r5_accept::verdict` 拒绝 NaN/±inf/缺值；`band_selfcheck` 缺值行 `[FAIL]` 并纳入退出码 1，正常原版仍通过；新增 `tests/test_acceptance_metrics.py` 3 条；提交 `a183ff9` |
+| TD-321 | 立项 T-1087 | `ExperimentConfig::net_path_in`/`validate_in`/`plan_json_in` 按 GUI cwd 输出绝对 `net_path`；节点计划与 `sweep.py` 读取同一字节；GUI 390→391、Python +1；提交 `4693887` |
+| TD-322 | 立项 T-1088 | `StaticTables` 增信号构型指纹，运行期改时长/灯色后重建；历史分桶规则=按最新周期重算整个 `[0,time)` 且原始样本不改写；未变路口保持原值；主库 1121→1123；提交 `dfee9f3` |
+| TD-323 | 立项 T-1089 | 删除 2000 条 BSM 响应截断；单次返回全部可用未读且游标到最新，覆盖 1999/2000/2001 与缓存淘汰；主库 1123→1124；提交 `9af45ee` |
+| TD-324 | 立项 T-1090 | BSM `attributes` 缺键/null/空列表返回全字段，显式列表投影，非字符串与未知属性按原版报错；主库 1124→1125；提交 `4bd73dc` |
 | TD-317 | 立项 T-1083 | `EditorSession` 记录打开/保存/恢复时指纹 `source_hash`（`persist_to` 写已记录值、不再重读磁盘）；`ensure_source_unchanged` 在 `save` 前拒绝覆盖外部新版并保留草稿可另存；恢复侧快照前/后修改均拒绝；新增 GUI 2 测试（388→390），修前 2 条红；ADR-19 修订；提交 `ebea3e6` |
 | TD-318 | 立项 T-1084 | `network_doc::create_temp_sibling`（`create_new` 独占名 `<name>.<tag>.<pid>.<seq>.tmp`）+ `save_temp_for_validation`；`save_to`/`save_and_validate` 用隔离提示文件并清理本轮临时文件，预置 `a.xml.tmp`/`a.xml.validate.tmp` 哨兵在成功与失败路径均保原字节；新增主库测试（1119→1120），修前成功路径消耗哨兵红；提交 `b405104` |
 | TD-319 | 立项 T-1085 | 结果文件改用 `create_fresh_result_file` 以 `create_new` 原子占位逐号让位，删除 1000 上限与固定回落名；占满 t..t+1000 旧字节不变、新产物落 t+1001、8 并发写者各自独立；R1 保持；新增主库 3 测试（1120→1121），修前占满窗口截断旧文件与并发内容互串均红；提交 `eb96226` |
