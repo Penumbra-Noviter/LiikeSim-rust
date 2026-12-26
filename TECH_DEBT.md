@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-308 | 架构审查 C3（中）：`EditorSession` 的 model→draft-row 同步靠调用方手工刷新（18 张草稿表；拓扑操作绕过表族命令需链式 refresh；T-1048 期末 Critical 漏刷新致保存被阻）（`gui/src/road_editor.rs:1074-1107,1721-1930,2427-2643`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C3） | 中 | 📝 待立项 | GUI/编辑器 |
 | TD-309 | 架构审查 C4（中）：编辑器 undo/rollback/persist 三套事务实现（`transact` 立即撤销 / 表命令延后到帧末合并 / 画布与拖拽手写 snapshot+restore+push_undo）；TD-261 与 review-187 F4 已见漂移（`gui/src/road_editor.rs:3439-3505,3978-4215,4507-4746`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C4） | 中 | 📝 待立项 | GUI/编辑器 |
 | TD-310 | 架构审查 C5（中）：仿真回合生命周期两宿主各写一份（`ServerState::step_and_record/reset_round` 与 GUI `WorkerCore::advance_steps/reset`），`src/result.rs` 文档仍声称 ServerState 单一生命周期 owner（已过期）（`src/server_state.rs:40-103`、`gui/src/controller.rs:200-467`、`src/result.rs:88-95,138`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C5） | 中 | 📝 待立项 | 内核/服务端 |
 | TD-311 | 架构审查 C6（中）：`phaseState` char→Light→显示名三份实现（内核 `signal.rs::light_of_char`、`sim/view.rs` 字符串、GUI `phase_state_light` + ui.rs 两份 RGB 映射）；T-1060/1062 新增 GUI 第三份，无防漂移测试（`src/signal.rs:634-641`、`src/sim/view.rs:1144-1155`、`gui/src/road_editor.rs:4794-4830`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C6） | 中 | 📝 待立项 | 信号/GUI |
