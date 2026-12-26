@@ -185,6 +185,8 @@
 
 [查看完整工具表](wiki/tools.md)（`wiki/tools.md`）
 
+实验目录另有 [VSL 策略离线判定](benchmarks/vsl/PREREGISTRATION.md#离线复核)（`benchmarks/vsl/assess_policy.py`），只读行程记录，不计入顶层工具数。
+
 - §7.0–7.2 公共入口、原版采集和宏观统计
 - §7.3–7.5 车道与里程、入口与停车、专项探针和端到端验收
 - §7.6–7.8 协议平价、全量门禁、代码搬移和公共 API 守卫
