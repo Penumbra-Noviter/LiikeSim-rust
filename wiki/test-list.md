@@ -12,7 +12,7 @@
 
 <!-- doc_sync:begin test_list -->
 摘要：按源文件列出 `#[test]` 计数；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（不入库）。
-清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`b76904e04bf3d0d12d82476e1e403db701142ddab153ad7627fffe6edfd2552d`。
+清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`460c261f43e92c1b6a56f76c0b04ca1b8b2b0282d09812501948b22f529bb609`。
 
 | 源文件 | 测试数 |
 |---|---:|
@@ -45,7 +45,7 @@
 | `src/queue_stat.rs` | 9 |
 | `src/result.rs` | 12 |
 | `src/result_api.rs` | 16 |
-| `src/result_stats.rs` | 6 |
+| `src/result_stats.rs` | 8 |
 | `src/road_api.rs` | 49 |
 | `src/server.rs` | 49 |
 | `src/server_state.rs` | 3 |
@@ -78,7 +78,7 @@
 | `src/sim_round.rs` | 10 |
 | `src/vehicle_api.rs` | 61 |
 | `src/vehicle_attrs.rs` | 3 |
-| **合计** | **1129** |
+| **合计** | **1131** |
 
-共 **1129** 个测试。
+共 **1131** 个测试。
 <!-- doc_sync:end -->

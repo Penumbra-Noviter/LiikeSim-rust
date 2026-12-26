@@ -67,9 +67,11 @@ struct VehicleTrack {
     edge_entry_time: BTreeMap<i32, f32>,
 }
 
-/// 静态表：路网 + 信号构型派生、与仿真步无关的部分。
+/// 静态表：路网 + 信号构型派生、与仿真步无关的部分；运行期信号构型变化时整体重建。
 #[derive(Debug, Clone, Default)]
 struct StaticTables {
+    /// 构型指纹（`signals_fingerprint`）；运行期改时长/灯色后变化 ⇒ 触发重建。
+    signature: u64,
     /// `(node, phase)` → 通行能力（veh/h，全部有相位表的节点全相位）。
     phase_capacity: BTreeMap<(i32, i32), f32>,
     /// `(node, phase)` → `linkIndex → 灯色`（相位静态灯色表）。
@@ -411,6 +413,10 @@ impl ResultStats {
 
     /// 周期分析快照（按 `signal_cycles()` 的全部有效路段预聚合所有出现过的车道；
     /// 无记录车道在 [`CycleAnalytics::buckets`] 中补零桶）。
+    ///
+    /// 跨配时变更规则：运行期信号构型变化后，静态表按最新构型重建，周期桶/图表/CSV 用
+    /// 最新周期重算整个 `[0, time)` 历史（不保留旧周期边界）；原始 `exit_time` /
+    /// `stop_times` 样本不改写。未变路口周期不变，结果保持原值。
     pub fn cycle_analytics(&self, time: i32) -> CycleAnalytics {
         let time = time.max(0);
         let mut analytics = CycleAnalytics {
@@ -527,8 +533,9 @@ fn mean_f32(list: &[f32]) -> f32 {
 /// 每步观察入口：在 `ResultRecorder::record_step` 末尾调用（只读 `sim`）。
 pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
     let net = sim.net();
-    if stats.tables.is_none() {
-        stats.tables = Some(StaticTables::build(net, sim.protocol_signal_intersections()));
+    let signals = sim.protocol_signal_intersections();
+    if stats.tables.as_ref().map(|t| t.signature) != Some(signals_fingerprint(signals)) {
+        stats.tables = Some(StaticTables::build(net, signals));
     }
     let current_time = sim.current_time() as f32;
     let dt = sim.dt() as f32;
@@ -816,9 +823,44 @@ fn lane_node_map(net: &Network) -> BTreeMap<(i32, i32), i32> {
     map
 }
 
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// 运行期信号构型指纹：覆盖 `StaticTables::build` 消费的全部可变量
+/// （相位表/名称/状态/时长/灯色映射/周期），与地图拓扑无关。
+fn signals_fingerprint(signals: &BTreeMap<i32, Intersection>) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (&node, inter) in signals {
+        hash = fnv1a_update(hash, &node.to_le_bytes());
+        hash = fnv1a_update(hash, &inter.cycle_time().to_le_bytes());
+        for phase in inter.phases_in_order() {
+            hash = fnv1a_update(hash, &phase.no.to_le_bytes());
+            hash = fnv1a_update(hash, &phase.duration.to_le_bytes());
+            hash = fnv1a_update(hash, &phase.next.to_le_bytes());
+            hash = fnv1a_update(hash, phase.name.as_bytes());
+            hash = fnv1a_update(hash, &[0]);
+            hash = fnv1a_update(hash, phase.state.as_bytes());
+            hash = fnv1a_update(hash, &[0]);
+            for (link, light) in inter.phase_lights(phase.no) {
+                hash = fnv1a_update(hash, &link.to_le_bytes());
+                hash = fnv1a_update(hash, &[light as u8]);
+            }
+        }
+    }
+    hash
+}
+
 impl StaticTables {
     fn build(net: &Network, signals: &BTreeMap<i32, Intersection>) -> Self {
-        let mut t = StaticTables::default();
+        let mut t = StaticTables {
+            signature: signals_fingerprint(signals),
+            ..Default::default()
+        };
         // exitTime/delayIndex 键：节点在信号表内且为 Connection 的连接器。
         for c in &net.connectors {
             if c.kind == ConnKind::Connection && signals.contains_key(&c.node_id) {
@@ -1196,6 +1238,147 @@ mod tests {
         assert!(p1.mean_delay > 0.0, "绿灯相位应累计延误");
         let p2 = pd.iter().find(|r| r.node == 7 && r.phase == 2).unwrap();
         assert_eq!(p2.mean_delay, 0.0);
+    }
+
+    fn two_signal_net() -> Network {
+        let mut net = signal_net();
+        net.roads.insert(3, road(3, 100.0, vec![lane(1, 8)]));
+        net.nodes.insert(8, Node { num: 8, tl: 1, node_type: "signal".into() });
+        net.signal_phases.push(SignalPhase {
+            node_id: 8,
+            phase_no: 1,
+            phase_name: "支路直行".into(),
+            phase_state: "G".into(),
+            next_phase: 2,
+            duration: 20,
+            offset: 0,
+        });
+        net.signal_phases.push(SignalPhase {
+            node_id: 8,
+            phase_no: 2,
+            phase_name: "支路黄灯".into(),
+            phase_state: "y".into(),
+            next_phase: 1,
+            duration: 3,
+            offset: 0,
+        });
+        net.connectors.push(Connector {
+            from_edge: 3,
+            from_lane: 1,
+            to_edge: 2,
+            to_lane: 1,
+            node_id: 8,
+            speed: 10.0,
+            length: 10.0,
+            link_index: 1,
+            kind: ConnKind::Connection,
+        });
+        net
+    }
+
+    /// 运行期改相位时长：统计立刻采用新周期（通行能力/周期桶/图表/CSV 同源），
+    /// 历史样本按最新周期重新分桶整个 `[0, time)`，原始样本不被改写。
+    #[test]
+    fn runtime_signal_duration_change_refreshes_capacity_cycles_and_rebuckets_history() {
+        let net = signal_net();
+        let mut sim = Simulator::new(net, 0.1);
+        let mut stats = ResultStats::default();
+        observe(&mut stats, &sim);
+        assert_eq!(stats.signal_cycle(1), Some(41));
+
+        stats.exit_time.insert(
+            (1, 1, 1),
+            BTreeMap::from([("a".into(), 10.0), ("b".into(), 45.0)]),
+        );
+        stats.delay_index.insert(
+            (1, 1, 1),
+            BTreeMap::from([("a".into(), 2.0), ("b".into(), 3.0)]),
+        );
+        stats.stop_times.insert((1, 1), vec![20.0]);
+
+        assert!(sim.protocol_signal_apply_duration(7, 1, 40).is_ok());
+        observe(&mut stats, &sim);
+        assert_eq!(stats.signal_cycle(1), Some(51), "周期应为 40+3+3+5");
+        let rows = stats.phase_capacity_rows();
+        let p1 = rows.iter().find(|r| r.node == 7 && r.phase == 1).unwrap();
+        assert_eq!(p1.duration, 40);
+        let want = (1600.0 * 40.0 / 51.0) as f32;
+        assert!((p1.capacity - want).abs() < 0.01, "{}", p1.capacity);
+
+        let analytics = stats.cycle_analytics(100);
+        assert_eq!(analytics.cycles.get(&1), Some(&51));
+        let buckets = analytics.buckets(1, 1).unwrap();
+        assert_eq!(buckets.len(), 2, "time=100 cycle=51 ⇒ [0,51) [51,102)");
+        assert_eq!((buckets[0].start_time, buckets[0].end_time), (0, 51));
+        assert_eq!(buckets[0].delay_index, 5.0, "历史 t=10 与 t=45 都按最新周期归桶");
+        assert_eq!(buckets[0].stop_count, 1);
+        assert_eq!(buckets[1].delay_index, 0.0);
+        let (delay_csv, stop_csv) = analytics.csv_texts(1, 1).unwrap();
+        assert_eq!(delay_csv, stats.delay_csv_text(1, 1, 51, 100));
+        assert_eq!(stop_csv, stats.stop_csv_text(1, 1, 51, 100));
+        assert_eq!(
+            delay_csv,
+            "路段编号,车道编号,时间(s),延迟指数\r\n1,1,51s,5.0\r\n1,1,102s,0.0\r\n"
+        );
+        assert_eq!(
+            stop_csv,
+            "路段编号,车道编号,时间(s),停车次数\r\n1,1,51s,1.0\r\n1,1,102s,0.0\r\n"
+        );
+    }
+
+    /// 运行期改相位灯色：该路口相位延误归属与通行能力立刻刷新；
+    /// 未变路口保持原值；新样本按新灯色归属，旧样本不改写。
+    #[test]
+    fn runtime_signal_state_change_refreshes_light_attribution_and_keeps_other_node() {
+        let net = two_signal_net();
+        let mut sim = Simulator::new(net, 0.1);
+        sim.insert_external_vehicle("a", &params(20.0), Landing::on_road(1, 1, 10.0));
+        sim.insert_external_vehicle("b", &params(20.0), Landing::on_road(3, 1, 10.0));
+        for id in ["a", "b"] {
+            let v = sim.test_vehicles_mut().get_mut(id).unwrap();
+            v.speed = 0.0;
+            v.last_speed = 0.0;
+            v.route = vec![2];
+        }
+        let mut rec = crate::result::ResultRecorder::default();
+        for time in [1.0, 1.1] {
+            sim.set_test_time(time);
+            rec.record_step(&sim);
+        }
+        let before_other = rec
+            .stats()
+            .phase_capacity_rows()
+            .into_iter()
+            .find(|r| r.node == 8 && r.phase == 1)
+            .unwrap();
+        assert!(rec
+            .stats()
+            .phase_delay_rows()
+            .iter()
+            .any(|r| r.node == 7 && r.phase == 1 && r.mean_delay > 0.0));
+        assert!(rec
+            .stats()
+            .phase_delay_rows()
+            .iter()
+            .any(|r| r.node == 8 && r.phase == 1 && r.mean_delay > 0.0));
+
+        assert!(sim.protocol_signal_apply_state(7, 1, "R").is_ok());
+        sim.set_test_time(1.2);
+        rec.record_step(&sim);
+        let rows = rec.stats().phase_capacity_rows();
+        let p1 = rows.iter().find(|r| r.node == 7 && r.phase == 1).unwrap();
+        assert_eq!(p1.capacity, 0.0, "红灯相位通行能力必须随运行期状态刷新");
+        assert_eq!(
+            rows.iter().find(|r| r.node == 8 && r.phase == 1).unwrap(),
+            &before_other,
+            "未变路口保持原值"
+        );
+        let node7 = rec.stats().phase_delay_samples().get(&(7, 1)).unwrap();
+        assert_eq!(node7.len(), 3);
+        assert_eq!(node7[2], 0.0, "灯色变更后新样本不得再归入红灯相位");
+        let node8 = rec.stats().phase_delay_samples().get(&(8, 1)).unwrap();
+        assert_eq!(node8.len(), 3);
+        assert!(node8[2] > 0.0, "未变路口仍按绿灯累计");
     }
 
     #[test]
