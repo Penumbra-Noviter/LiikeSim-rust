@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-310 | 架构审查 C5（中）：仿真回合生命周期两宿主各写一份（`ServerState::step_and_record/reset_round` 与 GUI `WorkerCore::advance_steps/reset`），`src/result.rs` 文档仍声称 ServerState 单一生命周期 owner（已过期）（`src/server_state.rs:40-103`、`gui/src/controller.rs:200-467`、`src/result.rs:88-95,138`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C5） | 中 | 📝 待立项 | 内核/服务端 |
 | TD-311 | 架构审查 C6（中）：`phaseState` char→Light→显示名三份实现（内核 `signal.rs::light_of_char`、`sim/view.rs` 字符串、GUI `phase_state_light` + ui.rs 两份 RGB 映射）；T-1060/1062 新增 GUI 第三份，无防漂移测试（`src/signal.rs:634-641`、`src/sim/view.rs:1144-1155`、`gui/src/road_editor.rs:4794-4830`） | 架构审查 2026-12-26（`D:\tmp\architecture-review-20261226-1030.html` C6） | 中 | 📝 待立项 | 信号/GUI |
 | TD-312 | 期末四轴 Architecture（批次 263，中）：`CommitPolicy::DirectNone` 的 20/28 个写入点仍由调用方手工配对草稿行（`refresh` 由网关结构拥有仅 8/28；`update_car_route` 手工镜像 `car_route_no` 级联，级联变更而漏镜像时下一次 update 会解析漂移草稿写回模型，save 前无检测）；`DirectOverwrite(&[&str])` 族名用字符串无编译期校验（拼错静默跳过重建）（`gui/src/road_editor.rs:1851,1866`） | 期末四轴 Architecture 残余（批次 263） | 中 | 📝 待立项 | GUI/编辑器 |
 | TD-313 | 期末四轴残余（批次 264，弱）：`run_edit` 每次 move 拍全量 `EditorSnapshot`（几何拖拽由「拖拽中不拍」变为每 move 克隆，未实测性能影响）；混合帧「Frame 后 Immediate」仍只 1 步撤销（旧 `history_barrier` 现状，保留并特征化未拆；拆开属行为变更，需另立） | 期末四轴 Falsify/Architecture（批次 264） | 弱 | 📝 待立项 | GUI/编辑器 |
