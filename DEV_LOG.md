@@ -2,7 +2,7 @@
 
 ## 批次 271（2026-12-27）—— 复核报告新发现立项 + P0 修复（T-1100 / T-1101）
 
-**立项**：依据外部复核报告（交接 `liikesim-rs-review-followup-20261227002451.md` → `LiikeSim-rs-复核报告.md`，结论快照 `264ef3b`）§1/§6/§7，把新发现 A–I 与同优先级附带项正式登记到 `TO-TICKETS.md`：A→T-1100、B→T-1101、C→T-1102、D→T-1103、E→T-1104、F→T-1105、G→T-1106、H→T-1107、I→T-1108，P1-2 门禁测试名差异/本地 GUI 入口→T-1109、P1-3 过期文档→T-1110；提交 `5696d35`。开工基线 `264ef3b`（工作树干净，`src/sim.rs` SHA256 `3893B21799F2B8E95018842371143EE0BB0CD385595E68F61847E36ED575BCD9` 不变）；本批先交付两个 P0，T-1102–T-1110 留活跃表待后续。
+**立项**：依据复核报告 `research/LiikeSim-rs-复核报告.md`（结论快照 `264ef3b`）§1/§6/§7，把新发现 A–I 与同优先级附带项正式登记到 `TO-TICKETS.md`：A→T-1100、B→T-1101、C→T-1102、D→T-1103、E→T-1104、F→T-1105、G→T-1106、H→T-1107、I→T-1108，P1-2 门禁测试名差异/本地 GUI 入口→T-1109、P1-3 过期文档→T-1110；提交 `5696d35`。开工基线 `264ef3b`（工作树干净，`src/sim.rs` SHA256 `3893B21799F2B8E95018842371143EE0BB0CD385595E68F61847E36ED575BCD9` 不变）；本批先交付两个 P0，T-1102–T-1110 留活跃表待后续。
 
 **T-1100 实现**
 - `vsl_vehicle_states` 的 `latched` 按 `wireless_mode()` 穷举：Ideal 读 `vsl_latched`，Phy/PhyMac 复用 `has_phy_vsl_limit`（`phy_vsl` 的 `current_vsl_limit_kmh.is_some()`）；`is_phy()` 语义不变；诊断文档改为 Phy/PhyMac 同一口径。
