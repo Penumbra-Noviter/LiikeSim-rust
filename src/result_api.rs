@@ -328,23 +328,6 @@ fn write_result_file_result(
     Ok(path)
 }
 
-/// 等价于 `write_result_file_result` 的 `Option` 包装（测试与仅在 stderr 记错的旧路径）。
-#[cfg(test)]
-fn write_result_file_from(
-    kind: ResultFileKind,
-    recorder: &ResultRecorder,
-    dir: &Path,
-    base_ms: u128,
-) -> Option<PathBuf> {
-    match write_result_file_result(kind, recorder, dir, base_ms) {
-        Ok(path) => Some(path),
-        Err(err) => {
-            eprintln!("[liikesim-rs] {err}");
-            None
-        }
-    }
-}
-
 /// 往已打开的结果文件写入本类全文；失败只返回错误串（由调用方记 stderr 并回 `None`）。
 fn write_result_text(
     kind: ResultFileKind,
@@ -488,6 +471,22 @@ mod tests {
     use super::*;
     use crate::result::{ResultRecorder, TrajectorySample, CRLF, QUEUE_HEADER, TRAJECTORY_HEADER};
     use serde_json::json;
+
+    /// 测试专用：`write_result_file_result` 的 `Option` 包装（只在测试模块内，不进生产段扫描面）。
+    fn write_result_file_from(
+        kind: ResultFileKind,
+        recorder: &ResultRecorder,
+        dir: &Path,
+        base_ms: u128,
+    ) -> Option<PathBuf> {
+        match write_result_file_result(kind, recorder, dir, base_ms) {
+            Ok(path) => Some(path),
+            Err(err) => {
+                eprintln!("[liikesim-rs] {err}");
+                None
+            }
+        }
+    }
 
     /// 期望的成功串**字面量**（独立来源：`socket/ClientRequest.java:1513` 的 `\uXXXX` 串）。
     ///
@@ -973,36 +972,102 @@ mod tests {
         assert_eq!(std::fs::read(&blocker).unwrap(), b"not a directory");
     }
 
-    /// AC7（评审项的机器佐证 / R2）：落盘路径上**不得**出现会 panic 的错误处理写法。
+    /// 写盘路径必须被扫描覆盖的生产函数（**完整函数名**，含 `(`）。
     ///
-    /// 口径（刻意收窄，避免恒真）：只查 `#[cfg(test)]` 之前的**生产段**，
-    /// 且 needle 取 `.unwrap()` / `.expect(` 这两个**会 panic** 的形态 ——
-    /// `unwrap_or(...)` 这类不可能 panic 的形态不在范围内（本文件的 `now_millis` 用它兜底）。
-    /// 扫描前先经 `src_scan::code_only` 掩掉注释与字符串（先剔除注释串）⇒ 注释里提到 `.unwrap()`
-    /// 不会假红，注释里写 `#[cfg(test)]` 也不会把切分点提前（假绿）。
+    /// 曾用 `prod.contains("fn write_result_file")` 会被 `write_result_file_result` 误满足；
+    /// 且测试辅助函数插在生产函数之间时，`split("#[cfg(test)]")` 会把后面的函数切出扫描面。
+    const WRITE_PATH_FUNCTIONS: [&str; 4] = [
+        "write_result_file_result",
+        "write_result_text",
+        "create_fresh_result_file",
+        "now_millis",
+    ];
+
+    /// 写盘路径扫描判据：按**完整函数名**确认生产段覆盖，再查会 panic 的 `.unwrap()` / `.expect(`。
     ///
-    /// 为什么这条能在 `?` 之外兜住：把落盘错误改成 `?` 上抛必须改函数签名（返回 `Result`），
-    /// 而 `show_simulation_result` 的返回值形态（恒成功串）本身已由上面两条行为断言锁住；
-    /// `unwrap`/`expect` 是同一意图（把 IO 错误变成 panic）在本签名下唯一可行的写法。
-    ///
-    /// 可失败性：在 `write_result_file` 里写一句 `.unwrap()` ⇒ 红。
-    #[test]
-    fn write_path_contains_no_panicking_error_handling() {
-        let src = crate::src_scan::code_only(include_str!("result_api.rs"));
-        let prod = src
+    /// 输入是 `code_only` 掩码后的源码（注释与字符串已掩成空格 ⇒ 注释里提到 `.unwrap()` 不会假红，
+    /// 注释里写 `#[cfg(test)]` 也不会把切分点提前）。返回空 `Err` 列表之外的违规描述。
+    fn write_path_violations(code: &str) -> Result<(), Vec<String>> {
+        let prod = code
             .split("#[cfg(test)]")
             .next()
-            .expect("本文件必须有测试段（split 至少给出一段）");
-        assert!(
-            prod.contains("fn write_result_file"),
-            "切分口径失效：生产段里必须含落盘函数，否则本断言恒真"
-        );
+            .expect("split 至少返回一段");
+        let mut problems = Vec::new();
+        for name in WRITE_PATH_FUNCTIONS {
+            let needle = format!("fn {name}(");
+            if !prod.contains(&needle) {
+                problems.push(format!("生产段缺少完整函数 {needle}（扫描面被截断或函数已改名）"));
+            }
+        }
         for needle in [".unwrap()", ".expect("] {
+            if let Some(offset) = prod.find(needle) {
+                let line = prod[..offset].lines().count();
+                problems.push(format!(
+                    "落盘路径生产段第 {line} 行出现 {needle}（威胁模型 R2：IO 错误不得 panic）"
+                ));
+            }
+        }
+        if problems.is_empty() { Ok(()) } else { Err(problems) }
+    }
+
+    /// 变异装置：在掩码源码里找到**唯一** `fn <name>(`，把 `.unwrap()` 注入其函数体开头。
+    ///
+    /// 找不到函数定义、或同名出现多次时返回 `None` —— 测试据此显式失败，避免变异空跑假绿。
+    fn mutate_function_with_unwrap(code: &str, name: &str) -> Option<String> {
+        let needle = format!("fn {name}(");
+        let start = code.find(&needle)?;
+        if code[start + needle.len()..].contains(&needle) {
+            return None;
+        }
+        let open = start + code[start..].find('{')?;
+        let mut mutated = String::with_capacity(code.len() + 36);
+        mutated.push_str(&code[..=open]);
+        mutated.push_str(" let _probe = Some(1u8).unwrap();");
+        mutated.push_str(&code[open + 1..]);
+        Some(mutated)
+    }
+
+    /// AC7（评审项的机器佐证 / R2）：落盘路径上**不得**出现会 panic 的错误处理写法。
+    ///
+    /// 口径（刻意收窄，避免恒真）：只查 `#[cfg(test)]` 之前的**生产段**，且按**完整函数名**
+    /// 确认四个落盘函数都在扫描面内（`fn write_result_file(` 不会误中 `write_result_file_result(`）；
+    /// needle 取 `.unwrap()` / `.expect(` 这两个**会 panic** 的形态（`unwrap_or(...)` 不在范围内）。
+    /// 扫描前先经 `src_scan::code_only` 掩掉注释与字符串。
+    ///
+    /// 可失败性由内置变异自证：逐个给四个生产函数注入 `.unwrap()` 必须报警，覆盖被截断也必须报警。
+    #[test]
+    fn write_path_contains_no_panicking_error_handling() {
+        let code = crate::src_scan::code_only(include_str!("result_api.rs"));
+        assert_eq!(
+            write_path_violations(&code),
+            Ok(()),
+            "当前落盘路径必须零 panic 写法且完整函数名全覆盖"
+        );
+
+        // 变异自证：四个生产函数逐个注入 `.unwrap()` ⇒ 必须报警且不破坏函数名覆盖。
+        for name in WRITE_PATH_FUNCTIONS {
+            let mutated = mutate_function_with_unwrap(&code, name)
+                .unwrap_or_else(|| panic!("变异装置失效：找不到唯一函数 {name}"));
+            let problems = write_path_violations(&mutated)
+                .expect_err("注入 .unwrap() 后扫描门禁必须报警");
             assert!(
-                !prod.contains(needle),
-                "落盘路径不得出现 {needle}（威胁模型 R2：任何 IO 错误都不得 panic）"
+                problems.iter().any(|p| p.contains(".unwrap()")),
+                "{name} 变异报警缺少 .unwrap() 定位：{problems:?}"
+            );
+            assert!(
+                !problems.iter().any(|p| p.contains("缺少完整函数")),
+                "{name} 变异不得破坏函数名覆盖：{problems:?}"
             );
         }
+
+        // 反例：测试标记提前（等价于旧版测试辅助函数卡在生产段中间）⇒ 覆盖检查必须点名缺失函数。
+        let cut = format!("#[cfg(test)]\n{code}");
+        let problems = write_path_violations(&cut).expect_err("测试标记提前必须让覆盖检查报警");
+        assert_eq!(
+            problems.iter().filter(|p| p.contains("缺少完整函数")).count(),
+            WRITE_PATH_FUNCTIONS.len(),
+            "四个完整函数名都必须被覆盖检查点名：{problems:?}"
+        );
     }
 
     /// 清理失败场景的可失败注入（可复现验证的注入通道）：`TempDir::drop` 清理失败时**必须**往
