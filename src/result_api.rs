@@ -67,6 +67,18 @@ pub fn resolve_result_dir(override_dir: Option<&Path>) -> PathBuf {
 /// （`spec.md` §4.1）。
 pub const SUCCESS_TEXT: &str = "显示仿真结果成功";
 
+/// 一次结果导出的真实回执：本次写成的文件与逐项失败原因。
+///
+/// `files` 只含本次由 [`create_fresh_result_file`] 原子创建并写成功的文件；`failures`
+/// 收集各类文件创建/写入失败的原因（不改写 socket 的 R1 成功串）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExportReceipt {
+    /// 本次写成的结果文件路径（按 [`ALL_KINDS`] 顺序）。
+    pub files: Vec<PathBuf>,
+    /// 本次写盘失败的原因（按 [`ALL_KINDS`] 顺序）。
+    pub failures: Vec<String>,
+}
+
 /// 一份结果文件的种类：决定**文件名后缀**、**内容来源**与**该不该写**。
 ///
 /// 三个「逐个属性」都不再靠按变体分派（一个例外见 [`Self::text`]）：后缀 / 标签 /
@@ -244,12 +256,45 @@ pub fn dispatch(
 /// 返回值恒为 [`SUCCESS_TEXT`]：这是 R1 的直接实现（写盘失败仍回成功串），
 /// 也是「失败串不可达」的结构原因（本函数没有任何 early return 分支）。
 fn show_simulation_result(recorder: &ResultRecorder, result_dir: &Path) -> String {
+    let _ = export_results_internal(recorder, result_dir);
+    SUCCESS_TEXT.to_string()
+}
+
+/// 导出当前记账并返回真实回执（GUI 回执来源）：一次遍历各类文件，成功入 `files`、
+/// 失败入 `failures`；与 socket 写盘共用 [`write_result_file_result`]，不改 R1 协议语义。
+pub fn export_results_with_receipt(
+    recorder: &ResultRecorder,
+    result_dir: &Path,
+) -> ExportReceipt {
+    export_results_internal(recorder, result_dir)
+}
+
+fn export_results_internal(recorder: &ResultRecorder, result_dir: &Path) -> ExportReceipt {
+    write_results(recorder, |kind| {
+        write_result_file_result(kind, recorder, result_dir, now_millis())
+    })
+}
+
+/// 按 [`ALL_KINDS`] 顺序导出并逐项独立容错：失败只记 stderr 并写入回执 `failures`，
+/// 不阻断其余文件，也不把错误漏出协议命令边界。
+fn write_results(
+    recorder: &ResultRecorder,
+    mut write_one: impl FnMut(ResultFileKind) -> Result<PathBuf, String>,
+) -> ExportReceipt {
+    let mut receipt = ExportReceipt::default();
     for kind in ALL_KINDS {
-        if kind.should_write(recorder) {
-            let _ = write_result_file(kind, recorder, result_dir);
+        if !kind.should_write(recorder) {
+            continue;
+        }
+        match write_one(kind) {
+            Ok(path) => receipt.files.push(path),
+            Err(err) => {
+                eprintln!("[liikesim-rs] {err}");
+                receipt.failures.push(err);
+            }
         }
     }
-    SUCCESS_TEXT.to_string()
+    receipt
 }
 
 /// 常量命令 `showSimulationResult` 的无 `Option` 入口：与表内 handler 走同一 [`show_simulation_result`]。
@@ -262,44 +307,42 @@ pub(crate) fn show_simulation_result_output(
     show_simulation_result(recorder, result_dir)
 }
 
-/// 把一份结果文件写到 `dir` 下。成功回 `Some(路径)`，**任何** IO 失败回 `None`。
+/// 把一份结果文件写到 `dir` 下；返回真实路径或失败原因（不 panic、不向上传播协议错误）。
 ///
 /// 错误处理口径（R1/R2，`spec.md` §4.7）：
-/// - 建目录 / 创建 / 写入失败 ⇒ 只往 stderr 记一行（原版是 `e.printStackTrace()`），
-///   不 panic、不向上传播。
+/// - 建目录 / 创建 / 写入失败 ⇒ 由调用方记 stderr（原版是 `e.printStackTrace()`）或写入
+///   [`ExportReceipt::failures`]，不 panic。
 /// - 文件名以 `create_new` 原子占位：已存在的同名结果文件只被跳过，绝不以截断方式打开；
 ///   并发写者撞到同一毫秒戳时由文件系统仲裁，各得独立文件。
-fn write_result_file(
+fn write_result_file_result(
     kind: ResultFileKind,
     recorder: &ResultRecorder,
     dir: &Path,
-) -> Option<PathBuf> {
-    write_result_file_from(kind, recorder, dir, now_millis())
+    base_ms: u128,
+) -> Result<PathBuf, String> {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return Err(format!("结果目录不可用（{}）：{e}", dir.display()));
+    }
+    let (mut file, path) = create_fresh_result_file(dir, kind, base_ms)?;
+    write_result_text(kind, recorder, &mut file)?;
+    Ok(path)
 }
 
-/// [`write_result_file`] 的可注入基准毫秒版本（撞名/占满窗口分支可由测试确定复现）。
+/// 等价于 `write_result_file_result` 的 `Option` 包装（测试与仅在 stderr 记错的旧路径）。
+#[cfg(test)]
 fn write_result_file_from(
     kind: ResultFileKind,
     recorder: &ResultRecorder,
     dir: &Path,
     base_ms: u128,
 ) -> Option<PathBuf> {
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        eprintln!("[liikesim-rs] 结果目录不可用（{}）：{e}", dir.display());
-        return None;
-    }
-    let (mut file, path) = match create_fresh_result_file(dir, kind, base_ms) {
-        Ok(created) => created,
+    match write_result_file_result(kind, recorder, dir, base_ms) {
+        Ok(path) => Some(path),
         Err(err) => {
             eprintln!("[liikesim-rs] {err}");
-            return None;
+            None
         }
-    };
-    if let Err(err) = write_result_text(kind, recorder, &mut file) {
-        eprintln!("[liikesim-rs] {err}");
-        return None;
     }
-    Some(path)
 }
 
 /// 往已打开的结果文件写入本类全文；失败只返回错误串（由调用方记 stderr 并回 `None`）。
@@ -854,6 +897,80 @@ mod tests {
                 .any(|entry| entry.file_name().to_string_lossy().ends_with("-simQueue.csv")),
             "后续落盘必须产出独立结果文件"
         );
+    }
+
+    /// 导出回执只列本次写成的文件：创建后写失败的残件与并发新增的无关 CSV 都不进
+    /// `files`，失败原因进 `failures`；正常导出两份文件都有真实路径。
+    #[test]
+    fn export_receipt_lists_only_files_written_this_call_and_reports_write_failure() {
+        let tmp = TempDir::new("receipt-partial");
+        let mut rec = ResultRecorder::default();
+        seed_trajectory(&mut rec);
+        let base: u128 = 1_700_000_000_000;
+        let unrelated = tmp.path().join("concurrent-unrelated.csv");
+        std::fs::write(&unrelated, b"other-writer").unwrap();
+        let receipt = write_results(&rec, |kind| match kind {
+            ResultFileKind::Queue => {
+                std::fs::write(tmp.path().join("concurrent-new.csv"), b"other").unwrap();
+                write_result_file_result(kind, &rec, tmp.path(), base)
+            }
+            ResultFileKind::Trajectory => {
+                // 模拟创建成功后写失败：残缺文件已落盘，但本次写入失败。
+                let (_, _path) = create_fresh_result_file(tmp.path(), kind, base + 10)?;
+                Err(format!("写{}结果文件失败：模拟磁盘错误", kind.label()))
+            }
+        });
+        assert_eq!(receipt.files.len(), 1, "只列本次写成的文件：{:?}", receipt.files);
+        assert!(receipt.files[0]
+            .to_string_lossy()
+            .ends_with("-simQueue.csv"));
+        assert!(
+            !receipt
+                .files
+                .iter()
+                .any(|path| path.to_string_lossy().ends_with("-simTrajectory.csv")),
+            "创建后写失败的文件不得进回执"
+        );
+        assert!(!receipt.files.contains(&unrelated));
+        assert_eq!(
+            receipt.failures,
+            vec!["写轨迹结果文件失败：模拟磁盘错误".to_string()]
+        );
+        assert_eq!(
+            std::fs::read(tmp.path().join("concurrent-new.csv")).unwrap(),
+            b"other",
+            "并发新增的无关 CSV 不被本次导出改动"
+        );
+        assert!(std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with("-simTrajectory.csv")));
+
+        let ok = export_results_with_receipt(&rec, tmp.path());
+        assert_eq!(ok.files.len(), 2, "正常导出回执列队列+轨迹：{:?}", ok.files);
+        assert!(ok.failures.is_empty());
+        assert!(ok.files.iter().all(|path| path.is_file()));
+    }
+
+    /// 写盘失败时 socket 仍回逐字成功串（R1），回执报告失败且不列文件。
+    #[test]
+    fn export_receipt_reports_failure_while_socket_keeps_r1_success_text() {
+        let tmp = TempDir::new("receipt-blocked");
+        let blocker = tmp.path().join("blocker.txt");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let bad_dir = blocker.join("sub");
+        let mut rec = ResultRecorder::default();
+        seed_trajectory(&mut rec);
+        let receipt = export_results_with_receipt(&rec, &bad_dir);
+        assert!(receipt.files.is_empty());
+        assert_eq!(receipt.failures.len(), 2, "{:?}", receipt.failures);
+        let resp = dispatch("showSimulationResult", &json!({}), &mut rec, &bad_dir)
+            .expect("本族必须认领该命令");
+        assert_eq!(resp, WANT_SUCCESS, "写盘失败仍必须回逐字成功串（R1）");
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"not a directory");
     }
 
     /// AC7（评审项的机器佐证 / R2）：落盘路径上**不得**出现会 panic 的错误处理写法。

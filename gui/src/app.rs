@@ -257,8 +257,8 @@ fn route_event_to_panels(
         WorkerEvent::ResultSnapshot(snapshot) if accepts_epoch(snapshot.epoch) => {
             results.push_snapshot(snapshot);
         }
-        WorkerEvent::ExportResult { epoch, message, files, .. } if accepts_epoch(*epoch) => {
-            results.set_export_result(*epoch, message, files);
+        WorkerEvent::ExportResult { epoch, message, files, failures, .. } if accepts_epoch(*epoch) => {
+            results.set_export_result(*epoch, message, files, failures);
         }
         _ => {}
     }
@@ -2497,7 +2497,7 @@ mod tests {
         // 当前 epoch = 2 已有日志 / 快照 / 检测器历史 / CSV 回执 / 周期回执。
         controls.push_result(2, &op, true, "当前日志");
         results.push_snapshot(&snapshot(2, 1.0));
-        results.set_export_result(2, "当前导出", &["a.csv".to_string()]);
+        results.set_export_result(2, "当前导出", &["a.csv".to_string()], &[]);
         results.last_cycle_export = Some("当前周期回执".to_string());
 
         let stale_control = WorkerEvent::ControlResult {
@@ -2513,6 +2513,7 @@ mod tests {
             seq: 1,
             message: "过时导出".to_string(),
             files: vec!["b.csv".to_string()],
+            failures: vec!["过时失败".to_string()],
         };
         for event in [
             stale_control,
@@ -2567,11 +2568,13 @@ mod tests {
             seq: 7,
             message: "显示仿真结果成功".to_string(),
             files: vec!["x.csv".to_string()],
+            failures: vec!["写轨迹结果文件失败：模拟".to_string()],
         };
         route_event_to_panels(&export, |epoch| epoch == 3, &mut controls, &mut results);
         let (epoch, text) = results.last_export.as_ref().expect("同 epoch 导出回执写入");
         assert_eq!(*epoch, 3);
         assert!(text.contains("新增 1 个文件"), "{text}");
+        assert!(text.contains("失败 1 项") && text.contains("写轨迹结果文件失败"), "{text}");
 
         // 不相关事件不触碰面板。
         let error = WorkerEvent::Error("x".to_string());
@@ -2678,7 +2681,7 @@ mod tests {
         let op = app.controls.request_set_phase();
         app.controls.push_result(epoch, &op, true, "旧 epoch 日志");
         app.results.push_snapshot(&snapshot(epoch, 1.0));
-        app.results.set_export_result(epoch, "旧 epoch 导出", &["a.csv".to_string()]);
+        app.results.set_export_result(epoch, "旧 epoch 导出", &["a.csv".to_string()], &[]);
         app.results.last_cycle_export = Some("旧周期回执".to_string());
         // 预置非空自检。
         assert!(!app.session.events().is_empty());

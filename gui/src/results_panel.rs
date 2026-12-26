@@ -91,14 +91,24 @@ impl ResultsPanel {
         self.snapshot = Some(snapshot.clone());
     }
 
-    /// 记录 CSV 导出回执（`files` 为本次新增文件绝对路径）。
-    pub fn set_export_result(&mut self, epoch: u64, message: &str, files: &[String]) {
-        let detail = if files.is_empty() {
-            "未新增文件".to_string()
+    /// 记录 CSV 导出回执（`files` 只含本次写成的文件绝对路径；`failures` 为失败原因）。
+    pub fn set_export_result(
+        &mut self,
+        epoch: u64,
+        message: &str,
+        files: &[String],
+        failures: &[String],
+    ) {
+        let mut parts = Vec::new();
+        if files.is_empty() {
+            parts.push("未新增文件".to_string());
         } else {
-            format!("新增 {} 个文件：{}", files.len(), files.join("，"))
-        };
-        self.last_export = Some((epoch, format!("{message} · {detail}")));
+            parts.push(format!("新增 {} 个文件：{}", files.len(), files.join("，")));
+        }
+        if !failures.is_empty() {
+            parts.push(format!("失败 {} 项：{}", failures.len(), failures.join("；")));
+        }
+        self.last_export = Some((epoch, format!("{message} · {}", parts.join(" · "))));
     }
 
     /// epoch 转换时清空 epoch 作用域状态：快照、检测器历史、CSV 导出回执、周期 CSV 导出回执。
@@ -433,8 +443,25 @@ mod tests {
         panel.push_snapshot(&snapshot(1));
         assert!(panel.snapshot.is_some());
         assert_eq!(panel.history.len_for(5), 1);
-        panel.set_export_result(1, "显示仿真结果成功", &["a.csv".to_string()]);
+        panel.set_export_result(1, "显示仿真结果成功", &["a.csv".to_string()], &[]);
         assert!(panel.last_export.as_ref().unwrap().1.contains("新增 1 个文件"));
+        panel.set_export_result(
+            1,
+            "显示仿真结果成功",
+            &["b.csv".to_string()],
+            &["写轨迹结果文件失败：磁盘满".to_string()],
+        );
+        let (_, text) = panel.last_export.as_ref().unwrap();
+        assert!(text.contains("新增 1 个文件") && text.contains("失败 1 项"), "{text}");
+        assert!(text.contains("写轨迹结果文件失败"), "{text}");
+        panel.set_export_result(
+            1,
+            "显示仿真结果成功",
+            &[],
+            &["写队列结果文件失败：拒绝访问".to_string(), "写轨迹结果文件失败：拒绝访问".to_string()],
+        );
+        let (_, text) = panel.last_export.as_ref().unwrap();
+        assert!(text.contains("未新增文件") && text.contains("失败 2 项"), "{text}");
         panel.last_cycle_export = Some("周期回执".to_string());
         panel.cycle_road = "12".to_string();
         panel.export_dir = "temp/out".to_string();

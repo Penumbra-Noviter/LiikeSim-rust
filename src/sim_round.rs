@@ -123,6 +123,15 @@ impl SimRound {
         self.with_recorder(|recorder| crate::result_api::show_simulation_result_output(recorder, dir))
     }
 
+    /// 导出当前记账并返回真实回执（文件列表 + 失败原因），供 GUI 回执展示；
+    /// 与 [`Self::export_results`] 走同一结果族落盘实现与同一把 recorder 锁。
+    pub fn export_results_with_receipt(
+        &self,
+        dir: &Path,
+    ) -> crate::result_api::ExportReceipt {
+        self.with_recorder(|recorder| crate::result_api::export_results_with_receipt(recorder, dir))
+    }
+
     /// 仅测试：宿主需要返回守卫类型以保持既有测试签名；生产代码不可用。
     #[cfg(test)]
     pub(crate) fn lock_sim(&self) -> std::sync::MutexGuard<'_, Simulator> {

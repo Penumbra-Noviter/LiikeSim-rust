@@ -1031,6 +1031,7 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
         seq,
         message,
         files,
+        failures,
     } = &events[0]
     else {
         panic!("应为 ExportResult，实际 {:?}", events[0]);
@@ -1038,6 +1039,7 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     assert_eq!(*epoch, before.epoch);
     assert_eq!(*seq, before.seq);
     assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert!(failures.is_empty(), "成功导出不得报告失败：{failures:?}");
     assert_eq!(core.state(), before, "导出不推进仿真/不改 seq/epoch");
     assert_eq!(files.len(), 2, "队列 + 轨迹：{files:?}");
     assert!(files.iter().any(|f| f.ends_with("-simQueue.csv")));
@@ -1085,6 +1087,58 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     };
     assert!(message.contains("结果快照已过期"), "{message}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_failure_reports_receipt_failures_while_message_keeps_r1_success() {
+    let mut core = minimal_core("export_fail");
+    core.with_sim_for_test(|sim| {
+        sim.insert_external_vehicle(
+            "v1",
+            &VehicleParams::default(),
+            Landing::on_road(1, 1, 10.0),
+        )
+    });
+    core.step_once().expect("step");
+    let before = core.state();
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir().join(format!(
+        "liikesim_gui_export_fail_{}_{}",
+        std::process::id(),
+        id
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let blocker = base.join("blocker.txt");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let bad_dir = blocker.join("sub");
+    let event = core.export_results(&bad_dir, before.epoch, before.seq);
+    let WorkerEvent::ExportResult {
+        message,
+        files,
+        failures,
+        ..
+    } = event
+    else {
+        panic!("应为 ExportResult");
+    };
+    assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT, "socket 协议仍遵循 R1 成功串");
+    assert!(files.is_empty(), "写盘失败不得列任何文件：{files:?}");
+    assert_eq!(failures.len(), 2, "队列+轨迹各报一条失败：{failures:?}");
+    assert!(
+        failures.iter().all(|err| err.contains("结果目录不可用")),
+        "{failures:?}"
+    );
+    assert!(!bad_dir.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn export_receipt_does_not_infer_files_from_directory_diff() {
+    let src = include_str!("../controller.rs");
+    assert!(src.contains("export_results_with_receipt"));
+    assert!(!src.contains("result_file_names"));
+    assert!(!src.contains(".difference(&before)"));
 }
 
 #[test]
@@ -1359,12 +1413,14 @@ fn export_after_reset_and_stale_guard_use_shared_round_owner() {
         seq,
         message,
         files,
+        failures,
     } = &events[0]
     else {
         panic!("应为 ExportResult，实际 {:?}", events[0]);
     };
     assert_eq!((*epoch, *seq), (before.epoch, before.seq));
     assert_eq!(message, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert!(failures.is_empty());
     assert_eq!(files.len(), 2, "队列 + 轨迹：{files:?}");
     let traj = files
         .iter()
@@ -1389,12 +1445,14 @@ fn export_after_reset_and_stale_guard_use_shared_round_owner() {
         seq: s2,
         message: msg2,
         files: files2,
+        failures: f2,
     } = &events[0]
     else {
         panic!("应为 ExportResult，实际 {:?}", events[0]);
     };
     assert_eq!((*e2, *s2), (reset_frame.epoch, 0));
     assert_eq!(msg2, liikesim_rs::result_api::SUCCESS_TEXT);
+    assert!(f2.is_empty());
     assert_eq!(files2.len(), 1, "重置后只写队列文件：{files2:?}");
     assert!(files2[0].ends_with("-simQueue.csv"), "{files2:?}");
     let queue_text = std::fs::read_to_string(&files2[0]).expect("读队列");

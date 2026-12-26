@@ -7,7 +7,6 @@
 //! - `Reset` 语义固定：`seq = 0`、`epoch += 1`、`playing = false`、静态视图重建并重发；
 //!   旧 epoch 的延迟帧由消费者按 `epoch` 丢弃。
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
@@ -140,7 +139,8 @@ pub enum WorkerEvent {
         /// 成功时的同 seq 刷新帧。
         refresh: Option<FrameEnvelope>,
     },
-    /// 结果导出结果：`message` 为主库成功串，`files` 为本次在 `dir` 下新增的结果文件绝对路径。
+    /// 结果导出结果：`message` 为主库成功串，`files` 只列本次写成的结果文件绝对路径，
+    /// `failures` 为本次逐项写盘失败原因（socket 协议仍按 R1 回成功串）。
     ExportResult {
         /// 所属复位代数。
         epoch: u64,
@@ -148,8 +148,10 @@ pub enum WorkerEvent {
         seq: u64,
         /// 主库 `showSimulationResult` 返回文本。
         message: String,
-        /// 本次新增的结果文件路径（绝对路径，按名字升序）。
+        /// 本次写成结果文件的绝对路径（按名字升序）。
         files: Vec<String>,
+        /// 本次写盘失败原因（空 = 全部成功）。
+        failures: Vec<String>,
     },
     /// 结果快照（`WorkerEvent::ResultSnapshot` 承载 `crate::results::ResultSnapshot`）。
     ResultSnapshot(crate::results::ResultSnapshot),
@@ -405,11 +407,11 @@ impl WorkerCore {
         (static_view, frame)
     }
 
-    /// 导出当前结果记账：经 `SimRound::export_results`（内部走 `result_api` 的同一
-    /// `showSimulationResult` handler）。
+    /// 导出当前结果记账：经 `SimRound::export_results_with_receipt`（与 socket
+    /// `showSimulationResult` 共用 `result_api` 落盘实现），回执只列本次真实写成的文件并附失败原因。
     ///
-    /// `files` 只列本次在 `dir` 下新增的 `.csv` 文件（按名字升序）；写盘失败仍回主库成功串
-    /// （主库 R1 吞掉 IO 错误），此时 `files` 为空。不推进仿真、不改 seq/epoch。
+    /// 不推进仿真、不改 seq/epoch。socket 协议仍按 R1 在写盘失败时回成功串；
+    /// 此处的 `files`/`failures` 供 GUI 如实展示本次写盘结果。
     pub fn export_results(
         &mut self,
         dir: &Path,
@@ -425,20 +427,21 @@ impl WorkerCore {
                     expected_epoch, expected_seq, self.epoch, self.seq
                 ),
                 files: Vec::new(),
+                failures: Vec::new(),
             };
         }
-        let before = result_file_names(dir);
-        let message = self.round.export_results(dir);
-        let after = result_file_names(dir);
-        let files = after
-            .difference(&before)
-            .map(|name| dir.join(name).display().to_string())
+        let receipt = self.round.export_results_with_receipt(dir);
+        let files = receipt
+            .files
+            .iter()
+            .map(|path| path.display().to_string())
             .collect();
         WorkerEvent::ExportResult {
             epoch: self.epoch,
             seq: self.seq,
-            message,
+            message: liikesim_rs::result_api::SUCCESS_TEXT.to_string(),
             files,
+            failures: receipt.failures,
         }
     }
 
@@ -479,18 +482,6 @@ impl WorkerCore {
     pub(crate) fn nmv_agent_count(&self) -> Option<usize> {
         self.round.with_sim(|sim| sim.nmv().map(|n| n.agent_count()))
     }
-}
-
-/// 目录下现有 `.csv` 文件名集合（目录不存在/不可读 → 空集合，导出后再比对）。
-fn result_file_names(dir: &Path) -> BTreeSet<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return BTreeSet::new();
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".csv"))
-        .collect()
 }
 
 /// 把一条命令应用到核心并返回要发出的事件 + 是否请求退出。
