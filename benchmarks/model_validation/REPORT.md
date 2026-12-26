@@ -1,6 +1,6 @@
 # 跨路网 / 跨场景模型验证（T-1007 / TD-286）
 
-生成命令：`python tools/model_validation.py --end-time 120 --write-report benchmarks\model_validation\REPORT.md`
+生成命令：`python tools/model_validation.py --end-time 120 --write-report benchmarks/model_validation/REPORT.md`
 配置：end_time=120.0 s，每个场景重复 2 次；只写临时 CSV，不写 `runs/`。
 
 ## 逐场景结果
@@ -12,6 +12,7 @@
 | m4_with_dcp_sparse | 5/11/2/4/3/6/1 | `c1f0cbb27126a816…` | 是 | 无 7 项带；与 m4_with_dcp 的轨迹不变性 + 可复现性 |
 | synthetic_straight | 1/2/0/0/0/1/0 | `53f73a94cece8153…` | 是 | 物理检查=PASS（位置在[0,500]内、车速有限非负、单车前进）；无 7 项带；独立几何/运动学边界（位置在路段内、车速有限非负、单车前进）+ 可复现性 |
 | synthetic_straight_seed7 | 1/2/0/0/0/1/0 | `97d197ff7e681c43…` | 是 | 物理检查=PASS（位置在[0,500]内、车速有限非负、单车前进）；无 7 项带；需求种子敏感性与可复现性 |
+| ramp_merging | 4/11/2/4/0/2/1 | `a7e378452be00d86…` | 是 | 无 7 项带；真实小规模合流拓扑可复现性 |
 
 ## 交叉结论
 

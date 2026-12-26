@@ -60,6 +60,12 @@ _SCENARIOS = (
         "route_length_m": 500.0, "env": {"LS_DEMAND_SEED": "7"},
         "model_accuracy": "无 7 项带；需求种子敏感性与可复现性",
     },
+    {
+        "id": "ramp_merging",
+        "path": ROOT / "tools/golden/model_validation/ramp_merging_into_the_road_network.xml",
+        "description": "匝道合流小规模路网：4 路段/11 车道/2 节点/1 RSU，100 s 需求",
+        "model_accuracy": "无 7 项带；真实小规模合流拓扑可复现性",
+    },
 )
 SCENARIOS = tuple(_SCENARIOS)
 

@@ -23,7 +23,13 @@ class TestModelValidation(TestCase):
     def test_tracked_networks_decode_and_have_distinct_topology(self) -> None:
         synthetic = mv.network_stats(mv.ROOT / "tools/golden/model_validation/straight_2lane.xml")
         capture = mv.network_stats(mv.ROOT / "tools/golden/m4_datacapture/m4_with_dcp.xml")
+        ramp = mv.network_stats(
+            mv.ROOT / "tools/golden/model_validation/ramp_merging_into_the_road_network.xml")
         self.assertEqual((synthetic["routes"], synthetic["lanes"], synthetic["car_inputs"]), (1, 2, 1))
+        self.assertEqual(
+            (ramp["routes"], ramp["lanes"], ramp["nodes"], ramp["signals"],
+             ramp["capture_points"], ramp["car_inputs"], ramp["rsu"]),
+            (4, 11, 2, 4, 0, 2, 1))
         self.assertGreater(capture["routes"], synthetic["routes"])
         self.assertGreater(capture["lanes"], synthetic["lanes"])
         self.assertGreaterEqual(capture["capture_points"], 1)

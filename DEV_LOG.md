@@ -4,6 +4,8 @@
 
 **T-1116 评审建议**　S1：批次 273 的逐场实测数字与统计统一以 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md) 为唯一来源，本文件批次 273 仅留结论与指针。S2：`PROJECT_REFERENCE.md` §5.7 增加正式矩阵结论指针，同步 §5.6–§5.7 基准索引。S3：批次 273 工单登记晚于首轮验证运行，作为过程偏差记入其节；本批开工前先登记 T-1116/T-1117 再动工。未改仿真源码、预注册文件或测试集；暂停票 T-1064、T-1058 未动。
 
+**T-1117 新路网**　用户提供 `D:\Desktop\ai-course\ramp_merging_into_the_road_network.xml`（base64 包装，15732 B，SHA256 `0FD3859A…652474BFF`），按原始字节入库 `tools/golden/model_validation/ramp_merging_into_the_road_network.xml`；解码后 SHA256 `c797a883…75b248c87`，拓扑 4 路段/11 车道/2 节点/4 信号/0 采集点/2 需求输入/1 RSU（主线 road1 50 辆、匝道 road4 30 辆，均 0–100 s，终点 road3）。接入 `tools/model_validation.py` 的 `ramp_merging` 场景（无 7 项带，只报可复现性），刷新 `benchmarks/model_validation/REPORT.md`（120 s 重复 2 次，轨迹 SHA256 `a7e37845…`，可复现）；`tests/test_model_validation.py` 增拓扑断言，`wiki/tools.md` 同步。该路网可供后续小规模匝道合流验证/试验；不声称 7 项验收带。
+
 ## 批次 273（2026-12-27）—— 预注册正式非训练实验矩阵
 
 基线 `cbb31e1`，工作树干净，四个仿真文件 SHA256 与批次 272 一致（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）并在收尾复核不变。完整模式、全自动档、源码与报告交付，不打包发布；未触碰暂停票 T-1064、T-1058。预检：已读知识库 persona 与项目 57 条摘要（无缺 summary），精读《预注册判据的分支必须穷尽值域》，其余按摘要过滤；本地 pre-commit 与 CI 均在位；Python 无统一锁、无 pip-audit/osv-scanner，记降级项；三道文档门禁 `doc_sync` / `pool_cleanup` / `doc_standards` 均 exit 0（`reference/adr.md` 仅体量提示）；`scenario_library.py validate --catalog benchmarks/vsl/scenarios/preregistered.json` 输出 train=0 validation=3 test=6。复用现有 `benchmarks/vsl` 工具与既有 Rust 工具链，无新增依赖、无开源替代评估需求。
