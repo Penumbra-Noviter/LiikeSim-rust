@@ -1568,6 +1568,8 @@
                 "spawn_hold",
                 "ped_stopped_frame_count",
                 "frozen",
+                // 车辆实例代号只用于隔离在途通信事件，不进入视图 DTO。
+                "instance_id",
             ],
             // 几何走 `sim::observer::VehicleSample` 的 seam：`x_y()` / `heading_radian()`。
             derived: &["x", "y", "heading"],
