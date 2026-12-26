@@ -54,7 +54,7 @@
 
 `LS_WIRELESS_MODE=phy` 时，上表的「进区 apply / 出区 clear」共享开关改由下行消息驱动，
 逐车状态放在 `VslControl.phy_vsl`（与 Ideal 的 `vsl_latched` 分开；`vsl_vehicle_state.latched`
-在 PHY 报告 `currentVslLimit.is_some()`）：
+在 PHY/PhyMac 报告 `currentVslLimit.is_some()`，Ideal 仍读 `vsl_latched`）：
 
 - RSU 在整秒广播相位发 `VSL_UPSTREAM:<limit>:800.0:1750.0`（帧长 = `msg 字节 + 54 + 20`，
   单位 bit），经与上行 BSM 同一传播/灵敏度/SIR 链（发送=RSU 电台、接收=OBU 电台；到达 =
@@ -81,10 +81,14 @@
   源码事实）；SIR 通过后 `NetworkLayer` 按 `(src, seq)` 去重再交 `deliver_vsl_message`。
 - **OBU 10 Hz 清出**：由该 OBU 的 `EventKind::ObuBsm` 拍触发 `checkAndClearExpiredVsl`
   （出区且持有效限速才清；车辆离网/不再装 OBU 时只丢弃逐车状态，不主动恢复共享车型上限）。
-- **已知实测现象（源码事实，未修补）**：RSU 默认 25 dBm + 行驶径向速度使 Doppler 噪声达到
-  `noiseFloor_mW×100`（-80 dBm）封顶，且 OBU 自身 BSM 并发发射在
-  `getOverlappingTransmissionsAtReceiver` 中不排除本节点发送 ⇒ 真实 `phy_mac` 步进下
-  OBU 接收 VSL 失效率高（highM 30 s 实测 `rx_delivered_obu_vsl=0`、`rx_sir_fail=11807`，
-  见 `benchmarks/wireless/REPORT.md` M3 节）。`phy` 模式的 VSL 路径不受影响。
+- **诊断读表（2026-12-27 复核修订，T-1100）**：`vsl_vehicle_state(s).latched` 在 `phy` 与
+  `phy_mac` 均读 `phy_vsl` 的 `current_vsl_limit_kmh.is_some()`，`ideal` 读 `vsl_latched`；
+  `is_phy()` 仍只代表 `phy`，不为诊断扩大其含义。
+- **VSL 下行前提与显式目标对照**：未提交目标（`rsu_speed_limit_kmh=None`）时 RSU 不广播 VSL，
+  此时 `rx_delivered_obu_vsl=0` 是前提不满足，不是下行不可达的根因证据（原始无目标结果保留）。
+  highM 300 s、`phy_mac`、首步前 `set_rsu_speed_limit(60.0)` 的实测：广播记账 300、OBU 累计交付 850、
+  公开诊断 `latched` 累计 11,735 车步；无目标对照均为 0（2026-12-27 T-1100，见
+  `benchmarks/wireless/REPORT.md` ④）。交付计数不等于区内生效或车速响应；没有接收机会时记「不适用」。
+  `energyDetectionThreshold_dBm=0.0` 等源码事实仍保留，但不再据此推断真实步进下行必败。
 
 源码依据与边界见 [ADR-31](../reference/adr.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。

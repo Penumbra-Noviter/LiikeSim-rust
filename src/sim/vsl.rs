@@ -725,10 +725,10 @@ impl Simulator {
     /// 单车的只读 VSL 诊断快照（不改变任何仿真状态）。
     ///
     /// 返回命名字段 [`VslVehicleState`]：进区判据直接调用内核唯一 `in_vsl_zone`；
-    /// latch 位读 `vsl_latched`；前车按 **(edge, lane, pos, id)** 物理车辆顺序取最近一辆。
+    /// 前车按 **(edge, lane, pos, id)** 物理车辆顺序取最近一辆。
     /// **Ideal**：`latched` 与 [`Self::update_vsl_switch`] 的 `vsl_latched` 同一字段；
-    /// **PHY**：`latched` 取 `phy_vsl` 的 `current_vsl_limit_kmh.is_some()`（已收到并保持
-    /// 下行限速值）。两种模式都不代表 RSU 缓存里有对应 BSM 证据。查不到车辆返回 `None`。
+    /// **Phy / PhyMac**：`latched` 取 `phy_vsl` 的 `current_vsl_limit_kmh.is_some()`（已收到并保持
+    /// 下行限速值）。该标记不代表 RSU 缓存里有对应 BSM 证据。查不到车辆返回 `None`。
     pub fn vsl_vehicle_state(&self, id: &str) -> Option<VslVehicleState> {
         self.vsl_vehicle_states()
             .into_iter()
@@ -763,17 +763,16 @@ impl Simulator {
                 vehicle.id.clone(),
                 VslVehicleState {
                     in_control_zone: self.in_vsl_zone(vehicle.edge, vehicle.pos),
-                    latched: if self.wireless.is_phy() {
-                        self.vsl
-                            .phy_vsl
-                            .get(vehicle.id.as_str())
-                            .map_or(false, |s| s.current_vsl_limit_kmh.is_some())
-                    } else {
-                        self.vsl
+                    latched: match self.wireless_mode() {
+                        super::WirelessMode::Phy | super::WirelessMode::PhyMac => {
+                            self.vsl.has_phy_vsl_limit(vehicle.id.as_str())
+                        }
+                        super::WirelessMode::Ideal => self
+                            .vsl
                             .vsl_latched
                             .get(vehicle.id.as_str())
                             .copied()
-                            .unwrap_or(false)
+                            .unwrap_or(false),
                     },
                     on_road_phase: vehicle.on_road_phase(),
                     leader_gap_m,
@@ -1184,6 +1183,43 @@ mod tests {
         }
         let state = sim.vsl_vehicle_state("follow").expect("still present");
         assert!(state.latched, "整秒相位内进区的车被 latch");
+    }
+
+    /// 三模式诊断读表：Ideal 读 `vsl_latched`，Phy/PhyMac 读 `phy_vsl`。
+    /// 两表给相反状态，读错表必红。
+    #[test]
+    fn vsl_vehicle_state_latched_follows_mode_specific_table() {
+        for mode in [WirelessMode::Ideal, WirelessMode::Phy, WirelessMode::PhyMac] {
+            for (ideal_latched, phy_limit) in [(true, None), (false, Some(60.0))] {
+                let mut cfg = SimConfig::default();
+                cfg.wireless_mode = mode;
+                let mut sim = Simulator::new_with_config(vsl_upstream_net(), 0.1, &cfg);
+                sim.insert_external_vehicle(
+                    "v1",
+                    &VehicleParams::default(),
+                    Landing::on_road(1, 1, 50.0),
+                );
+                sim.vsl.vsl_latched.insert("v1".to_string(), ideal_latched);
+                if let Some(limit) = phy_limit {
+                    sim.vsl.phy_vsl.insert(
+                        "v1".to_string(),
+                        PhyVslState {
+                            current_vsl_limit_kmh: Some(limit),
+                            active_vsl_source: true,
+                        },
+                    );
+                }
+                let expected = match mode {
+                    WirelessMode::Ideal => ideal_latched,
+                    WirelessMode::Phy | WirelessMode::PhyMac => phy_limit.is_some(),
+                };
+                assert_eq!(
+                    sim.vsl_vehicle_state("v1").expect("state").latched,
+                    expected,
+                    "{mode:?} 必须读取自己的 VSL 状态表（ideal={ideal_latched}, phy={phy_limit:?}）"
+                );
+            }
+        }
     }
 
     /// **阳性对照**：同一合成网、同一 60 km/h 目标，车停在路段 1 的 `pos = 250`

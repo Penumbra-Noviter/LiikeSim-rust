@@ -62,8 +62,8 @@
 | phy（M2 基线） | 2336 | 324 | 0.138699 | 312.114 | 16.0 / 15.7 / 16.1 |
 | **phy_mac（M3）** | 2336 | 302 | 0.129281 | 2835.894 | **175.1 / 177.1 / 176.2** |
 
-- `phy_mac` 的 `# stats`：`enqueued=2336 dropped_retry_exhausted=0 tx_started=2336 rx_busy=3165 rx_below_sensitivity=6609 rx_sir_fail=11807 rx_delivered_rsu_bsm=302 rx_delivered_obu_vsl=0 nav_updates=16903 defer_nav=78108 defer_busy=1996`。
-- 读法（实测，不作因果/收益宣称）：`enqueued` 与 attempts 同数（每车每步一条 BSM）；302 条经 SIR 通过并按到达序入 RSU 缓存，接受率 0.129 低于 `phy` 的 0.139（MAC 退避/NAV/重叠干扰引入竞争与丢弃；`rx_busy`/`rx_sir_fail` 分别为 3165 / 11807）；平均时延 2.84 ms 含 DIFS/退避等待（`phy` 无 MAC 仅 0.312 ms）；墙钟约 176 ms vs 16 ms（事件时钟 + 共享信道 + MAC 状态机开销，30 s 仿真绝对耗时仍 <0.2 s）。`phy_mac` 与 `phy` **不逐包、不逐值对齐 Java**；本表只说明 Rust 内部模式差异。
+- `phy_mac` 的 `# stats`：`enqueued=2336 dropped_retry_exhausted=0 tx_started=2336 rx_busy=3165 rx_below_sensitivity=6609 rx_sir_fail=11807 rx_delivered_rsu_bsm=302 rx_delivered_obu_vsl=0 nav_updates=16903 defer_nav=78108 defer_busy=1996`。该次 `wireless_probe` 未调用 `set_rsu_speed_limit` ⇒ VSL 目标为空，RSU 不发 VSL；`rx_delivered_obu_vsl=0` 不是下行能力证据（显式目标对照见 ④）。
+- 读法（实测，不作因果/收益宣称）：`enqueued` 与 attempts 同数（每车每步一条 BSM）；302 条经 SIR 通过并按到达序入 RSU 缓存，接受率 0.129 低于 `phy` 的 0.139（MAC 退避/NAV/重叠干扰引入竞争与丢弃；`rx_busy`/`rx_sir_fail` 分别为 3165 / 11807）；平均时延 2.84 ms 含 DIFS/退避等待（`phy` 无 MAC 仅 0.312 ms）；墙钟约 176 ms vs 16 ms（事件时钟 + 共享信道 + MAC 状态机开销，30 s 仿真绝对耗时仍 <0.2 s）。`rx_sir_fail` 是包含 BSM 与 VSL 的混合计数，不能充当 VSL 丢包分母；`phy_mac` 与 `phy` **不逐包、不逐值对齐 Java**；本表只说明 Rust 内部模式差异。
 
 ### ② 密度梯度（构造合成直路 + 低速 OBU 车群；本机证据脚本 `.scratch/m3-kickoff-20261225/density_probe.py`）
 
@@ -84,5 +84,21 @@
 
 - 本报告所有数字为上述机器/上述 HEAD 的单次或 3 次实测；`LS_WIRELESS_SEED` 固定默认值。
 - 不含 Java 在线对拍（M5）；不含路由/OLSR/编码（M4）；密度档为合成场景，不是验收判定器。
-- 已知高失效率现象（`rx_delivered_obu_vsl=0`）：RSU 默认 25 dBm 下 RSU→OBU 接收叠加 Doppler 噪声封顶（-80 dBm）与 OBU 自身 BSM 并发发射不排除（`Channel.getOverlappingTransmissionsAtReceiver` 源码语义）+ `energyDetectionThreshold_dBm=0.0` ⇒ VSL 广播在真实步进中很难成功；属源码事实保留，不在 M3 修补，留给后续评审决策。
+- **VSL 下行前提（2026-12-27 复核修订，T-1100）**：`rx_delivered_obu_vsl=0` 来自未提交限速目标的探针；目标缺失时 RSU 不入队广播，零交付是前提不满足，不能据此推断「VSL 广播很难成功」。`energyDetectionThreshold_dBm=0.0`、行驶 Doppler 封顶与重叠干扰仍是源码事实，但**不是零交付的已证因果**；highM 路网实际 RSU `txPower=23 dBm`（`25 dBm` 只是缺省值）。显式目标与无目标对照见 ④；原始无目标结果保留在上表与 fixture 中。
+
+### ④ 显式目标与无目标 VSL 下行对照（2026-12-27，T-1100）
+
+输入 `runs/highM_decoded.xml`、`dt=0.1 s`、默认无线种子、`LS_WIRELESS_MODE=phy_mac`；同一进程分别不设目标与在首步前 `set_rsu_speed_limit(60.0)`，每 30 s 对照一次公开统计与诊断读面：
+
+| 累计时长 | 目标 | 广播记账（入队拍） | `rx_delivered_obu_vsl`（累计交付） | 公开诊断 `latched` 车步 | `rx_sir_fail`（混合计数） |
+|---:|---|---:|---:|---:|---:|
+| 30 s | 无 | 0 | 0 | 0 | 11,807 |
+| 30 s | 60 km/h | 30 | 33 | 434 | 12,737 |
+| 100 s | 无 | 0 | 0 | 0 | 118,054 |
+| 100 s | 60 km/h | 100 | 275 | 3,668 | 148,565 |
+| 300 s | 无 | 0 | 0 | 0 | 415,759 |
+| 300 s | 60 km/h | 300 | 850 | 11,735 | 504,782 |
+
+- 读法：无目标 ⇒ 无广播、无交付、无 latch；显式目标才产生下行。`rx_delivered_obu_vsl` 是累计交付次数（同一广播可被多车接收），`latched` 车步是一辆在网车在一个交通步被采样一次，二者不能换算成独立车辆数、成功率或限速服从率。交付 ≠ 生效：高保真模式下区外收到只计交付、不写区内 latch；实际控制效果还需看共享车型上限、跟驰约束与车辆速度响应。没有接收机会时相关比率记「不适用」。
+- 证据：`T-1100` 实现与测试见 `DEV_LOG.md` 批次 271；默认路径（无 `LS_*`）G1 逐字节不变由收尾 `gate.py --full` 的 `g1` 段判定。
 

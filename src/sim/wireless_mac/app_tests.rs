@@ -161,6 +161,7 @@
         let st = sim.vsl.phy_vsl.get("v1").expect("VSL applied");
         assert_eq!(st.current_vsl_limit_kmh, Some(60.0));
         assert!(st.active_vsl_source);
+        assert!(sim.vsl_vehicle_state("v1").expect("live OBU").latched);
         assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&(60.0 / 3.6)));
         assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_obu_vsl, 1);
         assert!(sim.vsl.rsu_has_broadcast);
@@ -173,8 +174,55 @@
         sim.wireless_mac.emit_obu_bsm("v1", 0.2);
         sim.advance_wireless_mac_events();
         assert!(sim.vsl.phy_vsl.get("v1").is_none(), "出区后 10 Hz 回调清出逐车 VSL 状态");
+        assert!(!sim.vsl_vehicle_state("v1").expect("live OBU").latched);
         assert_eq!(sim.vsl.type_max_speed.get(&type_id), Some(&30.0), "共享车型上限恢复 base");
         assert_eq!(sim.phy_mac_stats().expect("stats").rx_delivered_obu_vsl, 1, "清出不计新交付");
+    }
+
+    /// 复核 A：无目标不广播（原零交付探针的前提），显式目标才有下行；
+    /// 交付统计与区内生效分开：区外收到计交付但不 latch，区内收到才生效。
+    #[test]
+    fn phy_mac_vsl_downlink_requires_target_and_separates_delivery_from_effect() {
+        let run = |target: Option<f64>, zone_edges: Vec<i32>| {
+            let mut sim =
+                sim_with(WirelessMode::PhyMac, &[("v1", true)], DEFAULT_WIRELESS_SEED);
+            sim.vsl.vsl_zone_edges = zone_edges;
+            if let Some(kmh) = target {
+                sim.set_rsu_speed_limit(kmh);
+            }
+            for _ in 0..30 {
+                sim.step();
+            }
+            sim
+        };
+
+        let no_target = run(None, vec![1]);
+        assert!(!no_target.rsu_status().has_broadcast, "无目标不入队/不记账广播");
+        assert_eq!(
+            no_target.phy_mac_stats().expect("stats").rx_delivered_obu_vsl,
+            0,
+            "无目标无 OBU VSL 交付"
+        );
+        assert!(!no_target.vsl_vehicle_state("v1").expect("live OBU").latched);
+
+        let outside = run(Some(60.0), vec![2]);
+        assert!(outside.rsu_status().has_broadcast, "有目标且有区即广播");
+        assert!(
+            outside.phy_mac_stats().expect("stats").rx_delivered_obu_vsl > 0,
+            "车辆在区外仍可收到下行交付"
+        );
+        assert!(
+            !outside.vsl_vehicle_state("v1").expect("live OBU").latched,
+            "区外收到只计交付，不生效"
+        );
+
+        let inside = run(Some(60.0), vec![1]);
+        assert!(inside.rsu_status().has_broadcast);
+        assert!(inside.phy_mac_stats().expect("stats").rx_delivered_obu_vsl > 0);
+        assert!(
+            inside.vsl_vehicle_state("v1").expect("live OBU").latched,
+            "区内收到并生效"
+        );
     }
 
     #[test]
