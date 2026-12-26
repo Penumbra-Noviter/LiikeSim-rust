@@ -12,8 +12,6 @@
 |---|---|---|---|---|---|
 | TD-313 | 期末四轴残余（批次 264，弱）：`run_edit` 每次 move 拍全量 `EditorSnapshot`（几何拖拽由「拖拽中不拍」变为每 move 克隆，未实测性能影响）；混合帧「Frame 后 Immediate」仍只 1 步撤销（旧 `history_barrier` 现状，保留并特征化未拆；拆开属行为变更，需另立） | 期末四轴 Falsify/Architecture（批次 264） | 弱 | 📝 待立项 | GUI/编辑器 |
 | TD-314 | 期末四轴 Falsify（批次 265，弱，既有缺陷非回归）：`SimRound::reset()` 先释放 sim 锁再取 recorder 清账，若与并发 `step_and_record` 交错，可丢掉该步记账（sim 已前进一步而轨迹无该步样本）；旧 `ServerState::reset_round` 同形；两宿主目前串行不可达，仅未来并发宿主有风险（`src/sim_round.rs:92-95`） | 期末四轴 Falsify（批次 265） | 弱 | 📝 待立项 | 内核/服务端 |
-| TD-315 | 期末四轴小项（批次 265，弱）：`SimRound::with_sim` 不可重入未写入 I5 文档；`gui/src/bench.rs` 为唯一扫外 `.step()`（非回合宿主，未列入不扫清单）；`sim_mut`/`recorder_mut` 为 `pub` 但生产段零调用（仅 GUI `cfg(test)` 访问器用）；`export_results` 对常量命令的 `Option` `None` 支路不可达（`src/sim_round.rs:59-62,71-78,110-114,471-476`） | 期末四轴 Falsify/Architecture（批次 265） | 弱 | 📝 待立项 | 内核/服务端 |
-| TD-316 | 期末四轴 Architecture（批次 266，弱）：`gui/src/signals.rs::light_color(&str)` 仍按 `"red"/"yellow"/"green"` 字面匹配 `LinkLightView.light`（另一套调色板，与 `ui::light_color` 的 RGB 不同）；`Light::display_name` 变更会静默落入 `LIGHT_UNKNOWN`，未消费 `Light` 类型；`phase_state_preview` 的越界守卫依赖上游 `link_index > 0` 过滤不变量（隐式）（`gui/src/signals.rs:29-34`、`gui/src/road_editor.rs:4986-5004`） | 期末四轴 Architecture（批次 266） | 弱 | 📝 待立项 | GUI/信号 |
 
 
 ## 复核关闭
