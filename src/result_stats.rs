@@ -230,6 +230,14 @@ impl ResultStats {
         *self = Self::default();
     }
 
+    /// 按当前信号构型刷新静态派生表（不追加统计样本、不推进 `steps`）。
+    ///
+    /// 仅当已有表且信号指纹变化时重建；首次观察前的建表仍由 [`observe`] 负责。
+    /// 返回是否重建，供调用方验证控制成功后的即时刷新。
+    pub(crate) fn refresh_static_tables(&mut self, sim: &Simulator) -> bool {
+        sync_static_tables(self, sim, false)
+    }
+
     /// 已观察的步数。
     pub fn steps(&self) -> u64 {
         self.steps
@@ -530,13 +538,23 @@ fn mean_f32(list: &[f32]) -> f32 {
     }
 }
 
+/// 运行期信号构型变化后重建静态派生表；`create_if_missing` 为真时首次观察也建表。
+fn sync_static_tables(stats: &mut ResultStats, sim: &Simulator, create_if_missing: bool) -> bool {
+    let signals = sim.protocol_signal_intersections();
+    if stats.tables.as_ref().map(|t| t.signature) == Some(signals_fingerprint(signals)) {
+        return false;
+    }
+    if stats.tables.is_none() && !create_if_missing {
+        return false;
+    }
+    stats.tables = Some(StaticTables::build(sim.net(), signals));
+    true
+}
+
 /// 每步观察入口：在 `ResultRecorder::record_step` 末尾调用（只读 `sim`）。
 pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
+    sync_static_tables(stats, sim, true);
     let net = sim.net();
-    let signals = sim.protocol_signal_intersections();
-    if stats.tables.as_ref().map(|t| t.signature) != Some(signals_fingerprint(signals)) {
-        stats.tables = Some(StaticTables::build(net, signals));
-    }
     let current_time = sim.current_time() as f32;
     let dt = sim.dt() as f32;
     stats.steps += 1;

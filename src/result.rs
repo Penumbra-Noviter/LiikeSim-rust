@@ -137,6 +137,11 @@ impl ResultRecorder {
         &self.stats
     }
 
+    /// 按当前仿真信号构型刷新统计派生表（不记账、不追加样本、不推进步数）。
+    pub fn refresh_static_tables(&mut self, sim: &Simulator) -> bool {
+        self.stats.refresh_static_tables(sim)
+    }
+
     /// **每步记账**：把这一步的在网车辆全部采样进轨迹表、把每条信控车道的排队长度
     /// 追加进队列表。调用点唯一是 `SimRound::step_and_record`（socket `simulationStep`
     /// 与 GUI 步进入口都经它），**每步无条件调用** —— 而不是「命令调用时才快照」

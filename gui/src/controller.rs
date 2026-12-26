@@ -378,7 +378,14 @@ impl WorkerCore {
     /// 语义：成功 = `ok=true` + 同 epoch/同 seq 的刷新帧（不推进时间、不递增 seq、不改
     /// `playing`/`finished`）；失败 = `ok=false` + `refresh=None`，协议原文照抄。
     pub fn apply_control(&mut self, op: RuntimeOp) -> WorkerEvent {
-        let outcome = self.round.with_sim(|sim| control::execute(sim, &op));
+        let outcome = self.round.with_sim(|sim| {
+            let outcome = control::execute(sim, &op);
+            if outcome.ok {
+                self.round
+                    .with_recorder(|rec| rec.refresh_static_tables(sim));
+            }
+            outcome
+        });
         let refresh = if outcome.ok {
             Some(self.build_frame())
         } else {
@@ -451,6 +458,7 @@ impl WorkerCore {
     pub fn result_snapshot(&mut self) -> WorkerEvent {
         let snapshot = self.round.with_sim(|sim| {
             self.round.with_recorder(|rec| {
+                rec.refresh_static_tables(sim);
                 crate::results::build_snapshot(
                     self.epoch,
                     self.seq,

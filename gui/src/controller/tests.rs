@@ -1563,3 +1563,110 @@ fn result_snapshot_and_control_do_not_record_or_advance() {
     assert_eq!((ctl.seq(), ctl.epoch()), (before_ctl.seq, before_ctl.epoch));
     assert_eq!(ctl.state(), before_ctl, "控制不改状态");
 }
+
+#[test]
+fn paused_signal_timing_change_refreshes_snapshot_without_recording() {
+    use crate::results::{cycle_charts, cycle_csv_texts};
+
+    let mut core = signal_core();
+    core.with_sim_for_test(|sim| {
+        let mut params = VehicleParams::default();
+        params.norm_speed = 0.0;
+        params.desired_speed = 0.0;
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 50.0));
+    });
+    assert_eq!(core.advance_steps(20), 20, "推进到 2.0 s 后保持暂停");
+    assert!(!core.state().playing, "初始为暂停态");
+    let snapshot = |core: &mut WorkerCore| {
+        let (events, _) = apply_command(core, SimCommand::RefreshResults);
+        match events.into_iter().next() {
+            Some(WorkerEvent::ResultSnapshot(s)) => s,
+            other => panic!("应为 ResultSnapshot，实际 {other:?}"),
+        }
+    };
+    let before = snapshot(&mut core);
+    assert_eq!(before.sim_time, 2.0);
+    assert_eq!(before.cycle_analytics.cycles.get(&1), Some(&40));
+    assert_eq!(before.cycle_analytics.cycles.get(&3), Some(&40));
+    assert_eq!(before.cycle_analytics.cycles.len(), 2, "只有带信号连接器的出发路段入表");
+    assert_eq!(
+        before.cycle_analytics.buckets(1, 1).expect("路段 1 应产周期桶").last().map(|b| b.end_time),
+        Some(40)
+    );
+    let raw_snapshot = |core: &mut WorkerCore| {
+        core.with_recorder_for_test(|r| {
+            (
+                r.trajectory_row_count(),
+                r.queue_row_count(),
+                r.stats().steps(),
+                r.stats().stop_times().clone(),
+                r.stats().exit_records(),
+            )
+        })
+    };
+    let raw_before = raw_snapshot(&mut core);
+
+    let (events, _) = apply_command(
+        &mut core,
+        SimCommand::Control(RuntimeOp::SetPhaseDuration {
+            node_id: 1,
+            phase_no: 1,
+            duration: 30,
+        }),
+    );
+    match &events[0] {
+        WorkerEvent::ControlResult { ok, message, refresh, .. } => {
+            assert!(*ok, "{message}");
+            assert!(refresh.is_some(), "成功控制应带同 seq 刷新帧");
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    let after_state = core.state();
+    assert_eq!((after_state.seq, after_state.sim_time), (20, 2.0), "控制不推进");
+    assert!(!after_state.playing, "保持暂停");
+
+    let after = snapshot(&mut core);
+    assert_eq!(after.sim_time, before.sim_time);
+    assert_eq!(after.trajectory_rows, before.trajectory_rows);
+    assert_eq!(after.queue_rows, before.queue_rows);
+    assert_eq!(after.cycle_analytics.cycles.get(&1), Some(&50), "节点 1 周期立即变为 50");
+    assert_eq!(after.cycle_analytics.cycles.get(&3), Some(&40), "未改路口保持 40");
+    assert_eq!(after.cycle_analytics.cycles.len(), 2);
+    let buckets = after.cycle_analytics.buckets(1, 1).expect("周期桶");
+    assert_eq!(buckets.last().map(|b| b.end_time), Some(50));
+    let charts = cycle_charts(&after, 1, 1);
+    assert_eq!(charts.len(), 3);
+    for chart in &charts {
+        assert_eq!(
+            chart.series[0].points.last().map(|p| p[0]),
+            Some(50.0),
+            "{} 图表周期末时刻应与快照一致",
+            chart.title
+        );
+    }
+    let (delay_csv, stop_csv) = cycle_csv_texts(&after, 1, 1).expect("周期 CSV");
+    assert!(delay_csv.contains(",50s,"), "{delay_csv}");
+    assert!(stop_csv.contains(",50s,"), "{stop_csv}");
+    assert!(!delay_csv.contains(",40s,"), "{delay_csv}");
+    assert!(!stop_csv.contains(",40s,"), "{stop_csv}");
+    assert_eq!(raw_snapshot(&mut core), raw_before, "刷新派生表不新增样本");
+
+    let (events, _) = apply_command(
+        &mut core,
+        SimCommand::Control(RuntimeOp::SetPhaseDuration {
+            node_id: 1,
+            phase_no: 1,
+            duration: 0,
+        }),
+    );
+    match &events[0] {
+        WorkerEvent::ControlResult { ok, refresh, .. } => {
+            assert!(!ok, "0 秒时长应失败");
+            assert!(refresh.is_none());
+        }
+        other => panic!("应为 ControlResult，实际 {other:?}"),
+    }
+    let after_fail = snapshot(&mut core);
+    assert_eq!(after_fail.cycle_analytics.cycles.get(&1), Some(&50), "失败保留旧表");
+    assert_eq!(raw_snapshot(&mut core), raw_before, "失败控制也不记账");
+}
