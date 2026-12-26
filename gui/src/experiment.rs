@@ -430,7 +430,7 @@ impl ExperimentConfig {
         if self.output_dir.trim().is_empty() {
             return Err("输出目录不能为空".into());
         }
-        if !valid_demand_seed(&self.demand_seed) {
+        if !scenario_mode && !valid_demand_seed(&self.demand_seed) {
             return Err(
                 "需求种子须为 default 或无前导零的十进制 u64（0..=18446744073709551615）".into(),
             );
@@ -1257,6 +1257,7 @@ impl ExperimentPanel {
         let IntBound { min: repeat_min, max: repeat_max } = defaults.repeats;
         let IntBound { min: jobs_min, max: jobs_max } = defaults.jobs;
         let port_min = defaults.port_min;
+        let scenario_mode = !self.config.scenario_id.trim().is_empty();
         egui::Window::new("实验任务")
             .open(&mut open)
             .collapsible(false)
@@ -1325,7 +1326,8 @@ impl ExperimentPanel {
                         ui.add(egui::DragValue::new(&mut self.config.python_seed).range(seed_min..=seed_max));
                         ui.end_row();
                         ui.label("需求种子");
-                        ui.add(
+                        ui.add_enabled(
+                            !scenario_mode,
                             egui::TextEdit::singleline(&mut self.config.demand_seed)
                                 .desired_width(200.0),
                         );

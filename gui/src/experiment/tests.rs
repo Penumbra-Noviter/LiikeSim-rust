@@ -575,6 +575,49 @@
     }
 
     #[test]
+    fn scenario_mode_ignores_form_demand_seed_and_switching_back_rejects_it() {
+        let mut scenario = ExperimentConfig::default();
+        scenario.scenario_id = "train-base-d7-i7".into();
+        scenario.seeds.clear();
+        let baseline = scenario.plan_json("exp");
+        assert_eq!(baseline["scenario"]["id"], "train-base-d7-i7");
+        assert!(baseline.get("demand_seed").is_none(), "{baseline}");
+
+        scenario.demand_seed.clear();
+        assert!(
+            scenario.validate().is_ok(),
+            "场景模式不得校验不进入计划的需求种子"
+        );
+        assert_eq!(scenario.plan_json("exp"), baseline, "空表单需求种子不改变场景计划");
+
+        scenario.demand_seed = "not-a-seed".into();
+        assert!(scenario.validate().is_ok(), "场景模式应忽略非法残留需求种子");
+        assert_eq!(scenario.plan_json("exp"), baseline, "非法残留也不改变场景计划");
+        let launch = build_launch(&scenario, 1).expect("非法表单需求种子不得阻断场景启动");
+        let built: Value = serde_json::from_str(&launch.plan_json).unwrap();
+        assert!(built.get("demand_seed").is_none(), "{built}");
+
+        let mut demands = scenario.clone();
+        demands.scenario_id.clear();
+        demands.seeds = vec!["default".into()];
+        demands.demand_seed.clear();
+        let err = demands.validate().unwrap_err();
+        assert!(err.contains("需求种子须为"), "{err}");
+        demands.demand_seed = "not-a-seed".into();
+        assert!(demands.validate().is_err(), "普通需求模式仍拒绝非法需求种子");
+
+        demands.demand_seed = "default".into();
+        demands.validate().unwrap();
+        let default_plan = demands.plan_json("exp");
+        assert_eq!(default_plan["demand_seed"], "default");
+        demands.demand_seed = "0".into();
+        demands.validate().unwrap();
+        let zero_plan = demands.plan_json("exp");
+        assert_eq!(zero_plan["demand_seed"], "0");
+        assert_ne!(default_plan, zero_plan, "合法 0 与 default 必须保留区别");
+    }
+
+    #[test]
     fn client_and_demand_seeds_are_validated_and_planned() {
         let mut config = ExperimentConfig::default();
         assert_eq!(config.plan_json("e")["client_seed"], 42);
