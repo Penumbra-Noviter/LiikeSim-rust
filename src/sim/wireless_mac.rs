@@ -420,6 +420,9 @@ pub(super) struct WirelessMacControl {
     /// 测试观察：实际派发顺序 `(time, node_id, kind)`（仅测试构建记录）。
     #[cfg(test)]
     trace: Vec<(f64, String, EventKind)>,
+    /// 通信事件时钟当前时刻（`CommClock.currentTime`）：最近一次被派发事件的事件时刻；
+    /// 无事件时保持 0.0，`reset()` 重建自动清零。与交通时钟独立。
+    last_event_time: f64,
     /// 共享信道状态（活跃传输表、阴影缓存、失败原因计数）。
     channel: ChannelState,
     /// 应用层异步动作 outbox（`Simulator::advance_wireless_mac_events` 在步末排空）。
@@ -448,6 +451,7 @@ impl WirelessMacControl {
             dropped_events: 0,
             #[cfg(test)]
             trace: Vec::new(),
+            last_event_time: 0.0,
             channel: ChannelState::default(),
             app_actions: Vec::new(),
             bsm_snapshots: BTreeMap::new(),
@@ -459,6 +463,11 @@ impl WirelessMacControl {
     /// 是否处于 `phy_mac` 模式（步内热路径上的唯一开关判定；`Ideal`/`Phy` 恒 false）。
     pub(super) fn is_active(&self) -> bool {
         self.mode == WirelessMode::PhyMac
+    }
+
+    /// 最近一次通信事件时刻（`CommClock.getLastEventTime()` 等价）；无事件时为 0.0。
+    pub(super) fn last_event_time(&self) -> f64 {
+        self.last_event_time
     }
 
     /// 独立均匀数 `[0, 1)`（`super::lcg` 原始值；同 Java `Math.random()` 半开区间）。
@@ -582,6 +591,8 @@ impl WirelessMacControl {
             }
             let ((time, _order), event) = self.events.pop_first().expect("checked non-empty");
             let time = time.0;
+            // `CommClock.runUntil:28`：先更新事件时钟，再 cleanup/task（alive 失败也更新）。
+            self.last_event_time = time;
             // `CommClock.runUntil:28`：每个事件任务前执行 `ChannelManager.cleanupAll(currentTime)`
             // （淘汰 `endTime < now` 的活跃传输；`endTime` 是发送者发送结束时刻）。
             self.cleanup_channel(time);

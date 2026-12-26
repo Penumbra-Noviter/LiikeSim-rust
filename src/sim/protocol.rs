@@ -294,6 +294,19 @@ impl Simulator {
         self.signals.intersections()
     }
 
+    /// 最近一次通信事件时刻（原版 `CommClock.getLastEventTime()` 语义，与交通时钟分离）：
+    /// `phy_mac`/`phy` 取各自通信事件时钟（无事件时 0.0，重启重建清零）；`ideal` 无独立
+    /// 事件时钟，沿用交通时刻。
+    pub(crate) fn protocol_last_event_time(&self) -> f64 {
+        if self.wireless_mac.is_active() {
+            self.wireless_mac.last_event_time()
+        } else if self.wireless.is_phy() {
+            self.wireless.last_event_time()
+        } else {
+            self.current_time()
+        }
+    }
+
     pub(crate) fn protocol_signal_apply_phase(
         &mut self,
         id: i32,

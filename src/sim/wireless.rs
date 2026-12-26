@@ -224,6 +224,8 @@ pub(super) struct WirelessControl {
     pending_vsl: Vec<PendingVsl>,
     next_order: u64,
     shadow_cache: ShadowingCache,
+    /// 最近一次被派发到达事件的时刻（`CommClock.currentTime` 等价）；无事件时 0.0。
+    last_event_time: f64,
 }
 
 impl WirelessControl {
@@ -235,7 +237,13 @@ impl WirelessControl {
             pending_vsl: Vec::new(),
             next_order: 0,
             shadow_cache: ShadowingCache::default(),
+            last_event_time: 0.0,
         }
+    }
+
+    /// 最近一次通信事件时刻（`CommClock.getLastEventTime()` 等价）；无事件时为 0.0。
+    pub(super) fn last_event_time(&self) -> f64 {
+        self.last_event_time
     }
 
     /// 当前模式。
@@ -385,6 +393,8 @@ impl WirelessControl {
         if due == 0 {
             return Vec::new();
         }
+        let last_arrive = self.pending[due - 1].arrive;
+        self.last_event_time = self.last_event_time.max(last_arrive);
         self.pending.drain(..due).map(|p| p.bsm).collect()
     }
 
@@ -402,6 +412,8 @@ impl WirelessControl {
         if due == 0 {
             return Vec::new();
         }
+        let last_arrive = self.pending_vsl[due - 1].arrive;
+        self.last_event_time = self.last_event_time.max(last_arrive);
         self.pending_vsl.drain(..due).collect()
     }
 

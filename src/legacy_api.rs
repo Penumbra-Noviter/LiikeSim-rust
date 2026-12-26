@@ -235,7 +235,7 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
 
     let mut out = serde_json::Map::new();
     out.insert("rsuId".into(), rsu_id.into());
-    out.insert("lastEventTimeSeconds".into(), sim.current_time().into());
+    out.insert("lastEventTimeSeconds".into(), sim.protocol_last_event_time().into());
     out.insert("firstAvailableSequence".into(), first_available.into());
     out.insert("nextSequence".into(), next_seq.into());
     // truncated = 请求起点之前的记录已被缓存淘汰（原版 `afterSequence < firstSequence - 1`）
@@ -302,7 +302,7 @@ mod tests {
     use super::*;
     use crate::network::{LaneInfo, Network, Road, Rsu};
     use crate::result_api::test_support::TempDir;
-    use crate::sim::{Bsm, Simulator};
+    use crate::sim::{Bsm, Landing, SimConfig, Simulator, VehicleParams, WirelessMode};
 
     fn net_with_rsu_and_accel_lane() -> Network {
         let mut net = Network::default();
@@ -583,6 +583,53 @@ mod tests {
             call(serde_json::json!({"rsuId":"RSU_1","afterSequence":0,"attributes":[42,"nope"]})),
             "attributes中包含非字符串类型"
         );
+    }
+
+    /// 最近通信事件时刻：phy_mac 与交通时钟分离；无事件为 0.0，已有事件取事件时钟，
+    /// 重启后事件时钟清回 0.0。
+    #[test]
+    fn bsm_last_event_time_uses_comm_clock_not_traffic_clock() {
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::PhyMac;
+        let mut net = net_with_rsu_and_accel_lane();
+        net.end_time = 60.0;
+        let mut sim = Simulator::new_with_config(net, 0.1, &cfg);
+        let mut params = VehicleParams::default();
+        params.load_obu = true;
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(3, 1, 10.0));
+        let tmp = TempDir::new("legacy_comm_clock");
+        let state = std::sync::Arc::new(ServerState::new(sim, tmp.path()));
+
+        // 无事件：交通时刻已推进，但通信事件时钟仍为初始 0.0。
+        state.test_sim().set_test_time(5.0);
+        let idle = bsm_response(&state, 0);
+        assert_eq!(idle["lastEventTimeSeconds"], 0.0, "无事件时不得回交通时钟");
+        assert_eq!(ask(&state, "getSimulationTime", "{}").as_deref(), Some("5.0000"));
+
+        // 重启清事件时钟并重新跑出事件：已有事件时取最近事件时刻，与交通时钟错开。
+        state.reset_round();
+        for _ in 0..30 {
+            state.step_and_record();
+        }
+        let response = bsm_response(&state, 0);
+        let last_event = response["lastEventTimeSeconds"].as_f64().expect("数值");
+        let traffic_time = state.test_sim().current_time();
+        assert!(last_event > 0.0, "跑过事件后事件时钟必须前进：{last_event}");
+        assert!(
+            last_event > traffic_time,
+            "事件时钟按 current_time+dt 窗口推进，必须与交通时钟分离：event={last_event} traffic={traffic_time}"
+        );
+        assert_eq!(
+            last_event,
+            state.test_sim().protocol_last_event_time(),
+            "响应字段与通信事件时钟同源"
+        );
+
+        // 重启后事件时钟回到 0.0；即使交通时刻又被手动推进也不回退成交通时钟。
+        state.reset_round();
+        state.test_sim().set_test_time(7.0);
+        let restarted = bsm_response(&state, 0);
+        assert_eq!(restarted["lastEventTimeSeconds"], 0.0, "重启必须清零通信事件时钟");
     }
 
     /// 游标校验：负值 / 超过末序号返回原版游标错误；0、末序号、已淘汰区间按契约处理。
