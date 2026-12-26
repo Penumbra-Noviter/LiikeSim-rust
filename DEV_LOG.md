@@ -33,7 +33,13 @@
 - **Standards**：源码扫描门禁改为代码掩码扫描——`mask_code_only`（词法掩掉 `//`/嵌套 `/* */` 注释、普通/原始/字节字符串、字符字面量；同口径改写自 `src/lib.rs::src_scan`）→ `compact_code` 去空白，门禁/自测共用；两份新测试的 `keys` 闭包去重为 `sorted_json_keys`。
 - **NIT/A1**：A1 的 `changed.families` 按 `snapshot_families!` 宏声明顺序断言为 `["nmv","car_inputs","capture_points","car_routes","transects"]`（spec/CONSENSUS 原字面数组顺序与声明顺序不一致，按 §3.1「按声明顺序输出」实现）；T-1072 变更量按 gate 同口径（`color-moved=blocks` +46/−49 ⇒ 人写 327）已与证据对齐。
 - **残余（不阻断）**：20/28 个 `CommitPolicy::DirectNone` 写入点仍由调用方手工配对草稿行（主会话另记 TECH_DEBT 候选）；`DEV_LOG.md` 超滚动提示留给收尾。
-- **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 351 passed；`cargo build --release` 无新增 warning；`python scripts/doc_sync.py --check` 通过；定向变异 2 条全红并 `git diff --exit-code` 复原（`DraftRefresh::Families` 改为仅差分命中时刷新 → 等值导入与 RSU 接任两条新测试红、A6 仍绿；`mask_code_only` 跳过 `//` → 掩码自测红）；实测原始 `+461/−106`（`-w` 455/100，color-moved `+1/−1` ⇒ 人写 553）见证据。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 351 passed；`cargo build --release` 无新增 warning；`python scripts/doc_sync.py --check` 通过；定向变异 2 条全红并 `git diff --exit-code` 复原（`DraftRefresh::Families` 改为仅差分命中时刷新 → 等值导入与 RSU 接任两条新测试红、A6 仍绿；`mask_code_only` 跳过 `//` → 掩码自测红）；gate 口径变更量：原始 `+461/−106`（`-w` +455/−100；color-moved 搬移 +1/−1 ⇒ 人写 +454/−99 = 553）见证据。
+
+**收尾验收**（HEAD `ba3f985`；证据 `.scratch/arch-deepen-20261226/c3/evidence/`）
+- 期末四轴 code review：首轮 **需修 Critical**（`FamiliesOverwrite` 以模型 DTO 差分驱动，显式替换产生等值 DTO 时 pending 草稿不被覆盖 → 导入被静默回退）→ 修复轮 1（`ba3f985`）→ 复审 **通过（无需继续修改）**；全部 🟡 落地（Overwrite 无条件重建 + 等值/RSU 接任回归、源码门禁掩码注释/字符串、`cfg_attr` 替代裸 allow、B1 矩阵补 SignalTiming 三命令、D6 记档）。
+- 主树全量：`cargo test --manifest-path gui/Cargo.toml --release` = 351 passed；GUI release 构建干净（1 条既有 `SignalTimingRow` 提示）；`gui_smoke_check.py` 真实窗口通过（`ok: true`，2028 B）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `ba3f985`）：tests 1112（lib 1104 + main 7）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface 0、churn 553（HEAD=ba3f985）。
+- 债务处置：TD-308 消费完毕（T-1070/T-1072/T-1071 已入 TO-TICKETS 批次 263 归档；TECH_DEBT 处置记录新增 263 节并滚动 236 节至 `devlog/2026-12-private-history-2.md`）；期末 Architecture 残余（20/28 个 `DirectNone` 写点仍由调用方手工配对草稿行）落盘候选 **TD-312**。
 
 ## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
 
