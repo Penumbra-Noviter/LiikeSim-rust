@@ -29,8 +29,8 @@
 //! **不得**在本模块新写第 N 份数值格式。
 //!
 //! 为什么容器放在这里而不是仿真器里：`src/sim.rs` 零 diff 是 G1 结构性护栏
-//! （`spec.md` §4.2 / §8.1）—— 记账是**服务端构造期持有的只读观察者**，
-//! 仿真器的字段、构造函数、`step()` 一个字都不动。
+//! （`spec.md` §4.2 / §8.1）—— 记账是回合 owner（`crate::sim_round::SimRound`，
+//! `src/sim_round.rs`）持有的只读观察者，仿真器的字段、构造函数、`step()` 一个字都不动。
 
 use std::collections::BTreeMap;
 
@@ -86,12 +86,15 @@ pub struct QueueRow {
 
 /// 结果记账的**只读观察者**（spec §4.2）：两张表，按步无条件入账。
 ///
-/// 生命周期由服务端状态（`server::ServerState`）持有；每次 `start` / `simulationRestart`
-/// 都清空（`spec.md` §4.2「清零」）。原版的泄漏（`clear()` 不清 `carTrajectoryMap`）
-/// **不复刻**（`CONSENSUS.md` D7(a)）。
+/// 生命周期由回合 owner `crate::sim_round::SimRound` 持有：服务端
+/// `server_state::ServerState` 与 GUI `WorkerCore` 各持一个实例（观察者随 owner 构造）。
+/// `start` / `simulationRestart` / GUI `reset` / `load_network` 都清空它
+/// （分别经 `SimRound::reset` / `SimRound::replace_sim`；`spec.md` §4.2「清零」）。
+/// 原版的泄漏（`clear()` 不清 `carTrajectoryMap`）**不复刻**（`CONSENSUS.md` D7(a)）。
 ///
-/// 入账的唯一生产入口是 [`ResultRecorder::record_step`]（`server::dispatch` 的
-/// `simulationStep` 臂每步调用一次）；`push_*` 是它的构件，也是单测的注入口。
+/// 入账的唯一生产入口是 `SimRound::step_and_record`（内部每步调用一次
+/// [`ResultRecorder::record_step`]；socket `simulationStep` 与 GUI 步进入口都经它）；
+/// `push_*` 是它的构件，也是单测的注入口。
 #[derive(Default)]
 pub struct ResultRecorder {
     /// 轨迹表：`车辆编号 → 该车的有序采样序列`（原版 `carTrajectoryMap`）。
@@ -135,8 +138,9 @@ impl ResultRecorder {
     }
 
     /// **每步记账**：把这一步的在网车辆全部采样进轨迹表、把每条信控车道的排队长度
-    /// 追加进队列表。调用点是 socket 路径的 `simulationStep` 臂（`server::dispatch`），
-    /// **每步无条件调用** —— 而不是「命令调用时才快照」（`CONSENSUS.md` D3b / `spec.md` §4.2）。
+    /// 追加进队列表。调用点唯一是 `SimRound::step_and_record`（socket `simulationStep`
+    /// 与 GUI 步进入口都经它），**每步无条件调用** —— 而不是「命令调用时才快照」
+    /// （`CONSENSUS.md` D3b / `spec.md` §4.2）。
     /// 原版顺序是「每步 `vehicleCalculate` → 统计 → 轨迹」（`SimulationScene.simulationStep:157`），
     /// 故这里取的是**本步位移之后**的在网车状态。
     ///

@@ -230,7 +230,11 @@ src/
   server.rs      socket 传输层（accept loop、请求行帧 seam `read_request_line`：读时限/64 KiB 行上限/UTF-8、
                  响应写帧、`serve`）；调试请求日志 `LIIKESIM_LOG_REQ=1` 写进程 CWD 下 `_req.log`（相对路径，
                  不硬编码；批次 144 / TD-218）
-  server_state.rs 服务端共享状态（`ServerState`：仿真内核锁 + 结果记账观察者 + 构造期落盘目录）
+  server_state.rs 服务端共享状态外壳（`ServerState`：`result_dir` + 回合 owner `SimRound`；
+                  `with_sim`/`with_recorder`/`with_recorder_dir`/`reset_round`/`step_and_record` 全为委托）
+  sim_round.rs    仿真回合生命周期唯一 owner（`SimRound`：`Mutex<Simulator>` + `Mutex<ResultRecorder>`；
+                  `step_and_record` 每步恰记一次、`reset` 同清、`replace_sim` 换内核清账、`export_results`
+                  经 `result_api::dispatch`；锁序 sim → recorder；服务端与 GUI 两宿主共用）
   protocol.rs    协议分派层：`Family`（10 族，`Family::ALL` 由穷尽 `match` 派生 + `claims`）、`dispatch`（JSON 解析 →
                  逐族查 `COMMANDS` 命令表 → 族入口 → 兜底串）；路由由 10 张族表派生，无手写 68 行
                  路由表（批次 128 / T-128G / T-128H）；

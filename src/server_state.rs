@@ -1,32 +1,35 @@
-//! 服务端共享状态：仿真内核 + 结果记账观察者 + 结果文件落盘目录。
+//! 服务端共享状态外壳：结果文件落盘目录 + 仿真回合 owner（`SimRound`）。
 //!
 //! 本模块只持有共享状态与构造期注入，不承载协议语义（语义在 `protocol.rs` /
-//! `legacy_api.rs` 与各 `*_api.rs`，传输在 `server.rs`）。
+//! `legacy_api.rs` 与各 `*_api.rs`，传输在 `server.rs`）。仿真回合的生命周期
+//! （内核步进 + 每步记账、复位、替换内核、导出）唯一由 `crate::sim_round::SimRound`
+//! 持有；本模块的每个入口只做锁作用域委托，测试 guard 出口同样委托给 owner ⇒
+//! 本模块不再有第二份回合生命周期实现。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::result::ResultRecorder;
 use crate::sim::Simulator;
+use crate::sim_round::SimRound;
 
 /// 服务端共享状态（`Arc` 只为跨连接共享，语义上是**单实例**）。
 pub(crate) type SharedState = Arc<ServerState>;
 
-/// 服务端状态：**仿真内核 + 结果记账观察者 + 结果文件落盘目录**，三者全部由构造期决定。
+/// 服务端状态：**仿真回合 owner（`SimRound`：内核 + 记账观察者）+ 结果文件落盘目录**，
+/// 全部由构造期决定。
 ///
 /// 为什么记账不放进仿真器（`spec.md` §4.2 / §8.1）：`src/sim.rs` 全批零 diff 是本批 G1 的
-/// **结构性**护栏 —— 诊断导出路径（`traj_diag`）根本不构造 `ServerState`，记账字段连存在都
+/// **结构性**护栏 —— 诊断导出路径（`traj_diag`）根本不构造回合 owner，记账字段连存在都
 /// 谈不上，比「靠一个 `Option::None` 关掉」更不容易随重构漂移；`Simulator::new` 的既有调用点
 /// 也一个都不动。
 ///
 /// `result_dir` 是构造期值：生产是 [`result_api::DEFAULT_RESULT_DIR`]，测试注入临时目录。
 /// 它**不是**环境变量、**不是**协议参数 ⇒ 客户端参数里的任何路径键都不生效（威胁模型 R3：
-/// 写入路径只由服务端决定）。
+/// 写入路径只由服务端决定）。它不属于回合生命周期（不随复位/替换内核变化）⇒ 留在本结构。
 pub struct ServerState {
-    /// 仿真内核。单锁形态不变（既有命令全走这一把锁）；锁只经本模块方法获取。
-    sim: Mutex<Simulator>,
-    /// 结果记账的只读观察者（每步无条件入账；入账调用点在结果记录路径接线）。
-    recorder: Mutex<ResultRecorder>,
+    /// 仿真回合 owner：内核 + 结果记账观察者（生命周期动作全在 `SimRound`）。
+    round: SimRound,
     /// 结果文件落盘目录（构造期决定，见类型文档）。
     result_dir: PathBuf,
 }
@@ -34,29 +37,26 @@ pub struct ServerState {
 impl ServerState {
     /// 构造服务端状态：`sim` 是仿真内核，`result_dir` 是结果文件落盘目录。
     ///
-    /// 观察者随本结构体一起构造（`spec.md` §4.2「由服务端在构造期持有并开启」）；
-    /// `start` / `simulationRestart` 只清空它的内容、不重建它（见 `dispatch` 的两个复位臂）。
+    /// 记账观察者随回合 owner 一起构造（`spec.md` §4.2「由服务端在构造期持有并开启」）；
+    /// `start` / `simulationRestart` 只清空它的内容、不重建它（委托 [`SimRound::reset`]）。
     pub fn new(sim: Simulator, result_dir: impl Into<PathBuf>) -> Self {
         ServerState {
-            sim: Mutex::new(sim),
-            recorder: Mutex::new(ResultRecorder::default()),
+            round: SimRound::new(sim),
             result_dir: result_dir.into(),
         }
     }
 
     /// 作用域访问仿真内核（所有实体族/legacy 读写的统一入口）。
     ///
-    /// 锁守卫只在本方法内存在，调用方拿不到 `MutexGuard`，无法带着锁跨层再取
-    /// recorder 锁 ⇒ 跨锁顺序由本模块集中持有。
+    /// 锁守卫只在 `SimRound::with_sim` 内存在，调用方拿不到 `MutexGuard`，无法带着锁跨层再取
+    /// recorder 锁 ⇒ 跨锁顺序由回合 owner 集中持有。
     pub(crate) fn with_sim<R>(&self, f: impl FnOnce(&mut Simulator) -> R) -> R {
-        let mut sim = self.sim.lock().unwrap();
-        f(&mut sim)
+        self.round.with_sim(f)
     }
 
     /// 作用域访问结果记账器（结果族命令的统一入口）。
     pub(crate) fn with_recorder<R>(&self, f: impl FnOnce(&mut ResultRecorder) -> R) -> R {
-        let mut recorder = self.recorder.lock().unwrap();
-        f(&mut recorder)
+        self.round.with_recorder(f)
     }
 
     /// 作用域访问结果记账器 + 落盘目录（结果族 dispatch 的统一入口）。
@@ -64,38 +64,30 @@ impl ServerState {
         &self,
         f: impl FnOnce(&mut ResultRecorder, &Path) -> R,
     ) -> R {
-        let mut recorder = self.recorder.lock().unwrap();
-        f(&mut recorder, &self.result_dir)
+        let dir = &self.result_dir;
+        self.with_recorder(|recorder| f(recorder, dir))
     }
 
-    /// 回合复位：清空仿真内核与结果记账（`start` / `simulationRestart` 唯一实现）。
-    ///
-    /// 两把锁不嵌套持有：先取 sim 复位并释放，再取 recorder 清空。
+    /// 回合复位：委托 [`SimRound::reset`]（`start` / `simulationRestart` 共用入口）。
     pub(crate) fn reset_round(&self) {
-        self.with_sim(|sim| sim.reset());
-        self.with_recorder(|rec| rec.clear());
+        self.round.reset();
     }
 
-    /// 推进一步并记账（`simulationStep` 唯一实现）。
-    ///
-    /// 锁序固定 **sim → recorder**：持有 sim 守卫期间取 recorder 记一步只读样本，
-    /// 与 [`Self::reset_round`] 及两个 scoped access 一起保证本模块再无第二处跨锁顺序。
+    /// 推进一步并记账：委托 [`SimRound::step_and_record`]（`simulationStep` 入口）。
     pub(crate) fn step_and_record(&self) {
-        let mut sim = self.sim.lock().unwrap();
-        sim.step();
-        self.recorder.lock().unwrap().record_step(&sim);
+        self.round.step_and_record();
     }
 
     /// 仅测试：夹具需要持有守卫跨断言断言内部字段；生产代码不可用。
     #[cfg(test)]
     pub(crate) fn test_sim(&self) -> std::sync::MutexGuard<'_, Simulator> {
-        self.sim.lock().unwrap()
+        self.round.lock_sim()
     }
 
     /// 仅测试：夹具直接检查记账器内容；生产代码不可用。
     #[cfg(test)]
     pub(crate) fn test_recorder(&self) -> std::sync::MutexGuard<'_, ResultRecorder> {
-        self.recorder.lock().unwrap()
+        self.round.lock_recorder()
     }
 }
 
@@ -104,6 +96,20 @@ mod tests {
     use super::*;
     use crate::network::Network;
     use crate::result::TrajectorySample;
+    use crate::sim::{Landing, VehicleParams};
+
+    /// 空路网上放一辆外部注入车（`record_step` 仍会为它每步留一行采样）。
+    fn state_with_one_vehicle() -> ServerState {
+        let state = ServerState::new(Simulator::new(Network::default(), 0.1), "tmp");
+        state.with_sim(|sim| {
+            sim.insert_external_vehicle(
+                "v",
+                &VehicleParams::default(),
+                Landing::on_road(1, 1, 10.0),
+            )
+        });
+        state
+    }
 
     #[test]
     fn reset_round_clears_sim_and_recorder() {
@@ -136,5 +142,49 @@ mod tests {
         state.step_and_record();
         let t = state.with_sim(|sim| sim.current_time());
         assert!((t - 0.1).abs() < 1e-9, "一步后时刻应为 0.1，实得 {t}");
+    }
+
+    /// A5：`ServerState` 的访问器与回合动作作用于同一个回合 owner（委托不得另存一份状态）。
+    ///
+    /// 判据四处：`step_and_record` 同时推进 sim 与记账；`with_sim` 里直接 `step` 只推进不记账
+    /// （「步进入口唯一」的结构前提）；`with_sim` 闭包内嵌套 `with_recorder` 读合法不死锁；
+    /// `reset_round` 同时清两侧；`with_recorder_dir` 仍带构造期 `result_dir`。
+    #[test]
+    fn server_state_accessors_and_round_share_one_owner() {
+        let state = state_with_one_vehicle();
+
+        state.step_and_record();
+        assert!((state.with_sim(|sim| sim.current_time()) - 0.1).abs() < 1e-9);
+        assert_eq!(state.with_recorder(|r| r.trajectory_row_count()), 1);
+
+        // with_sim 里直接 step 只推进一步、不自动记账（证明记账只在 step_and_record/SimRound）
+        state.with_sim(|sim| sim.step());
+        assert!((state.with_sim(|sim| sim.current_time()) - 0.2).abs() < 1e-9);
+        assert_eq!(
+            state.with_recorder(|r| r.trajectory_row_count()),
+            1,
+            "绕过回合 owner 的裸 step 不得记账"
+        );
+
+        // 嵌套读：持 sim 守卫时取 recorder（锁序 sim → recorder）必须成功
+        let (time, rows) = state.with_sim(|sim| {
+            let t = sim.current_time();
+            (t, state.with_recorder(|r| r.trajectory_row_count()))
+        });
+        assert!((time - 0.2).abs() < 1e-9);
+        assert_eq!(rows, 1);
+
+        // 落盘目录仍由构造期注入，与回合 owner 无关
+        let (empty_after_clear, dir_is_tmp) =
+            state.with_recorder_dir(|rec, dir| (rec.is_empty(), dir == Path::new("tmp")));
+        assert!(!empty_after_clear, "记账非空");
+        assert!(dir_is_tmp, "with_recorder_dir 必须仍传构造期 result_dir");
+
+        state.reset_round();
+        assert_eq!(state.with_sim(|sim| sim.current_time()), 0.0);
+        assert_eq!(state.with_sim(|sim| sim.vehicle_count()), 0);
+        assert_eq!(state.with_recorder(|r| r.trajectory_row_count()), 0);
+        assert!(state.with_recorder(|r| r.is_empty()));
+        assert!(state.with_recorder_dir(|rec, dir| rec.is_empty() && dir == Path::new("tmp")));
     }
 }

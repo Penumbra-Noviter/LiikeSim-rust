@@ -512,9 +512,9 @@ NMV 入口数值不窄化 f32（原版形参 `double`）；外部 add/move/remov
 | 项 | 契约 |
 |---|---|
 | 形态 | `ResultRecorder` = **只读观察者**，两张表：`vehicleId → 有序采样序列`（`BTreeMap<String, Vec<TrajectorySample>>`）+ 队列表（`Vec<QueueRow>`） |
-| 挂点 | **服务端在构造期**持有（`ServerState::new(sim, result_dir)`），每步后调 `record_step(&sim)`；**不进 `Simulator`** —— 仿真器的构造函数与状态字段零改动 |
+| 挂点 | **构造期注入 `SimRound`**（服务端 `ServerState::new(sim, result_dir)` 与 GUI `WorkerCore::new_with_config`），每步经 `SimRound::step_and_record` 调 `record_step(&sim)`；**不进 `Simulator`** —— 仿真器的构造函数与状态字段零改动 |
 | 时机 | 每步**步进完成之后无条件记账**（不是「命令调用后才开始记」）⇒ 第一份文件覆盖从 `start` 到调用时刻的全过程 |
-| 清零 | `start` 与 `simulationRestart` **都清空**两张表（本实现两条命令共用一个重置语义；原版 `clear()` 不清轨迹表的泄漏**不复刻** ⇒ 空场景不会写出上一局的旧数据） |
+| 清零 | `start` 与 `simulationRestart` 都经 `SimRound::reset` 清空两张表（同一复位语义；原版 `clear()` 不清轨迹表的泄漏**不复刻** ⇒ 空场景不会写出上一局的旧数据）；GUI `reset` / `load_network` 经同一 `SimRound::reset` / `SimRound::replace_sim` 清账 |
 | 诊断导出路径 | `traj_diag` **不构造** `ResultRecorder` ⇒ 结构性零影响：不分叉、不多占内存、G1 逐字节不变（不是「靠 `Option` 为 `None`」） |
 | 量级 | 默认 3700 s 约 1.6M 个每车每步采样 ⇒ 常驻约 50–80 MB（进程内，无上限、无清理，原版同构） |
 

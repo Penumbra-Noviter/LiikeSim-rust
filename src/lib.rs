@@ -34,6 +34,7 @@ pub mod server_state;
 pub mod signal;
 pub mod signal_api;
 pub mod sim;
+pub mod sim_round;
 pub mod vehicle_api;
 mod vehicle_attrs;
 

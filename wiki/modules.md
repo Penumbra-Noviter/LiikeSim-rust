@@ -45,7 +45,8 @@
 | `vehicle_api.rs` | M1 23 条命令的参数解析与响应串、`COMMANDS` 命令表驱动的 `dispatch` 唯一入口（批次 128 / T-128G）；协议文本格式化经 `proto_util` / `java_number`（不再本模块自持）；属性投影经 `pub use` 从 `vehicle_attrs` 重导出（批次 133 / T-133A，调用点零改名） | 不改仿真语义（只调 `Simulator` 公有方法与 `geom` 纯函数/段方向）；不持有属性口径 |
 | `vehicle_attrs.rs`（crate 私有，批次 133 / T-133A） | **22 个车辆属性投影的唯一实现**：`VEHICLE_ATTRS` 清单、`AttrMode`（Legacy/Strict 两种请求语义）、`Placement` 落位四元组、`attr_value` 22 分支、`vehicle_attrs(sim, v, names, mode)`；两个 adapter 共用（`vehicle_api` 的 23 条命令与 `legacy_api` 的 11 条命令）⇒ seam 真实 | 不含命令解析/dispatch；只读不写状态（只在序列化时 4 位舍入） |
 | `server.rs` | socket 传输层：accept loop、请求行帧 seam `read_request_line`（BufRead + 可注入时钟 → `LineOutcome`：64 KiB 上限、首字节前空闲超时、行完成期限、半行 EOF、非法 UTF-8）、非法 UTF-8/空行处理、响应写帧、`serve`；调试请求日志 `LIIKESIM_LOG_REQ=1` 写进程 CWD 下 `_req.log`（相对路径，不硬编码；非 `LS_*`；批次 144 / TD-218） | 不含命令语义与命令族表（协议层在 `protocol.rs` / `legacy_api.rs`）；**不再持有落盘根解析**（归 `result_api::resolve_result_dir`） |
-| `server_state.rs` | 服务端共享状态唯一持有者：`ServerState`（仿真内核锁 + 结果记账观察者 + 构造期落盘目录）与 `SharedState` 别名 | 不做协议 I/O、不解析请求、不拼响应串 |
+| `server_state.rs` | 服务端共享状态外壳：`ServerState`（结果文件落盘目录 + 回合 owner `SimRound`，构造期注入）与 `SharedState` 别名；`with_sim` / `with_recorder` / `with_recorder_dir` / `reset_round` / `step_and_record` 与测试 guard 出口全是委托（锁作用域、锁序与回合生命周期在 `sim_round.rs`） | 不做协议 I/O、不解析请求、不拼响应串、不持有第二份回合生命周期实现 |
+| `sim_round.rs` | **仿真回合生命周期唯一 owner**：`SimRound`（`Mutex<Simulator>` + `Mutex<ResultRecorder>`）：`new` / `with_sim` / `with_recorder` / `sim_mut` / `recorder_mut` + 四个生命周期动作 `step_and_record`（每步恰一次 `record_step`，锁序 sim → recorder）、`reset`（先 sim 复位释放再 recorder 清空）、`replace_sim`（换内核 + 清账）、`export_results`（锁 recorder 经 `result_api::dispatch("showSimulationResult", …)` 落盘）；两个宿主（`server_state::ServerState` 与 GUI `WorkerCore`）各持一个实例 | 不做协议路由/参数解析/响应文本装配（协议层在 `protocol.rs` / `result_api.rs`）；不含 GUI 的 `seq`/`epoch`/`playing`/`speed`/`finished`/调度；`with_sim` 闭包里直接 `step()` 不由类型禁止（I1 靠生产调用点唯一 + 结构守卫测试） |
 | `protocol.rs` | 协议分派层：`Family`（10 族，`Family::ALL` 由穷尽 `match` 派生 + `claims`）、`dispatch`（JSON 解析 → 逐族查 `COMMANDS` 命令表 → 族入口 → 兜底串）；路由由 10 张族表派生，无手写 68 行路由表（批次 128 / T-128G / T-128H）；**失败串契约清单的唯一 owner**（测试期 `EXPECTED_PREFIXES` + `Family::prefix_table`，与各族 `PREFIXES` 并集双向相等；批次 140 / TD-214）；**生产段失败串字面量统一守卫**（9 族 + 本文件；批次 140 T-140C） | 不含传输 I/O、不含各命令语义实现、不持有仿真状态；前缀文本本身仍归各族，本模块只持有「契约清单」 |
 | `legacy_api.rs` | legacy 族 11 条命令（回合/时钟/RSU/车辆快照）的参数解析、状态操作与响应串、`COMMANDS` 命令表驱动的 `dispatch`（批次 128 / T-128H）；`setRsuSpeedLimit` 只做参数/锁适配（校验与四条文案委托主库 seam `sim::rsu_set_speed_limit`，TD-247）、`getRsuReceivedBsms` 属性/游标/truncated、legacy 车辆属性装配；**失败串前缀唯一组织点** `mod prefix`（`REQUEST` + `RSU_SET_SPEED`（再导出主库常量）+ `PREFIXES` 表；批次 140 / TD-214） | 不做传输 I/O；只调 `Simulator` 公有方法与 `vehicle_api::vehicle_attrs` |
 | `lane_state.rs` | M3 车道动态覆盖层的**唯一存储**（`LaneOverlay`）与三个惰性访问器：`speed_limit` / `is_open` / `is_banned`；`reset()` 清空 | 不做协议 I/O、不拼响应串、不改 `Network`（旁挂）、不复制 XML 默认值 |
@@ -69,7 +70,10 @@
 
 依赖方向单向：`main → server → protocol → {legacy_api, result_api, vehicle_api, signal_api, road_api, lane_api, detector_api, obstacle_api, people_api, nmv_api} → {geom, signal, lane_state, detector, obstacle, people, proto_util} → network`，其中 `server` / `protocol` / `legacy_api` 共享 `server_state::ServerState`；`server → result_api` 另有直连边（`serve` 调 `result_api::resolve_result_dir`，批次 144）；
 `result`（记账容器）**在 `server` 与 `sim` 之间**：它依赖 `sim`（只读 `&Simulator`）与 `geom` / `proto_util`，
-`result_api` 依赖 `result`，二者都不反过来被 `sim` 依赖（同「协议层调内核」方向）。
+`result_api` 依赖 `result`，二者都不反过来被 `sim` 依赖（同「协议层调内核」方向）；
+`sim_round`（回合生命周期 owner）依赖 `sim`（内核）、`result`（记账容器）与 `result_api::dispatch`（导出），
+依赖方向 `server_state → sim_round → {sim, result, result_api}`；`sim_round` 不依赖协议层/传输层，
+GUI crate 的 `controller` 也直接依赖 `sim_round`（两个宿主共用同一 owner），无环；
 `obstacle.rs` / `detector.rs` / `people.rs` 同层：**内核（`sim`）依赖它们、它们不依赖内核**（`rock_polygon` 只收 `&mut u64` 种子，
 LCG 本身是 `sim::lcg` 的 `pub(crate)` 单份实现）⇒ 无环；`obstacle_api` / `people_api` 才是反向依赖 `sim` 的那一层。
 `network.rs` 与 `geom.rs` **不依赖任何上层模块**（`geom` 只依赖 `network` 的类型）；

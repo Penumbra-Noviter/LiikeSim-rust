@@ -57,7 +57,9 @@ fn start(_params: &Value, state: &ServerState) -> String {
 /// 每步**无条件**记账（`CONSENSUS.md` D3b / `spec.md` §4.2）：采样点在本步 `step()` 返回之后
 /// （原版顺序：`vehicleCalculate` → 统计 → 轨迹）。记账是**只读观察**：
 /// `ResultRecorder::record_step` 只读 `&Simulator`，不写仿真器任何字段
-/// （`src/sim.rs` 全批零 diff）。锁序固定 sim → recorder（全文件同序 ⇒ 不会死锁）。
+/// （`src/sim.rs` 全批零 diff）。锁序（sim → recorder）与「每步恰好一次记账」唯一由
+/// `crate::sim_round::SimRound::step_and_record` 持有；本函数只做参数与响应文本装配
+/// （`state.step_and_record()` 委托回 owner）。
 fn simulation_step(_params: &Value, state: &ServerState) -> String {
     state.step_and_record();
     "仿真步进成功".to_string()

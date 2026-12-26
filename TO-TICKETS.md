@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1076 | 仿真回合生命周期单一 owner `SimRound` + ServerState 委托 + 文档 | 🔄 进行中 | TD-310 / 架构审查 C5（中） | 内核/服务端 |
 | T-1077 | GUI `WorkerCore` 接入 `SimRound` 回合 owner + GUI 不变量测试 | 🔄 进行中 | TD-310 / 架构审查 C5（中） | GUI/控制器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
@@ -22,6 +21,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 265（2026-12-26）—— C5 仿真回合生命周期单一 owner（`SimRound`）（架构审查候选 5）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1076 | 新增 `src/sim_round.rs`（`SimRound`：`Mutex<Simulator>` + `Mutex<ResultRecorder>`；`step_and_record` 每步恰记一次、`reset` 同清、`replace_sim` 换内核清账、`export_results` 经 `result_api::dispatch`；锁序 sim → recorder）+ `ServerState` 变薄委托（签名逐字保持、零调用点改动）+ `result.rs`/`server_state.rs`/`legacy_api.rs`/`wiki/*` 文档真实化；A1–A8 主库测试（lib 1104→1114）+ 5 条定向突变红证；提交见 `git log --grep T-1076` |
 
 ### 批次 264（2026-12-26）—— C4 编辑事务 seam（架构审查候选 4）
 

@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 265（2026-12-26）—— C5 仿真回合生命周期单一 owner（`SimRound`）
+
+基线 `ea94501`（立项 T-1076/T-1077）；提交见 `git log --grep T-1076`。
+
+**T-1076 实现**
+- 新增 `src/sim_round.rs`（`pub mod sim_round;`）：`SimRound { sim: Mutex<Simulator>, recorder: Mutex<ResultRecorder> }` —— 仿真回合生命周期唯一 owner：`new` / `with_sim` / `with_recorder` / `sim_mut` / `recorder_mut` / `step_and_record`（每步恰一次 `record_step`，锁序 sim → recorder）/ `reset`（先 sim 复位释放再 recorder 清空，不嵌套）/ `replace_sim`（换内核 + 清账，调用方先完成全部可失败步骤）/ `export_results`（只锁 recorder，经 `result_api::dispatch("showSimulationResult", {})`）；`#[cfg(test)] pub(crate) lock_sim`/`lock_recorder` 供宿主保持既有测试 guard 签名。
+- `src/server_state.rs`：`ServerState { round: SimRound, result_dir: PathBuf }`；`new/with_sim/with_recorder/with_recorder_dir/reset_round/step_and_record/test_sim/test_recorder` 签名逐字保持、全部委托 owner（`with_recorder_dir` 经本模块 `with_recorder` 再委托，`result_dir` 仍留 `ServerState`）；零调用点改动、无需 `API-SURFACE` 声明。
+- 文档真实化：`src/result.rs`（生命周期/入账入口/挂点）、`src/server_state.rs`、`src/legacy_api.rs` 注释、`wiki/modules.md`（`sim_round.rs` 新行 + 依赖方向）、`wiki/file-tree.md`、`wiki/socket-api.md`（挂点/清零）；`doc_sync --write` 重算 `CODE_WIKI.md`/`wiki/test-list.md` 机械标记。
+- **T-1076 测试**（主库 lib 1104 → 1114，+10）：`step_and_record_advances_sim_once_and_records_exactly_once`（A1）、`step_and_record_without_vehicles_advances_time_and_records_nothing`、`reset_clears_sim_and_recorder_together_and_again_records_from_one`（A2）、`replace_sim_swaps_kernel_and_clears_recorder`（A3）、`export_results_writes_files_from_current_recorder_through_result_api`（A4）、`export_results_keeps_success_text_when_target_dir_is_unusable`、`sim_mut_and_recorder_mut_borrow_kernel_and_recorder_directly`、`production_step_calls_only_go_through_round_owner`（A6：`src_scan::code_only` 掩码 + `#[cfg(test)]`+`mod tests` 行对切生产段，`server_state.rs`/`legacy_api.rs`/`protocol.rs` 计 0、`sim_round.rs` 恰 1+1；豁免 `src/sim/**`/`src/bin/**`/`lib.rs`/`main.rs`/`gui/**`）、`concurrent_step_and_record_with_recorder_reads_does_not_deadlock`（A7：`SimRound: Send + Sync`，200 步并发 + 嵌套读 + 并发导出）；`server_state.rs` 新增 `server_state_accessors_and_round_share_one_owner`（A5；两条既有测试断言未改）。A6 的 `gui/src/controller.rs` 整文件条款按票面文件范围（不改 GUI）顺延到 T-1077。
+- **T-1076 验证**：`cargo build --release` 0 warning；`cargo test --release` lib 1114 passed（+10）/ main 7 passed / doc 1 passed；定向突变 5 条全红并复原（双记 → A1/A2/A3/A4/A6/A7 7 红；删 `record_step` → 同 7 红；`reset` 只清 sim → A2/A4/`reset_round_clears_sim_and_recorder`/A5 4 红；`replace_sim` 不清账 → A3 红；`ServerState::step_and_record` 绕过委托手写 step+record → A6 红）；`src/sim.rs` 零 diff（SHA256 `58471914…C71A`）；`proto_smoke` 211/211；`gate --full --only g1,corpora` G1 `447232A8…0EAB` / 89,437,420 B + 语料 7/7；`doc_sync --check` 通过；证据 `.scratch/arch-deepen-20261226/c5/evidence/T-1076.md`。
+- **变更量**：实测 `+707/−61`（`-w` 同；机械 20 = `doc_sync` 派生的 `CODE_WIKI.md`/`wiki/test-list.md` 标记；`color-moved=blocks` 搬移 14/14 ⇒ 人写 `+682/−38 = 720 ≤ 1000`）。超预估：`+682/−38` 实测 vs `+390/−110` 预估（新增 1.75× / 删除 0.35×），原因：`sim_round.rs` 9 条测试（含 200 步并发、导出文件断言、源码词法掩码扫描）约 430 行超预估约 170 行；`server_state.rs` 旧文档改写而非删除 + 新 A5 测试 44 行 ⇒ 删除侧少约 40 行。
+
 ## 批次 264（2026-12-26）—— C4 编辑事务 seam（undo/rollback/persist 单一入口，架构审查候选 4）
 
 基线 `c67ad0f`（master 含 C3 收尾与 T-1073/T-1074 立项）；提交见 `git log --grep T-1073`（T-1074 见其 commit）。
