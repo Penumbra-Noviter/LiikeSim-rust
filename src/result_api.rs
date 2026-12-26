@@ -256,6 +256,16 @@ fn show_simulation_result(recorder: &ResultRecorder, result_dir: &Path) -> Strin
     SUCCESS_TEXT.to_string()
 }
 
+/// 常量命令 `showSimulationResult` 的无 `Option` 入口：与表内 handler 走同一 [`show_simulation_result`]。
+///
+/// 命令名是编译期常量且已注册，故不暴露「未认领」分支；`SimRound::export_results` 用此入口。
+pub(crate) fn show_simulation_result_output(
+    recorder: &mut ResultRecorder,
+    result_dir: &Path,
+) -> String {
+    show_simulation_result(recorder, result_dir)
+}
+
 /// 把一份结果文件写到 `dir` 下。成功回 `Some(路径)`，**任何** IO 失败回 `None`。
 ///
 /// 错误处理口径（R1/R2，`spec.md` §4.7）：

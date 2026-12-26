@@ -113,18 +113,18 @@ fn step_batch_steps_n_times_builds_one_frame_and_stops_at_end_time() {
     let _ = std::fs::remove_file(&path);
     net.end_time = 0.0; // 不自动停
     let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     assert!(core.step_batch(0).is_none(), "0 步不构建帧");
     let frame = core.step_batch(5).expect("5 步一帧");
     assert_eq!(frame.state.seq, 5, "seq 是物理步计数");
     assert_eq!(frame.view.seq, 5, "帧视图携带最终 seq");
     assert!((frame.state.sim_time - 0.5).abs() < 1e-9, "5 步 × 0.1 s");
     assert_eq!(
-        core.recorder_for_test().trajectory_row_count(),
+        core.with_recorder_for_test(|r| r.trajectory_row_count()),
         5,
         "每步仍记账一次（不是每帧一次）"
     );
@@ -967,43 +967,43 @@ fn control_people_add_is_pending_and_visible_after_step() {
 #[test]
 fn step_records_trajectory_and_clear_on_reset_and_load() {
     let mut core = minimal_core("record");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let frame = core.step_once().expect("step");
     assert_eq!(frame.state.seq, 1);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
-    assert!(core.recorder_for_test().queue_csv_text().starts_with("时间,路段编号,车道编号,排队长度\r\n"));
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1);
+    assert!(core.with_recorder_for_test(|r| r.queue_csv_text()).starts_with("时间,路段编号,车道编号,排队长度\r\n"));
 
     let (static_view, reset_frame) = core.reset();
     assert_eq!(static_view.schema_version, reset_frame.view.schema_version);
     assert_eq!(reset_frame.state.seq, 0);
-    assert!(core.recorder_for_test().is_empty(), "reset 必须清空记账");
+    assert!(core.with_recorder_for_test(|r| r.is_empty()), "reset 必须清空记账");
 
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v2",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     core.step_once().expect("step");
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1);
     let path = temp_network("record_load");
     let (_, loaded) = core.load_network(&path).expect("load");
     let _ = std::fs::remove_file(&path);
     assert_eq!(loaded.state.seq, 0);
-    assert!(core.recorder_for_test().is_empty(), "load_network 必须清空记账");
+    assert!(core.with_recorder_for_test(|r| r.is_empty()), "load_network 必须清空记账");
 }
 
 #[test]
 fn export_results_uses_show_simulation_result_and_reports_new_files() {
     let mut core = minimal_core("export");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     core.step_once().expect("step1");
     core.step_once().expect("step2");
     let before = core.state();
@@ -1059,8 +1059,8 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
     assert_eq!(traj_lines[0], "simTime,vehicleId,x,y,z,radian,speed");
     assert_eq!(traj_lines.len(), 3, "表头 + 2 步 × 1 车");
     assert!(traj_lines.iter().skip(1).all(|l| l.split(',').nth(1) == Some("v1")));
-    assert_eq!(queue_text, core.recorder_for_test().queue_csv_text(), "队列文件与 record_step 记账逐字节同源");
-    assert_eq!(traj_text, core.recorder_for_test().trajectory_csv_text(), "轨迹文件与 record_step 记账逐字节同源");
+    assert_eq!(queue_text, core.with_recorder_for_test(|r| r.queue_csv_text()), "队列文件与 record_step 记账逐字节同源");
+    assert_eq!(traj_text, core.with_recorder_for_test(|r| r.trajectory_csv_text()), "轨迹文件与 record_step 记账逐字节同源");
 
     // 第二次导出只报新增的两个文件（旧文件不在 files 里）。
     let second = core.export_results(&dir, before.epoch, before.seq);
@@ -1090,11 +1090,11 @@ fn export_results_uses_show_simulation_result_and_reports_new_files() {
 #[test]
 fn refresh_results_returns_snapshot_without_advancing_simulation() {
     let mut core = minimal_core("refresh");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     core.step_once().expect("step");
     let before = core.state();
     let (events, shutdown) = apply_command(&mut core, SimCommand::RefreshResults);
@@ -1140,21 +1140,21 @@ fn nmv_runtime_binds_only_when_inputs_nonempty_and_advances_with_steps() {
 #[test]
 fn advance_steps_records_one_row_per_step_through_shared_round_owner() {
     let mut core = minimal_core("b1_advance");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     assert_eq!(core.advance_steps(4), 4, "应实际推进 4 步");
     assert_eq!(core.seq(), 4);
     assert!((core.state().sim_time - 0.4).abs() < 1e-9, "4 × 0.1 s");
     assert_eq!(
-        core.recorder_for_test().trajectory_row_count(),
+        core.with_recorder_for_test(|r| r.trajectory_row_count()),
         4,
         "每步恰记一行（不是每批一行）"
     );
     assert_eq!(
-        core.recorder_for_test().queue_csv_text(),
+        core.with_recorder_for_test(|r| r.queue_csv_text()),
         "时间,路段编号,车道编号,排队长度\r\n",
         "无信控车道 ⇒ 队列 CSV 仅表头"
     );
@@ -1162,20 +1162,20 @@ fn advance_steps_records_one_row_per_step_through_shared_round_owner() {
     let frame = core.step_once().expect("再单步");
     assert_eq!(frame.state.seq, 5);
     assert_eq!(core.seq(), 5);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 5);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 5);
 }
 
 #[test]
 fn reset_and_load_clear_round_recorder_through_shared_owner() {
     let mut core = minimal_core("b2_reset_load");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = core.step_once();
     let _ = core.step_once();
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 2, "步进 2 次已记账");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 2, "步进 2 次已记账");
     core.set_playing(true);
 
     let (_, reset_frame) = core.reset();
@@ -1186,17 +1186,17 @@ fn reset_and_load_clear_round_recorder_through_shared_owner() {
     assert_eq!(reset_frame.state.seq, 0);
     assert_eq!(core.state().sim_time, 0.0, "reset 后内核时钟归零");
     assert!(
-        core.recorder_for_test().is_empty(),
+        core.with_recorder_for_test(|r| r.is_empty()),
         "reset 必须经同一回合 owner 清空记账"
     );
 
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v2",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = core.step_once().expect("reset 后单步");
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1, "新一局只记 1 行");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1, "新一局只记 1 行");
 
     let alt = temp_network_with("b2_alt", ALT_XML);
     let (_, loaded) = core.load_network(&alt).expect("加载备用路网");
@@ -1205,7 +1205,7 @@ fn reset_and_load_clear_round_recorder_through_shared_owner() {
     assert_eq!(core.seq(), 0, "load_network 成功 seq 归零");
     assert_eq!(loaded.state.seq, 0);
     assert!(
-        core.recorder_for_test().is_empty(),
+        core.with_recorder_for_test(|r| r.is_empty()),
         "load_network 必须经同一回合 owner 清空记账"
     );
     assert_eq!(core.state().sim_time, 0.0);
@@ -1215,14 +1215,14 @@ fn reset_and_load_clear_round_recorder_through_shared_owner() {
 #[test]
 fn load_network_failure_leaves_sim_recorder_epoch_and_seq_untouched() {
     let mut core = minimal_core("b3_load_fail");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = core.step_once();
     let _ = core.step_once();
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 2);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 2);
     let before = core.state();
 
     // 非法内容（非路网文本）：解析失败必须发生在 replace_sim 之前
@@ -1238,7 +1238,7 @@ fn load_network_failure_leaves_sim_recorder_epoch_and_seq_untouched() {
     assert_eq!(core.epoch(), before.epoch);
     assert_eq!(core.seq(), before.seq);
     assert_eq!(
-        core.recorder_for_test().trajectory_row_count(),
+        core.with_recorder_for_test(|r| r.trajectory_row_count()),
         2,
         "失败不得清空或改动 recorder"
     );
@@ -1246,7 +1246,7 @@ fn load_network_failure_leaves_sim_recorder_epoch_and_seq_untouched() {
 
     let next = core.step_once().expect("失败后仍可推进");
     assert_eq!(next.state.seq, before.seq + 1);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 3, "仍按每步记账");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 3, "仍按每步记账");
 }
 
 #[test]
@@ -1256,11 +1256,11 @@ fn finished_boundary_records_exactly_the_final_step() {
     let _ = std::fs::remove_file(&path);
     net.end_time = 0.3;
     let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     core.set_playing(true);
 
     assert_eq!(
@@ -1273,26 +1273,26 @@ fn finished_boundary_records_exactly_the_final_step() {
     assert!(!core.playing(), "到达 end_time 自动暂停");
     assert!((core.state().sim_time - 0.3).abs() < 1e-9);
     assert_eq!(
-        core.recorder_for_test().trajectory_row_count(),
+        core.with_recorder_for_test(|r| r.trajectory_row_count()),
         3,
         "边界步也记账（不是 2，也不是 10）"
     );
 
     assert_eq!(core.advance_steps(1), 0, "finished 后不再推进");
     assert_eq!(core.seq(), 3);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 3, "不追加记账");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 3, "不追加记账");
 
     let (_, reset_frame) = core.reset();
     assert!(!reset_frame.state.finished);
     assert!(!core.state().finished, "reset 后可再次推进");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     assert_eq!(core.advance_steps(1), 1);
     assert_eq!(core.seq(), 1);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1);
 }
 
 #[test]
@@ -1302,21 +1302,21 @@ fn zero_steps_records_nothing_and_builds_no_frame() {
     let _ = std::fs::remove_file(&path);
     net.end_time = 0.1;
     let mut core = WorkerCore::new_with_config(net, 0.1, &SimConfig::default());
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
 
     assert_eq!(core.advance_steps(0), 0, "0 步不推进");
     assert!(core.step_batch(0).is_none(), "0 步不构建帧");
     assert_eq!(core.seq(), 0);
     assert_eq!(core.state().sim_time, 0.0);
-    assert!(core.recorder_for_test().is_empty(), "0 步不记账");
+    assert!(core.with_recorder_for_test(|r| r.is_empty()), "0 步不记账");
 
     let _ = core.step_once().expect("1 步到达 end_time");
     assert!(core.state().finished);
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1);
     let before = core.state();
 
     assert_eq!(core.advance_steps(0), 0);
@@ -1324,17 +1324,17 @@ fn zero_steps_records_nothing_and_builds_no_frame() {
     assert_eq!(core.advance_steps(1), 0, "finished 后不推进");
     assert!(core.step_once().is_none(), "finished 后不构建帧");
     assert_eq!(core.state(), before, "零步 / finished 后状态不变");
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1, "行数不变");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1, "行数不变");
 }
 
 #[test]
 fn export_after_reset_and_stale_guard_use_shared_round_owner() {
     let mut core = minimal_core("b6_export");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = core.step_once();
     let _ = core.step_once();
     let before = core.state();
@@ -1424,13 +1424,13 @@ fn export_after_reset_and_stale_guard_use_shared_round_owner() {
 #[test]
 fn result_snapshot_and_control_do_not_record_or_advance() {
     let mut core = minimal_core("b7_snapshot");
-    core.sim_for_test().insert_external_vehicle(
+    core.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = core.step_once();
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1);
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1);
     let before = core.state();
 
     let (events, _) = apply_command(&mut core, SimCommand::RefreshResults);
@@ -1441,7 +1441,7 @@ fn result_snapshot_and_control_do_not_record_or_advance() {
     assert_eq!(snapshot.trajectory_rows, 1, "等于当前记账行数");
     assert_eq!(snapshot.vehicle_count, 1, "等于在网车数");
     assert_eq!(core.state(), before, "快照只读");
-    assert_eq!(core.recorder_for_test().trajectory_row_count(), 1, "快照不记账");
+    assert_eq!(core.with_recorder_for_test(|r| r.trajectory_row_count()), 1, "快照不记账");
 
     let (_, reset_frame) = core.reset();
     let (events, _) = apply_command(&mut core, SimCommand::RefreshResults);
@@ -1454,13 +1454,13 @@ fn result_snapshot_and_control_do_not_record_or_advance() {
 
     // 控制成功 / 失败都不改 recorder 行数与 seq / epoch
     let mut ctl = minimal_core("b7_control");
-    ctl.sim_for_test().insert_external_vehicle(
+    ctl.with_sim_for_test(|sim| sim.insert_external_vehicle(
         "v1",
         &VehicleParams::default(),
         Landing::on_road(1, 1, 10.0),
-    );
+    ));
     let _ = ctl.step_once();
-    let rows_before = ctl.recorder_for_test().trajectory_row_count();
+    let rows_before = ctl.with_recorder_for_test(|r| r.trajectory_row_count());
     assert_eq!(rows_before, 1);
     let before_ctl = ctl.state();
     let (events, _) = apply_command(
@@ -1477,7 +1477,7 @@ fn result_snapshot_and_control_do_not_record_or_advance() {
         other => panic!("应为 ControlResult，实际 {other:?}"),
     }
     assert_eq!(
-        ctl.recorder_for_test().trajectory_row_count(),
+        ctl.with_recorder_for_test(|r| r.trajectory_row_count()),
         rows_before,
         "成功控制不记账"
     );
@@ -1498,7 +1498,7 @@ fn result_snapshot_and_control_do_not_record_or_advance() {
         other => panic!("应为 ControlResult，实际 {other:?}"),
     }
     assert_eq!(
-        ctl.recorder_for_test().trajectory_row_count(),
+        ctl.with_recorder_for_test(|r| r.trajectory_row_count()),
         rows_before,
         "失败控制不记账"
     );

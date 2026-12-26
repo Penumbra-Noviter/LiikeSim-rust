@@ -428,10 +428,7 @@ impl WorkerCore {
             };
         }
         let before = result_file_names(dir);
-        let message = self
-            .round
-            .export_results(dir)
-            .unwrap_or_else(|| "请求失败：未实现 showSimulationResult".to_string());
+        let message = self.round.export_results(dir);
         let after = result_file_names(dir);
         let files = after
             .difference(&before)
@@ -464,16 +461,16 @@ impl WorkerCore {
         WorkerEvent::ResultSnapshot(snapshot)
     }
 
-    /// 测试用：直接借用回合内核（经 `SimRound::sim_mut`，独占访问；生产代码不暴露）。
+    /// 测试用：经作用域访问写回合内核（`with_sim`，独占访问；生产代码不暴露直借）。
     #[cfg(test)]
-    pub(crate) fn sim_for_test(&mut self) -> &mut Simulator {
-        self.round.sim_mut()
+    pub(crate) fn with_sim_for_test<R>(&mut self, f: impl FnOnce(&mut Simulator) -> R) -> R {
+        self.round.with_sim(f)
     }
 
-    /// 测试用：读取记账器（验证复位清空与步进记账；经 `SimRound::recorder_mut` 独占访问）。
+    /// 测试用：经作用域访问读取记账器（验证复位清空与步进记账；生产代码不暴露直借）。
     #[cfg(test)]
-    pub(crate) fn recorder_for_test(&mut self) -> &ResultRecorder {
-        self.round.recorder_mut()
+    pub(crate) fn with_recorder_for_test<R>(&mut self, f: impl FnOnce(&mut ResultRecorder) -> R) -> R {
+        self.round.with_recorder(f)
     }
 
     /// 测试用：NMV 运行时当前个体数（未绑定时 `None`；经回合 owner 的作用域访问读投影，

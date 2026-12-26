@@ -12,7 +12,7 @@
 
 <!-- doc_sync:begin test_list -->
 摘要：按源文件列出 `#[test]` 计数；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（不入库）。
-清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`ea41a9238a62a561e0a9d28dc9227d573ec2f907479f21da34deb3cd7b2b25ea`。
+清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`de5c17a672e9d4b7763ab835717f21c7fd615954d4fe25327d9ab4f7a2ab4120`。
 
 | 源文件 | 测试数 |
 |---|---:|
@@ -75,10 +75,10 @@
 | `src/sim/wireless_mac/channel.rs` | 11 |
 | `src/sim/wireless_mac/mac_tests.rs` | 15 |
 | `src/sim/wireless_mac/tests.rs` | 17 |
-| `src/sim_round.rs` | 9 |
+| `src/sim_round.rs` | 10 |
 | `src/vehicle_api.rs` | 61 |
 | `src/vehicle_attrs.rs` | 3 |
-| **合计** | **1125** |
+| **合计** | **1126** |
 
-共 **1125** 个测试。
+共 **1126** 个测试。
 <!-- doc_sync:end -->

@@ -64,7 +64,7 @@
 | `src/protocol.rs` | 1069 |
 | `src/queue_stat.rs` | 429 |
 | `src/result.rs` | 643 |
-| `src/result_api.rs` | 1353 |
+| `src/result_api.rs` | 1363 |
 | `src/result_stats.rs` | 1306 |
 | `src/road_api.rs` | 1962 |
 | `src/server.rs` | 2246 |
@@ -111,10 +111,10 @@
 | `src/sim/wireless_mac.rs` | 655 |
 | `src/sim/zipper.rs` | 330 |
 | `src/sim.rs` | 1188 |
-| `src/sim_round.rs` | 576 |
+| `src/sim_round.rs` | 638 |
 | `src/vehicle_api.rs` | 3383 |
 | `src/vehicle_attrs.rs` | 337 |
-| **合计** | **76097** |
+| **合计** | **76169** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

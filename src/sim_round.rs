@@ -18,17 +18,17 @@
 //!   零副作用。
 //! - **I4 导出只读**：`export_results` 只锁 recorder，经
 //!   `crate::result_api::dispatch("showSimulationResult", …)` 落盘，不推进内核、不改记账。
-//! - **I5 锁序**：跨锁获取固定 **sim → recorder**；`with_sim` / `with_recorder` 各自只取
-//!   一把锁；`reset` 两把锁不嵌套；`step_and_record` / `replace_sim` 持 sim 守卫时取
-//!   recorder 锁；不存在持 recorder 再取 sim 的路径。持 sim 时嵌套 `with_recorder` 读合法。
+//! - **I5 锁序与不可重入**：跨锁获取固定 **sim → recorder**；`with_sim` / `with_recorder` 各自只取
+//!   一把锁；两者都**不可重入**（同线程已持该锁时再调用同名入口会自锁）。持 sim 守卫时嵌套
+//!   `with_recorder` 读合法（sim → recorder），反向嵌套不合法。`reset` 两把锁不嵌套；
+//!   `step_and_record` / `replace_sim` 持 sim 守卫时取 recorder 锁；不存在持 recorder 再取 sim
+//!   的路径。仅测试直借 `sim_mut`/`recorder_mut` 不经锁、需 `&mut self`，生产段零调用。
 //!
 //! 两把锁留在 owner 内（不合并为单锁）：既有宿主签名与守卫语义保持逐字不变，且合并会把
 //! 互相独立的只读记账/导出与内核操作串行化、并让合法的 sim → recorder 嵌套读自死锁。
 
 use std::path::Path;
 use std::sync::Mutex;
-
-use serde_json::json;
 
 use crate::result::ResultRecorder;
 use crate::sim::Simulator;
@@ -56,24 +56,30 @@ impl SimRound {
     /// 作用域访问仿真内核（实体族/legacy 读写的统一入口）。
     ///
     /// 守卫只在本方法内存在；持守卫期间嵌套 [`Self::with_recorder`] 读合法（锁序 sim → recorder）。
+    /// **不可重入**：闭包内不得再调 `with_sim`（同线程会重复锁同一互斥量而自锁）。
     pub fn with_sim<R>(&self, f: impl FnOnce(&mut Simulator) -> R) -> R {
         let mut sim = self.sim.lock().unwrap();
         f(&mut sim)
     }
 
     /// 作用域访问结果记账器（结果族命令与 GUI 导出的统一入口）。
+    ///
+    /// **不可重入**：闭包内不得再调 `with_recorder`（同线程自锁）；也不得在持 recorder 守卫时
+    /// 调 `with_sim`（违反锁序 sim → recorder）。
     pub fn with_recorder<R>(&self, f: impl FnOnce(&mut ResultRecorder) -> R) -> R {
         let mut recorder = self.recorder.lock().unwrap();
         f(&mut recorder)
     }
 
-    /// 直接借用仿真内核（需 `&mut self` ⇒ 独占，不取锁）。
-    pub fn sim_mut(&mut self) -> &mut Simulator {
+    /// 仅测试：直接借用仿真内核（需 `&mut self` ⇒ 独占，不取锁）；生产代码必须走 [`Self::with_sim`]。
+    #[cfg(test)]
+    fn sim_mut(&mut self) -> &mut Simulator {
         self.sim.get_mut().unwrap()
     }
 
-    /// 直接借用结果记账器（需 `&mut self` ⇒ 独占，不取锁）。
-    pub fn recorder_mut(&mut self) -> &mut ResultRecorder {
+    /// 仅测试：直接借用结果记账器（需 `&mut self` ⇒ 独占，不取锁）；生产代码必须走 [`Self::with_recorder`]。
+    #[cfg(test)]
+    fn recorder_mut(&mut self) -> &mut ResultRecorder {
         self.recorder.get_mut().unwrap()
     }
 
@@ -104,13 +110,12 @@ impl SimRound {
         self.recorder.lock().unwrap().clear();
     }
 
-    /// 导出当前记账（I4）：经 `result_api::dispatch("showSimulationResult", {}, …)` 写盘。
+    /// 导出当前记账（I4）：经 [`crate::result_api::show_simulation_result_output`] 走
+    /// `showSimulationResult` 的同一 handler 写盘。
     ///
-    /// 只锁 recorder；`None` 仅在命令名未被结果族认领时产生（保留给宿主维持既有回落串）。
-    pub fn export_results(&self, dir: &Path) -> Option<String> {
-        self.with_recorder(|recorder| {
-            crate::result_api::dispatch("showSimulationResult", &json!({}), recorder, dir)
-        })
+    /// 只锁 recorder；常量命令已注册 ⇒ 不存在「未认领」`None` 分支。
+    pub fn export_results(&self, dir: &Path) -> String {
+        self.with_recorder(|recorder| crate::result_api::show_simulation_result_output(recorder, dir))
     }
 
     /// 仅测试：宿主需要返回守卫类型以保持既有测试签名；生产代码不可用。
@@ -340,7 +345,7 @@ mod tests {
         let before_rows = round.with_recorder(|r| r.trajectory_row_count());
 
         let out = round.export_results(dir.path());
-        assert_eq!(out.as_deref(), Some(SUCCESS_TEXT));
+        assert_eq!(out, SUCCESS_TEXT);
         assert_eq!(
             round.with_sim(|s| s.current_time()),
             before_time,
@@ -385,7 +390,7 @@ mod tests {
         round.reset();
         let sub = dir.path().join("after-reset");
         let out2 = round.export_results(&sub);
-        assert_eq!(out2.as_deref(), Some(SUCCESS_TEXT));
+        assert_eq!(out2, SUCCESS_TEXT);
         let names2 = dir_file_names(&sub);
         assert_eq!(names2.len(), 1, "reset 后无轨迹行 ⇒ 只写队列文件：{names2:?}");
         let queue2 = find_with_suffix(&names2, "-simQueue.csv");
@@ -406,7 +411,7 @@ mod tests {
         round.step_and_record();
 
         let out = round.export_results(&blocked);
-        assert_eq!(out.as_deref(), Some(SUCCESS_TEXT), "写盘失败仍回成功串");
+        assert_eq!(out, SUCCESS_TEXT, "写盘失败仍回成功串");
         assert_eq!(round.with_recorder(|r| r.trajectory_row_count()), 1);
         assert_eq!(round.with_recorder(|r| r.queue_row_count()), 0);
         assert!(dir_file_names(dir.path()).iter().any(|n| n == "blocked"));
@@ -471,6 +476,7 @@ mod tests {
     /// 有意不扫（无回合宿主或内核自身，不是槽位遗漏）：
     /// - `src/sim.rs` / `src/sim/**`：内核自身（`Simulator::step` 定义与内核单测）；
     /// - `src/bin/**`：诊断二进制直接持有裸 `Simulator`，不是回合宿主；
+    /// - `gui/src/bench.rs`：GUI 基准工具直接持有裸 `Simulator` 计时，不是回合宿主；
     /// - `src/main.rs` / `src/lib.rs`：无回合宿主；
     /// - 其余 `src/*.rs`（各 `*_api` / 数据模块）：不是回合宿主；将来新增宿主须加进
     ///   `SCAN_TARGETS`，否则本守卫对新宿主静默放行。
@@ -478,6 +484,62 @@ mod tests {
     /// 可失败性：把 `ServerState::step_and_record` 改回手写 `sim.step()` /
     /// `recorder.record_step(...)`、删掉 `SimRound::step_and_record` 里的记账，或在
     /// `gui/src/controller.rs` 生产段直接 `sim.step()` / `record_step(...)` ⇒ 本测试红。
+    /// A2：直借访问器仅测试私有——`sim_mut`/`recorder_mut` 为 `#[cfg(test)] fn`（非 pub），
+    /// 生产段（`sim_round.rs` / GUI 回合宿主 / 服务端）零 `.sim_mut(` / `.recorder_mut(` 调用。
+    #[test]
+    fn direct_borrow_accessors_are_test_only() {
+        let round_code = crate::src_scan::code_only(include_str!("sim_round.rs"));
+        let round_lines = production_lines("sim_round.rs", &round_code);
+        let prod_round: String = round_lines
+            .iter()
+            .map(|(_, line)| *line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for name in ["sim_mut", "recorder_mut"] {
+            let def = format!("fn {name}(");
+            let idx = round_lines
+                .iter()
+                .position(|(_, line)| line.contains(&def))
+                .unwrap_or_else(|| panic!("sim_round 生产段缺少 {name} 定义"));
+            assert_eq!(
+                round_lines[idx - 1].1.trim(),
+                "#[cfg(test)]",
+                "{name} 必须是 #[cfg(test)] 私有直借口"
+            );
+            assert!(
+                !round_lines
+                    .iter()
+                    .any(|(_, line)| line.contains(&format!("pub fn {name}"))),
+                "{name} 不得为 pub"
+            );
+            assert!(
+                !prod_round.contains(&format!(".{name}(")),
+                "sim_round 生产段不得调用 .{name}("
+            );
+        }
+        for (file, raw) in [
+            (
+                "gui/src/controller.rs",
+                include_str!("../gui/src/controller.rs"),
+            ),
+            ("server_state.rs", include_str!("server_state.rs")),
+        ] {
+            let code = crate::src_scan::code_only(raw);
+            let lines = production_lines(file, &code);
+            let prod: String = lines
+                .iter()
+                .map(|(_, line)| *line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            for name in ["sim_mut", "recorder_mut"] {
+                assert!(
+                    !prod.contains(&format!(".{name}(")),
+                    "{file} 生产段不得调用 .{name}("
+                );
+            }
+        }
+    }
+
     #[test]
     fn production_step_calls_only_go_through_round_owner() {
         const SCAN_TARGETS: [(&str, &str); 5] = [
@@ -548,8 +610,8 @@ mod tests {
                     assert!(nested_rows >= rows, "嵌套读不得读到倒退的行数");
                     if i % 50 == 0 {
                         assert_eq!(
-                            round.export_results(&dir).as_deref(),
-                            Some(SUCCESS_TEXT),
+                            round.export_results(&dir),
+                            SUCCESS_TEXT,
                             "并发导出不得失败"
                         );
                         exports += 1;
