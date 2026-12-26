@@ -14,15 +14,18 @@
 |---|---|---|---|---|
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1118 | 批次 275：新建 `networks/` 专用目录，只放两份 canonical 主路网与索引（不搬既有 fixture） | 🔄 进行中 | 用户确认方案 | 测试资产/文档 |
 
-> 批次 275 进行中；T-1064、T-1058 两张暂停票不动。
+> 批次 275 已归档，活跃表仅留暂停项。
 
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 275（2026-12-27）—— canonical 主路网专用目录
+
+- T-1118 新建 `networks/` 专用目录：只放两份 canonical 主路网（`highM.xml`、`ramp_merging_into_the_road_network.xml`）与 [索引](networks/README.md)，不搬动既有 fixture；`README.md`、`wiki/file-tree.md` 同步目录入口（本批收尾提交）。
 
 ### 批次 274（2026-12-27）—— 评审建议处理与新路网入库
 

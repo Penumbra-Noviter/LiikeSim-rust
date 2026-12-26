@@ -1,5 +1,9 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 275（2026-12-27）—— canonical 主路网专用目录
+
+**T-1118 目录与索引**　新建 `networks/`，只放两份 canonical 主路网原文件与 [networks/README.md](networks/README.md) 索引：`highM.xml`（来自外部训练程序 `roadNet/ramp_merge_2_zadao_highM.xml` 原字节，20864 B，SHA256 `A71A9AB5…64FB24BD`，解码 `54387869…536A74D2`，拓扑 5/11/2/4/0/6/1）与 `ramp_merging_into_the_road_network.xml`（15732 B，SHA256 `0FD3859A…52474BFF`，解码 `c797a883…5b248c87`，拓扑 4/11/2/4/0/2/1）。不搬动也不替代既有 fixture（`tools/golden/`、`src/network_edit/testdata/` 原路径与字节未改）；`README.md` 与 `wiki/file-tree.md` 同步目录入口，`networks/README.md` 记录来源/哈希/用途边界。未改仿真源码。
+
 ## 批次 274（2026-12-27）—— 评审建议处理与新路网入库
 
 **T-1116 评审建议**　S1：批次 273 的逐场实测数字与统计统一以 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md) 为唯一来源，本文件批次 273 仅留结论与指针。S2：`PROJECT_REFERENCE.md` §5.7 增加正式矩阵结论指针，同步 §5.6–§5.7 基准索引。S3：批次 273 工单登记晚于首轮验证运行，作为过程偏差记入其节；本批开工前先登记 T-1116/T-1117 再动工。未改仿真源码、预注册文件或测试集；暂停票 T-1064、T-1058 未动。

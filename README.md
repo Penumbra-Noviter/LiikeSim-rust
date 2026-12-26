@@ -2,7 +2,7 @@
 
 LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：提供与原版 socket 协议兼容的仿真服务，以及独立的桌面查看器、运行控制、结果分析与路网编辑器。目标是**零改动接入现有训练程序**，作为可复现的 RL 环境与交通仿真基座。
 
-> 原版 Java 程序、JAR、训练程序与测试路网均为外部资产，不在本仓库内。
+> 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存两份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
 
 ## 背景
 
@@ -15,6 +15,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：提供与�
 - **仿真服务 `liikesim-rs`**：TCP 单行 JSON 协议（默认端口 7000），实现全部 68 条命令（含 11 条 legacy）；支持服务运行、轨迹导出、诊断与无窗使用。
 - **独立 GUI `gui/`**：路网查看与播放、运行期控制、结果分析与图表/CSV 导出、路网编辑与实验任务（基于 `egui` 的独立 crate）。
 - **验证与诊断**：`tools/` 提供协议冒烟、语料对拍、模型验证、性能与诊断工具；`tests/` 为 Python 回归；`benchmarks/` 保存可复现基准与报告。
+- **主路网副本**：`networks/` 只放两份 canonical 主路网（highM、ramp_merging）与索引，不搬动既有 fixture。
 - **技术文档**：协议、模块、约束、开关、数据格式与测试口径见 `CODE_WIKI.md` 与 `wiki/`；验收标准、当前状态与决策见 `PROJECT_REFERENCE.md`。
 
 ## 当前状态
@@ -53,7 +54,7 @@ cargo build --release --locked
 
 - 默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网只做可复现性与边界对照，不作准确度声称。
 - GUI 为独立实现，不复刻原版 JavaFX 界面的每个控件；部分拓扑编辑能力仍在演进（见 `research/gui-topology-decision.md`）。
-- 训练程序、路网 XML 与原版 JAR 需自备，不在仓库内。
+- 训练程序与原版 JAR 需自备，不在仓库内；`networks/` 只保存两份 canonical 主路网副本（来源与哈希见索引），其余路网需自备。
 
 ## 技术栈
 
@@ -73,6 +74,7 @@ tools/        协议冒烟、对拍、诊断、基准与验收工具
 scripts/      构建/打包、文档校验与启停脚本
 tests/        Python 回归测试
 benchmarks/   基准实验报告与可复现脚本
+networks/     两份 canonical 主路网 + 索引（不替代既有 fixture）
 research/     外部调研与技术设计记录
 reference/    ADR 与已知差异全文
 wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）
