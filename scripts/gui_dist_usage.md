@@ -23,7 +23,7 @@
 
 ## 二、怎么启动
 
-在包根目录（`liikesim-gui-0.3.0-win64\`）打开终端：
+在包根目录（`liikesim-gui-0.3.1-win64\`）打开终端：
 
 ```powershell
 # 不带 --net：按仓库路径 → 随包样例的顺序回落；解压目录里会打开 sample/m4_with_dcp.xml
