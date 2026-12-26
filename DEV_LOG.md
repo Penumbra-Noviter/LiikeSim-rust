@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 266（2026-12-26）—— phaseState 灯色映射单一 owner（`signal` Light）
+
+基线 `11675fe`（立项 T-1078；架构审查 C6 / TD-311）；提交见 `git log --grep T-1078`。
+
+**T-1078 实现**
+- `src/signal.rs`：`light_of_char(ch: char) -> Option<Light>` 改 `pub`（函数体逐字不动：R/Y/G → Red/Yellow/Green，其余 → None）；新增 `impl Light { pub fn display_name(self) -> &'static str }`（Red/Yellow/Green → red/yellow/green）+ 中文 `///` 契约文档；`apply_state` 校验与 `phase_light` 构建零改动。
+- `src/sim/view.rs`：`LinkLightView.light` 的三臂 match 改为 `light.display_name().to_string()`（输出字符串逐字不变，schema/顺序不变）。
+- `gui/src/road_editor.rs`：`phase_state_light(state, link_index) -> Option<&'static str>` 保留签名，改为 `phase_state_light_kind(state, link_index).map(Light::display_name)`；新增 `pub(crate) fn phase_state_light_kind(state, link_index) -> Option<Light>` 委托 `liikesim_rs::signal::light_of_char`（`link_index <= 0`/越界/未识别字符 → None）；`phase_state_preview` 保持升序去重、越界跳过、输出逐字不变（串内未识别字符仍按既有口径列为 `"off"`）。
+  - 基线事实校正：CONSENSUS §2/§4 记 `phase_state_light` 对非法字符返回 None，但基线代码实际是 `Some(match ch { … _ => "off" })`（既有测试 `phase_state_preview_maps_sorted_link_index_to_lights` 钉住 `(2, "off")`）。按 D3 把 `phase_state_light` 收敛为 `light_of_char(ch).map(Light::display_name)`（非法字符 → None）后，由 `phase_state_preview` 对串内未识别字符显式保留 `"off"`，使预览/UI 文本与既有测试逐字保持。
+- `gui/src/road_editor/ui.rs`：两处 RGB match 合并为唯一 `fn light_color(light: Option<Light>) -> egui::Color32`（Green (70,210,120) / Yellow (240,200,60) / Red (235,80,80) / None → GRAY）；预览列表与灯头表共用该 helper（灯头表 `相位{}:{}` 用 `kind.map(Light::display_name).unwrap_or("off")`，文本与 `"off"`/GRAY 语义逐字不变）。
+- **T-1078 测试**（主库 lib 1114 → 1117，+3；GUI 378 → 380，+2）：`signal_light_of_char_maps_rgb_and_rejects_other_chars`（A1）、`light_display_name_is_red_yellow_green`（A2）、`view_light_names_come_from_display_name`（A3，`GYR` 三色全覆 + 逐灯位与 `display_name` 交叉核对）、`gui_phase_state_light_matches_signal_mapping`（A4，G/Y/R/非法/小写、link_index 0/负/`i32::MIN`/越界/`i32::MAX`、空串/宽字符；与 `light_of_char` 一致）、`light_color_maps_all_lights_and_gray_for_none`（A5）；既有 `phase_state_preview_maps_sorted_link_index_to_lights` 与 signal/view 既有测试全绿。
+- **T-1078 验证**：`cargo test --release` = lib 1117 + main 7 + traj_diag 1 全绿；`cargo test --manifest-path gui/Cargo.toml --release` = 380 passed；`cargo build --release` 0 warning、GUI 构建仅既有 `SignalTimingRow` 1 条；定向突变 3 条全红并复原（`light_of_char` G→Red：A1/A3/A4 红；`display_name` Yellow→amber：A2/A3/A4 红；GUI `phase_state_light_kind` 绕回本地错误 match：A4 + 既有预览测试红）；`src/sim.rs` 零 diff（SHA256 `58471914…C71A`）；`python scripts/doc_sync.py --check` 通过；`gate.py --full --only g1,corpora` = G1 `447232A8…0EAB` / 89,437,420 B + 语料 7/7；`proto_smoke` 211/211；证据 `.scratch/arch-deepen-20261226/c6/evidence/T-1078.md`。
+- **变更量**：实测 `+236/−43`（`-w` 同；机械 15 = `CODE_WIKI.md` +3/−3 与 `wiki/test-list.md` +5/−4 的 `doc_sync --write` 标记；`color-moved=blocks` 搬移 0 ⇒ 人写 `+228/−36 = 264 ≤ 1000`）。超预估：`+228/−36` 实测 vs `+150/−80` 预估（新增 1.52× / 删除 0.45×），原因：5 条新测试（A1–A5 含极值/宽字符/交叉核对约 150 行）占新增大头，生产收敛约 +70/−29；删除侧因 GUI 两处 match 改短后仅 −36。
+
 ## 批次 265（2026-12-26）—— C5 仿真回合生命周期单一 owner（`SimRound`）
 
 基线 `ea94501`（立项 T-1076/T-1077）；提交见 `git log --grep T-1076`。

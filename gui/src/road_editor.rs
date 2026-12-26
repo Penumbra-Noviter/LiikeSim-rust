@@ -48,6 +48,7 @@ mod txn;
 mod ui;
 use self::persistence::{decode_connector, decode_model};
 use self::txn::{DragSlot, Edit, EditTransactions, TxnTiming};
+use liikesim_rs::signal::Light;
 use liikesim_rs::sim::view::StaticView;
 
 /// 车辆路径画布选线状态（供 `GuiApp` 绘制叠加层与显示提示）。
@@ -4960,21 +4961,28 @@ impl RoadEditor {
 
 }
 
-/// 单个 `phaseState` 字符 → 灯头颜色（派生只读）。
-pub(crate) fn phase_state_light(state: &str, link_index: i32) -> Option<&'static str> {
+/// 单个 `phaseState` 字符 → 灯色（GUI 灯头着色入口；映射唯一 owner 是 [`liikesim_rs::signal::light_of_char`]）。
+///
+/// `link_index <= 0`、越界或未识别字符 → `None`。
+pub(crate) fn phase_state_light_kind(state: &str, link_index: i32) -> Option<Light> {
     if link_index <= 0 {
         return None;
     }
     let ch = state.chars().nth((link_index - 1) as usize)?;
-    Some(match ch {
-        'G' => "green",
-        'Y' => "yellow",
-        'R' => "red",
-        _ => "off",
-    })
+    liikesim_rs::signal::light_of_char(ch)
+}
+
+/// 单个 `phaseState` 字符 → 灯头颜色名（派生只读；显示名唯一 owner 是 [`Light::display_name`]）。
+///
+/// `'G'`/`'Y'`/`'R'` → `"green"`/`"yellow"`/`"red"`；`link_index <= 0`、越界或未识别字符 → `None`
+/// （调用方按 `"off"` 展示）。
+pub(crate) fn phase_state_light(state: &str, link_index: i32) -> Option<&'static str> {
+    phase_state_light_kind(state, link_index).map(Light::display_name)
 }
 
 /// PhaseState 灯头只读预览：按同节点 connector 的 `linkIndex` 升序取 `phaseState` 对应字符。
+///
+/// 越界灯位跳过；串内未识别字符（非 `G`/`Y`/`R`）按既有展示口径记为 `"off"`。
 pub(crate) fn phase_state_preview(
     model: &liikesim_rs::network_edit::NetworkEditModel,
     timing: &SignalTimingRow,
@@ -4990,11 +4998,13 @@ pub(crate) fn phase_state_preview(
         .collect();
     links.sort_unstable();
     links.dedup();
+    let chars: Vec<char> = timing.phase_state.chars().collect();
     let mut out = Vec::new();
     for link in links {
-        let Some(color) = phase_state_light(&timing.phase_state, link) else {
+        if chars.get((link - 1) as usize).is_none() {
             continue;
-        };
+        }
+        let color = phase_state_light(&timing.phase_state, link).unwrap_or("off");
         out.push((link, color));
     }
     out
@@ -10759,6 +10769,53 @@ mod tests {
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "red")]);
         timing.phase_state = "Gx".into();
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "off")]);
+    }
+
+    #[test]
+    fn gui_phase_state_light_matches_signal_mapping() {
+        use liikesim_rs::signal::{Light, light_of_char};
+
+        let state = "GYRxz";
+        for (idx, ch) in state.chars().enumerate() {
+            let link = idx as i32 + 1;
+            assert_eq!(
+                phase_state_light_kind(state, link),
+                light_of_char(ch),
+                "kind 必须来自 signal::light_of_char（link {link} ch {ch:?}）"
+            );
+            assert_eq!(
+                phase_state_light(state, link),
+                light_of_char(ch).map(Light::display_name),
+                "显示名必须来自 Light::display_name（link {link} ch {ch:?}）"
+            );
+        }
+        assert_eq!(phase_state_light("GYR", 1), Some("green"));
+        assert_eq!(phase_state_light("GYR", 2), Some("yellow"));
+        assert_eq!(phase_state_light("GYR", 3), Some("red"));
+        assert_eq!(phase_state_light("GyR", 2), None, "小写 y 非法");
+        assert_eq!(
+            phase_state_light("RGY", 1),
+            Some("red"),
+            "首字符 R 映射 red（防固定颜色）"
+        );
+        for bad_link in [0, -1, -7, i32::MIN] {
+            assert_eq!(phase_state_light("GYR", bad_link), None, "link {bad_link}");
+            assert_eq!(phase_state_light_kind("GYR", bad_link), None, "link {bad_link}");
+        }
+        for out_of_range in [4, 9, 100, i32::MAX] {
+            assert_eq!(phase_state_light("GYR", out_of_range), None, "越界 {out_of_range}");
+            assert_eq!(
+                phase_state_light_kind("GYR", out_of_range),
+                None,
+                "越界 {out_of_range}"
+            );
+        }
+        assert_eq!(phase_state_light("", 1), None, "空串无字符");
+        assert_eq!(phase_state_light_kind("", 1), None, "空串无字符");
+        assert_eq!(phase_state_light("绿", 1), None, "宽字符按字符位且未识别 → None");
+        assert_eq!(phase_state_light_kind("绿", 1), None, "宽字符按字符位且未识别");
+        assert_eq!(phase_state_light("x", 1), None, "非法字符 → None（展示按 off）");
+        assert_eq!(phase_state_light_kind("x", 1), None);
     }
 
     /// 五族引用路段 1 的夹具：carRoutes(含静态子行)/carInputs/nmv/transects/capturePoints

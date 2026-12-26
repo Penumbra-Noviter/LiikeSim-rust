@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1078 | phaseState 灯色映射单一 owner（signal Light） | 🔄 进行中 | TD-311 / 架构审查 C6（中） | 信号/GUI |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -21,6 +20,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 266（2026-12-26）—— phaseState 灯色映射单一 owner（`signal` Light）（架构审查候选 6）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1078 | `signal::light_of_char` 改 `pub` + `Light::display_name`（red/yellow/green）单一 owner；`src/sim/view.rs` 灯色字符串与 GUI `phase_state_light`/`phase_state_light_kind` 共用它（`phase_state_preview` 输出逐字不变）；`ui.rs` 两份 RGB match 合并为 `light_color(Option<Light>)`；A1–A5 测试（主库 lib 1114→1117、GUI 378→380）+ 3 条定向突变红证；提交见 `git log --grep T-1078` |
 
 ### 批次 265（2026-12-26）—— C5 仿真回合生命周期单一 owner（`SimRound`）（架构审查候选 5）
 

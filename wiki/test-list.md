@@ -12,7 +12,7 @@
 
 <!-- doc_sync:begin test_list -->
 摘要：按源文件列出 `#[test]` 计数；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（不入库）。
-清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`60f62b20fa7450e2d04e68560f0f854b5a3535d6288f499d44f578bf89284199`。
+清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`ea41a9238a62a561e0a9d28dc9227d573ec2f907479f21da34deb3cd7b2b25ea`。
 
 | 源文件 | 测试数 |
 |---|---:|
@@ -49,7 +49,7 @@
 | `src/road_api.rs` | 49 |
 | `src/server.rs` | 49 |
 | `src/server_state.rs` | 3 |
-| `src/signal.rs` | 45 |
+| `src/signal.rs` | 47 |
 | `src/signal_api.rs` | 39 |
 | `src/sim/demand.rs` | 5 |
 | `src/sim/lane_change.rs` | 28 |
@@ -67,6 +67,7 @@
 | `src/sim/tests/routing.rs` | 7 |
 | `src/sim/tests/vehicle.rs` | 8 |
 | `src/sim/tests/zipper.rs` | 15 |
+| `src/sim/view.rs` | 1 |
 | `src/sim/view/tests.rs` | 42 |
 | `src/sim/vsl.rs` | 20 |
 | `src/sim/wireless.rs` | 27 |
@@ -77,7 +78,7 @@
 | `src/sim_round.rs` | 9 |
 | `src/vehicle_api.rs` | 61 |
 | `src/vehicle_attrs.rs` | 3 |
-| **合计** | **1122** |
+| **合计** | **1125** |
 
-共 **1122** 个测试。
+共 **1125** 个测试。
 <!-- doc_sync:end -->

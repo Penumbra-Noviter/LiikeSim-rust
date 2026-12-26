@@ -27,6 +27,19 @@ pub enum Light {
     Green,
 }
 
+impl Light {
+    /// 灯色的显示名（`"red"` / `"yellow"` / `"green"`）。
+    ///
+    /// 视图快照的灯色字符串与 GUI 灯头展示共用这一张表；改显示名即同步影响两处输出。
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Light::Red => "red",
+            Light::Yellow => "yellow",
+            Light::Green => "green",
+        }
+    }
+}
+
 /// 单个相位（对应一条 `<signalTiming>`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
@@ -631,8 +644,11 @@ impl IntersectionTable {
     }
 }
 
-/// 单个字符 → 灯色。未知字符返回 [`None`]（该灯位视为无映射，不猜颜色）。
-fn light_of_char(ch: char) -> Option<Light> {
+/// 单个 `phaseState` 字符 → 灯色（`'R'`/`'Y'`/`'G'` → [`Light::Red`]/[`Light::Yellow`]/[`Light::Green`]）。
+///
+/// 其余字符返回 [`None`]（该灯位视为无映射，不猜颜色；不把「不知道」当红灯）。
+/// 这是字符 → 灯色的唯一 owner，反方向显示名走 [`Light::display_name`]。
+pub fn light_of_char(ch: char) -> Option<Light> {
     match ch {
         'R' => Some(Light::Red),
         'Y' => Some(Light::Yellow),
@@ -953,6 +969,28 @@ mod tests {
             conn(2, 3, ConnKind::RdConnector),
         ];
         net
+    }
+
+    // ---------------- 灯色字符映射 ----------------
+
+    /// `light_of_char` 是 `phaseState` 字符 → `Light` 的唯一 owner：`R`/`Y`/`G` 三色，
+    /// 其余（含小写与空白）一律 `None`（不猜颜色）。
+    #[test]
+    fn signal_light_of_char_maps_rgb_and_rejects_other_chars() {
+        assert_eq!(light_of_char('R'), Some(Light::Red));
+        assert_eq!(light_of_char('Y'), Some(Light::Yellow));
+        assert_eq!(light_of_char('G'), Some(Light::Green));
+        for ch in ['r', 'y', 'g', 'X', ' ', '0', '红'] {
+            assert_eq!(light_of_char(ch), None, "非法字符 {ch:?} 必须返回 None");
+        }
+    }
+
+    /// `Light::display_name` 的显示名逐字为 red/yellow/green（视图与 GUI 共用同一张表）。
+    #[test]
+    fn light_display_name_is_red_yellow_green() {
+        assert_eq!(Light::Red.display_name(), "red");
+        assert_eq!(Light::Yellow.display_name(), "yellow");
+        assert_eq!(Light::Green.display_name(), "green");
     }
 
     // ---------------- 构型（共识 §4.1） ----------------

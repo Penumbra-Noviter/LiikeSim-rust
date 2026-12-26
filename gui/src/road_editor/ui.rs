@@ -3,6 +3,17 @@
 //! 状态归属：本模块只读取/提交命令、绘制 UI；不拥有撤销栈、基线或持久化 payload。
 use super::*;
 use eframe::egui;
+use liikesim_rs::signal::Light;
+
+/// 灯色 → 预览文字/灯头表颜色（唯一 RGB 映射；`None` 与未识别灯色一律 GRAY）。
+fn light_color(light: Option<Light>) -> egui::Color32 {
+    match light {
+        Some(Light::Green) => egui::Color32::from_rgb(70, 210, 120),
+        Some(Light::Yellow) => egui::Color32::from_rgb(240, 200, 60),
+        Some(Light::Red) => egui::Color32::from_rgb(235, 80, 80),
+        None => egui::Color32::GRAY,
+    }
+}
 
 impl RoadEditor {
     /// 绘制脏关闭确认窗并定案；只返回窗口/面板结果，worker 重载由外层执行。
@@ -548,13 +559,11 @@ impl RoadEditor {
                                 ui.small("无同节点连接器或无对应字符");
                             }
                             for (link, color) in lights {
-                                let rgb = match color {
-                                    "green" => egui::Color32::from_rgb(70, 210, 120),
-                                    "yellow" => egui::Color32::from_rgb(240, 200, 60),
-                                    "red" => egui::Color32::from_rgb(235, 80, 80),
-                                    _ => egui::Color32::GRAY,
-                                };
-                                ui.colored_label(rgb, format!("L{link}:{color}"));
+                                let kind = crate::road_editor::phase_state_light_kind(
+                                    &timing.phase_state,
+                                    link,
+                                );
+                                ui.colored_label(light_color(kind), format!("L{link}:{color}"));
                             }
                         });
                     }
@@ -587,17 +596,17 @@ impl RoadEditor {
                                         if node_id != conn.node_id {
                                             continue;
                                         }
-                                        let color =
-                                            crate::road_editor::phase_state_light(&timing.phase_state, conn.link_index);
-                                        let rgb = match color {
-                                            Some("green") => egui::Color32::from_rgb(70, 210, 120),
-                                            Some("yellow") => egui::Color32::from_rgb(240, 200, 60),
-                                            Some("red") => egui::Color32::from_rgb(235, 80, 80),
-                                            _ => egui::Color32::GRAY,
-                                        };
+                                        let kind = crate::road_editor::phase_state_light_kind(
+                                            &timing.phase_state,
+                                            conn.link_index,
+                                        );
                                         ui.colored_label(
-                                            rgb,
-                                            format!("相位{}:{}", timing.phase_no, color.unwrap_or("off")),
+                                            light_color(kind),
+                                            format!(
+                                                "相位{}:{}",
+                                                timing.phase_no,
+                                                kind.map(Light::display_name).unwrap_or("off")
+                                            ),
                                         );
                                         shown = true;
                                     }
@@ -1300,5 +1309,29 @@ impl RoadEditor {
         // 帧末收口（含草稿表/复选框等不经过 `apply_command` 的变更）由编辑事务 seam 统一处理。
         self.end_frame();
         action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_color_maps_all_lights_and_gray_for_none() {
+        use liikesim_rs::signal::Light;
+
+        assert_eq!(
+            light_color(Some(Light::Green)),
+            egui::Color32::from_rgb(70, 210, 120)
+        );
+        assert_eq!(
+            light_color(Some(Light::Yellow)),
+            egui::Color32::from_rgb(240, 200, 60)
+        );
+        assert_eq!(
+            light_color(Some(Light::Red)),
+            egui::Color32::from_rgb(235, 80, 80)
+        );
+        assert_eq!(light_color(None), egui::Color32::GRAY);
     }
 }

@@ -1145,12 +1145,7 @@ impl super::Simulator {
                         .now_lights()
                         .map(|(link_index, light)| LinkLightView {
                             link_index,
-                            light: match light {
-                                crate::signal::Light::Red => "red",
-                                crate::signal::Light::Yellow => "yellow",
-                                crate::signal::Light::Green => "green",
-                            }
-                            .to_string(),
+                            light: light.display_name().to_string(),
                         })
                         .collect(),
                 }
@@ -1197,4 +1192,54 @@ impl super::Simulator {
 #[cfg(test)]
 mod tests {
     include!("view/tests.rs");
+
+    /// 帧视图 `LinkLightView.light` 的字符串逐字等于 `Light::display_name`（三色全覆）。
+    #[test]
+    fn view_light_names_come_from_display_name() {
+        use crate::signal::Light;
+
+        let mut net = highm_topology_net(true);
+        for p in &mut net.signal_phases {
+            if p.phase_no == 1 {
+                // 灯位 1/2/3 = 1 基字符位：G→green、Y→yellow、R→red（覆盖全部三色）
+                p.phase_state = "GYR".to_string();
+            }
+        }
+        let sim = Simulator::new(net, 0.1);
+        let frame = sim.view_frame(1);
+        let node = frame
+            .signals
+            .iter()
+            .find(|s| s.node_id == 1)
+            .expect("节点 1 有信控");
+        assert_eq!(
+            node.lights
+                .iter()
+                .map(|l| (l.link_index, l.light.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "green"), (2, "yellow"), (3, "red")],
+            "灯色字符串逐字来自 display_name（按 link_index 升序）"
+        );
+        for signal in &frame.signals {
+            let inter = sim
+                .test_signals()
+                .intersection(signal.node_id)
+                .expect("节点在信号表");
+            for l in &signal.lights {
+                let light = inter.light_at(l.link_index).expect("灯位有映射");
+                assert_eq!(l.light, light.display_name(), "与 Light::display_name 一致");
+            }
+        }
+        for light in [Light::Red, Light::Yellow, Light::Green] {
+            assert!(
+                frame
+                    .signals
+                    .iter()
+                    .flat_map(|s| &s.lights)
+                    .any(|l| l.light == light.display_name()),
+                "帧里必须出现 {:?} 的显示名，防止只覆盖单一颜色",
+                light
+            );
+        }
+    }
 }
