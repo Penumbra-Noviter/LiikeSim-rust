@@ -15,6 +15,7 @@
   - **D2（行为差异）**：周期 CSV 导出回执 `last_cycle_export` 只在 epoch 转换清空（旧实现每 drain 清一次、只活一帧）。
   - **D3（行为差异）**：旧 epoch 面板载荷在进入面板前丢弃，不再先写后清（不误伤当前 epoch 日志/检测器历史/快照/导出回执）。
   - **T-1069 测试**：`control_panel_log_newest_first_capped_and_reset_for_epoch_clears`、`results_panel_reset_for_epoch_clears_snapshot_history_export_and_cycle_receipt`、`detector_history_push_dedups_and_clear_empties`、`stale_epoch_panel_payloads_are_dropped_without_touching_current_state`、`same_epoch_panel_payloads_are_forwarded`、`app_epoch_bump_clears_every_derived_state`、`cycle_export_receipt_persists_until_epoch_change`；`cargo test --manifest-path gui/Cargo.toml --release` = 332 passed；定向变异 4 条全红并复原（去掉载荷 epoch 守卫、drain 每轮清周期回执、漏调 controls 复位、reset_for_epoch 漏清周期回执）；证据 `.scratch/arch-deepen-20261226/c2/evidence/T-1069.md`。
+- **C2 评审修复**（提交见 `git log --grep 评审修复`）：F1 新增 drain 级测试 `drain_events_resets_in_place_between_epoch_bump_and_payload`（同 drain 三序：Static(new)→ControlResult(new) 保留、ControlResult(cur)→Static(new) 清除、Static(new)→ControlResult(old) 守卫丢弃；测试注入 `#[cfg(test)] injected_events` 队列走同一 `drain_events` 路径）；F3 `route_event_to_panels` 改收 `accepts_epoch` 谓词（生产传 `session.accepts_epoch`，守卫单源）；F5 `control_panel.rs` 模块文档改述 owner 驱动的 `reset_for_epoch`；F4 保持 before/after 比较（不扩 `apply_event` 返回签名）。GUI 测试 332 → 333 passed；定向变异 3 条（reset 移出循环、reset 提前到循环前、守卫恒真）全红并复原；证据 `.scratch/arch-deepen-20261226/c2/evidence/review_fix.md`。
 
 ## 批次 261（2026-12-26）—— C1 画布交互控制器（`CanvasInteraction`）
 

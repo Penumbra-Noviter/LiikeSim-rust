@@ -213,6 +213,9 @@ pub struct GuiApp {
     smoke_accepted_frames: u64,
     /// 用户已确认退出（允许窗口关闭请求通过）。
     allow_close: bool,
+    /// 测试注入的 drain 事件队列：`Some` 时 `drain_events` 从该队列取事件（走同一 drain 路径）。
+    #[cfg(test)]
+    injected_events: Option<std::collections::VecDeque<WorkerEvent>>,
 }
 
 /// 是否在本次事件吸收后自动请求结果快照：状态由「未结束」变为「已到达 end_time」且结果面板可见。
@@ -240,20 +243,21 @@ pub fn should_auto_refresh_on_pause(
 ///
 /// 过时 epoch 的 `ControlResult` / `ResultSnapshot` / `ExportResult` 直接丢弃（不触碰面板），
 /// 同 epoch 载荷原样转发；其余事件（Error / Static / Frame / Status）不在此处理。
+/// `accepts_epoch` 是当前 epoch 守卫（生产传 `session.accepts_epoch`，保持 epoch 判定单源）。
 fn route_event_to_panels(
     event: &WorkerEvent,
-    current_epoch: u64,
+    accepts_epoch: impl Fn(u64) -> bool,
     controls: &mut ControlPanel,
     results: &mut ResultsPanel,
 ) {
     match event {
-        WorkerEvent::ControlResult { epoch, op, ok, message, .. } if *epoch == current_epoch => {
+        WorkerEvent::ControlResult { epoch, op, ok, message, .. } if accepts_epoch(*epoch) => {
             controls.push_result(*epoch, op, *ok, message.clone());
         }
-        WorkerEvent::ResultSnapshot(snapshot) if snapshot.epoch == current_epoch => {
+        WorkerEvent::ResultSnapshot(snapshot) if accepts_epoch(snapshot.epoch) => {
             results.push_snapshot(snapshot);
         }
-        WorkerEvent::ExportResult { epoch, message, files, .. } if *epoch == current_epoch => {
+        WorkerEvent::ExportResult { epoch, message, files, .. } if accepts_epoch(*epoch) => {
             results.set_export_result(*epoch, message, files);
         }
         _ => {}
@@ -329,6 +333,8 @@ impl GuiApp {
             smoke: smoke.map(SmokeTracker::new),
             smoke_accepted_frames: 0,
             allow_close: false,
+            #[cfg(test)]
+            injected_events: None,
         }
     }
 
@@ -521,7 +527,7 @@ impl GuiApp {
         let was_playing = self.session.view().status.is_some_and(|s| s.playing);
         let was_epoch = self.session.epoch();
         let mut accepted_count = 0_u64;
-        while let Ok(event) = self.handle.try_recv() {
+        while let Some(event) = self.next_worker_event() {
             if let WorkerEvent::Error(message) = &event {
                 // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
                 self.fail_pending_load(message.clone());
@@ -530,7 +536,7 @@ impl GuiApp {
             // 同一次 drain 后续的新 epoch 载荷不被旧状态污染、也不会被末尾误清。
             route_event_to_panels(
                 &event,
-                self.session.epoch(),
+                |epoch| self.session.accepts_epoch(epoch),
                 &mut self.controls,
                 &mut self.results,
             );
@@ -578,6 +584,15 @@ impl GuiApp {
         self.results.reset_for_epoch();
         // Reset / 新路网：清画布框选选择与进行中的框/批标志，并闭合活跃拖拽。
         self.canvas.reset(CanvasReset::EpochChange, &mut self.editor);
+    }
+
+    /// 取下一个待吸收的 worker 事件；测试注入队列存在时由队列接管事件源。
+    fn next_worker_event(&mut self) -> Option<WorkerEvent> {
+        #[cfg(test)]
+        if let Some(queue) = &mut self.injected_events {
+            return queue.pop_front();
+        }
+        self.handle.try_recv().ok()
     }
 
     /// 无窗口跑一帧完整 UI：tick fps、吸收 worker 事件、然后布局全部面板（`--bench` 用）。
@@ -2504,7 +2519,7 @@ mod tests {
             WorkerEvent::ResultSnapshot(snapshot(1, 9.0)),
             stale_export,
         ] {
-            route_event_to_panels(&event, 2, &mut controls, &mut results);
+            route_event_to_panels(&event, |epoch| epoch == 2, &mut controls, &mut results);
         }
 
         // 当前 epoch 的面板状态原样保留。
@@ -2534,7 +2549,7 @@ mod tests {
             message: "设置信号灯相位成功".to_string(),
             refresh: None,
         };
-        route_event_to_panels(&control, 3, &mut controls, &mut results);
+        route_event_to_panels(&control, |epoch| epoch == 3, &mut controls, &mut results);
         assert_eq!(controls.log.len(), 1);
         assert_eq!(controls.log[0].message, "设置信号灯相位成功");
         assert_eq!(controls.log[0].epoch, 3, "ControlLogEntry.epoch 记录载荷 epoch");
@@ -2542,7 +2557,7 @@ mod tests {
         assert!(controls.log[0].ok);
 
         let snap_event = WorkerEvent::ResultSnapshot(snapshot(3, 2.5));
-        route_event_to_panels(&snap_event, 3, &mut controls, &mut results);
+        route_event_to_panels(&snap_event, |epoch| epoch == 3, &mut controls, &mut results);
         let snap = results.snapshot.as_ref().expect("同 epoch 快照写入");
         assert_eq!((snap.epoch, snap.sim_time), (3, 2.5));
         assert_eq!(results.history.len_for(5), 1);
@@ -2553,14 +2568,14 @@ mod tests {
             message: "显示仿真结果成功".to_string(),
             files: vec!["x.csv".to_string()],
         };
-        route_event_to_panels(&export, 3, &mut controls, &mut results);
+        route_event_to_panels(&export, |epoch| epoch == 3, &mut controls, &mut results);
         let (epoch, text) = results.last_export.as_ref().expect("同 epoch 导出回执写入");
         assert_eq!(*epoch, 3);
         assert!(text.contains("新增 1 个文件"), "{text}");
 
         // 不相关事件不触碰面板。
         let error = WorkerEvent::Error("x".to_string());
-        route_event_to_panels(&error, 3, &mut controls, &mut results);
+        route_event_to_panels(&error, |epoch| epoch == 3, &mut controls, &mut results);
         assert_eq!(controls.log.len(), 1);
         assert_eq!(results.history.len_for(5), 1);
     }
@@ -2701,6 +2716,117 @@ mod tests {
         assert!(app.session.nmv_trails().is_empty(), "NMV 轨迹清空");
         assert!(!app.session.interp().has_previous(), "插值器复位无前帧");
         assert!(app.session.view().static_view.is_some(), "静态视图仍可用");
+        drop(app);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn drain_events_resets_in_place_between_epoch_bump_and_payload() {
+        let path = temp_network("drain_order", MINIMAL_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .session
+                .view()
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        let static_view = app
+            .session
+            .view()
+            .static_view
+            .clone()
+            .expect("静态视图已到达");
+        let op = app.controls.request_set_phase();
+        let epoch = app.session.epoch();
+
+        // (1) 同一 drain：Static(新 epoch) 紧跟同 epoch 的 ControlResult。
+        // 复位须发生在两条事件之间且 drain 末尾不再清：旧日志清掉、新日志保留。
+        app.controls.push_result(epoch, &op, true, "旧日志");
+        app.injected_events = Some(
+            vec![
+                WorkerEvent::Static {
+                    epoch: epoch + 1,
+                    view: static_view.clone(),
+                },
+                WorkerEvent::ControlResult {
+                    epoch: epoch + 1,
+                    seq: 0,
+                    op: op.clone(),
+                    ok: true,
+                    message: "新日志".to_string(),
+                    refresh: None,
+                },
+            ]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.session.epoch(), epoch + 1);
+        let messages: Vec<_> = app
+            .controls
+            .log
+            .iter()
+            .map(|entry| entry.message.as_str())
+            .collect();
+        assert_eq!(messages, ["新日志"], "新 epoch 载荷存活且旧日志已清");
+        assert_eq!(app.controls.log[0].epoch, epoch + 1);
+
+        // (2) 同一 drain：ControlResult(当前 epoch) 紧跟 Static(新 epoch)。
+        // 该载荷到达时属于当前 epoch，但随后 epoch 前进 ⇒ 就地复位把它清掉、不残留。
+        let current = app.session.epoch();
+        app.controls.push_result(current, &op, true, "本 epoch 日志");
+        app.injected_events = Some(
+            vec![
+                WorkerEvent::ControlResult {
+                    epoch: current,
+                    seq: 0,
+                    op: op.clone(),
+                    ok: true,
+                    message: "将被清掉的日志".to_string(),
+                    refresh: None,
+                },
+                WorkerEvent::Static {
+                    epoch: current + 1,
+                    view: static_view.clone(),
+                },
+            ]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.session.epoch(), current + 1);
+        assert!(
+            app.controls.log.is_empty(),
+            "同 drain 后续 epoch 前进清掉先前载荷"
+        );
+
+        // (3) 同一 drain：Static(新 epoch) 后跟旧 epoch 的 ControlResult。
+        // 载荷在 epoch 前进后到达 ⇒ 守卫（`session.accepts_epoch`）直接丢弃、不触碰面板。
+        let current = app.session.epoch();
+        app.injected_events = Some(
+            vec![
+                WorkerEvent::Static {
+                    epoch: current + 1,
+                    view: static_view,
+                },
+                WorkerEvent::ControlResult {
+                    epoch: current,
+                    seq: 0,
+                    op: op.clone(),
+                    ok: true,
+                    message: "过时日志".to_string(),
+                    refresh: None,
+                },
+            ]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.session.epoch(), current + 1);
+        assert!(
+            app.controls.log.is_empty(),
+            "过时 epoch 载荷在 epoch 前进后到达应被守卫丢弃"
+        );
         drop(app);
         let _ = std::fs::remove_file(&path);
     }

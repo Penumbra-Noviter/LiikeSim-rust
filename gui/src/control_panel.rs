@@ -1,7 +1,8 @@
 //! 运行期控制面板状态 + 界面内浮窗（G2 / T-906A 骨架）。
 //! - 面板默认关闭（顶栏「运行期控制」按钮切换），打开后不自动发命令。
 //! - 点击按钮返回 [`RuntimeOp`]，结果经 [`ControlPanel::push_result`] 写日志（最新在前，
-//!   上限 [`MAX_LOG_ENTRIES`] 条）；epoch 变化清空；本地校验失败写 `last_error`。
+//!   上限 [`MAX_LOG_ENTRIES`] 条；载荷 `epoch` 只记为条目元数据，不自行清空）；
+//!   epoch 转换由 epoch 唯一 owner 调 [`ControlPanel::reset_for_epoch`] 清日志；本地校验失败写 `last_error`。
 
 use std::collections::VecDeque;
 
