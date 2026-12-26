@@ -174,3 +174,15 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-309 | 立项 T-1073 / T-1074 / T-1075 | 新增 `gui/src/road_editor/txn.rs`：`EditTransactions`/`run_edit(TxnTiming::{Immediate,Frame,Drag(DragSlot)}, label, op, message)` + `begin_frame`/`note_frame_mutation`/`end_frame`/`note_command_outcome` + 三 `DragSlot`；帧末合并从 `ui.rs` 移入 seam；UI/表族/画布单击/拖拽/几何写入全走 seam（T-1074 拆拖拽、T-1075 拆画布/几何）；undo 归 `EditorSession::push_undo`、persist 归 `mark_persist_pending`；D1（无行为 delta；F1a 几何成功清 error、帧内画布 Immediate 屏障为已声明归一化）；提交 `621987d`/`78a8849`/`92ccba2`/`d2bc1ae`；GUI 371 passed、冒烟通过、gate 14/14 PASS；残余 → TD-313 |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 267 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 267 新增「2026-12-26 批次 267」节后，保留最近 2 节（批次 267 / 批次 266）需移出批次 265 旧节；原文逐字未改、编号不变。
+
+### 2026-12-26 批次 265（TD-310 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-310 | 立项 T-1076 / T-1077 | 新增 `src/sim_round.rs` `SimRound { sim: Mutex<Simulator>, recorder: Mutex<ResultRecorder> }`：`step_and_record`（每步恰一次 record，锁序 sim→recorder）/`reset`（不同锁嵌套）/`replace_sim`（换内核+清账）/`export_results`（`result_api::dispatch("showSimulationResult")`）；`ServerState` 薄委托保持全部既有签名；GUI `WorkerCore` 持 `round: SimRound`，`advance_steps`/`load_network`/`reset`/`export_results` 经 owner；过期文档真实化 + A6 扫描含 `gui/src/controller.rs`；提交 `2255c02` / `3d7e733`；主库 1114+7、GUI 378 passed、冒烟通过、gate 14/14 PASS（G1 逐字节不变）；残余 → TD-314 / TD-315 |

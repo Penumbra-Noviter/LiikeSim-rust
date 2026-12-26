@@ -25,19 +25,19 @@
 
 ## 技术债处置记录
 
-> 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+> 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233（随 262 滚动）、236（随 263 滚动）、262（随 264 滚动）、263（随 265 滚动）、264（随 266 滚动）、265（随 267 滚动）也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+
+### 2026-12-26 批次 267（TD-312 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-312 | 立项 T-1079 / T-1080 | `snapshot_families!` 生成 `TableFamily`（15 族，声明同源）；`DirectOverwrite`/`DraftRefresh::Families`/`refresh_family_drafts`/`refresh_topology_drafts` 改类型化族键；`CommitPolicy::DirectNone` 拆 `DirectRows`（15 行级写入点，网关按模型前后 DTO 差分回写变化字段、未变字段原文保留）/`DirectNoDraft`（连接器/应急 3 点）；删除 marker/update_car_route/pick volume 手工镜像；提交 `8f0dd5a` / `ee084ee`；GUI 380→386 passed、冒烟通过、gate 14/14 PASS；`src/sim.rs` 零 diff；残余观察（非阻断）见 DEV_LOG 批次 267 |
 
 ### 2026-12-26 批次 266（TD-311 消费）
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-311 | 立项 T-1078 | `src/signal.rs` 暴露 `pub fn light_of_char` 并新增 `Light::display_name`（red/yellow/green）；`src/sim/view.rs` 与 GUI `road_editor::phase_state_light`/`phase_state_light_kind` 消费同一映射；`gui/src/road_editor/ui.rs` 两份 RGB match 合并为 `light_color(Option<Light>)`；`src/sim.rs` 零 diff、G1 逐字节不变；提交 `d0c4f1a`；主库 1117+7、GUI 380 passed、冒烟通过、gate 14/14 PASS；残余 → TD-316 |
-
-### 2026-12-26 批次 265（TD-310 消费）
-
-| 编号 | 处置 | 结果（可由源码/文档事实复核） |
-|---|---|---|
-| TD-310 | 立项 T-1076 / T-1077 | 新增 `src/sim_round.rs` `SimRound { sim: Mutex<Simulator>, recorder: Mutex<ResultRecorder> }`：`step_and_record`（每步恰一次 record，锁序 sim→recorder）/`reset`（不同锁嵌套）/`replace_sim`（换内核+清账）/`export_results`（`result_api::dispatch("showSimulationResult")`）；`ServerState` 薄委托保持全部既有签名；GUI `WorkerCore` 持 `round: SimRound`，`advance_steps`/`load_network`/`reset`/`export_results` 经 owner；过期文档真实化 + A6 扫描含 `gui/src/controller.rs`；提交 `2255c02` / `3d7e733`；主库 1114+7、GUI 378 passed、冒烟通过、gate 14/14 PASS（G1 逐字节不变）；残余 → TD-314 / TD-315 |
 
 ## 清出机制（防膨胀）
 

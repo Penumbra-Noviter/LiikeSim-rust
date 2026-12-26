@@ -1,5 +1,37 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 267（2026-12-26）—— 消费 TD-312：C3 写入网关残余（表族键类型化 + 行级草稿差分对账）
+
+基线 `a617a0b`（立项；消费 `TECH_DEBT.md` TD-312，中，批次 263 期末四轴 Architecture 残余）；提交 `8f0dd5a`（T-1079）/ `ee084ee`（T-1080）/ 收尾见 `git log --grep T-1080`。
+
+**预检召回**：知识库 persona 已读（固定约束：一票一 commit、数字只写一处、`src/sim.rs` 零 diff、中文 Conventional Commits）；精读经验 2 条——`不变量护栏下沉模块受保护写`（一致性守卫放被调用方受保护路径，本批把行级草稿字段对账下沉到网关/类型）、`变异实验的还原必须由机械判据确认`（还原后 `git diff --exit-code` + 刷新 mtime，再跑全量）。无新增缺 summary 笔记。技术债预检消费 TD-312；活跃工单仅 T-1064/T-1058（⏸ 不认领）。先搜开源：仓内私有类型/宏收敛，无新增依赖/现成轮子 → 自建。证据 `.scratch/batch267-td312/`（`preflight.md`、`CONSENSUS.md`、`spec.md`、`issues/`、`evidence/`）。
+
+**T-1079 实现**
+- `snapshot_families!` 生成 `TableFamily`（15 变体，与声明同源）+ `#[cfg(test)] ALL/name` + 内部 `from_name`；`CommitPolicy::DirectOverwrite(&'static [TableFamily])`、`DraftRefresh::Families(&'static [TableFamily])`、`refresh_family_drafts(&[TableFamily])`、`refresh_topology_drafts(&[TableFamily])`。
+- 生产 3 处（`remove_rsu`/`remove_trunk_line`/`import_signal_timing_xml_from_path`）与测试 2 处调用改 `TableFamily::rsu/trunk_line/signal_timings`；字符串切片族名不再能传入。
+- **T-1079 测试**（GUI 380→382）：`table_family_all_matches_declaration_order`（A1，15 族声明序）、`typed_family_refresh_rebuilds_only_listed_family_and_keeps_pending_raw_text`（A2，单族 refresh 只重建列出族、空集不触碰、其它族 pending 原文保留）；定向突变 1 条（`refresh_family_drafts` 条件改 `if true`）红证并复原。
+
+**T-1080 实现**
+- `draft_row!` 加 `@patch` 臂 + `patch_changed(before, after)`：仅模型 DTO 实际变化字段用 `@read` 新值覆盖，未变化字段保留原文（支持 `field => dto` 别名）。
+- `snapshot_families!` 加 `@reconcile`（Vec/Option/Vec+children）臂与 `EditorSession::reconcile_changed_rows(before, changed)`：仅处理 `changed.families` 中的族；长度减少跳过（删除由调用方按索引 remove 对齐）、长度增加按旧长度前缀对账（尾行由调用方 push）；行 `parse()==新模型` 整行跳过；否则仅回写变化字段；嵌套子行同规则。
+- `CommitPolicy`：`DirectNone` 拆为 `DirectRows`（直写 + 网关按模型前后差分对账行级草稿）与 `DirectNoDraft`（直写、不触碰任何草稿表）；`commit_model` 穷举 match 增第 4 轴 `reconcile`；提交用 `std::mem::replace(&mut self.model, next)` 取旧模型（守卫失败仍在替换前返回 ⇒ 失败原子性）；源码门禁 `self.model =` 现仅 `restore` 1 处。
+- 28 写入点迁移：`DirectRows` 15 个（宏 CRUD 5、marker 2、pick 2、car/static route 6）；`DirectNoDraft` 3 个（`remove_selected_connector`/`generate_node_connectors`/`toggle_emergency`）；其余 `SaveBackfill`/`ApplyLanes`/`ApplyNone`×2/`Topology`×3/`DirectOverwrite`×3 不变。
+- 删除手工字段镜像：marker 两处行/子行赋值；`update_car_route` 静态子行 `car_route_no` 循环；`pick_car_route_endpoint` volume 手工循环（新子行改取模型新行 `from_edit`）。保留行级 push/remove 对齐、`new_static.car_route_no` 与 `car_route_pick_parent` 跟随（非草稿表状态）。
+- 显式行为差异 **D1**：`pick_car_route_endpoint` 追加静态路径时，模型重分配后既有兄弟行模型值未变（旧 50 → 新 50）而其草稿 volume 处于 pending 时，保留 pending 原文（旧实现无条件写回 redistributed 字符串）；模型值实际变化的字段照旧回写（与手工镜像语义一致）。B3 测试固定。
+- **T-1080 测试**（GUI 382→386）：`direct_rows_reconcile_patches_only_changed_fields_and_preserves_raw_text`（B1）、`update_car_route_cascade_mirrors_children_without_manual_loop`（B2）、`direct_rows_reconcile_bounds_append_and_remove_alignment`（B3，含列表/静态追加删除对齐、pick volume 更新与 D1 保留）、`direct_no_draft_policy_preserves_existing_connector_and_emergency_behavior`（B4）；既有 380 测试全绿（含 11580/11792/11657/11850、v1 会话、源码门禁）。
+- 定向突变 3 条全红并复原：M1 `commit_model if reconcile` → `if false`（B1 红：子行父编号 "4" vs "7"）；M2 `@patch` 条件 → `if true`（B1 红：原文 "66" vs "0100"）；M3 嵌套臂 `new_parents.len() >= old_parents.len()` → `>`（B2 红：子行父编号 "4" vs "7"）。初版 M3 误改通用 Vec 臂未触发目标测试，识别为测试选择偏差后改到实际被测路径。
+
+**变更量**
+- T-1079：`+106/−11` = 117（人写同）；超预估 `+106/−11` vs `+120/−60`（删除侧因实现比预估短）。
+- T-1080：`git show --numstat --format= ee084ee` = `+422/−77`（`-w` +405/−60；机械 0、搬移 0 ⇒ 人写 +405/−60 = 465 ≤ 1000）；对应票面预估 +300/−190：实测新增 1.41× / 删除 0.41×。原因：新增 4 条 B 测试约 +150 生产约 +250；删除侧删除手工镜像后净删 77。
+- 批次合计（两个实现提交）人写逻辑行约 582 ≤ 1000；`src/sim.rs` 零 diff（SHA256 `58471914…C71A`）；`Cargo.toml`/`Cargo.lock` 零 diff。
+
+**收尾验收**（HEAD `ee084ee`；证据 `.scratch/batch267-td312/evidence/`）
+- 独立四轴 review **通过（无需继续修改）**（`.scratch/batch267-td312/evidence/review_267.md`；无 Critical/Recommended；非阻断观察：`pick` 取模型末行的不可达错误分支若未来模型变更会破坏原子性、`changed.families` 字符串与 `TableFamily` 两套表示可后续统一）。
+- 主树全量：`cargo test --release` = lib 1117 + main 7 + traj_diag 1 全绿；`cargo test --manifest-path gui/Cargo.toml --release` = **386 passed**；GUI release 构建 1 条既有 `SignalTimingRow` 提示；`gui_smoke_check.py` 真实窗口通过（`ok: true`）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `ee084ee`）：tests 1125（lib 1117 + main 7 + 1）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface PASS、churn +405/−60 = 465。
+- 债务处置：TD-312 消费完毕（T-1079/T-1080 入 TO-TICKETS 批次 267 归档；TECH_DEBT 处置记录新增 267 节并滚动 265 节至 `devlog/2026-12-private-history-2.md`）；候选区仅余 TD-313/314/315/316。
+
 ## 批次 266（2026-12-26）—— phaseState 灯色映射单一 owner（`signal` Light）
 
 基线 `11675fe`（立项 T-1078；架构审查 C6 / TD-311）；提交见 `git log --grep T-1078`。
@@ -24,4 +56,4 @@
 
 > 2026-12-21 至 2026-12-25 批次 229 的预检召回记要、旧 `## 索引` 表与历史滚动横幅、`## 维护` 各节（2026-12-24 架构审查 / 文档体量整理 / 2026-12-22 期末架构审查 / 2026-12-21 CI 逻辑修复与复核 / 全库检查与大清扫 / 2026-12-19 取消不做 GUI 定位）、以及〈附录：`LS_*` 开关登记历史〉已**逐字迁入** `devlog/2026-12-private-history.md`（原节逐字搬移、编号不变）；批次 231 与其预检召回于批次 232 收尾逐字滚动追加至同卷。
 > 2026-12-26 批次 266 收尾滚动：批次 265–232 逐字迁入 `devlog/2026-12-batches265-232.md`（原节逐字搬移、编号不变）。
-> 现行区只保留文件头、最新批 266 与其预检记要；历史检索入口 = `devlog/INDEX.md` 与归档卷。
+> 现行区只保留文件头、最新批 267、266 与其预检记要；历史检索入口 = `devlog/INDEX.md` 与归档卷。

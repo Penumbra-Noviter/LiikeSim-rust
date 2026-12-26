@@ -12,8 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1079 | 编辑器网关表族键类型化（编译期受检） | 🔄 进行中 | TD-312 / 批次 263 期末四轴 Architecture 残余（中） | GUI/编辑器 |
-| T-1080 | 编辑器网关行级草稿字段按模型差分对账（DirectRows/DirectNoDraft） | 🔄 进行中 | TD-312 / 批次 263 期末四轴 Architecture 残余（中） | GUI/编辑器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -22,6 +20,13 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 267（2026-12-26）—— 消费 TD-312：C3 写入网关残余（表族键类型化 + 行级草稿差分对账）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1079 | `snapshot_families!` 生成 `TableFamily`（15 变体，声明同源）；`CommitPolicy::DirectOverwrite` / `DraftRefresh::Families` / `refresh_family_drafts` / `refresh_topology_drafts` 改类型化族键（拼错编译失败）；A1–A3 测试（GUI 380→382）；定向突变 1 条红证；提交 `8f0dd5a` |
+| T-1080 | `draft_row!` 加 `@patch`（`patch_changed` 仅回写模型变化字段、未变字段原文保留）；`snapshot_families!` 生成 `reconcile_changed_rows`（15 族 Vec/Option/嵌套子行；`changed.families` 过滤、长度减少跳过、已一致行跳过）；`CommitPolicy::DirectNone` 拆为 `DirectRows`（15 行级写入点网关对账）与 `DirectNoDraft`（连接器/应急线 3 点无草稿表副作用）；删除 marker/update_car_route/pick volume 手工镜像；B1–B4 新测试（GUI 382→386）+ 3 条定向突变红证；提交 `ee084ee` |
 
 ### 批次 266（2026-12-26）—— phaseState 灯色映射单一 owner（`signal` Light）（架构审查候选 6）
 
