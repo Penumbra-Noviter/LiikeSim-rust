@@ -22,7 +22,8 @@
 
 **否证与口径**
 - 反例覆盖：五个遗漏字段逐一修改/取消/保存、源文件移走后放弃修改、线程创建失败、终态前断连（Queued/Running）、场景模式空/残留种子与需求模式空种子。
-- 验证：主库 lib 1130 + main 7 + traj_diag 1 全绿；GUI 398 passed；`tests/test_acceptance_metrics.py` 4 passed；收尾 `gate --full` 结果见下方最终验收记录。
+- 验证：主库 lib 1130 + main 7 + traj_diag 1 全绿；GUI 398 passed；`tests/test_acceptance_metrics.py` 4 passed。
+- 收尾 `python tools/gate.py --full`：**14/14 PASS**（代码/测试收尾提交 `78dd4c9`；随后仅文档收尾）：tests 1138（lib 1130 + main 7 + traj_diag 1）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、bands 7 项进带、LS_* 42、deps 空、api_surface PASS。T-1095 收尾补 `src/sim/view/tests.rs` 的 `instance_id` ignored 声明（`78dd4c9`）。
 
 ## 批次 270 第三批（2026-12-26）—— 消费 TD-325 ~ TD-329：补齐边界行为
 
