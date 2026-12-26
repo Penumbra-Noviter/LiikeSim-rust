@@ -60,7 +60,7 @@ pub enum SimCommand {
     /// 回一条 `WorkerEvent::ControlResult`（成功附同 seq 刷新帧）。
     Control(RuntimeOp),
     /// 把当前结果记账导出到指定目录（经 `SimRound::export_results`，与 socket
-    /// `showSimulationResult` 共用 `result_api::dispatch`），回一条 `WorkerEvent::ExportResult`；
+    /// `showSimulationResult` 共用 `result_api` 的同一 handler），回一条 `WorkerEvent::ExportResult`；
     /// 不推进仿真、不改 seq。
     /// `epoch`/`seq` 是用户所见结果快照的标识：与 worker 当前不一致时拒绝导出（防混用时刻）。
     ExportResults {
@@ -405,8 +405,8 @@ impl WorkerCore {
         (static_view, frame)
     }
 
-    /// 导出当前结果记账：经 `SimRound::export_results`（内部与 socket 路径共用
-    /// `result_api::dispatch("showSimulationResult", …)`）。
+    /// 导出当前结果记账：经 `SimRound::export_results`（内部走 `result_api` 的同一
+    /// `showSimulationResult` handler）。
     ///
     /// `files` 只列本次在 `dir` 下新增的 `.csv` 文件（按名字升序）；写盘失败仍回主库成功串
     /// （主库 R1 吞掉 IO 错误），此时 `files` 为空。不推进仿真、不改 seq/epoch。

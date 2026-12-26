@@ -17,7 +17,8 @@
 //!   sim → recorder）；调用方必须在调用前完成全部可失败步骤（解析/构造），失败路径因此
 //!   零副作用。
 //! - **I4 导出只读**：`export_results` 只锁 recorder，经
-//!   `crate::result_api::dispatch("showSimulationResult", …)` 落盘，不推进内核、不改记账。
+//!   `crate::result_api::show_simulation_result_output`（与 `dispatch("showSimulationResult", …)`
+//!   同一 handler）落盘，不推进内核、不改记账。
 //! - **I5 锁序与不可重入**：跨锁获取固定 **sim → recorder**；`with_sim` / `with_recorder` 各自只取
 //!   一把锁；两者都**不可重入**（同线程已持该锁时再调用同名入口会自锁）。持 sim 守卫时嵌套
 //!   `with_recorder` 读合法（sim → recorder），反向嵌套不合法。`reset` 两把锁不嵌套；
@@ -333,7 +334,8 @@ mod tests {
         assert!(!rows.contains("old"), "旧内核的记账必须清空：{rows}");
     }
 
-    /// A4：`export_results(dir)` 经 `result_api::dispatch("showSimulationResult")` 落两份文件；只读。
+    /// A4：`export_results(dir)` 经 `result_api::show_simulation_result_output`（同一
+    /// `showSimulationResult` handler）落两份文件；只读。
     #[test]
     fn export_results_writes_files_from_current_recorder_through_result_api() {
         let dir = TempDir::new("sim-round-export");
