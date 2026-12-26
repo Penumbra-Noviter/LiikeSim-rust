@@ -18,6 +18,12 @@
 - **T-1074 测试**（新 4 条，GUI 361 → 365 passed）：`drag_slots_begin_move_end_and_reset_keep_one_undo_step_and_zero_for_noop`（B3）、`standalone_move_geometry_and_marker_push_one_step_while_node_move_preserves_current_behavior`（B4，含 marker noop 清 error）、`drag_move_failure_restores_per_move_snapshot_and_records_error`（B5）、`canvas_interaction_drag_commits_through_txn_seam`（B6）；既有 `canvas_drag_sessions_are_independent_until_ended` 改 `drag_active` 访问器，B9-拖拽回归全绿。
 - **T-1074 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 365 passed；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；定向变异 4 条全红并复原（每次移动即压撤销 → B3 红；end 不判 changed 提交 noop → B3 红；去 marker noop 清 error → B4 红；活动槽去待写标记 → B3 红）；证据 `.scratch/arch-deepen-20261226/c4/evidence/T-1074.md`。
 
+**T-1075 实现**（T-1074 拆出：画布单击/几何写入路径 + B1/B2/B7/B8）
+- `canvas_add_rsu_at`：前置校验留在事务外（只设 error），`new_rsu` 赋值 + `session.add_rsu()` 移入 `run_edit(Immediate, Some("新增 RSU"), …)`（快照含旧表单、失败回滚含表单）；`canvas_pick_car_route`：校验与父归一化在事务外，`pick_car_route_endpoint` + `draft_dirty` + outcome 变体 message 入 `run_edit(Immediate, None, …)`，Started 成功后更新 `car_route_pick_parent`；`remove_car_route_marker` 改 `run_edit(Immediate, Some(command.history_label()), …)` 替代 `apply_command + push_undo`；`extend_geometry_tail` 改 `run_edit(Immediate, None, …)`（无选中路段 → noop）。
+- 行为保持：错误串逐字、历史标签（新增 RSU / 删除车辆路径 / 删除静态车辆路径）、undo 步数与 persist/dirty、pick 回滚母状态/静态子表与父归一化现状；几何写入成功统一清 error（与 T-1074 同源的 documented seam 归一化）。
+- **T-1075 测试**（新 4 条，GUI 365 → 369 passed）：`edit_txn_matrix_ui_table_canvas_and_drag_lock_step_label_rollback_persist_dirty`（B1）、`canvas_click_failure_restores_snapshot_keeps_undo_history_and_error`（B2）、`canvas_pick_and_drags_do_not_record_history_while_marker_delete_and_add_rsu_do`（B7）、`undo_redo_after_canvas_and_drag_transactions_restores_state_and_dirty`（B8）；B9 全量回归（T-1073/T-1074 新测试 + `canvas_interaction.rs` + C3 网关）全绿。
+- **T-1075 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 369 passed；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；定向变异 4 条全红并复原（去 `新增 RSU` 历史标签 → B7 红；去标记删除历史标签 → B7 红；去 pick typeId 守卫 → B2 红；`extend_geometry_tail` 记历史 → B7 红）；证据 `.scratch/arch-deepen-20261226/c4/evidence/T-1075.md`。
+
 ## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
 基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit；评审修复见 `git log --grep 评审修复`）。
