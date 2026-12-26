@@ -143,12 +143,12 @@ pub fn dispatch(func: &str, params: &Value, state: &ServerState) -> Option<Strin
 /// **协议保真（源码 `CommunicationInterface.java:31-37` +
 /// `RSUAppLayer.java:67-102` + `ReceivedBsmRecord.java:14,41-56`）**：
 /// - `rsuId` 未知/停用 ⇒ 原版错误串 `RSU does not exist or is inactive: {id}`；
-/// - `afterSequence` 越界（截断后 < 0 或 > 已发出的最后一条）⇒ 原版错误串
-///   `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；
+/// - `afterSequence` 数值越界时，原版 `ClientRequest` 在游标错误前加「获取RSU接收记录失败：」；
+///   非数字沿用本实现的无前缀错误。
 /// - `afterSequence` 数值转换与 Java `Number.longValue()` 同口径（`ClientRequest.java:276`）：
 ///   JSON 数字经 Gson 解析为 `Double` 后**向零截断**，再交 `RSUAppLayer.java:68` 判界
 ///   （在线双端实测：`-0.5`/`0`/`0.5` → 0 合法；`-1.5` → −1 越界；`末号+0.5` → 末号合法；
-///   `末号+1` → 越界）⇒ 非负有限浮点先截为整数，再查 `0..=last_bsm_sequence`；
+///   `末号+1` → 越界）⇒ 有限浮点先截为整数，再查 `0..=last_bsm_sequence`；
 /// - `attributes` 缺失/null/空列表 ⇒ 全字段；非列表 ⇒ `attributes不是列表类型`；
 ///   成员非字符串 ⇒ `attributes中包含非字符串类型`；未知属性 ⇒ `未知BSM属性：{a}`；
 /// - `firstAvailableSequence` / `truncated` 按缓存头算（不再恒 1 / 恒 false）。
@@ -171,6 +171,8 @@ const BSM_FIELDS: [(&str, fn(&crate::sim::Bsm) -> Value); 11] = [
 ];
 
 fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
+    const OUT_OF_RANGE: &str =
+        "获取RSU接收记录失败：Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
     let rsu_id = params.get("rsuId").and_then(|v| v.as_str()).unwrap_or("RSU_1").to_string();
     state.with_sim(|sim| {
     if !sim.protocol_rsu_active(&rsu_id) {
@@ -180,10 +182,7 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
         None => 0u64,
         Some(v) => match v.as_i64() {
             Some(n) if n >= 0 => n as u64,
-            Some(_) => {
-                return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
-                    .to_string();
-            }
+            Some(_) => return OUT_OF_RANGE.to_string(),
             None => match v.as_u64() {
                 Some(n) => n,
                 None => match v.as_f64() {
@@ -192,8 +191,7 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
                     Some(f) if f.is_finite() => {
                         let truncated = f as i64;
                         if truncated < 0 {
-                            return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
-                                .to_string();
+                            return OUT_OF_RANGE.to_string();
                         }
                         truncated as u64
                     }
@@ -206,7 +204,7 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
         },
     };
     if after > sim.last_bsm_sequence() {
-        return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation".to_string();
+        return OUT_OF_RANGE.to_string();
     }
     let attributes: Vec<String> = match params.get("attributes") {
         None | Some(Value::Null) => Vec::new(),
@@ -654,7 +652,7 @@ mod tests {
             sim.seed_bsms((5..=10u64).map(bsm));
             sim.set_bsm_seq_cursor(10, 5);
         }
-        let cursor_error = "Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
+        let cursor_error = "获取RSU接收记录失败：Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
         for bad in ["-1", "-2", "-1.5"] {
             let resp = ask(
                 &state,
@@ -677,7 +675,7 @@ mod tests {
             r#"{"rsuId":"RSU_1","afterSequence":"1"}"#,
         )
         .expect("legacy 认领");
-        assert_eq!(non_number, cursor_error);
+        assert_eq!(non_number, "Invalid BSM cursor; reset afterSequence to 0 for a new simulation");
 
         let start = bsm_response(&state, 0);
         assert_eq!(start["firstAvailableSequence"], 5);
@@ -713,7 +711,7 @@ mod tests {
             sim.seed_bsms((5..=10u64).map(bsm));
             sim.set_bsm_seq_cursor(10, 5);
         }
-        let cursor_error = "Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
+        let cursor_error = "获取RSU接收记录失败：Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
         let ask_cursor = |cursor: &str| {
             ask(
                 &state,
@@ -754,6 +752,14 @@ mod tests {
                 cursor_error,
                 "afterSequence={bad} 超过末号必须报错"
             );
+        }
+
+        state.test_sim().seed_bsms((1..=65).map(bsm));
+        for (cursor, count) in [("-0.5", 65), ("0", 65), ("0.5", 65), ("65.5", 0)] {
+            let batch: Value = serde_json::from_str(&ask_cursor(cursor)).expect("合法游标返回 JSON");
+            assert_eq!(batch["messages"].as_array().unwrap().len(), count);
+            assert_eq!(batch["nextSequence"], 65);
+            assert_eq!(batch["truncated"], false);
         }
     }
 
