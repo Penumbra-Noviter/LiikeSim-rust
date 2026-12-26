@@ -1,5 +1,43 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 271 第三批（2026-12-27）—— 复核报告 P1-2 / P1-3（T-1104–T-1110）
+
+基线 `5cd9c0d`（工作树干净；`src/sim.rs` SHA256 `3893B21799F2B8E95018842371143EE0BB0CD385595E68F61847E36ED575BCD9`、`src/sim/demand.rs` `E2838057B9E63DC92261DC6E08E4ACA74F313DEA575AA0AD68E9ADADF71C7BAC`、`src/halt.rs` `8449F717796940806E674E5F04A5EF6E5002D6FB06F038B31E7DAA093A5FCC78` 全程不变）；提交：T-1104 `e68dedd` / T-1105 `a66a1b6` / T-1106 `a9484f4` / T-1107 `c2f36cd` / T-1108 `5c0c724` / T-1109 `66c1cd3` / T-1110 `be276d2`；收尾文档随本提交。
+
+**预检**：知识库 `项目/liikesim-rs/persona.md` 已读；精读经验「防漏项门禁的假绿比不设门禁更危险」（T-1104/T-1105 的判据设计）；守卫反查无缺 summary。活跃工单 7 张全为本批范围；`TECH_DEBT.md` 候选仅 TD-334（未认领）；本地 pre-commit + 远端 CI 双门禁；Python 无 requirements lock（可选降级项）。
+
+**T-1104 实现**
+- `write_result_file_from` 测试辅助函数移回 `mod tests`；`write_path_contains_no_panicking_error_handling` 改为按**完整函数名**校验 `write_result_file_result` / `write_result_text` / `create_fresh_result_file` / `now_millis` 覆盖，再扫生产段 `.unwrap()` / `.expect(`；内置变异自证（四个函数逐个注入 `.unwrap()` 必报警 + 测试标记提前必点名缺失函数）。真实创建/写入/锁定失败用例保留。`e68dedd`。
+
+**T-1105 实现**
+- GUI 测试共享词法掩码 `gui/src/test_scan.rs::mask_code_only`（自 road_editor 测试迁出，road_editor 的 `compact_code` 复用）；`export_receipt_source_gate_ignores_comments_and_string_literals` 屏蔽注释/字符串后只命中真实调用 `self.round.export_results_with_receipt(dir)` 恰好 1 次，并加「只剩注释/字符串提到方法名」反例。
+- 真实回执用例：`export_results_receipt_lists_only_files_written_this_call`（预置无关文件 + 旧残件 + 异步写者并发新增；回执恰 2 个真实文件且内容与记账同源）；`export_result_event_keeps_partial_receipt_and_reports_failures`（从 `WorkerCore::export_results` 抽出的回执→事件映射：部分失败只列实写文件并保留 failures 与 R1 成功串）。GUI 401→403。`a66a1b6`。
+
+**T-1106 实现**
+- 原版在线双端探针（`.scratch/review-followup-p1-20261227/java_cursor_probe.py`，`simapp-socket.jar` + `m4_with_dcp.xml`，步进到 `lastSequence=65`）：`-1.5` 越界、`-0.5`/`0`/`0.5` 均接受并返回 65 条、`65.5` 接受空批次、`66` 越界；转换政策 = Gson 数字→Double→`Number.longValue()` 向零截断（`ClientRequest.java:276`）→ `RSUAppLayer.java:68` 判界。本实现浮点分支改 `f as i64`（向零截断）后 `<0` 拒绝，与整数/非数字分支保持；新增 `bsm_cursor_fractional_samples_follow_java_longvalue_truncation`（六组样本）。`wiki/socket-api.md` 记入转换政策。`a9484f4`。
+- 观察（本票不扩围）：原版在线错误串带 `获取RSU接收记录失败：` 前缀，本实现与既有断言为裸串 ⇒ 记 `TECH_DEBT.md` 候选 TD-335（待立项）。
+
+**T-1107 实现**
+- 原版依据 `SimResultUtilsV3.java:737-751,802-814`（`for (i=0; i<time; i+=cycle)`；样本过滤 `t>=i && t<i+cycle`；标签 `i+cycle+"s"`）：`time` 只决定桶数，末桶为完整周期，样本不截断于 `time`。
+- 主库新增 `cycle_last_bucket_is_complete_and_samples_use_full_bucket_range`（time=25/cycle=10：19.9→[10,20)，24.9/25.0/29.9→[20,30)，30.0 排除，CSV `30s`；time=30/31 边界）；GUI `build_snapshot_wires_cycle_analytics_from_result_stats` 扩边界队列样本（25.5 进末桶、30.0 排除，队列图 `[[10,0],[20,4],[30,7]]`，周期 CSV 末桶 30s）。`src/result_stats.rs` 相关 doc/测试注释统一口径。`c2f36cd`。
+
+**T-1108 复测（未复现异常退出）**
+- 固定 release 二进制（HEAD `c2f36cd`）、baseline/highM/seed 42/3600 s/端口隔离/独立输出目录：启动器单路 `parallel_episodes.py` exit 0、wall 38.43 s（runner 37.79 s）、completed=1/failed=0/deterministic=True/ports_free=True、trainer_exit=0、36,000 步全 ok、114 窗、mean_reward −6.045687653938658；手工直连（端口 7451）trainer exit 0、34.49 s、36,000 步全 ok、末步 3600.0、114 窗、同值、清理后无监听/无残留进程。复核报告的 1,350–1,590 s 中途退出（外层 −1/连接重置）在无原始现场下**未复现、未定因**，不归因项目缺陷；中断回合不计吞吐样本由 `test_aggregate_results_throughput_and_determinism` 新断言（completed=1/failed=1→360 ep/h）与 `parallel_episodes.render_report` 口径段锁定。`5c0c724`。
+
+**T-1109 实现**
+- 新增 `tools/test_name_diff.py` + `tools/test_name_baseline.json`（1546 测试 = src 1143 + gui/src 403；跨平台 1545 + Windows 特有 1）+ `tools/test_name_exceptions.json`（显式 `renames`/`merged` 附理由）；缺失分「跨平台 / Windows 特有」报告；跨平台地板 `gate.py::TEST_MIN_*` 不变；接入 `gate.py --full` 新段 `test_names`（`--full` 15 段，`--fast` 仍 4 段）。新增 `tools/local_verify.py` 本地双 Cargo 入口（`--gui-debug`/`--no-root`/`--no-gui`/`--list`；`**no_window()`）。新增 `tests/test_test_name_diff.py`（5）与 `tests/test_local_verify.py`（3）。`wiki/tools.md`/`README.md` 登记；`doc_sync --write` 更新 `tools_count`。`66c1cd3`。
+
+**T-1110 实现**
+- `PROJECT_REFERENCE.md` §3.2 更新为当前默认 `min_gap_extra=3.5` 下 2.0→2.5 实测（merge 11.356→11.432 均进带、lane_changes 2145→2114 余量 32→1.3、stop 392→426），标注 11.27→11.19 为旧 `min_gap_extra=5.0` 历史；`TECH_DEBT.md` 删除「本文件不在 Git 内」旧句。`be276d2`。
+
+**否证与口径**
+- T-1104：旧扫描段对旧源码的机械复现（`fn write_result_file` 恒真、3 个函数不在扫描段）；新判据内置变异四杀 + 覆盖截断反例。
+- T-1105：旧 GUI 门禁移除真实调用后三条 contains 仍全真（注释满足）；新判据掩码后只数真实调用 + 仅注释反例失败；真实回执用例覆盖异步新增/残件/部分失败映射。
+- T-1106：双端样本表见证据；修前实现（`f.is_finite() && f >= 0.0`）拒绝 `-0.5`（与 Java 在线相反）→ 修后一致；`-1.5`/`+1` 仍拒。
+- T-1107：主库/GUI 边界断言均绿（主库 2 tests、GUI 1 test 扩展）；Java 侧为反编译静态依据。
+- T-1108：启动器/直连两条路径复测全完成并同值；无残留监听。
+- 验证：主库 `cargo test --release --locked` = lib 1135 + main 7 + traj_diag 1（passed 1143）；GUI release 403、GUI debug 403；Python unittest 163 passed；`check_no_window.py` 16/16；`gate --full` **15/15 PASS**（代码 HEAD `be276d2` 日志 `.scratch/review-followup-p1-20261227/gate_full_code.log`：warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、bands 7 项、LS_* 42、deps 空、api_surface PASS、test_names PASS）。
+
 ## 批次 271 第二批（2026-12-27）—— 复核报告 P1-1：场景需求种子 + 导出回执（T-1102 / T-1103）
 
 基线 `33ca728`（复核报告已入库 `5453391`）；提交 `e8d5cfd`（T-1102）/ `3628a05`（T-1103）。
