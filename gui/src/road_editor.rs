@@ -1271,15 +1271,50 @@ macro_rules! snapshot_families {
                 self.draft_dirty = snapshot.draft_dirty;
             }
 
-            /// 模型被拓扑命令改动后，按模型重建全部生成表族草稿（防止陈旧行阻断保存）。
-            fn refresh_table_drafts_from_model(&mut self) {
+            /// 按模型前后差分重建指定表族草稿（未列出的族原样保留，含其中的未应用编辑）。
+            fn refresh_changed_families(&mut self, families: &[&'static str]) {
                 let model = self.model.clone();
                 $(
-                    self.$table = snapshot_families!(
-                        @from_model $container, $row, model, $dm_acc
-                        $(children $dm_child_acc)?
-                    );
+                    if families.contains(&stringify!($table)) {
+                        self.$table = snapshot_families!(
+                            @from_model $container, $row, model, $dm_acc
+                            $(children $dm_child_acc)?
+                        );
+                    }
                 )+
+            }
+
+            /// 两个模型之间 DTO 实际变化的表族键（声明顺序）。
+            fn changed_families(
+                &self,
+                before: &NetworkEditModel,
+                after: &NetworkEditModel,
+            ) -> Vec<&'static str> {
+                let mut changed = Vec::new();
+                $(
+                    if snapshot_families!(
+                        @changed $container, before, after, $dm_acc $(children $dm_child_acc)?
+                    ) {
+                        changed.push(stringify!($table));
+                    }
+                )+
+                changed
+            }
+
+            /// 指定表族中尚未应用到当前模型的草稿名（声明顺序）。
+            fn pending_changed_families(&self, families: &[&'static str]) -> Vec<&'static str> {
+                let mut dirty = Vec::new();
+                $(
+                    if families.contains(&stringify!($table))
+                        && !snapshot_families!(
+                            @matches $container, self, $table, $dm_acc
+                            $(children $dm_child_acc $($children)+)?
+                        )
+                    {
+                        dirty.push(stringify!($table));
+                    }
+                )+
+                dirty
             }
 
             /// 尚未应用到模型的既有表格行/嵌套行草稿（新表单不算：其默认值非空）。
@@ -1359,6 +1394,19 @@ macro_rules! snapshot_families {
             }
             _ => false,
         }
+    }};
+    (@changed Vec, $before:ident, $after:ident, $acc:ident children $child_acc:ident) => {{
+        $before.$acc() != $after.$acc()
+            || (0..$before.$acc().len().max($after.$acc().len())).any(|index| {
+                $before.$child_acc(index).unwrap_or(&[])
+                    != $after.$child_acc(index).unwrap_or(&[])
+            })
+    }};
+    (@changed Vec, $before:ident, $after:ident, $acc:ident) => {{
+        $before.$acc() != $after.$acc()
+    }};
+    (@changed Option, $before:ident, $after:ident, $acc:ident) => {{
+        $before.$acc() != $after.$acc()
     }};
     (@encode Vec, $value:expr) => { rows_to_json($value) };
     (@encode Option, $value:expr) => { optional_row_to_json($value) };
@@ -1715,15 +1763,105 @@ enum DiscardAction {
     Open(PathBuf),
 }
 
+/// 模型写入前是否把路由/车道/节点草稿应用进模型副本（两条提交策略的「自动应用」侧）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DraftApply {
+    /// 路由/车道/节点/连接器/保存路径：先用 `apply_drafts_to` 把三张手写草稿填进副本。
+    Auto,
+    /// 表族/单行/应急线/画布标记等：直接改模型副本，不自动应用草稿。
+    Direct,
+}
+
+/// 模型写入成功后按模型差分执行的草稿同步方式（两条提交策略的「表族显式应用」侧）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DraftSync {
+    /// 不刷新任何草稿（连接器/应急线：草稿行无对应变更字段）。
+    None,
+    /// 重建车道草稿（保留应急内存标志与路段车道数/宽度摘要）。
+    Lanes,
+    /// 保存前回填路段摘要（折线长/几何/车道数/宽度）。
+    RouteBackfill,
+    /// 只重建模型实际变化的表族；受影响族有未应用草稿则整体拒绝。
+    /// （带拓扑重建的写入口经 [`DraftSync::Topology`] 共用同一拒绝路径。）
+    #[allow(dead_code)]
+    FamiliesRefuse,
+    /// 只重建模型实际变化的表族；显式整表替换/删除覆盖该族未应用草稿。
+    FamiliesOverwrite,
+    /// 重建路由/节点/车道草稿 + 受影响表族（受影响族有未应用草稿则整体拒绝）。
+    Topology,
+}
+
+/// 模型前后差分得到的受影响表（表族按声明顺序）。
+///
+/// 刷新决策在网关内部完成；字段供调用方/测试断言受影响面。
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ChangedTables {
+    routes: bool,
+    lanes: bool,
+    nodes: bool,
+    /// 15 个表族中模型 DTO 实际变化的族键（按声明顺序）。
+    families: Vec<&'static str>,
+}
+
+/// 网关提交结果：闭包业务返回值 + 受影响表。
+struct Committed<T> {
+    value: T,
+    /// 仅诊断/测试断言读取；刷新已由网关按策略完成。
+    #[allow(dead_code)]
+    changed: ChangedTables,
+}
+
 impl EditorSession {
-    /// 把路由/车道草稿全部应用到模型；任一字段解析失败则不写入任何模型改动
-    /// （先在模型副本上应用，全部成功才替换，保证失败路径无副作用）。
+    /// 所有模型写入的唯一入口。
+    ///
+    /// 顺序固定：可选用路由/车道/节点草稿填模型副本（[`DraftApply::Auto`]）→ 在副本上执行 `op`
+    /// → 旧模型与副本差分得到 [`ChangedTables`] → 按 [`DraftSync`] 检查受影响表族的未应用草稿
+    /// → 成功才提交副本并按策略刷新派生草稿。`op`、草稿解析、差分或守卫任一失败时
+    /// 模型/草稿/撤销状态均不变。
+    fn commit_model<T>(
+        &mut self,
+        apply: DraftApply,
+        sync: DraftSync,
+        op: impl FnOnce(&mut NetworkEditModel) -> Result<T, String>,
+    ) -> Result<Committed<T>, String> {
+        let mut next = self.model.clone();
+        if apply == DraftApply::Auto {
+            apply_drafts_to(&mut next, &self.routes, &self.lanes, &self.nodes)?;
+        }
+        let value = op(&mut next)?;
+        let changed = ChangedTables {
+            routes: self.model.routes() != next.routes(),
+            lanes: self.model.lanes() != next.lanes(),
+            nodes: self.model.nodes() != next.nodes(),
+            families: self.changed_families(&self.model, &next),
+        };
+        if matches!(sync, DraftSync::FamiliesRefuse | DraftSync::Topology) {
+            let pending = self.pending_changed_families(&changed.families);
+            if !pending.is_empty() {
+                return Err(format!(
+                    "存在未应用的表格草稿（{}）；请先点击行内「应用」或撤销后再执行该操作",
+                    pending.join("、")
+                ));
+            }
+        }
+        self.model = next;
+        match sync {
+            DraftSync::None => {}
+            DraftSync::Lanes => self.refresh_lane_drafts(),
+            DraftSync::RouteBackfill => self.backfill_route_drafts(),
+            DraftSync::FamiliesRefuse | DraftSync::FamiliesOverwrite => {
+                self.refresh_changed_families(&changed.families);
+            }
+            DraftSync::Topology => self.refresh_topology_drafts(&changed.families),
+        }
+        Ok(Committed { value, changed })
+    }
+
+    /// 把路由/车道/节点草稿全部应用到模型并回填路段摘要；失败不留任何模型改动。
     fn apply_drafts(&mut self) -> Result<(), String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        self.model = model;
-        self.backfill_route_drafts();
-        Ok(())
+        self.commit_model(DraftApply::Auto, DraftSync::RouteBackfill, |_| Ok(()))
+            .map(|_| ())
     }
 
     /// 从模型回填草稿的路段摘要（折线长/几何/车道数/宽度），供面板显示与应急线属性。
@@ -1745,18 +1883,16 @@ impl EditorSession {
     /// 外侧裁减被普通连接器引用时按 T-911C 语义删除这些连接器并重排 `linkIndex`；
     /// 内侧模式按 T-911E 语义平移/删除普通连接器车道号（该路段存在 rd/ramp 引用时拒绝）。
     fn set_lane_num(&mut self, road_no: i32, new_lane_num: i32) -> Result<Vec<ConnectorKey>, String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
         let mode = match (self.lane_mode_inner, new_lane_num >= self.lane_count(road_no)) {
             (false, true) => LaneChangeMode::OuterIncrease,
             (false, false) => LaneChangeMode::OuterDecrease,
             (true, true) => LaneChangeMode::InnerIncrease,
             (true, false) => LaneChangeMode::InnerDecrease,
         };
-        let dropped = model.set_lane_num_mode(road_no, new_lane_num, mode)?;
-        self.model = model;
-        self.refresh_lane_drafts();
-        Ok(dropped)
+        self.commit_model(DraftApply::Auto, DraftSync::Lanes, |m| {
+            m.set_lane_num_mode(road_no, new_lane_num, mode)
+        })
+        .map(|committed| committed.value)
     }
 
     fn lane_count(&self, road_no: i32) -> i32 {
@@ -1767,23 +1903,22 @@ impl EditorSession {
             .count() as i32
     }
 
-    /// 新增一条普通连接器（表单值来自 `new_connector`）。
+    /// 新增一条普通连接器（表单值来自 `new_connector`），成功后选中最末连接器。
     fn add_connector(&mut self) -> Result<(), String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
         let fields = self.new_connector.clone();
-        model.add_connector(
-            parse_i32(&fields[0], "起点路段")?,
-            parse_i32(&fields[1], "起点车道")?,
-            parse_i32(&fields[2], "终点路段")?,
-            parse_i32(&fields[3], "终点车道")?,
-        )?;
-        self.model = model;
+        self.commit_model(DraftApply::Auto, DraftSync::None, |m| {
+            m.add_connector(
+                parse_i32(&fields[0], "起点路段")?,
+                parse_i32(&fields[1], "起点车道")?,
+                parse_i32(&fields[2], "终点路段")?,
+                parse_i32(&fields[3], "终点车道")?,
+            )
+        })?;
         self.selected_connector = Some(self.model.connectors().len().saturating_sub(1));
         Ok(())
     }
 
-    /// 删除选中的普通连接器（`linkIndex` 由模型重排）。
+    /// 删除选中的普通连接器（`linkIndex` 由模型重排）；失败不留任何模型改动。
     fn remove_selected_connector(&mut self) -> Result<(), String> {
         let index = self
             .selected_connector
@@ -1800,18 +1935,38 @@ impl EditorSession {
                 to_lane: conn.to_lane,
             })
             .ok_or_else(|| format!("连接器下标越界: {index}"))?;
-        self.model.remove_connector(key)?;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            m.remove_connector(key)
+        })?;
         self.selected_connector = None;
         Ok(())
     }
 
     /// 重算全部普通连接器的 shape/length。
     fn rebuild_connectors(&mut self) -> Result<(), String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        model.rebuild_connectors()?;
-        self.model = model;
-        Ok(())
+        self.commit_model(DraftApply::Auto, DraftSync::None, |m| m.rebuild_connectors())
+            .map(|_| ())
+    }
+
+    /// 为选中连接器的 `nodeId` 生成缺失的普通连接器（经网关，失败不留改动）。
+    fn generate_node_connectors(&mut self) -> Result<(i32, usize), String> {
+        let index = self
+            .selected_connector
+            .ok_or("未选中连接器（用其 nodeId 生成）")?;
+        let node_id = self
+            .model
+            .connectors()
+            .get(index)
+            .ok_or("连接器下标越界")?
+            .node_id;
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            let added = m.generate_node_connectors(node_id)?;
+            if added == 0 {
+                return Err(format!("节点 {node_id} 没有缺失的普通连接器"));
+            }
+            Ok((node_id, added))
+        })
+        .map(|committed| committed.value)
     }
 
     /// 从模型重建车道草稿与路段车道数/宽度（保留应急内存标志）。
@@ -1853,8 +2008,8 @@ impl EditorSession {
         }
     }
 
-    /// 从模型重建路段/节点草稿并刷新车道草稿（拓扑增删/联动后调用）。
-    fn refresh_topology_drafts(&mut self) {
+    /// 从模型重建路段/节点草稿并刷新车道草稿；仅重建本次模型差分中变化的表族。
+    fn refresh_topology_drafts(&mut self, families: &[&'static str]) {
         self.routes = self
             .model
             .routes()
@@ -1877,7 +2032,7 @@ impl EditorSession {
             .collect();
         self.nodes = self.model.nodes().iter().map(NodeRow::from_edit).collect();
         self.refresh_lane_drafts();
-        self.refresh_table_drafts_from_model();
+        self.refresh_changed_families(families);
         if self
             .selected_route
             .is_none_or(|road_no| !self.model.routes().iter().any(|r| r.road_no == road_no))
@@ -1886,43 +2041,35 @@ impl EditorSession {
         }
     }
 
-    /// 在已应用表格草稿的模型副本上新增路段，成功后刷新拓扑草稿。
+    /// 在已应用草稿的模型副本上新增路段，成功后刷新拓扑草稿。
     fn add_route(&mut self, input: RouteCreateInput) -> Result<RouteChangeReport, String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        let report = model.add_route(input)?;
-        self.model = model;
-        self.refresh_topology_drafts();
-        Ok(report)
+        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| m.add_route(input))
+            .map(|committed| committed.value)
     }
 
-    /// 在已应用表格草稿的模型副本上删除路段，成功后刷新拓扑草稿。
+    /// 在已应用草稿的模型副本上删除路段，成功后刷新拓扑草稿。
     fn remove_route(
         &mut self,
         road_no: i32,
         policy: DeletePolicy,
     ) -> Result<RouteChangeReport, String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        let report = model.remove_route(road_no, policy)?;
-        self.model = model;
-        self.refresh_topology_drafts();
-        Ok(report)
+        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+            m.remove_route(road_no, policy)
+        })
+        .map(|committed| committed.value)
     }
 
-    /// 在已应用表格草稿的模型副本上联动节点，成功后刷新拓扑草稿。
+    /// 在已应用草稿的模型副本上联动节点，成功后刷新拓扑草稿。
     fn move_node_linked(
         &mut self,
         num: i32,
         dx: f64,
         dy: f64,
     ) -> Result<RouteChangeReport, String> {
-        let mut model = self.model.clone();
-        apply_drafts_to(&mut model, &self.routes, &self.lanes, &self.nodes)?;
-        let report = model.move_node_linked(num, dx, dy)?;
-        self.model = model;
-        self.refresh_topology_drafts();
-        Ok(report)
+        self.commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+            m.move_node_linked(num, dx, dy)
+        })
+        .map(|committed| committed.value)
     }
 
     /// 切换某条车道的应急标志，并按原版 `TollStationUtils` 写线属性：
@@ -1953,47 +2100,51 @@ impl EditorSession {
             .unwrap_or(0);
         let prev = pos.checked_sub(1).map(|i| siblings[i]);
         let next = siblings.get(pos + 1).copied();
-        if emergency {
-            self.model.update_lane(
-                road_no,
-                lane_no,
-                LaneUpdate {
-                    input_left_line: Some(line.clone()),
-                    input_right_line: Some(line.clone()),
-                    ..Default::default()
-                },
-            )?;
-            if let Some(prev_no) = prev {
-                self.model.update_lane(
+        // 多次 update_lane 同入一次副本提交：中途失败整体不落盘。
+        self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+            if emergency {
+                m.update_lane(
                     road_no,
-                    prev_no,
+                    lane_no,
                     LaneUpdate {
+                        input_left_line: Some(line.clone()),
                         input_right_line: Some(line.clone()),
                         ..Default::default()
                     },
                 )?;
-            }
-            if let Some(next_no) = next {
-                self.model.update_lane(
+                if let Some(prev_no) = prev {
+                    m.update_lane(
+                        road_no,
+                        prev_no,
+                        LaneUpdate {
+                            input_right_line: Some(line.clone()),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                if let Some(next_no) = next {
+                    m.update_lane(
+                        road_no,
+                        next_no,
+                        LaneUpdate {
+                            input_left_line: Some(line.clone()),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+            } else {
+                m.update_lane(
                     road_no,
-                    next_no,
+                    lane_no,
                     LaneUpdate {
-                        input_left_line: Some(line),
+                        input_left_line: Some(String::new()),
+                        input_right_line: Some(String::new()),
                         ..Default::default()
                     },
                 )?;
             }
-        } else {
-            self.model.update_lane(
-                road_no,
-                lane_no,
-                LaneUpdate {
-                    input_left_line: Some(String::new()),
-                    input_right_line: Some(String::new()),
-                    ..Default::default()
-                },
-            )?;
-        }
+            Ok(())
+        })?;
         Ok((road_no, lane_no, emergency))
     }
 
@@ -2425,21 +2576,22 @@ impl EditorSession {
     }
 
     fn remove_rsu(&mut self) -> Result<(), String> {
-        self.model.remove_rsu()?;
-        self.rsu = None;
-        Ok(())
+        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+            m.remove_rsu()
+        })
+        .map(|_| ())
     }
 
-    /// 删除干线；删除后按模型重读草稿（前面还有有效 `<trunkLine>` 时接任）。
-    /// 删除干线；删除后按模型重读草稿（前面还有有效 `<trunkLine>` 时接任）。
+    /// 删除干线；删除后按模型重建草稿（前面还有有效 `<trunkLine>` 时接任）。
     fn remove_trunk_line(&mut self) -> Result<(), String> {
-        self.model.remove_trunk_line()?;
-        self.trunk_line = self.model.trunk_line().map(TrunkLineRow::from_edit);
-        Ok(())
+        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+            m.remove_trunk_line()
+        })
+        .map(|_| ())
     }
 
     /// 从给定路径读取原版格式信号配时 XML（明文或 base64）并整体替换当前表；
-    /// 失败不修改模型/草稿（核心 `NetworkEditModel::import_signal_timings_xml` 保证原子性）。
+    /// 失败不修改模型/草稿（走网关副本提交，显式替换覆盖本族未应用草稿）。
     fn import_signal_timing_xml_from_path(&mut self, path: &str) -> Result<usize, String> {
         let path = path.trim();
         if path.is_empty() {
@@ -2447,14 +2599,10 @@ impl EditorSession {
         }
         let text = std::fs::read_to_string(path)
             .map_err(|err| format!("读取配时 XML 失败 {path:?}: {err}"))?;
-        let count = self.model.import_signal_timings_xml(&text)?;
-        self.signal_timings = self
-            .model
-            .signal_timings()
-            .iter()
-            .map(SignalTimingRow::from_edit)
-            .collect();
-        Ok(count)
+        self.commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+            m.import_signal_timings_xml(&text)
+        })
+        .map(|committed| committed.value)
     }
 
     /// 把当前信号配时表导出为原版格式明文 XML 到给定路径；
@@ -3658,20 +3806,7 @@ impl RoadEditor {
             EditorCommand::GenerateNodeConnectors => {
                 let ok = self
                     .transact(
-                        |s| {
-                            let index = s.selected_connector.ok_or("未选中连接器（用其 nodeId 生成）")?;
-                            let node_id = s
-                                .model
-                                .connectors()
-                                .get(index)
-                                .ok_or("连接器下标越界")?
-                                .node_id;
-                            let added = s.model.generate_node_connectors(node_id)?;
-                            if added == 0 {
-                                return Err(format!("节点 {node_id} 没有缺失的普通连接器"));
-                            }
-                            Ok((node_id, added))
-                        },
+                        |s| s.generate_node_connectors(),
                         |(node_id, added)| Some(format!("已为节点 {node_id} 生成 {added} 条连接器")),
                     )
                     .is_ok();
@@ -10610,5 +10745,564 @@ mod tests {
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "red")]);
         timing.phase_state = "Gx".into();
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "off")]);
+    }
+
+    /// 五族引用路段 1 的夹具：carRoutes(含静态子行)/carInputs/nmv/transects/capturePoints
+    /// 各有一条引用路段 1；其余表族（rsu/trunkLine/droneRoutes/signalTimings）不引用路段 1。
+    fn cascade_five_families_xml() -> String {
+        r#"<?xml version="1.0" encoding="UTF-8"?><root>
+  <routes><route roadNo="1" upNodeId="1" downNodeId="2" capacity="120" name="主路" desp="东向" laneNum="1" length="100.0" width="3.5" roadLevel="1" geom="[0,0,0;100,0,0]"/><route roadNo="2" upNodeId="2" downNodeId="3" capacity="80" name="辅路" desp="北向" laneNum="1" length="50.0" width="3.5" roadLevel="2" geom="[100,0,0;100,50,0]"/></routes>
+  <lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="16.5" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/><lane roadsegId="2" laneNo="1" nodeId="3" speed="18.5" width="3.5" acceleration="false" allow="" disallow="" changeLeft="" changeRight=""/></lanes>
+  <nodes><node num="1" x="0.0" y="0.0" z="0.0"/><node num="2" x="100.0" y="0.0" z="0.0"/><node num="3" x="100.0" y="50.0" z="0.0"/></nodes>
+  <connectors><connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="1" speed="10.0" length="5.0" shape="[100,0;100,5]"/></connectors>
+  <nonMotorizedVehicles><nonMotorizedVehInput startTime="0" endTime="3600" roadNo="1" fino="7" fiName="非机动车输入7" volume="42"/></nonMotorizedVehicles>
+  <carInputs><carInput cino="5" ciName="车辆输入5" roadNo="1" nodeId="2" startTime="10.0" endTime="600.0" volume="88.0" bigCarRatio="10%" midCarRatio="30%" smallCarRatio="60%"/></carInputs>
+  <dataCapturePoints><capturePoint dcNo="9" dcName="采集点9" location="12.5" nodeId="2" roadNo="1" laneNo="1"/></dataCapturePoints>
+  <signalTimings><signalTiming nodeId="2" phaseNo="3" phaseName="相位3" phaseState="GGR" pedPhaseState="RRG" nxtPhaseState="1" phaseDuration="35" offset="7"/></signalTimings>
+  <carRoutes><carRoute carRouteNo="4" crName="车辆路径4" roadNo="1" location="8.5" carClass="car" allCarType="true" nodeId="2"><staticCarRoutes staticCarRouteNo="6" scrName="静态6" carRouteNo="4" desRoadNo="1" location="40.5" volume="66" nodeId="3"/></carRoute></carRoutes>
+  <transects><transect roadNo="1" transectNo="4" transectName="断面4" location="22.5" coordinates="1,2;3,4" sectionIndex="1"/></transects>
+  <rsus><rsu rsuName="RSU_9" location="[112.5,30.5]" radius="150.5" rsuNo="9" roadNo="2" status="false"/></rsus>
+  <trunkLine trunkNo="6" trunkName="干线6" maxEdgeClo="7" minEdgeClo="8" maxEdgeId="9" minEdgeId="10"/>
+  <droneRoutes><droneRoute startTime="0" endTime="1200" dno="2" dName="无人机2" start="1,2" end="3,4" speed="12.5" height="55.5"/></droneRoutes>
+</root>"#
+            .to_string()
+    }
+
+    /// 非测试区源码（`#[cfg(test)] mod tests` 之前；统一成 LF 后截取），供源码扫描门禁使用。
+    fn production_source() -> String {
+        let source = include_str!("road_editor.rs").replace("\r\n", "\n");
+        let marker = "#[cfg(test)]\nmod tests {";
+        let end = source.find(marker).expect("测试模块标记");
+        source[..end].to_string()
+    }
+
+    /// 去掉全部空白后的非测试区源码（跨行调用也能被字符串扫描命中）。
+    fn compact_production_source() -> String {
+        production_source()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect()
+    }
+
+    #[test]
+    fn commit_model_reports_exact_changed_tables() {
+        let p = temp_file_with("gateway_diff", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let s = ed.session.as_mut().unwrap();
+        let committed = s
+            .commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+                m.remove_route(1, DeletePolicy::Cascade)
+            })
+            .expect("级联删路段");
+        assert_eq!(
+            committed.changed.families,
+            vec!["nmv", "car_inputs", "capture_points", "car_routes", "transects"],
+            "只报告模型 DTO 实际变化的表族，按声明顺序"
+        );
+        assert!(committed.changed.routes && committed.changed.lanes);
+        assert!(!committed.changed.nodes, "删路段不改节点");
+        assert!(s.unapplied_table_drafts().is_empty());
+        assert!(s.model.car_inputs().is_empty() && s.car_inputs.is_empty());
+
+        // 连接器新增不改变任何表族（连接器不在 18 张草稿表内）。
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/><route roadNo="2" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="3" width="3.5" speed="30.0"/></lanes><connectors><connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/></connectors></root>"#;
+        let p2 = temp_file_with("gateway_diff_addconn", xml);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        let s2 = ed2.session.as_mut().unwrap();
+        let added = s2
+            .commit_model(DraftApply::Auto, DraftSync::None, |m| m.add_connector(1, 2, 2, 2))
+            .expect("新增连接器");
+        assert!(added.changed.families.is_empty());
+        assert_eq!(s2.model.connectors().len(), 2);
+
+        // 简单节点联动不改变任何表族。
+        let xml = multi_lane_xml()
+            .replace(
+                r#"<route roadNo="1" capacity="10""#,
+                r#"<route roadNo="1" upNodeId="1" downNodeId="2" capacity="10""#,
+            )
+            .replace(
+                "</root>",
+                r#"<nodes><node num="1" x="0" y="0" z="3"/><node num="2" x="100" y="0" z="4"/></nodes></root>"#,
+            );
+        let p3 = temp_file_with("gateway_diff_nodedrag", &xml);
+        let mut ed3 = RoadEditor::default();
+        ed3.open_path(&p3).unwrap();
+        let s3 = ed3.session.as_mut().unwrap();
+        let moved = s3
+            .commit_model(DraftApply::Auto, DraftSync::Topology, |m| {
+                m.move_node_linked(2, 5.0, -2.0)
+            })
+            .expect("联动节点");
+        assert!(moved.changed.families.is_empty(), "简单节点拖动不改变任何表族");
+        assert!(moved.changed.routes && moved.changed.nodes && !moved.changed.lanes);
+
+        // 信号配时导入只影响 signal_timings。
+        let p4 = temp_file_with("gateway_diff_signal", &mini_xml());
+        let mut ed4 = RoadEditor::default();
+        ed4.open_path(&p4).unwrap();
+        let s4 = ed4.session.as_mut().unwrap();
+        let text = r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="A" phaseState="GGR" nxtPhaseState="2" phaseDuration="20" offset="1"/><signalTiming nodeId="2" phaseNo="2" phaseName="B" phaseState="GGG" pedPhaseState="r" nxtPhaseState="1" phaseDuration="30" offset="0"/></signalTimings></root>"#;
+        let imported = s4
+            .commit_model(DraftApply::Direct, DraftSync::FamiliesOverwrite, |m| {
+                m.import_signal_timings_xml(text)
+            })
+            .expect("导入配时");
+        assert_eq!(imported.value, 2);
+        assert_eq!(imported.changed.families, vec!["signal_timings"]);
+        assert_eq!(s4.signal_timings.len(), 2);
+        assert!(s4.unapplied_table_drafts().is_empty());
+
+        for file in [p, p2, p3, p4] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[test]
+    fn delete_route_cascade_refreshes_all_five_family_drafts_and_save_succeeds() {
+        let p = temp_file_with("cascade_five", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let outcome = ed.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(outcome.mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.nmv.is_empty() && s.car_inputs.is_empty() && s.capture_points.is_empty());
+            assert!(s.car_routes.is_empty() && s.transects.is_empty());
+            assert!(s.unapplied_table_drafts().is_empty(), "级联后五族草稿必须与模型一致");
+            assert!(s.model.routes().iter().all(|r| r.road_no != 1));
+            assert!(s.model.car_routes().is_empty());
+        }
+        assert!(ed.undo(), "撤销恢复模型与五族草稿");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!((s.nmv.len(), s.car_inputs.len(), s.capture_points.len()), (1, 1, 1));
+            assert_eq!((s.transects.len(), s.car_routes.len()), (1, 1));
+            assert_eq!(s.car_routes[0].statics.len(), 1);
+            assert!(s.model.routes().iter().any(|r| r.road_no == 1));
+            assert!(s.unapplied_table_drafts().is_empty(), "撤销后草稿仍干净");
+        }
+        assert!(ed.redo());
+        assert!(ed.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        assert!(ed.session.as_ref().unwrap().car_routes.is_empty());
+        ed.save().expect("级联清理后保存不得被未应用草稿阻断");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert!(saved.routes().iter().all(|r| r.road_no != 1));
+        assert!(saved.car_routes().is_empty() && saved.car_inputs().is_empty());
+        assert!(saved.nmv_inputs().is_empty() && saved.transects().is_empty());
+        assert!(saved.capture_points().is_empty(), "重读文件无残留引用");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn topology_op_refuses_when_changed_family_has_unapplied_draft() {
+        let p = temp_file_with("refuse_pending", &cascade_five_families_xml());
+        let disk = std::fs::read(&p).unwrap();
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let before = {
+            let s = ed.session.as_mut().unwrap();
+            s.car_inputs[0].volume = "400".into();
+            s.snapshot().to_json()
+        };
+        let outcome = ed.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(!outcome.mutated, "受影响族有未应用草稿时必须拒绝级联删除");
+        let err = ed.error.clone().unwrap_or_default();
+        assert!(err.contains("未应用") && err.contains("car_inputs"), "{err}");
+        assert!(!err.contains("nmv"), "只列受影响且 pending 的族: {err}");
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.model.routes().iter().any(|r| r.road_no == 1), "模型必须保持原样");
+            assert_eq!(s.car_inputs[0].volume, "400", "pending 文本保留");
+            assert_eq!(s.snapshot().to_json(), before, "模型/草稿/撤销状态全等");
+        }
+        assert!(!ed.can_undo(), "失败操作不压撤销栈");
+        assert_eq!(std::fs::read(&p).unwrap(), disk, "失败不改磁盘");
+
+        // 直接调网关：FamiliesRefuse 与 Topology 共用拒绝语义。
+        {
+            let s = ed.session.as_mut().unwrap();
+            let err = match s.commit_model(DraftApply::Direct, DraftSync::FamiliesRefuse, |m| {
+                m.remove_car_input(0)
+            }) {
+                Ok(_) => panic!("受影响族 pending 必须拒绝"),
+                Err(err) => err,
+            };
+            assert!(err.contains("car_inputs"), "{err}");
+            assert_eq!(s.snapshot().to_json(), before);
+        }
+
+        // 应用该族草稿后级联成功且保存不被阻断。
+        assert!(ed.apply_command(EditorCommand::UpdateCarInput(0)).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::ConfirmRemoveRoute(1)).mutated, "{:?}", ed.error);
+        assert!(ed.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        ed.save().expect("应用后级联成功并保存");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert!(saved.routes().iter().all(|r| r.road_no != 1));
+        let _ = std::fs::remove_file(p);
+
+        // transects pending 同样拒绝。
+        let p2 = temp_file_with("refuse_pending_transect", &cascade_five_families_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        ed2.session.as_mut().unwrap().transects[0].section_index = "9".into();
+        let before2 = ed2.session.as_ref().unwrap().snapshot().to_json();
+        let outcome = ed2.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(!outcome.mutated);
+        let err = ed2.error.clone().unwrap_or_default();
+        assert!(err.contains("未应用") && err.contains("transects"), "{err}");
+        assert_eq!(ed2.session.as_ref().unwrap().snapshot().to_json(), before2);
+        let _ = std::fs::remove_file(p2);
+    }
+
+    #[test]
+    fn topology_op_preserves_pending_drafts_in_unchanged_families() {
+        let p = temp_file_with("preserve_pending", &cascade_five_families_xml());
+        let disk = std::fs::read(&p).unwrap();
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().drone_routes[0].d_name = "改".into();
+        ed.new_route.road_no = "3".into();
+        ed.new_route.name = "新路".into();
+        ed.new_route.lane_num = "1".into();
+        ed.new_route.geom = "[200,0,0;250,0,0]".into();
+        assert!(ed.apply_command(EditorCommand::AddRoute).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.drone_routes[0].d_name, "改", "未受影响族 pending 保留");
+            assert_eq!(s.unapplied_table_drafts(), vec!["drone_routes"]);
+        }
+        // 简单节点联动同样不触碰未受影响族。
+        ed.session.as_mut().unwrap().node_edit = true;
+        ed.move_node_linked(2, 5.0, -2.0).unwrap();
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.drone_routes[0].d_name, "改");
+            assert_eq!(s.unapplied_table_drafts(), vec!["drone_routes"]);
+        }
+        // 保存仍按原规则阻断并列出该族；盘字节不变。
+        let err = ed.save().unwrap_err();
+        assert_eq!(
+            err,
+            "存在未应用的表格草稿（drone_routes）；请先点击行内「应用」或撤销后再保存"
+        );
+        assert_eq!(std::fs::read(&p).unwrap(), disk);
+        // 应用该族后保存成功并写入新值。
+        assert!(ed.apply_command(EditorCommand::UpdateDroneRoute(0)).mutated, "{:?}", ed.error);
+        ed.save().expect("应用 pending 族后保存成功");
+        let saved = NetworkEditModel::from_file(&p).unwrap();
+        assert_eq!(saved.drone_routes()[0].d_name, "改");
+        assert!(saved.routes().iter().any(|r| r.road_no == 3));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn failed_model_op_leaves_session_identical_and_no_partial_refresh() {
+        // ① 草稿解析失败（Auto）：返回原错误串，模型/草稿/撤销全等。
+        let p = temp_file_with("fail_atomic_auto", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.new_route.road_no = "2".into();
+        ed.new_route.name = "n".into();
+        ed.new_route.lane_num = "1".into();
+        ed.new_route.geom = "[200,0,0;250,0,0]".into();
+        let before = {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].capacity = "x".into();
+            s.snapshot().to_json()
+        };
+        let outcome = ed.apply_command(EditorCommand::AddRoute);
+        assert!(!outcome.mutated);
+        let err = ed.error.clone().unwrap_or_default();
+        assert!(err.contains("通行能力"), "{err}");
+        assert_eq!(ed.session.as_ref().unwrap().snapshot().to_json(), before);
+        assert!(!ed.can_undo());
+
+        // ② 模型内层 Err（重复路段号）同样零副作用。
+        let p2 = temp_file_with("fail_atomic_inner", &multi_lane_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        ed2.new_route.road_no = "1".into();
+        ed2.new_route.name = "dup".into();
+        ed2.new_route.lane_num = "1".into();
+        ed2.new_route.geom = "[200,0,0;250,0,0]".into();
+        let before2 = ed2.session.as_ref().unwrap().snapshot().to_json();
+        let outcome = ed2.apply_command(EditorCommand::AddRoute);
+        assert!(!outcome.mutated, "重复路段号必须拒绝");
+        assert!(ed2.error.as_deref().is_some_and(|e| e.contains("路段编号重复")), "{:?}", ed2.error);
+        assert_eq!(ed2.session.as_ref().unwrap().snapshot().to_json(), before2);
+        assert!(!ed2.can_undo());
+
+        // ③ `remove_selected_connector` 直接调用（不经 transact）错误后会话不变。
+        let p3 = temp_file_with("fail_atomic_conn", &mini_xml());
+        let mut ed3 = RoadEditor::default();
+        ed3.open_path(&p3).unwrap();
+        let before3 = ed3.session.as_ref().unwrap().snapshot().to_json();
+        {
+            let s = ed3.session.as_mut().unwrap();
+            assert_eq!(s.remove_selected_connector().unwrap_err(), "未选中连接器");
+            s.selected_connector = Some(9);
+            assert_eq!(s.remove_selected_connector().unwrap_err(), "连接器下标越界: 9");
+            assert_eq!(s.snapshot().to_json(), before3);
+        }
+        for file in [p, p2, p3] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[test]
+    fn explicit_replace_ops_overwrite_pending_family_drafts() {
+        let p = temp_file_with("overwrite_pending", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.rsu.as_mut().unwrap().name = "RSU改".into();
+            s.trunk_line.as_mut().unwrap().trunk_name = "干线改".into();
+            s.signal_timings[0].offset = "99".into();
+            s.drone_routes[0].d_name = "改".into();
+            assert_eq!(
+                s.unapplied_table_drafts(),
+                vec!["signal_timings", "rsu", "trunk_line", "drone_routes"]
+            );
+        }
+        // RSU 删除是显式单值删除：覆盖本族 pending。
+        assert!(ed.apply_command(EditorCommand::RemoveRsu).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.rsu.is_none() && s.model.rsu().is_none());
+            assert_eq!(
+                s.unapplied_table_drafts(),
+                vec!["signal_timings", "trunk_line", "drone_routes"]
+            );
+        }
+        // 干线删除同样覆盖本族 pending（无剩余干线则草稿为 None）。
+        assert!(ed.apply_command(EditorCommand::RemoveTrunkLine).mutated, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(s.trunk_line.is_none() && s.model.trunk_line().is_none());
+            assert_eq!(s.unapplied_table_drafts(), vec!["signal_timings", "drone_routes"]);
+        }
+        // 配时导入是显式整表替换：覆盖本族 pending，其它族 pending 不动。
+        let import_path = temp_file_with(
+            "overwrite_signal",
+            r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="N" phaseState="G" nxtPhaseState="1" phaseDuration="10" offset="5"/></signalTimings></root>"#,
+        );
+        let outcome = ed.apply_command(EditorCommand::ImportSignalTimingXml(
+            import_path.to_string_lossy().into_owned(),
+        ));
+        assert!(outcome.history_barrier, "{:?}", ed.error);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.signal_timings().len(), 1);
+            assert_eq!(s.signal_timings.len(), 1);
+            assert_eq!(s.signal_timings[0].offset, "5");
+            assert_eq!(s.unapplied_table_drafts(), vec!["drone_routes"]);
+            assert_eq!(s.drone_routes[0].d_name, "改", "其它族 pending 不动");
+        }
+        let _ = std::fs::remove_file(import_path);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn lane_num_change_preserves_emergency_and_refreshes_through_gateway() {
+        let p = temp_file_with("lane_gateway", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().lanes[1].emergency = true;
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.routes[0].lane_num, "4");
+            assert_eq!(s.lanes.iter().filter(|l| l.road_no == 1).count(), 4);
+            let emergency: Vec<(i32, bool)> =
+                s.lanes.iter().map(|l| (l.lane_no, l.emergency)).collect();
+            assert_eq!(emergency, vec![(1, false), (2, true), (3, false), (4, false)]);
+            for l in s.model.lanes() {
+                let row = s
+                    .lanes
+                    .iter()
+                    .find(|r| r.road_no == l.road_no && r.lane_no == l.lane_no)
+                    .expect("车道草稿缺行");
+                assert_eq!(
+                    (row.speed.as_str(), row.width.as_str()),
+                    (l.speed.to_string().as_str(), l.width.to_string().as_str()),
+                    "车道草稿必须与模型一致"
+                );
+            }
+        }
+        // 失败：rdConnector 引用被裁车道，直接调 set_lane_num（不经 transact）也零副作用。
+        let xml = multi_lane_xml().replace(
+            "<lanes>",
+            "<rdConnectors><rdConnector nodeId=\"2\" fromEdge=\"1\" fromLane=\"3\" toEdge=\"2\" toLane=\"1\" length=\"1.0\" speed=\"30.0\" linkIndex=\"1\" shape=\"[0,0][0,0][0,0][0,0]\"/></rdConnectors><lanes>",
+        );
+        let p2 = temp_file_with("lane_gateway_fail", &xml);
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        let s2 = ed2.session.as_mut().unwrap();
+        s2.lanes[1].emergency = true;
+        let before = s2.snapshot().to_json();
+        let err = s2.set_lane_num(1, 2).unwrap_err();
+        assert!(err.contains("rdConnector"), "{err}");
+        assert_eq!(s2.snapshot().to_json(), before);
+        assert_eq!(s2.routes[0].lane_num, "3");
+        for file in [p, p2] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[test]
+    fn toggle_emergency_writes_lines_and_is_atomic_through_gateway() {
+        // 成功路径：线属性与旧行为逐字节一致，撤销/重做后内存标志正常。
+        let p = temp_file_with("toggle_gateway", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            let before = s.snapshot();
+            s.lanes[1].emergency = true;
+            assert_eq!(s.toggle_emergency(1).unwrap(), (1, 2, true));
+            s.push_undo(before);
+        }
+        let xml = ed.session.as_ref().unwrap().model.doc().to_xml();
+        assert_eq!(xml.matches("inputLeftLine=\"100.0,S,WHITE;\"").count(), 2);
+        assert_eq!(xml.matches("inputRightLine=\"100.0,S,WHITE;\"").count(), 2);
+        assert!(ed.undo());
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert!(!s.lanes[1].emergency);
+            assert!(s.model.lanes().iter().all(|l| l.input_left_line.is_empty() && l.input_right_line.is_empty()));
+        }
+        assert!(ed.redo());
+        assert!(ed.session.as_ref().unwrap().lanes[1].emergency);
+        assert_eq!(
+            ed.session.as_ref().unwrap().model.lanes()[1].input_left_line,
+            "100.0,S,WHITE;"
+        );
+
+        // 失败路径：第二步 update_lane 失败时整体不提交（无部分线条写入）。
+        let p2 = temp_file_with("toggle_gateway_fail", &multi_lane_xml());
+        let mut ed2 = RoadEditor::default();
+        ed2.open_path(&p2).unwrap();
+        let s2 = ed2.session.as_mut().unwrap();
+        s2.lanes[1].emergency = true;
+        s2.lanes[2].lane_no = 99;
+        let before = s2.snapshot().to_json();
+        let err = s2.toggle_emergency(1).unwrap_err();
+        assert!(err.contains("车道不存在: 1/99"), "{err}");
+        assert_eq!(s2.snapshot().to_json(), before);
+        for lane in s2.model.lanes() {
+            assert!(
+                lane.input_left_line.is_empty() && lane.input_right_line.is_empty(),
+                "失败不得留下部分线条"
+            );
+        }
+        for file in [p, p2] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    #[test]
+    fn remove_connector_rebuild_and_generate_node_connectors_keep_errors_and_undo() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" laneNum="2" width="7.0" upNodeId="0" downNodeId="1" geom="[2612.13,1981.81,0;2821.36,1980.78,0]"/><route roadNo="2" laneNum="3" width="10.5" upNodeId="1" downNodeId="2" geom="[2841.68,1982.57,0;2954.22,1982.50,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="1" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="1" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="2" width="3.5" speed="30.0"/><lane roadsegId="2" laneNo="3" width="3.5" speed="30.0"/></lanes><connectors><connector nodeId="1" fromEdge="1" fromLane="1" toEdge="2" toLane="1" length="20.33" speed="30.0" linkIndex="2" shape="[2821.343,1977.28][2821.36,1980.78][2841.677,1977.32][2841.679,1980.82]"/></connectors></root>"#;
+        let p = temp_file_with("gen_conn", xml);
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert_eq!(
+            ed.session.as_mut().unwrap().generate_node_connectors().unwrap_err(),
+            "未选中连接器（用其 nodeId 生成）"
+        );
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.selected_connector = Some(99);
+            assert_eq!(s.generate_node_connectors().unwrap_err(), "连接器下标越界");
+            s.selected_connector = Some(0);
+        }
+        // 命令层：节点 1 补齐 5 条（2 条入车道 × 3 条出车道 − 已有 1 条），一步撤销。
+        let outcome = ed.apply_command(EditorCommand::GenerateNodeConnectors);
+        assert!(outcome.mutated, "{:?}", ed.error);
+        assert!(ed
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("已为节点 1 生成 5 条连接器")));
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 6);
+        // 再生成：无缺失则报错串原样且不改撤销栈。
+        let undo_len = ed.session.as_ref().unwrap().undo_stack.len();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.selected_connector = Some(0);
+            assert_eq!(
+                s.generate_node_connectors().unwrap_err(),
+                "节点 1 没有缺失的普通连接器"
+            );
+        }
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), undo_len);
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+        // 删除选中连接器：清空选中并重排 linkIndex；可撤销。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.selected_connector = Some(0);
+            let before = s.snapshot();
+            s.remove_selected_connector().expect("删除选中连接器");
+            assert!(s.selected_connector.is_none());
+            s.push_undo(before);
+        }
+        assert!(ed.session.as_ref().unwrap().model.connectors().is_empty());
+        assert!(ed.undo());
+        assert_eq!(ed.session.as_ref().unwrap().model.connectors().len(), 1);
+        assert!(
+            !compact_production_source().contains("s.model.generate_node_connectors("),
+            "GenerateNodeConnectors 必须经 EditorSession 网关方法"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn gateway_keeps_v1_session_shape_and_restore() {
+        let net = temp_file_with("gateway_v1", &cascade_five_families_xml());
+        let dir = temp_dir("gateway_v1");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.open_path(&net).unwrap();
+        ed.persist_to(&file).unwrap();
+        let before_payload = crate::editor_persist::read_session(&file).unwrap().unwrap();
+        let legacy = legacy_session();
+        let keys = |v: &serde_json::Value| {
+            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(&before_payload), keys(&legacy), "v1 payload 顶层键形不变");
+        assert_eq!(keys(&before_payload["current"]), keys(&legacy["current"]), "快照键集合不变");
+
+        // 恢复会话上执行级联删除：仍保持 clean、可保存、可撤销/重做。
+        let mut restored = RoadEditor::default();
+        assert!(matches!(
+            restored.restore_from(&file),
+            RestoreOutcome::Restored { .. }
+        ));
+        let outcome = restored.apply_command(EditorCommand::ConfirmRemoveRoute(1));
+        assert!(outcome.mutated, "{:?}", restored.error);
+        assert!(restored.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        assert!(restored.session.as_ref().unwrap().model.routes().iter().all(|r| r.road_no != 1));
+        assert!(restored.undo());
+        assert!(restored.session.as_ref().unwrap().unapplied_table_drafts().is_empty());
+        assert!(restored.session.as_ref().unwrap().model.routes().iter().any(|r| r.road_no == 1));
+        assert!(restored.redo());
+        restored.save().expect("恢复态级联后仍可保存");
+        let saved = NetworkEditModel::from_file(&net).unwrap();
+        assert!(saved.routes().iter().all(|r| r.road_no != 1));
+        let file2 = dir.join("editor_session2.json");
+        restored.persist_to(&file2).unwrap();
+        let after_payload = crate::editor_persist::read_session(&file2).unwrap().unwrap();
+        assert_eq!(keys(&after_payload), keys(&before_payload));
+        assert_eq!(keys(&after_payload["current"]), keys(&before_payload["current"]));
+        let _ = std::fs::remove_file(net);
+        let _ = std::fs::remove_file(file);
+        let _ = std::fs::remove_file(file2);
+        let _ = std::fs::remove_dir(dir);
     }
 }

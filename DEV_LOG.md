@@ -1,5 +1,18 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
+
+基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit）。
+
+**T-1070 实现**
+- `gui/src/road_editor.rs` 新增私有网关：`DraftApply::{Auto,Direct}`、`DraftSync::{None,Lanes,RouteBackfill,FamiliesRefuse,FamiliesOverwrite,Topology}`、`ChangedTables`、`Committed<T>` 与 `EditorSession::commit_model(apply, sync, op)`：模型副本上可选 `apply_drafts_to` + 闭包 → 旧/新模型 DTO 差分得受影响表 → 按策略检查受影响族未应用草稿（Refuse/Topology 命中即整体拒绝）→ 成功才提交并按策略刷新。
+- 宏 `snapshot_families!` 新增 `@changed`（Vec/Option/带子行 Vec，比较模型 DTO 与 `car_routes` 子行）；宏生成 `changed_families` / `pending_changed_families` / `refresh_changed_families`（仅重建受影响族）；`refresh_table_drafts_from_model` 全 15 族无条件重建删除；`refresh_topology_drafts(families)` 只重建路由/节点/车道 + 受影响族草稿。
+- 迁移写入点：`apply_drafts`（Auto+RouteBackfill）、`set_lane_num`（Auto+Lanes）、`add_connector`（Auto+None）、`remove_selected_connector`（Direct+None，获得副本原子性）、`rebuild_connectors`、`generate_node_connectors`（新会话方法，命令层只调它）、`add_route`/`remove_route`/`move_node_linked`（Auto+Topology）、`toggle_emergency`（Direct+None，多次 `update_lane` 同一次提交）、`remove_rsu`/`remove_trunk_line`/`import_signal_timing_xml_from_path`（Direct+FamiliesOverwrite）。`self.model =` 非测试区仅剩网关与 `restore`。
+- **D1**：拓扑操作（增删路段/节点联动）遇到受影响族未应用草稿 → 拒绝（`存在未应用的表格草稿（…）；请先点击行内「应用」或撤销后再执行该操作`），模型/草稿/撤销/盘不变。**D2**：未受影响族 pending 草稿保留（旧实现重建全 15 族静默去）；保存仍由 `ensure_table_drafts_applied` 阻断。**D3**：`toggle_emergency` 中途 `update_lane` 失败整体不提交（旧实现前半写入留模型）。**D4**：`remove_selected_connector`/RSU/干线/配时/应急直接调用失败均网关本地回滚，成功输出不变。**D5**：简单节点拖动不重建任何表族（仅 routes/nodes/lanes）。
+- **T-1070 测试**（新 10 条，GUI 333 → 343 passed）：`commit_model_reports_exact_changed_tables`（A1）、`delete_route_cascade_refreshes_all_five_family_drafts_and_save_succeeds`（A2）、`topology_op_refuses_when_changed_family_has_unapplied_draft`（A3）、`topology_op_preserves_pending_drafts_in_unchanged_families`（A4）、`failed_model_op_leaves_session_identical_and_no_partial_refresh`（A5）、`explicit_replace_ops_overwrite_pending_family_drafts`（A6）、`lane_num_change_preserves_emergency_and_refreshes_through_gateway`（A7）、`toggle_emergency_writes_lines_and_is_atomic_through_gateway`（A8）、`remove_connector_rebuild_and_generate_node_connectors_keep_errors_and_undo`（A9）、`gateway_keeps_v1_session_shape_and_restore`（A10）；A12 见验证。
+- **拆票**：T-1070+T-1072 全量实测 `+1069/−275`（tests +632）超 1000 行硬上限 ⇒ `RoadEditor` 直写（`move_car_route_marker`/`canvas_pick_car_route`）与 A11 拆至 T-1072（`spec.md` 修订日志、`issues/T-1072.md`、TO-TICKETS）；T-1070 实测 `+814/−120`（`-w` 782/88，搬移 0；人写 < 1000）。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 343 passed；`cargo build --release` 干净（1 条既有 `SignalTimingRow` 提示）；定向变异 5 条全红并 `git diff --exit-code` 复原（去 pending 守卫 → A3 红；无条件重建全 15 族 → A4 红；硬编码漏 nmv/transects 的族名单 → A1/A2 红；应急改回直写无副本回滚 → A8 红；表族刷新改 no-op → A2 红）；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1070.md`。
+
 ## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
 
 基线 `74addd3`；提交见 `git log --grep T-1068`（T-1069 见其 commit）。
