@@ -35,7 +35,8 @@ T-128H 起族路由由族表派生、无手写路由表）：**族表合计 68 �
 > `generationTimeSeconds` / `receiveTimeSeconds` / `x` / `y` / `vxMs` / `vyMs` / `speedMs` / `headingRad` /
 > `accelerationMs2`）；`attributes` 非列表 ⇒ `attributes不是列表类型`、未知键 ⇒ `未知BSM属性：{a}`；
 > `rsuId` 未知/停用 ⇒ `RSU does not exist or is inactive: {id}`；`afterSequence` 越界（截断后 < 0 或 > 已发出最后一条）⇒
-> `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；`afterSequence` 数值转换按原版
+> `获取RSU接收记录失败：Invalid BSM cursor; reset afterSequence to 0 for a new simulation`（原版在线实测末号 65，游标 −1.5 和 66）。
+> 非数字游标沿用本实现的无前缀错误，原版该分支未验证。`afterSequence` 数值转换按原版
 > `ClientRequest.java:276` 的 `Number.longValue()`（Gson 把 JSON 数字解析为 `Double`）：浮点向零截断后再判界
 > ⇒ `-0.5`/`0`/`0.5` 截为 0 合法、`-1.5` 截为 −1 越界、`末号+0.5` 合法、`末号+1` 越界；
 > `firstAvailableSequence` = 缓存头、

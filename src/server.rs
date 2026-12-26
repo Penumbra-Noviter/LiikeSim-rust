@@ -447,9 +447,14 @@ mod tests {
         let (state, _tmp) = state_and_dir_with(net_with_rsu());
         let resp = ask(&state, "getRsuReceivedBsms", r#"{"rsuId":"RSU_1","afterSequence":5}"#);
         assert_eq!(
-            resp, "Invalid BSM cursor; reset afterSequence to 0 for a new simulation",
+            resp, "获取RSU接收记录失败：Invalid BSM cursor; reset afterSequence to 0 for a new simulation",
             "越界游标必须回原版错误串，实得 {resp}"
         );
+        state.test_sim().set_bsm_seq_cursor(65, 1);
+        for cursor in ["-1.5", "66"] {
+            let params = format!(r#"{{"rsuId":"RSU_1","afterSequence":{cursor}}}"#);
+            assert_eq!(ask(&state, "getRsuReceivedBsms", &params), resp);
+        }
     }
 
     /// `attributes` 非列表 / 未知属性的两条错误串
