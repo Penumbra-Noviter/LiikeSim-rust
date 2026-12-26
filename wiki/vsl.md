@@ -86,9 +86,8 @@
   `is_phy()` 仍只代表 `phy`，不为诊断扩大其含义。
 - **VSL 下行前提与显式目标对照**：未提交目标（`rsu_speed_limit_kmh=None`）时 RSU 不广播 VSL，
   此时 `rx_delivered_obu_vsl=0` 是前提不满足，不是下行不可达的根因证据（原始无目标结果保留）。
-  highM 300 s、`phy_mac`、首步前 `set_rsu_speed_limit(60.0)` 的实测：广播记账 300、OBU 累计交付 850、
-  公开诊断 `latched` 累计 11,735 车步；无目标对照均为 0（2026-12-27 T-1100，见
-  `benchmarks/wireless/REPORT.md` ④）。交付计数不等于区内生效或车速响应；没有接收机会时记「不适用」。
+  显式目标对照见 `benchmarks/wireless/REPORT.md` ④：无目标为零，显式目标才产生广播与交付；
+  数字、累计口径与交付≠生效的说明以该表为唯一处。没有接收机会时记「不适用」。
   `energyDetectionThreshold_dBm=0.0` 等源码事实仍保留，但不再据此推断真实步进下行必败。
 
 源码依据与边界见 [ADR-31](../reference/adr.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。

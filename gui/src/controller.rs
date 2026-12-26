@@ -376,7 +376,8 @@ impl WorkerCore {
     /// 在独占的 `Simulator` 上执行一条运行期控制操作，返回 `ControlResult` 事件。
     ///
     /// 语义：成功 = `ok=true` + 同 epoch/同 seq 的刷新帧（不推进时间、不递增 seq、不改
-    /// `playing`/`finished`）；失败 = `ok=false` + `refresh=None`，协议原文照抄。
+    /// `playing`/`finished`），并按 sim 信号指纹刷新 recorder 派生表（不记账）；失败 =
+    /// `ok=false` + `refresh=None`，协议原文照抄、旧派生表保留。
     pub fn apply_control(&mut self, op: RuntimeOp) -> WorkerEvent {
         let outcome = self.round.with_sim(|sim| {
             let outcome = control::execute(sim, &op);
@@ -452,7 +453,7 @@ impl WorkerCore {
         }
     }
 
-    /// 构建结果快照（只读查询；检测器命令不推进仿真）。
+    /// 构建结果快照（不推进仿真、不改 seq、不追加样本；读取前按信号指纹刷新派生表缓存）。
     ///
     /// 持 sim 守卫时嵌套取 recorder（锁序 sim → recorder，与 `SimRound` 的 I5 同序）。
     pub fn result_snapshot(&mut self) -> WorkerEvent {

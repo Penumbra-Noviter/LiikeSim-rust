@@ -15,12 +15,16 @@
 - `ResultStats::observe` 的静态表重建抽成 `sync_static_tables`；新增 `ResultStats::refresh_static_tables`（`pub(crate)`）与 `ResultRecorder::refresh_static_tables`（pub）：只按信号指纹刷新 `StaticTables`，不追加样本、不推进 `steps`，首次观察前不建表；`observe` 保持首建/重建原行为。
 - GUI `WorkerCore::apply_control` 成功路径按锁序 sim→recorder 刷新；`result_snapshot` 读快照前再按指纹刷新；失败不刷新、保留旧表。
 - 新增 `paused_signal_timing_change_refreshes_snapshot_without_recording`：暂停态推进 2.0 s 后改节点 1 相位 1 的 20→30 s，不步进即见周期 50（节点 3 保持 40）；周期图末点与周期 CSV 标签均为 50s；轨迹/队列行数、`steps`、`stop_times`、`exit_records` 不变；0 秒失败控制后仍保持 50。
-- GUI 398→399 passed；提交 `73672a3`；变更量 +146/−8。
+- GUI 398→399 passed；主库 +1 刷新契约测试（lib 1132→1133）；提交 `73672a3`；变更量 +146/−8。
 
 **否证与口径**
 - 修前必红：T-1100 模式表测试在旧实现红（PhyMac 读错 `vsl_latched`，left true / right false），无目标/交付生效测试红（区内交付后公开 `latched=false`）；T-1101 新测试在旧实现红（节点 1 周期 left `Some(40)` / right `Some(50)`）。
 - 反例覆盖：三模式两表反向；无目标/显式目标/区外/区内；暂停态改配时成功/失败、未改路口、无新样本；图表与周期 CSV 同源。
-- 验证：main lib 1132 passed；GUI 399 passed；Python unittest 155 passed；`python scripts/doc_sync.py --check` 通过；收尾 `python tools/gate.py --full`：**14/14 PASS**（tests passed 1140 = lib 1132 + main 7 + traj_diag 1；warnings 0；G1 `447232A8…0EAB` / 89,437,420 B 不变；proto_smoke 211/211；corpora 7/7；bands 7 项进带；LS_* 42；deps 空；api_surface PASS）。
+- 验证：main lib 1133 passed；GUI 399 passed；Python unittest 155 passed；`python scripts/doc_sync.py --check` 通过；收尾 `python tools/gate.py --full`：**14/14 PASS**（tests passed 1141 = lib 1133 + main 7 + traj_diag 1；warnings 0；G1 `447232A8…0EAB` / 89,437,420 B 不变；proto_smoke 211/211；corpora 7/7；bands 7 项进带；LS_* 42；deps 空；api_surface PASS）。
+
+**code-review 后收口（`review-271`，固定点 `264ef3b..907ca3b`）**
+- 四轴评审（13/13 文件覆盖）无 Critical；Recommended 与 Nit 已处理：`VslVehicleState.latched` 公开字段文档对齐三模式口径；ADR/wiki 去掉与 REPORT ④ 重复的 300 s 数值改为指针；`ResultRecorder::refresh_static_tables`/`ResultStats` 返回与首建契约、`apply_control` 成功刷新与 `result_snapshot` 派生表缓存副作用文档化；新增 `refresh_static_tables_requires_existing_table_and_does_not_record` 钉住首次观察前不建表/不记账/不推进步数（lib 1132→1133）。
+- 残留非阻断架构项：`ResultRecorder::stats()` 等公开读面自身不刷新、派生表一致性排序契约仍在宿主调用点 → 落 `TECH_DEBT.md` TD-334（中，📝 待立项）。
 
 ## 批次 270 第四批（2026-12-26）—— 消费 TD-330 ~ TD-333：完善界面反馈与恢复
 

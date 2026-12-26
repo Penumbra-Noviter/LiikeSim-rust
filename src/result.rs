@@ -138,6 +138,8 @@ impl ResultRecorder {
     }
 
     /// 按当前仿真信号构型刷新统计派生表（不记账、不追加样本、不推进步数）。
+    ///
+    /// 仅当已有静态表且信号指纹变化时重建；首次观察前不建表。返回是否发生重建。
     pub fn refresh_static_tables(&mut self, sim: &Simulator) -> bool {
         self.stats.refresh_static_tables(sim)
     }

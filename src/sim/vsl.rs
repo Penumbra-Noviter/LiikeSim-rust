@@ -275,7 +275,8 @@ pub fn rsu_set_speed_limit(sim: &mut Simulator, rsu_id: &str, kmh: Option<f64>) 
 pub struct VslVehicleState {
     /// 是否位于 VSL 控制区（与内核 `in_vsl_zone` 同一判据）。
     pub in_control_zone: bool,
-    /// 是否被 apply/clear 开关 latch 住（不证明 OBU 实际收到下行命令）。
+    /// 当前是否持有限速（诊断按模式读表：Ideal 读 apply/clear latch；Phy/PhyMac 读
+    /// `phy_vsl` 已收到并保持的下行限速值）。不证明 RSU 缓存里有 BSM 证据，也不区分交付与生效。
     pub latched: bool,
     /// 是否处于路段相位（`pos >= 0`）。
     pub on_road_phase: bool,

@@ -233,7 +233,7 @@ impl ResultStats {
     /// 按当前信号构型刷新静态派生表（不追加统计样本、不推进 `steps`）。
     ///
     /// 仅当已有表且信号指纹变化时重建；首次观察前的建表仍由 [`observe`] 负责。
-    /// 返回是否重建，供调用方验证控制成功后的即时刷新。
+    /// 返回是否发生重建。
     pub(crate) fn refresh_static_tables(&mut self, sim: &Simulator) -> bool {
         sync_static_tables(self, sim, false)
     }
@@ -1341,6 +1341,41 @@ mod tests {
         assert_eq!(
             stop_csv,
             "路段编号,车道编号,时间(s),停车次数\r\n1,1,51s,1.0\r\n1,1,102s,0.0\r\n"
+        );
+    }
+
+    /// 刷新契约：首次观察前不建表、指纹未变不重建、指纹变化后只重建派生表且不记账/不推进步数。
+    #[test]
+    fn refresh_static_tables_requires_existing_table_and_does_not_record() {
+        let net = signal_net();
+        let mut sim = Simulator::new(net, 0.1);
+        let mut rec = crate::result::ResultRecorder::default();
+        assert!(!rec.refresh_static_tables(&sim), "首次观察前不建表");
+        assert!(rec.stats().phase_capacity_rows().is_empty());
+        assert_eq!(rec.stats().steps(), 0);
+
+        rec.record_step(&sim);
+        let rows_before = (rec.trajectory_row_count(), rec.queue_row_count());
+        let steps_before = rec.stats().steps();
+        assert_eq!(steps_before, 1);
+        assert_eq!(rec.stats().signal_cycle(1), Some(41));
+        assert!(!rec.refresh_static_tables(&sim), "指纹未变不重建");
+
+        assert!(sim.protocol_signal_apply_duration(7, 1, 40).is_ok());
+        assert!(rec.refresh_static_tables(&sim), "信号指纹变化后重建");
+        assert_eq!(rec.stats().signal_cycle(1), Some(51));
+        let p1 = rec
+            .stats()
+            .phase_capacity_rows()
+            .into_iter()
+            .find(|r| r.node == 7 && r.phase == 1)
+            .expect("相位 1 行");
+        assert_eq!(p1.duration, 40);
+        assert_eq!(rec.stats().steps(), steps_before, "刷新不推进观察步数");
+        assert_eq!(
+            (rec.trajectory_row_count(), rec.queue_row_count()),
+            rows_before,
+            "刷新不追加轨迹/队列样本"
         );
     }
 

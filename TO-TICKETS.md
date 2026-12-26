@@ -41,7 +41,7 @@
 | 票 | 结果一句话 |
 |---|---|
 | T-1100 | 按无线模式读 VSL 诊断表（Ideal=`vsl_latched`，Phy/PhyMac=`phy_vsl`）；PhyMac 收到/清除公开诊断断言；新增无目标不广播/显式目标下行/区外交付不生效测试；REPORT/wiki/ADR 撤回无目标零交付归因并补 30/100/300 s 对照；lib 1130→1132；提交 `3770943` |
-| T-1101 | 静态派生表刷新从 `observe` 抽出为 `sync_static_tables`/`ResultRecorder::refresh_static_tables`（不记账、不推进、不追加样本）；控制成功与结果快照前按信号指纹刷新，失败保留旧表；暂停改配时后立即见 50 s 且图/周期 CSV 一致；GUI 398→399；提交 `73672a3` |
+| T-1101 | 静态派生表刷新从 `observe` 抽出为 `sync_static_tables`/`ResultRecorder::refresh_static_tables`（不记账、不推进、不追加样本）；控制成功与结果快照前按信号指纹刷新，失败保留旧表；暂停改配时后立即见 50 s 且图/周期 CSV 一致；GUI 398→399、主库 +1 刷新契约测试（1132→1133）；提交 `73672a3` |
 
 ### 批次 270 第四批（2026-12-26）—— 消费 TD-330 ~ TD-333：完善界面反馈与恢复
 
