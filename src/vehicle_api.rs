@@ -1109,6 +1109,7 @@ mod tests {
             spawn_hold: SpawnHold::NaturalSpawn(0),
             ped_stopped_frame_count: 0,
             frozen: false,
+            instance_id: 0,
         };
         sim.test_vehicles_mut().insert(id.to_string(), v.clone());
         v

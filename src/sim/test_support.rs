@@ -90,6 +90,7 @@ pub(super) fn put_car(sim: &mut Simulator, id: &str, edge: i32, lane: i32, pos: 
         spawn_hold: SpawnHold::NaturalSpawn(0),
         ped_stopped_frame_count: 0,
         frozen: false,
+        instance_id: 0,
     };
     sim.vehicles.insert(id.to_string(), v);
 }

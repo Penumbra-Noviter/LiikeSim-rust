@@ -136,6 +136,8 @@ pub(super) struct PendingVsl {
     pub(super) order: u64,
     /// 接收车 id（到达时须仍在网且装 OBU，否则丢弃）。
     pub(super) vehicle_id: String,
+    /// 接收车实例代号（广播时快照；到达时须与当前同 id 车辆一致，隔离退网后重用 id）。
+    pub(super) receiver_instance: u64,
     /// 广播的限速（km/h）；OBU `handleTextCommand` 解析 `parts[1]` 后的值。
     pub(super) limit_kmh: f64,
 }
@@ -352,6 +354,7 @@ impl WirelessControl {
     pub(super) fn submit_downlink_vsl(
         &mut self,
         vehicle_id: &str,
+        receiver_instance: u64,
         x: f64,
         y: f64,
         vx: f64,
@@ -374,6 +377,7 @@ impl WirelessControl {
             arrive,
             order,
             vehicle_id: vehicle_id.to_string(),
+            receiver_instance,
             limit_kmh,
         });
     }
@@ -1198,21 +1202,21 @@ mod tests {
         let weak = RadioConfig { tx_power_dbm: -100.0, ..RadioConfig::default() };
         let receiver = RadioConfig { sensitivity_dbm: -92.0, ..RadioConfig::default() };
         let mut ok = WirelessControl::new(WirelessMode::Phy, 9);
-        ok.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &receiver, rsu);
+        ok.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &receiver, rsu);
         assert_eq!(ok.pending_vsl_len(), 1, "强 RSU 应接受");
         let mut low = WirelessControl::new(WirelessMode::Phy, 9);
-        low.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &weak, &receiver, rsu);
+        low.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &weak, &receiver, rsu);
         assert_eq!(low.pending_vsl_len(), 0, "弱 RSU 应低于灵敏度丢弃");
         // 接收方的 txPower 不参与判决（只作接收参数）；换 OBU txPower 结果不变。
         for obu_tx in [100.0, -100.0] {
             let rx = RadioConfig { tx_power_dbm: obu_tx, sensitivity_dbm: -92.0, ..RadioConfig::default() };
             let mut w = WirelessControl::new(WirelessMode::Phy, 9);
-            w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &rx, rsu);
+            w.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &rx, rsu);
             assert_eq!(w.pending_vsl_len(), 1, "OBU txPower={obu_tx} 不应影响下行接收");
         }
         let insensitive = RadioConfig { sensitivity_dbm: 1000.0, ..receiver };
         let mut drop = WirelessControl::new(WirelessMode::Phy, 9);
-        drop.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &insensitive, rsu);
+        drop.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &strong, &insensitive, rsu);
         assert_eq!(drop.pending_vsl_len(), 0, "接收灵敏度不足应丢弃");
     }
 
@@ -1223,9 +1227,9 @@ mod tests {
         let receiver = RadioConfig { sensitivity_dbm: -1000.0, ..RadioConfig::default() };
         let mut w = WirelessControl::new(WirelessMode::Phy, 13);
         // 同距离、同生成时刻的两次提交按提交序返回；远车更晚到。
-        w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
-        w.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 40.0, &sender, &receiver, rsu);
-        w.submit_downlink_vsl("b", 20.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
+        w.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
+        w.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 40.0, &sender, &receiver, rsu);
+        w.submit_downlink_vsl("b", 0, 20.0, 0.0, 0.0, 0.0, 1.0, 60.0, &sender, &receiver, rsu);
         assert_eq!(w.pending_vsl_len(), 3);
         assert!(w.drain_due_vsl(1.0).is_empty(), "严格 <：到达前不出队");
         let due = w.drain_due_vsl(f64::INFINITY);
@@ -1240,7 +1244,7 @@ mod tests {
         for bad_rate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             let bad = RadioConfig { tx_power_dbm: 200.0, phy_rate_bps: bad_rate, ..RadioConfig::default() };
             let mut d = WirelessControl::new(WirelessMode::Phy, 13);
-            d.submit_downlink_vsl("a", 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &bad, &receiver, rsu);
+            d.submit_downlink_vsl("a", 0, 10.0, 0.0, 0.0, 0.0, 1.0, 60.0, &bad, &receiver, rsu);
             assert_eq!(d.pending_vsl_len(), 0, "坏 phyRate={bad_rate} 不得入队");
         }
     }

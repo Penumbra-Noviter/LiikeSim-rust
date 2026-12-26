@@ -316,6 +316,9 @@ pub struct Vehicle {
     /// **永不复位**（原版 `setMoved(true)` 只在 `moveVehicleToXY` 出现，无任何清除点）：
     /// 冻结车不参与速度计算与位移，但仍留在车道车表里作为后车的前车（静止障碍）。
     pub frozen: bool,
+    /// 车辆实例代号：每次出生递增（`reset()` 重建归零）；同 id 退出后重投得到新代号，
+    /// 用于隔离仍在途的通信事件（旧 VSL 指令不得命中新车）。
+    pub(crate) instance_id: u64,
 }
 
 impl Vehicle {

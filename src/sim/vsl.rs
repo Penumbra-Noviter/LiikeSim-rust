@@ -497,6 +497,7 @@ impl Simulator {
             let (speed, _) = (veh.speed, veh.accel);
             self.wireless.submit_downlink_vsl(
                 id,
+                veh.instance_id,
                 x,
                 y,
                 speed * heading.cos(),
@@ -518,6 +519,10 @@ impl Simulator {
     /// 当前状态存在即来源活跃（不改变单 RSU 行为）。
     /// 到达时重查车辆存在/OBU 与当前区位置（接收方存活守卫；发送方 RSU 停用不撤回在途）。
     pub(super) fn deliver_vsl_downlink(&mut self, event: PendingVsl) {
+        let current_instance = self.vehicles.get(&event.vehicle_id).map(|v| v.instance_id);
+        if current_instance != Some(event.receiver_instance) {
+            return;
+        }
         self.deliver_vsl_message(&event.vehicle_id, event.limit_kmh);
     }
 
@@ -1654,6 +1659,44 @@ mod tests {
         assert_eq!(sim.wireless.pending_vsl_len(), 0);
         assert!(sim.vsl.phy_vsl.is_empty(), "接收车退出 ⇒ 到达事件丢弃");
         assert_eq!(sim.type_max_speed(type_id), Some(33.33));
+    }
+
+    #[test]
+    fn phy_vsl_in_flight_downlink_does_not_hit_reused_id_but_keeps_live_vehicle() {
+        // dt=0.0001 s：1.0 s 广播后 VSL 帧仍在途；退出 v1 后立即用同 id 重投新车。
+        let mut sim = phy_vsl_sim_dt(100.0, 0.0001);
+        let _old_type_id = add_phy_obu(&mut sim, "v1", 2, 50.0);
+        let live_type_id = add_phy_obu(&mut sim, "v2", 2, 30.0);
+        sim.set_rsu_speed_limit(60.0);
+        for _ in 0..10_000 {
+            sim.step();
+        }
+        assert_eq!(sim.vsl.phy_vsl.len(), 0, "到达前不得 apply");
+        assert_eq!(sim.wireless.pending_vsl_len(), 2, "两辆接收车各有一条在途事件");
+        assert!(sim.remove_vehicle("v1"));
+        // 立即重用同一 id 重投（新车实例代号不同、独立车型 4），位置相同也在控制区内。
+        let mut params = VehicleParams::default();
+        params.type_id = 4;
+        params.norm_speed = 0.0;
+        params.desired_speed = 0.0;
+        params.obu_radio = RadioConfig { tx_power_dbm: 100.0, ..RadioConfig::default() };
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(2, 1, 50.0));
+        if let Some(v) = sim.vehicles.get_mut("v1") {
+            v.speed = 0.0;
+            v.accel = 0.0;
+        }
+        for _ in 0..5 {
+            sim.step();
+        }
+        assert_eq!(sim.wireless.pending_vsl_len(), 0);
+        assert!(!sim.vsl.phy_vsl.contains_key("v1"), "旧指令不得命中重用 id 的新车");
+        assert_eq!(
+            sim.type_max_speed(4),
+            None,
+            "新车车型上限不被旧指令污染（独立车型 4 仍无覆盖值）"
+        );
+        assert_eq!(sim.vsl.phy_vsl["v2"].current_vsl_limit_kmh, Some(60.0), "存活原车仍能接收");
+        assert_eq!(sim.type_max_speed(live_type_id), Some(60.0 / 3.6));
     }
 
     #[test]

@@ -310,6 +310,8 @@ pub struct Simulator {
     ///   `String` 回收源（零克隆、零重排序）。
     step_ids: Vec<String>,
     next_id: u64,
+    /// 车辆实例代号发号器：每次 `birth_vehicle` 递增；`reset()` 重建归零。
+    next_vehicle_instance: u64,
     /// **RSU / VSL / BSM 三个互锁子系统的全部状态**。
     ///
     /// 字段（RSU 目标限速 / 是否广播 / 末次广播值 / 末次广播时刻、BSM 缓冲区 / 末序号 /
@@ -540,6 +542,7 @@ impl Simulator {
             vehicles: HashMap::new(),
             step_ids: Vec::new(),
             next_id: 0,
+            next_vehicle_instance: 0,
             // RSU / VSL / BSM 状态由子结构 `VslControl` 持有：全部字段的默认值由
             // `VslControl::default()` 唯一持有 —— 与 `VslControl` 的字段清单逐项对应
             //（含 `bsm_first_seq: 1` 而非 0 —— 空缓存时首可读序号是 1）。
@@ -885,6 +888,8 @@ impl Simulator {
     fn birth_vehicle(&mut self, args: BirthArgs<'_>) {
         let route = self.route_for(args.edge);
         let id = args.id.to_string();
+        let instance_id = self.next_vehicle_instance;
+        self.next_vehicle_instance = self.next_vehicle_instance.wrapping_add(1);
         self.vehicles.insert(id.clone(), Vehicle {
             id: id.clone(),
             edge: args.edge,
@@ -914,6 +919,7 @@ impl Simulator {
             spawn_hold: args.spawn_hold,
             ped_stopped_frame_count: 0,
             frozen: false,
+            instance_id,
         });
         // 「本步出发」增量（`ChangeVehicleState.addVehicle` 同 `departVehicle` 的记录点）
         self.departed_tick.push(id.clone());
