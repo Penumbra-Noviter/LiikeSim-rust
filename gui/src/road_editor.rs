@@ -2649,6 +2649,186 @@ impl EditorSession {
 
     // ---- 车辆路径（carRoutes / staticCarRoutes） ----
 
+    /// 把车辆路径标记移到给定路段与里程：父标记只改 `roadNo`/`location`，
+    /// 静态标记只改 `desRoadNo`/`location`，同时同步草稿行的这两个字段（其它字段与原文不动）。
+    /// 值未变返回 `Ok(false)`；越界等错误返回 `Err` 且不改模型/草稿。
+    fn update_car_route_marker(
+        &mut self,
+        marker: CarRouteMarkerRef,
+        road_no: i32,
+        location: f64,
+    ) -> Result<bool, String> {
+        match marker.static_index {
+            None => {
+                let current = self
+                    .model
+                    .car_routes()
+                    .get(marker.parent_index)
+                    .cloned()
+                    .ok_or_else(|| format!("车辆路径索引越界: {}", marker.parent_index))?;
+                if current.road_no == road_no && current.location == location {
+                    return Ok(false);
+                }
+                if self.car_routes.get(marker.parent_index).is_none() {
+                    return Err(format!("车辆路径草稿行越界: {}", marker.parent_index));
+                }
+                let mut edit = current;
+                edit.road_no = road_no;
+                edit.location = location;
+                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                    m.update_car_route(marker.parent_index, edit)
+                })?;
+                // 草稿行存在性已在上方核对。
+                let row = &mut self.car_routes[marker.parent_index];
+                row.road_no = road_no.to_string();
+                row.location = location.to_string();
+                Ok(true)
+            }
+            Some(static_index) => {
+                let current = self
+                    .model
+                    .static_car_routes(marker.parent_index)
+                    .and_then(|routes| routes.get(static_index))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "静态车辆路径索引越界: 父 {} 下第 {static_index} 条",
+                            marker.parent_index
+                        )
+                    })?;
+                if current.des_road_no == road_no && current.location == location {
+                    return Ok(false);
+                }
+                if self
+                    .car_routes
+                    .get(marker.parent_index)
+                    .and_then(|parent| parent.statics.get(static_index))
+                    .is_none()
+                {
+                    return Err(format!(
+                        "静态车辆路径草稿行越界: 父 {} 下第 {static_index} 条",
+                        marker.parent_index
+                    ));
+                }
+                let mut edit = current;
+                edit.des_road_no = road_no;
+                edit.location = location;
+                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                    m.update_static_car_route(marker.parent_index, static_index, edit)
+                })?;
+                // 草稿子行存在性已在上方核对。
+                let row = &mut self.car_routes[marker.parent_index].statics[static_index];
+                row.des_road_no = road_no.to_string();
+                row.location = location.to_string();
+                Ok(true)
+            }
+        }
+    }
+
+    /// 画布选线的一次落点：`parent_no = None` 新建车辆路径起点，`Some(父编号)` 在该父下追加
+    /// 静态路径并按 [`redistribute_static_volumes`] 重分配同父全部静态路径的 `volume`。
+    ///
+    /// 模型写入经网关一次提交；成功后同步草稿行（保留其它行原文与未应用编辑）。
+    /// `down_node_id` 是新父路径的 `nodeId`（新建起点分支使用）。
+    fn pick_car_route_endpoint(
+        &mut self,
+        parent_no: Option<i32>,
+        road_no: i32,
+        location: f64,
+        down_node_id: i32,
+    ) -> Result<CarRoutePickOutcome, String> {
+        match parent_no {
+            Some(parent_no) => {
+                let parent_model_idx = self
+                    .model
+                    .car_routes()
+                    .iter()
+                    .position(|parent| parent.car_route_no == parent_no)
+                    .ok_or_else(|| format!("活动车辆路径不存在: {parent_no}"))?;
+                if self.car_routes.get(parent_model_idx).is_none() {
+                    return Err(format!("车辆路径 {parent_no} 未同步到草稿表"));
+                }
+                let parent_edit = self.model.car_routes()[parent_model_idx].clone();
+                let static_no = self
+                    .model
+                    .static_car_routes(parent_model_idx)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|route| route.static_car_route_no)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let edit = StaticCarRouteEdit {
+                    static_car_route_no: static_no,
+                    scr_name: format!("静态车辆路径{static_no}"),
+                    car_route_no: parent_no,
+                    des_road_no: road_no,
+                    location,
+                    volume: 100,
+                    node_id: parent_edit.node_id,
+                };
+                let volumes = self
+                    .commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                        m.add_static_car_route(parent_model_idx, edit.clone())?;
+                        let count = m.static_car_routes(parent_model_idx).unwrap_or(&[]).len();
+                        let volumes = redistribute_static_volumes(count);
+                        for (i, volume) in volumes.iter().enumerate() {
+                            let current = m
+                                .static_car_routes(parent_model_idx)
+                                .and_then(|routes| routes.get(i))
+                                .cloned()
+                                .ok_or_else(|| {
+                                    format!("静态车辆路径索引越界: 父 {parent_no} 第 {i} 条")
+                                })?;
+                            if current.volume != *volume {
+                                let mut updated = current;
+                                updated.volume = *volume;
+                                m.update_static_car_route(parent_model_idx, i, updated)?;
+                            }
+                        }
+                        Ok(volumes)
+                    })?
+                    .value;
+                let parent_draft = &mut self.car_routes[parent_model_idx];
+                parent_draft.statics.push(StaticCarRouteRow::from_edit(&edit));
+                for (i, volume) in volumes.into_iter().enumerate() {
+                    let row = parent_draft.statics.get_mut(i).ok_or_else(|| {
+                        format!("静态车辆路径草稿行缺失: 父 {parent_no} 第 {i} 条")
+                    })?;
+                    row.volume = volume.to_string();
+                }
+                Ok(CarRoutePickOutcome::AddedStatic {
+                    car_route_no: parent_no,
+                    static_car_route_no: static_no,
+                })
+            }
+            None => {
+                let car_route_no = self
+                    .model
+                    .car_routes()
+                    .iter()
+                    .map(|route| route.car_route_no)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let edit = CarRouteEdit {
+                    car_route_no,
+                    cr_name: format!("车辆路径{car_route_no}"),
+                    road_no,
+                    location,
+                    car_class: String::new(),
+                    all_car_type: false,
+                    node_id: down_node_id,
+                };
+                self.commit_model(DraftApply::Direct, DraftSync::None, |m| {
+                    m.add_car_route(edit.clone())
+                })?;
+                self.car_routes.push(CarRouteRow::from_edit(&edit, &[]));
+                Ok(CarRoutePickOutcome::Started { car_route_no })
+            }
+        }
+    }
+
     fn add_car_route(&mut self) -> Result<(), String> {
         let edit = self.new_car_route.parse()?;
         self.model.add_car_route(edit.clone())?;
@@ -4255,65 +4435,7 @@ impl RoadEditor {
                     "画布标记位置超出路段 {road_no} 的里程上界 {max_location}: {location}"
                 ));
             }
-            match marker.static_index {
-                None => {
-                    let current = session
-                        .model
-                        .car_routes()
-                        .get(marker.parent_index)
-                        .cloned()
-                        .ok_or_else(|| format!("车辆路径索引越界: {}", marker.parent_index))?;
-                    // review-185 F1：值未变不得置脏/压撤销（拖回原位或垂直轻移不应污染撤销栈）。
-                    if current.road_no == road_no && current.location == location {
-                        return Ok(false);
-                    }
-                    let mut edit = current;
-                    edit.road_no = road_no;
-                    edit.location = location;
-                    session.model.update_car_route(marker.parent_index, edit)?;
-                    let row = session
-                        .car_routes
-                        .get_mut(marker.parent_index)
-                        .ok_or_else(|| format!("车辆路径草稿行越界: {}", marker.parent_index))?;
-                    row.road_no = road_no.to_string();
-                    row.location = location.to_string();
-                }
-                Some(static_index) => {
-                    let current = session
-                        .model
-                        .static_car_routes(marker.parent_index)
-                        .and_then(|routes| routes.get(static_index))
-                        .cloned()
-                        .ok_or_else(|| {
-                            format!(
-                                "静态车辆路径索引越界: 父 {} 下第 {static_index} 条",
-                                marker.parent_index
-                            )
-                        })?;
-                    if current.des_road_no == road_no && current.location == location {
-                        return Ok(false);
-                    }
-                    let mut edit = current;
-                    edit.des_road_no = road_no;
-                    edit.location = location;
-                    session
-                        .model
-                        .update_static_car_route(marker.parent_index, static_index, edit)?;
-                    let row = session
-                        .car_routes
-                        .get_mut(marker.parent_index)
-                        .and_then(|parent| parent.statics.get_mut(static_index))
-                        .ok_or_else(|| {
-                            format!(
-                                "静态车辆路径草稿行越界: 父 {} 下第 {static_index} 条",
-                                marker.parent_index
-                            )
-                        })?;
-                    row.des_road_no = road_no.to_string();
-                    row.location = location.to_string();
-                }
-            }
-            Ok(true)
+            session.update_car_route_marker(marker, road_no, location)
         })();
         match result {
             Ok(true) => {
@@ -4771,102 +4893,7 @@ impl RoadEditor {
             return Err(err);
         }
         let before = session.snapshot();
-        let result = if let Some(parent_no) = parent_no {
-            (|| -> Result<CarRoutePickOutcome, String> {
-                let parent_model_idx = session
-                    .model
-                    .car_routes()
-                    .iter()
-                    .position(|parent| parent.car_route_no == parent_no)
-                    .ok_or_else(|| format!("活动车辆路径不存在: {parent_no}"))?;
-                let parent_draft_idx = parent_model_idx;
-                if session.car_routes.get(parent_draft_idx).is_none() {
-                    return Err(format!("车辆路径 {parent_no} 未同步到草稿表"));
-                }
-                let parent_edit = session.model.car_routes()[parent_model_idx].clone();
-                let static_no = session
-                    .model
-                    .static_car_routes(parent_model_idx)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|route| route.static_car_route_no)
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                let edit = StaticCarRouteEdit {
-                    static_car_route_no: static_no,
-                    scr_name: format!("静态车辆路径{static_no}"),
-                    car_route_no: parent_no,
-                    des_road_no: road_no,
-                    location,
-                    volume: 100,
-                    node_id: parent_edit.node_id,
-                };
-                session
-                    .model
-                    .add_static_car_route(parent_model_idx, edit.clone())?;
-                session.car_routes[parent_draft_idx]
-                    .statics
-                    .push(StaticCarRouteRow::from_edit(&edit));
-                let count = session
-                    .model
-                    .static_car_routes(parent_model_idx)
-                    .unwrap_or(&[])
-                    .len();
-                let volumes = redistribute_static_volumes(count);
-                for (i, volume) in volumes.into_iter().enumerate() {
-                    let current = session
-                        .model
-                        .static_car_routes(parent_model_idx)
-                        .and_then(|routes| routes.get(i))
-                        .cloned()
-                        .ok_or_else(|| format!("静态车辆路径索引越界: 父 {parent_no} 第 {i} 条"))?;
-                    if current.volume != volume {
-                        let mut updated = current;
-                        updated.volume = volume;
-                        session
-                            .model
-                            .update_static_car_route(parent_model_idx, i, updated)?;
-                    }
-                    let row = session.car_routes[parent_draft_idx]
-                        .statics
-                        .get_mut(i)
-                        .ok_or_else(|| {
-                            format!("静态车辆路径草稿行缺失: 父 {parent_no} 第 {i} 条")
-                        })?;
-                    row.volume = volume.to_string();
-                }
-                Ok(CarRoutePickOutcome::AddedStatic {
-                    car_route_no: parent_no,
-                    static_car_route_no: static_no,
-                })
-            })()
-        } else {
-            (|| -> Result<CarRoutePickOutcome, String> {
-                let car_route_no = session
-                    .model
-                    .car_routes()
-                    .iter()
-                    .map(|route| route.car_route_no)
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                let edit = CarRouteEdit {
-                    car_route_no,
-                    cr_name: format!("车辆路径{car_route_no}"),
-                    road_no,
-                    location,
-                    car_class: String::new(),
-                    all_car_type: false,
-                    node_id: route.down_node_id,
-                };
-                session.model.add_car_route(edit.clone())?;
-                session
-                    .car_routes
-                    .push(CarRouteRow::from_edit(&edit, &[]));
-                Ok(CarRoutePickOutcome::Started { car_route_no })
-            })()
-        };
+        let result = session.pick_car_route_endpoint(parent_no, road_no, location, route.down_node_id);
         match result {
             Ok(outcome) => {
                 match outcome {
@@ -11304,5 +11331,82 @@ mod tests {
         let _ = std::fs::remove_file(file);
         let _ = std::fs::remove_file(file2);
         let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn car_route_marker_and_canvas_pick_go_through_gateway_with_unchanged_behavior() {
+        // 模型写调用不再出现在 RoadEditor 直写面（`session.model.<写方法>`）。
+        let compact = compact_production_source();
+        for pattern in [
+            "session.model.update_car_route(",
+            "session.model.update_static_car_route(",
+            "session.model.add_car_route(",
+            "session.model.add_static_car_route(",
+            "s.model.generate_node_connectors(",
+        ] {
+            assert!(!compact.contains(pattern), "模型写必须经网关: {pattern}");
+        }
+
+        let p = temp_file_with("marker_gateway", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        // 标记移动走会话方法：父标记只改 roadNo/location，同族其它行 pending 原文保留。
+        ed.session.as_mut().unwrap().car_routes[0].statics[0].scr_name = "改".into();
+        ed.move_car_route_marker(
+            CarRouteMarkerRef { parent_index: 0, static_index: None },
+            2,
+            10.0,
+            100.0,
+        )
+        .expect("父标记移动");
+        {
+            let s = ed.session.as_ref().unwrap();
+            let parent = &s.model.car_routes()[0];
+            assert_eq!((parent.road_no, parent.location), (2, 10.0));
+            assert_eq!(s.car_routes[0].road_no, "2");
+            assert_eq!(s.car_routes[0].location, "10");
+            assert_eq!(s.car_routes[0].statics[0].scr_name, "改", "同族 pending 原文保留");
+            assert_eq!(s.unapplied_table_drafts(), vec!["car_routes"]);
+        }
+        // 无变化 noop：不压撤销。
+        let undos = ed.session.as_ref().unwrap().undo_stack.len();
+        ed.move_car_route_marker(
+            CarRouteMarkerRef { parent_index: 0, static_index: None },
+            2,
+            10.0,
+            100.0,
+        )
+        .expect("无变化 noop");
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), undos);
+
+        // 画布选线起点态：新建车辆路径，既有行 pending 原文保留。
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_route_pick = true;
+            s.car_route_pick_parent = None;
+        }
+        let outcome = ed.canvas_pick_car_route(2, 5.0).expect("画布选线新建父");
+        assert_eq!(outcome, CarRoutePickOutcome::Started { car_route_no: 5 });
+        {
+            let s = ed.session.as_ref().unwrap();
+            assert_eq!(s.model.car_routes().len(), 2);
+            assert_eq!(s.car_routes.len(), 2);
+            assert_eq!(s.car_routes[0].statics[0].scr_name, "改");
+        }
+        // 再落一点（终点态）：在父 5 下追加静态路径并平均分配 volume。
+        let outcome = ed.canvas_pick_car_route(1, 3.0).expect("画布选线追加静态");
+        assert_eq!(
+            outcome,
+            CarRoutePickOutcome::AddedStatic { car_route_no: 5, static_car_route_no: 1 }
+        );
+        {
+            let s = ed.session.as_ref().unwrap();
+            let statics = s.model.static_car_routes(1).unwrap();
+            assert_eq!(statics.len(), 1);
+            assert_eq!(statics[0].volume, 100);
+            assert_eq!(s.car_routes[1].statics.len(), 1);
+            assert_eq!(s.car_routes[1].statics[0].volume, "100");
+        }
+        let _ = std::fs::remove_file(p);
     }
 }

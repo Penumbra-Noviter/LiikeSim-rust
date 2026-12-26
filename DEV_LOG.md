@@ -13,6 +13,12 @@
 - **拆票**：T-1070+T-1072 全量实测 `+1069/−275`（tests +632）超 1000 行硬上限 ⇒ `RoadEditor` 直写（`move_car_route_marker`/`canvas_pick_car_route`）与 A11 拆至 T-1072（`spec.md` 修订日志、`issues/T-1072.md`、TO-TICKETS）；T-1070 实测 `+814/−120`（`-w` 782/88，搬移 0；人写 < 1000）。
 - **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 343 passed；`cargo build --release` 干净（1 条既有 `SignalTimingRow` 提示）；定向变异 5 条全红并 `git diff --exit-code` 复原（去 pending 守卫 → A3 红；无条件重建全 15 族 → A4 红；硬编码漏 nmv/transects 的族名单 → A1/A2 红；应急改回直写无副本回滚 → A8 红；表族刷新改 no-op → A2 红）；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1070.md`。
 
+**T-1072 实现**（自 T-1070 拆出：RoadEditor 车辆路径直写迁移）
+- `EditorSession::update_car_route_marker`（父/静态标记只改 `roadNo`/`desRoadNo`/`location` 并同步草稿行同名字段；值未变 `Ok(false)` noop；草稿行缺失在提交前拒绝）与 `EditorSession::pick_car_route_endpoint`（起点新建父 / 终点追加静态 + 同父 `volume` 平均分配，模型写单次 `commit_model(Direct, None, …)` 提交后同步草稿行）。
+- `RoadEditor::move_car_route_marker` / `canvas_pick_car_route` 只保留参数校验、快照回滚、成功消息与撤销/脏标记；`session.model.update_car_route`/`update_static_car_route`/`add_car_route`/`add_static_car_route` 直调消失（源码扫描断言）。
+- **T-1072 测试**：`car_route_marker_and_canvas_pick_go_through_gateway_with_unchanged_behavior`（A11；含无变化 noop 不压撤销、同族静态子行 pending 原文保留、起点/终点画布选线与 volume 重分配）；既有 marker/canvas 回归全绿；GUI 343 → 344 passed。
+- **T-1072 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 344 passed；`cargo build --release` 无新增 warning；定向变异 3 条全红并 `git diff --exit-code` 复原（去草稿行字段同步 → A11 红；去 noop 守卫 → A11 红；跳过新建父草稿行 push → A11 红）；实测人写 `+259/−155`（`-w` 同，搬移 0；证据 `.scratch/arch-deepen-20261226/c3/evidence/T-1072.md`）。
+
 ## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
 
 基线 `74addd3`；提交见 `git log --grep T-1068`（T-1069 见其 commit）。
