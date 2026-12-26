@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -105,8 +106,11 @@ def pick(st: dict, name: str, mode: str) -> float | None:
     return st[mode].get(name)
 
 
-def verdict(name: str, value: float) -> str:
+def verdict(name: str, value: float | None) -> str:
+    """Return ✓ only for a finite in-band value; NaN, ±inf and missing values fail."""
     lo, hi, _ = TARGETS[name]
+    if value is None or not math.isfinite(value):
+        return "✗"
     if lo is not None and value < lo:
         return "✗"
     if hi is not None and value > hi:

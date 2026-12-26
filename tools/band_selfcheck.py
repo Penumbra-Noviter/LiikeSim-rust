@@ -43,13 +43,13 @@ def main(argv=None) -> int:
     for name in ra.ORDER:
         mode = ra.cohort_of(name, False)
         v = ra.pick(st, name, mode)
-        if v is None:
-            out.append(f"{name:20s} 缺值（{mode}）")
-            continue
         lo, hi, unit = ra.TARGETS[name]
-        ok = ra.verdict(name, v) == "✓"
         band = f"{lo:g}–{hi:g}{unit}" if lo is not None and hi is not None else (
             f">={lo:g}{unit}" if lo is not None else f"<={hi:g}{unit}")
+        if v is None:
+            out.append(f"[FAIL] {name:20s} {mode}  原版 = 缺值  带 = {band}")
+            continue
+        ok = ra.verdict(name, v) == "✓"
         out.append(f"[{'OK' if ok else 'FAIL'}] {name:20s} {mode}  原版 = {v:g}  带 = {band}")
     bad = [ln for ln in out if ln.startswith("[FAIL]")]
 
