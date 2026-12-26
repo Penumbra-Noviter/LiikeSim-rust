@@ -25,22 +25,19 @@
 
 ## 技术债处置记录
 
-> 既有两节（2026-12-25 批次 231、2026-12-25 批次 230）已逐字迁入 `devlog/2026-12-private-history-2.md`（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+> 既有节（2026-12-25 批次 231、230）已逐字迁入 `devlog/2026-12-private-history-2.md`；批次 233 一节随 2026-12-26 批次 262 滚动也迁入同卷（原文未改、编号不变）；保留节标题以维持 `scripts/pool_cleanup_check.py` 的 legacy 模式判定（删掉本节会切到 simplified 模式），后续处置按 `DOCUMENTATION_STANDARDS.md` 的记录约定写入并按滚动规则归档。
+
+### 2026-12-26 批次 262（TD-307 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-307 | 立项 T-1068 / T-1069 | 新增 `gui/src/viewer_session.rs` 单一 owner（`ViewState` + events/history/selection/interp/NMV 轨迹；epoch 前进先复位再喂帧）；`ControlPanel`/`DetectorHistory`/`ResultsPanel` 去 epoch 游标 + `route_event_to_panels` 过时载荷守卫；D1–D3 行为差异与验收见 `DEV_LOG.md` 批次 262；提交 `e957829` / `f90c1d0` / `76aa200`；GUI 333 passed、冒烟通过、gate 14/14 PASS；`sync_epoch|log_epoch|cur_epoch` 在 `gui/src` 零命中 |
 
 ### 2026-12-25 批次 236（TD-303 消费）
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-303 | 立项 T-1040 | `AGENTS.md` §4/§6 实现史/事故展开逐字迁 `devlog/2026-12-agents-history.md`（迁出前原文）；现行区只留执行规矩/阈值/命令/指针；`scripts/doc_sync.py::DOCS` + `devlog/INDEX.md` 同步；提交见 `git log --grep T-1040` |
-
-### 2026-12-25 批次 233（TD-302 / TD-304 / TD-305 / TD-306 消费）
-
-| 编号 | 处置 | 结果（可由源码/文档事实复核） |
-|---|---|---|
-| TD-302 | 立项 T-1034 | `doc_sync --check` 注释卫生段：`scripts/comment_history_baseline.json`（3 文件 / 18 标记）只拦新增/增加的历史标记（反引号路径与 `§` 坐标豁免）；`5a3fb0f` |
-| TD-304 | 立项 T-1035 | `PROJECT_REFERENCE.md` §2.2/§2.3/§3/§5 历史逐字迁 `devlog/2026-12-project-reference-history.md`（500 行）；现行区保留当前验收/基线/标定/编号索引/环境事实；`1f6fbcc` |
-| TD-305 | 立项 T-1036 | `wiki/test-list.md` 改为计数表 + 「源文件 + 测试名」指纹摘要，明细按需 `doc_sync --inventory`；`5a3fb0f` |
-| TD-306 | 立项 T-1037 | `DOCS` 补登 27 卷 devlog + 新归档卷（52→80），新增 `check_docs_coverage` 守卫 + 测试；`5a3fb0f` |
 
 ## 清出机制（防膨胀）
 

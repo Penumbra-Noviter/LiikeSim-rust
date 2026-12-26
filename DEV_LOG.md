@@ -17,6 +17,12 @@
   - **T-1069 测试**：`control_panel_log_newest_first_capped_and_reset_for_epoch_clears`、`results_panel_reset_for_epoch_clears_snapshot_history_export_and_cycle_receipt`、`detector_history_push_dedups_and_clear_empties`、`stale_epoch_panel_payloads_are_dropped_without_touching_current_state`、`same_epoch_panel_payloads_are_forwarded`、`app_epoch_bump_clears_every_derived_state`、`cycle_export_receipt_persists_until_epoch_change`；`cargo test --manifest-path gui/Cargo.toml --release` = 332 passed；定向变异 4 条全红并复原（去掉载荷 epoch 守卫、drain 每轮清周期回执、漏调 controls 复位、reset_for_epoch 漏清周期回执）；证据 `.scratch/arch-deepen-20261226/c2/evidence/T-1069.md`。
 - **C2 评审修复**（提交见 `git log --grep 评审修复`）：F1 新增 drain 级测试 `drain_events_resets_in_place_between_epoch_bump_and_payload`（同 drain 三序：Static(new)→ControlResult(new) 保留、ControlResult(cur)→Static(new) 清除、Static(new)→ControlResult(old) 守卫丢弃；测试注入 `#[cfg(test)] injected_events` 队列走同一 `drain_events` 路径）；F3 `route_event_to_panels` 改收 `accepts_epoch` 谓词（生产传 `session.accepts_epoch`，守卫单源）；F5 `control_panel.rs` 模块文档改述 owner 驱动的 `reset_for_epoch`；F4 保持 before/after 比较（不扩 `apply_event` 返回签名）。GUI 测试 332 → 333 passed；定向变异 3 条（reset 移出循环、reset 提前到循环前、守卫恒真）全红并复原；证据 `.scratch/arch-deepen-20261226/c2/evidence/review_fix.md`。
 
+**收尾验收**（HEAD `76aa200`；证据 `.scratch/arch-deepen-20261226/c2/evidence/`）
+- 期末四轴 code review 复审结论「通过（无需继续修改）」；修复轮 1 后无阻断、无新问题（F2/F6 收尾项由主会话闭环）。
+- 主树全量：`cargo test --manifest-path gui/Cargo.toml --release` = 333 passed；`cargo build --manifest-path gui/Cargo.toml --release` 干净（1 条既有 `SignalTimingRow` 提示）；`gui_smoke_check.py` 真实窗口通过（`ok: true`，avg_fps 53.6、accepted_frames 131）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `76aa200`）：tests 1112（lib 1104 + main 7）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface 0、churn 152（HEAD=76aa200）。
+- 债务处置：TD-307 消费完毕（T-1068/T-1069 已入 TO-TICKETS 批次 262 归档；TECH_DEBT 处置记录新增 262 节并滚动 233 节至 `devlog/2026-12-private-history-2.md`）。
+
 ## 批次 261（2026-12-26）—— C1 画布交互控制器（`CanvasInteraction`）
 
 基线 `417d7d2`；提交见 `git log --grep T-1065`（T-1066/T-1067 见各自 commit）。
