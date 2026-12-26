@@ -35,6 +35,12 @@
 - F3：新增 `press_origin_none_falls_back_to_pointer_for_press_picks`；F6 `CanvasRightClick` 文档指向 `canvas_interaction.rs`；F7 `geometry_snap_tolerance` 降为模块私有。
 - F4/F5 保留：`car_route_marker` 绘制字段留作后续叠加层；右键/双击 app 级测试保留（改为经控制器驱动）并另有控制器级复证。GUI 319 → 322 passed。
 
+**收尾验收**（HEAD `6c1ec93`；证据 `.scratch/arch-deepen-20261226/c1/evidence/`）
+- 期末四轴 code review 复审结论「通过（无需继续修改）」；修复轮 1 后仅余 1 条无消费者的读模型 Nit（`reset()` 不刷新 gates，`canvas_ui` 每帧先 `handle` 再读，无实际影响）。`review_fix.md` 记录修复与 6 条定向变异全杀。
+- 主树全量：`cargo test --release` = 1104 lib + 7 main + 1 traj_diag；`cargo test --manifest-path gui/Cargo.toml --release` = 322 passed；GUI release 构建干净；`gui_smoke_check.py` 真实窗口 5 s 通过（avg_fps 51.9、accepted_frames 127、peak 107.04 MB、growth 33.29 MB）。
+- `python tools/gate.py --full` = **14/14 PASS**：tests 1112、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、churn 152（HEAD=6c1ec93）、api_surface 0。
+- 架构审查未消费候选 C2–C6 落盘 `TECH_DEBT.md` 候选区（TD-307…TD-311）；C1 候选按本批消费完毕。
+
 ## 批次 260（2026-12-26）—— 交付确认（T-1064/T-1058 留作后续）
 
 用户确认接受当前交付：`master` HEAD `68c5ca6`；**T-1064**（编辑器画布绘制新路段/几何）与 **T-1058**（多场景 RL 训练方法复验，需训练资源）标记为「⏸ 留作后续」；goal 完成。已完成票、门禁与边界见各批次记录及最终交付总结。
