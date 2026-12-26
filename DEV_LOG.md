@@ -14,6 +14,12 @@
 - **T-1078 验证**：`cargo test --release` = lib 1117 + main 7 + traj_diag 1 全绿；`cargo test --manifest-path gui/Cargo.toml --release` = 380 passed；`cargo build --release` 0 warning、GUI 构建仅既有 `SignalTimingRow` 1 条；定向突变 3 条全红并复原（`light_of_char` G→Red：A1/A3/A4 红；`display_name` Yellow→amber：A2/A3/A4 红；GUI `phase_state_light_kind` 绕回本地错误 match：A4 + 既有预览测试红）；`src/sim.rs` 零 diff（SHA256 `58471914…C71A`）；`python scripts/doc_sync.py --check` 通过；`gate.py --full --only g1,corpora` = G1 `447232A8…0EAB` / 89,437,420 B + 语料 7/7；`proto_smoke` 211/211；证据 `.scratch/arch-deepen-20261226/c6/evidence/T-1078.md`。
 - **变更量**：实测 `+236/−43`（`-w` 同；机械 15 = `CODE_WIKI.md` +3/−3 与 `wiki/test-list.md` +5/−4 的 `doc_sync --write` 标记；`color-moved=blocks` 搬移 0 ⇒ 人写 `+228/−36 = 264 ≤ 1000`）。超预估：`+228/−36` 实测 vs `+150/−80` 预估（新增 1.52× / 删除 0.45×），原因：5 条新测试（A1–A5 含极值/宽字符/交叉核对约 150 行）占新增大头，生产收敛约 +70/−29；删除侧因 GUI 两处 match 改短后仅 −36。
 
+**收尾验收**（HEAD `d0c4f1a`；证据 `.scratch/arch-deepen-20261226/c6/evidence/`；编排 `.scratch/arch-deepen-20261226/c6/orchestration.md`）
+- 期末四轴 review **通过（无需继续修改）**；无 Critical/Recommended；声明偏差核实：基线 `phase_state_light` 未知字符旧为 `Some("off")`（CONSENSUS 事实描述有误），新实现 `None`；`phase_state_preview` 显式保留 `"off"`、越界跳过，`phase_state_preview` 输出/UI 文本/RGB/`unwrap_or("off")` 逐字不变，`phase_state_light` 唯一调用方已补偿 ⇒ 外部行为等价；`apply_state` 状态机零改动。
+- 主树全量：`cargo test --release` = lib 1117 + main 7 + traj_diag 1；`cargo test --manifest-path gui/Cargo.toml --release` = 380 passed；GUI release 构建干净（1 条既有 `SignalTimingRow` 提示）；`gui_smoke_check.py` 真实窗口通过（`ok: true`）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `d0c4f1a`）：tests 1125（lib 1117 + main 7 + 1）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface 0、churn 262（HEAD=d0c4f1a）。
+- 债务处置：TD-311 消费完毕（T-1078 已入 TO-TICKETS 批次 266 归档；TECH_DEBT 处置记录新增 266 节并滚动 264 节至 `devlog/2026-12-private-history-2.md`）；期末 Architecture 观察（`gui/src/signals.rs::light_color` 仍按 `"red"/"yellow"/"green"` 字面匹配 `LinkLightView.light`，显示名改动会静默落入未知色）记候选 **TD-316**。
+
 ## 批次 265（2026-12-26）—— C5 仿真回合生命周期单一 owner（`SimRound`）
 
 基线 `ea94501`（立项 T-1076/T-1077）；提交见 `git log --grep T-1076`。

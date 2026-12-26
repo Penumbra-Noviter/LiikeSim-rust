@@ -162,3 +162,15 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-308 | 立项 T-1070 / T-1072 / T-1071 | `gui/src/road_editor.rs` 私有网关 `commit_model(policy, op)`（`CommitPolicy` 穷举三轴：写前应用/写前守卫/写后刷新；`DirectOverwrite` 无条件重建命名表族）+ 模型 DTO 差分只刷新受影响表 + 全部模型写入点经网关 + B1 命令矩阵/源码掩码门禁；修复 T-1048 级联陈旧草稿类（A2 保存成功）；D1–D6 行为差异与验收见 `DEV_LOG.md` 批次 263；提交 `4fdd5a6` / `6c9617d` / `7ce30d7` / `ba3f985`；GUI 351 passed、冒烟通过、gate 14/14 PASS；残余 → TD-312 |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 266 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 266 新增「2026-12-26 批次 266」节后，保留最近 2 节（批次 266 / 批次 265）需移出批次 264 旧节；原文逐字未改、编号不变。
+
+### 2026-12-26 批次 264（TD-309 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-309 | 立项 T-1073 / T-1074 / T-1075 | 新增 `gui/src/road_editor/txn.rs`：`EditTransactions`/`run_edit(TxnTiming::{Immediate,Frame,Drag(DragSlot)}, label, op, message)` + `begin_frame`/`note_frame_mutation`/`end_frame`/`note_command_outcome` + 三 `DragSlot`；帧末合并从 `ui.rs` 移入 seam；UI/表族/画布单击/拖拽/几何写入全走 seam（T-1074 拆拖拽、T-1075 拆画布/几何）；undo 归 `EditorSession::push_undo`、persist 归 `mark_persist_pending`；D1（无行为 delta；F1a 几何成功清 error、帧内画布 Immediate 屏障为已声明归一化）；提交 `621987d`/`78a8849`/`92ccba2`/`d2bc1ae`；GUI 371 passed、冒烟通过、gate 14/14 PASS；残余 → TD-313 |
