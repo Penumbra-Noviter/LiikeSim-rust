@@ -52,29 +52,7 @@ TD-335 转 T-1113。T-1106 原版探针证实越界游标响应带中文前缀�
 | TD-318 | 立项 T-1084 | `network_doc::create_temp_sibling`（`create_new` 独占名 `<name>.<tag>.<pid>.<seq>.tmp`）+ `save_temp_for_validation`；`save_to`/`save_and_validate` 用隔离提示文件并清理本轮临时文件，预置 `a.xml.tmp`/`a.xml.validate.tmp` 哨兵在成功与失败路径均保原字节；新增主库测试（1119→1120），修前成功路径消耗哨兵红；提交 `b405104` |
 | TD-319 | 立项 T-1085 | 结果文件改用 `create_fresh_result_file` 以 `create_new` 原子占位逐号让位，删除 1000 上限与固定回落名；占满 t..t+1000 旧字节不变、新产物落 t+1001、8 并发写者各自独立；R1 保持；新增主库 3 测试（1120→1121），修前占满窗口截断旧文件与并发内容互串均红；提交 `eb96226` |
 
-### 2026-12-26 批次 270（0.3.1 工程评审，TD-317 至 TD-333 立项）
-
-评审基线为 `f2a7027`，下表行号均指该快照。原编号 S / P / A / F 分别对应规范、协议、架构与反例。强度衡量证据，执行优先级和验收条件见 `TO-TICKETS.md` 活跃表。此处记录立项，修复尚待验证。
-
-| 编号 | 原编号 | 强度与依据 | 缺陷及触发条件 | 处置 |
-|---|---|---|---|---|
-| TD-317 | F1 | 强 · 实测 | `gui/src/road_editor/persistence.rs:165` 旧草稿配上外部新版指纹，恢复后保存让相位时长从 33 秒退回 20 秒。 | 立项 T-1083 |
-| TD-318 | F2 | 强 · 实测 | `src/network_edit.rs:2655` 保存 a.xml 会消耗已有的 a.xml.tmp 和 a.xml.validate.tmp，写入路径另见 src/network_doc.rs:276。 | 立项 T-1084 |
-| TD-319 | S1 | 中 · 静态 | `src/result_api.rs:285` 第 331 行的兜底文件名可能已被占用，检查与创建分离也会造成并发覆盖。 | 立项 T-1085 |
-| TD-320 | F5 | 强 · 实测 | `tools/band_selfcheck.py:46` 原版轨迹单个速度改为 NaN 后合流速度仍判通过，缺值也未计失败。另见 tools/r5_accept.py:110。 | 立项 T-1086 |
-| TD-321 | S2 | 强 · 启动计划实测 | `gui/src/experiment.rs:353` GUI 与子进程按不同目录解析同一相对路径，实测两份路网字节不同，未跑完整 sweep。 | 立项 T-1087 |
-| TD-322 | A1 | 强 · 实测 | `src/result_stats.rs:530` 路口 1 配时从 20+20 改成 30+20 后，旧记录器仍报 40 秒，新记录器报 50 秒。 | 立项 T-1088 |
-| TD-323 | P1 | 强 · 实测 | `src/legacy_api.rs:207` highM 前 100 秒累计 8197 条 BSM，同刻从 0 读取仅返回 2000 条且仍有积压。 | 立项 T-1089 |
-| TD-324 | P2 | 强 · 实测 | `src/legacy_api.rs:183` 训练客户端默认 attributes=null 抛异常，含数字的属性列表反被接受。 | 立项 T-1090 |
-| TD-325 | F6 | 强 · 边界计算 | `tools/r5_accept.py:92` 2042/3300 低于 0.619，先取三位小数会误判合格。 | 立项 T-1091 |
-| TD-326 | A2 | 中 · 静态 | `gui/src/controller.rs:434` 目录差集可误收写入失败的残件或同期产生的其他 CSV。 | 立项 T-1092 |
-| TD-327 | P3 | 强 · 实测 | `src/legacy_api.rs:176` afterSequence 为 −1 时静默从 0 重放 2000 条记录。 | 立项 T-1093 |
-| TD-328 | P4 | 中 · 静态 | `src/legacy_api.rs:217` lastEventTimeSeconds 取交通时钟，phy_mac 的最近通信事件可能与之错开。 | 立项 T-1094 |
-| TD-329 | P5 | 中 · 静态 | `src/sim/vsl.rs:521` PHY 下行消息只按 ID 找接收者，原车退出后复用 ID 的新车可能接收旧限速。 | 立项 T-1095 |
-| TD-330 | F3 | 中 · 静态 | `gui/src/road_editor.rs:2524` 保存预览漏掉路段类型、上下游节点及车道方向、la_function，仍可实际写回。 | 立项 T-1096 |
-| TD-331 | F4 | 强 · 实测 | `gui/src/road_editor.rs:4306` 移走源文件后放弃修改，重载失败仍返回收起结果，草稿保持脏状态。 | 立项 T-1097 |
-| TD-332 | S3 | 中 · 静态 | `gui/src/experiment.rs:656` 线程启动错误被丢弃，事件通道断开未处理，任务可能永久排队。 | 立项 T-1098 |
-| TD-333 | S4 | 强 · 实测 | `gui/src/experiment.rs:379` 场景自带种子，清空不写入场景计划的交互种子仍被拒绝。 | 立项 T-1099 |
+早期立项表已[原样归档](devlog/2026-12-private-history-2.md)。
 
 ## 清出机制（防膨胀）
 
