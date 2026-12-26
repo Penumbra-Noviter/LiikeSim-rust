@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "network": "highM",
+  "scenarios": [
+    {"id":"val-steady","split":"validation","mainline_pct":[95,95,95],"ramp_pct":[105,105,105],"demand_seed":"27101","interaction_seed":"37101"},
+    {"id":"val-burst","split":"validation","mainline_pct":[85,115,85],"ramp_pct":[95,95,95],"demand_seed":"27102","interaction_seed":"37102"},
+    {"id":"val-ramp","split":"validation","mainline_pct":[95,95,95],"ramp_pct":[80,125,80],"demand_seed":"27103","interaction_seed":"37103"},
+    {"id":"test-steady-a","split":"test","mainline_pct":[90,90,90],"ramp_pct":[110,110,110],"demand_seed":"27201","interaction_seed":"37201"},
+    {"id":"test-steady-b","split":"test","mainline_pct":[110,110,110],"ramp_pct":[90,90,90],"demand_seed":"27202","interaction_seed":"37202"},
+    {"id":"test-burst-a","split":"test","mainline_pct":[80,120,80],"ramp_pct":[90,90,90],"demand_seed":"27203","interaction_seed":"37203"},
+    {"id":"test-burst-b","split":"test","mainline_pct":[90,125,90],"ramp_pct":[105,105,105],"demand_seed":"27204","interaction_seed":"37204"},
+    {"id":"test-ramp-a","split":"test","mainline_pct":[90,90,90],"ramp_pct":[75,130,75],"demand_seed":"27205","interaction_seed":"37205"},
+    {"id":"test-ramp-b","split":"test","mainline_pct":[105,105,105],"ramp_pct":[85,120,85],"demand_seed":"27206","interaction_seed":"37206"}
+  ]
+}
