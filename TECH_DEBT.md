@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-312 | 期末四轴 Architecture（批次 263，中）：`CommitPolicy::DirectNone` 的 20/28 个写入点仍由调用方手工配对草稿行（`refresh` 由网关结构拥有仅 8/28；`update_car_route` 手工镜像 `car_route_no` 级联，级联变更而漏镜像时下一次 update 会解析漂移草稿写回模型，save 前无检测）；`DirectOverwrite(&[&str])` 族名用字符串无编译期校验（拼错静默跳过重建）（`gui/src/road_editor.rs:1851,1866`） | 期末四轴 Architecture 残余（批次 263） | 中 | 📝 待立项 | GUI/编辑器 |
 | TD-313 | 期末四轴残余（批次 264，弱）：`run_edit` 每次 move 拍全量 `EditorSnapshot`（几何拖拽由「拖拽中不拍」变为每 move 克隆，未实测性能影响）；混合帧「Frame 后 Immediate」仍只 1 步撤销（旧 `history_barrier` 现状，保留并特征化未拆；拆开属行为变更，需另立） | 期末四轴 Falsify/Architecture（批次 264） | 弱 | 📝 待立项 | GUI/编辑器 |
 | TD-314 | 期末四轴 Falsify（批次 265，弱，既有缺陷非回归）：`SimRound::reset()` 先释放 sim 锁再取 recorder 清账，若与并发 `step_and_record` 交错，可丢掉该步记账（sim 已前进一步而轨迹无该步样本）；旧 `ServerState::reset_round` 同形；两宿主目前串行不可达，仅未来并发宿主有风险（`src/sim_round.rs:92-95`） | 期末四轴 Falsify（批次 265） | 弱 | 📝 待立项 | 内核/服务端 |
 | TD-315 | 期末四轴小项（批次 265，弱）：`SimRound::with_sim` 不可重入未写入 I5 文档；`gui/src/bench.rs` 为唯一扫外 `.step()`（非回合宿主，未列入不扫清单）；`sim_mut`/`recorder_mut` 为 `pub` 但生产段零调用（仅 GUI `cfg(test)` 访问器用）；`export_results` 对常量命令的 `Option` `None` 支路不可达（`src/sim_round.rs:59-62,71-78,110-114,471-476`） | 期末四轴 Falsify/Architecture（批次 265） | 弱 | 📝 待立项 | 内核/服务端 |
