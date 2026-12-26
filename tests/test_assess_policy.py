@@ -54,9 +54,12 @@ def _matrix(root: Path, winner90: bool = False) -> list[Path]:
 def _cost(path: Path, total: float, exits: int = 100) -> None:
     pending = total - 10
     _write(path / "observer.json", dict(dt_s=0.1, control_ticks=34200,
+        queue_mean_m=0, queue_p95_m=0, queue_max_m=0,
         preheat_s=180, max_s=3600, window_s=30, throughput_edge=4,
         vehicle_seconds_control=10, pending_vehicle_seconds=pending))
     windows = [dict(start_s=i, end_s=i+30, vehicle_seconds=10 if i == 180 else 0,
+                    entered=100 if i == 180 else 0, remaining=0,
+                    queue_mean_m=0, queue_p95_m=0, queue_max_m=0,
                     pending_vehicle_seconds=pending if i == 180 else 0,
                     exits=exits if i == 180 else 0, edge4_travel_time_sum_s=0)
                for i in range(0,3600,30)]
@@ -167,3 +170,39 @@ class AssessmentTests(TestCase):
         """Only a strictly positive margin above the registered line is enough."""
         with patch.object(ap.ta, "paired_stats", return_value={"low": 1, "high": 2}):
             self._run(self.paths, "inconclusive")
+
+    def test_window_ledger_and_finite_numbers(self) -> None:
+        """Even compensating errors or corruption outside the cost columns invalidate a run."""
+        run = ap.ta.load_run(self.paths[0])
+        for row, key, value in [
+            (run["windows"][-1], "remaining", 999999),
+            (run["windows"][6], "edge4_travel_time_sum_s", float("nan")),
+            (run["observer"], "queue_mean_m", -1),
+            (run["windows"][0], "queue_p95_m", -1),
+            (run["windows"][6], "entered", 99),
+            (run["trips"][1], "vehicle_id", "0"),
+            (run["trips"][0], "duration_s", float("inf")),
+            (run["trips"][0], "last_speed_ms", float("nan")),
+        ]:
+            with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaises(ValueError):
+                ap._metrics(run)
+        for key in ("exits", "vehicle_seconds"):
+            a, b = run["windows"][6:8]
+            with patch.dict(a, {key: a[key]-1}), patch.dict(b, {key: 1}), self.assertRaises(ValueError):
+                ap._metrics(run)
+
+    def test_exact_boundary_and_unfinished_trip(self) -> None:
+        """A final-tick entry is visible, a final-tick departure is absent."""
+        run = ap.ta.load_run(self.paths[0])
+        run["trips"].extend([
+            dict(vehicle_id="end", entry_tick=35999, exit_tick=36000, completed=True,
+                 duration_s=0.1, exited_throughput_edge=True),
+            dict(vehicle_id="stay", entry_tick=35700, exit_tick=None, completed=False,
+                 duration_s=None, exited_throughput_edge=False)])
+        run["windows"][-2].update(entered=1, remaining=1, vehicle_seconds=0.1)
+        run["windows"][-1].update(entered=1, remaining=1, vehicle_seconds=30.1, exits=1)
+        run["observer"]["vehicle_seconds_control"] = 40.2
+        self.assertEqual(ap._metrics(run)["exits"], 101)
+        for bad in ({"exited_throughput_edge": True}, {"duration_s": 0.0}):
+            with patch.dict(run["trips"][-1], bad), self.assertRaises(ValueError):
+                ap._metrics(run)
