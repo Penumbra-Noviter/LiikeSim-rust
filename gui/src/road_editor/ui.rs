@@ -187,9 +187,9 @@ impl RoadEditor {
             return action;
         }
 
-        let before_ui = self.session.as_ref().map(EditorSession::snapshot);
-        let mut mutated = false;
-        let mut history_barrier = false;
+        self.begin_frame();
+        // 直接改草稿字段（egui 控件，不经命令）的变更由本地标记汇总后一次性通知 seam。
+        let mut draft_mutated = false;
         {
             let session = self.session.as_mut().expect("checked above");
             ui.separator();
@@ -231,7 +231,7 @@ impl RoadEditor {
                                     );
                                     if r.changed() {
                                         session.draft_dirty = true;
-                                        mutated = true;
+                                        draft_mutated = true;
                                     }
                                 }
                                 let road_no = row.road_no;
@@ -339,16 +339,16 @@ impl RoadEditor {
             if geom_changed {
                 if let Some(idx) = session.selected_route_index() {
                     session.mark_geometry_dirty(idx);
-                    mutated = true;
+                    draft_mutated = true;
                 }
             }
             if let Some(i) = insert_after {
                 session.insert_geometry_after(i);
-                mutated = true;
+                draft_mutated = true;
             }
             if let Some(i) = remove_at {
                 match session.remove_geometry_at(i) {
-                    Ok(()) => mutated = true,
+                    Ok(()) => draft_mutated = true,
                     Err(e) => geometry_error = Some(e),
                 }
             }
@@ -384,7 +384,7 @@ impl RoadEditor {
                                         .changed()
                                     {
                                         session.draft_dirty = true;
-                                        mutated = true;
+                                        draft_mutated = true;
                                     }
                                 }
                                 ui.end_row();
@@ -432,7 +432,7 @@ impl RoadEditor {
                                 }
                                 if changed {
                                     session.draft_dirty = true;
-                                    mutated = true;
+                                    draft_mutated = true;
                                 }
                                 if ui.checkbox(&mut row.emergency, "").changed() {
                                     emergency_toggle = Some(idx);
@@ -511,7 +511,7 @@ impl RoadEditor {
                         .changed()
                     {
                         session.draft_dirty = true;
-                        mutated = true;
+                        draft_mutated = true;
                     }
                 }
                 ui.small("顺序：起点路段 / 起点车道 / 终点路段 / 终点车道");
@@ -1041,7 +1041,10 @@ impl RoadEditor {
             if let Some(session) = self.session.as_mut() {
                 session.draft_dirty = true;
             }
-            mutated = true;
+            draft_mutated = true;
+        }
+        if draft_mutated {
+            self.note_frame_mutation();
         }
 
         // 按钮动作在借用结束后统一经命令状态机执行。
@@ -1052,24 +1055,18 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::Undo),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_redo {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::Redo),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some((road_no, delta)) = lane_num_action {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::ChangeLaneNum { road_no, delta }),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some(index) = connector_select {
@@ -1079,56 +1076,42 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RequestRemoveRoute(road_no)),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_add_route {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddRoute),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_add_connector {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddConnector),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_remove_connector {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveConnector),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_rebuild_connectors {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RebuildConnectors),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_generate_node_connectors {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::GenerateNodeConnectors),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some(idx) = emergency_toggle {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::ToggleEmergency(idx)),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_save {
@@ -1142,57 +1125,43 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RequestReload),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
-        self.apply_table_ui_flags(table_flags, &mut action, &mut history_barrier, &mut mutated);
+        self.apply_table_ui_flags(table_flags, &mut action);
         if want_add_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddRsu),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_update_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::UpdateRsu),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_remove_rsu {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveRsu),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_add_trunk_line {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddTrunkLine),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_update_trunk_line {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::UpdateTrunkLine),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_remove_trunk_line {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::RemoveTrunkLine),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_import_signal_timing_xml {
@@ -1204,8 +1173,6 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::ImportSignalTimingXml(path)),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_export_signal_timing_xml {
@@ -1217,16 +1184,12 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::ExportSignalTimingXml(path)),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if want_add_car_route {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddCarRoute),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some((idx, remove)) = car_route_action {
@@ -1238,16 +1201,12 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(command),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some(parent) = want_add_static_car_route {
             Self::merge_outcome(
                 self.apply_command(EditorCommand::AddStaticCarRoute(parent)),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
         if let Some((parent, idx, remove)) = static_car_route_action {
@@ -1259,8 +1218,6 @@ impl RoadEditor {
             Self::merge_outcome(
                 self.apply_command(command),
                 &mut action,
-                &mut history_barrier,
-                &mut mutated,
             );
         }
 
@@ -1286,8 +1243,6 @@ impl RoadEditor {
                 Self::merge_outcome(
                     self.apply_command(EditorCommand::ConfirmSavePreview),
                     &mut action,
-                    &mut history_barrier,
-                    &mut mutated,
                 );
             } else if cancel {
                 self.save_preview = None;
@@ -1312,8 +1267,6 @@ impl RoadEditor {
                 Self::merge_outcome(
                     self.apply_command(EditorCommand::ConfirmRemoveRoute(road_no)),
                     &mut action,
-                    &mut history_barrier,
-                    &mut mutated,
                 );
             } else if cancel {
                 self.pending_route_delete = None;
@@ -1338,18 +1291,14 @@ impl RoadEditor {
                 Self::merge_outcome(
                     self.apply_command(EditorCommand::ConfirmDiscard),
                     &mut action,
-                    &mut history_barrier,
-                    &mut mutated,
                 );
             } else if cancel {
                 let _ = self.apply_command(EditorCommand::CancelDiscard);
             }
         }
 
-        // 草稿表/复选框等帧末合并变更不经过 `apply_command` ⇒ 在这里补压撤销与待写标记。
-        if mutated && !history_barrier {
-            self.push_undo_mark_pending(before_ui);
-        }
+        // 帧末收口（含草稿表/复选框等不经过 `apply_command` 的变更）由编辑事务 seam 统一处理。
+        self.end_frame();
         action
     }
 }

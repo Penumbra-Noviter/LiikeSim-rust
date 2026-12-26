@@ -1,5 +1,16 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 264（2026-12-26）—— C4 编辑事务 seam（undo/rollback/persist 单一入口，架构审查候选 4）
+
+基线 `c67ad0f`（master 含 C3 收尾与 T-1073/T-1074 立项）；提交见 `git log --grep T-1073`（T-1074 见其 commit）。
+
+**T-1073 实现**
+- 新增 `gui/src/road_editor/txn.rs`：`EditTransactions`（`RoadEditor.edits`）持有 UI 帧合并状态；`RoadEditor::run_edit(timing, label, op, message)` 为唯一写事务入口（`TxnTiming::{Immediate, Frame}`、`Edit<T>{value, changed}`、`Committed<T>{value, changed, immediate}`）：成功 changed → 清 error → 记历史（label）→ Immediate 压撤销+标待写 / Frame 只标待写并计入帧 `mutated` → 可选覆盖 message；失败 `restore` 快照 + `error` + `Err`；no-op 无副作用。
+- 帧末合并从 `ui.rs` 移入 seam：`begin_frame`/`note_frame_mutation`/`end_frame`（`end_frame` 取走帧态、`mutated && !immediate_committed` 才 `push_undo_mark_pending`；重复/重入幂等）；`apply_command` 用 `note_command_outcome` 注入非事务命令 outcome，并新增 `CommandOutcome.history_recorded` 避免 seam 已记历史/待写被重复记。
+- `transact` 退化为 `run_edit(Immediate, None, …)` 薄壳；`apply_table_command`/表族宏/静态车路径/`ToggleEmergency` 走 `run_edit(Frame, Some(label), …)`；`apply_command_inner` 立即命令分支改走 `run_edit(Immediate, Some(label), …)`（`change_lane_num` 拆 `change_lane_num_txn(label)`）；`merge_outcome` 只合并 action，`apply_table_ui_flags` 去掉两个 `&mut bool`。保留表族命令失败快照回滚（C3 下等价无操作）。双标路径收敛为单标：`edit_revision` 绝对增量在 transact/命令路径由 2 次降为 1 次，`persist_pending()` 布尔与防抖语义逐点不变（CONSENSUS §8-A4）。
+- **T-1073 测试**（新 10 条，GUI 351 → 361 passed）：`edit_txn_matrix_ui_and_table_commands_lock_undo_history_persist_dirty`（A1）、`frame_end_coalesces_multiple_table_commands_into_one_undo_step`（A2）、`frame_end_skips_extra_step_after_immediate_command`（A3，含混合帧特征化）、`frame_table_command_failure_is_rolled_back_and_does_not_flush`（A4）、`end_frame_twice_is_idempotent_and_does_not_push_extra_undo`（A5，含 `begin_frame` 重入）、`frame_timed_command_without_frame_marks_history_persist_without_undo`（A6）、`history_labels_and_error_strings_are_identical_after_txn_seam`（A7）、`txn_success_marks_persist_and_failure_noop_do_not`（A8）、`failed_transaction_restores_full_session_snapshot`（A9）、`noop_transaction_leaves_session_undo_history_persist_and_message_untouched`（no-op 不变式）；A10 既有回归全绿。
+- **T-1073 验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 361 passed；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；定向变异 6 条全红并复原（去失败回滚 → A9 红；noop 标待写 → noop 测试红；`end_frame` 不清帧 → A5 红；去 `record_history` → A7 红；Frame 去 `mark_persist_pending` → A8 红；去帧末屏障 → A3 红）；证据 `.scratch/arch-deepen-20261226/c4/evidence/T-1073.md`。
+
 ## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
 基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit；评审修复见 `git log --grep 评审修复`）。

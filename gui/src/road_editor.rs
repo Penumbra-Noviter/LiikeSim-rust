@@ -42,8 +42,10 @@ use crate::camera::Camera;
 
 mod history;
 mod persistence;
+mod txn;
 mod ui;
 use self::persistence::{decode_connector, decode_model};
+use self::txn::{Edit, EditTransactions, TxnTiming};
 use liikesim_rs::sim::view::StaticView;
 
 /// 车辆路径画布选线状态（供 `GuiApp` 绘制叠加层与显示提示）。
@@ -190,6 +192,8 @@ struct CommandOutcome {
     history_barrier: bool,
     /// 模型/草稿状态已实际变更（用于帧末撤销压栈与操作历史记录；失败为 `false`）。
     mutated: bool,
+    /// 操作历史与待写标记已由编辑事务 seam 记过（`apply_command` 不再重复记）。
+    history_recorded: bool,
 }
 
 /// 新增路段表单（UI 草稿；解析后交给 `NetworkEditModel::add_route`）。
@@ -779,30 +783,34 @@ macro_rules! snapshot_families {
         impl RoadEditor {
             /// 表族命令分派：命中返回 `Some`（走 `apply_table_command`，语义与改前逐族臂一致）；
             /// 未命中返回 `None` 交给 `apply_command_inner` 的特殊命令分支。
-            fn apply_table_family_command(&mut self, command: &EditorCommand) -> Option<CommandOutcome> {
+            fn apply_table_family_command(
+                &mut self,
+                command: &EditorCommand,
+                label: &'static str,
+            ) -> Option<CommandOutcome> {
                 Some(match command {
                     $(
                         $(
-                            EditorCommand::$l_add => self.apply_table_command(|s| s.$l_oa()),
+                            EditorCommand::$l_add => self.apply_table_command(label, |s| s.$l_oa()),
                             EditorCommand::$l_upd(index) => {
-                                self.apply_table_command(|s| s.$l_ou(*index))
+                                self.apply_table_command(label, |s| s.$l_ou(*index))
                             }
                             EditorCommand::$l_rem(index) => {
-                                self.apply_table_command(|s| s.$l_or(*index))
+                                self.apply_table_command(label, |s| s.$l_or(*index))
                             }
                         )?
                         $(
-                            EditorCommand::$s_add => self.apply_table_command(|s| s.$s_oa()),
-                            EditorCommand::$s_upd => self.apply_table_command(|s| s.$s_ou()),
-                            EditorCommand::$s_rem => self.apply_table_command(|s| s.$s_or()),
+                            EditorCommand::$s_add => self.apply_table_command(label, |s| s.$s_oa()),
+                            EditorCommand::$s_upd => self.apply_table_command(label, |s| s.$s_ou()),
+                            EditorCommand::$s_rem => self.apply_table_command(label, |s| s.$s_or()),
                         )?
                         $(
-                            EditorCommand::$m_add => self.apply_table_command(|s| s.$m_oa()),
+                            EditorCommand::$m_add => self.apply_table_command(label, |s| s.$m_oa()),
                             EditorCommand::$m_upd(index) => {
-                                self.apply_table_command(|s| s.$m_ou(*index))
+                                self.apply_table_command(label, |s| s.$m_ou(*index))
                             }
                             EditorCommand::$m_rem(index) => {
-                                self.apply_table_command(|s| s.$m_or(*index))
+                                self.apply_table_command(label, |s| s.$m_or(*index))
                             }
                         )?
                     )+
@@ -815,8 +823,6 @@ macro_rules! snapshot_families {
                 &mut self,
                 flags: TableUiFlags,
                 action: &mut Option<RoadEditorAction>,
-                history_barrier: &mut bool,
-                mutated: &mut bool,
             ) {
                 $(
                     $(
@@ -824,8 +830,6 @@ macro_rules! snapshot_families {
                             Self::merge_outcome(
                                 self.apply_command(EditorCommand::$u_cmd_add),
                                 action,
-                                history_barrier,
-                                mutated,
                             );
                         }
                         if let Some((idx, remove)) = flags.$u_action {
@@ -837,8 +841,6 @@ macro_rules! snapshot_families {
                             Self::merge_outcome(
                                 self.apply_command(command),
                                 action,
-                                history_barrier,
-                                mutated,
                             );
                         }
                     )?
@@ -3677,6 +3679,8 @@ pub struct RoadEditor {
     car_route_drag: DragSession,
     /// 节点拖拽联动会话（整次拖拽合并为一步撤销）。
     node_drag: DragSession,
+    /// 编辑事务 seam：UI 帧合并状态。
+    edits: EditTransactions,
     /// 新增路段表单（UI 草稿）。
     new_route: RouteCreateForm,
     /// 待确认的级联删除路段（road_no, 阻断原因）。
@@ -3725,6 +3729,7 @@ impl Default for RoadEditor {
             geometry_drag: DragSession::default(),
             car_route_drag: DragSession::default(),
             node_drag: DragSession::default(),
+            edits: EditTransactions::default(),
             new_route: RouteCreateForm::default(),
             pending_route_delete: None,
             close_intent: None,
@@ -3811,77 +3816,84 @@ impl RoadEditor {
     }
 
 
-    /// 在编辑器会话上执行一次原子编辑：成功压入撤销快照并刷新提示，失败回滚快照并记录错误。
+    /// 在编辑器会话上执行一次原子编辑（立即撤销时机、不记历史）：薄壳委托 [`Self::run_edit`]，
+    /// 供非命令直调与画布入口复用。
     fn transact<T>(
         &mut self,
         op: impl FnOnce(&mut EditorSession) -> Result<T, String>,
         message: impl FnOnce(&T) -> Option<String>,
     ) -> Result<T, String> {
-        let Some(before) = self.session.as_ref().map(EditorSession::snapshot) else {
-            return Err("尚未打开路网".into());
-        };
-        let result = op(self.session.as_mut().expect("checked above"));
-        match result {
-            Ok(value) => {
-                self.push_undo_mark_pending(before);
-                self.error = None;
-                if let Some(message) = message(&value) {
-                    self.message = Some(message);
-                }
-                Ok(value)
-            }
-            Err(err) => {
-                self.session
-                    .as_mut()
-                    .expect("checked above")
-                    .restore(before);
-                self.error = Some(err.clone());
-                Err(err)
-            }
-        }
+        self.run_edit(
+            TxnTiming::Immediate,
+            None,
+            |session| op(session).map(Edit::changed),
+            message,
+        )
+        .map(|committed| committed.value)
     }
 
-    /// 执行表格类增删改（NMV / 车辆输入 / 采集点 / 信号配时）并记录错误；
-    /// 成功只标 `mutated`（由 UI 帧末合并为一步撤销）。
+    /// 执行表格类增删改（NMV / 车辆输入 / 采集点 / 信号配时 / 车辆路径静态子行）并记录错误；
+    /// 成功由 `run_edit(Frame)` 记历史/标待写并返回 `mutated`（UI 帧末合并为一步撤销）。
     fn apply_table_command(
         &mut self,
+        label: &'static str,
         op: impl FnOnce(&mut EditorSession) -> Result<(), String>,
     ) -> CommandOutcome {
-        let result = self
-            .session
-            .as_mut()
-            .map(op)
-            .unwrap_or_else(|| Err("尚未打开路网".into()));
-        match result {
-            Ok(()) => {
-                self.error = None;
-                CommandOutcome {
-                    mutated: true,
-                    ..Default::default()
-                }
-            }
+        let had_session = self.session.is_some();
+        match self.run_edit(
+            TxnTiming::Frame,
+            Some(label),
+            |session| op(session).map(Edit::changed),
+            |_| None,
+        ) {
+            Ok(committed) => CommandOutcome {
+                mutated: committed.changed,
+                history_recorded: committed.changed,
+                ..Default::default()
+            },
             Err(err) => {
-                self.error = Some(err);
+                if !had_session {
+                    self.error = Some(err);
+                }
                 CommandOutcome::default()
             }
         }
     }
 
     /// 执行一条 UI 命令并记录操作历史（仅成功变更的命令进入历史）。
+    ///
+    /// 已由编辑事务 seam 记过历史/待写的命令（`history_recorded`）不重复记；生命周期命令
+    /// （撤销/重做/保存等）保留原有判定。命令 outcome 同时计入当前 UI 帧的合并状态。
     fn apply_command(&mut self, command: EditorCommand) -> CommandOutcome {
         let label = command.history_label();
         let undo_or_redo = matches!(command, EditorCommand::Undo | EditorCommand::Redo);
         let outcome = self.apply_command_inner(command);
-        if outcome.mutated || (undo_or_redo && outcome.history_barrier) {
+        if !outcome.history_recorded && (outcome.mutated || (undo_or_redo && outcome.history_barrier))
+        {
             self.record_history(label);
             self.mark_persist_pending();
         }
+        self.note_command_outcome(outcome.mutated, outcome.history_barrier);
         outcome
+    }
+
+    /// 立即事务回执 → 命令 outcome（`mutated = changed`，`history_barrier = immediate && changed`）。
+    fn immediate_outcome<T>(result: &Result<txn::Committed<T>, String>) -> CommandOutcome {
+        match result {
+            Ok(committed) => CommandOutcome {
+                mutated: committed.changed,
+                history_barrier: committed.changed && committed.immediate,
+                history_recorded: committed.changed,
+                ..Default::default()
+            },
+            Err(_) => CommandOutcome::default(),
+        }
     }
 
     /// 执行一条 UI 命令：把绘制层与撤销/消息/错误状态机分离，便于无窗口测试直接驱动。
     fn apply_command_inner(&mut self, command: EditorCommand) -> CommandOutcome {
-        if let Some(outcome) = self.apply_table_family_command(&command) {
+        let label = command.history_label();
+        if let Some(outcome) = self.apply_table_family_command(&command, label) {
             return outcome;
         }
         match command {
@@ -3893,6 +3905,7 @@ impl RoadEditor {
                         )),
                         history_barrier: true,
                         mutated: false,
+                        history_recorded: false,
                     }
                 } else {
                     CommandOutcome::default()
@@ -3906,17 +3919,21 @@ impl RoadEditor {
                         )),
                         history_barrier: true,
                         mutated: false,
+                        history_recorded: false,
                     }
                 } else {
                     CommandOutcome::default()
                 }
             }
             EditorCommand::ChangeLaneNum { road_no, delta } => {
-                let ok = self.change_lane_num(road_no, delta).is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
+                match self.change_lane_num_txn(road_no, delta, Some(label)) {
+                    Ok(changed) => CommandOutcome {
+                        history_barrier: changed,
+                        mutated: changed,
+                        history_recorded: changed,
+                        ..Default::default()
+                    },
+                    Err(_) => CommandOutcome::default(),
                 }
             }
             EditorCommand::AddRoute => {
@@ -3928,8 +3945,10 @@ impl RoadEditor {
                     }
                 };
                 let road_no = input.road_no;
-                let result = self.transact(
-                    |s| s.add_route(input),
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.add_route(input).map(Edit::changed),
                     |report| {
                         let mut msg = format!("已新增路段 {road_no}");
                         if !report.warnings.is_empty() {
@@ -3939,32 +3958,29 @@ impl RoadEditor {
                         Some(msg)
                     },
                 );
-                let ok = result.is_ok();
-                if ok {
+                let outcome = Self::immediate_outcome(&result);
+                if result.is_ok() {
                     self.new_route = RouteCreateForm::default();
                     if let Some(session) = self.session.as_ref() {
                         self.new_route.road_no = session.model.next_route_no().to_string();
                     }
                 }
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                outcome
             }
             EditorCommand::RequestRemoveRoute(road_no) => {
-                let result = self.transact(
-                    |s| s.remove_route(road_no, DeletePolicy::BlockOnDependents),
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| {
+                        s.remove_route(road_no, DeletePolicy::BlockOnDependents)
+                            .map(Edit::changed)
+                    },
                     |report| Some(remove_route_message(road_no, report)),
                 );
+                let outcome = Self::immediate_outcome(&result);
                 match result {
                     Ok(_) => {
                         self.pending_route_delete = None;
-                        CommandOutcome {
-                            history_barrier: true,
-                            mutated: true,
-                            ..Default::default()
-                        }
                     }
                     Err(err) => {
                         if err.contains("仍被引用") {
@@ -3972,22 +3988,19 @@ impl RoadEditor {
                         } else {
                             self.pending_route_delete = None;
                         }
-                        CommandOutcome::default()
                     }
                 }
+                outcome
             }
             EditorCommand::ConfirmRemoveRoute(road_no) => {
-                let result = self.transact(
-                    |s| s.remove_route(road_no, DeletePolicy::Cascade),
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.remove_route(road_no, DeletePolicy::Cascade).map(Edit::changed),
                     |report| Some(remove_route_message(road_no, report)),
                 );
                 self.pending_route_delete = None;
-                let ok = result.is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                Self::immediate_outcome(&result)
             }
             EditorCommand::SelectConnector(index) => {
                 if let Some(session) = self.session.as_mut() {
@@ -3996,63 +4009,55 @@ impl RoadEditor {
                 CommandOutcome::default()
             }
             EditorCommand::AddConnector => {
-                let ok = self
-                    .transact(|s| s.add_connector(), |_| Some("已新增连接器".into()))
-                    .is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.add_connector().map(Edit::changed),
+                    |_| Some("已新增连接器".into()),
+                );
+                Self::immediate_outcome(&result)
             }
             EditorCommand::RemoveConnector => {
-                let ok = self
-                    .transact(
-                        |s| s.remove_selected_connector(),
-                        |_| Some("已删除连接器（linkIndex 已重排）".into()),
-                    )
-                    .is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.remove_selected_connector().map(Edit::changed),
+                    |_| Some("已删除连接器（linkIndex 已重排）".into()),
+                );
+                Self::immediate_outcome(&result)
             }
             EditorCommand::RebuildConnectors => {
-                let ok = self
-                    .transact(
-                        |s| s.rebuild_connectors(),
-                        |_| Some("已重建全部连接器 shape/length".into()),
-                    )
-                    .is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.rebuild_connectors().map(Edit::changed),
+                    |_| Some("已重建全部连接器 shape/length".into()),
+                );
+                Self::immediate_outcome(&result)
             }
             EditorCommand::GenerateNodeConnectors => {
-                let ok = self
-                    .transact(
-                        |s| s.generate_node_connectors(),
-                        |(node_id, added)| Some(format!("已为节点 {node_id} 生成 {added} 条连接器")),
-                    )
-                    .is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.generate_node_connectors().map(Edit::changed),
+                    |(node_id, added)| Some(format!("已为节点 {node_id} 生成 {added} 条连接器")),
+                );
+                Self::immediate_outcome(&result)
             }
             EditorCommand::ToggleEmergency(index) => {
-                let result = self
-                    .session
-                    .as_mut()
-                    .map(|s| s.toggle_emergency(index))
-                    .unwrap_or_else(|| Err("尚未打开路网".into()));
+                if self.session.is_none() {
+                    self.error = Some("尚未打开路网".into());
+                    return CommandOutcome::default();
+                }
+                let result = self.run_edit(
+                    TxnTiming::Frame,
+                    Some(label),
+                    |s| s.toggle_emergency(index).map(Edit::changed),
+                    |_| None,
+                );
                 match result {
-                    Ok((edge, lane, emergency)) => {
-                        self.error = None;
+                    Ok(committed) => {
+                        let (edge, lane, emergency) = committed.value;
                         CommandOutcome {
                             action: Some(RoadEditorAction::SetLaneEmergency {
                                 edge,
@@ -4060,27 +4065,21 @@ impl RoadEditor {
                                 emergency,
                             }),
                             history_barrier: false,
-                            mutated: true,
+                            mutated: committed.changed,
+                            history_recorded: committed.changed,
                         }
                     }
-                    Err(err) => {
-                        self.error = Some(err);
-                        CommandOutcome::default()
-                    }
+                    Err(_) => CommandOutcome::default(),
                 }
             }
             EditorCommand::ImportSignalTimingXml(path) => {
-                let ok = self
-                    .transact(
-                        |s| s.import_signal_timing_xml_from_path(&path),
-                        |count| Some(format!("已导入信号配时 {count} 条")),
-                    )
-                    .is_ok();
-                CommandOutcome {
-                    history_barrier: ok,
-                    mutated: ok,
-                    ..Default::default()
-                }
+                let result = self.run_edit(
+                    TxnTiming::Immediate,
+                    Some(label),
+                    |s| s.import_signal_timing_xml_from_path(&path).map(Edit::changed),
+                    |count| Some(format!("已导入信号配时 {count} 条")),
+                );
+                Self::immediate_outcome(&result)
             }
             EditorCommand::ExportSignalTimingXml(path) => {
                 let result = self
@@ -4100,13 +4099,13 @@ impl RoadEditor {
                 CommandOutcome::default()
             }
             EditorCommand::AddStaticCarRoute(parent) => {
-                self.apply_table_command(|s| s.add_static_car_route(parent))
+                self.apply_table_command(label, |s| s.add_static_car_route(parent))
             }
             EditorCommand::UpdateStaticCarRoute(parent, index) => {
-                self.apply_table_command(|s| s.update_static_car_route(parent, index))
+                self.apply_table_command(label, |s| s.update_static_car_route(parent, index))
             }
             EditorCommand::RemoveStaticCarRoute(parent, index) => {
-                self.apply_table_command(|s| s.remove_static_car_route(parent, index))
+                self.apply_table_command(label, |s| s.remove_static_car_route(parent, index))
             }
             EditorCommand::RequestSavePreview => {
                 self.save_preview = Some(SavePreview {
@@ -4147,6 +4146,7 @@ impl RoadEditor {
                             action: Some(RoadEditorAction::Reload(path)),
                             history_barrier: true,
                             mutated: true,
+                            history_recorded: false,
                         }
                     }
                     Err(_) => CommandOutcome::default(),
@@ -4173,6 +4173,7 @@ impl RoadEditor {
                         action: opened.map(RoadEditorAction::Reload),
                         history_barrier: true,
                         mutated: false,
+                        history_recorded: false,
                     }
                 } else {
                     CommandOutcome::default()
@@ -4976,6 +4977,16 @@ impl RoadEditor {
     /// 外侧调整路段车道数（`delta` 为 +1 / −1，或面板直接给的绝对目标值）。
     /// 成功压入一步撤销；失败保留旧草稿并在 `error` 记录原因。
     pub fn change_lane_num(&mut self, road_no: i32, delta: i32) -> Result<(), String> {
+        self.change_lane_num_txn(road_no, delta, None).map(|_| ())
+    }
+
+    /// 车道数调整事务体：`label` 为 `Some` 时记历史（命令路径），`None` 不记（直调）。
+    fn change_lane_num_txn(
+        &mut self,
+        road_no: i32,
+        delta: i32,
+        label: Option<&'static str>,
+    ) -> Result<bool, String> {
         let current = self
             .session
             .as_ref()
@@ -4988,8 +4999,13 @@ impl RoadEditor {
             })
             .ok_or_else(|| "尚未打开路网".to_string())?;
         let target = current + delta;
-        self.transact(
-            |s| s.set_lane_num(road_no, target).map(|dropped| (current, target, dropped)),
+        self.run_edit(
+            TxnTiming::Immediate,
+            label,
+            |s| {
+                s.set_lane_num(road_no, target)
+                    .map(|dropped| Edit::changed((current, target, dropped)))
+            },
             |(current, target, dropped)| {
                 Some(if dropped.is_empty() {
                     format!("路段 {road_no} 车道数：{current} → {target}")
@@ -5001,21 +5017,14 @@ impl RoadEditor {
                 })
             },
         )
-        .map(|_| ())
+        .map(|committed| committed.changed)
     }
 
-    /// 把单条命令的副作用并入当前 UI 帧的结果。
-    fn merge_outcome(
-        outcome: CommandOutcome,
-        action: &mut Option<RoadEditorAction>,
-        history_barrier: &mut bool,
-        mutated: &mut bool,
-    ) {
+    /// 把单条命令的动作出口并入当前 UI 帧的结果（帧变更标志由编辑事务 seam 记录）。
+    fn merge_outcome(outcome: CommandOutcome, action: &mut Option<RoadEditorAction>) {
         if let Some(next) = outcome.action {
             *action = Some(next);
         }
-        *history_barrier |= outcome.history_barrier;
-        *mutated |= outcome.mutated;
     }
 
 }
@@ -6341,10 +6350,9 @@ mod tests {
             ed.session.as_mut().unwrap().new_ped_area.id = "2".into();
             let dispatch = |ed: &mut RoadEditor, flags: TableUiFlags| -> bool {
                 let mut action = None;
-                let mut barrier = false;
-                let mut mutated = false;
-                ed.apply_table_ui_flags(flags, &mut action, &mut barrier, &mut mutated);
-                mutated
+                let before = ed.edit_revision;
+                ed.apply_table_ui_flags(flags, &mut action);
+                ed.edit_revision != before
             };
             let initial = count(ed.session.as_ref().unwrap());
             assert!(dispatch(&mut ed, add_flag(true)), "{label}: 新增标志应命中分发");
@@ -12122,6 +12130,355 @@ mod tests {
         let raw = std::fs::read_to_string(&p).unwrap();
         assert_eq!(raw.matches("<rsu ").count(), 2, "删掉最后一条有效 rsu，剩 A/B 两条");
         assert_eq!(raw.matches("<trunkLine ").count(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn edit_txn_matrix_ui_and_table_commands_lock_undo_history_persist_dirty() {
+        let p = temp_file_with("txn_matrix_ui", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+
+        // Immediate 成功（ChangeLaneNum）：立即 1 步撤销、历史、待写、脏。
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 });
+        assert!(out.mutated && out.history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert_eq!(ed.history().first().map(String::as_str), Some("改车道数"));
+        assert!(ed.persist_pending() && ed.dirty());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "Immediate 撤销回调用前");
+        assert!(!ed.dirty());
+
+        // Immediate 失败（非法 delta）：栈/历史/待写代号/快照不变，error 原串。
+        let snapshot = ed.session.as_ref().unwrap().snapshot();
+        let history = ed.history().to_vec();
+        let revision = ed.edit_revision;
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: -10 });
+        assert!(!out.mutated && !out.history_barrier);
+        assert_eq!(ed.error.as_deref(), Some("路段 1 laneNum 必须 >= 1: -7"));
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0);
+        assert_eq!(ed.history(), history.as_slice());
+        assert_eq!(ed.edit_revision, revision);
+        assert_snapshot_equal(&snapshot, &ed.session.as_ref().unwrap().snapshot(), "Immediate 失败不动快照");
+        let _ = std::fs::remove_file(p);
+
+        // Frame 成功（AddRsu）：帧末合并 1 步；失败（无 RSU 时 UpdateRsu）回滚且不 flush。
+        let p = temp_file_with("txn_matrix_table", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        ed.begin_frame();
+        let out = ed.apply_command(EditorCommand::AddRsu);
+        assert!(out.mutated && !out.history_barrier, "{:?}", ed.error);
+        assert!(!ed.can_undo(), "Frame 事务帧末前不压撤销");
+        assert_eq!(ed.history().first().map(String::as_str), Some("新增 RSU"));
+        assert!(ed.persist_pending());
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert!(ed.dirty());
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "Frame 撤销回帧首");
+        assert!(!ed.dirty());
+
+        ed.clear_persist_pending();
+        let revision = ed.edit_revision;
+        let history_len = ed.history().len();
+        ed.begin_frame();
+        let out = ed.apply_command(EditorCommand::UpdateRsu);
+        assert!(!out.mutated && !out.history_barrier);
+        assert_eq!(ed.error.as_deref(), Some("当前路网没有 RSU"));
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0);
+        assert_eq!(ed.history().len(), history_len, "失败不记历史");
+        assert_eq!(ed.edit_revision, revision, "失败不推进待写代号");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn frame_end_coalesces_multiple_table_commands_into_one_undo_step() {
+        let p = temp_file_with("txn_coalesce", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        ed.begin_frame();
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        ed.session.as_mut().unwrap().rsu.as_mut().unwrap().name = "RSU_改".into();
+        assert!(ed.apply_command(EditorCommand::UpdateRsu).mutated, "{:?}", ed.error);
+        assert!(!ed.can_undo(), "帧末前不压撤销");
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "同帧多条表命令合并为一步");
+        assert!(ed.persist_pending());
+        assert_eq!(
+            ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["修改 RSU", "新增 RSU"]
+        );
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "撤销回到帧首");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn frame_end_skips_extra_step_after_immediate_command() {
+        let p = temp_file_with("txn_barrier", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.begin_frame();
+        let out = ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 });
+        assert!(out.mutated && out.history_barrier);
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "帧末不额外补压");
+        let _ = std::fs::remove_file(p);
+
+        // 保留现状：同帧先 Frame 后 Immediate 仍只 1 步；Frame 变更不单独成步。
+        let p = temp_file_with("txn_mixed_frame", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.begin_frame();
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "混合帧只保留 Immediate 一步");
+        assert_eq!(
+            ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["改车道数", "新增 RSU"]
+        );
+        assert!(ed.undo());
+        let s = ed.session.as_ref().unwrap();
+        assert_eq!(s.routes[0].lane_num, "3", "撤销回退 ChangeLaneNum");
+        assert!(s.model.rsu().is_some(), "屏障抑制帧末补压，Frame 变更不单独成步");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn frame_table_command_failure_is_rolled_back_and_does_not_flush() {
+        let p = temp_file_with("txn_frame_fail", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let revision = ed.edit_revision;
+        ed.begin_frame();
+        let out = ed.apply_command(EditorCommand::UpdateNmv(99));
+        assert!(!out.mutated && !out.history_barrier);
+        assert_eq!(ed.error.as_deref(), Some("非机动车输入索引越界: 99"));
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0);
+        assert!(ed.history().is_empty());
+        assert_eq!(ed.edit_revision, revision);
+        assert!(!ed.persist_pending());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "失败表命令回滚快照");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn end_frame_twice_is_idempotent_and_does_not_push_extra_undo() {
+        let p = temp_file_with("txn_end_twice", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        ed.begin_frame();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "帧内草稿".into();
+            s.draft_dirty = true;
+        }
+        ed.note_frame_mutation();
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1);
+        assert!(ed.persist_pending());
+        let revision = ed.edit_revision;
+        let history_len = ed.history().len();
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "重复 end_frame 不补压");
+        assert_eq!(ed.edit_revision, revision, "重复 end_frame 不推进待写代号");
+        assert_eq!(ed.history().len(), history_len);
+
+        // 重入 begin_frame：保留首个未 flush 帧快照，不丢待合并变更。
+        ed.begin_frame();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "重入帧".into();
+            s.draft_dirty = true;
+        }
+        ed.note_frame_mutation();
+        ed.begin_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 1, "重复 begin_frame 不立即 flush");
+        ed.end_frame();
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 2, "重入帧只合并为一步");
+        assert!(ed.undo());
+        assert_eq!(
+            ed.session.as_ref().unwrap().routes[0].name,
+            "帧内草稿",
+            "撤销回到首个 begin_frame 的快照（含首帧结果）"
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn frame_timed_command_without_frame_marks_history_persist_without_undo() {
+        let p = temp_file_with("txn_frame_headless", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let out = ed.apply_command(EditorCommand::AddRsu);
+        assert!(out.mutated && !out.history_barrier);
+        assert_eq!(ed.history().first().map(String::as_str), Some("新增 RSU"));
+        assert!(ed.persist_pending());
+        assert!(!ed.can_undo(), "无 UI 帧时不压撤销");
+        assert_eq!(ed.session.as_ref().unwrap().undo_stack.len(), 0);
+        // 手工帧末模拟：补压后仍可撤销回帧前。
+        ed.session.as_mut().unwrap().push_undo(before);
+        assert!(ed.undo());
+        assert!(ed.session.as_ref().unwrap().model.rsu().is_none());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn history_labels_and_error_strings_are_identical_after_txn_seam() {
+        let p = temp_file_with("txn_labels", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert_eq!(ed.message.as_deref(), Some("路段 1 车道数：1 → 2"));
+        ed.begin_frame();
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        ed.end_frame();
+        ed.begin_frame();
+        assert!(ed.apply_command(EditorCommand::RemoveRsu).mutated, "{:?}", ed.error);
+        ed.end_frame();
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert_eq!(ed.message.as_deref(), Some("已撤销一步编辑"));
+        assert!(ed.apply_command(EditorCommand::Redo).history_barrier);
+        assert_eq!(ed.message.as_deref(), Some("已重做一步编辑"));
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        assert!(ed.apply_command(EditorCommand::ConfirmSavePreview).mutated);
+        assert_eq!(
+            ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["保存", "重做", "撤销", "删除 RSU", "新增 RSU", "改车道数"]
+        );
+        let _ = std::fs::remove_file(p);
+
+        // 错误串逐字：表族越界 / 立即失败 / 缺条目 / 无会话。
+        let p = temp_file_with("txn_errors", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        assert!(!ed.apply_command(EditorCommand::UpdateNmv(99)).mutated);
+        assert_eq!(ed.error.as_deref(), Some("非机动车输入索引越界: 99"));
+        assert!(!ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: -2 }).mutated);
+        assert_eq!(ed.error.as_deref(), Some("路段 1 laneNum 必须 >= 1: -1"));
+        assert!(!ed.apply_command(EditorCommand::UpdateRsu).mutated);
+        assert_eq!(ed.error.as_deref(), Some("当前路网没有 RSU"));
+        let _ = std::fs::remove_file(p);
+        let mut empty = RoadEditor::default();
+        assert!(!empty.apply_command(EditorCommand::AddRsu).mutated);
+        assert_eq!(empty.error.as_deref(), Some("尚未打开路网"));
+        assert!(!empty.apply_command(EditorCommand::ToggleEmergency(0)).mutated);
+        assert_eq!(empty.error.as_deref(), Some("尚未打开路网"));
+    }
+
+    #[test]
+    fn txn_success_marks_persist_and_failure_noop_do_not() {
+        let p = temp_file_with("txn_persist", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        assert!(!ed.persist_pending());
+        assert!(ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: 1 }).mutated);
+        assert!(ed.persist_pending());
+        ed.clear_persist_pending();
+        let revision = ed.edit_revision;
+        assert!(!ed.apply_command(EditorCommand::ChangeLaneNum { road_no: 1, delta: -10 }).mutated);
+        assert_eq!(ed.edit_revision, revision);
+        assert!(!ed.persist_pending());
+        ed.begin_frame();
+        assert!(ed.apply_command(EditorCommand::AddRsu).mutated, "{:?}", ed.error);
+        assert!(ed.persist_pending());
+        ed.end_frame();
+        assert!(ed.persist_pending());
+        // 撤销成功标待写；清待写后空栈撤销不推进代号。
+        ed.clear_persist_pending();
+        assert!(ed.apply_command(EditorCommand::Undo).history_barrier);
+        assert!(ed.persist_pending());
+        while ed.undo() {
+            ed.clear_persist_pending();
+        }
+        let revision = ed.edit_revision;
+        assert!(!ed.undo(), "空栈撤销返回 false");
+        assert_eq!(ed.edit_revision, revision);
+        assert!(!ed.persist_pending());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn failed_transaction_restores_full_session_snapshot() {
+        let p = temp_file_with("txn_rollback", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        ed.message = Some("原消息".into());
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let revision = ed.edit_revision;
+        let result = ed.run_edit(
+            TxnTiming::Immediate,
+            Some("不应记入历史"),
+            |s| {
+                s.routes[0].name = "中途改动".into();
+                s.lanes[0].speed = "99".into();
+                s.new_nmv.fino = "7".into();
+                s.new_connector[0] = "9".into();
+                s.draft_dirty = true;
+                Err::<Edit<usize>, String>("boom".into())
+            },
+            |_: &usize| Some("不应覆盖".into()),
+        );
+        match result {
+            Err(err) => assert_eq!(err, "boom"),
+            Ok(_) => panic!("失败事务不应返回 Ok"),
+        }
+        assert_eq!(ed.error.as_deref(), Some("boom"));
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "失败回滚所有快照字段");
+        assert!(ed.session.as_ref().unwrap().undo_stack.is_empty());
+        assert!(ed.session.as_ref().unwrap().redo_stack.is_empty());
+        assert!(ed.history().is_empty());
+        assert_eq!(ed.edit_revision, revision);
+        assert!(!ed.persist_pending());
+        assert_eq!(ed.message.as_deref(), Some("原消息"), "失败不动 message");
+        assert!(!ed.dirty());
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn noop_transaction_leaves_session_undo_history_persist_and_message_untouched() {
+        let p = temp_file_with("txn_noop", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.clear_persist_pending();
+        ed.message = Some("原消息".into());
+        let before = ed.session.as_ref().unwrap().snapshot();
+        let revision = ed.edit_revision;
+        let out = ed
+            .run_edit(
+                TxnTiming::Immediate,
+                Some("不应记入历史"),
+                |_| Ok::<Edit<usize>, String>(Edit { value: 9, changed: false }),
+                |_: &usize| Some("不应覆盖".into()),
+            )
+            .unwrap_or_else(|err| panic!("noop 不应失败: {err}"));
+        assert_eq!(out.value, 9);
+        assert!(!out.changed && out.immediate);
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "noop 不动快照");
+        assert!(ed.session.as_ref().unwrap().undo_stack.is_empty());
+        assert!(ed.history().is_empty());
+        assert_eq!(ed.edit_revision, revision);
+        assert!(!ed.persist_pending());
+        assert_eq!(ed.message.as_deref(), Some("原消息"));
+        assert!(ed.error.is_none());
         let _ = std::fs::remove_file(p);
     }
 }

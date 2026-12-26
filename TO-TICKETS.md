@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1073 | 编辑事务 seam 核心 + UI 命令/表族命令/帧末收口接入 | 🔄 进行中 | TD-309 / 架构审查 C4（中） | GUI/编辑器 |
 | T-1074 | 画布单击与拖拽路径接入编辑事务 seam | 🔄 进行中 | TD-309 / 架构审查 C4（中） | GUI/编辑器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
@@ -22,6 +21,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 264（2026-12-26）—— C4 编辑事务 seam（架构审查候选 4）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1073 | 新增 `gui/src/road_editor/txn.rs`：`EditTransactions` + `RoadEditor::run_edit`（Immediate/Frame）+ `begin_frame`/`note_frame_mutation`/`end_frame`；UI 帧末合并从 `ui.rs` 移入 seam，`apply_command` 注入 outcome 并防重复记历史；表族/立即命令/`ToggleEmergency` 接入 seam 与失败回滚；A1–A10 测试（GUI 351→361）；提交见 `git log --grep T-1073` |
 
 ### 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
