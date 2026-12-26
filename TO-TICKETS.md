@@ -26,6 +26,7 @@
 | 票 | 结果一句话 |
 |---|---|
 | T-1065 | 抽出 `gui/src/canvas_interaction.rs`（`CanvasInteraction::{handle, reset, paint_state}` + `CanvasInput`/`CanvasFrame`/`CanvasOutcome`/`CanvasPaintState`/`CanvasReset`）：单槽互斥、框选抑制平移、`GuiApp` 只做输入翻译/绘制/相机动作；`RoadEditor` 删 `canvas_drag_active`、增 `canvas_reject_foreign_net`；回归矩阵拆 T-1067，提交见 `git log --grep T-1065` |
+| T-1066 | `CanvasReset::EpochChange` 接入 `drain_events` epoch 分支；`Reload`/`Close`/`EpochChange` 清空已提交节点框选选择（`WorkspaceSwitch` 保留）；`reset` 四种原因统一经对应 `end_*` 闭合活跃编辑器拖拽（幂等，有改动 1 步撤销）；旧选择不能恢复批量拖拽；提交见 `git log --grep T-1066` |
 
 ### 批次 259（2026-12-26）—— 框选节点批量拖拽（T-1063，缩小范围）
 

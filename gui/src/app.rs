@@ -664,6 +664,8 @@ impl GuiApp {
         }
         if was_epoch != self.view.epoch {
             self.nmv_trails.clear();
+            // Reset / 新路网：清画布框选选择与进行中的框/批标志，并闭合活跃拖拽。
+            self.canvas.reset(CanvasReset::EpochChange, &mut self.editor);
         }
         self.smoke_accepted_frames = self
             .smoke_accepted_frames
@@ -2200,6 +2202,62 @@ mod tests {
             .is_empty());
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
+    }
+
+    const CANVAS_NODES_XML: &str = r#"<root><routes>
+      <route roadNo="1" laneNum="1" length="100.0" width="10.0" typeId="10" upNodeId="1" downNodeId="2" geom="[0,0,0;100,0,0]"/>
+    </routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="30.0" width="10.0"/></lanes>
+    <nodes><node num="1" x="0" y="0" z="3"/><node num="2" x="100" y="0" z="4"/></nodes></root>"#;
+
+    #[test]
+    fn app_reset_epoch_clears_canvas_node_selection() {
+        let path = temp_network("canvas_epoch_selection", CANVAS_NODES_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .view
+                .static_view
+                .is_some()),
+            "节点路网加载超时"
+        );
+        app.editor.visible = true;
+        app.editor.open_path(&path).unwrap();
+        app.editor.set_node_edit_for_test(true);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        app.camera = Camera {
+            center_x: 50.0,
+            center_y: 0.0,
+            scale: 2.0,
+        };
+        let a = egui::pos2(60.0, 40.0);
+        let b = egui::pos2(340.0, 160.0);
+        let shift_box = |pointer, kind: &str| match kind {
+            "start" => CanvasInput {
+                pointer: Some(pointer),
+                press_origin: Some(pointer),
+                drag_started: true,
+                shift: true,
+                ..Default::default()
+            },
+            "drag" => CanvasInput { pointer: Some(pointer), dragged: true, shift: true, ..Default::default() },
+            _ => CanvasInput { pointer: Some(pointer), drag_stopped: true, shift: true, ..Default::default() },
+        };
+        drive_canvas(&mut app, shift_box(a, "start"), rect);
+        drive_canvas(&mut app, shift_box(b, "drag"), rect);
+        drive_canvas(&mut app, shift_box(b, "stop"), rect);
+        assert_eq!(app.canvas.paint_state().selected_nodes, [1, 2], "先框选节点 1、2");
+        let before = app.view.epoch;
+        app.reset_simulation();
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a.view.epoch > before),
+            "Reset 后 epoch 未前进"
+        );
+        assert!(
+            app.canvas.paint_state().selected_nodes.is_empty(),
+            "epoch 前进应清空已提交的节点框选选择"
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

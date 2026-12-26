@@ -77,15 +77,17 @@ pub struct CanvasPaintState<'a> {
     pub drag_active: bool,
 }
 
-/// 画布交互复位原因（决定瞬态清除范围与编辑器拖拽会话的闭合方式）。
+/// 画布交互复位原因（决定已提交框选选择是否保留；活跃拖拽一律经对应 `end_*` 闭合）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CanvasReset {
-    /// 工作区切换（观察 / 编辑 / 分析）。
+    /// 工作区切换（观察 / 编辑 / 分析）：保留已提交的节点框选选择。
     WorkspaceSwitch,
-    /// 编辑器重载路网。
+    /// 编辑器重载路网：清空已提交的节点框选选择。
     Reload,
-    /// 关闭编辑面板。
+    /// 关闭编辑面板：清空已提交的节点框选选择。
     Close,
+    /// 仿真 epoch 前进（Reset / 新路网）：清空已提交的节点框选选择与进行中的框/批标志。
+    EpochChange,
 }
 
 /// 唯一活跃拖拽槽（私有）：同一时刻至多一个工具占用，取代旧的四组独立字段与续拖门。
@@ -299,20 +301,20 @@ impl CanvasInteraction {
         outcome
     }
 
-    /// 复位画布交互瞬态（进行中拖拽、框与批量标志）。
+    /// 复位画布交互瞬态（进行中拖拽、框与批量标志）与按原因清空已提交的节点框选选择。
     ///
-    /// `WorkspaceSwitch` 先把槽内活跃的编辑器拖拽经对应 `end_*` 闭合（有改动 1 步撤销、
-    /// 无改动 0 步）；`Reload` / `Close` 当前只清瞬态、不调 `end_*`（编辑器自身在重载/保存
-    /// 路径复位拖拽会话）。重复调用幂等。
+    /// 槽内有活跃的几何/标记/节点拖拽时，一律先经对应 `end_*` 闭合（有改动 1 步撤销、
+    /// 无改动 0 步）；`WorkspaceSwitch` 保留已提交的节点框选选择，`Reload` / `Close` /
+    /// `EpochChange` 清空它。重复调用幂等（槽已空，不再调 `end_*`，不再压撤销）。
     pub fn reset(&mut self, cause: CanvasReset, editor: &mut RoadEditor) {
-        match cause {
-            CanvasReset::WorkspaceSwitch => match std::mem::replace(&mut self.active, ActiveDrag::None) {
-                ActiveDrag::Geometry { .. } => editor.end_geometry_drag(),
-                ActiveDrag::CarRouteMarker { .. } => editor.end_car_route_marker_drag(),
-                ActiveDrag::Node { .. } => editor.end_node_drag(),
-                ActiveDrag::NodeBox { .. } | ActiveDrag::None => {}
-            },
-            CanvasReset::Reload | CanvasReset::Close => self.active = ActiveDrag::None,
+        match std::mem::replace(&mut self.active, ActiveDrag::None) {
+            ActiveDrag::Geometry { .. } => editor.end_geometry_drag(),
+            ActiveDrag::CarRouteMarker { .. } => editor.end_car_route_marker_drag(),
+            ActiveDrag::Node { .. } => editor.end_node_drag(),
+            ActiveDrag::NodeBox { .. } | ActiveDrag::None => {}
+        }
+        if cause != CanvasReset::WorkspaceSwitch {
+            self.selected_nodes.clear();
         }
     }
 
@@ -479,5 +481,229 @@ mod tests {
         assert!(!fx.editor.can_undo(), "整次拖拽只压一步撤销");
         let pts = fx.editor.geometry_draft().unwrap().1;
         assert_eq!((pts[1].x, pts[1].y), (100.0, 0.0), "撤销应恢复拖拽前控制点");
+    }
+
+    /// 复位/epoch 夹具：两条相接路段 + 三个节点（1/2 在框内、3 在框外）+ 一个父标记（路段 1 里程 11）。
+    const EPOCH_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?><root><routes><route roadNo="1" capacity="10" name="A" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="1" downNodeId="2" geom="[0,0,0;100,0,0]"/><route roadNo="2" capacity="10" name="B" desp="d" laneNum="1" length="100.0" width="10.0" roadLevel="1" typeId="10" upNodeId="2" downNodeId="3" geom="[100,0,0;200,0,0]"/></routes><lanes><lane roadsegId="1" laneNo="1" nodeId="2" speed="20.0" width="10.0"/><lane roadsegId="2" laneNo="1" nodeId="3" speed="20.0" width="10.0"/></lanes><nodes><node num="1" x="0" y="0" z="3"/><node num="2" x="100" y="0" z="4"/><node num="3" x="200" y="0" z="5"/></nodes><carRoutes><carRoute carRouteNo="5" crName="路径A" roadNo="1" location="11" carClass="" allCarType="false" nodeId="0"><staticCarRoutes staticCarRouteNo="1" scrName="静态A" carRouteNo="5" desRoadNo="1" location="22" volume="100" nodeId="0"/></carRoute></carRoutes></root>"#;
+
+    fn epoch_view() -> StaticView {
+        use liikesim_rs::sim::view::{Bounds, LaneView, RoadView, VIEW_SCHEMA_VERSION};
+        let lane = |line: Vec<[f64; 2]>| LaneView {
+            no: 1, width: 10.0, speed: 20.0, acceleration: false, node_id: 0,
+            centerline: line.clone(), left_edge: line.clone(), right_edge: line,
+            solid_left: Vec::new(), solid_right: Vec::new(),
+        };
+        let road = |edge: i32, line: Vec<[f64; 2]>| RoadView {
+            edge, name: "R".into(), length: 100.0, width: 10.0, speed_limit: 20.0,
+            lanes: vec![lane(line)],
+        };
+        StaticView {
+            schema_version: VIEW_SCHEMA_VERSION, dt: 0.1, end_time: 100.0,
+            bounds: Bounds { min_x: 0.0, min_y: 0.0, max_x: 200.0, max_y: 0.0 },
+            roads: vec![
+                road(1, vec![[0.0, 0.0], [100.0, 0.0]]),
+                road(2, vec![[100.0, 0.0], [200.0, 0.0]]),
+            ],
+            connectors: Vec::new(), nodes: Vec::new(), signals: Vec::new(), rsu: None,
+            vehicle_types: Vec::new(), capture_points: Vec::new(),
+        }
+    }
+
+    /// 复位/epoch 控制器夹具（相机同 [`GeometryFixture`]：世界 (50,0) 对准画布中心，scale 2）。
+    struct EpochFixture {
+        canvas: CanvasInteraction,
+        editor: RoadEditor,
+        view: StaticView,
+        path: PathBuf,
+        rect: egui::Rect,
+        camera: Camera,
+    }
+
+    impl EpochFixture {
+        fn new(tag: &str) -> Self {
+            let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "liikesim_gui_canvas_epoch_{tag}_{}_{}.xml",
+                std::process::id(),
+                id
+            ));
+            std::fs::write(&path, EPOCH_XML).expect("写临时路网");
+            let mut editor = RoadEditor::default();
+            editor.visible = true;
+            editor.open_path(&path).expect("打开测试路网");
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+            let camera = Camera { center_x: 50.0, center_y: 0.0, scale: 2.0 };
+            Self { canvas: CanvasInteraction::default(), editor, view: epoch_view(), path, rect, camera }
+        }
+
+        fn handle(&mut self, input: CanvasInput) -> CanvasOutcome {
+            let frame = CanvasFrame {
+                rect: self.rect,
+                camera: &self.camera,
+                static_view: Some(&self.view),
+                net_path: &self.path,
+            };
+            self.canvas.handle(&input, &frame, &mut self.editor)
+        }
+
+        fn screen(&self, world: [f64; 2]) -> egui::Pos2 {
+            self.camera.world_to_screen(world, self.rect)
+        }
+
+        fn press(&self, world: [f64; 2]) -> CanvasInput {
+            let pos = self.screen(world);
+            CanvasInput { pointer: Some(pos), press_origin: Some(pos), drag_started: true, ..Default::default() }
+        }
+
+        fn drag(&self, world: [f64; 2]) -> CanvasInput {
+            CanvasInput { pointer: Some(self.screen(world)), dragged: true, ..Default::default() }
+        }
+
+        fn release(&self, world: [f64; 2]) -> CanvasInput {
+            CanvasInput { pointer: Some(self.screen(world)), drag_stopped: true, ..Default::default() }
+        }
+
+        /// 框选节点 1、2（屏幕 (60,40) → (340,160)）并提交。
+        fn box_select(&mut self) {
+            let a = egui::pos2(60.0, 40.0);
+            let b = egui::pos2(340.0, 160.0);
+            self.handle(CanvasInput { pointer: Some(a), press_origin: Some(a), drag_started: true, shift: true, ..Default::default() });
+            self.handle(CanvasInput { pointer: Some(b), dragged: true, shift: true, ..Default::default() });
+            self.handle(CanvasInput { pointer: Some(b), drag_stopped: true, shift: true, ..Default::default() });
+        }
+
+        fn node_position(&self, num: i32) -> [f64; 2] {
+            self.editor
+                .node_draft_positions()
+                .into_iter()
+                .find(|(n, _)| *n == num)
+                .map(|(_, p)| p)
+                .expect("节点应存在")
+        }
+    }
+
+    impl Drop for EpochFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    #[test]
+    fn epoch_change_clears_node_selection_and_box_state() {
+        // 已提交选择 + 进行中的框：epoch 前进同时清掉两者，不压撤销。
+        let mut fx = EpochFixture::new("epoch_box");
+        fx.editor.set_node_edit_for_test(true);
+        fx.box_select();
+        assert_eq!(fx.canvas.paint_state().selected_nodes, [1, 2]);
+        let a = egui::pos2(60.0, 40.0);
+        fx.handle(CanvasInput { pointer: Some(a), press_origin: Some(a), drag_started: true, shift: true, ..Default::default() });
+        assert!(fx.canvas.paint_state().node_box.is_some());
+        fx.canvas.reset(CanvasReset::EpochChange, &mut fx.editor);
+        let paint = fx.canvas.paint_state();
+        assert!(paint.node_box.is_none(), "epoch 前进应清进行中的框");
+        assert!(paint.selected_nodes.is_empty(), "epoch 前进应清已提交节点选择");
+        assert!(!paint.drag_active);
+        assert!(!fx.editor.can_undo(), "框选与复位不压撤销");
+
+        // 批量拖拽进行中 epoch 前进：批标志随槽清空、拖拽闭合为 1 步撤销，重复复位幂等。
+        let mut fx = EpochFixture::new("epoch_batch");
+        fx.editor.set_node_edit_for_test(true);
+        fx.box_select();
+        fx.handle(fx.press([100.0, 0.0]));
+        fx.handle(fx.drag([110.0, 0.0]));
+        assert_eq!(fx.node_position(1), [10.0, 0.0], "批量拖拽先移动节点 1");
+        fx.canvas.reset(CanvasReset::EpochChange, &mut fx.editor);
+        fx.canvas.reset(CanvasReset::EpochChange, &mut fx.editor);
+        assert!(fx.canvas.paint_state().selected_nodes.is_empty());
+        assert_eq!(fx.canvas.paint_state().node, None);
+        assert!(fx.editor.undo(), "epoch 复位应闭合活跃拖拽（1 步撤销）");
+        assert!(!fx.editor.can_undo(), "重复 epoch 复位不得重复压撤销");
+        assert_eq!(fx.node_position(1), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn reload_close_clear_node_selection_workspace_switch_keeps_it() {
+        for cause in [CanvasReset::Reload, CanvasReset::Close, CanvasReset::EpochChange] {
+            let mut fx = EpochFixture::new("clear_selection");
+            fx.editor.set_node_edit_for_test(true);
+            fx.box_select();
+            assert_eq!(fx.canvas.paint_state().selected_nodes, [1, 2], "{cause:?}");
+            fx.canvas.reset(cause, &mut fx.editor);
+            assert!(fx.canvas.paint_state().selected_nodes.is_empty(), "{cause:?}: 应清空已提交节点选择");
+        }
+        let mut fx = EpochFixture::new("keep_selection");
+        fx.editor.set_node_edit_for_test(true);
+        fx.box_select();
+        fx.canvas.reset(CanvasReset::WorkspaceSwitch, &mut fx.editor);
+        assert_eq!(fx.canvas.paint_state().selected_nodes, [1, 2], "工作区切换保留已提交选择");
+    }
+
+    #[test]
+    fn reset_closes_active_editor_drag_once() {
+        for cause in [
+            CanvasReset::WorkspaceSwitch,
+            CanvasReset::Reload,
+            CanvasReset::Close,
+            CanvasReset::EpochChange,
+        ] {
+            // 几何：有改动 → 1 步撤销；重复 reset 幂等。
+            let mut fx = EpochFixture::new("reset_geo");
+            fx.editor.set_geometry_edit_for_test(true);
+            fx.handle(fx.press([100.0, 0.0]));
+            fx.handle(fx.drag([50.0, 10.0]));
+            fx.canvas.reset(cause, &mut fx.editor);
+            fx.canvas.reset(cause, &mut fx.editor);
+            assert_eq!(fx.canvas.paint_state().geometry_point, None, "{cause:?}");
+            assert!(!fx.canvas.paint_state().drag_active, "{cause:?}");
+            assert!(fx.editor.undo(), "{cause:?}: 几何拖拽应闭合为一步撤销");
+            assert!(!fx.editor.can_undo(), "{cause:?}: 重复 reset 不得重复压撤销");
+
+            // 标记：有改动 → 1 步撤销。
+            let mut fx = EpochFixture::new("reset_marker");
+            fx.editor.set_car_route_marker_edit(true);
+            fx.handle(fx.press([11.0, 0.0]));
+            fx.handle(fx.drag([40.0, 0.0]));
+            fx.canvas.reset(cause, &mut fx.editor);
+            assert_eq!(fx.canvas.paint_state().car_route_marker, None, "{cause:?}");
+            assert!(!fx.canvas.paint_state().drag_active, "{cause:?}");
+            assert!(fx.editor.undo(), "{cause:?}: 标记拖拽应闭合为一步撤销");
+            assert!(!fx.editor.can_undo(), "{cause:?}: 标记只压一步撤销");
+
+            // 节点：有改动 → 1 步撤销。
+            let mut fx = EpochFixture::new("reset_node");
+            fx.editor.set_node_edit_for_test(true);
+            fx.handle(fx.press([100.0, 0.0]));
+            fx.handle(fx.drag([110.0, 0.0]));
+            fx.canvas.reset(cause, &mut fx.editor);
+            assert_eq!(fx.canvas.paint_state().node, None, "{cause:?}");
+            assert!(!fx.canvas.paint_state().drag_active, "{cause:?}");
+            assert!(fx.editor.undo(), "{cause:?}: 节点拖拽应闭合为一步撤销");
+            assert!(!fx.editor.can_undo(), "{cause:?}: 节点只压一步撤销");
+
+            // 未改动拖拽 → 0 步撤销；框选瞬态清空。
+            let mut fx = EpochFixture::new("reset_noop");
+            fx.editor.set_geometry_edit_for_test(true);
+            fx.editor.set_node_edit_for_test(true);
+            fx.handle(fx.press([100.0, 0.0]));
+            fx.canvas.reset(cause, &mut fx.editor);
+            assert_eq!(fx.canvas.paint_state().geometry_point, None, "{cause:?}");
+            assert!(!fx.editor.can_undo(), "{cause:?}: 未改动拖拽复位不压撤销");
+        }
+    }
+
+    #[test]
+    fn stale_selection_cannot_resume_batch_drag() {
+        let mut fx = EpochFixture::new("stale_batch");
+        fx.editor.set_node_edit_for_test(true);
+        fx.box_select();
+        assert_eq!(fx.canvas.paint_state().selected_nodes, [1, 2]);
+        fx.canvas.reset(CanvasReset::Reload, &mut fx.editor);
+        assert!(fx.canvas.paint_state().selected_nodes.is_empty());
+        // 复位后按节点 2 拖拽：只移动节点 2，不得用旧选择做批量移动。
+        fx.handle(fx.press([100.0, 0.0]));
+        fx.handle(fx.drag([110.0, 0.0]));
+        assert_eq!(fx.node_position(2), [110.0, 0.0]);
+        assert_eq!(fx.node_position(1), [0.0, 0.0], "复位后旧选择不得再批量移动");
+        fx.handle(fx.release([110.0, 0.0]));
     }
 }
