@@ -68,7 +68,10 @@ class TestAlignmentBenchmark(TestCase):
         self.assertFalse(er.aggregate_results([base, different], 10.0)["deterministic"])
         failed = er.aggregate_results([base, {"ok": False, "error": "boom"}], 10.0)
         self.assertFalse(failed["ok"])
+        self.assertEqual(failed["completed"], 1)
         self.assertEqual(failed["failed"], 1)
+        # 中断/失败回合不是吞吐样本：分子只含 ok 回合（1 回合 / 10 s × 3600 = 360 ep/h）。
+        self.assertAlmostEqual(failed["episodes_per_hour"], 360.0, places=2)
 
     def test_commands_isolate_port_output_and_result_dir(self) -> None:
         with TemporaryDirectory() as tmp:

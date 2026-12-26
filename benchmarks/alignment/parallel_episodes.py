@@ -134,6 +134,7 @@ def render_report(summary: dict[str, Any]) -> str:
         "## 口径与边界",
         "",
         "- 每个 episode 使用独立端口、独立 `--output` 与独立服务端 `--result-dir`；结束后杀进程树并复核端口释放。",
+        "- 吞吐分子只计完整 `ok` 回合（`failed`/中断回合不入吞吐样本，只计入失败数），墙钟为整批耗时。",
         "- 默认 `baseline` 是训练程序的无学习基线负载（用于吞吐/确定性验收）；`--mode train` 同样可运行，"
         "但训练方法收益归 T-1052，不由本 runner 证明。",
         "- 单回合确定性比较 `episodes.csv` 去掉 `episode`/`wall_seconds` 后的结果签名；"
