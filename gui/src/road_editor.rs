@@ -2527,6 +2527,9 @@ impl EditorSession {
                 ("名称", &base.name, &cur.name), ("描述", &base.desp, &cur.desp),
                 ("通行能力", &base.capacity, &cur.capacity), ("宽度", &base.width, &cur.width),
                 ("等级", &base.road_level, &cur.road_level),
+                ("类型", &base.type_id, &cur.type_id),
+                ("上游节点", &base.up_node_id, &cur.up_node_id),
+                ("下游节点", &base.down_node_id, &cur.down_node_id),
                 ("车道数", &base.lane_num, &cur.lane_num),
             ] {
                 if old != new { out.push(format!("路段 {} {label}: {old:?} → {new:?}", cur.road_no)); }
@@ -2548,6 +2551,8 @@ impl EditorSession {
                 ("允许", &base.allow, &cur.allow), ("限行", &base.disallow, &cur.disallow),
                 ("左换道", &base.change_left, &cur.change_left), ("右换道", &base.change_right, &cur.change_right),
                 ("节点", &base.node_id, &cur.node_id),
+                ("方向", &base.direction, &cur.direction),
+                ("laFunction", &base.la_function, &cur.la_function),
             ] {
                 if old != new { out.push(format!("车道 {}/{} {label}: {old:?} → {new:?}", cur.road_no, cur.lane_no)); }
             }
@@ -5532,6 +5537,95 @@ mod tests {
         ));
         std::fs::write(&p, mini_xml()).unwrap();
         p
+    }
+
+    #[test]
+    fn save_preview_covers_route_type_nodes_lane_direction_and_la_function() {
+        fn assert_field_saved(
+            tag: &str,
+            diff_label: &str,
+            expected_diff_fragment: &str,
+            attr_fragment: &str,
+            mutate: impl Fn(&mut EditorSession),
+            verify_model: impl Fn(&NetworkEditModel),
+        ) {
+            let p = temp_file_with(tag, &multi_lane_xml());
+            let before = std::fs::read(&p).unwrap();
+            let mut ed = RoadEditor::default();
+            ed.open_path(&p).unwrap();
+            assert!(ed.diff_lines().is_empty(), "{tag}: 未改动不得有虚假差异");
+            mutate(ed.session.as_mut().expect("session"));
+            let lines = ed.diff_lines();
+            assert!(
+                lines.iter().any(|l| l.contains(diff_label) && l.contains(expected_diff_fragment)),
+                "{tag}: diff 缺字段行：{lines:?}"
+            );
+            assert_eq!(std::fs::read(&p).unwrap(), before, "{tag}: 改草稿不得立即写盘");
+            let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+            assert_eq!(
+                ed.save_preview.as_ref().expect("preview").lines,
+                lines,
+                "{tag}: 保存预览必须与 diff 同源"
+            );
+            // 取消保存：清掉预览，不写盘且保留草稿差异。
+            assert_eq!(std::fs::read(&p).unwrap(), before, "确认前不得写盘");
+            ed.save_preview = None;
+            assert_eq!(std::fs::read(&p).unwrap(), before, "{tag}: 取消保存不改磁盘");
+            assert!(
+                ed.diff_lines().iter().any(|l| l.contains(diff_label)),
+                "{tag}: 取消保存后草稿仍保留"
+            );
+            let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+            let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+            assert!(out.mutated, "{tag}: 确认保存应成功");
+            let saved = std::fs::read_to_string(&p).unwrap();
+            assert!(saved.contains(attr_fragment), "{tag}: 落盘缺少 {attr_fragment}：{saved}");
+            let model = NetworkEditModel::from_file(&p).unwrap();
+            verify_model(&model);
+            assert!(ed.diff_lines().is_empty(), "{tag}: 保存后基线应刷新");
+            let _ = std::fs::remove_file(p);
+        }
+
+        assert_field_saved(
+            "preview_type",
+            "路段 1 类型",
+            "\"0\" → \"7\"",
+            "typeId=\"7\"",
+            |s| s.routes[0].type_id = "7".into(),
+            |m| assert_eq!(m.routes()[0].type_id, 7),
+        );
+        assert_field_saved(
+            "preview_up",
+            "路段 1 上游节点",
+            "\"0\" → \"11\"",
+            "upNodeId=\"11\"",
+            |s| s.routes[0].up_node_id = "11".into(),
+            |m| assert_eq!(m.routes()[0].up_node_id, 11),
+        );
+        assert_field_saved(
+            "preview_down",
+            "路段 1 下游节点",
+            "\"0\" → \"22\"",
+            "downNodeId=\"22\"",
+            |s| s.routes[0].down_node_id = "22".into(),
+            |m| assert_eq!(m.routes()[0].down_node_id, 22),
+        );
+        assert_field_saved(
+            "preview_direction",
+            "车道 1/1 方向",
+            "\"2\" → \"left\"",
+            "direction=\"left\"",
+            |s| s.lanes[0].direction = "left".into(),
+            |m| assert_eq!(m.lanes()[0].direction, "left"),
+        );
+        assert_field_saved(
+            "preview_la",
+            "车道 1/1 laFunction",
+            "\"\" → \"直行\"",
+            "laFunction=\"直行\"",
+            |s| s.lanes[0].la_function = "直行".into(),
+            |m| assert_eq!(m.lanes()[0].la_function, "直行"),
+        );
     }
 
     #[test]
