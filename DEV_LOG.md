@@ -30,6 +30,12 @@
 - **F3**：`transact` 保留为 `remove_geometry_point` 唯一生产调用方的薄兼容壳并在文档注明。**F4**：`run_edit` 每次调用拍全量 `EditorSnapshot`（含几何拖拽 move，旧几何路径拖拽中不拍）为已知性能权衡记此，列为后续候选（本票不重构）。
 - **验证**：`cargo test --manifest-path gui/Cargo.toml --release` = 371 passed（369→371）；`cargo build --manifest-path gui/Cargo.toml --release` 干净（仅既有 `SignalTimingRow` 提示）；`doc_sync --check` 通过；证据 `.scratch/arch-deepen-20261226/c4/evidence/review_fix.md`。
 
+**收尾验收**（HEAD `d2bc1ae`；证据 `.scratch/arch-deepen-20261226/c4/evidence/`）
+- 期末四轴 code review：首轮需修 Recommended（几何/帧内屏障两处归一化未进 spec/无测试、3 处文档、证据 color-moved 小出入、per-move 快照权衡）→ 修复轮 1（`d2bc1ae`）→ 复审 **通过（无需继续修改）**；无 Critical。
+- 主树全量：`cargo test --manifest-path gui/Cargo.toml --release` = 371 passed；GUI release 构建干净；`gui_smoke_check.py` 真实窗口通过（`ok: true`，2026 B）。
+- `python tools/gate.py --full` = **14/14 PASS**（HEAD `d2bc1ae`）：tests 1112（lib 1104 + main 7）、warnings 0、G1 `447232A8…0EAB` / 89,437,420 B 不变、proto_smoke 211/211、corpora 7/7、LS_* 42、deps 空、api_surface 0、churn 63（HEAD=d2bc1ae）。
+- 债务处置：TD-309 消费完毕（T-1073/T-1074/T-1075 已入 TO-TICKETS 批次 264 归档；TECH_DEBT 处置记录新增 264 节并滚动 262 节至 `devlog/2026-12-private-history-2.md`）；期末残余（run_edit 每次 move 拍全量 `EditorSnapshot` 的 per-move 性能权衡；混合帧「Frame 后 Immediate」仍 1 步未拆）落盘候选 **TD-313**。
+
 ## 批次 263（2026-12-26）—— C3 EditorSession 模型写入统一网关（架构审查候选 3）
 
 基线 `77a1a99`（master 含 C2 收尾与立项）；提交见 `git log --grep T-1070`（T-1072/T-1071 见各自 commit；评审修复见 `git log --grep 评审修复`）。

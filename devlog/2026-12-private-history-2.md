@@ -138,3 +138,15 @@
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
 | TD-303 | 立项 T-1040 | `AGENTS.md` §4/§6 实现史/事故展开逐字迁 `devlog/2026-12-agents-history.md`（迁出前原文）；现行区只留执行规矩/阈值/命令/指针；`scripts/doc_sync.py::DOCS` + `devlog/INDEX.md` 同步；提交见 `git log --grep T-1040` |
+
+---
+
+## 技术债处置记录滚动归档（2026-12-26 批次 264 滚动，原样移出 `TECH_DEBT.md`）
+
+> 批次 264 新增「2026-12-26 批次 264」节后，保留最近 2 节（批次 264 / 批次 263）需移出批次 262 旧节；原文逐字未改、编号不变。
+
+### 2026-12-26 批次 262（TD-307 消费）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-307 | 立项 T-1068 / T-1069 | 新增 `gui/src/viewer_session.rs` 单一 owner（`ViewState` + events/history/selection/interp/NMV 轨迹；epoch 前进先复位再喂帧）；`ControlPanel`/`DetectorHistory`/`ResultsPanel` 去 epoch 游标 + `route_event_to_panels` 过时载荷守卫；D1–D3 行为差异与验收见 `DEV_LOG.md` 批次 262；提交 `e957829` / `f90c1d0` / `76aa200`；GUI 333 passed、冒烟通过、gate 14/14 PASS；`sync_epoch|log_epoch|cur_epoch` 在 `gui/src` 零命中 |
