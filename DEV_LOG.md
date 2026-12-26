@@ -1,5 +1,34 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 270 第三批（2026-12-26）—— 消费 TD-325 ~ TD-329：补齐边界行为
+
+基线 `7e57fd5`；提交 `8f7375f`（T-1091）/ `b21f876`（T-1092）/ `6809f2c`（T-1093）/ `13b2fa9`（T-1094）/ `875a2d6`（T-1095）。
+
+**T-1091 实现**
+- `tools/r5_accept.py::metrics` 不再先把 `inject_edge1` 舍入三位；`verdict` 直接按原始值判带，新增 `format_value` 仅在展示时对 `inject_edge1` 舍入三位。`tools/band_selfcheck.py` 改用 `format_value`。
+- `tests/test_acceptance_metrics.py` 新增 2042/2043 辆边界 2 条（共 4 条）；真实 `runs/orig_sock_highM/traj.csv` 自检仍 7 项全 OK（带不变）。
+
+**T-1092 实现**
+- `result_api` 新增 `ExportReceipt { files, failures }` 与 `export_results_with_receipt`：与 socket 写盘共用 `write_result_file_result`，逐项独立容错；`SimRound::export_results_with_receipt` 走同一把 recorder 锁。
+- GUI `WorkerCore::export_results` 改用回执（删除目录差集 `result_file_names`/`before/after`），只列本次成功写成的路径并附 `failures`；`WorkerEvent::ExportResult` 增 `failures` 字段，`ResultsPanel::set_export_result` 展示「新增/未新增文件 · 失败 N 项：原因」。socket `showSimulationResult` 写盘失败仍逐字回成功串（R1）。
+- 测试：主库 +2（`export_receipt_lists_only_files_written_this_call_and_reports_write_failure` 覆盖创建后写失败残件/部分成功/并发新增无关 CSV；`export_receipt_reports_failure_while_socket_keeps_r1_success_text` 覆盖 R1 与回执）；GUI 391→393（回执失败提示 + 源码门禁禁止目录差集）；`results_panel`/`app` 回执断言同步。
+
+**T-1093 实现**
+- `legacy_api` 的 `afterSequence` 解析不再把负值静默落到 0：负整数/负小数与超过末序号均回原版游标错误；0、末序号、已淘汰区间分别按契约返回（淘汰区间仍标 `truncated` 并返回可用记录）。
+- 新增测试覆盖 `-1/-2/-1.5`、`11`（末序号 10）、非数值、`0`、`10`、`2`（已淘汰区间）；lib 1127→1128。
+
+**T-1094 实现**
+- `WirelessMacControl`（`phy_mac`）与 `WirelessControl`（`phy`）各增 `last_event_time`，按 `CommClock.currentTime` 语义在派发到达事件时更新（alive 丢弃也更新；M2 取已到期事件最大到达时刻），无事件为 0.0，`reset()` 重建清零。
+- `Simulator::protocol_last_event_time` 供 BSM 响应使用：`phy_mac`/`phy` 取通信事件时钟，`ideal` 无独立事件时钟沿用交通时刻。新增 PhyMac 双时钟测试（无事件 0.0 vs 交通 5.0；30 步后事件时钟按 `current_time+dt` 窗口推进并与交通时刻错开；重启后回 0.0）；lib 1128→1129。
+
+**T-1095 实现**
+- `Vehicle` 增出生递增的 `instance_id`（`Simulator` 发号、`reset()` 清零）；M2 下行 `PendingVsl` 记录广播时的 `receiver_instance`，到达时先比对当前同 id 车辆实例，不匹配即丢弃（不写逐车状态也不改车型共享上限）；M3 既有节点 generation alive 守卫不变。
+- 新增 dt=0.0001 s 测试：v1 退出后立即用同 id 重投（独立车型 4），旧指令不命中新车且车型 4 上限不被污染，存活 v2 仍收到 60 km/h；lib 1129→1130。
+
+**否证与口径**
+- 反例覆盖：2042/2043 辆注入率、创建后写失败/空残件/并发无关 CSV、负游标与超末序号、PhyMac 无事件/已有事件/重启双时钟、dt=0.0001 s 下车 id 立即复用。
+- 验证：主库 lib 1130 + main 7 + traj_diag 1 全绿；GUI 393 passed；`tests/test_acceptance_metrics.py` 4 passed；Python 全量与 G1/corpora 由收尾 `gate --full` 复核。本批 `src/sim.rs` 增车辆实例发号器字段（默认轨迹路径未改），G1 仍以收尾门禁逐字节结果为准。
+
 ## 批次 270 第二批（2026-12-26）—— 消费 TD-320 ~ TD-324：保障实验与训练结果可信
 
 基线 `ca94851`；提交 `a183ff9`（T-1086）/ `4693887`（T-1087）/ `dfee9f3`（T-1088）/ `9af45ee`（T-1089）/ `4bd73dc`（T-1090）。
