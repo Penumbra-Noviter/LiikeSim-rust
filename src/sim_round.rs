@@ -24,6 +24,10 @@
 //!   `with_recorder` 读合法（sim → recorder），反向嵌套不合法。`reset` 两把锁不嵌套；
 //!   `step_and_record` / `replace_sim` 持 sim 守卫时取 recorder 锁；不存在持 recorder 再取 sim
 //!   的路径。仅测试直借 `sim_mut`/`recorder_mut` 不经锁、需 `&mut self`，生产段零调用。
+//! - **宿主串行前提**：`reset`/`replace_sim` 与 `step_and_record` 按宿主调用串行设计——服务端
+//!   `server::accept_loop` 一次只服务一个连接，GUI `WorkerCore` 由单个 worker 线程驱动。`reset`
+//!   先释放 sim 锁再取 recorder 锁清账；若未来宿主允许并发复位与步进，必须先将两锁操作并入
+//!   同一临界区（否则可能丢掉该步记账）。
 //!
 //! 两把锁留在 owner 内（不合并为单锁）：既有宿主签名与守卫语义保持逐字不变，且合并会把
 //! 互相独立的只读记账/导出与内核操作串行化、并让合法的 sim → recorder 嵌套读自死锁。
