@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（`ViewerSession`）
+
+基线 `74addd3`；提交见 `git log --grep T-1068`（T-1069 见其 commit）。
+
+- 新增 `gui/src/viewer_session.rs`：`ViewState` 原样搬入（`app::ViewState` re-export 保留）；`ViewerSession` 拥有唯一 epoch 游标（`view.epoch`）与 events/history/selection/interp/NMV 轨迹；`apply_event` 在 epoch 前进时先 `reset_epoch_scoped()` 再按 events → history → trails → interp 喂被接受帧；访问器 `epoch/accepts_epoch/view/take_static_changed/events/history/selection/select/interp/nmv_trails`。
+- 消费者去游标：`EventLog`/`SeriesHistory`/`Selection`/`FrameInterpolator` 删 epoch 字段与 `sync_epoch`/`epoch()`，增 `clear()`/`reset()`（`push_frame(&FrameView)`、`on_frame` 只比 `cur_seq`）；`GuiApp` 六字段（view/events/history/selection/interp/nmv_trails）收为一个 `session: ViewerSession`，`drain_events` 删喂帧循环与轨迹后置清空。
+- **D1（行为差异）**：旧实现在喂帧后才 `nmv_trails.clear()`，同一次 drain 内新 epoch 帧的轨迹被清掉；现在先复位再喂帧，同 drain 新 epoch 的轨迹/事件/曲线/插值保留（旧 epoch 数据不残留）。
+- **T-1068 测试**：`viewer_session_feeds_accepted_frames_in_acceptance_order`、`nmv_trails_skip_non_finite_and_cap_at_40`、`epoch_bump_resets_every_session_derived_state`、`epoch_bump_keeps_new_epoch_state_from_same_drain`、`same_epoch_static_and_duplicate_frames_do_not_clear_derived_state`、`stale_epoch_frame_and_status_are_dropped_without_resetting`；迁移 `interpolator_extrapolates_on_increasing_seq_and_resets_on_reset`、`selection_clear_empties_only_on_clear`、`series_history_capped_and_clear_empties`、`clear_empties_entries`。
+- 验证：`cargo test --manifest-path gui/Cargo.toml --release` = 328 passed（基线 322 + 新 6）；release 构建干净（1 条既有 warning）；定向变异 4 条全红并复原（先喂后清、漏清 interp、喂后再比 epoch、关掉轨迹 40 点上限）；证据 `.scratch/arch-deepen-20261226/c2/evidence/T-1068.md`。
+
 ## 批次 261（2026-12-26）—— C1 画布交互控制器（`CanvasInteraction`）
 
 基线 `417d7d2`；提交见 `git log --grep T-1065`（T-1066/T-1067 见各自 commit）。

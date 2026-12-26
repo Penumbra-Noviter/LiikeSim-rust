@@ -12,25 +12,21 @@ use eframe::egui::{
     Sense,
 };
 
-use liikesim_rs::sim::view::StaticView;
-
 use crate::camera::Camera;
 use crate::canvas_interaction::{CanvasFrame, CanvasInput, CanvasInteraction, CanvasReset};
 use crate::control::RuntimeOp;
-use crate::controller::{
-    DEFAULT_SPEED, FrameEnvelope, SimCommand, WorkerEvent, WorkerHandle, WorkerState,
-};
+use crate::controller::{SimCommand, WorkerEvent, WorkerHandle, DEFAULT_SPEED};
 use crate::control_panel::{self, ControlContext, ControlPanel};
-use crate::events::{self, EventLog};
+use crate::events;
 use crate::experiment::ExperimentPanel;
 use crate::fonts;
 use crate::data_list::BottomTab;
-use crate::inspect::{self, InspectorReport, Selection, Target};
-use crate::interp::{self, FrameInterpolator};
+use crate::inspect::{self, InspectorReport, Target};
+use crate::interp;
 use crate::net_picker::{self, NetworkPicker, PickerAction};
 use crate::netfile::{self, CipherDialog};
 use crate::prefs::Prefs;
-use crate::plot::{self, SeriesHistory};
+use crate::plot;
 use crate::render::{self, DrawStats};
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
 use crate::road_editor::{
@@ -39,110 +35,11 @@ use crate::road_editor::{
 use crate::signals;
 use crate::smoke::{SmokeConfig, SmokeTracker};
 
+pub use crate::viewer_session::ViewState;
+use crate::viewer_session::ViewerSession;
+
 /// 可选的速度倍率按钮。
 pub const SPEED_CHOICES: [f64; 9] = [0.5, 1.0, 2.0, 4.0, 8.0, 10.0, 20.0, 30.0, 60.0];
-
-/// 只读视图缓冲与事件过滤（纯逻辑，可无窗口单测）。
-///
-/// 语义：
-/// - `Static { epoch }`：仅接受 `epoch >= 当前 epoch`；新 epoch 清空 `last_seq` 并要求重适配相机。
-/// - `Frame`：`epoch < 当前 epoch` 的延迟帧直接丢弃；同 epoch 只接受 `seq` 严格递增的帧；
-///   `epoch > 当前 epoch`（先于 Static 到达）也接受并推进 epoch。
-/// - `Status`：仅接受当前 epoch。
-#[derive(Default)]
-pub struct ViewState {
-    /// 当前静态视图。
-    pub static_view: Option<Arc<StaticView>>,
-    /// 当前帧。
-    pub frame: Option<FrameEnvelope>,
-    /// 当前状态（来自帧或 Status 事件）。
-    pub status: Option<WorkerState>,
-    /// 错误信息（加载失败等）。
-    pub error: Option<String>,
-    /// 当前接受的复位代数。
-    pub epoch: u64,
-    /// 当前 epoch 最后接受的 seq。
-    pub last_seq: Option<u64>,
-    static_changed: bool,
-}
-
-impl ViewState {
-    /// 应用一个 worker 事件；**被接受的帧**返回 `Some(FrameEnvelope)`（供事件日志 / 曲线 /
-    /// 帧间平滑按接受序消费——高倍速下一轮 drain 可收到多帧，不能只看最后一个）。
-    pub fn apply_event(&mut self, event: WorkerEvent) -> Option<FrameEnvelope> {
-        match event {
-            WorkerEvent::Static { epoch, view } => {
-                if epoch < self.epoch {
-                    return None;
-                }
-                if epoch > self.epoch {
-                    self.epoch = epoch;
-                    self.last_seq = None;
-                }
-                self.static_view = Some(view);
-                self.static_changed = true;
-                None
-            }
-            WorkerEvent::Frame(frame) => {
-                if frame.epoch < self.epoch {
-                    return None;
-                }
-                if frame.epoch > self.epoch {
-                    self.epoch = frame.epoch;
-                    self.last_seq = None;
-                }
-                if let Some(last) = self.last_seq {
-                    if frame.state.seq <= last {
-                        return None;
-                    }
-                }
-                self.last_seq = Some(frame.state.seq);
-                self.status = Some(frame.state);
-                let accepted = frame.clone();
-                self.frame = Some(frame);
-                Some(accepted)
-            }
-            WorkerEvent::Status(state) => {
-                if state.epoch == self.epoch {
-                    self.status = Some(state);
-                }
-                None
-            }
-            WorkerEvent::Error(message) => {
-                self.error = Some(message);
-                None
-            }
-            WorkerEvent::ControlResult {
-                epoch,
-                seq,
-                refresh,
-                ..
-            } => {
-                // 控制结果不是「推进帧」：不计入事件日志/曲线/插值，只允许同 epoch、同 seq 的
-                // 重投影刷新当前显示（暂停态控制后立即可见）；其他情况忽略。
-                if let Some(frame) = refresh {
-                    let same_epoch = epoch == self.epoch && frame.epoch == self.epoch;
-                    let same_seq = self.last_seq.is_none_or(|last| last == seq)
-                        && frame.state.seq == seq;
-                    if same_epoch && same_seq {
-                        self.status = Some(frame.state);
-                        self.frame = Some(frame);
-                    }
-                }
-                None
-            }
-            WorkerEvent::ExportResult { .. } => None,
-            WorkerEvent::ResultSnapshot(_) => None,
-        }
-    }
-
-    /// 取走「静态视图已更新、需要重新适配相机」标记。
-    pub fn take_static_changed(&mut self) -> bool {
-        let changed = self.static_changed;
-        self.static_changed = false;
-        changed
-    }
-}
 
 /// 平滑帧率计数（基于 `update` 调用间隔）。
 #[derive(Default)]
@@ -272,32 +169,22 @@ enum Workspace {
 /// GUI 应用。
 pub struct GuiApp {
     handle: WorkerHandle,
-    view: ViewState,
+    /// 查看器 epoch 作用域状态单一 owner（只读视图 + 选中态 + 事件/曲线/轨迹/帧间平滑）。
+    session: ViewerSession,
     camera: Camera,
     /// 全图时跟随画布尺寸。用户平移、缩放或定位后保留其视角。
     auto_fit: bool,
     focus_pending: bool,
     fps: FpsCounter,
     draw_stats: DrawStats,
-    /// 当前选中车辆（点击画布拾取；epoch 变化时清除）。
-    /// 当前选中对象（`inspect::Target`；车辆高亮用 `selected()`）。
-    selection: Selection,
     /// 叠加层开关（顶栏「图层/标注」；默认叠加层开、编号标注关、比例尺 50 m）。
     layers: render::LayerOptions,
     /// 最近一帧叠加层绘制计数（诊断用）。
     overlay_stats: render::OverlayStats,
     /// 画布指针交互控制器（工具状态、拖拽生命周期、框选、准入与复位）。
     canvas: CanvasInteraction,
-    /// NMV 最近位置轨迹（按 id，最多 `NMV_TRAIL_LEN` 点；epoch 变化清空）。
-    nmv_trails: std::collections::HashMap<i32, Vec<[f64; 2]>>,
-    /// 进出场事件日志（按接受帧累积；epoch 变化清空）。
-    events: EventLog,
     /// 底部面板当前页签（事件 / 路网对象）。
     bottom_tab: BottomTab,
-    /// 帧间平滑状态（最近两帧 + 到达时刻）。
-    interp: FrameInterpolator,
-    /// 实时曲线系列历史（按接受帧采样；epoch 变化清空）。
-    history: SeriesHistory,
     /// 当前路网文件路径（初始来自 `--net`，成功切换后更新）。
     net_path: PathBuf,
     /// 路网文件选择器状态（界面内对话框）。
@@ -394,21 +281,16 @@ impl GuiApp {
         }
         Self {
             handle,
-            view: ViewState::default(),
+            session: ViewerSession::default(),
             camera: Camera::default(),
             auto_fit: true,
             focus_pending: false,
             fps: FpsCounter::default(),
             draw_stats: DrawStats::default(),
-            selection: Selection::default(),
             layers: render::LayerOptions::default(),
             overlay_stats: render::OverlayStats::default(),
             canvas: CanvasInteraction::default(),
-            nmv_trails: std::collections::HashMap::new(),
-            events: EventLog::default(),
             bottom_tab: BottomTab::default(),
-            interp: FrameInterpolator::default(),
-            history: SeriesHistory::default(),
             net_path,
             picker,
             load_tx: LoadTransaction::default(),
@@ -466,12 +348,12 @@ impl GuiApp {
 
     /// 当前选中的车辆 id（诊断用）。
     pub fn selected(&self) -> Option<&str> {
-        self.selection.selected()
+        self.session.selection().selected()
     }
 
     /// 当前只读视图（诊断用）。
     pub fn view_state(&self) -> &ViewState {
-        &self.view
+        self.session.view()
     }
 
     /// 最近一帧的绘制计数（诊断用）。
@@ -557,7 +439,7 @@ impl GuiApp {
     }
 
     fn link_selected_road(&mut self) {
-        let Some(&Target::Road(edge)) = self.selection.target() else { return };
+        let Some(&Target::Road(edge)) = self.session.selection().target() else { return };
         if self.editor.visible && self.editor.edits_net(&self.net_path) {
             self.editor.select_edge(edge);
         }
@@ -568,7 +450,7 @@ impl GuiApp {
     }
 
     fn select_target(&mut self, target: Option<Target>, focus: bool) {
-        self.selection.select(target);
+        self.session.select(target);
         self.focus_pending = focus;
         self.link_selected_road();
     }
@@ -576,8 +458,8 @@ impl GuiApp {
     fn anchor(&self, target: &Target) -> Option<[f64; 2]> {
         inspect::target_anchor(
             target,
-            self.view.static_view.as_deref(),
-            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+            self.session.view().static_view.as_deref(),
+            self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         )
     }
 
@@ -611,10 +493,10 @@ impl GuiApp {
 
     fn drain_events(&mut self) {
         self.experiment.poll();
-        let was_finished = self.view.status.is_some_and(|s| s.finished);
-        let was_playing = self.view.status.is_some_and(|s| s.playing);
-        let was_epoch = self.view.epoch;
-        let mut accepted = Vec::new();
+        let was_finished = self.session.view().status.is_some_and(|s| s.finished);
+        let was_playing = self.session.view().status.is_some_and(|s| s.playing);
+        let was_epoch = self.session.epoch();
+        let mut accepted_count = 0_u64;
         while let Ok(event) = self.handle.try_recv() {
             match &event {
                 WorkerEvent::Error(message) => {
@@ -643,57 +525,37 @@ impl GuiApp {
                 }
                 _ => {}
             }
-            if let Some(frame) = self.view.apply_event(event) {
-                accepted.push(frame);
+            if self.session.apply_event(event).is_some() {
+                accepted_count += 1;
             }
         }
-        for frame in &accepted {
-            self.events.push_frame(frame.epoch, &frame.view);
-            self.history.push_frame(frame.epoch, &frame.view);
-            for agent in &frame.view.nmv {
-                if !(agent.x.is_finite() && agent.y.is_finite()) {
-                    continue;
-                }
-                let trail = self.nmv_trails.entry(agent.id).or_default();
-                trail.push([agent.x, agent.y]);
-                if trail.len() > 40 {
-                    trail.remove(0);
-                }
-            }
-            self.interp.on_frame(frame, Instant::now());
-        }
-        if was_epoch != self.view.epoch {
-            self.nmv_trails.clear();
+        if was_epoch != self.session.epoch() {
             // Reset / 新路网：清画布框选选择与进行中的框/批标志，并闭合活跃拖拽。
             self.canvas.reset(CanvasReset::EpochChange, &mut self.editor);
         }
         self.smoke_accepted_frames = self
             .smoke_accepted_frames
-            .saturating_add(accepted.len() as u64);
-        self.events.sync_epoch(self.view.epoch);
-        self.history.sync_epoch(self.view.epoch);
-        self.controls.sync_epoch(self.view.epoch);
-        self.results.sync_epoch(self.view.epoch);
-        // Reset / 新 epoch：旧选中态属于旧仿真，清除。
-        self.selection.sync_epoch(self.view.epoch);
-        if self.selection.target().is_none() {
+            .saturating_add(accepted_count);
+        self.controls.sync_epoch(self.session.epoch());
+        self.results.sync_epoch(self.session.epoch());
+        if self.session.selection().target().is_none() {
             self.focus_pending = false;
         }
         // 到达 end_time 或播放→暂停且结果面板打开：自动请求一次结果快照（不推进仿真/不改 seq）。
-        let now_playing = self.view.status.is_some_and(|s| s.playing);
+        let now_playing = self.session.view().status.is_some_and(|s| s.playing);
         if should_auto_refresh_results(
             was_finished,
-            self.view.status.is_some_and(|s| s.finished),
+            self.session.view().status.is_some_and(|s| s.finished),
             self.results.visible,
         ) || should_auto_refresh_on_pause(
             was_playing,
             now_playing,
             self.results.visible,
-            was_epoch == self.view.epoch,
+            was_epoch == self.session.epoch(),
         ) {
             let _ = self.handle.send(SimCommand::RefreshResults);
         }
-        if self.view.take_static_changed() {
+        if self.session.take_static_changed() {
             self.auto_fit = true;
             // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
             if self.complete_pending_load() {
@@ -712,11 +574,11 @@ impl GuiApp {
 
     /// 当前选中对象的检查器报告（无选中或目标已不存在时为 `None`）。
     fn inspector_report(&self) -> Option<InspectorReport> {
-        let target = self.selection.target()?;
+        let target = self.session.selection().target()?;
         inspect::inspector_report(
             target,
-            self.view.static_view.as_deref(),
-            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+            self.session.view().static_view.as_deref(),
+            self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         )
     }
 
@@ -732,7 +594,7 @@ impl GuiApp {
                 }
             }
             ui.separator();
-            let playing = self.view.status.map(|s| s.playing).unwrap_or(false);
+            let playing = self.session.view().status.map(|s| s.playing).unwrap_or(false);
             let label = if playing { "暂停" } else { "播放" };
             if ui.button(label).clicked() {
                 let cmd = if playing {
@@ -811,20 +673,21 @@ impl GuiApp {
             });
             ui.separator();
             ui.label("速度");
-            let speed = self.view.status.map(|s| s.speed).unwrap_or(DEFAULT_SPEED);
+            let state = self.session.view().status;
+            let speed = state.map(|s| s.speed).unwrap_or(DEFAULT_SPEED);
             for choice in SPEED_CHOICES {
                 let selected = (speed - choice).abs() < 1e-6;
                 if ui.selectable_label(selected, format!("{choice}x")).clicked() {
                     let _ = self.handle.send(SimCommand::SetSpeed(choice));
                 }
             }
-            if let Some(state) = self.view.status {
+            if let Some(state) = self.session.view().status {
                 if state.finished {
                     ui.separator();
                     ui.label("已到达 end_time（复位后可继续）");
                 }
             }
-            if let Some(err) = &self.view.error {
+            if let Some(err) = &self.session.view().error {
                 ui.separator();
                 ui.colored_label(Color32::from_rgb(255, 110, 110), err);
             }
@@ -833,7 +696,7 @@ impl GuiApp {
 
     fn status_ui(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let state = self.view.status;
+            let state = self.session.view().status;
             let sim_time = state.map(|s| s.sim_time).unwrap_or(0.0);
             let end_time = state.map(|s| s.end_time).unwrap_or(0.0);
             if end_time > 0.0 {
@@ -849,7 +712,7 @@ impl GuiApp {
                 state.map(|s| s.vehicle_count).unwrap_or(0)
             ));
             ui.separator();
-            match &self.view.frame {
+            match &self.session.view().frame {
                 Some(frame) => ui.label(format!(
                     "view_frame {:.3} ms ({} µs)",
                     frame.build_us as f64 / 1000.0,
@@ -860,18 +723,17 @@ impl GuiApp {
             ui.separator();
             ui.label(format!("FPS {:.1}", self.fps.fps));
             ui.separator();
-            let schema = self
-                .view
-                .static_view
-                .as_ref()
+            let static_view = self.session.view().static_view.as_ref();
+            let frame = self.session.view().frame.as_ref();
+            let schema = static_view
                 .map(|v| v.schema_version)
-                .or_else(|| self.view.frame.as_ref().map(|f| f.view.schema_version));
+                .or_else(|| frame.map(|f| f.view.schema_version));
             ui.label(match schema {
                 Some(v) => format!("schema v{v}"),
                 None => "schema —".to_string(),
             });
             ui.separator();
-            ui.label(format!("epoch {}", self.view.epoch));
+            ui.label(format!("epoch {}", self.session.epoch()));
             if let Some(note) = &self.prefs_note {
                 ui.separator();
                 ui.colored_label(Color32::from_rgb(255, 160, 80), note);
@@ -886,12 +748,13 @@ impl GuiApp {
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(24, 26, 31));
 
         if self.auto_fit {
-            if let Some(static_view) = &self.view.static_view {
+            if let Some(static_view) = &self.session.view().static_view {
                 self.camera.fit(&static_view.bounds, rect, 24.0);
             }
         }
 
-        let anchor = self.selection.target().and_then(|target| self.anchor(target));
+        let target = self.session.selection().target();
+        let anchor = target.and_then(|target| self.anchor(target));
         if std::mem::take(&mut self.focus_pending) {
             if let Some([x, y]) = anchor {
                 self.auto_fit = false;
@@ -899,9 +762,9 @@ impl GuiApp {
                 self.camera.center_y = y;
             }
         }
-        if let Some(static_view) = &self.view.static_view {
+        if let Some(static_view) = &self.session.view().static_view {
             let stats = render::draw_static(&painter, &self.camera, rect, static_view);
-            if let Some(Target::Road(edge)) = self.selection.target() {
+            if let Some(Target::Road(edge)) = self.session.selection().target() {
                 if let Some(road) = static_view.roads.iter().find(|road| road.edge == *edge) {
                     for lane in &road.lanes {
                         for pair in lane.centerline.windows(2) {
@@ -919,7 +782,7 @@ impl GuiApp {
             self.draw_stats.connectors_drawn = stats.connectors_drawn;
             self.draw_stats.connectors_skipped = stats.connectors_skipped;
             // 叠加层（覆盖层/采集点/RSU/障碍物/行人/标注/比例尺）画在路网之上、车辆与信号之下。
-            let frame_view = self.view.frame.as_ref().map(|f| f.view.as_ref());
+            let frame_view = self.session.view().frame.as_ref().map(|f| f.view.as_ref());
             self.overlay_stats = render::draw_overlays(
                 &painter,
                 &self.camera,
@@ -935,34 +798,35 @@ impl GuiApp {
                         &self.camera,
                         rect,
                         frame,
-                        &self.nmv_trails,
+                        self.session.nmv_trails(),
                     );
                 }
             }
         }
-        if let (Some(static_view), Some(frame)) = (&self.view.static_view, &self.view.frame) {
+        if let (Some(static_view), Some(frame)) = (
+            &self.session.view().static_view,
+            &self.session.view().frame,
+        ) {
             let stats = render::draw_signals(&painter, &self.camera, rect, static_view, &frame.view);
             self.draw_stats.signals_drawn = stats.signals_drawn;
             self.draw_stats.signals_skipped = stats.signals_skipped;
         }
-        if self.view.frame.is_some() {
+        if self.session.view().frame.is_some() {
             // 播放态用最近两帧位移外推做帧间平滑；暂停/跳号/首帧时回退当前帧原值。
-            let playing = self.view.status.as_ref().is_some_and(|s| s.playing);
-            let interval = self
-                .view
-                .status
+            let status = self.session.view().status;
+            let playing = status.as_ref().is_some_and(|s| s.playing);
+            let interval = status
                 .as_ref()
                 .map(|s| interp::frame_interval(s.speed, s.dt))
                 .unwrap_or(Duration::from_millis(100));
-            if let Some(vehicles) =
-                self.interp.vehicles_at(Instant::now(), playing, interval)
-            {
+            let vehicles = self.session.interp().vehicles_at(Instant::now(), playing, interval);
+            if let Some(vehicles) = vehicles {
                 let stats = render::draw_vehicle_list(
                     &painter,
                     &self.camera,
                     rect,
                     &vehicles,
-                    self.selection.selected(),
+                    self.session.selection().selected(),
                 );
                 self.draw_stats.vehicles_drawn = stats.vehicles_drawn;
                 self.draw_stats.vehicles_skipped = stats.vehicles_skipped;
@@ -992,13 +856,13 @@ impl GuiApp {
         let frame = CanvasFrame {
             rect,
             camera: &self.camera,
-            static_view: self.view.static_view.as_deref(),
+            static_view: self.session.view().static_view.as_deref(),
             net_path: &self.net_path,
         };
         let outcome = self.canvas.handle(&input, &frame, &mut self.editor);
         if outcome.fit_view {
             self.auto_fit = true;
-            if let Some(static_view) = &self.view.static_view {
+            if let Some(static_view) = &self.session.view().static_view {
                 self.camera.fit(&static_view.bounds, rect, 24.0);
             }
         }
@@ -1006,8 +870,8 @@ impl GuiApp {
             let picked = inspect::pick_for_map(
                 &self.camera,
                 rect,
-                self.view.static_view.as_deref(),
-                self.view.frame.as_ref().map(|f| f.view.as_ref()),
+                self.session.view().static_view.as_deref(),
+                self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
                 pointer,
                 self.workspace() != Workspace::Observe,
             );
@@ -1065,7 +929,7 @@ impl GuiApp {
 
         if paint.editor_overlay {
             if let (Some(static_view), Some(state)) =
-                (&self.view.static_view, self.editor.canvas_car_route_state())
+                (&self.session.view().static_view, self.editor.canvas_car_route_state())
             {
                 let _ = road_editor::draw_car_route_overlay(
                     &painter,
@@ -1077,7 +941,7 @@ impl GuiApp {
             }
         }
 
-        if let Some(err) = &self.view.error {
+        if let Some(err) = &self.session.view().error {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -1085,7 +949,7 @@ impl GuiApp {
                 FontId::proportional(16.0),
                 Color32::from_rgb(255, 120, 120),
             );
-        } else if self.view.static_view.is_none() {
+        } else if self.session.view().static_view.is_none() {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -1113,20 +977,20 @@ impl GuiApp {
     fn inspector_panel_ui(&mut self, ui: &mut egui::Ui) {
         let report = self.inspector_report();
         let signal_rows = signals::build_signal_rows(
-            self.view.static_view.as_deref(),
-            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+            self.session.view().static_view.as_deref(),
+            self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         );
         egui::ScrollArea::vertical().show(ui, |ui| {
             inspect::inspector_ui(ui, report.as_ref());
             ui.separator();
             signals::signals_ui(ui, &signal_rows);
             ui.separator();
-            plot::plot_ui(ui, &self.history);
+            plot::plot_ui(ui, self.session.history());
         });
     }
 
     fn events_panel_ui(&mut self, ui: &mut egui::Ui) {
-        events::events_ui(ui, &self.events);
+        events::events_ui(ui, self.session.events());
     }
 }
 
@@ -1178,13 +1042,13 @@ impl GuiApp {
                     BottomTab::Events => self.events_panel_ui(ui),
                     BottomTab::Objects => {
                         let rows = crate::data_list::data_rows(
-                            self.view.static_view.as_deref(),
-                            self.view.frame.as_ref().map(|f| f.view.as_ref()),
+                            self.session.view().static_view.as_deref(),
+                            self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
                         );
                         let clicked = crate::data_list::data_list_ui(
                             ui,
                             &rows,
-                            self.selection.target(),
+                            self.session.selection().target(),
                         );
                         self.apply_data_list_click(clicked);
                     }
@@ -1239,11 +1103,11 @@ impl GuiApp {
                             ui.small("点选地图路段或输入有效编号");
                         }
                     });
-                    let current_time = self.view.status.map(|s| s.sim_time).unwrap_or(0.0);
+                    let current_time = self.session.view().status.map(|s| s.sim_time).unwrap_or(0.0);
                     results_panel::results_panel_ui(
                         ui,
                         &mut self.results,
-                        self.view.epoch,
+                        self.session.epoch(),
                         current_time,
                     )
                 })
@@ -1321,8 +1185,8 @@ impl GuiApp {
         self.editor.flush_persistence(now);
         // 运行期控制浮窗（同样浮在面板之上）。
         let info = ControlContext {
-            static_view: self.view.static_view.as_deref(),
-            frame: self.view.frame.as_ref().map(|f| f.view.as_ref()),
+            static_view: self.session.view().static_view.as_deref(),
+            frame: self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         };
         self.experiment.window_ui(ui.ctx());
         if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {
@@ -1347,18 +1211,9 @@ impl GuiApp {
             }
         }
         if let Some(smoke) = &mut self.smoke {
-            let sim_time = self
-                .view
-                .status
-                .as_ref()
-                .map(|status| status.sim_time)
-                .unwrap_or(0.0);
-            let vehicles = self
-                .view
-                .status
-                .as_ref()
-                .map(|status| status.vehicle_count)
-                .unwrap_or(0);
+            let status = self.session.view().status;
+            let sim_time = status.as_ref().map(|s| s.sim_time).unwrap_or(0.0);
+            let vehicles = status.as_ref().map(|s| s.vehicle_count).unwrap_or(0);
             if smoke.record(
                 smoke.elapsed_secs(),
                 self.smoke_accepted_frames,
@@ -1409,7 +1264,7 @@ mod tests {
     use liikesim_rs::sim::SimConfig;
 
     use crate::canvas_interaction::CanvasOutcome;
-    use crate::controller::{WorkerCore, apply_command};
+    use crate::controller::{WorkerCore, WorkerState, apply_command};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -1748,7 +1603,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path_a.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 1)
@@ -1765,7 +1621,8 @@ mod tests {
         assert_eq!(app.load_tx.pending_path(), Some(path_b.as_path()));
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -1789,7 +1646,7 @@ mod tests {
             "加载失败事件超时"
         );
         assert_eq!(app.net_path(), path_b.as_path());
-        assert_eq!(app.view.static_view.as_ref().unwrap().roads.len(), 2);
+        assert_eq!(app.session.view().static_view.as_ref().unwrap().roads.len(), 2);
         assert!(app.picker.open, "失败后选择器保持打开展示错误");
 
         // 取消/复位只清理事务；Reset 仍向 worker 发命令并抬 epoch。
@@ -1797,17 +1654,17 @@ mod tests {
         app.abort_pending_load();
         assert_eq!(app.load_tx.pending_path(), None);
         app.load_tx.begin(path_a.clone());
-        let before_epoch = app.view.epoch;
+        let before_epoch = app.session.epoch();
         app.reset_simulation();
         assert_eq!(app.load_tx.pending_path(), None);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view.epoch > before_epoch
+                a.session.epoch() > before_epoch
             }),
             "Reset 后 epoch 未前进"
         );
         assert_eq!(app.net_path(), path_b.as_path());
-        assert_eq!(app.view.static_view.as_ref().unwrap().roads.len(), 2);
+        assert_eq!(app.session.view().static_view.as_ref().unwrap().roads.len(), 2);
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
         let _ = std::fs::remove_file(bad);
@@ -1818,7 +1675,7 @@ mod tests {
         let frame = CanvasFrame {
             rect,
             camera: &app.camera,
-            static_view: app.view.static_view.as_deref(),
+            static_view: app.session.view().static_view.as_deref(),
             net_path: &app.net_path,
         };
         app.canvas.handle(&input, &frame, &mut app.editor)
@@ -1843,7 +1700,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -1932,7 +1790,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -2018,7 +1877,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -2103,7 +1963,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -2164,7 +2025,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path_a.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
-                a.view
+                a.session
+                    .view()
                     .static_view
                     .as_ref()
                     .is_some_and(|v| v.roads.len() == 2)
@@ -2207,7 +2069,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
-                .view
+                .session
+                .view()
                 .static_view
                 .is_some()),
             "节点路网加载超时"
@@ -2238,10 +2101,10 @@ mod tests {
         drive_canvas(&mut app, shift_box(b, "drag"), rect);
         drive_canvas(&mut app, shift_box(b, "stop"), rect);
         assert_eq!(app.canvas.paint_state().selected_nodes, [1, 2], "先框选节点 1、2");
-        let before = app.view.epoch;
+        let before = app.session.epoch();
         app.reset_simulation();
         assert!(
-            wait_until(&mut app, Duration::from_secs(5), |a| a.view.epoch > before),
+            wait_until(&mut app, Duration::from_secs(5), |a| a.session.epoch() > before),
             "Reset 后 epoch 未前进"
         );
         assert!(
@@ -2258,7 +2121,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
-                .view
+                .session
+                .view()
                 .static_view
                 .as_ref()
                 .is_some_and(|v| v.roads.len() == 2)),
@@ -2330,7 +2194,7 @@ mod tests {
         let path = temp_network("workspace_size", TWO_ROAD_XML);
         let mut app = GuiApp::new_headless(&ctx, path, 0.1);
         app.editor = RoadEditor::default();
-        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.session.view().static_view.is_some()));
         let draw = |app: &mut GuiApp, width| {
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 650.0))),
@@ -2362,7 +2226,7 @@ mod tests {
         app.editor.select_edge(1);
         app.locate_editor_road();
         draw(&mut app, 1280.0);
-        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(1)));
         assert!((app.camera.center_x - 50.0).abs() < 0.01);
     }
 
@@ -2372,14 +2236,14 @@ mod tests {
         let path = temp_network("workspace_a", TWO_ROAD_XML);
         let other = temp_network("workspace_b", TWO_ROAD_XML);
         let mut app = GuiApp::new_headless(&ctx, path, 0.1);
-        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.session.view().static_view.is_some()));
         app.editor.open_path(&other).unwrap();
         app.editor.change_lane_num(1, 1).unwrap();
         app.switch_workspace(Workspace::Edit);
         app.select_target(Some(Target::Road(2)), false);
         assert_eq!(app.editor.selected_edge(), Some(1));
         app.locate_editor_road();
-        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(2)));
         assert!(app.editor.dirty() && app.editor.edits_net(&other));
         assert!(!app.editor.request_close(EditorCloseIntent::HidePanel));
     }
@@ -2389,7 +2253,7 @@ mod tests {
         let path = temp_network("layouts", TWO_ROAD_XML);
         let ctx = Context::default();
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
-        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.view.static_view.is_some()));
+        assert!(wait_until(&mut app, Duration::from_secs(5), |a| a.session.view().static_view.is_some()));
         app.editor = RoadEditor::default();
         assert_eq!(app.workspace(), Workspace::Observe);
         app.apply_data_list_click(Some(Target::Road(2)));
@@ -2404,10 +2268,10 @@ mod tests {
         assert!(app.editor.dirty() && app.editor.can_undo());
         app.results.cycle_road = "999".into();
         assert!(!app.locate_cycle_road());
-        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(2)));
         app.results.cycle_road = "1".into();
         assert!(app.locate_cycle_road());
-        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(1)));
         app.auto_fit = false;
         app.focus_pending = false;
         app.select_target(Some(Target::Road(2)), false);
@@ -2417,7 +2281,7 @@ mod tests {
         assert!(app.editor.undo());
         app.switch_workspace(Workspace::Observe);
         assert!(!app.results.visible && !app.editor.visible);
-        assert_eq!(app.selection.target(), Some(&Target::Road(2)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(2)));
     }
 
     #[test]
@@ -2433,7 +2297,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
-                .view
+                .session
+                .view()
                 .static_view
                 .is_some()),
             "初始路网加载超时"
@@ -2447,17 +2312,17 @@ mod tests {
         let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             app.bench_frame(ui);
         });
-        let rows = crate::data_list::data_rows(app.view.static_view.as_deref(), None);
+        let rows = crate::data_list::data_rows(app.session.view().static_view.as_deref(), None);
         assert!(
             rows.iter().any(|r| r.section == "路段" && r.target == Some(Target::Road(1))),
             "路网对象页签应列出路段行: {rows:?}"
         );
         // 点击结果写入选中态；None 不改选中。
         app.apply_data_list_click(Some(Target::Road(1)));
-        assert_eq!(app.selection.target(), Some(&Target::Road(1)));
+        assert_eq!(app.session.selection().target(), Some(&Target::Road(1)));
         app.apply_data_list_click(None);
         assert_eq!(
-            app.selection.target(),
+            app.session.selection().target(),
             Some(&Target::Road(1)),
             "None 点击不改选中"
         );
@@ -2484,7 +2349,8 @@ mod tests {
         let mut app = GuiApp::new_headless(&ctx, path.clone(), 0.1);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
-                .view
+                .session
+                .view()
                 .static_view
                 .is_some()),
             "初始路网加载超时"
@@ -2505,7 +2371,8 @@ mod tests {
         let _ = app.handle.send(SimCommand::Play);
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| a
-                .view
+                .session
+                .view()
                 .status
                 .is_some_and(|s| s.finished)),
             "未到达 end_time"

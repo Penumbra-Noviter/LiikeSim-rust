@@ -3,7 +3,8 @@
 //! 消费方按**被接受帧**（`ViewState::apply_event` 返回 `Some` 的那些）顺序调用
 //! [`EventLog::push_frame`]；高倍速下一轮 drain 可收到多帧，不得只看最后一帧。
 //! 保留最近 [`MAX_EVENT_ENTRIES`] 条（环形，超出丢最旧）；epoch 变化（Reset /
-//! LoadNetwork）清空——旧仿真的进出场事件不属于新仿真。
+//! LoadNetwork）由 epoch 唯一 owner 调 [`EventLog::clear`] 清空——旧仿真的进出场
+//! 事件不属于新仿真，本类型自身不持有 epoch 游标。
 
 use std::collections::VecDeque;
 
@@ -36,21 +37,16 @@ pub struct EventEntry {
     pub vehicle_id: String,
 }
 
-/// 事件日志（按 epoch 隔离的环形缓冲）。
+/// 事件日志（环形缓冲；epoch 转换时由 owner 调 [`EventLog::clear`]）。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct EventLog {
     entries: VecDeque<EventEntry>,
-    epoch: u64,
 }
 
 impl EventLog {
     /// 消费一帧**被接受**的帧：先 `departed` 后 `arrived`（各按 `FrameEvents` 原序），
-    /// 超出 [`MAX_EVENT_ENTRIES`] 丢最旧；`epoch` 与上次不同 → 先清空。
-    pub fn push_frame(&mut self, epoch: u64, frame: &FrameView) {
-        if epoch != self.epoch {
-            self.entries.clear();
-            self.epoch = epoch;
-        }
+    /// 超出 [`MAX_EVENT_ENTRIES`] 丢最旧。
+    pub fn push_frame(&mut self, frame: &FrameView) {
         for vehicle_id in &frame.events.departed {
             self.entries.push_back(EventEntry {
                 sim_time: frame.sim_time,
@@ -72,12 +68,9 @@ impl EventLog {
         }
     }
 
-    /// 与当前视图 epoch 对齐：epoch 变化即清空（覆盖「只收到 Static、尚无帧」的复位态）。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        if epoch != self.epoch {
-            self.entries.clear();
-            self.epoch = epoch;
-        }
+    /// 清空全部保留条目（epoch 转换时由 owner 调用）。
+    pub fn clear(&mut self) {
+        self.entries.clear();
     }
 
     /// 按时间先后（旧 → 新）迭代全部保留条目。
@@ -98,11 +91,6 @@ impl EventLog {
     /// 最新在前的最近 `limit` 条。
     pub fn recent(&self, limit: usize) -> Vec<&EventEntry> {
         self.entries.iter().rev().take(limit).collect()
-    }
-
-    /// 当前日志所属 epoch。
-    pub fn epoch(&self) -> u64 {
-        self.epoch
     }
 }
 
@@ -164,8 +152,8 @@ mod tests {
     #[test]
     fn push_frame_accumulates_departed_then_arrived_in_order() {
         let mut log = EventLog::default();
-        log.push_frame(1, &frame(7, 12.5, &["v2", "v3"], &["v9"]));
-        log.push_frame(1, &frame(8, 13.0, &[], &["v10"]));
+        log.push_frame(&frame(7, 12.5, &["v2", "v3"], &["v9"]));
+        log.push_frame(&frame(8, 13.0, &[], &["v10"]));
         let all: Vec<_> = log.entries().cloned().collect();
         assert_eq!(all.len(), 4);
         assert_eq!(all[0].kind, EventKind::Departed);
@@ -185,11 +173,11 @@ mod tests {
         let mut log = EventLog::default();
         let first: Vec<String> = (0..150).map(|i| format!("a{i}")).collect();
         let first_refs: Vec<&str> = first.iter().map(|s| s.as_str()).collect();
-        log.push_frame(1, &frame(1, 1.0, &first_refs, &[]));
+        log.push_frame(&frame(1, 1.0, &first_refs, &[]));
         assert_eq!(log.len(), 150);
         let second: Vec<String> = (0..100).map(|i| format!("b{i}")).collect();
         let second_refs: Vec<&str> = second.iter().map(|s| s.as_str()).collect();
-        log.push_frame(1, &frame(2, 2.0, &second_refs, &[]));
+        log.push_frame(&frame(2, 2.0, &second_refs, &[]));
         assert_eq!(log.len(), MAX_EVENT_ENTRIES);
         assert_eq!(
             log.entries().next().map(|e| e.vehicle_id.as_str()),
@@ -203,28 +191,25 @@ mod tests {
     }
 
     #[test]
-    fn epoch_change_clears_entries_and_sync_epoch_covers_static_only_reset() {
+    fn clear_empties_entries() {
         let mut log = EventLog::default();
-        log.push_frame(2, &frame(1, 1.0, &["v1"], &[]));
+        log.push_frame(&frame(1, 1.0, &["v1"], &["v7"]));
+        assert_eq!(log.len(), 2);
+        log.clear();
+        assert!(log.is_empty(), "clear 后无残留条目");
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.entries().count(), 0);
+        assert!(log.recent(5).is_empty());
+        // 清空后仍可继续累积新条目。
+        log.push_frame(&frame(2, 2.0, &[], &["v8"]));
         assert_eq!(log.len(), 1);
-        log.push_frame(3, &frame(0, 0.0, &[], &["v7"]));
-        let all: Vec<_> = log.entries().cloned().collect();
-        assert_eq!(all.len(), 1, "新 epoch 只保留新帧事件");
-        assert_eq!(all[0].vehicle_id, "v7");
-        assert_eq!(all[0].kind, EventKind::Arrived);
-        assert_eq!(log.epoch(), 3);
-
-        log.sync_epoch(3);
-        assert_eq!(log.len(), 1, "同 epoch 不清");
-        log.sync_epoch(4);
-        assert!(log.is_empty(), "只收到 Static 的复位也要清空");
-        assert_eq!(log.epoch(), 4);
+        assert_eq!(log.entries().next().map(|e| e.vehicle_id.as_str()), Some("v8"));
     }
 
     #[test]
     fn recent_returns_newest_first_and_respects_limit() {
         let mut log = EventLog::default();
-        log.push_frame(1, &frame(1, 1.0, &["v1", "v2", "v3"], &[]));
+        log.push_frame(&frame(1, 1.0, &["v1", "v2", "v3"], &[]));
         let recent = log.recent(2);
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[0].vehicle_id, "v3");
@@ -240,7 +225,7 @@ mod tests {
         let mut log = EventLog::default();
         let ids: Vec<String> = (0..250).map(|i| format!("veh-{i}")).collect();
         let id_refs: Vec<&str> = ids.iter().map(|s| s.as_str()).collect();
-        log.push_frame(1, &frame(5, 9.5, &id_refs[..200], &id_refs[200..]));
+        log.push_frame(&frame(5, 9.5, &id_refs[..200], &id_refs[200..]));
         let _ = crate::run_ui_headless(&ctx, eframe::egui::RawInput::default(), |ui| {
             events_ui(ui, &EventLog::default());
             events_ui(ui, &log);

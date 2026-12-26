@@ -9,7 +9,8 @@
 //!
 //! 曲线数据来自**被接受的帧**（`ViewState::apply_event` 返回的 `Some`），按接受序采样：
 //! `(sim_time, vehicles.len(), mean_speed)`——`mean_speed` 只平均有限速度（空车/全非有限 → 0）；
-//! 上限 [`MAX_SERIES_POINTS`] 点（环形，超出丢最旧）；epoch 变化（Reset / LoadNetwork）清空。
+//! 上限 [`MAX_SERIES_POINTS`] 点（环形，超出丢最旧）；epoch 变化（Reset / LoadNetwork）由
+//! epoch 唯一 owner 调 [`SeriesHistory::clear`] 清空——本类型自身不持有 epoch 游标。
 
 use std::collections::VecDeque;
 
@@ -32,20 +33,15 @@ pub struct SeriesPoint {
     pub mean_speed: f64,
 }
 
-/// 曲线历史（按 epoch 隔离的环形缓冲）。
+/// 曲线历史（环形缓冲；epoch 转换时由 owner 调 [`SeriesHistory::clear`]）。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct SeriesHistory {
     points: VecDeque<SeriesPoint>,
-    epoch: u64,
 }
 
 impl SeriesHistory {
-    /// 消费一帧**被接受**的帧；epoch 与上次不同 → 先清空；超出上限丢最旧。
-    pub fn push_frame(&mut self, epoch: u64, frame: &FrameView) {
-        if epoch != self.epoch {
-            self.points.clear();
-            self.epoch = epoch;
-        }
+    /// 消费一帧**被接受**的帧；超出上限丢最旧。
+    pub fn push_frame(&mut self, frame: &FrameView) {
         let vehicles = frame.vehicles.len();
         let mut sum = 0.0_f64;
         let mut count = 0_usize;
@@ -66,12 +62,9 @@ impl SeriesHistory {
         }
     }
 
-    /// 与当前视图 epoch 对齐：epoch 变化即清空（覆盖「只收到 Static、尚无帧」的复位态）。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        if epoch != self.epoch {
-            self.points.clear();
-            self.epoch = epoch;
-        }
+    /// 清空全部采样点（epoch 转换时由 owner 调用）。
+    pub fn clear(&mut self) {
+        self.points.clear();
     }
 
     /// 按时间先后（旧 → 新）迭代采样点。
@@ -87,11 +80,6 @@ impl SeriesHistory {
     /// 是否为空。
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
-    }
-
-    /// 当前历史所属 epoch。
-    pub fn epoch(&self) -> u64 {
-        self.epoch
     }
 }
 
@@ -194,7 +182,6 @@ mod tests {
     fn series_history_samples_each_frame_and_averages_only_finite_speeds() {
         let mut history = SeriesHistory::default();
         history.push_frame(
-            1,
             &frame(
                 1.2,
                 vec![
@@ -205,7 +192,7 @@ mod tests {
                 ],
             ),
         );
-        history.push_frame(1, &frame(1.3, Vec::new()));
+        history.push_frame(&frame(1.3, Vec::new()));
         let points: Vec<_> = history.points().cloned().collect();
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].sim_time, 1.2);
@@ -216,26 +203,24 @@ mod tests {
     }
 
     #[test]
-    fn series_history_is_capped_and_cleared_on_epoch_change() {
+    fn series_history_capped_and_clear_empties() {
         let mut history = SeriesHistory::default();
         for i in 0..650 {
-            history.push_frame(1, &frame(i as f64 * 0.1, vec![vehicle("a", 1.0)]));
+            history.push_frame(&frame(i as f64 * 0.1, vec![vehicle("a", 1.0)]));
         }
         assert_eq!(history.len(), MAX_SERIES_POINTS);
         let first = history.points().next().map(|p| p.sim_time).expect("首个保留点");
         assert!((first - 5.0).abs() < 1e-9, "丢掉了最旧的 50 个点（index 50 → t=5.0）");
         let last = history.points().last().map(|p| p.sim_time).expect("最后一点");
         assert!((last - 64.9).abs() < 1e-9);
-        // 新 epoch 帧清空，只留新点。
-        history.push_frame(2, &frame(0.0, Vec::new()));
+        history.clear();
+        assert!(history.is_empty(), "clear 后无残留采样点");
+        assert_eq!(history.len(), 0);
+        assert_eq!(history.points().count(), 0);
+        // 清空后仍可继续采样。
+        history.push_frame(&frame(0.0, Vec::new()));
         assert_eq!(history.len(), 1);
-        assert_eq!(history.epoch(), 2);
-        // sync_epoch：同 epoch 不清、变化清（只收到 Static 的复位态）。
-        history.sync_epoch(2);
-        assert_eq!(history.len(), 1);
-        history.sync_epoch(3);
-        assert!(history.is_empty());
-        assert_eq!(history.epoch(), 3);
+        assert_eq!(history.points().next().map(|p| p.sim_time), Some(0.0));
     }
 
     #[test]
@@ -243,10 +228,10 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut history = SeriesHistory::default();
         for i in 0..5 {
-            history.push_frame(1, &frame(i as f64 * 0.1, vec![vehicle("a", 2.0)]));
+            history.push_frame(&frame(i as f64 * 0.1, vec![vehicle("a", 2.0)]));
         }
         // 非有限 sim_time 的采样点：历史保留，但不送入绘图。
-        history.push_frame(1, &frame(f64::NAN, vec![vehicle("a", 1.0)]));
+        history.push_frame(&frame(f64::NAN, vec![vehicle("a", 1.0)]));
         let raw = eframe::egui::RawInput {
             screen_rect: Some(eframe::egui::Rect::from_min_size(
                 eframe::egui::pos2(0.0, 0.0),

@@ -29,6 +29,7 @@ pub mod results_panel;
 pub mod road_editor;
 pub mod signals;
 pub mod smoke;
+pub mod viewer_session;
 
 /// 无头运行一帧 egui，并显式清空输出里的纹理增量。
 ///

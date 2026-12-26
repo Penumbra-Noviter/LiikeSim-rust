@@ -274,11 +274,10 @@ fn pick_road(view: &StaticView, world: [f64; 2], tolerance: f64) -> Option<Targe
     best_road.map(|(_, edge)| Target::Road(edge))
 }
 
-/// 选中态 + 所属 epoch：`sync_epoch` 在 epoch 变化（Reset / LoadNetwork）时清除选中。
+/// 选中态：epoch 变化（Reset / LoadNetwork）时由 epoch 唯一 owner 调 [`Selection::clear`] 清除。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Selection {
     target: Option<Target>,
-    epoch: u64,
 }
 
 impl Selection {
@@ -300,12 +299,9 @@ impl Selection {
         self.target = target;
     }
 
-    /// 与当前 epoch 对齐；epoch 变化即清除选中。
-    pub fn sync_epoch(&mut self, epoch: u64) {
-        if epoch != self.epoch {
-            self.target = None;
-            self.epoch = epoch;
-        }
+    /// 清除选中（epoch 转换时由 owner 调用）。
+    pub fn clear(&mut self) {
+        self.target = None;
     }
 }
 
@@ -1434,12 +1430,11 @@ mod tests {
     }
 
     #[test]
-    fn selection_clears_only_when_epoch_changes() {
+    fn selection_clear_empties_only_on_clear() {
         let mut selection = Selection::default();
-        selection.sync_epoch(0);
         selection.select(Some(Target::Vehicle("v1".to_string())));
-        selection.sync_epoch(0);
-        assert_eq!(selection.selected(), Some("v1"), "同一 epoch 保留选中");
+        selection.select(Some(Target::Vehicle("v1".to_string())));
+        assert_eq!(selection.selected(), Some("v1"));
         assert_eq!(
             selection.target(),
             Some(&Target::Vehicle("v1".to_string())),
@@ -1449,8 +1444,9 @@ mod tests {
         selection.select(Some(Target::Road(1)));
         assert_eq!(selection.selected(), None, "selected() 只返回车辆 id");
         assert_eq!(selection.target(), Some(&Target::Road(1)));
-        selection.sync_epoch(1);
-        assert_eq!(selection.target(), None, "epoch 变化清除选中");
+        selection.clear();
+        assert_eq!(selection.target(), None, "clear 清除选中");
+        assert_eq!(selection.selected(), None);
         selection.select(Some(Target::Vehicle("v2".to_string())));
         selection.select(None);
         assert_eq!(selection.selected(), None);

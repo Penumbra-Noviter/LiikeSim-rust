@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1068 | ViewerSession：epoch 作用域查看器状态单一 owner（核心） | 🔄 进行中 | TD-307 / 架构审查 C2（强） | GUI/查看器 |
 | T-1069 | 面板去 epoch 游标 + 过时载荷守卫 + 跨组件复位 | 🔄 进行中 | TD-307 / 架构审查 C2（强） | GUI/查看器 |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
@@ -22,6 +21,12 @@
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 262（2026-12-26）—— C2 查看器 epoch 状态单一 owner（架构审查候选 2）
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1068 | 新增 `gui/src/viewer_session.rs`：`ViewState` 搬入 + `ViewerSession` 单一 owner（events/history/selection/interp/NMV 轨迹），epoch 前进先清派生状态再喂新帧（D1 同 drain 轨迹保留）；`EventLog`/`SeriesHistory`/`Selection`/`FrameInterpolator` 去 epoch 游标改 `clear()`/`reset()`；`GuiApp` 六字段收为 `session`；提交见 `git log --grep T-1068` |
 
 ### 批次 261（2026-12-26）—— C1 画布交互控制器（架构审查候选 1）
 

@@ -6,8 +6,9 @@
 //! - 相邻两帧之间用 `cur + (cur - prev) * alpha` 外推，`alpha = elapsed / interval` clamp 到 `[0, 1]`：
 //!   `alpha = 0` 恰为当前帧原值；`alpha = 1` 为按上一帧间位移预测的下一帧位置。下一帧到达时
 //!   `cur` 变成新帧、`prev` 变成旧 `cur`、`alpha` 归 0 → 画面无缝衔接；
-//! - 暂停（`playing == false`）、`interval <= 0`、`elapsed` 非有限、`seq` 非递增 / 新 epoch → 直接用当前帧
-//!   原值，不做外推（不把停住的画面继续往前推）；
+//! - 暂停（`playing == false`）、`interval <= 0`、`elapsed` 非有限、`seq` 非递增 → 直接用当前帧
+//!   原值，不做外推（不把停住的画面继续往前推）；epoch 转换由 epoch 唯一 owner 调
+//!   [`FrameInterpolator::reset`] 清空，本类型自身不持有 epoch 游标；
 //! - 角度走最短弧；仅两帧都存在的车辆外推；新车 / 非有限字段取 `cur` 原值。
 
 use std::collections::HashMap;
@@ -108,27 +109,30 @@ pub fn interpolate_vehicles(prev: &FrameView, cur: &FrameView, alpha: f64) -> Ve
 pub struct FrameInterpolator {
     prev: Option<Arc<FrameView>>,
     cur: Option<Arc<FrameView>>,
-    cur_epoch: u64,
     cur_seq: Option<u64>,
     received_at: Option<Instant>,
 }
 
 impl FrameInterpolator {
-    /// 记录一帧**被接受**的帧。同 epoch 且 `seq` 严格递增时把旧当前帧提升为 `prev`；
-    /// 非递增 / 新 epoch / 首帧 → `prev = None`（暂停态与重置后不做外推）。
+    /// 记录一帧**被接受**的帧。`seq` 严格递增时把旧当前帧提升为 `prev`；
+    /// 非递增 / 首帧 / `reset()` 后首帧 → `prev = None`（暂停态与重置后不做外推）。
     ///
     /// 高倍速批量步进下 `seq` 跨度可 > 1（seq 是物理步计数、帧是节流后的显示帧）；相邻显示帧之间
     /// 仍可外推，只是每帧位移覆盖多步。
     pub fn on_frame(&mut self, frame: &FrameEnvelope, now: Instant) {
-        let advancing = self.cur_epoch == frame.epoch
-            && self
-                .cur_seq
-                .is_some_and(|last| frame.state.seq > last);
+        let advancing = self.cur_seq.is_some_and(|last| frame.state.seq > last);
         self.prev = if advancing { self.cur.clone() } else { None };
-        self.cur_epoch = frame.epoch;
         self.cur_seq = Some(frame.state.seq);
         self.cur = Some(frame.view.clone());
         self.received_at = Some(now);
+    }
+
+    /// 清空全部帧状态（epoch 转换时由 owner 调用）；之后 [`FrameInterpolator::vehicles_at`] 返回 `None`。
+    pub fn reset(&mut self) {
+        self.prev = None;
+        self.cur = None;
+        self.cur_seq = None;
+        self.received_at = None;
     }
 
     /// 当前应绘制的车辆列表：无帧 → `None`；暂停 / 无前帧 / 非递增 / 到达时刻缺失 → 当前帧原值；
@@ -152,11 +156,6 @@ impl FrameInterpolator {
         let elapsed = now.saturating_duration_since(received_at);
         let alpha = interpolation_alpha(playing, elapsed, interval);
         Some(interpolate_vehicles(prev, cur, alpha))
-    }
-
-    /// 当前帧所属 epoch（诊断用）。
-    pub fn epoch(&self) -> u64 {
-        self.cur_epoch
     }
 
     /// 是否有可用于外推的前帧（诊断用）。
@@ -319,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn interpolator_extrapolates_on_increasing_seq_and_resets_on_epoch_or_non_increasing() {
+    fn interpolator_extrapolates_on_increasing_seq_and_resets_on_reset() {
         let t0 = Instant::now();
         let interval = Duration::from_millis(100);
         let mut interp = FrameInterpolator::default();
@@ -363,9 +362,17 @@ mod tests {
         let v = interp.vehicles_at(t2 + interval * 2, true, interval).expect("有帧");
         assert!((v[0].x - 77.0).abs() < 1e-12);
 
-        // 新 epoch：prev 清空。
-        interp.on_frame(&envelope(1, 0, 5.0), t2 + interval * 2);
-        assert!(!interp.has_previous(), "新 epoch 清前帧");
-        assert_eq!(interp.epoch(), 1);
+        // reset（epoch 转换）：清掉 prev/cur/seq/到达时刻，此后无帧可画。
+        interp.reset();
+        assert!(!interp.has_previous(), "reset 清前帧");
+        assert!(
+            interp.vehicles_at(t2 + interval * 3, true, interval).is_none(),
+            "reset 后无当前帧"
+        );
+        // reset 后的首帧（即使 seq 更小）也不会把 reset 前的帧当 prev。
+        interp.on_frame(&envelope(1, 0, 5.0), t2 + interval * 3);
+        assert!(!interp.has_previous(), "reset 后首帧无前帧");
+        let v = interp.vehicles_at(t2 + interval * 3, true, interval).expect("有帧");
+        assert!((v[0].x - 5.0).abs() < 1e-12);
     }
 }
