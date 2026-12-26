@@ -1,6 +1,6 @@
 # highM 固定限速响应实验
 
-**策略可辨识性实验**见[预注册方案与开发回放](PREREGISTRATION.md)。新场景独立存放，默认场景库保持原样。正式矩阵尚未运行。
+**策略可辨识性实验**见[预注册方案与开发回放](PREREGISTRATION.md)。新场景独立存放，默认场景库保持原样。正式矩阵已于批次 273 运行，结果与独立复核见[FORMAL_RESULTS.md](FORMAL_RESULTS.md)。
 
 [实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr.md#adr-25)
 
