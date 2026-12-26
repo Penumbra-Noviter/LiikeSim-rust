@@ -680,6 +680,36 @@ macro_rules! snapshot_families {
     )+) => {
         $( draft_row! { $row($edit) $(children $($children)+)? { $($fields)+ } } )+
 
+        /// 表族键：与下方 `snapshot_families!` 声明同源生成的类型化族名，调用方传给网关的
+        /// 族集合在编译期受检（拼错不存在的族名无法通过编译）。
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[allow(non_camel_case_types)]
+        enum TableFamily {
+            $($table,)+
+        }
+
+        impl TableFamily {
+            /// 测试用：全部族键（声明顺序）。
+            #[cfg(test)]
+            const ALL: &'static [TableFamily] = &[ $(TableFamily::$table,)+ ];
+
+            /// 测试用：族键对应的声明名。
+            #[cfg(test)]
+            fn name(self) -> &'static str {
+                match self {
+                    $( TableFamily::$table => stringify!($table), )+
+                }
+            }
+
+            /// 声明名 → 族键（仅用于内部 `changed.families` 清单转换；名字由宏生成故恒有匹配）。
+            fn from_name(name: &str) -> Option<TableFamily> {
+                match name {
+                    $( stringify!($table) => Some(TableFamily::$table), )+
+                    _ => None,
+                }
+            }
+        }
+
         // T-956：由 `[ui ...]` 字段表生成只读清单（族名 → 字段名 + 宽度，按声明顺序），
         // 供测试逐项 pin 全部 12 个带 UI 的表族；漏字段/改宽/改序（批次 198 M-Q2a）必红。
         // 无 `[ui]` 的族（`car_routes` / `rsu` / `trunk_line`）不产条目。
@@ -1289,10 +1319,10 @@ macro_rules! snapshot_families {
             }
 
             /// 从当前模型重建列出的表族草稿（无条件；未列出的族原样保留，含其中的未应用编辑）。
-            fn refresh_family_drafts(&mut self, families: &[&'static str]) {
+            fn refresh_family_drafts(&mut self, families: &[TableFamily]) {
                 let model = self.model.clone();
                 $(
-                    if families.contains(&stringify!($table)) {
+                    if families.contains(&TableFamily::$table) {
                         self.$table = snapshot_families!(
                             @from_model $container, $row, model, $dm_acc
                             $(children $dm_child_acc)?
@@ -1800,7 +1830,8 @@ enum CommitPolicy {
     Topology,
     /// 显式整表替换/单值删除：不应用手写草稿；成功后**无条件**从模型重建列出的表族草稿
     /// （不依赖模型前后差分：DTO 相等也覆盖未应用草稿），未列出的族原样保留。
-    DirectOverwrite(&'static [&'static str]),
+    /// 族键取自 `TableFamily` 枚举（与表族声明同源），拼错族名无法编译。
+    DirectOverwrite(&'static [TableFamily]),
 }
 
 /// 写前守卫：哪些未应用草稿会阻止提交。
@@ -1817,7 +1848,7 @@ enum DraftRefresh {
     Lanes,
     RouteBackfill,
     /// 无条件重建列出的表族。
-    Families(&'static [&'static str]),
+    Families(&'static [TableFamily]),
     /// 重建 routes/nodes/lanes 草稿 + 模型实际变化的表族。
     Topology,
 }
@@ -1896,7 +1927,14 @@ impl EditorSession {
             DraftRefresh::Lanes => self.refresh_lane_drafts(),
             DraftRefresh::RouteBackfill => self.backfill_route_drafts(),
             DraftRefresh::Families(families) => self.refresh_family_drafts(families),
-            DraftRefresh::Topology => self.refresh_topology_drafts(&changed.families),
+            DraftRefresh::Topology => {
+                let families: Vec<TableFamily> = changed
+                    .families
+                    .iter()
+                    .filter_map(|name| TableFamily::from_name(name))
+                    .collect();
+                self.refresh_topology_drafts(&families);
+            }
         }
         Ok(Committed { value, changed })
     }
@@ -2052,7 +2090,7 @@ impl EditorSession {
     }
 
     /// 从模型重建路段/节点草稿并刷新车道草稿；仅重建本次模型差分中变化的表族。
-    fn refresh_topology_drafts(&mut self, families: &[&'static str]) {
+    fn refresh_topology_drafts(&mut self, families: &[TableFamily]) {
         self.routes = self
             .model
             .routes()
@@ -2619,7 +2657,7 @@ impl EditorSession {
     }
 
     fn remove_rsu(&mut self) -> Result<(), String> {
-        self.commit_model(CommitPolicy::DirectOverwrite(&["rsu"]), |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&[TableFamily::rsu]), |m| {
             m.remove_rsu()
         })
         .map(|_| ())
@@ -2627,7 +2665,7 @@ impl EditorSession {
 
     /// 删除干线；删除后按模型重建草稿（前面还有有效 `<trunkLine>` 时接任）。
     fn remove_trunk_line(&mut self) -> Result<(), String> {
-        self.commit_model(CommitPolicy::DirectOverwrite(&["trunk_line"]), |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&[TableFamily::trunk_line]), |m| {
             m.remove_trunk_line()
         })
         .map(|_| ())
@@ -2642,7 +2680,7 @@ impl EditorSession {
         }
         let text = std::fs::read_to_string(path)
             .map_err(|err| format!("读取配时 XML 失败 {path:?}: {err}"))?;
-        self.commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
+        self.commit_model(CommitPolicy::DirectOverwrite(&[TableFamily::signal_timings]), |m| {
             m.import_signal_timings_xml(&text)
         })
         .map(|committed| committed.value)
@@ -11110,7 +11148,7 @@ mod tests {
         let s4 = ed4.session.as_mut().unwrap();
         let text = r#"<root><signalTimings><signalTiming nodeId="2" phaseNo="1" phaseName="A" phaseState="GGR" nxtPhaseState="2" phaseDuration="20" offset="1"/><signalTiming nodeId="2" phaseNo="2" phaseName="B" phaseState="GGG" pedPhaseState="r" nxtPhaseState="1" phaseDuration="30" offset="0"/></signalTimings></root>"#;
         let imported = s4
-            .commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
+            .commit_model(CommitPolicy::DirectOverwrite(&[TableFamily::signal_timings]), |m| {
                 m.import_signal_timings_xml(text)
             })
             .expect("导入配时");
@@ -11122,6 +11160,63 @@ mod tests {
         for file in [p, p2, p3, p4] {
             let _ = std::fs::remove_file(file);
         }
+    }
+
+    #[test]
+    fn table_family_all_matches_declaration_order() {
+        let names: Vec<&'static str> = TableFamily::ALL.iter().map(|family| family.name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "nmv",
+                "car_inputs",
+                "capture_points",
+                "signal_timings",
+                "car_routes",
+                "rsu",
+                "greenbelts",
+                "transects",
+                "queue_counters",
+                "expected_speeds",
+                "ped_areas",
+                "ped_inputs",
+                "zebra_crossings",
+                "trunk_line",
+                "drone_routes",
+            ],
+            "TableFamily 与 snapshot_families! 的 15 族声明同源且顺序一致"
+        );
+    }
+
+    #[test]
+    fn typed_family_refresh_rebuilds_only_listed_family_and_keeps_pending_raw_text() {
+        let p = temp_file_with("typed_family_refresh", &cascade_five_families_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.car_inputs[0].volume = "pending-car-input".into();
+            s.signal_timings[0].offset = "99".into();
+            assert_eq!(
+                s.unapplied_table_drafts(),
+                vec!["car_inputs", "signal_timings"]
+            );
+            // 调用方给网关的族集合已类型化：只重建列出的 signal_timings，其他族 pending 原文保留。
+            s.refresh_family_drafts(&[TableFamily::signal_timings]);
+            assert_eq!(s.signal_timings[0].offset, "7", "列出的族按模型重建");
+            assert_eq!(s.model.signal_timings()[0].offset, 7);
+            assert_eq!(
+                s.car_inputs[0].volume, "pending-car-input",
+                "未列出的族草稿原文原样保留"
+            );
+            assert_eq!(s.unapplied_table_drafts(), vec!["car_inputs"]);
+            // 空族集合不改任何草稿。
+            s.signal_timings[0].offset = "88".into();
+            s.refresh_family_drafts(&[]);
+            assert_eq!(s.signal_timings[0].offset, "88");
+            assert_eq!(s.car_inputs[0].volume, "pending-car-input");
+        }
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]
@@ -12019,7 +12114,7 @@ mod tests {
             .session
             .as_mut()
             .unwrap()
-            .commit_model(CommitPolicy::DirectOverwrite(&["signal_timings"]), |m| {
+            .commit_model(CommitPolicy::DirectOverwrite(&[TableFamily::signal_timings]), |m| {
                 m.import_signal_timings_xml(EQUAL_SIGNAL_XML)
             })
             .expect("等值导入");
