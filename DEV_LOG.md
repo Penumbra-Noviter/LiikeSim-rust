@@ -1,5 +1,27 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 271（2026-12-27）—— 复核报告新发现立项 + P0 修复（T-1100 / T-1101）
+
+**立项**：依据外部复核报告（交接 `liikesim-rs-review-followup-20261227002451.md` → `LiikeSim-rs-复核报告.md`，结论快照 `264ef3b`）§1/§6/§7，把新发现 A–I 与同优先级附带项正式登记到 `TO-TICKETS.md`：A→T-1100、B→T-1101、C→T-1102、D→T-1103、E→T-1104、F→T-1105、G→T-1106、H→T-1107、I→T-1108，P1-2 门禁测试名差异/本地 GUI 入口→T-1109、P1-3 过期文档→T-1110；提交 `5696d35`。开工基线 `264ef3b`（工作树干净，`src/sim.rs` SHA256 `3893B21799F2B8E95018842371143EE0BB0CD385595E68F61847E36ED575BCD9` 不变）；本批先交付两个 P0，T-1102–T-1110 留活跃表待后续。
+
+**T-1100 实现**
+- `vsl_vehicle_states` 的 `latched` 按 `wireless_mode()` 穷举：Ideal 读 `vsl_latched`，Phy/PhyMac 复用 `has_phy_vsl_limit`（`phy_vsl` 的 `current_vsl_limit_kmh.is_some()`）；`is_phy()` 语义不变；诊断文档改为 Phy/PhyMac 同一口径。
+- `app_tests` 在 PhyMac 收到/清除两端补公开诊断断言；新增 `vsl_vehicle_state_latched_follows_mode_specific_table`（两表反向状态锁定三模式读表）与 `phy_mac_vsl_downlink_requires_target_and_separates_delivery_from_effect`（无目标无广播/无交付；显式目标 60 km/h 有广播与交付；区外收到只计交付不 latch，区内才生效）。
+- 显式目标/无目标 highM 对照（`LS_WIRELESS_MODE=phy_mac`、dt=0.1 s、默认无线种子）：30/100/300 s 无目标 broadcasts/OBU 交付/latched 车步 = 0/0/0；60 km/h = 30/33/434、100/275/3668、300/850/11735（累计交付与车步口径，不能换算独立车辆数/成功率/服从率；交付 ≠ 生效）。
+- 更正 `benchmarks/wireless/REPORT.md`、`wiki/vsl.md`、`reference/adr.md`：保留无目标 `rx_delivered_obu_vsl=0` 原始结果并标注其前提（探针未设目标），撤回“下行无法成功/VSL 高失效率”的因果归因；REPORT 增显式目标对照表，写明 highM RSU 实际 `txPower=23 dBm`（25 为缺省）与 `rx_sir_fail` 为混合计数。
+- 主库 lib 1130→1132（新增 2 条，测试清单机械同步）；提交 `3770943`；变更量 +133/−29（含文档/机械标记）。
+
+**T-1101 实现**
+- `ResultStats::observe` 的静态表重建抽成 `sync_static_tables`；新增 `ResultStats::refresh_static_tables`（`pub(crate)`）与 `ResultRecorder::refresh_static_tables`（pub）：只按信号指纹刷新 `StaticTables`，不追加样本、不推进 `steps`，首次观察前不建表；`observe` 保持首建/重建原行为。
+- GUI `WorkerCore::apply_control` 成功路径按锁序 sim→recorder 刷新；`result_snapshot` 读快照前再按指纹刷新；失败不刷新、保留旧表。
+- 新增 `paused_signal_timing_change_refreshes_snapshot_without_recording`：暂停态推进 2.0 s 后改节点 1 相位 1 的 20→30 s，不步进即见周期 50（节点 3 保持 40）；周期图末点与周期 CSV 标签均为 50s；轨迹/队列行数、`steps`、`stop_times`、`exit_records` 不变；0 秒失败控制后仍保持 50。
+- GUI 398→399 passed；提交 `73672a3`；变更量 +146/−8。
+
+**否证与口径**
+- 修前必红：T-1100 模式表测试在旧实现红（PhyMac 读错 `vsl_latched`，left true / right false），无目标/交付生效测试红（区内交付后公开 `latched=false`）；T-1101 新测试在旧实现红（节点 1 周期 left `Some(40)` / right `Some(50)`）。
+- 反例覆盖：三模式两表反向；无目标/显式目标/区外/区内；暂停态改配时成功/失败、未改路口、无新样本；图表与周期 CSV 同源。
+- 验证：main lib 1132 passed；GUI 399 passed；Python unittest 155 passed；`python scripts/doc_sync.py --check` 通过；收尾 `python tools/gate.py --full`：**14/14 PASS**（tests passed 1140 = lib 1132 + main 7 + traj_diag 1；warnings 0；G1 `447232A8…0EAB` / 89,437,420 B 不变；proto_smoke 211/211；corpora 7/7；bands 7 项进带；LS_* 42；deps 空；api_surface PASS）。
+
 ## 批次 270 第四批（2026-12-26）—— 消费 TD-330 ~ TD-333：完善界面反馈与恢复
 
 基线 `48b6681`；提交 `0ae209e`（T-1096）/ `a77b9bd`（T-1097）/ `2571101`（T-1098）/ `93cabc5`（T-1099）。
