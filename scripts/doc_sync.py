@@ -145,6 +145,8 @@ DOCS = (
     "devlog/2026-12-batches227-224.md",
     "devlog/2026-12-batches228-227.md",
     "devlog/2026-12-batches230-229.md",
+    # devlog/ 批次分卷（2026-12-26 批次 266 收尾滚动：DEV_LOG 批次 265–232）
+    "devlog/2026-12-batches265-232.md",
     "devlog/2026-12-techdebt-rolled.md",
     "devlog/2026-12-tickets-batch141.md",
     "devlog/2026-12-tickets-batch142.md",
