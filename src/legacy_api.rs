@@ -143,8 +143,12 @@ pub fn dispatch(func: &str, params: &Value, state: &ServerState) -> Option<Strin
 /// **协议保真（源码 `CommunicationInterface.java:31-37` +
 /// `RSUAppLayer.java:67-102` + `ReceivedBsmRecord.java:14,41-56`）**：
 /// - `rsuId` 未知/停用 ⇒ 原版错误串 `RSU does not exist or is inactive: {id}`；
-/// - `afterSequence` 越界（负值或 > 已发出的最后一条）⇒ 原版错误串
+/// - `afterSequence` 越界（截断后 < 0 或 > 已发出的最后一条）⇒ 原版错误串
 ///   `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；
+/// - `afterSequence` 数值转换与 Java `Number.longValue()` 同口径（`ClientRequest.java:276`）：
+///   JSON 数字经 Gson 解析为 `Double` 后**向零截断**，再交 `RSUAppLayer.java:68` 判界
+///   （在线双端实测：`-0.5`/`0`/`0.5` → 0 合法；`-1.5` → −1 越界；`末号+0.5` → 末号合法；
+///   `末号+1` → 越界）⇒ 非负有限浮点先截为整数，再查 `0..=last_bsm_sequence`；
 /// - `attributes` 缺失/null/空列表 ⇒ 全字段；非列表 ⇒ `attributes不是列表类型`；
 ///   成员非字符串 ⇒ `attributes中包含非字符串类型`；未知属性 ⇒ `未知BSM属性：{a}`；
 /// - `firstAvailableSequence` / `truncated` 按缓存头算（不再恒 1 / 恒 false）。
@@ -183,7 +187,16 @@ fn handle_get_bsms(params: &serde_json::Value, state: &ServerState) -> String {
             None => match v.as_u64() {
                 Some(n) => n,
                 None => match v.as_f64() {
-                    Some(f) if f.is_finite() && f >= 0.0 => f as u64,
+                    // Java `Number.longValue()`：浮点向零截断（`-0.5`→0 合法、`-1.5`→−1 越界），
+                    // 截断后由下面的 `after > last_bsm_sequence()` 判上界。
+                    Some(f) if f.is_finite() => {
+                        let truncated = f as i64;
+                        if truncated < 0 {
+                            return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
+                                .to_string();
+                        }
+                        truncated as u64
+                    }
                     _ => {
                         return "Invalid BSM cursor; reset afterSequence to 0 for a new simulation"
                             .to_string();
@@ -687,6 +700,61 @@ mod tests {
         assert!(last["messages"].as_array().unwrap().is_empty());
         assert_eq!(last["nextSequence"], 10);
         assert_eq!(last["truncated"], false);
+    }
+
+    /// 小数游标双端样本：原版在线（`lastSequence=65`）实测 `-0.5`/`0`/`0.5` 经 Gson 解析为
+    /// `Double` 后 `longValue()` 向零截断为 0 且合法（返回全部 65 条）；`-1.5` 截为 −1 越界；
+    /// `末号+0.5` 截为末号合法（空批次）；`末号+1` 越界。本实现按同一转换政策锁住六组样本。
+    #[test]
+    fn bsm_cursor_fractional_samples_follow_java_longvalue_truncation() {
+        let (state, _tmp) = state_and_dir(net_with_rsu_and_accel_lane());
+        {
+            let mut sim = state.test_sim();
+            sim.seed_bsms((5..=10u64).map(bsm));
+            sim.set_bsm_seq_cursor(10, 5);
+        }
+        let cursor_error = "Invalid BSM cursor; reset afterSequence to 0 for a new simulation";
+        let ask_cursor = |cursor: &str| {
+            ask(
+                &state,
+                "getRsuReceivedBsms",
+                &format!(r#"{{"rsuId":"RSU_1","afterSequence":{cursor}}}"#),
+            )
+            .expect("legacy 认领")
+        };
+        for bad in ["-1.5", "-1"] {
+            assert_eq!(
+                ask_cursor(bad),
+                cursor_error,
+                "afterSequence={bad} 向零截断后为负，必须越界报错"
+            );
+        }
+        let zero = bsm_response(&state, 0);
+        for accepted_zero in ["-0.5", "0", "0.5"] {
+            let got = ask_cursor(accepted_zero);
+            let parsed: Value = serde_json::from_str(&got).expect("合法游标返回 JSON");
+            assert_eq!(
+                parsed, zero,
+                "afterSequence={accepted_zero} 应向零截断为 0（与 0 样本同结果）"
+            );
+            assert_eq!(parsed["messages"].as_array().expect("messages").len(), 6);
+            assert_eq!(parsed["truncated"], true);
+        }
+        let last = bsm_response(&state, 10);
+        for accepted_last in ["10", "10.5"] {
+            let got = ask_cursor(accepted_last);
+            let parsed: Value = serde_json::from_str(&got).expect("合法游标返回 JSON");
+            assert_eq!(parsed, last, "afterSequence={accepted_last} 应截断为末号 10");
+            assert!(parsed["messages"].as_array().expect("messages").is_empty());
+            assert_eq!(parsed["nextSequence"], 10);
+        }
+        for bad in ["11", "11.0"] {
+            assert_eq!(
+                ask_cursor(bad),
+                cursor_error,
+                "afterSequence={bad} 超过末号必须报错"
+            );
+        }
     }
 
     /// 1999 / 2000 / 2001 条未读都在单次响应里全部返回，游标到最新；

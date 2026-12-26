@@ -34,8 +34,11 @@ T-128H 起族路由由族表派生、无手写路由表）：**族表合计 68 �
 > `RSUAppLayer.java:67-102` + `CommunicationInterface.java:31-37`）**：11 项属性（`sequence` / `vehicleId` /
 > `generationTimeSeconds` / `receiveTimeSeconds` / `x` / `y` / `vxMs` / `vyMs` / `speedMs` / `headingRad` /
 > `accelerationMs2`）；`attributes` 非列表 ⇒ `attributes不是列表类型`、未知键 ⇒ `未知BSM属性：{a}`；
-> `rsuId` 未知/停用 ⇒ `RSU does not exist or is inactive: {id}`；`afterSequence` 越界（> 已发出最后一条）⇒
-> `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；`firstAvailableSequence` = 缓存头、
+> `rsuId` 未知/停用 ⇒ `RSU does not exist or is inactive: {id}`；`afterSequence` 越界（截断后 < 0 或 > 已发出最后一条）⇒
+> `Invalid BSM cursor; reset afterSequence to 0 for a new simulation`；`afterSequence` 数值转换按原版
+> `ClientRequest.java:276` 的 `Number.longValue()`（Gson 把 JSON 数字解析为 `Double`）：浮点向零截断后再判界
+> ⇒ `-0.5`/`0`/`0.5` 截为 0 合法、`-1.5` 截为 −1 越界、`末号+0.5` 合法、`末号+1` 越界；
+> `firstAvailableSequence` = 缓存头、
 > `truncated` = `afterSequence < firstSequence − 1`。`vxMs/vyMs/headingRad` 由**链速 × 车道纵向角**派生
 > （原版是帧间位移差分）、`speedMs` = 链速 ⇒ 已知差异 `PROJECT_REFERENCE.md` §4 **#65**。
 >
