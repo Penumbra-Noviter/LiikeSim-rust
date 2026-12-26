@@ -38,6 +38,15 @@ impl Light {
             Light::Green => "green",
         }
     }
+
+    /// 显示名 → 灯色：按 [`Light::display_name`] 反查三个灯色值，不维护第二份字面量表。
+    ///
+    /// 改名 `display_name` 会同步改变可识别的显示名（GUI 灯色映射也经此函数消费 `Light` 类型）。
+    pub fn from_display_name(name: &str) -> Option<Light> {
+        [Light::Red, Light::Yellow, Light::Green]
+            .into_iter()
+            .find(|light| light.display_name() == name)
+    }
 }
 
 /// 单个相位（对应一条 `<signalTiming>`）。
@@ -991,6 +1000,22 @@ mod tests {
         assert_eq!(Light::Red.display_name(), "red");
         assert_eq!(Light::Yellow.display_name(), "yellow");
         assert_eq!(Light::Green.display_name(), "green");
+    }
+
+    /// `Light::from_display_name` 是 `display_name` 的反向查找（同一 owner，无第二份字面量）。
+    #[test]
+    fn light_from_display_name_round_trips_and_rejects_unknown() {
+        for light in [Light::Red, Light::Yellow, Light::Green] {
+            assert_eq!(
+                Light::from_display_name(light.display_name()),
+                Some(light),
+                "{} 必须能按显示名反查回原灯色",
+                light.display_name()
+            );
+        }
+        for bad in ["RED", "Yellow", "", "off", "amber"] {
+            assert_eq!(Light::from_display_name(bad), None, "未知显示名 {bad:?}");
+        }
     }
 
     // ---------------- 构型（共识 §4.1） ----------------

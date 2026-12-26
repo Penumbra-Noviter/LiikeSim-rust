@@ -5110,7 +5110,8 @@ pub(crate) fn phase_state_light(state: &str, link_index: i32) -> Option<&'static
 
 /// PhaseState 灯头只读预览：按同节点 connector 的 `linkIndex` 升序取 `phaseState` 对应字符。
 ///
-/// 越界灯位跳过；串内未识别字符（非 `G`/`Y`/`R`）按既有展示口径记为 `"off"`。
+/// 非正灯位号、越界灯位跳过（循环内显式 `checked_sub` + `try_from` 守卫，不依赖上游过滤）；
+/// 串内未识别字符（非 `G`/`Y`/`R`）按既有展示口径记为 `"off"`。
 pub(crate) fn phase_state_preview(
     model: &liikesim_rs::network_edit::NetworkEditModel,
     timing: &SignalTimingRow,
@@ -5121,7 +5122,7 @@ pub(crate) fn phase_state_preview(
     let mut links: Vec<i32> = model
         .connectors()
         .iter()
-        .filter(|conn| conn.node_id == node_id && conn.link_index > 0)
+        .filter(|conn| conn.node_id == node_id)
         .map(|conn| conn.link_index)
         .collect();
     links.sort_unstable();
@@ -5129,7 +5130,14 @@ pub(crate) fn phase_state_preview(
     let chars: Vec<char> = timing.phase_state.chars().collect();
     let mut out = Vec::new();
     for link in links {
-        if chars.get((link - 1) as usize).is_none() {
+        // 显式守卫：非正/转换失败/越界都在本函数内跳过，不依赖上游 `link_index > 0` 过滤。
+        let Some(index) = link
+            .checked_sub(1)
+            .and_then(|value| usize::try_from(value).ok())
+        else {
+            continue;
+        };
+        if chars.get(index).is_none() {
             continue;
         }
         let color = phase_state_light(&timing.phase_state, link).unwrap_or("off");
@@ -10897,6 +10905,33 @@ mod tests {
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "red")]);
         timing.phase_state = "Gx".into();
         assert_eq!(phase_state_preview(&model, &timing), vec![(1, "green"), (2, "off")]);
+    }
+
+    /// 越界/非正 `linkIndex` 在 preview 内显式跳过（不依赖上游过滤不变量），合法灯位口径不变。
+    #[test]
+    fn phase_state_preview_skips_nonpositive_links_with_explicit_guard() {
+        let xml = r#"<root><connectors>
+            <connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="0" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+            <connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="-1" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+            <connector nodeId="2" fromEdge="1" fromLane="1" toEdge="2" toLane="1" linkIndex="2" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+            <connector nodeId="2" fromEdge="2" fromLane="1" toEdge="3" toLane="1" linkIndex="1" length="1" shape="[0,0][0,0][0,0][0,0]"/>
+        </connectors></root>"#;
+        let model = NetworkEditModel::from_text(xml).expect("connectors fixture");
+        let timing = SignalTimingRow {
+            node_id: "2".into(),
+            phase_no: "1".into(),
+            phase_name: "p".into(),
+            phase_state: "GR".into(),
+            ped_phase_state: String::new(),
+            next_phase: "1".into(),
+            phase_duration: "10".into(),
+            offset: "0".into(),
+        };
+        assert_eq!(
+            phase_state_preview(&model, &timing),
+            vec![(1, "green"), (2, "red")],
+            "0/-1 灯位跳过；合法灯位排序/颜色不变"
+        );
     }
 
     #[test]

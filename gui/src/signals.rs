@@ -13,6 +13,7 @@
 
 use eframe::egui::{self, Color32};
 
+use liikesim_rs::signal::Light;
 use liikesim_rs::sim::view::{FrameView, StaticView};
 
 /// 红灯色。
@@ -24,13 +25,14 @@ pub const LIGHT_GREEN: Color32 = Color32::from_rgb(76, 217, 100);
 /// 未知灯色 / 占位色。
 pub const LIGHT_UNKNOWN: Color32 = Color32::from_rgb(140, 146, 156);
 
-/// 灯色串 → 颜色；未知串回退 [`LIGHT_UNKNOWN`]。
+/// 灯色串 → 颜色：经 `Light::from_display_name` 消费 `Light` 类型（显示名唯一 owner 在
+/// `src/signal.rs`），未知串回退 [`LIGHT_UNKNOWN`]。
 pub fn light_color(light: &str) -> Color32 {
-    match light {
-        "red" => LIGHT_RED,
-        "yellow" => LIGHT_YELLOW,
-        "green" => LIGHT_GREEN,
-        _ => LIGHT_UNKNOWN,
+    match Light::from_display_name(light) {
+        Some(Light::Red) => LIGHT_RED,
+        Some(Light::Yellow) => LIGHT_YELLOW,
+        Some(Light::Green) => LIGHT_GREEN,
+        None => LIGHT_UNKNOWN,
     }
 }
 
@@ -370,6 +372,25 @@ mod tests {
         assert_eq!(light_color(""), LIGHT_UNKNOWN);
         assert_ne!(LIGHT_RED, LIGHT_GREEN);
         assert_ne!(LIGHT_YELLOW, LIGHT_GREEN);
+    }
+
+    /// 灯色映射经 `Light::from_display_name` 单一 owner：改 `display_name` 时颜色跟随，
+    /// 不再有第二套字面量表。
+    #[test]
+    fn light_color_follows_light_display_names() {
+        for (light, expected) in [
+            (Light::Red, LIGHT_RED),
+            (Light::Yellow, LIGHT_YELLOW),
+            (Light::Green, LIGHT_GREEN),
+        ] {
+            assert_eq!(
+                light_color(light.display_name()),
+                expected,
+                "{} 必须映射到既有调色板",
+                light.display_name()
+            );
+        }
+        assert_eq!(light_color("amber"), LIGHT_UNKNOWN);
     }
 
     #[test]
