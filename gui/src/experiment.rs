@@ -338,21 +338,42 @@ impl ExperimentConfig {
         self.demands.len() * self.speeds.len() * self.seeds.len() * self.repeats.max(1) as usize
     }
 
-    /// 本地校验；输出中文错误串，不触碰文件系统。
+    /// 当前地图路径以 `base_dir`（GUI 进程当前目录）为基准解析为绝对路径；空串返回 `None`。
+    /// 计划里写统一写这份绝对路径，子进程切 cwd 后仍读取 GUI 校验的同一份字节。
+    fn net_path_in(&self, base_dir: &Path) -> Option<PathBuf> {
+        let raw = self.net_path.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let path = Path::new(raw);
+        Some(if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            base_dir.join(path)
+        })
+    }
+
+    /// 本地校验；输出中文错误串。相对路网路径按当前工作目录解析。
     pub fn validate(&self) -> Result<(), String> {
+        let base_dir = std::env::current_dir()
+            .map_err(|err| format!("无法确定当前工作目录：{err}"))?;
+        self.validate_in(&base_dir)
+    }
+
+    /// [`Self::validate`] 的实现：相对路网路径以 `base_dir` 为基准解析与校验。
+    fn validate_in(&self, base_dir: &Path) -> Result<(), String> {
         let defaults = plan_defaults();
         let scenario_mode = !self.scenario_id.trim().is_empty();
-        let net_path = self.net_path.trim();
-        if scenario_mode && !net_path.is_empty() {
+        let raw_net_path = self.net_path.trim();
+        if scenario_mode && !raw_net_path.is_empty() {
             return Err("多场景模式与当前地图 net_path 不能同时设置".into());
         }
         if scenario_mode && find_scenario(&self.scenario_id).is_none() {
             return Err(format!("未知场景 id：{}", self.scenario_id));
         }
-        if !net_path.is_empty() {
-            let path = Path::new(net_path);
+        if let Some(path) = self.net_path_in(base_dir) {
             if !path.is_file() {
-                return Err(format!("当前地图不存在：{net_path}"));
+                return Err(format!("当前地图不存在：{raw_net_path}"));
             }
             if self.demands != vec![100] {
                 return Err("当前地图实验只允许需求倍率 100%（不猜测 carInput 容量）".into());
@@ -417,6 +438,12 @@ impl ExperimentConfig {
 
     /// 与 `benchmarks/vsl/sweep.py::load_plan` 同字段的计划 JSON。
     pub fn plan_json(&self, experiment_id: &str) -> Value {
+        let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        self.plan_json_in(experiment_id, &base_dir)
+    }
+
+    /// [`Self::plan_json`] 的实现：`net_path` 写成绝对路径，与 GUI 校验对象一致。
+    fn plan_json_in(&self, experiment_id: &str, base_dir: &Path) -> Value {
         let defaults = plan_defaults();
         let mut plan = json!({
             "schema_version": defaults.schema_version,
@@ -434,8 +461,8 @@ impl ExperimentConfig {
             plan["demands"] = json!(self.demands);
             plan["seeds"] = json!(self.seeds);
             plan["demand_seed"] = json!(self.demand_seed);
-            if !self.net_path.trim().is_empty() {
-                plan["net_path"] = json!(self.net_path.trim());
+            if let Some(path) = self.net_path_in(base_dir) {
+                plan["net_path"] = json!(path.to_string_lossy());
             }
         }
         plan

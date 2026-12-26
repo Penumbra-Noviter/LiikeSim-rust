@@ -99,6 +99,34 @@ class TestSweep(TestCase):
                 self.assertTrue((Path(tmp) / "out" / "progress.jsonl").is_file())
                 self.assertEqual({t["client_seed"] for t in manifest["tasks"]}, {42})
 
+    def test_plan_absolute_net_path_copies_same_bytes_as_gui_validated(self) -> None:
+        """Absolute plan.net_path is read independently of cwd and copied verbatim."""
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            gui_dir = base / "gui"
+            other_dir = base / "repo"
+            gui_dir.mkdir()
+            other_dir.mkdir()
+            gui_net = gui_dir / "same.xml"
+            gui_net.write_bytes(_fixture())
+            other_net = other_dir / "same.xml"
+            other_net.write_bytes(base64.b64encode(b'<root><route volume="999"/></root>'))
+            plan = _plan(net_path=str(gui_net.resolve()))
+            plan_path = base / "plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf8")
+            out = base / "out"
+            args = ["sweep", "--out", str(out), "--jobs", "1", "--plan", str(plan_path)]
+            for flag in ("--exe", "--python", "--trainer", "--net"):
+                args.extend([flag, str(other_net)])
+            args.extend(["--simulator-dir", str(base)])
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
+                self.assertEqual(sweep.main(), 0)
+                self.assertEqual(run.call_count, 1)
+            self.assertEqual((out / "current.xml").read_bytes(), gui_net.read_bytes())
+            self.assertNotEqual((out / "current.xml").read_bytes(), other_net.read_bytes())
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+            self.assertEqual(manifest["plan"]["net_path"], str(gui_net.resolve()))
+
     def test_attempt_root_plan_with_fresh_data_subdir(self) -> None:
         """GUI keeps plan.json in the attempt root and gives sweep an uncreated data/ dir."""
         with TemporaryDirectory() as tmp:

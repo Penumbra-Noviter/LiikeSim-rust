@@ -147,8 +147,46 @@
     let _ = std::fs::remove_file(path);
 }
 
-#[test]
-fn config_task_count_plan_and_validation() {
+    /// 相对 `net_path` 必须在 GUI 当前目录解析成绝对路径写入计划：子进程切到仓库根后
+    /// 仍读取 GUI 校验的同一份字节，不会命中仓库根下同名异内容的路网。
+    #[test]
+    fn current_map_relative_path_is_absolute_in_plan_and_matches_gui_validation() {
+        let dir = std::env::temp_dir().join(format!("liikesim_relative_net_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gui_cwd = dir.join("gui");
+        let repo_cwd = dir.join("repo");
+        std::fs::create_dir_all(&gui_cwd).unwrap();
+        std::fs::create_dir_all(&repo_cwd).unwrap();
+        let gui_bytes = b"<root><!-- gui validated --></root>";
+        let repo_bytes = b"<root><!-- repo other --></root>";
+        std::fs::write(gui_cwd.join("same.xml"), gui_bytes).unwrap();
+        std::fs::write(repo_cwd.join("same.xml"), repo_bytes).unwrap();
+
+        let mut config = ExperimentConfig::default();
+        config.demands = vec![100];
+        config.net_path = "same.xml".into();
+        assert!(config.validate_in(&gui_cwd).is_ok());
+        let plan = config.plan_json_in("exp", &gui_cwd);
+        let net = plan["net_path"].as_str().expect("计划必须带 net_path");
+        assert!(
+            Path::new(net).is_absolute(),
+            "相对路径必须解析成绝对路径再入计划：{net}"
+        );
+        assert_eq!(std::fs::read(net).unwrap(), gui_bytes);
+        assert_ne!(std::fs::read(repo_cwd.join("same.xml")).unwrap(), gui_bytes);
+
+        let mut missing = config.clone();
+        missing.net_path = "only-in-repo.xml".into();
+        std::fs::write(repo_cwd.join("only-in-repo.xml"), repo_bytes).unwrap();
+        assert!(
+            missing.validate_in(&gui_cwd).is_err(),
+            "GUI 目录没有的文件不得因仓库根存在同名文件而通过校验"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_task_count_plan_and_validation() {
         let config = ExperimentConfig::default();
         assert_eq!(config.task_count(), 54);
         config.validate().unwrap();
