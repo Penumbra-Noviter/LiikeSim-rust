@@ -1,5 +1,25 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 271 第二批（2026-12-27）—— 复核报告 P1-1：场景需求种子 + 导出回执（T-1102 / T-1103）
+
+基线 `33ca728`（复核报告已入库 `5453391`）；提交 `e8d5cfd`（T-1102）/ `3628a05`（T-1103）。
+
+**T-1102 实现**
+- `ExperimentConfig::validate_in` 的 `demand_seed` 校验只保留在 `!scenario_mode` 分支：场景模式不校验不进入计划的需求种子，空值与非法残留都不阻断；`plan_json_in` 场景分支继续不写 `demand_seed`/`seeds`/`demands`，场景启动计划不受影响。
+- UI 在场景模式禁用「需求种子」输入框（不参与计划）。
+- 新增 `scenario_mode_ignores_form_demand_seed_and_switching_back_rejects_it`：空值/非法残留均通过且计划与默认相同、`build_launch` 不含 `demand_seed`；切回普通需求模式后空值与非法值仍拒绝；合法 `default` 与 `0` 计划保留区别。
+- 修前必红（旧实现对空 `demand_seed` 报需求种子错误）；GUI 399→400。
+
+**T-1103 实现**
+- `ResultsPanel::set_export_result`：底层协议文本为 `SUCCESS_TEXT` 时按回执计数显示——有文件无失败「成功」、有文件且有失败「部分成功」、无文件有失败「全部失败」，并附本次新增文件/失败明细；非协议成功串（过期快照拒绝原因等）只显示原文，不叠加成功或未新增文件。
+- `WorkerEvent::ExportResult.message` 保留底层协议文本（非过期时恒为 R1 成功串），socket `showSimulationResult` 的 R1 成功串不变；`files` 文档改为实际契约（回执写入顺序：队列、轨迹；目录为相对时保留相对），删除「按名字升序绝对路径」的未实现声明。
+- 新增 `export_result_status_reflects_receipt_and_stale_message_stays_separate` 覆盖成功/部分/全败/过期快照；全败不出现成功标题。
+- 修前必红（GUI 文本仍以「显示仿真结果成功」开头）；GUI 400→401。
+
+**否证与口径**
+- 反例覆盖：场景模式空/非法需求种子与计划一致性、切回需求模式后拒绝、`default` vs `0`；导出成功/部分/全败/过期快照与协议文本保留。
+- 验证：GUI 401 passed；main lib 1133 passed；Python unittest 155 passed；`doc_sync --check` 通过；收尾 `python tools/gate.py --full`：**14/14 PASS**（tests passed 1141 = lib 1133 + main 7 + traj_diag 1；warnings 0；G1 `447232A8…0EAB` / 89,437,420 B 不变；proto_smoke 211/211；corpora 7/7；bands 7 项进带；LS_* 42；deps 空；api_surface PASS）。
+
 ## 批次 271（2026-12-27）—— 复核报告新发现立项 + P0 修复（T-1100 / T-1101）
 
 **立项**：依据复核报告 `research/LiikeSim-rs-复核报告.md`（结论快照 `264ef3b`）§1/§6/§7，把新发现 A–I 与同优先级附带项正式登记到 `TO-TICKETS.md`：A→T-1100、B→T-1101、C→T-1102、D→T-1103、E→T-1104、F→T-1105、G→T-1106、H→T-1107、I→T-1108，P1-2 门禁测试名差异/本地 GUI 入口→T-1109、P1-3 过期文档→T-1110；提交 `5696d35`。开工基线 `264ef3b`（工作树干净，`src/sim.rs` SHA256 `3893B21799F2B8E95018842371143EE0BB0CD385595E68F61847E36ED575BCD9` 不变）；本批先交付两个 P0，T-1102–T-1110 留活跃表待后续。
