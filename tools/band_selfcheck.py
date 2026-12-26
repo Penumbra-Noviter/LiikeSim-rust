@@ -50,7 +50,9 @@ def main(argv=None) -> int:
             out.append(f"[FAIL] {name:20s} {mode}  原版 = 缺值  带 = {band}")
             continue
         ok = ra.verdict(name, v) == "✓"
-        out.append(f"[{'OK' if ok else 'FAIL'}] {name:20s} {mode}  原版 = {v:g}  带 = {band}")
+        out.append(
+            f"[{'OK' if ok else 'FAIL'}] {name:20s} {mode}  原版 = {ra.format_value(name, v)}  带 = {band}"
+        )
     bad = [ln for ln in out if ln.startswith("[FAIL]")]
 
     print(f"原版轨迹：{path}")

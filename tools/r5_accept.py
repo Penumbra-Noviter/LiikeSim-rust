@@ -90,7 +90,7 @@ def metrics(path: Path) -> dict:
         if "error" in st:
             raise SystemExit(f"{path}: {st['error']}")
         st.pop("series", None)
-    both["inject_edge1"] = round(injection(rows), 3)
+    both["inject_edge1"] = injection(rows)
     return both
 
 
@@ -116,6 +116,15 @@ def verdict(name: str, value: float | None) -> str:
     if hi is not None and value > hi:
         return "✗"
     return "✓"
+
+
+def format_value(name: str, value: float | None) -> str:
+    """Display-only formatting: injection rate is shown at 3 decimals, never judged rounded."""
+    if value is None:
+        return "-"
+    if name == "inject_edge1":
+        return f"{round(value, 3):g}"
+    return f"{value:g}"
 
 
 def bands_fingerprint() -> str:
@@ -183,8 +192,14 @@ def main(argv=None) -> int:
                 cells.append(f"{'-':>22s}")
                 continue
             raw_col, raw_geo = pick(st, name, "col"), pick(st, name, "geo")
-            both = f"[{raw_col:g}|{raw_geo:g}]" if raw_col is not None and raw_geo is not None else ""
-            cells.append(f"{f'{v:g} {verdict(name, v)} {both}':>22s}")
+            both = (
+                f"[{format_value(name, raw_col)}|{format_value(name, raw_geo)}]"
+                if raw_col is not None and raw_geo is not None
+                else ""
+            )
+            cells.append(
+                f"{f'{format_value(name, v)} {verdict(name, v)} {both}':>22s}"
+            )
         print(f"{name:20s} {tgt:>16s} {('geo' if args.geometry else METRIC_COHORT.get(name, 'col')):>4s} "
               + " ".join(cells))
 

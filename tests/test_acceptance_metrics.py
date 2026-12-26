@@ -73,3 +73,25 @@ class TestAcceptanceVerdicts(TestCase):
         self.assertEqual(rc, 0, out)
         self.assertNotIn("[FAIL]", out)
         self.assertIn("全部进带", out)
+
+    def test_injection_uses_raw_rate_for_band_and_rounds_only_for_display(self) -> None:
+        """2042 vehicles over 3300 s fail; 2043 pass; display rounds to 3 decimals."""
+        def rows(count: int) -> list[tuple]:
+            return [(300.0, f"v{i}", 0.0, 0.0, 0.0, 0, 1) for i in range(count)]
+
+        raw_2042 = ra.injection(rows(2042))
+        raw_2043 = ra.injection(rows(2043))
+        self.assertLess(raw_2042, 0.619)
+        self.assertGreater(raw_2043, 0.619)
+        self.assertEqual(ra.TARGETS["inject_edge1"], (0.619, None, "veh/s"))
+        self.assertEqual(ra.verdict("inject_edge1", raw_2042), "✗")
+        self.assertEqual(ra.verdict("inject_edge1", raw_2043), "✓")
+        self.assertEqual(ra.format_value("inject_edge1", raw_2042), "0.619")
+        self.assertEqual(ra.format_value("inject_edge1", raw_2043), "0.619")
+        self.assertEqual(ra.format_value("merge_speed_ms", 11.0), "11")
+        with patch.object(ra, "load", return_value=rows(2043)), patch.object(
+            ra, "analyse_dual", return_value={"col": {}, "geo": {}}
+        ):
+            st = ra.metrics(Path("x.csv"))
+        self.assertEqual(st["inject_edge1"], raw_2043, "metrics 必须保留原始注入率")
+        self.assertNotEqual(st["inject_edge1"], round(raw_2043, 3))
