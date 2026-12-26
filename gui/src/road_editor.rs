@@ -4316,9 +4316,21 @@ impl RoadEditor {
                     EditorCloseIntent::HidePanel => {
                         // 放弃修改 ⇒ 回到「打开时的磁盘状态」：`reload` 重建会话（干净、双栈皆空）
                         // 并经 `open_path` 置待写标记，随后的落盘判据（干净且双栈空 ⇒ 删除）会把
-                        // 旧快照文件清掉。
-                        let _ = self.reload();
-                        Some(EditorCloseOutcome::HidePanel { reload: None })
+                        // 旧快照文件清掉。重载失败时保留可恢复草稿并显式报错，不得宣告放弃成功。
+                        let source = self.session.as_ref().map(|s| s.path.clone());
+                        match self.reload() {
+                            Ok(()) => Some(EditorCloseOutcome::HidePanel { reload: None }),
+                            Err(err) => {
+                                self.error = Some(match source {
+                                    Some(path) => format!(
+                                        "放弃修改失败：无法重新载入 {}：{err}",
+                                        path.display()
+                                    ),
+                                    None => format!("放弃修改失败：{err}"),
+                                });
+                                None
+                            }
+                        }
                     }
                     EditorCloseIntent::ExitApp => {
                         // ADR-19 失败处置：Discard 的语义是「丢弃未保存修改」⇒ 退出后不该再恢复
@@ -10551,6 +10563,63 @@ mod tests {
         let mut fresh = RoadEditor::default();
         fresh.set_session_file(&file);
         assert_eq!(fresh.restore_default(), RestoreOutcome::None);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_file(net);
+    }
+
+    #[test]
+    fn discard_hide_panel_reload_failure_keeps_dirty_draft_and_reports_error() {
+        let net = temp_file_with("discard_fail_net", &multi_lane_xml());
+        let dir = temp_dir("discard_fail");
+        let file = dir.join("editor_session.json");
+        let mut ed = RoadEditor::default();
+        ed.set_session_file(&file);
+        ed.open_path(&net).unwrap();
+        {
+            let s = ed.session.as_mut().unwrap();
+            s.routes[0].name = "未保存草稿".into();
+            s.draft_dirty = true;
+        }
+        ed.persist_default().unwrap();
+        let draft_diff = ed.diff_lines();
+        assert!(!draft_diff.is_empty());
+        let moved = net.with_extension("moved");
+        std::fs::rename(&net, &moved).unwrap();
+
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        assert!(
+            ed.resolve_close(EditorCloseChoice::Discard).is_none(),
+            "重载失败不得宣告放弃成功"
+        );
+        assert!(ed.close_intent().is_none());
+        let err = ed.error.as_deref().expect("必须显式提示失败");
+        assert!(
+            err.contains("放弃修改失败") && err.contains("重新载入"),
+            "{err}"
+        );
+        assert!(ed.dirty(), "失败后保留可恢复草稿");
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "未保存草稿");
+        assert_eq!(ed.diff_lines(), draft_diff, "完整保留未保存差异");
+        assert!(file.is_file(), "失败时不得删除已落盘的会话快照");
+
+        // 源文件恢复后正常放弃：回到磁盘基线、清理旧快照，重开不恢复旧草稿。
+        std::fs::rename(&moved, &net).unwrap();
+        assert!(!ed.request_close(EditorCloseIntent::HidePanel));
+        assert_eq!(
+            ed.resolve_close(EditorCloseChoice::Discard),
+            Some(EditorCloseOutcome::HidePanel { reload: None })
+        );
+        assert!(!ed.dirty());
+        assert_eq!(ed.session.as_ref().unwrap().routes[0].name, "A");
+        assert!(ed.diff_lines().is_empty());
+        ed.persist_default().unwrap();
+        assert!(!file.exists(), "正常放弃后旧会话快照被清理");
+        let mut fresh = RoadEditor::default();
+        fresh.set_session_file(&file);
+        assert_eq!(fresh.restore_default(), RestoreOutcome::None);
+        fresh.open_path(&net).unwrap();
+        assert_eq!(fresh.session.as_ref().unwrap().routes[0].name, "A");
+        assert!(fresh.diff_lines().is_empty());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(net);
     }
