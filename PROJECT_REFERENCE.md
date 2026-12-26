@@ -319,7 +319,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 **结论 2 对本实现的旧对照（第 4 轮 −1.93）及本实现 e2e 对照原始记录（−6.0457 / 旧值 −6.0837）已迁 `devlog/2026-12-project-reference-history.md`；当前状态见 §2.2。**
 
-> §5.2–§5.4（历史观测点、M1 前后分布测量、逐车轨迹对拍、早期单点对照与 102.7 h 撤下注记）已迁 `devlog/2026-12-project-reference-history.md`；当前基准见 §5.1 与 §5.6。
+> §5.2–§5.4（历史观测点、M1 前后分布测量、逐车轨迹对拍、早期单点对照与 102.7 h 撤下注记）已迁 `devlog/2026-12-project-reference-history.md`；当前基准见 §5.1、§5.6 与 §5.7。
 
 ### 5.5 运行时基准（本机）
 
@@ -339,6 +339,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 - **确定性**：Rust 三次 episode 行（去 `wall_seconds`）逐位相同（`mean_reward=-6.0457`、`stop=387`）；原版三次不同（−2.0085/−4.0444/−4.0987）。
 - **边界**：n=3、单机单配置、未 CPU 隔离；原版动力学非确定（`new Random()`）；基准二进制为 `2c9ecba`，非结束时 HEAD `425eb6b`。旧“原版 100 回合链 102.7 h”无实测出处，按本次单回合均值外推约 62.3 h，已撤下。
 - **完整报告与数据**：`benchmarks/2026-12-17-paired/REPORT.md`（同目录含 `harness.py`、`analyze.py`、`summary.json`、`manifest.json`、gate 日志）；原始 32.5 MB CSV/日志留本机 runs/paired_bench_20261217/（未入库）。同轮 `gate.py --full` 在结束时 HEAD `425eb6b` 为 **12/12 PASS**（日志 `benchmarks/2026-12-17-paired/gate_full_425eb6b.log`）。
+
+### 5.7 预注册 VSL 正式矩阵（2026-12-27）
+
+按 [ADR-34](reference/adr.md#adr-34) 与冻结预注册，在 highM 独立验证/测试场景上完成正式非训练矩阵（批次 273）。验证胜者为固定 108 km/h；反馈策略（14/17 m/s 滞回）的离线判定为 `no_engineering_benefit`（六场出口损失均超过 2% 护栏，反馈成本亦均高于恒 108）。逐场实测、统计与独立复核见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)，执行记录归 `DEV_LOG.md` 批次 273。结论仅约束本反馈规则、控制权限与测试场景，不训练、不恢复训练、不据此调参。
 
 ## 6. 决策记录（ADR 摘要）
 

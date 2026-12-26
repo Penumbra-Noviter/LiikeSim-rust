@@ -1,16 +1,20 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 274（2026-12-27）—— 评审建议处理与新路网入库
+
+**T-1116 评审建议**　S1：批次 273 的逐场实测数字与统计统一以 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md) 为唯一来源，本文件批次 273 仅留结论与指针。S2：`PROJECT_REFERENCE.md` §5.7 增加正式矩阵结论指针，同步 §5.6–§5.7 基准索引。S3：批次 273 工单登记晚于首轮验证运行，作为过程偏差记入其节；本批开工前先登记 T-1116/T-1117 再动工。未改仿真源码、预注册文件或测试集；暂停票 T-1064、T-1058 未动。
+
 ## 批次 273（2026-12-27）—— 预注册正式非训练实验矩阵
 
 基线 `cbb31e1`，工作树干净，四个仿真文件 SHA256 与批次 272 一致（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）并在收尾复核不变。完整模式、全自动档、源码与报告交付，不打包发布；未触碰暂停票 T-1064、T-1058。预检：已读知识库 persona 与项目 57 条摘要（无缺 summary），精读《预注册判据的分支必须穷尽值域》，其余按摘要过滤；本地 pre-commit 与 CI 均在位；Python 无统一锁、无 pip-audit/osv-scanner，记降级项；三道文档门禁 `doc_sync` / `pool_cleanup` / `doc_standards` 均 exit 0（`reference/adr.md` 仅体量提示）；`scenario_library.py validate --catalog benchmarks/vsl/scenarios/preregistered.json` 输出 train=0 validation=3 test=6。复用现有 `benchmarks/vsl` 工具与既有 Rust 工具链，无新增依赖、无开源替代评估需求。
 
-**执行**　按 [ADR-34](reference/adr.md#adr-34) 与[冻结预注册](benchmarks/vsl/PREREGISTRATION.md)先冻结运行版本：基线 `cbb31e1`，`trip_observe.exe` SHA256 `A69BE10C…F85DD949`，`liikesim-rs.exe` SHA256 `BB07CCC7…47630C54`。验证集用 `trip_runner.py --fixed-speed` 跑 3 场景 × 恒 90/108 共 6 次（每次 3600 s、30 s 窗、120 个行程窗口），胜者记录并提交（`d734e6e`）后才运行测试集。验证三场景平均成本：恒 90 为 1222470.4667，恒 108 为 1148068.8333，**验证胜者固定 108 km/h**。测试集 6 场景按预注册每场恒 108 与反馈两臂（胜者即对照，共用同一份固定记录）：固定臂 `trip_runner.py --fixed-speed 108`，反馈臂 `policy_runner.py --policy feedback --feedback-low 14 --feedback-high 17 --client-seed 42` 产生 114 窗动作日志后由 `trip_runner.py --from-policy-log` 回放；共 18 份行程目录（验证 6 + 测试 12）与 6 份在线动作日志。所有运行单次、沿用原种子与输入。
+**执行**　按 [ADR-34](reference/adr.md#adr-34) 与[冻结预注册](benchmarks/vsl/PREREGISTRATION.md)先冻结运行版本：基线 `cbb31e1`，`trip_observe.exe` SHA256 `A69BE10C…F85DD949`，`liikesim-rs.exe` SHA256 `BB07CCC7…47630C54`。验证集用 `trip_runner.py --fixed-speed` 跑 3 场景 × 恒 90/108 共 6 次（每次 3600 s、30 s 窗、120 个行程窗口），胜者记录并提交（`d734e6e`）后才运行测试集。验证三场景平均总成本最低者为**固定 108 km/h**（逐场与均值见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)）。测试集 6 场景按预注册每场恒 108 与反馈两臂（胜者即对照，共用同一份固定记录）：固定臂 `trip_runner.py --fixed-speed 108`，反馈臂 `policy_runner.py --policy feedback --feedback-low 14 --feedback-high 17 --client-seed 42` 产生 114 窗动作日志后由 `trip_runner.py --from-policy-log` 回放；共 18 份行程目录（验证 6 + 测试 12）与 6 份在线动作日志。所有运行单次、沿用原种子与输入。
 
-**结果**　`assess_policy.py` 对 18 个行程目录返回 exit 0、`verdict=no_engineering_benefit`、`reason=exit loss above guard`。六场配对成本改善（反馈相对恒 108）均值 -13.387%，双侧 95% t 区间 [-19.801%, -6.974%]（n=6，sd 6.111），逐场出口损失 4.520%、3.527%、4.290%、4.354%、4.072%、3.928%，均超过 2% 护栏（最大 4.520%）；所有场景反馈成本均高于恒 108。逐场表与边界见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)。
+**结果**　`assess_policy.py` 对 18 个行程目录返回 exit 0、`verdict=no_engineering_benefit`、`reason=exit loss above guard`；六场反馈成本均高于恒 108，出口损失均超过 2% 护栏。逐场实测表、均值与 95% t 区间、逐场出口损失及边界见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)（本批数字唯一来源）。
 
 **独立复核**　18 份行程 `config.json` 的 `exe_sha256` 均等于实际 `trip_observe.exe`，6 份在线 `config.json` 的 `build.exe_sha256` 均等于实际 `liikesim-rs.exe`；6 份在线 `windows.jsonl` 各 114 窗，`policy_runner.py --replay-log` 六份 `ok=True`、0 不匹配，`control_policy.replay_decisions` 独立复算无差异；行程 `schedule.json` 与 `schedule_from_policy_log` 重建结果一致，`source_policy_log` 指向对应在线日志。9 个场景路网字节由原始 highM 经 `sweep.scenario_net` 重算，SHA256 与运行目录 `sc<id>.xml` / `net_sha256` 一致；场景定义、六项有效 carInput 量与双种子均与预注册清单一致，在线客户端种子均为 42。全部 18 份行程 `summarize_run` 返回 `valid=true`、`edge_exit_difference=0`。原始记录在 `runs/b273/` 与 `.scratch/batch273/evidence/`。
 
-**否证与边界**　未用正式测试结果回调本版参数，未修改仿真源码、预注册文件或场景清单，未训练；结论仅约束本反馈规则（14/17 m/s 滞回）、控制权限与本组测试场景，不能排除其他动态策略或据此恢复训练。六场出口损失均触发护栏先于区间判定，因此无需依赖区间符号作主裁决；辅助比较（胜者替换 108）与主比较相同。收尾三道文档门禁均 exit 0；`python tools/gate.py --full` **15/15 PASS**（warnings 0、Rust 测试 1143、G1 `447232A8…920EAB` / 89437420 B 逐字节相同、proto_smoke 211/211、语料 7/7、LS_* 42），日志见本机 `.scratch/batch273/gate_final.log`。
+**否证与边界**　未用正式测试结果回调本版参数，未修改仿真源码、预注册文件或场景清单，未训练；结论仅约束本反馈规则（14/17 m/s 滞回）、控制权限与本组测试场景，不能排除其他动态策略或据此恢复训练。六场出口损失均触发护栏先于区间判定，因此无需依赖区间符号作主裁决；辅助比较（胜者替换 108）与主比较相同。收尾三道文档门禁均 exit 0；`python tools/gate.py --full` **15/15 PASS**（warnings 0、Rust 测试 1143、G1 `447232A8…920EAB` / 89437420 B 逐字节相同、proto_smoke 211/211、语料 7/7、LS_* 42），日志见本机 `.scratch/batch273/gate_final.log`。过程偏差：T-1114/T-1115 的活跃登记随验证选参提交才落盘（晚于首轮验证运行），评审指出后记入；后续批次先登记再运行。
 
 ## 批次 272（2026-12-27）—— VSL 策略可辨识性预注册与 BSM 越界响应
 

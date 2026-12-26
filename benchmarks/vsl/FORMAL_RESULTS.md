@@ -6,6 +6,7 @@
 - 运行二进制：`target/release/examples/trip_observe.exe` SHA256 `A69BE10CE121C9B3DF9699F146924BD19A7AA6CE7611F184F7AB08E8F85DD949`；`target/release/liikesim-rs.exe` SHA256 `BB07CCC7F1E3FCFF26AE2D72030A69EB0102EAB1F8055FAFAAFFD61047630C54`。
 - 预注册文件：`preregistration.json` SHA256 `61E4BD1DB3617D885F4E02FEA2CBD7198E07D2C9D399E3D1134DB586846121DC`；`scenarios/preregistered.json` SHA256 `4D2DA618A082785AB5A797709A690DDC0A180E4BB8CE7582F3A94B84F0C3FE16`。
 - 统计期 `(180, 3600]`，窗口 30 s，时长 3600 s；每场景每臂一次。固定臂用 `trip_runner.py --fixed-speed`，反馈臂用 `policy_runner.py --policy feedback`（客户端种子 42，阈值 14/17 m/s）保存动作后经 `trip_runner.py --from-policy-log` 回放。
+- 本文件是批次 273 正式矩阵逐场实测数字与统计的唯一来源；`DEV_LOG.md` 批次 273 只保留结论与指针。
 
 ## 验证集（先于测试集运行并冻结胜者）
 
