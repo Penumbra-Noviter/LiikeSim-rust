@@ -16,7 +16,7 @@
   > ⇒ 纯搬移后 `src/sim.rs` 的哈希必然变化，此时**逐字节证据以 G1 轨迹为准**，
   > 并同时记这三个文件的 `Get-FileHash`（三者本不该变）。
 - **验收只有一组硬指标**（8 项，见 `PROJECT_REFERENCE.md` §2），计数分**两套口径**：
-  **轨迹 7 项 = 6/7；e2e 第 8 项最新实测 = −6.0457（2026-12-16，HEAD 5217a22；批次 88 改默认后未重测旧值 −6.0837）⇒ ✗ ⇒ 八项口径 6/8**
+  **轨迹 7 项 = 6/7；e2e 第 8 项最新实测 = −6.0457（2026-12-27，批次 271 T-1108 复测，固定 release 二进制 HEAD c2f36cd；首次默认实测 2026-12-16，HEAD 5217a22）⇒ ✗ ⇒ 八项口径 6/8**
   （轨迹侧：`rsu_mean_halting`、`stop_events`、ramp、merge、`lane_changes`、edge1 注入率六项在带内；
   `mean_vehicle_count` 一项仍 ✗（归因见 §2.2 与 `devlog/2026-12-project-reference-history.md` 的历史取证）；
   ⇒ **逐项现值、目标带与余量一律以 `PROJECT_REFERENCE.md` §2.2 为唯一权威处；本文件只留计数
@@ -81,7 +81,7 @@
 3. **Falsify 快审**：对本次改动构造 1–3 个失败输入/状态并给出结论。本项目已验证过的坑：
    概率公式 `exp` 溢出、`gap2pred≈0` 除零、`pos<0` 渲染、连接器 `pos` 语义、
    环境变量取负/极大值。
-4. **关键路径运行**：跑一次 `traj_diag`（约 53 s）或端到端 `--max_episode 1`（约 64–85 s，中位 ~64 s）。
+4. **关键路径运行**：跑一次 `traj_diag`（约 2–5 s）或端到端 `--max_episode 1`（约 64–85 s，中位 ~64 s）。
 5. **diff 越界硬检查**：新增开关是否登记进 `CODE_WIKI.md` §6？新增工具是否登记 §7？
    新数字是否落到 `DEV_LOG.md`？文档是否 `doc_sync --check` 通过？**注释卫生**：`doc_sync --check` 以
    `scripts/comment_history_baseline.json` 为存量基线只拦新增/增加的 `T-…`/`TD-…`/`批次 N`/日期历史标记
@@ -185,7 +185,7 @@
 | 端到端 | 必须显式 `--max_episode 1`；端口参数是 `main.py --socket_port` |
 | 端口冲突 | 服务端默认 7000；端到端验证脚本用 7021 |
 | `cargo build` 失败 | 多半是 `liikesim-rs.exe` 正在运行占用 → 先 `Stop-Process` |
-| 耗时基准 | `traj_diag` 3700 s ≈ 53 s / CSV 84 MB；端到端一回合实测 64–85 s（中位 ~64 s；负载漂移可达 ~148 s） |
+| 耗时基准 | `traj_diag` 3700 s ≈ 2–5 s / CSV 84 MB；端到端一回合实测 64–85 s（中位 ~64 s；负载漂移可达 ~148 s） |
 | 开关机制 | 全部走**环境变量** `LS_*`，不是 CLI 参数（清单见 `CODE_WIKI.md` §6） |
 | 诊断输出 | `traj_diag` 的 stderr 打 `[stats] SimStats {...}` 与 `[spawn] ...`（口径见 `wiki/data-formats.md` §8.4） |
 | 基准数据 | `runs/highM_decoded.xml`（**所有 G1/轨迹命令的输入路网，勿删**）、`runs/orig_sock_highM/`、`runs/orig_dist/`、`runs/r5/base.csv`、`runs/r5/final.csv` **勿删** |
