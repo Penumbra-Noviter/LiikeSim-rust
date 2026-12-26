@@ -364,6 +364,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 | ADR-16 | `FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，按 id 升序，`angle` 为度口径）；`VIEW_SCHEMA_VERSION` 3→4（2026-12-22，批次 166 / P1-5，全自动档按推荐假设） |
 | ADR-17 | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
 | ADR-18 | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
+| [ADR-34](reference/adr.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
 | ADR-20 | 表族 module（C1）分期实施：一族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有；阶段 1–5 各期验收与例外上限（2026-12-22，本批 T-947 / TD-246） |
