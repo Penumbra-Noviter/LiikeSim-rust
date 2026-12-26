@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "timing": {"preheat_s": 180, "max_s": 3600, "window_s": 30, "throughput_edge": 4},
+  "reference_kmh": 108,
+  "fixed_kmh": [90, 108],
+  "feedback": {"type": "feedback", "low_ms": 14, "high_ms": 17},
+  "min_gain_pct": 1.0,
+  "max_exit_loss_pct": 2.0
+}
