@@ -1,5 +1,29 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 270 第四批（2026-12-26）—— 消费 TD-330 ~ TD-333：完善界面反馈与恢复
+
+基线 `48b6681`；提交 `0ae209e`（T-1096）/ `a77b9bd`（T-1097）/ `2571101`（T-1098）/ `93cabc5`（T-1099）。
+
+**T-1096 实现**
+- `EditorSession::diff_lines` 补齐路段类型（`type_id`）、上游节点（`up_node_id`）、下游节点（`down_node_id`）与车道方向（`direction`）、`laFunction`（`la_function`）的差异行；保存预览与写回同源，未改动不产生虚假差异。
+- 新增逐字段测试（每字段单独修改：预览行 = `diff_lines`、确认前不改磁盘、取消保存不改磁盘且保留草稿、确认保存后 XML 与模型回读一致、保存后 diff 清空）；GUI 393→394。
+
+**T-1097 实现**
+- `resolve_close(Discard)` 的 `HidePanel` 分支处理 `reload()` 结果：重载失败返回 `None`（不宣告放弃成功）、保留会话草稿与差异/已落盘旧快照，并写入显式错误 `放弃修改失败：无法重新载入 <path>：<err>`；正常放弃仍重载回磁盘基线并清旧快照。
+- 新增测试模拟源文件移走：失败后仍脏、草稿与差异完整、快照文件保留；源文件恢复后正常放弃、清快照、重开无旧草稿；GUI 394→395。
+
+**T-1098 实现**
+- `RunnerHandle::spawn` 返回 `Result`；`start_launch` 在线程创建失败时经 `fail_start` 落到 `Failed` 终态并保存 `detail`/`last_error`，不留下永久 `Queued`，可立即重试；`poll` 检测事件通道在终态前 `Disconnected` 时同样落到 `Failed` 并给可诊断消息（正常终态事件优先，不误报）。
+- 新增测试：注入线程创建失败后状态/错误/无产物且可重试成功；Queued 空通道与 Running 后断连均诊断失败并可重试；既有 Done/Cancel 测试继续通过；GUI 395→397。
+
+**T-1099 实现**
+- `ExperimentConfig::validate_in` 仅在需求模式校验交互种子（非空 + 合法默认集合）；场景模式（`train-base-d7-i7` 等自带种子）允许清空或残留表单交互种子，`plan_json_in` 继续不写 `seeds`/`demands` 字段；普通需求模式仍拒绝空种子。
+- 新增测试覆盖场景模式空种子校验与 `build_launch` 计划不含 `seeds`、残留非法表单种子被忽略、需求模式空种子报错；GUI 397→398。
+
+**否证与口径**
+- 反例覆盖：五个遗漏字段逐一修改/取消/保存、源文件移走后放弃修改、线程创建失败、终态前断连（Queued/Running）、场景模式空/残留种子与需求模式空种子。
+- 验证：主库 lib 1130 + main 7 + traj_diag 1 全绿；GUI 398 passed；`tests/test_acceptance_metrics.py` 4 passed；收尾 `gate --full` 结果见下方最终验收记录。
+
 ## 批次 270 第三批（2026-12-26）—— 消费 TD-325 ~ TD-329：补齐边界行为
 
 基线 `7e57fd5`；提交 `8f7375f`（T-1091）/ `b21f876`（T-1092）/ `6809f2c`（T-1093）/ `13b2fa9`（T-1094）/ `875a2d6`（T-1095）。

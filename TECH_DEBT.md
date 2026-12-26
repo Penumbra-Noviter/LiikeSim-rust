@@ -39,6 +39,10 @@
 | TD-327 | 立项 T-1093 | `afterSequence` 负值/负小数/超末序号回原版游标错误；0、末序号与已淘汰区间按契约处理；新增覆盖测试；主库 1127→1128；提交 `6809f2c` |
 | TD-328 | 立项 T-1094 | `phy_mac`/`phy` 通信事件时钟独立于交通时钟并随重启清零，`lastEventTimeSeconds` 取它；双时钟样本覆盖无事件/已有事件/重启；主库 1128→1129；提交 `13b2fa9` |
 | TD-329 | 立项 T-1095 | `Vehicle` 实例代号 + M2 `PendingVsl` 接收者实例比对，退出后重用 id 的新车不受旧 VSL 指令影响，存活车仍接收；dt=0.0001 s 测试；主库 1129→1130；提交 `875a2d6` |
+| TD-330 | 立项 T-1096 | `diff_lines` 补齐路段类型/上下游节点/车道方向/`laFunction`，逐字段测试覆盖预览=写回、取消不改盘、无改动无虚假差异；GUI 393→394；提交 `0ae209e` |
+| TD-331 | 立项 T-1097 | `resolve_close(Discard)` 的 `HidePanel` 重载失败返回 `None`、显式错误并保留可恢复草稿与旧快照；正常放弃清旧快照、重开无旧草稿；GUI 394→395；提交 `a77b9bd` |
+| TD-332 | 立项 T-1098 | `RunnerHandle::spawn` 返回 `Result`，启动失败落 `Failed` 并保留诊断可重试；`poll` 检测终态前通道断连；正常完成/取消保持；GUI 395→397；提交 `2571101` |
+| TD-333 | 立项 T-1099 | 场景模式不校验/不输出表单交互种子，清空后仍可启动；需求模式仍拒绝空种子；GUI 397→398；提交 `93cabc5` |
 | TD-317 | 立项 T-1083 | `EditorSession` 记录打开/保存/恢复时指纹 `source_hash`（`persist_to` 写已记录值、不再重读磁盘）；`ensure_source_unchanged` 在 `save` 前拒绝覆盖外部新版并保留草稿可另存；恢复侧快照前/后修改均拒绝；新增 GUI 2 测试（388→390），修前 2 条红；ADR-19 修订；提交 `ebea3e6` |
 | TD-318 | 立项 T-1084 | `network_doc::create_temp_sibling`（`create_new` 独占名 `<name>.<tag>.<pid>.<seq>.tmp`）+ `save_temp_for_validation`；`save_to`/`save_and_validate` 用隔离提示文件并清理本轮临时文件，预置 `a.xml.tmp`/`a.xml.validate.tmp` 哨兵在成功与失败路径均保原字节；新增主库测试（1119→1120），修前成功路径消耗哨兵红；提交 `b405104` |
 | TD-319 | 立项 T-1085 | 结果文件改用 `create_fresh_result_file` 以 `create_new` 原子占位逐号让位，删除 1000 上限与固定回落名；占满 t..t+1000 旧字节不变、新产物落 t+1001、8 并发写者各自独立；R1 保持；新增主库 3 测试（1120→1121），修前占满窗口截断旧文件与并发内容互串均红；提交 `eb96226` |
