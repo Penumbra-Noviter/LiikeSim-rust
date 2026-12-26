@@ -19,7 +19,7 @@
 //! | 进入 `Connection` 时 `delayList.add(currentEdgeDelay)` 并清零三个累计量 | 同上 `:223-228` |
 //! | `speed<0.1` 且未 stop ⇒ 记 `stopTimeList[edge][lane].add(currentTime)`；`speed>0.1 && lastSpeed!=0` 解除 | 同上 `:70-79,256-265` |
 //! | 经 `Connection` 进入下游边：`exitTime=currentTime`；`delayIndex=(t−edgeEntranceTime)/((roadLength+connLen)/minSpeed)`；`edgeEntranceTime[newEdge]=t` | 同上 `:139,152-162` |
-//! | 周期桶 `[i, i+cycle)`，x 标签 `"{i+cycle}s"`；延误指数按桶求和 / 停车次数按桶计数 | `SimResultUtilsV3.java:734-859` |
+//! | 周期桶 `[i, i+cycle)`，x 标签 `"{i+cycle}s"`；桶列表由 `i < time` 决定，末桶为完整周期（标签可大于 `time`），样本按完整桶区间归属不截断于 `time`；延误指数按桶求和 / 停车次数按桶计数 | `SimResultUtilsV3.java:734-859` |
 //! | 两份周期 CSV 表头 `路段编号,车道编号,时间(s),延迟指数` / `路段编号,车道编号,时间(s),停车次数` | 同上 `:640,661` |
 //!
 //! # 确定化与步后观测口径（与源码逐动作模拟的已知边界）
@@ -141,7 +141,10 @@ pub struct CycleBucket {
 /// 周期分析只读结果（[`ResultStats::cycle_analytics`] 一次产出；GUI 快照图与 CSV 共用）。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CycleAnalytics {
-    /// 分析窗 `[0, time)`（通常为 `floor(sim_time)`）；`time <= 0` 时为空。
+    /// 查询时刻（通常为 `floor(sim_time)`）：只决定周期桶个数（桶起点 `i < time`），**不截断样本归属**。
+    ///
+    /// 末桶是完整周期 `[i, i+cycle)`、标签 `{i+cycle}s` 可大于 `time`；样本按完整桶区间
+    /// `[start, end)` 聚合（原版 `SimResultUtilsV3.java:737-751,802-814`）。`time <= 0` 时为空。
     pub time: i32,
     /// 路段 → 信号周期（秒，仅 > 0）。
     pub cycles: BTreeMap<i32, i32>,
@@ -423,8 +426,9 @@ impl ResultStats {
     /// 无记录车道在 [`CycleAnalytics::buckets`] 中补零桶）。
     ///
     /// 跨配时变更规则：运行期信号构型变化后，静态表按最新构型重建，周期桶/图表/CSV 用
-    /// 最新周期重算整个 `[0, time)` 历史（不保留旧周期边界）；原始 `exit_time` /
-    /// `stop_times` 样本不改写。未变路口周期不变，结果保持原值。
+    /// 最新周期对全部历史样本按完整周期桶 `[i, i+cycle)`（`i < time`）重新分桶（不保留旧周期边界；
+    /// 末桶标签可大于 `time`，样本不按 `time` 截断）；原始 `exit_time` / `stop_times` 样本不改写。
+    /// 未变路口周期不变，结果保持原值。
     pub fn cycle_analytics(&self, time: i32) -> CycleAnalytics {
         let time = time.max(0);
         let mut analytics = CycleAnalytics {
@@ -463,8 +467,8 @@ impl ResultStats {
         analytics
     }
 
-    /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`；
-    /// 返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
+    /// 周期-延误指数桶：`i = 0, cycle, 2·cycle, … < time`；桶 `[i, i+cycle)`（样本按完整桶区间归属，
+    /// 不截断于 `time`）；返回 `(标签 "{i+cycle}s", 该车道该桶内退出车辆 delayIndex 之和)`。
     pub fn cycle_delay_index_rows(
         &self,
         edge: i32,
@@ -478,7 +482,8 @@ impl ResultStats {
             .collect()
     }
 
-    /// 周期-停车次数桶：返回 `(标签 "{i+cycle}s", 该车道该桶内停车事件数)`。
+    /// 周期-停车次数桶：返回 `(标签 "{i+cycle}s", 该车道该桶内停车事件数)`；
+    /// 桶列表由 `i < time` 决定，样本按完整桶区间 `[i, i+cycle)` 归属（不截断于 `time`）。
     pub fn cycle_stop_rows(
         &self,
         edge: i32,
@@ -1295,7 +1300,7 @@ mod tests {
     }
 
     /// 运行期改相位时长：统计立刻采用新周期（通行能力/周期桶/图表/CSV 同源），
-    /// 历史样本按最新周期重新分桶整个 `[0, time)`，原始样本不被改写。
+    /// 历史样本按最新周期重新分桶（`i < time` 的完整周期桶；末桶标签可大于 `time`），原始样本不被改写。
     #[test]
     fn runtime_signal_duration_change_refreshes_capacity_cycles_and_rebuckets_history() {
         let net = signal_net();
@@ -1509,6 +1514,83 @@ mod tests {
         );
         let rounded_buckets = rounded.cycle_analytics(25).buckets(5, 1).unwrap();
         assert_eq!(rounded_buckets[0].delay_index, f64::from((0.1f64 + 0.2f64) as f32));
+    }
+
+    /// 周期末桶边界（原版 `SimResultUtilsV3.java:737-751,802-814`）：`i < time` 决定桶列表，
+    /// 末桶是完整周期 `[i, i+cycle)`（标签 `{i+cycle}s` 可大于 `time`）；样本按完整桶区间
+    /// `[start, end)` 归属、**不截断于 `time`**（`time=25` 时 `25.0`/`25.5`/`29.9` 进末桶 `[20,30)`，
+    /// `30.0` 被排除）。
+    #[test]
+    fn cycle_last_bucket_is_complete_and_samples_use_full_bucket_range() {
+        let mut stats = ResultStats::default();
+        stats.tables = Some(StaticTables {
+            signal_cycle: BTreeMap::from([(1, 10)]),
+            ..Default::default()
+        });
+        stats.exit_time.insert(
+            (1, 1, 1),
+            BTreeMap::from([
+                ("t19_9".into(), 19.9),
+                ("t24_9".into(), 24.9),
+                ("t25_0".into(), 25.0),
+                ("t29_9".into(), 29.9),
+                ("t30_0".into(), 30.0),
+            ]),
+        );
+        stats.delay_index.insert(
+            (1, 1, 1),
+            BTreeMap::from([
+                ("t19_9".into(), 1.0),
+                ("t24_9".into(), 2.0),
+                ("t25_0".into(), 4.0),
+                ("t29_9".into(), 8.0),
+                ("t30_0".into(), 16.0),
+            ]),
+        );
+        stats.stop_times.insert((1, 1), vec![19.9, 24.9, 25.0, 29.9]);
+
+        let analytics = stats.cycle_analytics(25);
+        let buckets = analytics.buckets(1, 1).expect("有周期");
+        assert_eq!(
+            buckets
+                .iter()
+                .map(|b| (b.start_time, b.end_time))
+                .collect::<Vec<_>>(),
+            vec![(0, 10), (10, 20), (20, 30)],
+            "time=25 决定 3 个桶；末桶是完整周期 [20,30)，不由 time 截断"
+        );
+        assert_eq!(buckets[1].delay_index, 1.0, "[10,20) 只含 19.9");
+        assert_eq!(
+            buckets[2].delay_index, 14.0,
+            "[20,30) 含 24.9/25.0/29.9（25.0 不截断、30.0 不含）"
+        );
+        assert_eq!(buckets[2].stop_count, 3);
+        let (delay_csv, _stop_csv) = analytics.csv_texts(1, 1).expect("有周期");
+        assert!(
+            delay_csv.ends_with("1,1,30s,14.0\r\n"),
+            "末桶标签必须为 30s：{delay_csv}"
+        );
+        assert_eq!(
+            stats.cycle_delay_index_rows(1, 1, 10, 25),
+            vec![
+                ("10s".to_string(), 0.0),
+                ("20s".to_string(), 1.0),
+                ("30s".to_string(), 14.0)
+            ]
+        );
+
+        // 另一侧边界：time=30 仍只到 [20,30)（30.0 不入任何桶）；time=31 才新增 [30,40) 收入 30.0。
+        let at_30 = stats.cycle_analytics(30).buckets(1, 1).expect("有周期");
+        assert_eq!(at_30.len(), 3, "i=30 不满足 i < time(30)");
+        assert_eq!(at_30[2].delay_index, 14.0, "样本恰在 time=30 时仍被末桶排除");
+        let at_31 = stats.cycle_analytics(31).buckets(1, 1).expect("有周期");
+        assert_eq!(at_31.len(), 4);
+        assert_eq!(
+            (at_31[3].start_time, at_31[3].end_time),
+            (30, 40),
+            "time=31 追加完整桶 [30,40)"
+        );
+        assert_eq!(at_31[3].delay_index, 16.0, "30.0 样本进入 [30,40)");
     }
 
     #[test]

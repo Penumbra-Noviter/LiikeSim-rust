@@ -710,6 +710,30 @@ mod tests {
         assert_eq!(buckets.len(), 3);
         assert_eq!(buckets.last().unwrap().end_time, 30);
         assert!(snap.cycle_analytics.csv_texts(1, 1).is_some());
+
+        // 边界样本（原版 `SimResultUtilsV3.java:737-751,802-814`）：time=25 只决定 3 个桶，
+        // 末桶是完整周期 [20,30)（标签 30s）；样本按完整桶区间 [start,end) 归属，不截断于 time。
+        let rows = [
+            QueueRow { sim_time: 19.5, edge_id: 1, lane_id: 1, queue_length: 4.0 },
+            QueueRow { sim_time: 24.9, edge_id: 1, lane_id: 1, queue_length: 5.0 },
+            QueueRow { sim_time: 25.0, edge_id: 1, lane_id: 1, queue_length: 6.0 },
+            QueueRow { sim_time: 25.5, edge_id: 1, lane_id: 1, queue_length: 7.0 },
+            QueueRow { sim_time: 29.9, edge_id: 1, lane_id: 1, queue_length: 2.0 },
+            QueueRow { sim_time: 30.0, edge_id: 1, lane_id: 1, queue_length: 99.0 },
+        ];
+        let boundary = build_snapshot(0, 2, &mut sim, &rows, 0, recorder.stats());
+        let queue_chart = cycle_charts(&boundary, 1, 1)
+            .into_iter()
+            .next()
+            .expect("三张周期图");
+        assert_eq!(
+            queue_chart.series[0].points,
+            vec![[10.0, 0.0], [20.0, 4.0], [30.0, 7.0]],
+            "末桶 [20,30) 收入 24.9/25.0/25.5/29.9（time=25 不截断），30.0 不入任何桶"
+        );
+        let (delay_csv, stop_csv) = cycle_csv_texts(&boundary, 1, 1).expect("周期 CSV");
+        assert!(delay_csv.contains("\r\n1,1,30s,"), "{delay_csv}");
+        assert!(stop_csv.contains("\r\n1,1,30s,"), "{stop_csv}");
     }
 
     #[test]
