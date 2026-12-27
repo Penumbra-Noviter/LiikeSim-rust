@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 276（2026-12-27）—— 治理止血与可移植性
+
+基线交接 `3831cbb`；立项 `e09e668`（6 张低风险票，全自动档，源码+文档，不动门禁/开关/工具/Cargo 版本）。四仿真文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`demand.rs` `E2838057…1C7BAC`、`vsl.rs` `7C90F47B…589712`、`halt.rs` `8449F717…3A5FCC78`）。
+
+**预检与独立核验**　知识库 persona 与 3 条相关经验已读；本地 pre-commit + CI 在位；Python 无统一锁（降级项）；三道文档门禁基线 exit 0。交接的 8 个复核剩余项均仍未完成；未跟踪的 `research/over-engineering-audit-2026-12-27.md` 经独立核验后入库作本批依据，并修正其部分统计/口径（S1 近 40 提交、S2 KB 桶、S3「25」为历史注记、S5 解析器行数、S9 零引用口径；详见 spec §1）。
+
+**执行**　W1：T-1119 诊断二进制改命令行路网路径（退出码 0/1/2、空路网拒绝、`wiki/debugging.md` §10.2，两 bin 各 10 测试）；T-1120 修正 `traj_diag` 约 2–5 s、e2e 补 T-1108 复测、ADR-34、已知差异 #1–#65；T-1123 `gui/build.rs` 注入发行号/提交号，横幅贯穿 `--help`/启动/bench，打包脚本注入并校验，不改 Cargo 文件。W2：T-1121 `wiki/tools.md` 三层导航（不移动工具，tools 仍 62）；T-1122 42 个 `LS_*` 状态（当前 17 / 历史 22 / 拟废弃候选 3，未改默认值/源码）；T-1124 删重复 `@classmethod` 一行。提交 `12fc2df`/`96b1297`/`8325351`/`4f38a1e`/`82fed4e`/`692a42f`，机械刷新 `ed1d7e8`。
+
+**审核与修复**　四轴结论「通过但有建议」（0 Critical，3 Recommended）：空/空白路网误成功、`-SkipBuild` 横幅与 BUILD_INFO 失配、两 bin CLI 解析重复；另修导航节指针、退出码表、测试缺口、临时文件名唯一化、`-Version` 规范化。修复提交 `00115e7`；重复 CLI 与发行号/crate 版本双源落 `TECH_DEBT.md` TD-336/337；审核报告 `.scratch/batch276/evidence/review.md`。
+
+**验证**　根 release 1163 passed（lib 1135 + main 7 + traj 1 + parse 10 + sim 10）；GUI release/debug 各 407；Python 173；两诊断二进制正常 exit 0、空文件 exit 1；GUI `--help` 开发/注入横幅正确；`package_gui_dist.ps1` exit 0、`-SkipBuild` 失配 exit 1；G1 `447232A8…AB920EAB` / 89,437,420 B 不变。收尾 `gate.py --full` 在 `00115e7` **15/15 PASS**（warnings 0、proto 211/211、corpora 7/7、LS_* 42、Cargo.* 零 diff；日志 `.scratch/batch276/gate_full_final.log`）。
+
+**预测偏差与过程**　T-1119 +359/−40 vs 预估 +60/−15、T-1123 +225/−24 vs +90/−10、T-1122 +65/−51 vs +70/−20（删除侧超 1.5×，新增状态列重写 42 行）；W1/W2 各 3 路并行，无冲突/空返回；T-1119 票内因机械标记未刷新临时 `--no-verify`，合并后重算通过。本批未改仿真机理、验收带、开关默认或门禁强度。
+
 ## 批次 275（2026-12-27）—— canonical 主路网专用目录
 
 **T-1118 目录与索引**　新建 `networks/`，只放两份 canonical 主路网原文件与 [networks/README.md](networks/README.md) 索引：`highM.xml`（来自外部训练程序 `roadNet/ramp_merge_2_zadao_highM.xml` 原字节，20864 B，SHA256 `A71A9AB5…64FB24BD`，解码 `54387869…536A74D2`，拓扑 5/11/2/4/0/6/1）与 `ramp_merging_into_the_road_network.xml`（15732 B，SHA256 `0FD3859A…52474BFF`，解码 `c797a883…5b248c87`，拓扑 4/11/2/4/0/2/1）。不搬动也不替代既有 fixture（`tools/golden/`、`src/network_edit/testdata/` 原路径与字节未改）；`README.md` 与 `wiki/file-tree.md` 同步目录入口，`networks/README.md` 记录来源/哈希/用途边界。未改仿真源码。
