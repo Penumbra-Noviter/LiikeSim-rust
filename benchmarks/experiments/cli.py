@@ -411,6 +411,11 @@ def _validate_resume_formal(out: Path, tasks: list[dict[str, Any]], variants: Ma
             skip.add(task["task_id"])
         else:
             task["status"] = "failed"
+    # 预注册失败重跑规则：任一 run 失败的 cell 必须整单元重跑（Rust 3 种子 + Java 9 重复），
+    # 不得只补失败那一次；旧 attempt 保留，新 attempt 成为最新有效样本。
+    failed_cells = {(t["demand_id"], t["arm_id"]) for t in tasks if t.get("status") != "valid"}
+    if failed_cells:
+        skip = {t["task_id"] for t in tasks if t.get("status") == "valid" and (t["demand_id"], t["arm_id"]) not in failed_cells}
     return skip
 def _run_formal_task(task: dict[str, Any], *, out: Path, profile: ExperimentProfile, runner_fn: Runner,
                      variants: Mapping[str, DemandVariant], arms: Mapping[str, Arm], inputs: Mapping[str, Any],

@@ -367,16 +367,19 @@ class TestFormal(TestCase):
             self.assertEqual(_snapshot(out), before); self.assertEqual(calls, [])
             with patch.object(cli, "run_observation", _fake_runner(calls=calls)):
                 self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal", "--resume")), 0)
-            self.assertEqual(len(calls), 3)
+            failed_cells = {(t["demand_id"], t["arm_id"]) for t in failed_tasks}
+            self.assertEqual(len(failed_cells), 3)
+            self.assertEqual(len(calls), 12 * len(failed_cells))  # 整单元重跑：每 cell 3 Rust + 9 Java
             manifest2 = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual((manifest2["formal_status"], manifest2["exit_code"], manifest2["failed_tasks"]), ("completed", 0, []))
             for task in manifest2["tasks"]:
+                in_failed_cell = (task["demand_id"], task["arm_id"]) in failed_cells
+                self.assertEqual(len(task["attempts"]), 2 if in_failed_cell else 1)
+                self.assertEqual(task["status"], "valid")
                 if task["task_id"] in originals:
-                    self.assertEqual(len(task["attempts"]), 2); self.assertEqual(task["status"], "valid")
                     self.assertEqual((out / task["attempts"][0]["dir"] / "record.json").read_bytes(), originals[task["task_id"]])
                     self.assertEqual(task["attempts"][1]["dir"], f"runs/{task['task_id']}/attempt-2")
                     self.assertTrue((out / task["attempts"][1]["dir"] / "record.json").is_file())
-                else: self.assertEqual(len(task["attempts"]), 1)
             report2 = json.loads((out / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(report2["failed_runs"], []); self.assertGreaterEqual(len(report2["rerun_records"]), 3)
             calls.clear()
@@ -412,13 +415,16 @@ class TestFormal(TestCase):
             calls.clear()
             with patch.object(cli, "run_observation", _fake_runner(calls=calls)):
                 self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal", "--resume")), 0)
-            self.assertEqual(len(calls), 1); self.assertEqual((bad_dir / "record.json").read_bytes(), b"{bad")
+            self.assertEqual(len(calls), 12); self.assertEqual((bad_dir / "record.json").read_bytes(), b"{bad")
             resumed = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
             bad_task2 = next(t for t in resumed["tasks"] if t["task_id"] == bad_task["task_id"])
             self.assertEqual((resumed["formal_status"], resumed["exit_code"], bad_task2["status"]), ("completed", 0, "valid"))
             self.assertEqual(len(bad_task2["attempts"]), 2)
             self.assertEqual(bad_task2["attempts"][0]["dir"], bad_task["attempts"][0]["dir"])
             self.assertTrue((out / bad_task2["attempts"][1]["dir"] / "record.json").is_file())
+            for task in resumed["tasks"]:
+                in_failed_cell = (task["demand_id"], task["arm_id"]) == (bad_task["demand_id"], bad_task["arm_id"])
+                self.assertEqual(len(task["attempts"]), 2 if in_failed_cell else 1)
     def test_formal_preregistration_mutation_detected(self) -> None:
         with TemporaryDirectory() as td_raw:
             td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); base = _fake_runner(); done = {"v": False}

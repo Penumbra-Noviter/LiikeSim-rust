@@ -166,8 +166,12 @@ def start_server(engine: str, *, port: int, cwd: Path, log_path: Path,
                              env=clean_env(), ready_timeout_s=JAVA_READY_TIMEOUT_S, settle_s=JAVA_SETTLE_S)
     raise ServerError(f"未知引擎 {engine!r}（仅支持 rust / java）")
 def start_with_retry(sim: Any, net_path: str | Path, time_step: float, *,
-                     retry: bool) -> dict[str, Any]:
-    """发起 start：retry=True（Java）首败恰重试 1 次并留痕；仍失败抛 ProtocolError（带两次回复）。"""
+                     retry: bool, retry_delay_s: float = 1.5) -> dict[str, Any]:
+    """发起 start：retry=True（Java）首败恰重试 1 次并留痕；仍失败抛 ProtocolError（带两次回复）。
+
+    重试前等待 ``retry_delay_s`` 秒：新 JVM 首败后场景可能尚未就绪，立即重试仍返回
+    ``开启仿真失败：null``（T-1145 并行 5 路实测 16/81 失败）；等待不改变重试次数上限。
+    """
     replies: list[str] = []
     try: first = start_simulation(sim, net_path, time_step)
     except ProtocolError as exc:
@@ -178,6 +182,8 @@ def start_with_retry(sim: Any, net_path: str | Path, time_step: float, *,
     if not retry:
         raise ProtocolError(f"start 失败（不重试）: {first!r}",
                             details={"attempts": 1, "first_failure": first, "replies": replies})
+    if retry_delay_s > 0:
+        time.sleep(float(retry_delay_s))
     try: second = start_simulation(sim, net_path, time_step)
     except ProtocolError as exc:
         exc.details = {"attempts": 2, "first_failure": first,
