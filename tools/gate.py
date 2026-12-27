@@ -109,13 +109,9 @@ G1_NET, G1_SECONDS = "runs/highM_decoded.xml", 3700
 #: 计算：`python -c "import sys;sys.path.insert(0,'tools');import r5_accept as r;print(r.bands_fingerprint())"`
 BANDS_FINGERPRINT = "024c5c7c0b669faa66ebbbadc950d53d5e02e3800f3ca5bcf4b542318b605e93"
 
-#: `^warning:` 上限 **18 —— 这是上限，不是目标值**。2026-12-06 实测 **16**（票 16 删 `FollowingModel` /
-#: `debug_backlog` / `debug_arrival` 死代码降了 2，余量 0 → 2），仍写 18。理由抄 `AGENTS.md` §4 第 7 条
-#: 原文：改成 16 后 16 立刻成新顶格，任何合法的小幅上升（如新增一个「先落地、后接线」的私有 helper 触发
-#: `dead_code`）都会判 FAIL，逼人提前接线或加 `#[allow]` —— 两者都比「多 1 条警告」更差。上限的职责是
-#: **防回归**，不是追当前值（全局 `AGENTS.md` §三 4 度量纪律：阈值一旦成为唯一目标，会从地板变成天花板）。
-#: **若实测升到 17**，先查是不是新的真死代码，而不是先动这个数字。
-WARNING_MAX = 18
+#: `^warning:` 上限 = **0**（现状实测 0）。上限职责是防回归：任何新增 warning 直接 FAIL；
+#: 确需保留时在源码消除或用 `#[allow(..)]` 并说明理由，不放宽本常量。
+WARNING_MAX = 0
 
 #: 源码 `LS_*` 去重个数（§4 第 7 条；「零新增」是默认纪律，放开需用户批准并在 AGENTS.md 登记）。
 #: 口径**复用 `scripts/doc_sync.py` 的 `SWITCH_RE`**（动态加载），不在本文件写第二份正则 —— 两处分叉时「开关数」
@@ -249,7 +245,7 @@ def count_warnings(output: str) -> int:
 
 
 def judge_warnings(count: int) -> Verdict:
-    """`count ≤ WARNING_MAX` 为 PASS（上限降到 15 而实测 16 ⇒ FAIL，即可失败性三态之一）。"""
+    """`count ≤ WARNING_MAX`（现 0）为 PASS；超过即有 warning 判 FAIL（可失败性三态之二）。"""
     return _v("warnings", count <= WARNING_MAX, f"^warning: ≤ {WARNING_MAX}", str(count),
               "警告上升：先查是不是新的真死代码，别先动上限（AGENTS.md §4 第 7 条）")
 
@@ -1047,11 +1043,11 @@ def _judge_tests_glue() -> Verdict:
 
 
 SELF_CASES = [
-    ("warning 16 ≤ 18", judge_warnings(16), PASS, {"WARNING_MAX": 18}),
-    ("warning 19 超限", judge_warnings(19), FAIL, {"WARNING_MAX": 18}),
+    ("warning 0 ≤ 0", judge_warnings(0), PASS, {"WARNING_MAX": 0}),
+    ("warning 1 超限", judge_warnings(1), FAIL, {"WARNING_MAX": 0}),
     ("warning ANSI 彩色行仍计数（CI CARGO_TERM_COLOR=always）", judge_warnings(
-        count_warnings("\x1b[33mwarning:\x1b[0m unused variable\n" * 19)),
-     FAIL, {"WARNING_MAX": 18}),
+        count_warnings("\x1b[33mwarning:\x1b[0m unused variable\n")),
+     FAIL, {"WARNING_MAX": 0}),
     # ---- `tests` 段：只判「实际跑起来且全绿」，passed 数地板已退役（删改守卫在 `test_names` 段）----
     ("tests 全 target 全绿（passed 累加）", judge_tests(
         0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"

@@ -11,7 +11,7 @@
 //! 靠 `externalControlled` 每步把它们摘开（`Simulation.step:208-219`）。本路网
 //! （`runs/highM_decoded.xml`）的 `<pedAreas/> <zebraCrossings/> <pedInputs/>` 三者全空
 //! ⇒ 内部行人恒不存在 ⇒ **单表即等价**；而本实现不做行人推进 ⇒ 该标志没有消费者，
-//! 物化它就是 `dead_code`（直接破 `^warning: ≤ 18`，`CONSENSUS.md` §2.3）。
+//! 物化它就是 `dead_code`（直接破 `^warning: 0`，`CONSENSUS.md` §2.3）。
 //!
 //! ## 源码依据（反编译源 `F:\rs\decompiled`）
 //!

@@ -107,18 +107,16 @@
      **本节零 G1 字面量**：副本一致性由 `python scripts/doc_sync.py --check` 的
      「G1 副本一致性」段（G1a–G1d）双端互校落地 —— 不一致时**两端取值同时打印、由人裁定改哪端**，
      脚本不裁决真值。
-   - `^warning:` **≤ 18**（`cargo build --release 2>&1 | Select-String '^warning:'` 的计数）。
-     **这是上限，不是目标值**：上限的职责是**防回归**，不是追当前值；追平会把门禁变成压力源
-     （全局 `AGENTS.md` §三 4 度量纪律：阈值一旦成为唯一目标，会从地板变成天花板）。
-     **若将来实测升到 17**，先查是不是新的真死代码，而不是先动这个数字；
-     历史实测与判定理由见 `devlog/2026-12-agents-history.md`。
+   - `^warning:` **0**（`cargo build --release 2>&1 | Select-String '^warning:'` 的计数；现状实测 0）。
+     上限职责是防回归：任何新增 warning 直接 FAIL；确需保留时在源码消除或用 `#[allow(..)]` 并说明理由，
+     不放宽本常量。
    - `Cargo.toml` / `Cargo.lock` 零 diff；**`LS_*` 计数以 `CODE_WIKI.md` §6 的 `env_switch_count`
      机械标记为唯一权威处**（`doc_sync --write` 从源码重算 ⇒ 不会过期）；`gate.py::LS_SWITCH_COUNT`
      由 `doc_sync --check` 的「`LS_*` 副本一致性」段与之互校（脚本不读文档、文档不抄脚本）。
      **本节不写数字**；新增开关仍须用户明确批准，并把当前集合登记到 `CODE_WIKI.md` §6
      （`env_switch_count` 机械标记）。`LS_*` 开关登记历史见 `devlog/2026-12-private-history.md`
      〈附录：`LS_*` 开关登记历史〉。
-   > **以 `python tools/gate.py --full` 的判据为准**：上述四条硬常量（G1 指纹+字节数、`^warning:` ≤ 18、`LS_*` 计数、
+   > **以 `python tools/gate.py --full` 的判据为准**：上述四条硬常量（G1 指纹+字节数、`^warning:` = 0、`LS_*` 计数、
    > `Cargo.toml`/`Cargo.lock` 零 diff）连同第 6 条的两个工具与第 8 条的变更量核算**全部内嵌在脚本里**
    > （`--full` 覆盖第 6、7、8 条；`--fast` 覆盖第 2、5 条的命令面）。**不要再手抄这些数字**。
    > 每个硬常量的权威处按它自己那一行确定（G1 → `PROJECT_REFERENCE.md` §2.3；`LS_*` → `CODE_WIKI.md` §6

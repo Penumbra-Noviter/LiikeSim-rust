@@ -20,7 +20,7 @@
 //! [`prefix::OBSTACLE_INFO`]（`getAllObstaclesInfo` 族内分派）。
 //!
 //! **声明约束（别把它读成禁令）**：前 2 个之外，读侧未落地时第 3 个是
-//! 零消费者的 `pub const` ⇒ `dead_code` ⇒ 破 `^warning: ≤ 18`。
+//! 零消费者的 `pub const` ⇒ `dead_code` ⇒ 破 `^warning: 0`。
 //! 读侧落地后第 3 个有了消费者 ⇒ **3 个都可声明**。⇒「不得提前声明 X」是
 //! **有消费者之前的约束**，不是永久禁令：读到这类注释先用
 //! `git grep -n 'OBSTACLE_INFO' -- src/` 确认有无消费者，再决定删不删。
@@ -139,7 +139,7 @@ pub fn dispatch(func: &str, params: &Value, sim: &mut Simulator) -> Option<Strin
 
 // 三属性的白名单由 `get_all_obstacles_info` 的 `match` 臂**唯一**表达（源码
 // `ObstacleValueRetrieval.java:41-63` 的 `switch`）。不另建常量数组：多一份清单就多
-// 一处会漂的真相，且零消费者的常量会破 `^warning: ≤ 18`。
+// 一处会漂的真相，且零消费者的常量会破 `^warning: 0`。
 
 /// `getAllObstaclesInfo`（`ObstacleValueRetrieval.java:26-70` + `ClientRequest.java:1634-1654`）。
 ///
