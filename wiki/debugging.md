@@ -69,3 +69,22 @@
   - `lc_no_target` 的下降必然伴随
     `lc_left_unsafe` 等量的上升（重分类，非行为变化——核对口径见 `PROJECT_REFERENCE.md` §2.3.1）。
 - 跑着 `liikesim-rs.exe` 时 `cargo build` 会因 exe 占用失败 → 先 `Stop-Process`。
+
+### 10.2 诊断二进制用法与最小示例
+
+`parse_diag` / `sim_diag` 都只接收**一个命令行参数**：路网文件路径（仓库内已带 base64 包装的
+`networks/highM.xml`，不需要外部课程目录或本机绝对路径）。两个二进制的参数语义与退出码一致：
+
+| 二进制 | 作用 | 最小示例 |
+|---|---|---|
+| `parse_diag` | 加载路网，打印 roads / connectors / car_inputs / RSU 摘要 | `cargo run --release --bin parse_diag -- networks/highM.xml` |
+| `sim_diag` | 加载路网后步进 500 步，打印每 50 步车辆数与最终值 | `cargo run --release --bin sim_diag -- networks/highM.xml` |
+
+| 情形 | 行为 | 退出码 |
+|---|---|---|
+| 单个路网路径且可加载 | stdout 打印摘要 / 步进曲线 | 0 |
+| `-h` / `--help` | stdout 打印用法 | 0 |
+| 无参数、多个参数、`-` 开头的未知参数 | stderr 打印错误与用法 | 2 |
+| 路径不存在 / 读取失败 / 解析失败 | stderr 打印可读中文错误（不 panic） | 1 |
+
+定向测试：`cargo test --release --bin parse_diag --bin sim_diag`。
