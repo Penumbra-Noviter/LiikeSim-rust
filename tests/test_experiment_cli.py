@@ -73,7 +73,7 @@ def _fake_runner(*, calls: list | None = None, write: bool = False, minimal: boo
     def runner(**kw: object) -> object:
         profile, variant, arm, engine = kw["profile"], kw["demand_variant"], kw["arm"], kw["engine"]
         seed, repeat, port = kw.get("seed"), kw.get("repeat"), int(kw["port"]); key = (engine, variant.demand_id, arm.id, seed, repeat)
-        if calls is not None: calls.append({"engine": engine, "demand_id": variant.demand_id, "arm_id": arm.id, "seed": seed, "repeat": repeat, "port": port})
+        if calls is not None: calls.append({"engine": engine, "demand_id": variant.demand_id, "arm_id": arm.id, "seed": seed, "repeat": repeat, "port": port, "variant_dir": str(kw.get("variant_dir"))})
         if raise_key is not None and key == raise_key: raise RuntimeError("模拟 runner 异常")
         if none_key is not None and key == none_key: return None
         exe_path, jar_path = Path(kw["exe"]), kw.get("jar")
@@ -320,6 +320,7 @@ class TestFormal(TestCase):
             with patch.object(cli, "run_observation", _fake_runner(calls=calls, write=True)):
                 self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal", "--jobs", "2", "--java", str(java))), 0)
             self.assertEqual(len(calls), 109); self.assertLessEqual({c["port"] for c in calls}, {7200, 7201})
+            self.assertTrue(all(c["variant_dir"] == str(out / "_jars") for c in calls))
             manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8")); data = _tiny_data(); profile = _profile(data)
             self.assertEqual((manifest["mode"], manifest["formal_matrix"], manifest["formal_status"], manifest["exit_code"]), ("formal", True, "completed", 0))
             self.assertEqual(manifest["inputs"]["profile_sha256"], _canonical_sha(cli._profile_payload(profile)))

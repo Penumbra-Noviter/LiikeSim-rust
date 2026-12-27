@@ -141,10 +141,12 @@ def run_observation(profile: "ExperimentProfile", *, engine: str, arm: "Arm",
                     demand_variant: "DemandVariant", out_dir: Path, seed: str | None = None,
                     repeat: str | None = None, port: int, exe: Path | None = None,
                     jar: Path | None = None, java: Path | None = None,
-                    repo_root: Path | None = None) -> RunRecord:
+                    repo_root: Path | None = None,
+                    variant_dir: Path | None = None) -> RunRecord:
     """在 out_dir 内完成一次真实运行并落盘记录；拒绝覆盖已有 record.json。
 
     写入 net.xml（两引擎相同输入字节）、server_cwd/、server.log；Java 经端口变体 jar。
+    ``variant_dir`` 缺省为 ``out_dir/jars``（每 attempt 一份）；formal 传入共享目录时按端口复用同一变体。
     拒绝 out_dir 为仓库根或其祖先目录（抛 ValueError，且不创建任何文件/目录）；仓库内子目录允许。
     无论成功失败都写 record.json + samples.jsonl，服务进程由上下文管理器停净。
     """
@@ -165,7 +167,7 @@ def run_observation(profile: "ExperimentProfile", *, engine: str, arm: "Arm",
             engine_sha256 = _file_sha256(exe_p)
         else:
             if jar is None or java is None: raise ServerError("Java 运行需要 jar 与 java")
-            variant = ensure_port_variant(Path(jar), out / "jars", int(port))
+            variant = ensure_port_variant(Path(jar), Path(variant_dir) if variant_dir is not None else out / "jars", int(port))
             jar_p, java_p = Path(variant["path"]), Path(java)
             engine_sha256 = str(variant["sha256"])
         with start_server(engine, port=int(port), cwd=server_cwd, log_path=log_path,

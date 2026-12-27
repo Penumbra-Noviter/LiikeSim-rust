@@ -440,7 +440,8 @@ def _run_formal_task(task: dict[str, Any], *, out: Path, profile: ExperimentProf
     try:
         produced = runner_fn(profile=profile, engine=task["engine"], arm=arm, demand_variant=variant, out_dir=attempt_dir,
                              seed=task.get("seed"), repeat=task.get("repeat"), port=int(port), exe=Path(exe),
-                             jar=Path(jar), java=Path(java), repo_root=Path(repo_root))
+                             jar=Path(jar), java=Path(java), repo_root=Path(repo_root),
+                             variant_dir=out / "_jars")
     except Exception as exc:  # noqa: BLE001 - 任何任务异常保留现场并继续其余任务
         error = f"{type(exc).__name__}: {exc}"
     record = _finalize_attempt(attempt_dir, profile, run_id=task["run_id"], engine=task["engine"], demand_id=task["demand_id"],
