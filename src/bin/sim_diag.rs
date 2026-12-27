@@ -49,10 +49,16 @@ where
     Ok(Cli::Run(PathBuf::from(first)))
 }
 
-/// 加载路网、步进 500 步并生成车辆数曲线文本；读取或解析失败都给可读中文错误（绝不 panic）。
+/// 加载路网、步进 500 步并生成车辆数曲线文本；读取、解析失败或解析出空路网都给可读中文错误（绝不 panic）。
 fn run(path: &Path) -> Result<String, String> {
     let net =
         load_network(path).map_err(|e| format!("路网加载失败（{}）: {e}", path.display()))?;
+    if net.roads.is_empty() {
+        return Err(format!(
+            "路网为空（{}）：未解析到任何路段",
+            path.display()
+        ));
+    }
     let mut sim = Simulator::new(net, 0.1);
     let mut out = String::new();
     let _ = writeln!(out, "car_inputs = {}", sim.net().car_inputs.len());
@@ -135,6 +141,20 @@ mod tests {
     }
 
     #[test]
+    fn help_flag_prints_usage_and_succeeds() {
+        assert_eq!(parse_args(["--help"]), Ok(Cli::Help));
+        assert_eq!(parse_args(["-h"]), Ok(Cli::Help));
+        assert_eq!(run_cli(["--help"]), 0);
+    }
+
+    #[test]
+    fn empty_arg_is_rejected_with_exit_2() {
+        let err = parse_args([""]).unwrap_err();
+        assert!(err.contains("为空"), "{err}");
+        assert_eq!(run_cli([""]), 2);
+    }
+
+    #[test]
     fn single_positional_takes_the_path_verbatim() {
         let got = parse_args(["some/dir/other.xml"]).unwrap();
         assert_eq!(got, Cli::Run(PathBuf::from("some/dir/other.xml")));
@@ -146,6 +166,35 @@ mod tests {
         let err = run(Path::new(missing)).unwrap_err();
         assert!(err.contains("路网加载失败"), "{err}");
         assert_eq!(run_cli([missing]), 1);
+    }
+
+    fn temp_probe_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "liikesim_sim_diag_{tag}_{}.xml",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn unparsable_file_reports_error_instead_of_panicking() {
+        let tmp = temp_probe_path("bad");
+        std::fs::write(&tmp, "这不是合法路网").expect("写临时文件");
+        let err = run(&tmp).unwrap_err();
+        assert!(err.contains("路网加载失败"), "{err}");
+        assert_eq!(run_cli([tmp.to_str().unwrap()]), 1);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn empty_or_whitespace_only_file_is_rejected_with_exit_1() {
+        for (tag, content) in [("empty", ""), ("blank", "  \r\n\t")] {
+            let tmp = temp_probe_path(tag);
+            std::fs::write(&tmp, content).expect("写临时文件");
+            let err = run(&tmp).unwrap_err();
+            assert!(err.contains("路网为空"), "{err}");
+            assert_eq!(run_cli([tmp.to_str().unwrap()]), 1);
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 
     #[test]

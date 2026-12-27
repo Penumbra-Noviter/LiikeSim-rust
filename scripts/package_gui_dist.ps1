@@ -3,6 +3,7 @@
 # 用法（在仓库任意位置执行均可）：
 #   pwsh -File scripts\package_gui_dist.ps1              # cargo build GUI release → 打包 → 校验 zip
 #   pwsh -File scripts\package_gui_dist.ps1 -SkipBuild   # 跳过编译，直接用现有 gui\target\release\liikesim-gui.exe
+#                                                        # （打包前校验 exe 横幅版本/提交与本次一致，不一致即失败）
 #
 # 产物（dist\）：
 #   liikesim-gui-<版本>-win64.zip         交付压缩包（内含同名根目录）
@@ -22,6 +23,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '[\r\n]') {
+  throw "Version 不能为空、纯空白或包含换行：$Version"
+}
+$Version = $Version.Trim()
 
 $root      = Split-Path -Parent $PSScriptRoot
 $dist      = Join-Path $root 'dist'
@@ -79,6 +85,18 @@ if (-not $SkipBuild) {
 foreach ($f in $files) {
   if (-not (Test-Path -LiteralPath $f.Src -PathType Leaf)) { throw "缺少打包输入: $($f.Src)" }
 }
+
+# 验证 exe 烘焙的版本横幅与本次 BUILD_INFO 期望一致；-SkipBuild 复用旧 exe 时防静默失配。
+$bannerOutput = & $exeSrc --help 2>&1
+$bannerExit = $LASTEXITCODE
+$banner = @($bannerOutput)[0]
+if ($bannerExit -ne 0) { throw "读取 exe 版本横幅失败（exit $bannerExit）：$banner" }
+$bannerPattern = '^liikesim-gui 发行版 ' + [regex]::Escape($Version) + ' / crate \S+ / commit ' + [regex]::Escape($buildCommit) + '$'
+if ("$banner" -notmatch $bannerPattern) {
+  throw "exe 版本横幅与本次版本/提交不一致：$banner；期望 发行版 $Version / commit $buildCommit（-SkipBuild 时请先用匹配的版本/提交重新构建）"
+}
+Write-Host "  版本横幅校验通过：$banner"
+
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 # ---- 2. 暂存到临时目录（不污染工作区）----

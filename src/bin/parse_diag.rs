@@ -92,10 +92,16 @@ fn summarize(net: &Network) -> String {
     out
 }
 
-/// 加载路网并生成摘要；读取或解析失败都转成可读中文错误（绝不 panic）。
+/// 加载路网并生成摘要；读取、解析失败或解析出空路网都转成可读中文错误（绝不 panic）。
 fn run(path: &Path) -> Result<String, String> {
     let net =
         load_network(path).map_err(|e| format!("路网加载失败（{}）: {e}", path.display()))?;
+    if net.roads.is_empty() {
+        return Err(format!(
+            "路网为空（{}）：未解析到任何路段",
+            path.display()
+        ));
+    }
     Ok(summarize(&net))
 }
 
@@ -165,6 +171,13 @@ mod tests {
     }
 
     #[test]
+    fn empty_arg_is_rejected_with_exit_2() {
+        let err = parse_args([""]).unwrap_err();
+        assert!(err.contains("为空"), "{err}");
+        assert_eq!(run_cli([""]), 2);
+    }
+
+    #[test]
     fn single_positional_takes_the_path_verbatim() {
         let got = parse_args(["some/dir/other.xml"]).unwrap();
         assert_eq!(got, Cli::Run(PathBuf::from("some/dir/other.xml")));
@@ -178,14 +191,33 @@ mod tests {
         assert_eq!(run_cli([missing]), 1);
     }
 
+    fn temp_probe_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "liikesim_parse_diag_{tag}_{}.xml",
+            std::process::id()
+        ))
+    }
+
     #[test]
     fn unparsable_file_reports_error_instead_of_panicking() {
-        let tmp = std::env::temp_dir().join("liikesim_parse_diag_bad_network.xml");
+        let tmp = temp_probe_path("bad");
         std::fs::write(&tmp, "这不是合法路网").expect("写临时文件");
         let err = run(&tmp).unwrap_err();
         assert!(err.contains("路网加载失败"), "{err}");
         assert_eq!(run_cli([tmp.to_str().unwrap()]), 1);
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn empty_or_whitespace_only_file_is_rejected_with_exit_1() {
+        for (tag, content) in [("empty", ""), ("blank", "  \r\n\t")] {
+            let tmp = temp_probe_path(tag);
+            std::fs::write(&tmp, content).expect("写临时文件");
+            let err = run(&tmp).unwrap_err();
+            assert!(err.contains("路网为空"), "{err}");
+            assert_eq!(run_cli([tmp.to_str().unwrap()]), 1);
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 
     #[test]

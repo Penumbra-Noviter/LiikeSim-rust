@@ -28,7 +28,7 @@
 | `tools/m2_parity_diff.py` | M2/M4/M5/M6 语料驱动对拍（同一比对器按语料自述重放比对） | §7.6 |
 | `tools/m3_parity_diff.py` | M3 路段/车道族对拍（按 `kind` 策略表定比较口径） | §7.6 |
 | 黄金语料 `tools/golden/` | 入库、可 diff、CI 可复现：`tools/golden/m1_cmds/`、`tools/golden/m2_signals.json`、`tools/golden/m3_roads.json`、`tools/golden/m4_datacapture/`、`tools/golden/m5_obstacles/`、`tools/golden/m6_people_nmv/` | §7.6 |
-| 原版采集 `tools/orig_cmd_probe.py`、`tools/m3_probe.py`、`tools/m4_probe.py`、`tools/m5_probe.py`、`tools/m6_probe.py` | 起原版 jar 采黄金响应（环境不可用即退出码 3，不伪造数据） | §7.6 |
+| 原版采集 `tools/orig_cmd_probe.py`、`tools/m3_probe.py`、`tools/m4_probe.py`、`tools/m5_probe.py`、`tools/m6_probe.py` | 起原版 jar 采黄金响应（环境不可用即退出码 3，不伪造数据） | §7.6（m5/m6 见 §7.1） |
 | 原版抓取 `tools/orig_socket_traj.py`、`tools/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
 | `tools/make_port_variants.py`、`tools/shadow/` | 并行对拍的端口变体 jar／原版插桩工具链（不改 jar 本体） | §7.1 |
 
