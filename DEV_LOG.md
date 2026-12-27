@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 286（2026-12-27）—— V0.4.0 跨路网实验通用化方案修订与工单立项（T-1139）
+
+基线 `a64da47`（工作树干净），全自动档，文档/路线图/任务池改动，不打包/不发布；未改仿真源码、默认标定、`Cargo.*`。预检：活跃表仅两张暂停票（T-1064/T-1058 未动）；`TECH_DEBT` 候选 TD-338/339 未动；沿用本会话已读 persona 与经验。
+
+**执行**　`32205e5`（+160/−7，7 files）按上一轮 V0.4.0 审核建议落盘：新增 [ADR-37](reference/adr.md#adr-37)（profile 解耦、直连协议观测、指标三分级、场景/截断规则、一条命令与边界）和 [V0.4.0 路线图](research/v040-cross-network-experiment-roadmap-2026-12-27.md)（现状风险、模块/Profile 字段、指标契约、预注册 v2 规则、工单拆分）；`RAMP_CROSS_ENGINE_PLAN.md` 追加 §9 修订说明（v1 预注册 JSON 保持不变，v2 由 T-1142 冻结）；同步 ADR 索引/分卷范围至 ADR-37、README 下一步；`TO-TICKETS.md` 活跃表录入 **T-1140–T-1145**（T-1139 规划票本批归档）。
+
+**审核结论落点**　① TD-340 设计已完成不重做；② highM `plan_defaults`/`cross_engine`/`compare_engines`/`trip_observe` 硬编码不动，新建 `benchmarks/experiments/`；③ 队列/入口等待/换道/停车/VSL 内部状态按「主判定 / 采样代理 / Rust-only 诊断」分级；④ ADR-35「期末空网」与高需求拥堵冲突，v2 必须冻结每变体 `max_s`/`end_policy` 并允许截断账本；⑤ 更新阶段退出条件与测试/运行预算。
+
+**验证**　`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断，未超 100 KB 硬顶）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；最终 HEAD `gate --full` 15/15 PASS（见 `.scratch/batch286/gate_full.log`）。**剩余**：实现票 T-1140–T-1145 待后续执行；T-1145 需用户明确授权运行；TD-338/339 不动；本批未改默认标定与 G1。
+
 ## 批次 285（2026-12-27）—— 发行号单一来源与 crate 版本语义冻结（TD-337 / T-1138）
 
 基线 `8ff8676`（工作树干净），全自动档，脚本 + 文档，不打包分发；四受保护仿真源码与四份 `Cargo.*` 哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`；`Cargo.toml` `8EA0199F…97B65`、`Cargo.lock` `E036A51A…A2B49`、`gui/Cargo.toml` `30ABBE05…EA5F5`、`gui/Cargo.lock` `ACC7EBE8…C9672`）。预检：活跃表仅两张暂停票（T-1064/T-1058 未动）；TD-337 显式立项为 T-1138。
