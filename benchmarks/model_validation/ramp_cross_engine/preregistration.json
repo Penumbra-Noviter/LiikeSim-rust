@@ -9,6 +9,14 @@
     "bytes": 15732,
     "sha256_file": "0fd3859a0bbdabd83477a4ba82b8cbbcbc98caf4292b0d517bdb1be652474bff",
     "sha256_decoded_xml": "c797a8832b0d7359343ca0eb07ae20c95270f814857ce1903989a3575b248c87",
+    "engine_input": {
+      "representation": "base64-wrapped XML file bytes (canonical file representation)",
+      "d100_bytes_equal_canonical_wrapper": true,
+      "both_engines_receive_identical_bytes": true,
+      "verified_rust_reads_wrapper": true,
+      "verified_java_reads_wrapper": true,
+      "derived_variants": "decode canonical wrapper XML, replace only the two carInput.volume attributes, re-encode base64; record wrapper and decoded SHA-256"
+    },
     "topology": {
       "routes": [
         {"road": 1, "lanes": 3, "length_m": 150.64, "from_node": 0, "to_node": 1, "role": "mainline_input"},
@@ -57,14 +65,21 @@
     }
   },
   "timing": {
-    "time_step_s": 0.1,
-    "preheat_s": 0.0,
-    "activation_steps": 1,
+    "tick_s": 0.1,
+    "activation_tick": 1,
+    "activation_tail_s": 0.1,
     "control_start_s": 0.1,
     "max_sim_time_s": 180.1,
+    "total_ticks": 1801,
+    "preheat_s": 0.0,
     "window_s": 30.0,
     "window_count": 6,
-    "observation_period_s": [0.1, 180.1],
+    "observation_period": {
+      "start_exclusive_s": 0.1,
+      "end_inclusive_s": 180.1,
+      "start_tick": 2,
+      "end_tick": 1801
+    },
     "windows_s": [
       [0.1, 30.1],
       [30.1, 60.1],
@@ -73,17 +88,26 @@
       [120.1, 150.1],
       [150.1, 180.1]
     ],
-    "required_empty_at_end": true
+    "windows_ticks": [
+      [2, 301],
+      [302, 601],
+      [602, 901],
+      [902, 1201],
+      [1202, 1501],
+      [1502, 1801]
+    ],
+    "boundary_rule": "compare integer ticks derived from time (round(t/0.1)); simulation time grid tolerance 1e-5 s",
+    "required_empty_at_end_tick": 1801
   },
   "demands": [
-    {"id": "d100", "pct": 100, "volumes": {"1": 50, "4": 30}, "primary": true, "original_bytes": true},
-    {"id": "d75", "pct": 75, "volumes": {"1": 38, "4": 23}, "primary": false, "original_bytes": false},
-    {"id": "d125", "pct": 125, "volumes": {"1": 63, "4": 38}, "primary": false, "original_bytes": false}
+    {"id": "d100", "pct": 100, "volumes": {"1": 50, "4": 30}, "primary": true, "original_wrapper_bytes": true},
+    {"id": "d75", "pct": 75, "volumes": {"1": 38, "4": 23}, "primary": false, "original_wrapper_bytes": false},
+    {"id": "d125", "pct": 125, "volumes": {"1": 63, "4": 38}, "primary": false, "original_wrapper_bytes": false}
   ],
   "demand_scaling": {
     "formula": "(volume * pct + 50) // 100",
     "applies_to": ["road1.volume", "road4.volume"],
-    "all_100_returns_original_bytes": true,
+    "all_100_returns_original_wrapper_bytes": true,
     "other_fields_unchanged": true,
     "store_variants_in_run_dir_only": true
   },
@@ -99,9 +123,18 @@
       "engine": "target/release/liikesim-rs.exe",
       "seeds": ["default", "7", "17"],
       "demand_seed": "default",
+      "env_policy": "only LS_SEED as listed and LS_DEMAND_SEED=default; all other LS_* variables unset",
       "n_per_cell": 3,
       "sim_seed_controlled": true,
-      "reproducibility_check": {"cell": ["d100", "fixed-108"], "seed": "default", "repeats": 2, "exact": true}
+      "reproducibility_check": {
+        "cell": ["d100", "fixed-108"],
+        "seed": "default",
+        "initial_runs": 1,
+        "extra_reruns": 1,
+        "total_runs": 2,
+        "included_in_n": false,
+        "exact": true
+      }
     },
     "java": {
       "engine": "simapp-socket.jar",
@@ -110,9 +143,17 @@
       "sim_seed_controlled": false,
       "n_per_cell": 9,
       "fresh_jvm_per_run": true,
-      "first_start_retry_limit": 1
+      "first_start_retry_limit": 1,
+      "first_start_retry_rule": "on first start returning 开启仿真失败：null, retry exactly once and log the first failure; second must succeed; retry does not change n",
+      "port_variants": {
+        "allowed": true,
+        "generator": "tools/make_port_variants.py (only AppLauncher port constant differs; verify must pass)",
+        "sha_recorded_per_port": true,
+        "original_jar_sha_constant": true
+      }
     },
-    "total_planned_runs": 108
+    "total_planned_runs": 108,
+    "failure_rerun_policy": "any incomplete/non-monotonic/reset/empty-edge-list/nonzero-exit/target-failure/G3-G4 run is invalid; preserve failed record; rerun the entire affected cell (Rust 3 seeds or Java 9 new independent repeats) with the same preregistered inputs; mark old failures superseded; never drop individual samples and keep n=9"
   },
   "metrics": {
     "primary": {
@@ -123,11 +164,24 @@
       "connector_time_included": false
     },
     "secondary": [
-      {"id": "zone_mean_speed_ms", "direction_of_better": "higher", "definition": "vehicle-time-weighted mean speed of non-transfer vehicles in vsl zone, sampled every 1.0 s"},
+      {
+        "id": "zone_mean_speed_ms",
+        "direction_of_better": "higher",
+        "definition": "V_zone = sum_{k=1..180} sum_{v in zone(t_k)} speed(v,t_k) / sum_{k=1..180} |zone(t_k)|",
+        "sampling": {
+          "times_s": "t_k = 0.1 + 1.0*k, k=1..180 (1.1 .. 180.1 s)",
+          "ticks": "11..1801 step 10",
+          "command": "getAllVehiclesInfo",
+          "attributes": ["edgeId", "speed", "position", "isTransfer"],
+          "exclude_connectors": "isTransfer == true",
+          "zone_predicate": "(edge == 2) or (edge == 1 and 50.64 <= position <= 150.64) or (edge == 4 and 50.38 <= position <= 150.38)",
+          "zero_denominator": "metric unavailable -> G5/G6 invalid"
+        }
+      },
       {"id": "exit_count_road3", "direction_of_better": "higher", "definition": "road3 exit count in observation period; conservation guardrail"},
       {"id": "per_window_exits", "direction_of_better": null, "definition": "exit counts per 30 s window on road3"},
-      {"id": "last_exit_time_s", "direction_of_better": null, "definition": "last road3 exit time in observation period"},
-      {"id": "remaining_vehicles_at_end", "direction_of_better": null, "definition": "vehicles left in network at 180.1 s; must be 0"},
+      {"id": "last_exit_time_s", "direction_of_better": null, "definition": "last road3 exit time in observation period (tick <= 1801 allowed)"},
+      {"id": "remaining_vehicles_at_end", "direction_of_better": null, "definition": "vehicles left in network at tick 1801; must be 0"},
       {"id": "zone_speed_change_60_vs_108", "direction_of_better": null, "definition": "zone_mean_speed_ms(fixed-60) - zone_mean_speed_ms(fixed-108) per engine and demand"}
     ],
     "comparison": {
@@ -141,40 +195,57 @@
       "direction_pairs": ["(108,90)", "(108,60)"]
     }
   },
+  "known_cross_engine_differences": [
+    {
+      "id": "demand_lambda_rounding",
+      "detail": "original Init.java:341-342 rounds volume/duration to two decimals (divideTwoDecimal); Rust default LS_DEMAND_LAMBDA_2DP unset uses exact volume/101 (src/sim/demand.rs)",
+      "pre_registered_handling": "keep Rust default (no switch change); record actual exits/sample counts; d100 expected difference about 0.5/0.3 vehicles over 101 s; do not retune; report if anomalies relate to this difference"
+    },
+    {
+      "id": "java_seed_uncontrolled",
+      "detail": "Java simulation random source is not controllable; 9 repeats are independent samples and are not paired with Rust seeds",
+      "pre_registered_handling": "compare engine-internal distributions only"
+    }
+  ],
   "validity_gates": [
-    {"id": "G1_inputs", "rule": "canonical network bytes/decoded hash match; derived demand variants change only two volume attributes; both engines use identical network bytes per cell; exe/jar SHA256 recorded before run and constant"},
-    {"id": "G2_completeness", "rule": "9 cells; Rust 3 seeds per cell; Java 9 independent repeats per cell; no missing/duplicate/unregistered arms; exit code 0; Java first-start retry at most once and logged"},
-    {"id": "G3_timing_reset", "rule": "control from t=0.1 s after one activation step; total 180.1 s; 6 exact 30 s windows; every simulationStep ok; simulation time monotonic; getEdgeIdList non-empty at samples; no reset"},
-    {"id": "G4_conservation_clearance", "rule": "per run exits(road1)+exits(road4)=exits(road2)=exits(road3)=N>0; per-window exit sum equals cumulative query deltas; remaining vehicles at 180.1 s = 0; last exit < 180.1 s; all durations/counts finite and non-negative; durations > 0"},
-    {"id": "G5_control_observable", "rule": "every setRsuSpeedLimit returns success; per engine and demand zone_mean_speed_ms(fixed-60) < zone_mean_speed_ms(fixed-108) strictly with non-zero zone samples in both arms"},
-    {"id": "G6_metrics_available", "rule": "timeExitVehicleTravelTimeList readable with identical structure on all four roads in both engines; primary/secondary metrics finite; no silent substitution of primary metric"},
-    {"id": "G7_rust_determinism", "rule": "d100 x fixed-108 default-seed rerun matches first run exactly (zero tolerance); Java has no reproducibility requirement"},
-    {"id": "G8_preregistration_frozen", "rule": "gates and rules frozen before opening results; preregistration files unchanged after run; absolute error thresholds not used"}
+    {"id": "G1_inputs", "scope": "global", "rule": "canonical wrapper sha256/bytes and decoded XML sha256 match; d100 input equals canonical wrapper bytes; derived variants change only two volume attributes with wrapper+decoded hashes recorded; both engines receive identical bytes per cell (Java wrapper read verified); exe/original jar/port-variant jar SHA256 recorded before run; variants pass make_port_variants verify with only port constant difference"},
+    {"id": "G2_completeness", "scope": "per_demand", "rule": "each valid cell has Rust 3 seeds x 1 and Java 9 independent repeats (G7 extra rerun excluded); no missing/unregistered arms; exit code 0; each new JVM first-start retry at most once and logged (second must succeed; retry does not change n); failure triggers whole-cell rerun per failure_rerun_policy"},
+    {"id": "G3_timing_reset", "scope": "per_run", "rule": "control starts tick 1 / 0.1 s; total tick 1801 / 180.1 s; 6 window tick ranges exact; every simulationStep ok; simulation time matches tick grid (1e-5 s) and is monotonic; getEdgeIdList non-empty at samples; no reset; failure triggers whole-cell rerun"},
+    {"id": "G4_conservation_clearance", "scope": "per_run", "rule": "exits(road1)+exits(road4)=exits(road2)=exits(road3)=N>0; per-window exit sum equals cumulative query deltas; remaining vehicles at tick 1801 = 0; last exit tick <= 1801; all durations/counts finite and non-negative; durations > 0"},
+    {"id": "G5_control_observable", "scope": "per_demand", "rule": "every setRsuSpeedLimit returns success; per engine and demand zone_mean_speed_ms(fixed-60) < zone_mean_speed_ms(fixed-108) strictly with non-zero zone sample count in both arms; d100 failure => overall invalid; d75/d125 failure => demand_invalid excluded"},
+    {"id": "G6_metrics_available", "scope": "global", "rule": "timeExitVehicleTravelTimeList readable with identical structure on all four roads in both engines; primary/secondary metrics finite; no silent substitution of primary metric"},
+    {"id": "G7_rust_determinism", "scope": "global", "rule": "d100 x fixed-108 default-seed extra rerun (initial_runs=1, extra_reruns=1, total=2, not counted in n=3) matches first run exactly (zero tolerance); failure => overall invalid; Java has no reproducibility requirement"},
+    {"id": "G8_preregistration_frozen", "scope": "global", "rule": "gates and rules frozen before opening results; preregistration files unchanged after run; absolute error thresholds not used"}
   ],
   "decision_rules": {
     "invalid_first": true,
+    "gate_scope_summary": "global gates or any d100 failure => overall invalid; auxiliary demand failure => demand_invalid; D_valid = {d100} U {d in {d75,d125} passing all gates}; all branches run on D_valid",
+    "pair_status_values": ["match", "conflict", "unresolved"],
     "per_demand_ranking_classes": {
+      "evaluation_order": ["rank_conflict", "rank_full_match", "rank_partial_match", "rank_undetermined"],
       "rank_conflict": "any of the 3 speed pairs is conflict",
-      "rank_full_match": "all 3 speed pairs are match",
-      "rank_partial_match": "no conflict and at least one pair match",
+      "rank_full_match": "no conflict and all 3 speed pairs are match",
+      "rank_partial_match": "no conflict and exactly 1 or 2 speed pairs are match",
       "rank_undetermined": "no conflict and all 3 pairs unresolved"
     },
     "per_demand_direction_classes": {
+      "evaluation_order": ["direction_conflict", "direction_full_match", "direction_partial_match", "direction_undetermined"],
       "direction_conflict": "either of (108,90),(108,60) is conflict",
-      "direction_full_match": "both direction pairs are match",
-      "direction_partial_match": "no conflict and exactly one direction pair match",
-      "direction_undetermined": "no conflict and no direction pair match"
+      "direction_full_match": "no conflict and both direction pairs are match",
+      "direction_partial_match": "no conflict and exactly one direction pair is match",
+      "direction_undetermined": "no conflict and no direction pair is match"
     },
     "overall_verdict_order": [
-      {"verdict": "invalid", "condition": "any validity gate fails"},
-      {"verdict": "conflict", "condition": "any demand has any pair relation conflict"},
-      {"verdict": "supported", "condition": "no conflict and all 3 demands have direction_full_match and rank_full_match"},
-      {"verdict": "partial", "condition": "no conflict and at least one pair relation match"},
-      {"verdict": "inconclusive", "condition": "no conflict and zero pair relations match"}
+      {"verdict": "invalid", "condition": "global gate or any d100 gate fails"},
+      {"verdict": "conflict", "condition": "any demand in D_valid has any pair relation conflict"},
+      {"verdict": "supported", "condition": "no conflict and every demand in D_valid has direction_full_match and rank_full_match"},
+      {"verdict": "partial", "condition": "no conflict and at least one pair relation match in D_valid"},
+      {"verdict": "inconclusive", "condition": "no conflict and zero pair relations match in D_valid"}
     ],
     "verdict_boundaries": [
-      "supported means only directional/ranking consistency on these three fixed arms and three demands",
+      "supported means only directional/ranking consistency on these three fixed arms and valid demands in D_valid (including d100)",
       "supported does not mean numerical equivalence, accuracy band, or 7-item trajectory acceptance",
+      "excluded auxiliary demands must be prominently reported with reasons",
       "no parameter retuning on any outcome; retuning requires a new ADR and user authorization"
     ]
   },
@@ -184,7 +255,7 @@
     "purpose": "runnability demonstration only; not calibration or accuracy evidence",
     "acceptance": [
       "stdlib Python plus repo network and built Rust server or external Java jar",
-      "start, one activation step, set one fixed speed limit, run to 180.1 s, print JSON summary with exits/conservation/primary metric/zone speed/last exit/remaining/hashes",
+      "start, one activation step, set one fixed speed limit, run to tick 1801 / 180.1 s, print JSON summary with exits/conservation/primary metric/zone speed/last exit/remaining/hashes",
       "Rust default seed twice gives identical summary",
       "non-zero exit when network/server/incomplete clearance",
       "README states runnability only, not calibration"

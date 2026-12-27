@@ -6,9 +6,11 @@
 
 **执行**　`077348c`（+462/−5，7 files；未改 `src/`/GUI/`Cargo.*`）新增 ADR-35、[`benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`](benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md) 与 [`ramp_cross_engine/preregistration.json`](benchmarks/model_validation/ramp_cross_engine/preregistration.json)：固定 ramp_merging 的观测口径（无预热、t=0.1 s 起控、观测 (0.1,180.1] 六窗、出口 road3、控制区=road2 全段+road1/4 末 100 m）、固定限速 108/90/60 × 需求 100%/75%/125%（100% 主）、Java n=9/Rust 3 种子、主指标=四路 `timeExitVehicleTravelTimeList` 之和÷road3 出口数、G1–G8 门禁与 `invalid/conflict/supported/partial/inconclusive` 穷尽判定、后续可分发小示例边界；同步 `PROJECT_REFERENCE` §6、`README`、`networks/README`、`TECH_DEBT`（移出 TD-340）。
 
-**事实与否证**　复核默认无控 3600 s 轨迹 69 车、首 3.0 s/末 114.0 s；直连 Rust 实测 108/60：观测期末空网，四路出口 44+25=69=69=69，主指标 13.142/14.697 s，区均速 27.014/23.672 m/s（仅验证方案协议与 G4/G5 在 Rust 默认路径可满足，未跑 Java/正式矩阵）。定向证伪：README 加空引用 ⇒ `doc_sync --check` exit 1；候选区加非开放状态行 ⇒ `pool_cleanup --check` exit 1；复原后全绿。JSON 与 canonical 网络哈希/拓扑/需求交叉核对一致。
+**事实与否证**　复核默认无控 3600 s 轨迹 69 车、首 3.0 s/末 114.0 s；直连 Rust 实测 108/60：观测期末空网，四路出口 44+25=69=69=69，主指标 13.142/14.697 s，区均速 27.014/23.672 m/s；原版 Java 对 canonical 包装文件实测：首启 `开启仿真失败：null`、重试一次 `开启仿真成功` 且 `simulationStep` 成功（仅验证方案协议/输入表示/门禁在默认路径可满足，未跑正式矩阵）。定向证伪：README 加空引用 ⇒ `doc_sync --check` exit 1；候选区加非开放状态行 ⇒ `pool_cleanup --check` exit 1；复原后全绿。JSON 与 canonical 网络哈希/拓扑/需求交叉核对一致。
 
-**验证**　`json.tool` 解析 OK；`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS（tests 1163 / 0 failed / 1 ignored）。**剩余**：TD-337/338/339 候选不动；正式驱动/小示例/正式矩阵未实现、未运行，需后续授权/立项；本批未改默认标定。
+**审查修订**　四轴审查子智能体在 `077348c` 上发现 2 Blocker（失败样本规则与硬门禁冲突、网络输入字节表示未冻结）及 8 项 Recommended/Nit，已修订方案与预注册：统一失败样本规则（整单元重跑、旧失败标 superseded、不删单次样本）；冻结引擎输入为 canonical base64 包装字节；登记需求 λ 两位小数跨引擎差异并保持 Rust 默认开关不动；唯一化 `zone_mean_speed_ms` 采样/公式；排序/方向分类互斥与 `D_valid`（辅助需求失败只排除该需求）；端口变体 jar 的 SHA/verify 规则；tick 边界与 180.1 含端点；同步 `DOCUMENTATION_STANDARDS.md` ADR 范围至 ADR-35。
+
+**验证**　`json.tool` 解析 OK；`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS（tests 1163 / 0 failed / 1 ignored）；最终 HEAD `gate.py --full` 15 段 PASS（见 `.scratch/batch284/gate_full.log`）。**剩余**：TD-337/338/339 候选不动；正式驱动/小示例/正式矩阵未实现、未运行，需后续授权/立项；本批未改默认标定。
 
 ## 批次 283（2026-12-27）—— README 阶段摘要（T-1136）
 
