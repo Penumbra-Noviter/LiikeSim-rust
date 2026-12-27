@@ -33,8 +33,9 @@
 | 文件 | 行数 |
 |---|---|
 | `src/attr_query.rs` | 119 |
-| `src/bin/parse_diag.rs` | 233 |
-| `src/bin/sim_diag.rs` | 208 |
+| `src/bin/common/mod.rs` | 183 |
+| `src/bin/parse_diag.rs` | 86 |
+| `src/bin/sim_diag.rs` | 62 |
 | `src/bin/traj_diag.rs` | 213 |
 | `src/command_table.rs` | 100 |
 | `src/connector_geom.rs` | 270 |
@@ -114,7 +115,7 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77505** |
+| **合计** | **77395** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

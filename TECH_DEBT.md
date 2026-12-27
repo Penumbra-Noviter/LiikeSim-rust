@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-336 | `parse_diag` / `sim_diag` 的 CLI 解析、退出码分支与同名测试逐字重复；第三个诊断二进制复用同契约会再抄一份 | 批次 276 期末四轴 Architecture | 弱 | 📝 待立项 | 工具/诊断 |
 | TD-337 | GUI 发行号（打包脚本默认 0.3.2）与 crate 版本（`gui/Cargo.toml` 0.1.0）仍是双源；统一版本或迁移 Workspace 受 `Cargo.toml`/`Cargo.lock` 零 diff 约束，需另做决策 | 批次 276 期末四轴 Architecture / 复核报告 P2-3 | 弱 | 📝 待立项 | 发行/构建 |
 
 
@@ -25,6 +24,12 @@
 | TD-314 | 期末四轴 Falsify（批次 265，弱）：`SimRound::reset()` 与并发 `step_and_record` 交错可丢该步记账；两宿主串行不可达 | 批次 269 复核两宿主均串行：`src/server.rs::accept_loop` 一次只服务一个连接（阻塞单连接循环），`gui/src/controller.rs::WorkerCore` 由单个 worker 线程顺序处理命令；窗口当前不可达。已在 `src/sim_round.rs` 模块文档写入「宿主串行前提」（未来并发宿主须把 reset 的两锁操作并入同一临界区）。❌ 不立项 | 2026-12-26 |
 
 ## 技术债处置记录
+
+### 2026-12-27 批次 278（TD-336）
+
+| 编号 | 处置 | 结果（可由源码/文档事实复核） |
+|---|---|---|
+| TD-336 | 立项 T-1129 | `parse_diag` / `sim_diag` 共用的 CLI 解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝收进 `src/bin/common/mod.rs` 单份实现；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚，`wiki/test-list.md` / `CODE_WIKI.md` 机械标记重算；提交见 `git log --grep T-1129` |
 
 ### 2026-12-27 批次 272
 
