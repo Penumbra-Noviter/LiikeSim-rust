@@ -39,5 +39,13 @@ __all__ = [
     "replace_car_input_volumes", "run_observation", "rust_env", "scaled_volume",
     "set_rsu_speed_limit", "sha256_hex", "start_server", "start_simulation",
     "start_with_retry", "step", "analyze_matrix", "build_report", "classify_demand", "compute_effect_table", "compute_run_metrics", "evaluate_gates", "java_effect_resolved", "overall_verdict", "pair_relation", "render_markdown", "rust_effect_resolved", "summarize_engine_samples", "welch_ci_95", "write_report",
-    "write_run_record",
+    "write_run_record", "build_formal_tasks", "main", "run_formal", "run_smoke",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """按需导出 cli 公开符号（避免 python -m 执行子模块时触发 runpy 预导入警告）。"""
+    if name in ("build_formal_tasks", "main", "run_formal", "run_smoke"):
+        from . import cli
+        return getattr(cli, name)
+    raise AttributeError(name)

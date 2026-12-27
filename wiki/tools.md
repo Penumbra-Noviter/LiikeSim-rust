@@ -20,6 +20,10 @@
 | `tools/run_e2e_train.ps1`、`tools/e2e_restart_smoke.py`、`tools/verify.ps1` | 端到端：指定回合跑测／两回合重启回归冒烟／快速健康检查 | §7.5 |
 | `tools/model_validation.py` | 跨路网、跨场景模型验证（可复现性与边界，只报告已建立的适用面） | §7.7 |
 
+### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
+
+- `benchmarks/experiments/cli.py`：跨路网实验唯一命令入口。`python -m benchmarks.experiments.cli smoke --out <目录>` 运行单 Rust 单元并产出可复现报告（`manifest.json` 标 `formal_matrix: false`，非正式判定）；`formal --confirm-formal` 为全矩阵规划/续跑（**不进 `gate.py --full`**；正式矩阵 T-1145 须用户明确授权，尚未运行）。
+
 ### 兼容对拍（原版对照）
 
 | 入口 | 用途 | 详见 |
