@@ -69,6 +69,28 @@ def _load_preregistration(profile_arg: str, repo_root: Path) -> tuple[Experiment
         raise ProfileError(f"无法读取预注册 JSON {path}: {exc}") from exc
     if not isinstance(data, Mapping): raise ProfileError("预注册 JSON 必须为对象")
     return profile_from_preregistration(dict(data), repo_root=repo_root), dict(data), path
+def _prereg_snapshot(path: Path) -> dict[str, Any]:
+    """运行前从磁盘读取预注册文件：规范化 CRLF 的原始字节哈希 + canonical JSON 哈希。"""
+    try:
+        raw = Path(path).read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProfileError(f"无法读取预注册快照 {path}: {exc}") from exc
+    if not isinstance(data, Mapping): raise ProfileError("预注册 JSON 必须为对象")
+    snapshot = dict(data)
+    return {"data": snapshot, "file_sha256": hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
+            "canonical_sha256": _canonical_sha256(snapshot)}
+def _check_prereg_unchanged(path: Path, before: Mapping[str, Any]) -> tuple[bool, str | None, dict[str, Any]]:
+    """运行后重读预注册并比较哈希；变化或读取失败返回 (False, 原因, 重读元数据)。"""
+    try:
+        after = _prereg_snapshot(path)
+    except ProfileError as exc:
+        return False, str(exc), {}
+    reasons = []
+    if after["file_sha256"] != before["file_sha256"]: reasons.append("file_sha256 变化")
+    if after["canonical_sha256"] != before["canonical_sha256"]: reasons.append("canonical_sha256 变化")
+    after_meta = {"file_sha256": after["file_sha256"], "canonical_sha256": after["canonical_sha256"]}
+    return (False, "; ".join(reasons), after_meta) if reasons else (True, None, after_meta)
 def _variant_for_demand(profile: ExperimentProfile, demand_spec: Mapping[str, Any], repo_root: Path) -> DemandVariant:
     """按 demand 规格派生需求变体；优先 derive_variant_from_volumes，缺 volumes 时回退 derive_demand。"""
     did = str(demand_spec["id"]); volumes = demand_spec.get("volumes")
@@ -78,17 +100,18 @@ def _variant_for_demand(profile: ExperimentProfile, demand_spec: Mapping[str, An
 def _variant_meta(variant: DemandVariant) -> dict[str, Any]:
     """变体哈希与卷值（可 JSON 序列化）。"""
     return {"pct": variant.pct, "volumes": {str(k): int(v) for k, v in sorted(variant.volumes.items())}, "sha256_wrapper": variant.sha256_wrapper, "sha256_decoded": variant.sha256_decoded, "is_canonical": variant.is_canonical}
-def _make_inputs(profile: ExperimentProfile, prereg_data: Mapping[str, Any], prereg_path: Path,
+def _make_inputs(profile: ExperimentProfile, prereg_snapshot: Mapping[str, Any], prereg_path: Path,
                  variants: Mapping[str, Mapping[str, Any]], *, profile_name: str, exe: Path,
                  jar: Path | None, java: Path | None, repo_root: Path, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """构造可比较的输入指纹块（profile/prereg/network/引擎/变体哈希）。"""
+    """构造可比较的输入指纹块（profile/prereg 磁盘快照/network/引擎/变体哈希）。"""
     try:
         prereg_rel = prereg_path.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
         prereg_rel = str(prereg_path)
     inputs: dict[str, Any] = {
         "profile_name": profile_name, "profile_sha256": _canonical_sha256(_profile_payload(profile)),
-        "preregistration_path": prereg_rel, "preregistration_sha256": _canonical_sha256(prereg_data), "preregistration_file_sha256": _file_sha256(prereg_path),
+        "preregistration_path": prereg_rel, "preregistration_sha256": prereg_snapshot["canonical_sha256"],
+        "preregistration_canonical_sha256": prereg_snapshot["canonical_sha256"], "preregistration_file_sha256": prereg_snapshot["file_sha256"],
         "network": {"canonical_path": profile.network.canonical_path, "bytes": profile.network.bytes, "sha256_wrapper": profile.network.sha256_wrapper, "sha256_decoded": profile.network.sha256_decoded},
         "exe": {"path": str(exe), "sha256": _file_sha256(exe)}, "jar": {"path": str(jar) if jar is not None else None, "sha256": _file_sha256(jar) if jar is not None else None},
         "java": {"path": str(java) if java is not None else None}, "variants": {str(k): dict(v) for k, v in variants.items()},
@@ -140,6 +163,26 @@ def _failure_record(profile: ExperimentProfile, *, run_id: str, engine: str, dem
     return RunRecord(run_id=run_id, engine=engine, network_id=profile.network.network_id, demand_id=demand_id, arm_id=arm.id, limit_kmh=float(arm.limit_kmh),
                      seed=seed, repeat=repeat, port=int(port), status="failed", errors=[error], timing=_timing_dict(profile), engine_sha256=engine_sha256,
                      net_wrapper_sha256=variant.sha256_wrapper, net_decoded_sha256=variant.sha256_decoded)
+def _finalize_attempt(attempt_dir: Path, profile: ExperimentProfile, *, run_id: str, engine: str, demand_id: str,
+                      arm: Arm, variant: DemandVariant, seed: str | None, repeat: str | None, port: int,
+                      produced: object, error: str | None) -> RunRecord:
+    """收尾 attempt 记录：已有 record.json 安全读取（损坏视为失败且不覆盖），否则写入 produced/失败记录。"""
+    def _fail(message: str) -> RunRecord:
+        """构造失败记录（不抛出异常）。"""
+        return _failure_record(profile, run_id=run_id, engine=engine, demand_id=demand_id, arm=arm, variant=variant,
+                               seed=seed, repeat=repeat, port=port, error=message)
+    if (attempt_dir / "record.json").is_file():
+        try:
+            return load_run_record(attempt_dir)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            corrupt = f"record.json 无法读取: {type(exc).__name__}: {exc}"
+            return _fail(corrupt if error is None else f"{error}; {corrupt}")
+    if error is None and isinstance(produced, RunRecord):
+        record = produced
+    else:
+        record = _fail(error if error is not None else f"runner 返回非 RunRecord: {type(produced).__name__}")
+    write_run_record(record, attempt_dir)
+    return record
 def _record_matches(record: RunRecord, *, engine: str, variant: Mapping[str, Any], inputs: Mapping[str, Any],
                     java_port_variants: Mapping[str, Any] | None = None) -> bool:
     """续跑复用判据：status=valid 且 net/engine 哈希与 manifest 输入指纹一致。"""
@@ -184,6 +227,8 @@ def _smoke_notice() -> str:
 def _fingerprints(inputs: Mapping[str, Any], mode: str) -> dict[str, Any]:
     """构造传给 analysis/report 的指纹（含 mode、网络、exe/jar 与变体哈希）。"""
     fp: dict[str, Any] = {"mode": mode, "formal_matrix": mode == "formal", "preregistration_sha256": inputs["preregistration_sha256"],
+                          "preregistration_canonical_sha256": inputs.get("preregistration_canonical_sha256"),
+                          "preregistration_file_sha256": inputs.get("preregistration_file_sha256"),
                           "sha256_wrapper": inputs["network"]["sha256_wrapper"], "sha256_decoded": inputs["network"]["sha256_decoded"], "variants": inputs.get("variants")}
     for key, name in (("exe", "rust"), ("jar", "java")):
         sha = (inputs.get(key) or {}).get("sha256")
@@ -226,12 +271,14 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
         return 2
     prereg_path = Path(preregistration_path) if preregistration_path is not None else repo_root / PREREGISTRATION_REL
     try:
+        prereg_snapshot = _prereg_snapshot(prereg_path)
         variant = _variant_for_demand(profile, demand_spec, repo_root)
-    except DemandError as exc:
-        print(f"[smoke] 需求变体派生失败: {exc}", file=sys.stderr)
+    except (ProfileError, DemandError) as exc:
+        print(f"[smoke] 预注册快照或需求变体派生失败: {exc}", file=sys.stderr)
         return 2
+    prereg_data = prereg_snapshot["data"]
     variant_rec = _variant_meta(variant)
-    inputs = _make_inputs(profile, preregistration, prereg_path, {demand_id: variant_rec}, profile_name=profile_name,
+    inputs = _make_inputs(profile, prereg_snapshot, prereg_path, {demand_id: variant_rec}, profile_name=profile_name,
                           exe=Path(exe), jar=None, java=None, repo_root=repo_root,
                           extra={"demand_id": demand_id, "arm_id": arm_id, "seed": seed})
     manifest_path = out / "manifest.json"
@@ -261,24 +308,16 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
             attempt_dir = out / "runs" / f"{run_id}-attempt-{attempt_no}"
         attempt_dir.mkdir(parents=True, exist_ok=False)
         execute = runner if runner is not None else run_observation
+        produced: object = None
         error: str | None = None
         try:
             produced = execute(profile=profile, engine="rust", arm=arm, demand_variant=variant, out_dir=attempt_dir,
                                seed=seed, repeat=None, port=int(port), exe=Path(exe), jar=None, java=None,
                                repo_root=Path(repo_root))
         except Exception as exc:  # noqa: BLE001 - runner 任意异常必须保留失败现场
-            produced, error = None, f"{type(exc).__name__}: {exc}"
-        if error is None and not isinstance(produced, RunRecord):
-            error = f"runner 返回非 RunRecord: {type(produced).__name__}"
-        if error is not None:
-            record = _failure_record(profile, run_id=run_id, engine="rust", demand_id=demand_id, arm=arm, variant=variant,
-                                     seed=seed, repeat=None, port=int(port), error=error)
-        else:
-            record = produced  # type: ignore[assignment]
-        if (attempt_dir / "record.json").is_file():
-            record = load_run_record(attempt_dir)
-        else:
-            write_run_record(record, attempt_dir)
+            error = f"{type(exc).__name__}: {exc}"
+        record = _finalize_attempt(attempt_dir, profile, run_id=run_id, engine="rust", demand_id=demand_id, arm=arm,
+                                   variant=variant, seed=seed, repeat=None, port=int(port), produced=produced, error=error)
         status = _effective_status(record)
         task["attempts"].append({"attempt": attempt_no, "dir": attempt_dir.relative_to(out).as_posix(), "status": status,
                                  "port": int(port), "run_id": record.run_id, "engine_sha256": record.engine_sha256,
@@ -286,19 +325,22 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
                                  "errors": list(record.errors)})
         task["status"] = status
     status = task["status"]
+    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_path, prereg_snapshot)
     (out / "SMOKE_NOTICE.md").write_text(_smoke_notice(), encoding="utf-8")
     entry = _entry_for_record(task, record, record_dir=out / task["attempts"][-1]["dir"])
     fp = _fingerprints(inputs, "smoke")
-    analysis = analyze_matrix([entry], profile, preregistration=preregistration, fingerprints=fp)
-    paths = write_report(out, analysis, profile, preregistration=preregistration, run_records=[record], fingerprint={**fp, "mode": "smoke"})
-    exit_code = 0 if status == "valid" else 1
+    analysis = analyze_matrix([entry], profile, preregistration=prereg_data, fingerprints=fp)
+    paths = write_report(out, analysis, profile, preregistration=prereg_data, run_records=[record], fingerprint={**fp, "mode": "smoke"})
+    exit_code = 0 if status == "valid" and unchanged else 1
     manifest = {"schema_version": 1, "mode": "smoke", "formal_matrix": False, "notice": "smoke 是快速运行态验证，不是正式矩阵判定；verdict 预期 invalid",
-                "updated_at": _now(), "profile_name": profile_name, "inputs": inputs, "inputs_sha256": _canonical_sha256(inputs),
-                "profile_sha256": inputs["profile_sha256"], "preregistration_sha256": inputs["preregistration_sha256"], "network": inputs["network"],
-                "exe": inputs["exe"], "variants": inputs["variants"], "tasks": [task], "report": paths,
+                "status": "valid" if exit_code == 0 else "failed", "updated_at": _now(), "profile_name": profile_name, "inputs": inputs,
+                "inputs_sha256": _canonical_sha256(inputs), "profile_sha256": inputs["profile_sha256"], "preregistration_sha256": inputs["preregistration_sha256"],
+                "preregistration_canonical_sha256": inputs["preregistration_canonical_sha256"], "preregistration_file_sha256": inputs["preregistration_file_sha256"],
+                "preregistration_unchanged": unchanged, "preregistration_unchanged_reason": unchanged_reason, "preregistration_after": prereg_after,
+                "network": inputs["network"], "exe": inputs["exe"], "variants": inputs["variants"], "tasks": [task], "report": paths,
                 "verdict": analysis.get("verdict", {}).get("verdict"), "resumed": bool(resume), "skipped_valid_run": skipped, "exit_code": exit_code}
     _write_json(manifest_path, manifest)
-    print(f"[smoke] {'skipped valid run' if skipped else 'run finished'}: status={status} verdict={manifest['verdict']} report={paths['md']}")
+    print(f"[smoke] {'skipped valid run' if skipped else 'run finished'}: status={manifest['status']} verdict={manifest['verdict']} report={paths['md']}")
     return exit_code
 def _formal_task_entry(task: Mapping[str, Any]) -> dict[str, Any]:
     """formal 任务的公开字段副本（保留 attempts）。"""
@@ -362,25 +404,17 @@ def _run_formal_task(task: dict[str, Any], *, out: Path, profile: ExperimentProf
         task["attempts"].append(attempt)
         task["status"] = "running"
         _write_json(manifest_path, manifest)
+    produced: object = None
     error: str | None = None
     try:
         produced = runner_fn(profile=profile, engine=task["engine"], arm=arm, demand_variant=variant, out_dir=attempt_dir,
                              seed=task.get("seed"), repeat=task.get("repeat"), port=int(port), exe=Path(exe),
                              jar=Path(jar), java=Path(java), repo_root=Path(repo_root))
     except Exception as exc:  # noqa: BLE001 - 任何任务异常保留现场并继续其余任务
-        produced, error = None, f"{type(exc).__name__}: {exc}"
-    if error is None and not isinstance(produced, RunRecord):
-        error = f"runner 返回非 RunRecord: {type(produced).__name__}"
-    if error is not None:
-        record = _failure_record(profile, run_id=task["run_id"], engine=task["engine"], demand_id=task["demand_id"],
-                                 arm=arm, variant=variant, seed=task.get("seed"), repeat=task.get("repeat"),
-                                 port=int(port), error=error)
-    else:
-        record = produced  # type: ignore[assignment]
-    if (attempt_dir / "record.json").is_file():
-        record = load_run_record(attempt_dir)
-    else:
-        write_run_record(record, attempt_dir)
+        error = f"{type(exc).__name__}: {exc}"
+    record = _finalize_attempt(attempt_dir, profile, run_id=task["run_id"], engine=task["engine"], demand_id=task["demand_id"],
+                               arm=arm, variant=variant, seed=task.get("seed"), repeat=task.get("repeat"), port=int(port),
+                               produced=produced, error=error)
     status = _effective_status(record)
     with lock:
         attempt.update({"status": status, "run_id": record.run_id, "engine_sha256": record.engine_sha256,
@@ -401,8 +435,9 @@ def _formal_entries(out: Path, tasks: Sequence[Mapping[str, Any]], inputs: Mappi
         valid = [(attempt, rec) for attempt, rec in loaded if rec is not None and _effective_status(rec) == "valid"]
         chosen_attempt, chosen_record = valid[-1] if valid else (loaded[-1] if loaded else (None, None))
         if chosen_record is None:
+            errors = list(chosen_attempt.get("errors") or []) if isinstance(chosen_attempt, Mapping) else []
             entry = _entry_for_record(task, RunRecord(run_id=task["run_id"], engine=task["engine"], demand_id=task["demand_id"],
-                                                      arm_id=task["arm_id"], status="failed", errors=["缺少运行记录"]),
+                                                      arm_id=task["arm_id"], status="failed", errors=errors or ["缺少运行记录"]),
                                       record_dir=None, status="failed")
         else:
             entry = _entry_for_record(task, chosen_record, record_dir=out / str(chosen_attempt.get("dir")),
@@ -432,6 +467,12 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
         return 2
     out = Path(out_dir)
     prereg_path = Path(preregistration_path) if preregistration_path is not None else repo_root / PREREGISTRATION_REL
+    try:
+        prereg_snapshot = _prereg_snapshot(prereg_path)
+    except ProfileError as exc:
+        print(f"[formal] 预注册快照失败: {exc}", file=sys.stderr)
+        return 2
+    prereg_data = prereg_snapshot["data"]
     variants: dict[str, DemandVariant] = {}
     try:
         for demand_spec in profile.demands:
@@ -439,7 +480,7 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
     except DemandError as exc:
         print(f"[formal] 需求变体派生失败: {exc}", file=sys.stderr)
         return 2
-    inputs = _make_inputs(profile, preregistration, prereg_path, {did: _variant_meta(v) for did, v in variants.items()},
+    inputs = _make_inputs(profile, prereg_snapshot, prereg_path, {did: _variant_meta(v) for did, v in variants.items()},
                           profile_name=profile_name, exe=Path(exe), jar=Path(jar), java=Path(java), repo_root=repo_root)
     manifest_path = out / "manifest.json"
     existing, rejection = _check_out(out, manifest_path, resume=resume, expected_mode="formal", inputs=inputs)
@@ -459,6 +500,7 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
         "created_at": existing.get("created_at", _now()) if existing else _now(), "updated_at": _now(),
         "profile_name": profile_name, "inputs": inputs, "inputs_sha256": _canonical_sha256(inputs),
         "profile_sha256": inputs["profile_sha256"], "preregistration_sha256": inputs["preregistration_sha256"],
+        "preregistration_canonical_sha256": inputs["preregistration_canonical_sha256"], "preregistration_file_sha256": inputs["preregistration_file_sha256"],
         "network": inputs["network"], "exe": inputs["exe"], "jar": inputs["jar"], "java": inputs["java"],
         "variants": inputs["variants"], "tasks": tasks, "failed_tasks": [], "report": None, "exit_code": None,
     }
@@ -483,29 +525,41 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
                 slots.put(slot)
         with ThreadPoolExecutor(max_workers=min(jobs, len(pending))) as pool:
             list(pool.map(_worker, pending))
+    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_path, prereg_snapshot)
     manifest["tasks"] = [_formal_task_entry(t) for t in tasks]
     manifest["formal_status"] = "running"
     _write_json(manifest_path, manifest)
     entries, records = _formal_entries(out, tasks, inputs)
     fp = _fingerprints(inputs, "formal")
-    analysis = analyze_matrix(entries, profile, preregistration=preregistration, fingerprints=fp)
-    paths = write_report(out, analysis, profile, preregistration=preregistration, run_records=records,
+    analysis = analyze_matrix(entries, profile, preregistration=prereg_data, fingerprints=fp)
+    paths = write_report(out, analysis, profile, preregistration=prereg_data, run_records=records,
                          fingerprint={**fp, "mode": "formal"})
-    all_valid = all(t.get("status") == "valid" for t in tasks)
+    all_valid = all(t.get("status") == "valid" for t in tasks) and unchanged
     failed_tasks = [{"task_id": t["task_id"], "status": t.get("status"),
                      "errors": list(t["attempts"][-1].get("errors") if t.get("attempts") else ["未运行"])}
                     for t in tasks if t.get("status") != "valid"]
     exit_code = 0 if all_valid else 1
     manifest.update({"formal_status": "completed" if all_valid else "incomplete", "failed_tasks": failed_tasks,
-                     "report": paths, "verdict": analysis.get("verdict", {}).get("verdict"),
-                     "exit_code": exit_code, "updated_at": _now()})
+                     "preregistration_unchanged": unchanged, "preregistration_unchanged_reason": unchanged_reason,
+                     "preregistration_after": prereg_after, "report": paths,
+                     "verdict": analysis.get("verdict", {}).get("verdict"), "exit_code": exit_code, "updated_at": _now()})
     _write_json(manifest_path, manifest)
     print(f"[formal] status={manifest['formal_status']} tasks={len(tasks)} skipped={len(skip)} failed={len(failed_tasks)} verdict={manifest['verdict']} report={paths['md']}")
     return exit_code
+def _normalize_argv(argv: list[str]) -> list[str]:
+    """把首参 --mode smoke|formal（或 --mode=...）映射为等价位置子命令。"""
+    if not argv:
+        return argv
+    if argv[0] == "--mode" and len(argv) >= 2:
+        return [argv[1], *argv[2:]]
+    if argv[0].startswith("--mode="):
+        return [argv[0].split("=", 1)[1], *argv[1:]]
+    return argv
 def _build_parser() -> argparse.ArgumentParser:
-    """构造 smoke/formal 子命令解析器。"""
+    """构造 smoke/formal 子命令解析器（同时登记 --mode 兼容入口）。"""
     parser = argparse.ArgumentParser(prog="python -m benchmarks.experiments.cli",
                                      description="V0.4.0 跨路网实验唯一命令入口（smoke 快速验证 / formal 全矩阵，formal 不进 gate --full）")
+    parser.add_argument("--mode", choices=("smoke", "formal"), help="与位置子命令等价的模式入口（smoke/formal，置于参数开头）")
     sub = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--out", required=True, help="输出根目录（不得默认仓库根或 runs/）")
@@ -526,8 +580,9 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI 主入口；返回退出码 0/1/2（不直接退出，便于测试与复用）。"""
     parser = _build_parser()
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
     try:
-        args = parser.parse_args(list(argv) if argv is not None else None)
+        args = parser.parse_args(_normalize_argv(raw_argv))
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     if args.port <= 0:
