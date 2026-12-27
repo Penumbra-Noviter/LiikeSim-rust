@@ -2,6 +2,53 @@
 
 [返回 CODE_WIKI §7](../CODE_WIKI.md#7-诊断工具全表)。工具计数见主文档，以下保留原小节编号。
 
+## 使用导航
+
+按「日常入口 → 兼容对拍 → 历史复验」选入口：日常验证与回归只用第一层；改动触及原版协议面时加第二层；
+需要归因探针或守卫工具时用第三层。本层只做索引，不改下面 §7 全表的小节编号与命令示例，全部顶层脚本仍在表中登记。
+
+### 日常入口（验证 / 验收 / 本地回归）
+
+| 入口 | 用途 | 详见 |
+|---|---|---|
+| `tools/gate.py` | 一键门禁：`--fast`（提交前）／`--full`（收尾全量，含语料对拍与变更量核算） | §7.7 |
+| `tools/local_verify.py` | 本地两套 Cargo 测试入口（根 crate + GUI） | §7.7 |
+| `tools/r5_accept.py` | 轨迹 7 项验收对照表（双口径并列，口径无关指标不一致即 exit 1） | §7.2 |
+| `tools/band_selfcheck.py` | 目标带自洽性（原版轨迹必须每项进带，已挂 `gate.py --full` 的 `bands` 段） | §7.2 |
+| `tools/proto_smoke.py` | 协议冒烟（真 socket 自起自停，按 M1–M6 分节断言） | §7.6 |
+| `tools/gui_smoke_check.py` | GUI 窗口冒烟（`--archive` 解包后跑同一条冒烟） | §7.0 |
+| `tools/run_e2e_train.ps1`、`tools/e2e_restart_smoke.py`、`tools/verify.ps1` | 端到端：指定回合跑测／两回合重启回归冒烟／快速健康检查 | §7.5 |
+| `tools/model_validation.py` | 跨路网、跨场景模型验证（可复现性与边界，只报告已建立的适用面） | §7.7 |
+
+### 兼容对拍（原版对照）
+
+| 入口 | 用途 | 详见 |
+|---|---|---|
+| `tools/m1_parity_diff.py` | M1 车辆族逐字段 diff（原版黄金响应 vs 本实现） | §7.6 |
+| `tools/m2_parity_diff.py` | M2/M4/M5/M6 语料驱动对拍（同一比对器按语料自述重放比对） | §7.6 |
+| `tools/m3_parity_diff.py` | M3 路段/车道族对拍（按 `kind` 策略表定比较口径） | §7.6 |
+| 黄金语料 `tools/golden/` | 入库、可 diff、CI 可复现：`tools/golden/m1_cmds/`、`tools/golden/m2_signals.json`、`tools/golden/m3_roads.json`、`tools/golden/m4_datacapture/`、`tools/golden/m5_obstacles/`、`tools/golden/m6_people_nmv/` | §7.6 |
+| 原版采集 `tools/orig_cmd_probe.py`、`tools/m3_probe.py`、`tools/m4_probe.py`、`tools/m5_probe.py`、`tools/m6_probe.py` | 起原版 jar 采黄金响应（环境不可用即退出码 3，不伪造数据） | §7.6 |
+| 原版抓取 `tools/orig_socket_traj.py`、`tools/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
+| `tools/make_port_variants.py`、`tools/shadow/` | 并行对拍的端口变体 jar／原版插桩工具链（不改 jar 本体） | §7.1 |
+
+在线对拍前先读 `AGENTS.md` §6 的原版 jar 起停规程（第一次 `start` 必失败、换道 NPE 会重置场景、两个调用会断连接）。
+
+### 历史复验（诊断探针与守卫）
+
+| 入口 | 用途 | 详见 |
+|---|---|---|
+| 诊断二进制 `parse_diag`、`sim_diag`（`traj_diag` 导出轨迹） | 路网解析摘要／车辆数增长曲线／轨迹导出与诊断计数器；参数语义、退出码与最小示例见 [wiki/debugging.md §10.2](debugging.md#102-诊断二进制用法与最小示例) | §7.5 |
+| 宏观/区域统计探针（`tools/flow_compare.py`、`tools/entry_release.py`、`tools/accept_error.py`、`tools/collect_episodes.py`、`tools/dwell_decomp.py`） | 区域口径统计、入口放行探针、多配置排序、回合汇总、停留时间分解 | §7.2 |
+| 车道/里程维度探针（`tools/speed_profile.py`、`tools/lane_band_profile.py`、`tools/lane_occupancy.py`、`tools/window_occupancy.py`、`tools/lc_positions.py`、`tools/lc_matrix.py`） | 分带/分车道速度与占用剖面、换道时机与换道矩阵 | §7.3 |
+| 入口/停车/合流机理探针（`tools/entry_report.py`、`tools/halt_breakdown.py`、`tools/stop_dwell.py`、`tools/merge_capacity_probe.py` 等） | 投放与入口门控、停车样本与停车起点、停驶时长、合流区通行能力等归因探针（全节见 §7.4） | §7.4 |
+| 专项探针（`tools/vsl_probe.py`、`tools/e2e_decomp.py`） | VSL 语义对照／端到端奖励的分量与位置分解 | §7.5 |
+| 搬移与 API 面守卫（`tools/verify_move.py`、`scripts/api_surface_check.py`） | 纯搬移逐字节验证／`pub` 面收窄守卫 | §7.8 |
+| 其它守卫（`tools/test_name_diff.py`、`tools/check_no_window.py`、`tools/runs_guard.py`） | 测试名差异门禁／`_spawn.py` 约定的机械判据／`runs/` 体积盘点与保留策略 | §7.7、§7.0、§7.5 |
+| 公共入口模块（`tools/_spawn.py`、`tools/_proof_harness.py`、`tools/_probe_table.py`） | 被其它工具 import 的公共实现（本身不是诊断工具） | §7.0 |
+
+---
+
 ### 7.0 公共入口（被 §7 其它工具 import，本身不是诊断工具）
 
 | 模块 | 用途 |
