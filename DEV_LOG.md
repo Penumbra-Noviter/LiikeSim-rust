@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 280（2026-12-27）—— 注释卫生门禁退役与注释瘦身（S6 + S1 子集）
+
+基线 `e22f8a6`（工作树干净），全自动档，源码 + 文档，不打包/不发布。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 在位；开源预检无可吸收轮子。保护面：`src/sim.rs` 因纯注释变化 SHA256 `3893B217…75BCD9` → `470FDE95…8D376`（收尾复核），`src/sim/demand.rs` / `src/sim/vsl.rs` / `src/halt.rs` 全程保持 `E2838057…1C7BAC` / `7C90F47B…589712` / `8449F717…3A5FCC78`；默认轨迹 G1 最终以物理判据证逐字节不变。
+
+**执行**　T-1132（`abc4b96`，+21/−294，9 files，churn 315）退役注释卫生基线门禁：`scripts/doc_sync.py` 删除 `comment_history*` / `_rust_comments` / `check_comment_hygiene` / `--print-comment-baseline` 与成功文案接线（−192 行），删注释卫生基线 JSON 文件，`tests/test_doc_sync.py` 删 2 旧测补 2 新测（未知旗标 exit 2、`check_comment_hygiene` 不存在）；`AGENTS.md` §4 第 5 条与 `DOCUMENTATION_STANDARDS.md` §2.6/§四 删门禁描述（注释写作规则保留）。删基线文件后 `doc_sync check_refs` 命中 4 个 devlog 历史卷的退役路径反引号引用；经 lead 裁定方案 A，最小修改 4 个历史卷仅去反引号加「（已退役）」，不改 `check_refs` 语义。T-1133（`78ed892`，+60/−142，4 files，churn 200/机械 6）注释瘦身：`tools/gate.py` 顶部删批次流水/旧 G1 哈希/LS 放开流水与历史实测数（保留常量为唯一权威语义与指针）；`src/sim/config.rs` 压缩自辩段、删 `DEV_LOG`/`TECH_DEBT`/批次/TD 指针（保留源码依据/标定/约束）；`src/sim.rs` 删过期扫描数与旧 `DEV_LOG` 节号指针改指 `PROJECT_REFERENCE.md` §3.1/§3.2；`doc_sync --write` 重算 `CODE_WIKI.md` 机械标记。
+
+**Falsify**　T-1132：临时加回 `--print-comment-baseline` argparse 参数 / 加回 `check_comment_hygiene` 方法，对应新测试 FAIL（exit 1）；复原后哈希回原值、15 测 OK。T-1133：改错 `gate.py::G1_BYTES` 1 字节 ⇒ `doc_sync --check` exit 1（G1a 两端不一致）、`gate --only g1` exit 1；改错 `config.rs::DEFAULT_SIM_SEED` 尾数 ⇒ `cargo test --release` exit 101（2 条红）；复原刷 mtime 后逐字一致、重跑全绿；另有注释-only 脚本证明：去注释 token 逐字相同（`sim.rs`/`config.rs`）与 `gate.py` AST 相同（`.scratch/batch280/tmp/comment_only_proof.py`）。证据 `.scratch/batch280/evidence/T-1132.md`、`T-1133.md`。
+
+**验证**　`cargo build --release` warning 0；`cargo test --release` 1163 passed / 0 failed / 1 ignored；`python -m unittest discover -s tests -p "test_*.py"` 178 tests OK；`doc_sync --check` / `doc_standards --check` / `pool_cleanup --check`（单一模式）全 exit 0（`reference/adr.md` 体量提示不阻断）；`python tools/gate.py --full` 在代码 HEAD `78ed892` **15/15 PASS**（warnings 0；tests 1163；test_names；doc_sync；python；g1 `447232A8…AB920EAB` / 89,437,420 B；proto_smoke 211/211；corpora 7/7；bands 7 项+指纹；self_test；switches 42；deps 空；churn 人写 +56/−138=194；api_surface 0）；日志 `.scratch/batch280/gate_full.log`。未触碰 GUI，沿用批次 276 GUI release/debug 各 407；未改仿真可执行行为/验收带/开关/依赖。
+
 ## 批次 279（2026-12-27）—— 记录收敛与清出单模式（S3 + S8b）
 
 基线 `2c21c1b`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 均在位；开源预检无可吸收轮子。
