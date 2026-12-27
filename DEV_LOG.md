@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 291（2026-12-28）—— 技术债折回消费 TD-341/342/343 与 TD-338/339 复核（T-1150–T-1153）
+
+基线 `7368425`（工作树干净），全自动档；未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`、预注册 JSON（v1–v4 字节未动）。预检：全量 Python 271 tests OK（skipped=3）；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 全 exit 0。
+
+**T-1150（`74275ca`/`a067b2b`/`737dcb6`/`eb87dfb`，TD-341）**　`profile.py` 成为 `canonical_sha256`/`file_sha256`/`profile_payload`/`timing_payload` 单一 owner，`cli`/`report`/`analysis`/`server`/`observer` 复用（`observer` 缺失 exe 仍抛 `FileNotFoundError` 保持行为）；`metrics.py`/`analysis.py`/`report.py` 用 ruff（line-length=120）分段重排为多行，逐文件 AST 等价核对；`>1600` 字符单行归零（残余最长：metrics 746 字符 docstring、analysis 228、report 184），每 commit 人写变更量 667/612/503/822 ≤1000。
+
+**T-1151（`5339a3d`/`49eb7f3`/`d37ccef`，TD-342）**　`metrics.py` 新增 `LedgerData`/`GateInputsData`/`RunMetricsResult` TypedDict 契约；`profile.demand_end_policy` 收敛 end_policy 解析（`analysis._check_g4` 调用）；`cli.py` 混合职责拆分：新增 `preregistration.py`（加载/快照/不变性）、`execution.py`（哈希/输入指纹/记录与 attempt/输出守卫/默认路径）、`formal.py`（任务规划/并发/续跑）、`smoke.py`（单单元入口），`cli.py` 583→156 行仅保留参数解析与分派（保留 `_load_preregistration`/`_observer_run_id`/`_profile_payload` 等测试别名）；`cli.run_observation` 注入点保持可 patch。每 commit 人写变更量 488/702/747 ≤1000。
+
+**T-1152（`a521c2e`，TD-343）**　`preregistration.PREREG_ANCHORS` 登记 v1–v4 canonical SHA-256 外部冻结锚点（`load_preregistration`/`prereg_snapshot`/`resolve_prereg_snapshot`/G8 均校验；v4 改 `revision_log` 亦触发 G8 失败）；`load_profile` 默认切到当前 v4（v1/v2/v3 用显式 `preregistration_path`，测试同步）；`sample_dt` 必须等于 `tick_s`（不等报 `ProfileError`；指标契约按每 tick 采样）；jar/java 默认路径支持 `LIIKESIM_JAR`/`LIIKESIM_JAVA`/`JAVA_HOME` 并保留本机 fallback；`dev_prestudy_v2` 的 0.1 s zone 口径差异已在 `metrics.py`/`report.py` 注释与公式串注明（历史预研文件不改）。新增测试：v1–v4 锚点与篡改副本拒绝、默认 profile=v4、sample_dt 不等拒绝、路径环境变量覆盖。
+
+**T-1153（技术债复核）**　TD-339（S10 内联测试拆分）复核不立项：四文件 top-level `mod tests` 8429/7195/2342/1894 行，现行 `gate.py` churn 口径按 `git show -w --numstat` 计搬移（纯搬移不再免计，T-1127），整段拆出即超 1000 行上限且无行为收益（已移入复核关闭表）。TD-338（S9 零引用 `tools/` 探针与判负/历史 `LS_*` 开关）仍需用户拍板论文/汇报复现取舍，保留候选区未动（审计 S9：27 个零引用探针、14 行判负/实验开关）。
+
+**验证**　全量 `python -m unittest discover -s tests -p "test_*.py"` **274 tests OK (skipped=3)**；`python tools/gate.py --full`（代码 HEAD `a521c2e`）**15/15 PASS**：Rust 1163 passed/1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 未变、proto 211/211、corpora 7/7、bands 7/7、LS_* 42、Cargo.* 零 diff、churn 165、api_surface OK；`doc_sync --check` / `doc_standards_check --check` / `pool_cleanup_check --check` 全 exit 0。
+
 ## 批次 290（2026-12-28）—— `ramp_merging` 预注册 v4（Java 独立重复 9→49）与正式矩阵 supported（T-1148–T-1149 / ADR-39）
 
 用户指令：删除 `runs/v040_formal*/_jars/` 释放空间；继续把 v3 未分辨对 `(108,90)` 作为下一步（另立预注册/ADR）。用户未回答 n/λ 选择问题，按推荐默认执行（n=49、不启用 λ 对齐）并在预注册中披露。
