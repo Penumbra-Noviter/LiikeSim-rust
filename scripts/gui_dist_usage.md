@@ -32,11 +32,30 @@
 # 指定自己的路网（支持明文 XML 与 base64 包装 XML）
 .\liikesim-gui.exe --net "D:\path\to\roadNet.xml" --dt 0.1
 
-# 查看全部命令行参数
+# 查看全部命令行参数（首行打印版本横幅）
 .\liikesim-gui.exe --help
 ```
 
 也可以直接双击 `liikesim-gui.exe`：默认打开随包样例路网。
+
+### 版本横幅
+
+`--help` 首行、启动行（`liikesim-gui <横幅>：打开路网 …`）与 `--bench` 标题行
+都带同一条单行版本横幅，同时显示发行号、crate 号与提交号：
+
+```text
+liikesim-gui 发行版 0.3.2 / crate 0.1.0 / commit e09e6680d2dfd93e996cfb29db2fe0e8ee12b339
+```
+
+| 字段 | 来源 | 未注入时 |
+|---|---|---|
+| `发行版` | 打包脚本 `scripts/package_gui_dist.ps1 -Version` 注入的发行号 | 源码开发构建显示 `dev` |
+| `crate` | `gui/Cargo.toml` 的 crate 版本号 | 同左（始终显示） |
+| `commit` | 编译前注入的 git HEAD | 源码开发构建显示 `unknown` |
+
+打包时发行号与提交号由脚本在 `cargo build` 前注入
+（`LIIKESIM_RELEASE_VERSION` / `LIIKESIM_GIT_COMMIT`，见 `gui/build.rs`），
+因此 `--help` 里的 `发行版` / `commit` 应与 `BUILD_INFO.txt` 一致。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
@@ -45,7 +64,7 @@
 | `--bench <N>` | — | 无窗口跑 N 步性能基准后退出（不出图） |
 | `--smoke-seconds <秒>` | — | 打开窗口自动播放若干秒，打印 `[smoke]` 行后自动关窗（验收/排障用） |
 | `--smoke-speed <倍率>` | `1.0` | 窗口冒烟播放速度 |
-| `--help` / `-h` | — | 显示用法 |
+| `--help` / `-h` | — | 显示用法（首行为版本横幅） |
 
 关闭窗口即可退出；若路网编辑器有未保存修改，会先弹确认（保存并继续 / 放弃修改 / 取消）。
 
@@ -80,4 +99,4 @@
 - **缺少 VCRUNTIME140.dll** → 安装 VC++ 2015–2022 x64 运行库。
 - **字体显示** → 界面字体已内嵌（`gui/assets/NotoSansSC-subset.ttf`）；需要补充字形请重新构建，不依赖系统字体。
 - **已知边界** → 当前 GUI 尚未复刻原版 JavaFX 的全部编辑器模块（如车辆路径、行人输入、大型插件工具链）；
-  验收与边界见仓库 `research/gui-gap-and-roadmap-2026-12-21.md`。版本与构建信息见 `BUILD_INFO.txt`。
+  验收与边界见仓库 `research/gui-gap-and-roadmap-2026-12-21.md`。版本与构建信息见 `--help` 首行版本横幅与 `BUILD_INFO.txt`。

@@ -9,6 +9,9 @@
 #   liikesim-gui-使用说明.md              与 zip 内同名文件一致的副本（不解压即可阅读）
 #   liikesim-gui-SHA256SUMS.txt           zip / zip 内 exe / 样例路网 的 SHA256
 #
+# 编译前注入环境变量 LIIKESIM_RELEASE_VERSION=$Version 与 LIIKESIM_GIT_COMMIT=git HEAD，
+# 使 exe 的版本横幅（--help/启动行/--bench）显示发行号与提交号（见 gui/build.rs）。
+#
 # 与 headless 包（scripts\package_dist.ps1）相互独立：不覆盖其 dist\使用说明.md / SHA256SUMS.txt。
 # 退出码：0 成功 / 1 打包或校验失败（输入缺失、编译失败、zip 内容或哈希不符）。
 param(
@@ -47,14 +50,28 @@ function Get-ZipEntrySha256 {
   }
 }
 
+# ---- 0. 构建标识：编译前算好发行号与 git 提交号（注入 GUI 编译环境 → 横幅显示）----
+$commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+if (-not $commit) { $commit = '(未知：无 git 信息)' }
+# 编译期只注入合法哈希；无 git 信息时 GUI 横幅显示 unknown（BUILD_INFO 仍保留说明性文案）。
+$buildCommit = if ($commit -match '^[0-9a-fA-F]{7,40}$') { $commit } else { 'unknown' }
+
 # ---- 1. 编译 GUI release（默认执行）----
 if (-not $SkipBuild) {
   Write-Host "[1/5] cargo build --manifest-path gui/Cargo.toml --release --locked ..."
+  $prevRelease = $env:LIIKESIM_RELEASE_VERSION
+  $prevCommit  = $env:LIIKESIM_GIT_COMMIT
+  $env:LIIKESIM_RELEASE_VERSION = $Version
+  $env:LIIKESIM_GIT_COMMIT      = $buildCommit
   Push-Location $root
   try {
     & cargo build --manifest-path gui/Cargo.toml --release --locked
     if ($LASTEXITCODE -ne 0) { throw "cargo build --manifest-path gui/Cargo.toml --release --locked 失败（exit $LASTEXITCODE）" }
-  } finally { Pop-Location }
+  } finally {
+    Pop-Location
+    $env:LIIKESIM_RELEASE_VERSION = $prevRelease
+    $env:LIIKESIM_GIT_COMMIT      = $prevCommit
+  }
 } else {
   Write-Host "[1/5] 跳过编译（-SkipBuild）"
 }
@@ -81,8 +98,6 @@ try {
   $exeSha = (Get-FileHash -LiteralPath $exeInfo.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   $sampleInfo = Get-Item -LiteralPath (Join-Path $pkgDir 'sample\m4_with_dcp.xml')
   $sampleSha = (Get-FileHash -LiteralPath $sampleInfo.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-  $commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
-  if (-not $commit) { $commit = '(未知：无 git 信息)' }
   $dirty = (& git -C $root status --porcelain --untracked-files=no 2>$null)
   $state = if ($dirty) { '工作区已跟踪文件有未提交改动' } else { '干净' }
   $rustc = (& rustc -V 2>$null | Select-Object -First 1)
