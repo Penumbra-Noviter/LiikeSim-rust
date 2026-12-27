@@ -31,12 +31,16 @@ if (-not $PSBoundParameters.ContainsKey('Version')) {
   if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
     throw "缺少发行版本文件：$versionFile"
   }
-  $Version = (Get-Content -LiteralPath $versionFile -Raw -Encoding UTF8).Trim()
+  $rawVersion = Get-Content -LiteralPath $versionFile -Raw -Encoding UTF8
+  $Version = if ($null -eq $rawVersion) { '' } else { $rawVersion.Trim() }
 }
 if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '[\r\n]') {
   throw "Version 不能为空、纯空白或包含换行：$Version"
 }
 $Version = $Version.Trim()
+if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') {
+  throw "Version 含非法字符（只允许字母数字与 . _ + -）：$Version"
+}
 
 $dist      = Join-Path $root 'dist'
 $exeSrc    = Join-Path $root 'gui\target\release\liikesim-gui.exe'

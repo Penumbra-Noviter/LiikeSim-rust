@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-29 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-29。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-36 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-36。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -770,7 +770,7 @@
 2. 迁移为 Cargo Workspace 共享 `workspace.package.version`：可真正单一来源，但改变两 crate 构建/锁文件布局，违背 ADR-32 对根 crate 依赖隔离与零 diff 的既有约束。
 3. **保留两个版本命名空间**，发行号以仓库根 `VERSION` 为单一来源（两个打包脚本默认读取、`-Version` 显式覆盖）；crate 版本继续由各 `Cargo.toml` 管（横幅明确标 `crate`）；不改 Cargo 文件——**选择**。
 
-**最终选择**　方案 3。根 [`VERSION`](../VERSION) 冻结当前发行号 `0.3.3`；`scripts/package_dist.ps1` 与 `scripts/package_gui_dist.ps1` 未显式传 `-Version` 时读取它并校验非空/无换行，缺文件或非法值即失败；GUI 打包仍在编译前注入 `LIIKESIM_RELEASE_VERSION` 并校验 exe 横幅。文档明确 `发行版` 来自 `VERSION`、`crate` 来自 `Cargo.toml`、`commit` 来自编译前 git HEAD。
+**最终选择**　方案 3。根 [`VERSION`](../VERSION) 冻结当前发行号 `0.3.3`；`scripts/package_dist.ps1` 与 `scripts/package_gui_dist.ps1` 未显式传 `-Version` 时读取它并校验非空/无换行/无路径字符，缺文件或非法值即失败；`src/main.rs` 无参横幅也读同一 `VERSION`（不再写死 `0.2.0`）；GUI 打包仍在编译前注入 `LIIKESIM_RELEASE_VERSION` 并校验 exe 横幅。文档明确 `发行版` 来自 `VERSION`、`crate` 来自 `Cargo.toml`、`commit` 来自编译前 git HEAD。
 
 **理由**　消除了两个打包脚本的发行号双写；保持 Cargo 零 diff、不迁移 Workspace、不把 crate semver 与产品发行号硬绑定；GUI 横幅已分列三个字段，开发者可直接辨识。未来若业务要求统一 crate 版本或 Workspace，按新 ADR 重定 ADR-32 与门禁基线。
 

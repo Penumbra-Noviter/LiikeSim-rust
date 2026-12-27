@@ -6,9 +6,11 @@
 
 **执行**　`c2ab962`（+56/−10，9 files；新增根 `VERSION` = `0.3.3`）按 ADR-36 决定「不迁移 Workspace、不改 Cargo」：发行号收敛到 `VERSION` 单一来源，`scripts/package_dist.ps1` / `scripts/package_gui_dist.ps1` 默认读取它并校验缺失/空白/换行，`-Version` 显式覆盖保留；crate 版本 0.1.0 保留为内部 crate 语义，GUI 横幅继续分列 `发行版 / crate / commit`。同步 `scripts/gui_dist_usage.md`、`reference/adr.md`（ADR-36）、`PROJECT_REFERENCE` §6、`DOCUMENTATION_STANDARDS` 分卷范围至 ADR-36、`wiki/file-tree.md`，并从 `TECH_DEBT.md` 移出 TD-337。
 
-**事实与否证**　PowerShell 语法解析两脚本通过；headless 脚本临时夹具：默认 `VERSION` → 生成 `liikesim-rs-0.3.3-win64.zip`（exit 0），`-Version 9.9.9` → `liikesim-rs-9.9.9-win64.zip`（exit 0），缺失 `VERSION`、空白 `VERSION`、显式 `-Version ''` 均 exit 1；GUI 脚本以 `VERSION` + HEAD 注入重建横幅 `liikesim-gui 发行版 0.3.3 / crate 0.1.0 / commit 8ff8676`，`-SkipBuild` 默认打包 exit 0 并校验通过，`-Version 0.0.0` 因横幅不匹配 exit 1；测试备份还原 `dist/`。
+**事实与否证**　PowerShell 语法解析两脚本通过；headless 脚本临时夹具：默认 `VERSION` → 生成 `liikesim-rs-0.3.3-win64.zip`（exit 0），`-Version 9.9.9` → `liikesim-rs-9.9.9-win64.zip`（exit 0），缺失 `VERSION`、空白/0 字节 `VERSION`、显式 `-Version ''` 均 exit 1；`-Version a\..\..\x` 与 `../x` 因非法字符 exit 1；GUI 脚本以 `VERSION` + HEAD 注入重建横幅 `liikesim-gui 发行版 0.3.3 / crate 0.1.0 / commit 8ff8676`，`-SkipBuild` 默认打包 exit 0 并校验通过，`-Version 0.0.0` 因横幅不匹配 exit 1；测试备份还原 `dist/`。`target/release/liikesim-rs.exe` 无参首行实测 `liikesim-rs 0.3.3 — LiikeSim 原型`。
 
-**验证**　`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS；最终 HEAD `gate.py --full` 15 段 PASS（见 `.scratch/batch285/gate_full.log`）。**剩余**：TD-338/339 候选不动；未改 `Cargo.toml`/`Cargo.lock`、默认仿真或打包产物。
+**审查修订**　四轴审查无 Blocker，提出 3 项应修：`reference/adr.md` 头注范围仍写 ADR-13–ADR-29 → 同步至 ADR-36；`src/main.rs` 无参横幅硬编码 `0.2.0` → 改为 `include_str!("../VERSION").trim()` 同名单一来源；`-Version` 只挡空值/换行 → 增加 `^[0-9A-Za-z][0-9A-Za-z._+-]*$` 字符集校验并修复 0 字节 `VERSION` 的 `$null.Trim()` 报错路径。两条脚本的重复解析逻辑作为判断项保留（两脚本声明相互独立）。
+
+**验证**　`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`cargo test --release --locked` 全绿（1163 passed / 1 ignored）；最终 HEAD `gate.py --fast` 5 段 PASS、`gate.py --full` 15 段 PASS（见 `.scratch/batch285/gate_full.log`）。**剩余**：TD-338/339 候选不动；未改 `Cargo.toml`/`Cargo.lock`、默认仿真或打包产物。
 
 ## 批次 284（2026-12-27）—— `ramp_merging` 第二路网跨引擎验证方案与预注册（TD-340 / T-1137）
 

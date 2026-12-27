@@ -225,7 +225,7 @@ fn main() {
             }
         }
         _ => {
-            println!("liikesim-rs 0.2.0 — LiikeSim 原型");
+            println!("liikesim-rs {} — LiikeSim 原型", include_str!("../VERSION").trim());
             println!("子命令:");
             println!("  serve --net <路网.xml> [--dt 0.1] [--port 7000] [--result-dir <落盘根>]");
             println!("                                                    启动 socket 服务");
