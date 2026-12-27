@@ -1166,8 +1166,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="CI 干净克隆：doc_sync 跳过 gitignored 的 runs/ 引用存在性校验")
-    ap.add_argument("--skip-private-docs", action="store_true",
-                    help="（兼容保留）doc_sync 跳过 PRIVATE_DOCS/devlog 缺失检查；开发文档已入库，正常无需使用")
     ap.add_argument("--expect-g1", default=G1_SHA256, help="覆盖 G1 期望哈希（可失败性实测）")
     ap.add_argument("--expect-g1-bytes", type=int, default=G1_BYTES,
                     help="覆盖 G1 期望字节数（可失败性实测）")
@@ -1203,8 +1201,6 @@ def main(argv: list[str] | None = None) -> int:
     doc_cmd = [sys.executable, str(root / "scripts" / "doc_sync.py"), "--check"]
     if args.skip_runs_refs:
         doc_cmd.append("--skip-runs-refs")
-    if args.skip_private_docs:
-        doc_cmd.append("--skip-private-docs")
     # 段名 → 执行函数；`build` / `warnings` 共用一次 `cargo build`（见下方 `built`）。
     steps: dict[str, Callable[[], Verdict]] = {
         # **全部 target**（不加 `--lib`）：`src/main.rs` 的 `serve_args_*` 只在 bin target 里，

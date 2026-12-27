@@ -99,7 +99,7 @@
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` 副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；2026-12-25 起 devlog 随库分发）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径/模板与 `§` 坐标豁免，裸反引号标记不豁免）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆（`--skip-private-docs` 仅兼容旧调用）；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` 副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；2026-12-25 起 devlog 随库分发）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径/模板与 `§` 坐标豁免，裸反引号标记不豁免）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
 | `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 

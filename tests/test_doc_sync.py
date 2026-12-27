@@ -5,11 +5,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from scripts import doc_sync
+from scripts import doc_sync, doc_standards_check
 from scripts.doc_sync import DocSync
 
 __all__ = []
@@ -234,3 +236,80 @@ class TestWiki(TestCase):
             self.skipTest("no src/")
         problems, _summary = DocSync(repo).check_comment_hygiene()
         self.assertEqual(problems, [])
+
+    def test_skip_private_docs_flag_removed(self) -> None:
+        """The retired compat switch is gone: argparse rejects it (exit 2) and DocSync has no such option."""
+        with redirect_stderr(StringIO()) as usage:
+            with self.assertRaises(SystemExit) as exited:
+                doc_sync.main(["--check", "--skip-private-docs"])
+        self.assertEqual(exited.exception.code, 2)
+        self.assertIn("unrecognized arguments: --skip-private-docs", usage.getvalue())
+        with self.assertRaises(TypeError):
+            DocSync(Path("."), skip_private_docs=True)
+
+    def test_missing_docs_reported_without_compat_skip(self) -> None:
+        """Every missing DOCS entry is reported by refs/G1 checks; symbol refs in AGENTS.md are checked."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            sync = DocSync(root)
+            refs = sync.check_refs()
+            for doc in ("AGENTS.md", "DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT.md"):
+                self.assertIn(f"缺少文档 {doc}", refs)
+            g1_problems, _summary = sync.check_g1_consistency()
+            self.assertTrue(any("无法读取 AGENTS.md" in p for p in g1_problems), g1_problems)
+            (root / "src").mkdir()
+            (root / "src/lib.rs").write_text("fn real_symbol() {}\n", encoding="utf8")
+            (root / "AGENTS.md").write_text("见 `src/lib.rs::ghost_symbol`\n", encoding="utf8")
+            symbol_problems = sync.check_symbol_refs()
+            self.assertTrue(
+                any("AGENTS.md" in p and "ghost_symbol" in p for p in symbol_problems),
+                symbol_problems,
+            )
+
+    def test_skip_runs_refs_still_opt_in(self) -> None:
+        """runs/ refs are checked by default; --skip-runs-refs stays the only explicit skip."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "A.md").write_text("见 `runs/missing.csv`\n", encoding="utf8")
+            with patch.object(doc_sync, "DOCS", ("A.md",)):
+                self.assertIn(
+                    "A.md: 引用不存在 `runs/missing.csv`", DocSync(root).check_refs()
+                )
+                self.assertEqual(DocSync(root, skip_runs_refs=True).check_refs(), [])
+
+    def test_standards_reports_missing_path_ref(self) -> None:
+        """Path-form .md refs must exist: the retired template exemption no longer masks a missing file."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "A.md").write_text("x", encoding="utf8")
+            (root / "docs").mkdir()
+            (root / "docs/exists.md").write_text("x", encoding="utf8")
+            table = (
+                "## 一、文档清单与单一事实来源分配\n\n"
+                "| 文档 | 角色 | 唯一来源 |\n|---|---|---|\n"
+                "| `A.md` | fixture | 本文件 |\n\n"
+                "## 四、机械门禁\n"
+            )
+            standards = root / "DOCUMENTATION_STANDARDS.md"
+            standards.write_text(table + "\n见 `docs/exists.md`\n", encoding="utf8")
+            existing = doc_standards_check.check_standards(root)
+            self.assertFalse(any("总表引用不存在的文档" in v for v in existing), existing)
+            # 曾由 _KNOWN_EXTERNAL 豁免的路径；不存在时也必须报违规
+            standards.write_text(
+                table + "\n见 `docs/documentation-standards.md`\n", encoding="utf8"
+            )
+            missing = doc_standards_check.check_standards(root)
+            self.assertTrue(
+                any("总表引用不存在的文档: docs/documentation-standards.md" in v for v in missing),
+                missing,
+            )
+
+    def test_gate_cli_rejects_skip_private_docs(self) -> None:
+        """gate.py no longer defines --skip-private-docs: argparse rejects the unknown flag (exit 2)."""
+        repo = Path(__file__).resolve().parent.parent
+        proc = subprocess.run(
+            [sys.executable, str(repo / "tools/gate.py"), "--skip-private-docs"],
+            cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unrecognized arguments: --skip-private-docs", proc.stderr)

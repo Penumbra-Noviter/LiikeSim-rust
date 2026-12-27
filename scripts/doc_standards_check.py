@@ -67,10 +67,6 @@ _SCRIPT_REF_RE = re.compile(r"`(scripts/[A-Za-z0-9_./\\-]+\.py)")
 _SECTION_LINE_RE = lambda s: re.compile(rf"^{re.escape(s)}$", re.MULTILINE)
 # 表头首格标签（防把表头行当数据行）
 _HEADER_FIRST_CELLS = {"文档"}
-# 已知跨仓库外部参考文档（总表头部引用参考项目范式等合法引用；误录防误报，手动维护）。
-# 示例条目：docs/documentation-standards.md——外部仓库的范式文档，无需在本仓库存在。
-# 目标项目无此类外部引用时保持空集。
-_KNOWN_EXTERNAL = frozenset({"docs/documentation-standards.md"})
 
 
 def _cells(line: str) -> list[str]:
@@ -181,7 +177,7 @@ def _check_md_coverage(
     # 含路径的 .md 引用（登记集合之外）：引用存在性校验（如 `docs/adr/xxx.md`）
     for m in _MD_REF_RE.finditer(text):
         ref = m.group(1).replace("\\", "/")
-        if "/" in ref and ref not in _KNOWN_EXTERNAL and not (root / ref).is_file():
+        if "/" in ref and not (root / ref).is_file():
             violations.append(f"总表引用不存在的文档: {ref}")
     return violations
 

@@ -187,10 +187,6 @@ DOCS = (
 #: 注意**不含 `docs/`**：本项目文档里的 `docs/03` 指逆向源 `F:\rs\docs`，不在本仓库内。
 SCAN_ROOTS = ("src/", "tools/", "scripts/", "bin/", "runs/")
 
-#: 历史上仅本机保留的内部开发历程文档；2026-12-25 起已随仓库入库。
-#: `--skip-private-docs` 仅保留兼容旧调用（CI 不再使用）；正常检查必须覆盖它们。
-PRIVATE_DOCS = frozenset({"AGENTS.md", "DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT.md"})
-
 #: 注释卫生：存量历史标记基线（相对仓库根）。只拦**新增/增加**的工单号/批次/日期标记；
 #: 清理后人工复核下调（删减不报错）；`--print-comment-baseline` 打印当前计数供人工比对。
 COMMENT_BASELINE_REL = "scripts/comment_history_baseline.json"
@@ -206,13 +202,10 @@ COMMENT_HISTORY_TOKEN_RE = re.compile(
 class DocSync:
     """对单个仓库根做文档机械校验与标记写回。"""
 
-    def __init__(self, root: Path, *, skip_runs_refs: bool = False,
-                 skip_private_docs: bool = False) -> None:
+    def __init__(self, root: Path, *, skip_runs_refs: bool = False) -> None:
         self.root = root
         #: CI 干净克隆没有 gitignored 的 `runs/` 本地产物；True 时跳过 `runs/` 引用存在性。
         self.skip_runs_refs = skip_runs_refs
-        #: 兼容旧调用：True 时跳过 PRIVATE_DOCS/devlog 的缺失检查（2026-12-25 起这些文档已入库，正常不置位）。
-        self.skip_private_docs = skip_private_docs
         self.wiki = root / "CODE_WIKI.md"
         #: 最近一次 `check_g1_consistency` 的判定面摘要行（供 CLI 成功时打印）。
         self.g1_summary = ""
@@ -528,8 +521,6 @@ class DocSync:
         for doc in DOCS:
             path = self.root / doc
             if not path.exists():
-                if self.skip_private_docs and (doc in PRIVATE_DOCS or doc.startswith("devlog/")):
-                    continue
                 problems.append(f"缺少文档 {doc}")
                 continue
             text = self._strip_markers(path.read_text(encoding="utf-8"))
@@ -641,14 +632,12 @@ class DocSync:
         「文件对了、符号已搬走」的死指针（`reference/known-differences.md` 的 `src/sim.rs::cap_zip`
         等 8 处、`wiki/modules.md` 的 `tests.rs` 测试数、`CODE_WIKI.md` 的私有字段直读），
         只靠四轴评审/Neat 才抓到。这里按「定义形态」判（不按词出现判——旧文件注释里仍会提到
-        搬走的符号名）。校验范围 = `DOCS` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`（`--skip-private-docs` 仅兼容旧调用）；
+        搬走的符号名）。校验范围 = `DOCS` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`；
         `devlog/` 归档、`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` 允许保留旧坐标。
         """
         problems: list[str] = []
         for doc in DOCS:
             if doc in self.SYMBOL_REF_SKIP_DOCS or doc.startswith("devlog/"):
-                continue
-            if self.skip_private_docs and doc in PRIVATE_DOCS:
                 continue
             path = self.root / doc
             if not path.exists():
@@ -939,8 +928,6 @@ class DocSync:
         for rel in (auth_rel, agents_rel, readme_rel, gate_rel):
             if (self.root / rel).exists():
                 continue
-            if self.skip_private_docs and rel in PRIVATE_DOCS:
-                continue
             problems.append(f"G1 一致性段无法读取 {rel}（文件不存在）")
 
         pr_text = self._g1_doc_text(auth_rel) or ""
@@ -1129,8 +1116,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--verbose", action="store_true", help="打印引用自检明细")
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="跳过 `runs/` 引用存在性检查（供没有本地产物的 CI 干净克隆使用）")
-    ap.add_argument("--skip-private-docs", action="store_true",
-                    help="（兼容保留）跳过 PRIVATE_DOCS/devlog 缺失检查；2026-12-25 起开发文档已入库，正常无需使用")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     args = ap.parse_args(argv)
 
@@ -1140,8 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
             return status
 
     root = Path(args.root) if args.root else Path(__file__).resolve().parent.parent
-    sync = DocSync(root, skip_runs_refs=args.skip_runs_refs,
-                   skip_private_docs=args.skip_private_docs)
+    sync = DocSync(root, skip_runs_refs=args.skip_runs_refs)
     if args.inventory:
         if not (root / "src").is_dir():
             print(f"错误：找不到 {root / 'src'}", file=sys.stderr)
