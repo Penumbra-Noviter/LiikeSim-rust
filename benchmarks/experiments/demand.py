@@ -150,22 +150,82 @@ def _canonical_bytes(profile: ExperimentProfile, repo_root: Path | None) -> tupl
         if road not in volumes:
             raise DemandError(f"canonical XML 缺少入口 carInput roadNo={road}")
     return raw, decoded, volumes
+def _entry_for(profile: ExperimentProfile, demand_id: str) -> Mapping[str, Any] | None:
+    """按 demand_id 查预注册需求条目；不存在返回 None（自定义预研 id 不校验）。"""
+    return next((d for d in profile.demands if d.get("id") == demand_id), None)
 def _check_recorded(record: Mapping[str, Any] | None, demand_id: str, wrapper: str, decoded: str) -> None:
-    """若需求记录自带预期哈希，则与实际派生结果核对。"""
+    """若需求条目含记录哈希，则与实际派生结果核对（兼容 v2 与 v1/兼容键名）。"""
     if not record:
         return
-    for keys, actual in ((("sha256_wrapper", "sha256_file"), wrapper),
-                         (("sha256_decoded", "sha256_decoded_xml"), decoded)):
+    for keys, field, actual in (
+        (("wrapper_sha256", "sha256_wrapper", "sha256_file"), "wrapper_sha256", wrapper),
+        (("sha256_decoded", "sha256_decoded_xml"), "sha256_decoded", decoded),
+    ):
         for key in keys:
+            if key not in record:
+                continue
             expected = record.get(key)
-            if isinstance(expected, str) and expected != actual:
-                raise DemandError(f"需求 {demand_id} 记录的 {key} 不一致")
+            if expected != actual:
+                raise DemandError(
+                    f"需求 {demand_id} 字段 {field}（{key}）哈希不一致: 期望 {expected}，实际 {actual}"
+                )
+def _validate_entry(
+    profile: ExperimentProfile, record: Mapping[str, Any] | None,
+    variant: DemandVariant, passed_pct: int, raw: bytes,
+) -> None:
+    """校验预注册条目记录的 volumes/哈希/original_wrapper_bytes 与派生结果一致。"""
+    if not record:
+        return
+    demand_id = variant.demand_id
+    roads = tuple(profile.network.entry_roads)
+    if "volumes" in record:
+        raw_vols = record.get("volumes")
+        if not isinstance(raw_vols, Mapping):
+            raise DemandError(f"需求 {demand_id} 字段 volumes 必须为映射")
+        recorded: dict[int, int] = {}
+        for raw_road, raw_vol in raw_vols.items():
+            road_i = _road_int(raw_road)
+            if road_i not in roads:
+                raise DemandError(f"需求 {demand_id} 字段 volumes 含非入口 roadNo={road_i}")
+            recorded[road_i] = _non_negative_int(raw_vol, "volume")
+        for road, expected_vol in recorded.items():
+            actual = variant.volumes.get(road)
+            if actual != expected_vol:
+                raise DemandError(
+                    f"需求 {demand_id} 字段 volumes 不一致: 记录 road{road}={expected_vol}，实际 {actual}"
+                )
+        canonical = {item.road: item.volume for item in profile.network.demand_inputs}
+        entry_pct = record.get("pct")
+        if isinstance(entry_pct, int) and not isinstance(entry_pct, bool) and all(
+            road in canonical for road in recorded
+        ):
+            for road, expected_vol in recorded.items():
+                formula_vol = scaled_volume(canonical[road], entry_pct)
+                if expected_vol != formula_vol:
+                    raise DemandError(
+                        f"需求 {demand_id} 字段 volumes 与条目 pct={entry_pct} 公式不一致: "
+                        f"记录 road{road}={expected_vol}，公式={formula_vol}"
+                    )
+            if entry_pct != passed_pct:
+                for road, expected_vol in recorded.items():
+                    formula_vol = scaled_volume(canonical[road], passed_pct)
+                    if variant.volumes.get(road) != formula_vol:
+                        raise DemandError(
+                            f"需求 {demand_id} 字段 pct/volumes 不一致: 传入 pct={passed_pct}，"
+                            f"条目 pct={entry_pct}，公式 road{road}={formula_vol}，记录={expected_vol}"
+                        )
+    _check_recorded(record, demand_id, variant.sha256_wrapper, variant.sha256_decoded)
+    if record.get("original_wrapper_bytes") is True:
+        if not variant.is_canonical or variant.wrapper_bytes != raw:
+            raise DemandError(
+                f"需求 {demand_id} 字段 original_wrapper_bytes=true 但派生未返回 canonical 原始字节"
+            )
 def _finish_variant(
     profile: ExperimentProfile, demand_id: str, pct: int, volumes: dict[int, int],
     canon_volumes: dict[int, int], raw: bytes, decoded: str, *,
     force_original: bool, record: Mapping[str, Any] | None,
 ) -> DemandVariant:
-    """按卷值返回 canonical 原始字节或派生重编码，并做变化范围与哈希校验。"""
+    """按卷值返回 canonical 原始字节或派生重编码，并做变化范围与预注册条目校验。"""
     roads = tuple(profile.network.entry_roads)
     effective = {road: volumes[road] for road in roads}
     canonical_values = {road: canon_volumes[road] for road in roads}
@@ -174,15 +234,16 @@ def _finish_variant(
         raise DemandError(f"需求 {demand_id} original_wrapper_bytes=true 但卷值不等于 canonical")
     if force_original or (pct == 100 and matches_canonical):
         wh, dh = sha256_hex(raw), sha256_hex(decoded.encode("utf-8"))
-        _check_recorded(record, demand_id, wh, dh)
-        return DemandVariant(demand_id, pct, effective, raw, wh, dh, True)
-    derived_xml = replace_car_input_volumes(decoded, effective)
-    if replace_car_input_volumes(derived_xml, canonical_values) != decoded:
-        raise DemandError(f"需求 {demand_id} 派生 XML 除目标 volume 外发生额外变化")
-    wrapper = encode_network_bytes(derived_xml)
-    wh, dh = sha256_hex(wrapper), sha256_hex(derived_xml.encode("utf-8"))
-    _check_recorded(record, demand_id, wh, dh)
-    return DemandVariant(demand_id, pct, effective, wrapper, wh, dh, False)
+        variant = DemandVariant(demand_id, pct, effective, raw, wh, dh, True)
+    else:
+        derived_xml = replace_car_input_volumes(decoded, effective)
+        if replace_car_input_volumes(derived_xml, canonical_values) != decoded:
+            raise DemandError(f"需求 {demand_id} 派生 XML 除目标 volume 外发生额外变化")
+        wrapper = encode_network_bytes(derived_xml)
+        wh, dh = sha256_hex(wrapper), sha256_hex(derived_xml.encode("utf-8"))
+        variant = DemandVariant(demand_id, pct, effective, wrapper, wh, dh, False)
+    _validate_entry(profile, record, variant, pct, raw)
+    return variant
 def _overrides(raw_volumes: object, roads: tuple[int, ...], label: str) -> dict[int, int]:
     """读取显式卷值覆盖并为非法映射/非入口 road/负值抛 DemandError。"""
     if raw_volumes is None:
@@ -201,7 +262,7 @@ def derive_demand(profile: ExperimentProfile, demand_id: str, *, repo_root: Path
 
     原样标记或 100% 且卷值等于 canonical 时返回 canonical 原始字节；其余只改 volume 重编码。
     """
-    record = next((d for d in profile.demands if d.get("id") == demand_id), None)
+    record = _entry_for(profile, demand_id)
     if record is None: raise DemandError(f"profile.demands 中不存在 demand_id={demand_id!r}")
     pct = _non_negative_int(record.get("pct"), "pct")
     roads = tuple(profile.network.entry_roads)
@@ -228,8 +289,9 @@ def derive_variant_from_volumes(
     if not overrides: raise DemandError("volumes 不能为空")
     effective = {road: canon_volumes[road] for road in roads}
     effective.update(overrides)
+    record = _entry_for(profile, demand_id)
     return _finish_variant(profile, demand_id, pct_i, effective, canon_volumes, raw, decoded,
-                           force_original=False, record=None)
+                           force_original=False, record=record)
 def network_hashes(profile_or_path: ExperimentProfile | NetworkProfile | str | Path) -> dict[str, Any]:
     """返回网络的 bytes、wrapper SHA-256 与解码 XML SHA-256；输入可为 profile 或路径。"""
     from .profile import ExperimentProfile, NetworkProfile
