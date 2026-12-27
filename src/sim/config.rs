@@ -87,19 +87,11 @@ pub(crate) fn env_flag_default_on(get: &dyn Fn(&str) -> Option<String>, name: &s
 
 /// 仿真器全部 `LS_*` 开关 / 标定参数的值对象 —— 配置进入 `Simulator` 的**唯一 seam**。
 ///
-/// # 为什么需要这个对象（不是过度设计）
+/// # 约束（为什么是值对象，不直接读环境）
 ///
-/// 这些开关原先在 `Simulator::new` 里**就地读进程环境变量**。进程环境是**进程级全局状态**，
-/// 而 `cargo test` 默认多线程并行：某个测试为了验证 `LS_NO_LC=1` 而 `set_var`，同一进程里
-/// 任何恰在此刻构造 `Simulator` 的换道测试都会静默拿到 `enable_lc = false`，表现为**偶发**失败
-/// （污染窗口窄 ⇒ 压测也难稳定复现；Rust 2024 因此把 `set_var` 标成 `unsafe`）。
-///
-/// 历史做法是「测试自己持一把模块级互斥锁 + RAII 环境守卫事后还原」，把污染窗口压到一次构造函数
-/// 执行期。但窗口压不到零：其余大量用例**不取那把锁**（旧注记里的用例计数已过期，不在此写死 ——
-/// 当前规模以 `wiki/test-list.md` 的机械清单为准），随时可能落在窗口内，于是并行跑全量时
-/// 假红率约 10%，只能靠 `--test-threads=1` 兜。
-///
-/// 根因不是「锁不够严」，而是「配置只能被全局修改、不能被传递」。因此本对象的职责是：
+/// 进程环境是**进程级全局状态**，而 `cargo test` 默认多线程并行：测试若 `set_var` 改全局环境，
+/// 同进程里恰在此刻构造的 `Simulator` 会静默拿到别人的开关值（Rust 2024 因此把 `set_var` 标成
+/// `unsafe`）。因此配置必须可传递、不靠全局修改：
 /// - **生产**：`SimConfig::from_env()` 是**唯一**读进程环境的地方（`env::var` 在全文件只有这一处，
 ///   `Simulator` 的构造体内零命中）；
 /// - **测试**：构造一个 `SimConfig` 交给 `Simulator::new_with_config`，**进程环境一次都不写**
@@ -110,12 +102,9 @@ pub(crate) fn env_flag_default_on(get: &dyn Fn(&str) -> Option<String>, name: &s
 /// # 字段与默认值
 ///
 /// **本结构体是配置值在进程里的唯一持有形态**：`Simulator` 只持有一个 `cfg: SimConfig`，
-/// 全仓 `sim.cfg.<name>` 是读配置的唯一路径。此前 `Simulator` 把这些字段逐字段
-/// 镜像成同名 `pub` 字段，构造后除测试外零写入点 ⇒ 那 24 个字段只是访问路径的中间层，
-/// 加一个配置项要在两处各改一遍。
+/// 全仓 `sim.cfg.<name>` 是读配置的唯一路径。
 ///
-/// 因此**字段级 doc 全部挂在这里**，包括每项的源码依据、实测结论与「实测净负收益 /
-/// 打开做对照」这类溯源信息——镜像字段时代它们挂错了侧，现在回到唯一持有者身上。
+/// 因此**字段级 doc 全部挂在这里**：每项的源码依据、标定偏离、默认值与行为约束。
 ///
 /// 每个字段的默认值 = 「该环境变量未设时的现行默认」，由 `Default` 统一给出（见其实现：
 /// 直接以「全部未设」的 lookup 走同一条解析路径，不另抄一份默认值）。
@@ -189,9 +178,8 @@ pub struct SimConfig {
     /// 连接器驻留实验（`LS_CONN_HOLD`，默认 0 = 关）。
     /// `LS_CONN_HOLD=<s>`：车辆进连接器后的头 `hold` 秒内，若到下游车道头车的总距离小于
     /// `conn_hold_gap`，则速度置 0。**仅用于量化「复刻原版连接器入口 1 s 驻留」对宏观指标的
-    /// 影响，默认关闭**——该现象的机理在当时未解出，不能当源码事实使用（排除记录见
-    /// `DEV_LOG.md` §5.3「原版那 1 s 停车的机理：当时的排除记录」，§5.9 已结案为
-    /// `zipperMergeVehicles`；复刻实验本身的形状不对，见 §5.6）。
+    /// 影响，默认关闭**——原版那 1 s 停车已结案为 `zipperMergeVehicles`（该驻留实验的形状与
+    /// 真正的机理不对），不能当源码事实使用。
     pub conn_hold: f64,
     /// 驻留实验的间距阈值（`LS_CONN_HOLD_GAP`，默认 45 m）。见 `conn_hold`。
     pub conn_hold_gap: f64,
@@ -199,11 +187,10 @@ pub struct SimConfig {
     /// 单位米，用于合流（zipper）队列里跟车时。**默认 `None` = 沿用位置相关余量**（入口区
     /// `entry_gap_extra`、其余 `min_gap_extra`），与旧行为逐位一致。
     ///
-    /// 已证实原版连接器停车全部来自 `zipperMergeVehicles`（见 `DEV_LOG.md` §5.9）：
-    /// 它调 `followSpeed(gap − 5.0)`，而 Krauss 内部只减 XML `minGap(2.5)`，所以原版 zipper 的
-    /// 实际要求是「半车长 5 + zipper 的 5 + minGap 2.5」。本实现在这之上又叠加了
-    /// `min_gap_extra`（5 m）→ 比原版严 5 m。设 `=0` 可让 zipper 口径与原版逐项对齐
-    /// （实测停车 384 → 18，证明停车确实全部由 zipper 产生）。
+    /// 已证实原版连接器停车全部来自 `zipperMergeVehicles`：它调 `followSpeed(gap − 5.0)`，
+    /// 而 Krauss 内部只减 XML `minGap(2.5)`，所以原版 zipper 的实际要求是「半车长 5 + zipper 的
+    /// 5 + minGap 2.5」。本实现在这之上又叠加了 `min_gap_extra`（5 m）→ 比原版严 5 m。
+    /// 设 `=0` 可让 zipper 口径与原版逐项对齐（实测停车 384 → 18，证明停车确实全部由 zipper 产生）。
     pub zip_krauss_extra: Option<f64>,
     /// **合流站放行的停驶帧数门槛**（`LS_ZIP_RELEASE_FRAMES`，**标定项，默认 0 = 关 = 现行为**）。
     ///
@@ -214,7 +201,7 @@ pub struct SimConfig {
     /// **为什么是标定项而不是源码事实**：原版 `zipperMergeVehicles` 的合流约束**没有帧数
     /// 上限**——伙伴在作用区内就一直按跟驰安全速度压着。本开关偏离源码，用来检验
     /// 「长停驶尾巴是否就是 `rsu_mean_halting` 缺口的成因」。
-    /// 依据 = `DEV_LOG.md`〈批次 50A〉：`≥20` 帧的停驶尾巴 `real_queue` **0.0%**（不是真队列）、
+    /// 依据：`≥20` 帧的停驶尾巴 `real_queue` **0.0%**（不是真队列）、
     /// 直行道 3-1 本实现 **46** 段 / 原版 **0** 段，且写入点与 `cap_zip` 同区。
     ///
     /// **停驶帧数的来源**：复用 `Vehicle::ped_stopped_frame_count`（原版
@@ -249,8 +236,7 @@ pub struct SimConfig {
     /// +0.5 s 时 p50 掉到 **4.65**（继续降到 +2.0 s 的 5.65 才追回）；原版同箱
     /// 5.96 → **6.37**（单调加速）。两侧 `max_accel` 同为 7.0、`normSpeed` 同为 16.67，
     /// 故该「出场先减速」只能来自余量跳变。入口 dwell 2.20 s vs 原版 1.75 s 的差
-    /// 与这 0.5 s 级减速同量级，且 dwell 跨过 2 s 整秒边界会把放行周期从 2 s 抬到 3 s
-    /// （见 `DEV_LOG.md` §4.2）。
+    /// 与这 0.5 s 级减速同量级，且 dwell 跨过 2 s 整秒边界会把放行周期从 2 s 抬到 3 s。
     ///
     /// **开 = 投放初速改用与入场一致的余量**（入口区内用 `entry_gap_extra`，其余用
     /// `min_gap_extra`），即初速与第一步跟驰同源、不再出场即减速。
@@ -325,10 +311,10 @@ pub struct SimConfig {
     /// `max(0.5, (1−f)·exp(gap_follower − v_follower) + f·gap_leader/gap2pred)`，
     /// 其中 `f = factorDrivingStyle = 0.8`（源码常量，见 `src/sim/lane_change.rs` 的 `LC_FACTOR_DRIVING_STYLE`）。
     /// 两者形状完全不同：原版在「目标车道后有紧贴的后车」时把概率抬高（该后车已让出空间），
-    /// 在本实现里没有任何对应项。这是 `DEV_LOG.md` §7.3「源码缺口②：换道概率公式」那条候选
-    /// （已按源码实现并实测判负：`LS_LC_PROB=1` 默认关且不建议开，见 §7.8 否证清单）。
+    /// 在本实现里没有任何对应项。本开关是该缺口的源码实现，已实测判负：`LS_LC_PROB=1`
+    /// 默认关且不建议开。
     /// ⚠ **不要把默认公式「修对成斜坡」**：非强制发起会翻倍，`lane_changes` 估 ≈+390 直接顶穿
-    /// 带上限 2243（见 `DEV_LOG.md`〈批次 86〉）。
+    /// 带上限 2243。
     pub lc_prob_source: bool,
     /// `LS_LC_RESET_GAIN`（默认关）：=1 换道完成时归零四个增益累积器。
     /// 原版 `initAllParameter`（`LS_LC_RESET_GAIN=1` 打开）。默认关：本实现此前从不重置，
@@ -349,7 +335,7 @@ pub struct SimConfig {
     ///
     /// 默认关：这是同组对照中唯一有真实轨迹位移的机制，而 `lane_changes` 验收带余量仅 0.013%。
     /// 规则本身**不做安全判定**（只看「那边是加速车道且非空」），安全性交给执行闸门一票否决；
-    /// 是否入默认由前置判据 + 7 项验收决定（见 `DEV_LOG.md`）。
+    /// 是否入默认由前置判据 + 7 项验收决定。
     pub lc_accel_escape: bool,
     /// `LS_LC_LANE_WIDTH`（默认关）：=1 换道横向完成阈值改用**单车道宽**（源码字面 3.5 m）。
     ///
@@ -362,7 +348,6 @@ pub struct SimConfig {
     /// **默认关 = 保持既有标定行为**（G1 逐字节）。实测：翻默认会让**更多换道跑完**
     /// （当前 62.5% 的起手被跨路段清掉），`lane_changes` 由 2338 **升到 24xx**、离带更远
     /// ⇒ 判负、保留作对照（同 `LS_FOLLOW_LANE_CAP`/`LS_LC_RESET_GAIN` 的处置）。
-    /// 详见 `DEV_LOG.md`〈批次 76〉与 `TECH_DEBT.md` 复核关闭表的 TD-147。
     pub lc_lane_width: bool,
     /// `LS_NO_LC_RESET_HOP`（**默认开**，`=1` 关）：进入 **`Connection` 型**连接器时清 4 个增益累积器。
     ///
@@ -376,7 +361,7 @@ pub struct SimConfig {
     /// 同时 merge 10.928→**11.311**、ramp 9.539→**9.646**、halting 0.107、stop 400、inject 0.644
     /// ⇒ 轨迹验收 **5/7 → 6/7**；代价是 `mean_vehicle_count` 45.497→**44.73**（本已 ✗，更远）。
     /// 因此**翻成默认开**（G1 已按默认路径重冻结，见 `PROJECT_REFERENCE.md` §2.3）；
-    /// `LS_NO_LC_RESET_HOP=1` 可逐字节复现旧默认（`DEV_LOG.md`〈批次 79〉的等价性证据）。
+    /// `LS_NO_LC_RESET_HOP=1` 可逐字节复现旧默认。
     pub lc_reset_hop: bool,
     /// `LS_DEMAND_STACK`（**默认关**）：需求侧改成原版的「对象栈」模型
     /// （建栈时固定 id/车型、每秒 `Stack.pop()` LIFO、受阻车带身份顺延到下一秒栈顶）。
@@ -393,8 +378,8 @@ pub struct SimConfig {
     /// 车数抽样只走一遍（车型抽样用独立派生流）⇒ **开关不改变每秒需求车数**，归因可分离。
     ///
     /// **默认关的理由**：这是保真对齐项，宏观动力学预期中性（单车型 + 车道抽样分布等价），
-    /// 但 id 文本 / 顺序会改 ⇒ 翻默认必须重冻结 G1 并重跑 7 项验收；A/B 判据见
-    /// `DEV_LOG.md`〈批次 83〉与 `TECH_DEBT.md` 复核关闭表 TD-145。
+    /// 但 id 文本 / 顺序会改 ⇒ 翻默认必须重冻结 G1 并重跑 7 项验收；已知差异见
+    /// `PROJECT_REFERENCE.md` §4 #56。
     pub demand_stack: bool,
     /// `LS_DEMAND_LAMBDA_2DP`（**默认关**）：需求强度 λ 按源码口径取 **2 位小数**
     /// （`CommonUtils.divideTwoDecimal` = float 除法 + `DecimalFormat("0.00")`，HALF_EVEN）。
@@ -402,7 +387,7 @@ pub struct SimConfig {
     /// 默认关 = 本实现的 f64 精确值 ⇒ **默认路径逐字节不变**（G1 背书）。
     /// 开 = 源码字面口径：本路网 6 个 `carInput` 的 λ 变为 0.49 / 0.92 / 0.48 / 0.17 / 0.28 / 0.16
     /// （精确值 0.48613 / 0.91616 / 0.48079 / 0.16648 / 0.27762 / 0.16465）⇒ 期望需求 ≈ +0.4%。
-    /// A/B 判读见 `DEV_LOG.md`〈批次 84〉；实现见 [`demand::demand_lambda`]。
+    /// 已知差异见 `PROJECT_REFERENCE.md` §4 #57；实现见 [`demand::demand_lambda`]。
     pub demand_lambda_2dp: bool,
     /// `LS_DEMAND_MERGE_CARINPUT`（**默认关**）：同边多条 `carInput` 的车型表按源码语义
     /// 「最后一个覆盖整边」——把同一 `road_no` 上的所有 `carInput` 合并成一条需求源，
@@ -412,7 +397,6 @@ pub struct SimConfig {
     /// 默认关 = 本实现的 per-carInput 车型表（每条 `carInput` 独立建栈、各用各的车型）⇒
     /// **默认路径逐字节不变**（G1 背书）。开 = 源码字面口径：同一边上多条 `carInput` 的车辆
     /// 全部按最后一条的车型抽样（ counts 仍按各 `carInput` 的 λ 累加，与源码 `possion` 同构）。
-    /// 调查与结论见 `DEV_LOG.md`〈批次 98〉。
     /// ** latent 差异 #64 第 2 子项**；默认路网 3 条 road-1 `carInput` 全用同一车型 ⇒ 绑定 0。
     pub demand_merge_carinput: bool,
     /// **主随机源 [`Simulator::rng`] 的初值**（`LS_SEED`，默认 [`DEFAULT_SIM_SEED`] = 旧硬编码常量）。

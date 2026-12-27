@@ -1,19 +1,18 @@
 #!/usr/bin/env python
 """gate.py —— 一键门禁：把 `AGENTS.md` §4 的 8 条出口门收成 `--fast` / `--full` 两条命令。
 
-存在理由：出口门原先靠人逐条手搓（2026-12-03 `/retro`：一轮手搓 6 类命令共 21 次、两次输出被命令串拼接
-污染、G1 哈希曾被手抄错）。**手抄的数字不是判据** ⇒ 硬常量全部写成本文件顶部常量、一个都不从文档读：
-否则文档漂移时判据跟着漂，等于没判据。
+**手抄的数字不是判据** ⇒ 硬常量全部写成本文件顶部常量、一个都不从文档读：否则文档漂移时判据跟着漂，
+等于没判据。
 
 `--fast`（提交前 ≈30 s）= build → warnings → tests → test_names → doc_sync；`--full`（收尾，并发默认 4 路）=
 `--fast` 五段 + python → g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
-**`--fast` 明确不含变更量核算**：`churn` 读
-`git show -w --numstat HEAD`（**本票 commit**），而 `--fast` 是**提交前**跑的 —— 那时该 commit 还不存在，
-读到的是上一票的改动面，只会得到「看起来核算过」的假绿（`AGENTS.md` §4 第 8 条末段要求的分工）。
+**`--fast` 明确不含变更量核算**：`churn` 读 `git show -w --numstat HEAD`（**本票 commit**），而 `--fast`
+是**提交前**跑的 —— 那时该 commit 还不存在，读到的是上一票的改动面，只会得到「看起来核算过」的假绿
+（`AGENTS.md` §4 第 8 条末段要求的分工）。
 `api_surface` 同理只在 `--full`（`scripts/api_surface_check.py` 比较 `HEAD^..HEAD` 的显式 `pub` 项，
-拦「纯搬移」偷偷收窄公共 API，/retro #3）。
+拦「纯搬移」偷偷收窄公共 API）。
 
-**并发（/retro #4，2026-12-18）**：`build`/`warnings` 先跑（一段 cargo build 同时产出两判据），
+**并发**：`build`/`warnings` 先跑（一段 cargo build 同时产出两判据），
 `tests` 串行跑（保留「build FAIL / tests FAIL ⇒ 后续段跳过」的早停语义），其余互不依赖的段
 （g1 / proto_smoke / corpora / bands / self_test / switches / deps / churn / api_surface / doc_sync / test_names）
 用线程池并发执行（`--jobs N`，默认 4；`--jobs 1` 回到串行）。各段临时文件互不重名，`proto_smoke`
@@ -26,17 +25,16 @@
 
 `--self-test` 沿用同一套三值契约，但 `2` 有两种成因：①**无法判定**；②**样本过期**（`SELF_CASES` 的
 `assumes` 声明值 ≠ 常量当前值 ⇒ 样本与常量对不上、判据根本没被对照）。后者独立成 `2` 是为了把
-「常量变了」与「判据坏了」分开（TD-112：旧实现把前者误报成「判据已不灵敏」，下一个人照着错诊断去改判据）。
+「常量变了」与「判据坏了」分开。
 
 G1 轨迹（约 84 MB）与冒烟日志/结果目录全写**系统临时目录**、`finally` 删净；脚本**不写 `runs/`**
 （基准数据目录，`AGENTS.md` §6）。注入点 `--expect-g1` / `--expect-g1-bytes` / `--root` / `--only`
 只换输入、不改聚合语义；`--self-test` 用手写字面量锁住判据两侧，删掉任一判据体它立刻报红。
 
-**`tests` 段的红日志（TD-262，批次 202 / T-960）**：`tests` 段**非 PASS**（FAIL 或无法判定）时，原始
-`cargo test` 输出写到 `<仓库根>/.scratch/gate/cargo_test.log`（`--log-dir` 可改），并在结论 `detail` 里
-点名失败用例与 `panicked at` 位置。**PASS 不写、也不动已有文件** —— 重跑全绿不得覆盖上一次的红日志
-（批次 201 的红日志正是这样丢的，事后拿不到失败用例名）。目录不可建 / 不可写只提示、不改判据。
-落盘是诊断面：它不参与任何判定，也不能让脚本崩掉。
+**`tests` 段的红日志**：`tests` 段**非 PASS**（FAIL 或无法判定）时，原始 `cargo test` 输出写到
+`<仓库根>/.scratch/gate/cargo_test.log`（`--log-dir` 可改），并在结论 `detail` 里点名失败用例与
+`panicked at` 位置。**PASS 不写、也不动已有文件** —— 重跑全绿不得覆盖上一次的红日志。目录不可建 /
+不可写只提示、不改判据。落盘是诊断面：它不参与任何判定，也不能让脚本崩掉。
 
 用法::
 
@@ -79,33 +77,18 @@ __all__ = [
 # ---------------------------------------------------------------- 硬常量（写死，不读文档）
 
 #: G1 默认轨迹：`traj_diag runs/highM_decoded.xml 3700 <csv>` 的产物指纹（SHA256 + 字节数双判据）。
-#: 来源 `AGENTS.md` §4 第 7 条。**2026-12-10 重冻结（批次 28 / TD-78 票 C）**：自然投放车的保持期默认值
-#: 由 0 翻成 `INJECT_SPAWN_HOLD_STEPS`（= 4，源码事实：`PedestrianYieldAdvisorImpl.java:43-50` 的
-#: `clearFrameCount < 5` 时返回当前速度，对全体车生效）⇒ 默认轨迹已按预期改变；新值 = 两次独立
-#: `traj_diag` 逐字节同值，且与票 A 的 `hold=4` 采集结果 `runs/td78_h4_a.csv` 逐字节相同
-#: （`5B3D9D77…D0EDA29ED` / 88,604,308 B；物证 `runs/td78_r1.csv`）。旧值
-#: `DE7EDADA…34AD9A79` / 88,407,979 B（TD-119）、`829CED40…3E477AB` / 88,165,215 B（TD-118）、
-#: `4BF71A08…F557AA` / 88,337,791 B（TD-38）与 `FE8A93B2…DD58E19` / 88,189,982 B（TD-38 前）
-#: 降为**历史坐标**（`runs/r5/final.csv` 仍是 TD-38 前的旧基线，勿删勿改）。
-#: **回退装置**：`LS_SPAWN_HOLD_STEPS=0` 的产物仍是旧值 `DE7EDADA…34AD9A79` / 88,407,979 B
-#: （逐字节等于 `runs/td119_r1.csv`）—— 这一条证明本批改动面**恰为默认值**。
-#:
-#: **2026-12-14 重冻结（批次 88 / T-88A）**：保持期从「速度冻结」改成**源码语义**——照跑速度链、
-#: 终值取 `min(链, 当前速度)`（只禁加速、允许减速；源码 `VehicleFollower:83-84` 的 `if (cap < nextSpeed)`）
-#: ⇒ 默认轨迹按预期改变。新值 = 两次独立 `traj_diag` 逐字节同值（`runs/b88_default_r1.csv` / `_r2.csv`）；
-#: **回退装置** `LS_SPAWN_HOLD_FREEZE=1`（`runs/b88_freeze.csv`）逐字节等于旧值
-#: `3636575E…630CFC9C` / 89,688,985 B ⇒ 本条证明改动面**恰为「保持期语义」**、无夹带。旧值降为历史坐标。
-#: **2026-12-14 上一次重冻结（批次 79 / T-79A）**：`LS_NO_LC_RESET_HOP` **默认开**（进入 `Connection` 型
-#: 连接器时清 4 个换道增益，源码 `UpdateVehicleLocation:219-230`）⇒ 新值当时 = 两次独立跑同值；回退装置
-#: `LS_NO_LC_RESET_HOP=1` 的产物（`runs/b79_off.csv`）逐字节等于更早的 `18B5C1DA…` / 91,195,250 B。
+#: 来源 `AGENTS.md` §4 第 7 条。当前值、字节数与历史坐标（含回退装置的旧值）以
+#: `PROJECT_REFERENCE.md` §2.3 为唯一权威处；本常量是独立物理判据，由 `scripts/doc_sync.py --check`
+#: 的「G1 副本一致性」段（G1a–G1d）与文档双端互校（脚本不读文档、文档不抄脚本；不一致时两端取值
+#: 同时打印、由人裁定改哪端）。
 G1_SHA256 = "447232A8E869E9EF03A76674C119223303E93D9254E70B9DE29FD424AB920EAB"
 G1_BYTES = 89_437_420
 G1_NET, G1_SECONDS = "runs/highM_decoded.xml", 3700
 
-#: `bands` 段的**带定义指纹**：`r5_accept.bands_fingerprint()` = 目标带边界 + 指标口径分配的内容哈希
-#: （TD-148-③，2026-12-14 批次 77）。`band_selfcheck.py` 只防「原版自己出带」，防不住「为了让我们的
-#: 配置通过而单侧放宽带」——那种情况下原版仍进带、门禁仍绿。指纹让任何带改动都必须同步改这里：
-#: 合法重锚（如 TD-142 的 merge 10.7–11.7）会同时更新两处；只为放水的改动会因指纹未同步而 FAIL。
+#: `bands` 段的**带定义指纹**：`r5_accept.bands_fingerprint()` = 目标带边界 + 指标口径分配的内容哈希。
+#: `band_selfcheck.py` 只防「原版自己出带」，防不住「为了让我们的配置通过而单侧放宽带」——
+#: 那种情况下原版仍进带、门禁仍绿。指纹让任何带改动都必须同步改这里：合法重锚会同时更新两处；
+#: 只为放水的改动会因指纹未同步而 FAIL。
 #: 计算：`python -c "import sys;sys.path.insert(0,'tools');import r5_accept as r;print(r.bands_fingerprint())"`
 BANDS_FINGERPRINT = "024c5c7c0b669faa66ebbbadc950d53d5e02e3800f3ca5bcf4b542318b605e93"
 
@@ -114,50 +97,14 @@ BANDS_FINGERPRINT = "024c5c7c0b669faa66ebbbadc950d53d5e02e3800f3ca5bcf4b542318b6
 WARNING_MAX = 0
 
 #: 源码 `LS_*` 去重个数（§4 第 7 条；「零新增」是默认纪律，放开需用户批准并在 AGENTS.md 登记）。
-#: 口径**复用 `scripts/doc_sync.py` 的 `SWITCH_RE`**（动态加载），不在本文件写第二份正则 —— 两处分叉时「开关数」
-#: 会出现两个数，而本仓已为「第 N 份副本」付过三次账（TD-51/53/82）。
-#: **26 → 27 的放开（2026-12-09，用户批准，T-003 seed）**：新增 `LS_SEED`（核可控随机种子，ADR-001 方案 B：
-#: 仅接管 `Simulator.rng`，`obstacle_rng`/`DemandSource.rng` 不动；未设或非法值均落回旧硬编码常量 ⇒ G1 逐字节不变）。
-#: **29 → 30（2026-12-13，用户批准，批次 50B T-50B）**：新增 `LS_ZIP_RELEASE_FRAMES`
-#: （合流站放行的停驶帧数门槛，**标定项、默认 0 = 关 = 现行为**）。实测判负、未入默认：
-#: `zip_release_hit` 绑定 537/86/48 次（N=10/15/20），dwell ≥2 s 6.1% → 0.6%（N=10），
-#: 但 halting 0.131 → 0.144/0.150/0.139、stop_events 427 → 512/508/460，e2e `mean_reward`
-#: −7.062 → −7.420、`stop_event_count_sum` 419 → 440。保留作对照。
-#: **30 → 31（2026-12-14，用户批准，批次 65 T-65A）**：新增 `LS_CONN_LEADER_SAME_CONN`
-#: （连接器相「同车道前车」只认同一条连接器的车，**源码对齐项、默认关 = 现行为**）。
-#: 实测判负、未入默认：默认档 stop_events 427 → **474**（靠向原版 493）、veh 45.99 → 46.93，
-#: 但 halting 0.131 → **0.148**、ramp 8.243 → **7.813**、merge 10.303 → **9.910**、inject 0.602 → **0.595**；
-#: 源码字面成员集（`LS_ZIP_APPROACH=0`）下则**零效果**（stop 52 → 56、3 车组占比不变）。保留作对照。
-#: **31 → 32（2026-12-14，批次 76 T-76B）**：新增 `LS_LC_LANE_WIDTH`
-#: （换道横向完成阈值改用**单车道宽** 3.5 m，源码字面 `LC2013ModelImpl.java:1067`；
-#: **默认关 = 现行为 = 路幅宽**）。实测判负、未入默认：翻默认后 `lane_changes` 2338 → **2576**、
-#: halting 0.109 → **0.056**、stop 405 → **214**、merge 10.928 → **12.173**、veh 45.497 → **42.548**
-#: ⇒ 2/7。保留作对照。详见 `DEV_LOG.md`〈批次 76〉与 `TECH_DEBT.md` 复核关闭表 TD-147。
-#: **32 → 33（2026-12-14，批次 79 T-79A）**：新增 `LS_NO_LC_RESET_HOP`
-#: （**默认开**：进入 **`Connection` 型**连接器时清 4 个增益累积器，源码字面
-#: `UpdateVehicleLocation:219-230`；`=1` 关 = 旧默认，逐字节复现旧 G1）。
-#: 批次 79 实测：默认开 ⇒ `lane_changes` 2338→**2135**（进带）、轨迹 5/7→**6/7**，G1 已重冻结。
-#: **33 → 34（2026-12-14，批次 83 T-83A）**：新增 `LS_DEMAND_STACK`（**默认关**：需求侧改成原版
-#: 「对象栈」模型——建栈固定 id/车型/计划秒、每秒 `pop()` LIFO、受阻带身份顺延到下一秒栈顶；
-#: 源码 `VehicleBuilder.java:26-48` / `VehicleManagement.java:65-70,248-253`）。
-#: 批次 83 实测：7 项仍 6/7、`veh` 44.73→**44.618**（零验收收益）⇒ 默认关保留作对照，
-#: 已知差异 `PROJECT_REFERENCE.md` §4 #56。
-#: **34 → 35（2026-12-14，批次 84 T-84B）**：新增 `LS_DEMAND_LAMBDA_2DP`（**默认关**：λ 按源码口径
-#: 取 2 位小数——`CommonUtils.divideTwoDecimal` = float 除法 + `DecimalFormat("0.00")`；
-#: 本路网期望需求 +0.4%）。批次 84 实测：7 项仍 6/7，`veh` 44.73→**44.889**（仍 ✗），
-#: 但 `lane_changes` 余量 22→**7**、ramp 9.646→**9.482** ⇒ 默认关保留作对照，已知差异 §4 #57。
-#: **35 → 36（2026-12-14，批次 88 T-88A）**：新增 `LS_SPAWN_HOLD_FREEZE`（**默认关** = 源码语义：
-#: 保持期只禁加速、允许减速；`=1` 复现旧「速度冻结」行为，是逐字节回退装置）。
-#: 批次 88 实测：7 项仍 6/7，`stop` 400→**392**、ramp 9.646→**9.793**、merge 11.311→**11.356**、
-#: `lane_changes` 2135→**2145**（余量 22→32）、inject 0.644→0.645；`veh` 44.73→**44.603**（本已 ✗）。
-#: G1 已重冻结（`3636575E…` → `447232A8…` / 89,437,420 B）。
-#:
+#: 口径**复用 `scripts/doc_sync.py` 的 `SWITCH_RE`**（动态加载），不在本文件写第二份正则 ——
+#: 两处分叉时「开关数」会出现两个数。
 #: **`LS_*` 计数的唯一权威处 = `CODE_WIKI.md` §6 的 `env_switch_count` 机械标记**
 #: （`doc_sync --write` 从源码去重重算 ⇒ 不会过期）。本常量的职责是**独立物理判据**：
 #: 它不读文档，由 `scripts/doc_sync.py --check` 的「`LS_*` 副本一致性」段与标记互校
 #: （源码去重 / 本常量 / §6 标记 三端同值；不一致时两端取值同时打印、由人裁定改哪端）。
-#: ⇒ 改开关后**两处都要同步**：跑 `doc_sync --write` 重算标记，再改本常量。
-#: 批次 210 / T-972：用户批准独立 LS_DEMAND_SEED，默认仍按路段和输入序号派生。
+#: 不能从文档读的理由：文档是本常量的互校对象，判据若从文档取值就失去独立的一端，文档漂移时判据
+#: 跟着漂。⇒ 改开关后**两处都要同步**：跑 `doc_sync --write` 重算标记，再改本常量。
 LS_SWITCH_COUNT = 42
 #: 测试删改守卫 = `test_names` 段（`tools/test_name_diff.py` + `tools/test_name_baseline.json`）；
 #: `judge_tests` 只判「测试实际跑起来且全绿」，不再维护会过期的 passed 数地板。
@@ -170,10 +117,7 @@ PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
 HUMAN_LINE_MAX = 1000
 #: §4 第 7 条「`Cargo.toml`/`Cargo.lock` 零 diff」的**批基线**（「零 diff」相对批基线而言，见
 #: `CONSENSUS.md` §1 第 6 条）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
-#: **2026-12-17 重定（批次 116 T-116A / TD-184）**：旧值 `97bf0b1d6…` 已不在当前 git 历史
-#: （`git cat-file -t 97bf0b1d6` 报 Not a valid object name；本库现存最早提交 = 初始提交 `0fb455f`，
-#: 也是 `Cargo.toml`/`Cargo.lock` 的唯一改动提交）。取下面这个完整 hash 作新基线：
-#: `git diff 0fb455f82ed7.. -- Cargo.toml Cargo.lock` 实跑为空（零 diff）。
+#: 取值 = 本库初始提交，也是 `Cargo.toml`/`Cargo.lock` 的唯一改动提交，`git diff` 为空。
 DEP_BASE_COMMIT = "0fb455f82ed77bbd62e350b2f0518bfe3cb1f49c"
 DEP_FILES = ("Cargo.toml", "Cargo.lock")
 #: `doc_sync --write` 派生的机械语料目录（§4 第 8 条：不进人写分母）；`MARKER_FILES` = 带标记块的文档，
@@ -198,7 +142,7 @@ _TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) fai
 #: ANSI CSI 转义序列（`CARGO_TERM_COLOR=always` 下 `cargo test/build` 会给 test result/warning
 #: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `test result:`/`warning:` 判丢）。
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-#: 失败用例点名（`failed_test_summary`，TD-262）：逐条用例行 `test <名> ... FAILED`（结尾 `failures:`
+#: 失败用例点名（`failed_test_summary`）：逐条用例行 `test <名> ... FAILED`（结尾 `failures:`
 #: 名单按缩进解析，见函数体）；panic 位置取 `panicked at <位置>` 行（位置形如 `src/x.rs:12:5:`）。
 _TEST_FAILED_LINE = re.compile(r"^test (\S+) \.\.\. FAILED\b")
 _PANIC_SITE = re.compile(r"panicked at (\S+)")
