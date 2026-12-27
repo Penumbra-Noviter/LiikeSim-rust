@@ -61,6 +61,12 @@ cargo build --release --locked
 
 验证与诊断工具按「日常入口 / 兼容对拍 / 历史复验」分层索引：见 `wiki/tools.md` 顶部〈使用导航〉。
 
+## 跨路网实验通用化（V0.4.0）
+
+- **一条命令入口**：`python -m benchmarks.experiments.cli smoke --out <输出目录>` 运行单个 Rust 单元并产出可复现报告（`report.md` / `report.json` / `metrics_by_run.csv` 与 `manifest.json`）。它是快速运行态验证，`manifest.json` 标 `formal_matrix: false`、`verdict` 预期 `invalid`，**不是**正式矩阵判定。
+- **formal 全矩阵**：`python -m benchmarks.experiments.cli formal --out <输出目录> --confirm-formal`，支持输入指纹先落盘、拒绝覆盖、断点续跑与失败保留；**正式矩阵（T-1145）尚未运行，需用户明确授权**。`formal` 不进入 `gate --full`。
+- 预注册与口径：[v2 计划](benchmarks/model_validation/ramp_cross_engine/RAMP_CROSS_ENGINE_PLAN_V2.md)、[v2 预注册](benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json)、[V0.4.0 路线图](research/v040-cross-network-experiment-roadmap-2026-12-27.md)。报告只按预注册判定方向/排序一致性，不声称数值等价或 7 项轨迹验收。
+
 ## 范围与边界
 
 - 默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网只做可复现性与边界对照，不作准确度声称。

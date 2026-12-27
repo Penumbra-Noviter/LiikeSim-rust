@@ -256,6 +256,16 @@ scripts/       doc_sync.py（文档机械防漂移）与打包脚本
 VERSION        产品发行号单一来源（打包脚本默认读取；crate 版本见各自 Cargo.toml）
 networks/      两份 canonical 主路网副本（highM / ramp_merging）+ README.md 索引，不替代既有 fixture
 runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
+benchmarks/    可复现基准实验与模型验证（报告与脚本）
+  experiments/  V0.4.0 通用跨路网实验包（profile/demand/protocol/server/observer/metrics/
+                analysis/report/cli；唯一命令入口 cli.py 提供 smoke/formal）
+  model_validation/
+    RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
+    ramp_cross_engine/
+      RAMP_CROSS_ENGINE_PLAN_V2.md  v2 修订说明
+      preregistration.json          v1 预注册（历史基线）
+      preregistration_v2.json       v2 预注册（冻结；T-1142）
+      dev_prestudy_v2.json          Rust-only 开发预研记录
 gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/bench/smoke/inspect/interp/
                signals/events/plot/fonts/net_picker/control/control_panel/results/results_panel/
                chart_export/data_list/prefs/road_editor；模块清单与职责见 `README.md` 目录说明）
