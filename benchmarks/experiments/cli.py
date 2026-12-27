@@ -80,8 +80,20 @@ def _prereg_snapshot(path: Path) -> dict[str, Any]:
     snapshot = dict(data)
     return {"data": snapshot, "file_sha256": hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
             "canonical_sha256": _canonical_sha256(snapshot)}
-def _check_prereg_unchanged(path: Path, before: Mapping[str, Any]) -> tuple[bool, str | None, dict[str, Any]]:
-    """运行后重读预注册并比较哈希；变化或读取失败返回 (False, 原因, 重读元数据)。"""
+def _resolve_prereg_snapshot(preregistration: Any, prereg_path: Path | None, repo_root: Path) -> tuple[dict[str, Any], str, Path | None]:
+    """解析运行前预注册快照：显式 path 用磁盘；仅 Mapping 用内存 dict；否则默认 v2 文件。"""
+    if prereg_path is not None:
+        path = Path(prereg_path)
+        return _prereg_snapshot(path), "disk", path
+    if isinstance(preregistration, Mapping):
+        data = dict(preregistration)
+        return {"data": data, "file_sha256": None, "canonical_sha256": _canonical_sha256(data)}, "mapping", None
+    path = repo_root / PREREGISTRATION_REL
+    return _prereg_snapshot(path), "disk", path
+def _check_prereg_unchanged(path: Path | None, before: Mapping[str, Any]) -> tuple[bool, str | None, dict[str, Any]]:
+    """运行后重读预注册并比较哈希；变化或读取失败返回 (False, 原因, 重读元数据)；mapping 来源视为未变。"""
+    if path is None:
+        return True, None, {}
     try:
         after = _prereg_snapshot(path)
     except ProfileError as exc:
@@ -91,6 +103,14 @@ def _check_prereg_unchanged(path: Path, before: Mapping[str, Any]) -> tuple[bool
     if after["canonical_sha256"] != before["canonical_sha256"]: reasons.append("canonical_sha256 变化")
     after_meta = {"file_sha256": after["file_sha256"], "canonical_sha256": after["canonical_sha256"]}
     return (False, "; ".join(reasons), after_meta) if reasons else (True, None, after_meta)
+def _invalidated_analysis(analysis: Mapping[str, Any], reason: str | None) -> dict[str, Any]:
+    """运行期预注册变化时覆盖 analysis.verdict 为 invalid，保留原 boundaries 并追加说明。"""
+    updated = dict(analysis)
+    verdict = analysis.get("verdict") if isinstance(analysis.get("verdict"), Mapping) else {}
+    boundaries = list(verdict.get("boundaries") or [])
+    boundaries.append("运行期预注册文件发生变化（G8 不变性失败），本次结果无效" + (f": {reason}" if reason else ""))
+    updated["verdict"] = {**dict(verdict), "verdict": "invalid", "boundaries": boundaries}
+    return updated
 def _variant_for_demand(profile: ExperimentProfile, demand_spec: Mapping[str, Any], repo_root: Path) -> DemandVariant:
     """按 demand 规格派生需求变体；优先 derive_variant_from_volumes，缺 volumes 时回退 derive_demand。"""
     did = str(demand_spec["id"]); volumes = demand_spec.get("volumes")
@@ -100,17 +120,22 @@ def _variant_for_demand(profile: ExperimentProfile, demand_spec: Mapping[str, An
 def _variant_meta(variant: DemandVariant) -> dict[str, Any]:
     """变体哈希与卷值（可 JSON 序列化）。"""
     return {"pct": variant.pct, "volumes": {str(k): int(v) for k, v in sorted(variant.volumes.items())}, "sha256_wrapper": variant.sha256_wrapper, "sha256_decoded": variant.sha256_decoded, "is_canonical": variant.is_canonical}
-def _make_inputs(profile: ExperimentProfile, prereg_snapshot: Mapping[str, Any], prereg_path: Path,
+def _make_inputs(profile: ExperimentProfile, prereg_snapshot: Mapping[str, Any], prereg_path: Path | None,
                  variants: Mapping[str, Mapping[str, Any]], *, profile_name: str, exe: Path,
-                 jar: Path | None, java: Path | None, repo_root: Path, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """构造可比较的输入指纹块（profile/prereg 磁盘快照/network/引擎/变体哈希）。"""
-    try:
-        prereg_rel = prereg_path.resolve().relative_to(repo_root.resolve()).as_posix()
-    except ValueError:
-        prereg_rel = str(prereg_path)
+                 jar: Path | None, java: Path | None, repo_root: Path, preregistration_source: str = "disk",
+                 extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """构造可比较的输入指纹块（profile/prereg 快照/network/引擎/变体哈希）。"""
+    if prereg_path is not None:
+        try:
+            prereg_rel: str | None = prereg_path.resolve().relative_to(repo_root.resolve()).as_posix()
+        except ValueError:
+            prereg_rel = str(prereg_path)
+    else:
+        prereg_rel = None
     inputs: dict[str, Any] = {
         "profile_name": profile_name, "profile_sha256": _canonical_sha256(_profile_payload(profile)),
-        "preregistration_path": prereg_rel, "preregistration_sha256": prereg_snapshot["canonical_sha256"],
+        "preregistration_path": prereg_rel, "preregistration_source": preregistration_source,
+        "preregistration_sha256": prereg_snapshot["canonical_sha256"],
         "preregistration_canonical_sha256": prereg_snapshot["canonical_sha256"], "preregistration_file_sha256": prereg_snapshot["file_sha256"],
         "network": {"canonical_path": profile.network.canonical_path, "bytes": profile.network.bytes, "sha256_wrapper": profile.network.sha256_wrapper, "sha256_decoded": profile.network.sha256_decoded},
         "exe": {"path": str(exe), "sha256": _file_sha256(exe)}, "jar": {"path": str(jar) if jar is not None else None, "sha256": _file_sha256(jar) if jar is not None else None},
@@ -269,17 +294,16 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
     if demand_spec is None or arm is None:
         print(f"[smoke] 未知需求或臂: demand={demand_id!r} arm={arm_id!r}", file=sys.stderr)
         return 2
-    prereg_path = Path(preregistration_path) if preregistration_path is not None else repo_root / PREREGISTRATION_REL
     try:
-        prereg_snapshot = _prereg_snapshot(prereg_path)
+        prereg_snapshot, prereg_source, prereg_disk_path = _resolve_prereg_snapshot(preregistration, preregistration_path, repo_root)
         variant = _variant_for_demand(profile, demand_spec, repo_root)
     except (ProfileError, DemandError) as exc:
         print(f"[smoke] 预注册快照或需求变体派生失败: {exc}", file=sys.stderr)
         return 2
     prereg_data = prereg_snapshot["data"]
     variant_rec = _variant_meta(variant)
-    inputs = _make_inputs(profile, prereg_snapshot, prereg_path, {demand_id: variant_rec}, profile_name=profile_name,
-                          exe=Path(exe), jar=None, java=None, repo_root=repo_root,
+    inputs = _make_inputs(profile, prereg_snapshot, prereg_disk_path, {demand_id: variant_rec}, profile_name=profile_name,
+                          exe=Path(exe), jar=None, java=None, repo_root=repo_root, preregistration_source=prereg_source,
                           extra={"demand_id": demand_id, "arm_id": arm_id, "seed": seed})
     manifest_path = out / "manifest.json"
     existing, rejection = _check_out(out, manifest_path, resume=resume, expected_mode="smoke", inputs=inputs)
@@ -325,17 +349,19 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
                                  "errors": list(record.errors)})
         task["status"] = status
     status = task["status"]
-    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_path, prereg_snapshot)
+    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_disk_path, prereg_snapshot)
     (out / "SMOKE_NOTICE.md").write_text(_smoke_notice(), encoding="utf-8")
     entry = _entry_for_record(task, record, record_dir=out / task["attempts"][-1]["dir"])
     fp = _fingerprints(inputs, "smoke")
     analysis = analyze_matrix([entry], profile, preregistration=prereg_data, fingerprints=fp)
+    if not unchanged: analysis = _invalidated_analysis(analysis, unchanged_reason)
     paths = write_report(out, analysis, profile, preregistration=prereg_data, run_records=[record], fingerprint={**fp, "mode": "smoke"})
     exit_code = 0 if status == "valid" and unchanged else 1
     manifest = {"schema_version": 1, "mode": "smoke", "formal_matrix": False, "notice": "smoke 是快速运行态验证，不是正式矩阵判定；verdict 预期 invalid",
                 "status": "valid" if exit_code == 0 else "failed", "updated_at": _now(), "profile_name": profile_name, "inputs": inputs,
                 "inputs_sha256": _canonical_sha256(inputs), "profile_sha256": inputs["profile_sha256"], "preregistration_sha256": inputs["preregistration_sha256"],
-                "preregistration_canonical_sha256": inputs["preregistration_canonical_sha256"], "preregistration_file_sha256": inputs["preregistration_file_sha256"],
+                "preregistration_source": prereg_source, "preregistration_canonical_sha256": inputs["preregistration_canonical_sha256"],
+                "preregistration_file_sha256": inputs["preregistration_file_sha256"],
                 "preregistration_unchanged": unchanged, "preregistration_unchanged_reason": unchanged_reason, "preregistration_after": prereg_after,
                 "network": inputs["network"], "exe": inputs["exe"], "variants": inputs["variants"], "tasks": [task], "report": paths,
                 "verdict": analysis.get("verdict", {}).get("verdict"), "resumed": bool(resume), "skipped_valid_run": skipped, "exit_code": exit_code}
@@ -466,9 +492,8 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
         print(f"[formal] --jobs 必须在 1..{MAX_JOBS} 之间: {jobs!r}", file=sys.stderr)
         return 2
     out = Path(out_dir)
-    prereg_path = Path(preregistration_path) if preregistration_path is not None else repo_root / PREREGISTRATION_REL
     try:
-        prereg_snapshot = _prereg_snapshot(prereg_path)
+        prereg_snapshot, prereg_source, prereg_disk_path = _resolve_prereg_snapshot(preregistration, preregistration_path, repo_root)
     except ProfileError as exc:
         print(f"[formal] 预注册快照失败: {exc}", file=sys.stderr)
         return 2
@@ -480,8 +505,9 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
     except DemandError as exc:
         print(f"[formal] 需求变体派生失败: {exc}", file=sys.stderr)
         return 2
-    inputs = _make_inputs(profile, prereg_snapshot, prereg_path, {did: _variant_meta(v) for did, v in variants.items()},
-                          profile_name=profile_name, exe=Path(exe), jar=Path(jar), java=Path(java), repo_root=repo_root)
+    inputs = _make_inputs(profile, prereg_snapshot, prereg_disk_path, {did: _variant_meta(v) for did, v in variants.items()},
+                          profile_name=profile_name, exe=Path(exe), jar=Path(jar), java=Path(java), repo_root=repo_root,
+                          preregistration_source=prereg_source)
     manifest_path = out / "manifest.json"
     existing, rejection = _check_out(out, manifest_path, resume=resume, expected_mode="formal", inputs=inputs)
     if rejection is not None:
@@ -499,7 +525,8 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
         "notice": "formal 全矩阵需 --confirm-formal；不进入 gate --full",
         "created_at": existing.get("created_at", _now()) if existing else _now(), "updated_at": _now(),
         "profile_name": profile_name, "inputs": inputs, "inputs_sha256": _canonical_sha256(inputs),
-        "profile_sha256": inputs["profile_sha256"], "preregistration_sha256": inputs["preregistration_sha256"],
+        "profile_sha256": inputs["profile_sha256"], "preregistration_source": prereg_source,
+        "preregistration_sha256": inputs["preregistration_sha256"],
         "preregistration_canonical_sha256": inputs["preregistration_canonical_sha256"], "preregistration_file_sha256": inputs["preregistration_file_sha256"],
         "network": inputs["network"], "exe": inputs["exe"], "jar": inputs["jar"], "java": inputs["java"],
         "variants": inputs["variants"], "tasks": tasks, "failed_tasks": [], "report": None, "exit_code": None,
@@ -525,13 +552,14 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
                 slots.put(slot)
         with ThreadPoolExecutor(max_workers=min(jobs, len(pending))) as pool:
             list(pool.map(_worker, pending))
-    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_path, prereg_snapshot)
+    unchanged, unchanged_reason, prereg_after = _check_prereg_unchanged(prereg_disk_path, prereg_snapshot)
     manifest["tasks"] = [_formal_task_entry(t) for t in tasks]
     manifest["formal_status"] = "running"
     _write_json(manifest_path, manifest)
     entries, records = _formal_entries(out, tasks, inputs)
     fp = _fingerprints(inputs, "formal")
     analysis = analyze_matrix(entries, profile, preregistration=prereg_data, fingerprints=fp)
+    if not unchanged: analysis = _invalidated_analysis(analysis, unchanged_reason)
     paths = write_report(out, analysis, profile, preregistration=prereg_data, run_records=records,
                          fingerprint={**fp, "mode": "formal"})
     all_valid = all(t.get("status") == "valid" for t in tasks) and unchanged
