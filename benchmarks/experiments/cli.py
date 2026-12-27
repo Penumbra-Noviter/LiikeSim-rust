@@ -11,8 +11,9 @@ from .observer import RunRecord, load_run_record, run_observation, write_run_rec
 from .profile import Arm, ExperimentProfile, ProfileError, profile_from_preregistration
 from .report import write_report
 __all__ = ["DEFAULT_PROFILE", "PREREGISTRATION_REL", "build_formal_tasks", "main", "run_formal", "run_smoke"]
-DEFAULT_PROFILE = "ramp_merging-v3"
-PREREGISTRATION_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json"
+DEFAULT_PROFILE = "ramp_merging-v4"
+PREREGISTRATION_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json"
+PREREGISTRATION_V3_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json"
 PREREGISTRATION_V2_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
 DEFAULT_EXE = "target/release/liikesim-rs.exe"
 DEFAULT_JAR = "D:\\Desktop\\ai-course\\simapp-socket.jar"
@@ -59,9 +60,11 @@ def _write_json(path: Path, data: Mapping[str, Any]) -> None:
     """临时文件 + 原子替换写 JSON（失败不破坏既有 manifest）。"""
     tmp = path.with_name(path.name + ".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"); tmp.replace(path)
 def _load_preregistration(profile_arg: str, repo_root: Path) -> tuple[ExperimentProfile, dict[str, Any], Path]:
-    """按 --profile 加载预注册（默认 v3；v2 别名指向冻结 v2 文件）并返回 (profile, 原始数据, 预注册路径)。"""
-    if profile_arg in (DEFAULT_PROFILE, "ramp_merging", "v3"):
+    """按 --profile 加载预注册（默认 v4；v3/v2 别名指向冻结文件）并返回 (profile, 原始数据, 预注册路径)。"""
+    if profile_arg in (DEFAULT_PROFILE, "ramp_merging", "v4"):
         path = repo_root / PREREGISTRATION_REL
+    elif profile_arg == "v3":
+        path = repo_root / PREREGISTRATION_V3_REL
     elif profile_arg == "v2":
         path = repo_root / PREREGISTRATION_V2_REL
     else:
@@ -84,7 +87,7 @@ def _prereg_snapshot(path: Path) -> dict[str, Any]:
     return {"data": snapshot, "file_sha256": hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
             "canonical_sha256": _canonical_sha256(snapshot)}
 def _resolve_prereg_snapshot(preregistration: Any, prereg_path: Path | None, repo_root: Path) -> tuple[dict[str, Any], str, Path | None]:
-    """解析运行前预注册快照：显式 path 用磁盘；仅 Mapping 用内存 dict；否则默认 v3 文件。"""
+    """解析运行前预注册快照：显式 path 用磁盘；仅 Mapping 用内存 dict；否则默认 v4 文件。"""
     if prereg_path is not None:
         path = Path(prereg_path)
         return _prereg_snapshot(path), "disk", path

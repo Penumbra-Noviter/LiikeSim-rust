@@ -1,0 +1,78 @@
+{
+ "schema_version": 1,
+ "id": "ramp-merging-v4-sample-size-prestudy",
+ "adr": "ADR-39",
+ "status": "complete",
+ "date": "2026-12-28",
+ "purpose": "v4 采样量设计：用 v3 正式矩阵 Java 组内样本估计主指标 (108,90) 的检验力以确定 Java 重复数；并核对 λ 两位小数对齐对 Rust 输出的影响。",
+ "v3_formal_results_viewed": true,
+ "v3_results_used_for_design": true,
+ "disclosure": "v4 在查看 v3 正式结果（verdict=partial；(108,90) 在 d_critical/d_high 为 unresolved）后另立；仅提高 Java 重复数以增加检验力；不改需求档位、臂、时序、指标、门禁或判定规则，不调参。样本量选择基于 v3 Java 观测均值/方差（post-hoc），已在 v4 预注册冻结。",
+ "protocol": {
+  "metric": "mean_network_edge_travel_time_s",
+  "source": "runs/v040_formal_v3/report.json（v3 正式矩阵 java runs r1..r9；不含 G7 复跑，Rust 不含）",
+  "z_formula": "z(n) = |mean(108) - mean(90)| / sqrt(sd(108)^2/n + sd(90)^2/n)",
+  "candidate_n": [
+   36,
+   49,
+   64
+  ],
+  "selection_rule": "取最小候选 n ∈ {36,49,64}，使基于 v3 方差的预测 |z(n)| > 2.0 对全部三需求成立；仅作设计依据，不保证结果。",
+  "predicted_resolution": "n=36: d_high 预测 z≈1.91 仍临界；n=49: 三需求 z 均 >2.0（d_high≈2.23）；n=64: d_high≈2.55 余量更大但运行约 90 分钟。"
+ },
+ "sample_size_analysis": {
+  "d_low": {
+   "java_n": 9,
+   "mean_fixed_108": 13.688182,
+   "mean_fixed_90": 14.533603,
+   "diff_108_minus_90": -0.845421,
+   "sd_fixed_108": 0.477977,
+   "sd_fixed_90": 0.693522,
+   "predicted_abs_z": {
+    "9": 3.011,
+    "36": 6.022,
+    "49": 7.026,
+    "64": 8.03
+   }
+  },
+  "d_critical": {
+   "java_n": 9,
+   "mean_fixed_108": 16.259798,
+   "mean_fixed_90": 17.162869,
+   "diff_108_minus_90": -0.903071,
+   "sd_fixed_108": 1.08888,
+   "sd_fixed_90": 1.124607,
+   "predicted_abs_z": {
+    "9": 1.731,
+    "36": 3.461,
+    "49": 4.038,
+    "64": 4.615
+   }
+  },
+  "d_high": {
+   "java_n": 9,
+   "mean_fixed_108": 17.770073,
+   "mean_fixed_90": 18.200251,
+   "diff_108_minus_90": -0.430178,
+   "sd_fixed_108": 1.174766,
+   "sd_fixed_90": 0.664173,
+   "predicted_abs_z": {
+    "9": 0.956,
+    "36": 1.913,
+    "49": 2.231,
+    "64": 2.55
+   }
+  }
+ },
+ "selected_java_repeats": 49,
+ "selected_reason": "n=49 时按 v3 Java 方差预测 d_low/d_critical/d_high 的 (108,90) |z| = 7.03/4.04/2.23，均 >2.0；预计 Java 441 runs，按 v3 实测 median ~36 s/run、jobs=4 约 70 分钟。",
+ "lambda_alignment_prestudy": {
+  "method": "Rust-only 27 runs（3 需求 × 3 臂 × 3 种子；T=240.1 s）设 LS_DEMAND_LAMBDA_2DP=1，与 v3 正式矩阵同单元同种子记录逐指标对照",
+  "runs": 27,
+  "identical": 27,
+  "all_identical": true,
+  "delta_entered_exits_primary_zone_all_zero": true,
+  "conclusion": "λ 两位小数对齐在 27/27 运行中不改变 entered/exits/主指标/区均速；不缩小 Java 方差，不解决 (108,90) 的 CI 宽度。v4 保持 v3 输入与环境策略（不启用 LS_DEMAND_LAMBDA_2DP）。",
+  "artifacts": ".scratch/v040-v4-design/lambda_prestudy_27/summary.json"
+ }
+}

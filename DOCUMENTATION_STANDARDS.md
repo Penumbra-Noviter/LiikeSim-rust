@@ -13,7 +13,7 @@
 | 文档 | 角色 | 唯一来源（什么信息只归它管） |
 |------|------|------------------------------|
 | `AGENTS.md` | AI 行为边界与执行规矩（项目级，继承全局） | 项目性质与基线记法、开工 preflight、改动纪律、**批次出口门（必须执行的命令/禁止项）**、环境事实与坑、阅读导航；文档职责与记录约定只留指针指向本总表 |
-| `PROJECT_REFERENCE.md` | 项目事实与决策 | 验收标准与**当前状态**（§2，唯一权威）、标定参数取舍（§3）、**已知差异编号索引**（§4，明细在 `reference/known-differences.md` 与 `reference/known-differences-1-20.md`）、基准数据（§5）、ADR 摘要索引（§6，全文在 `reference/adr.md` 与 `reference/adr-1-12.md`）、环境事实（§7） |
+| `PROJECT_REFERENCE.md` | 项目事实与决策 | 验收标准与**当前状态**（§2，唯一权威）、标定参数取舍（§3）、**已知差异编号索引**（§4，明细在 `reference/known-differences.md` 与 `reference/known-differences-1-20.md`）、基准数据（§5）、ADR 摘要索引（§6，全文在 `reference/adr.md`、`reference/adr-13-24.md` 与 `reference/adr-1-12.md`）、环境事实（§7） |
 | `CODE_WIKI.md` | 技术细节单一权威源（兼 CODE_MAP，不另建） | 文件结构**索引**（§1，文件树全文在 `wiki/file-tree.md`，模块职责明细在 `wiki/modules.md`）、socket 接口**索引**（§2，明细在 `wiki/socket-api.md`）、关键实现约束（§3，全文在 `wiki/constraints.md`）、逆向对应表（§4，明细在 `wiki/reverse-map.md`）、VSL 语义（§5，全文在 `wiki/vsl.md`）、开关登记索引（§6，全文在 `wiki/switches.md`）、诊断工具索引（§7，全表在 `wiki/tools.md`）、数据格式与口径（§8，全文在 `wiki/data-formats.md`）、测试基线与验证命令（§9，清单在 `wiki/test-list.md`，M1 手册在 `wiki/test-organization.md`）、调试（§10，字段清单在 `wiki/debugging.md`） |
 | `DEV_LOG.md` | 已做 + 叙述 | 每批的动机/改动/实测表/**否证清单**/预测偏差/过程遥测。只记「已做」，不记待办；记录字数与滚动/迁移约定见 §2.2 / §2.6 |
 | `TO-TICKETS.md` | **唯一任务池** | 活跃工单 + 已完成归档紧凑表（每票一行 `批次/票/标题/commit`，完整逐票原文逐字迁 `devlog/` 归档）+ 交付后复核断言；每票详细结果只写 `DEV_LOG.md` 一处；待办**绝不落** DEV_LOG / memory；滚动与归档约定见 §2.5 |
@@ -27,7 +27,7 @@
 **分卷产物 / 二级文档（不入登记集合，只做引用存在性校验）**：
 
 - `devlog/` —— 历史归档卷 + `devlog/INDEX.md`（归档索引：按批次/轮次列出所在归档）。来源 = `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md` 的历史迁出段（正文逐字搬移、编号不变）；**当前卷清单、批次归档与最新迁移状态只查 `devlog/INDEX.md`**，本文件不抄固定卷数或最新批次号。`devlog/*.md` 由 `scripts/doc_sync.py` 的 `DocSync.docs()` 目录扫描自动纳入校验（新卷只落 `devlog/`，无需登记 `DOCS`）。
-- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-13–ADR-38 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
+- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-25–ADR-39 全文）+ `reference/adr-13-24.md`（ADR-13–ADR-24 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
 - `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、`wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、`wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、`wiki/debugging.md`（§10 调试字段）、`wiki/constraints.md`（§3 关键实现约束 1–20 全文）、`wiki/switches.md`（§6 开关全表全文，`CODE_WIKI.md` §6 只留开关名索引与标记）、`wiki/tools.md`（§7 工具全表）。各分册对应 `CODE_WIKI.md` 同号章节。
 - `research/*.md` —— 外部生态调研（对标物能力/许可/可借鉴项、一次性研究产物），不写进核心文档。
 - `benchmarks/` —— 一次性实验报告与可复现脚本（`benchmarks/2026-12-17-paired/REPORT.md` 为 Java-vs-Rust 受控配对基准）；原始 CSV/日志留本机 runs/，不入库；结论摘要归 `PROJECT_REFERENCE.md` §5.6–§5.7（按基准分节）。
@@ -70,7 +70,7 @@
 
 - §2 验收状态是唯一权威（`AGENTS.md` 只留计数与指针，不抄逐项数值）。
 - §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
-- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）与 `reference/adr.md`（ADR-13–ADR-38），编号与标题不变。
+- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）、`reference/adr-13-24.md`（ADR-13–ADR-24）与 `reference/adr.md`（ADR-25–ADR-39），编号与标题不变。
 - `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`，编号不变，`doc_sync` 的开关计数由索引名满足。
 
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`

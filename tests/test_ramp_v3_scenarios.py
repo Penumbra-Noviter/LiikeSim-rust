@@ -436,10 +436,10 @@ class TestV3PreRegistration(TestCase):
 
 
 class TestV3Generalization(TestCase):
-    def test_default_profile_is_v3_and_v2_alias_kept(self) -> None:
-        self.assertEqual(cli.DEFAULT_PROFILE, "ramp_merging-v3")
-        self.assertTrue(cli.PREREGISTRATION_REL.endswith("preregistration_v3.json"))
-        for arg in ("ramp_merging-v3", "ramp_merging", "v3"):
+    def test_v3_alias_and_default_profile_is_v4(self) -> None:
+        self.assertEqual(cli.DEFAULT_PROFILE, "ramp_merging-v4")
+        self.assertTrue(cli.PREREGISTRATION_REL.endswith("preregistration_v4.json"))
+        for arg in ("v3",):
             profile, data, path = cli._load_preregistration(arg, ROOT)
             self.assertEqual((path.resolve(), data["version"], profile.timing.max_sim_time_s), (V3_PREREG.resolve(), 3, T))
         profile2, data2, path2 = cli._load_preregistration("v2", ROOT)

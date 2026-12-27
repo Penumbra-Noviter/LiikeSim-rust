@@ -266,11 +266,14 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
     ramp_cross_engine/
       RAMP_CROSS_ENGINE_PLAN_V2.md  v2 修订说明
       RAMP_CROSS_ENGINE_PLAN_V3.md  v3 修订说明（观测窗 240.1 s；ADR-38）
+      RAMP_CROSS_ENGINE_PLAN_V4.md  v4 修订说明（Java 重复 9→49；ADR-39）
       preregistration.json          v1 预注册（历史基线）
       preregistration_v2.json       v2 预注册（冻结；T-1142）
       preregistration_v3.json       v3 预注册（冻结；T-1146）
+      preregistration_v4.json       v4 预注册（冻结；T-1148）
       dev_prestudy_v2.json          Rust-only 开发预研记录
       dev_prestudy_v3.json          v3 时序可行性预研（Rust-only）
+      dev_prestudy_v4.json          v4 样本量设计与 λ 对齐预研
 gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/bench/smoke/inspect/interp/
                signals/events/plot/fonts/net_picker/control/control_panel/results/results_panel/
                chart_export/data_list/prefs/road_editor；模块清单与职责见 `README.md` 目录说明）
