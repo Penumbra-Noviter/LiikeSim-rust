@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 278（2026-12-27）—— S8a 化石清理 + TD-336 诊断 CLI 去重
+
+基线 `a88a147`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验（防漏项假绿 / 部分判定折 0 / 技术债前提过期 / 变异还原机械判据）已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-336 本批显式立项、TD-337 不动；本地 pre-commit 与 CI 均在位；Python 无统一锁（既有降级项）；开源预检无可吸收轮子。
+
+**执行**　T-1128（`72bb62a`，+85/−30，5 files）清除已退役兼容化石：`scripts/doc_sync.py` 删 `PRIVATE_DOCS` / `skip_private_docs` / `--skip-private-docs` 及三段兼容跳过分支（保留 `--skip-runs-refs`），`tools/gate.py` 删同名透传旗标，`scripts/doc_standards_check.py` 删模板遗留 `_KNOWN_EXTERNAL` 豁免；`DOCUMENTATION_STANDARDS.md` 门禁描述同步；`tests/test_doc_sync.py` 新增 5 例（未知旗标 exit 2、缺失 DOCS 文档三段报红、`runs/` 仅显式跳过、总表不存在路径引用报红、gate 拒绝旧旗标）。T-1129（`ce64b8b`，+222/−318，8 files，TD-336）新建 `src/bin/common/mod.rs` 单份承接 `parse_diag`/`sim_diag` 的命令行解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚（1570→1561，`test_name_diff` exit 0），`wiki/test-list.md`（1163→1154 独立测试函数，运行态仍 1163 passed）与 `CODE_WIKI.md`（src_size 77505→77395）由 `doc_sync --write` 重算；TO-TICKETS/TECH_DEBT 归档与 TD-336 处置同步。
+
+**Falsify**　T-1128：临时复活 `_KNOWN_EXTERNAL` 豁免、`doc_sync`/`gate` 旧旗标、缺文档跳过分支、弱化 `runs/` 跳过条件等 6 项，对应测试全红；复原后 `git diff --exit-code` 空、重跑全绿。T-1129：共享 `parse_args` 放行多余参数 / 非法旗标退 0 / 空路网拒绝失效 3 项，对应测试全红；复原并刷 mtime 后 `cargo test --release --bin parse_diag --bin sim_diag` 10+10 绿。原始证据 `.scratch/batch278/evidence/T-1128.md`、`T-1129.md`。
+
+**验证**　`cargo test --release` 1163 passed / 0 failed / 1 ignored（doctest）；`python -m unittest discover -s tests -p "test_*.py"` 178 tests OK；`doc_sync --check`、`doc_standards --check`/`--self-test`、`pool_cleanup --check` 全 exit 0（`reference/adr.md` 体量提示不阻断）；`python tools/gate.py --full` 在代码 HEAD `ce64b8b` **15/15 PASS**（warnings 0；tests 1163；test_names；doc_sync；python；G1 `447232A8…AB920EAB` / 89,437,420 B；proto_smoke 211/211；corpora 7/7；bands 7 项+指纹；self_test；switches 42；deps 空；churn 人写 +212/−310=522；api_surface 0）；日志 `.scratch/batch278/gate_full.log`。运行态冒烟：直接运行 release `parse_diag.exe networks\highM.xml`（解析成功，roads 5 / connectors 9 / car inputs 6 / RSU_1）与 `sim_diag.exe networks\highM.xml`（final t=50.0 vehicles=24）。未触碰 GUI，沿用批次 276 GUI release/debug 各 407；未改仿真机理、验收带、开关默认值或依赖。
+
 ## 批次 277（2026-12-27）—— S4/S5 门禁减负
 
 基线 `4506f84`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 3 条相关经验（防漏项假绿 / `部分` 折 0 / 变异还原机械判据）已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-336/337 不动；本地 pre-commit 与 CI 均在位；Python 无统一锁（既有降级项）；开源预检无可吸收轮子。

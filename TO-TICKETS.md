@@ -23,11 +23,12 @@
 
 ## 已完成归档
 
-### 批次 278（2026-12-27）—— TD-336 诊断 CLI 去重
+### 批次 278（2026-12-27）—— S8a 化石清理 + TD-336 诊断 CLI 去重
 
 | 票 | 结果一句话 |
 |---|---|
-| T-1129 | 抽取 `src/bin/common/mod.rs` 单份实现 `parse_diag` / `sim_diag` 重复的 CLI 解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚，`wiki/test-list.md` / `CODE_WIKI.md` 机械标记重算；TD-336 处置；提交见 `git log --grep T-1129` |
+| T-1128 | 清除 `--skip-private-docs`/`PRIVATE_DOCS`/`skip_private_docs` 兼容路径与模板遗留 `_KNOWN_EXTERNAL` 豁免；`doc_sync`/`doc_standards`/`gate` 与测试/文档同步；新增 5 测试；`72bb62a` |
+| T-1129 | 抽取 `src/bin/common/mod.rs` 单份实现 `parse_diag` / `sim_diag` 重复的 CLI 解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚，`wiki/test-list.md` / `CODE_WIKI.md` 机械标记重算；TD-336 处置；`ce64b8b` |
 
 ### 批次 277（2026-12-27）—— S4/S5 门禁减负
 

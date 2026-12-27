@@ -29,7 +29,7 @@
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
-| TD-336 | 立项 T-1129 | `parse_diag` / `sim_diag` 共用的 CLI 解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝收进 `src/bin/common/mod.rs` 单份实现；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚，`wiki/test-list.md` / `CODE_WIKI.md` 机械标记重算；提交见 `git log --grep T-1129` |
+| TD-336 | 立项 T-1129 | `parse_diag` / `sim_diag` 共用的 CLI 解析、退出码 0/1/2 分派、用法打印与路网加载/空路网拒绝收进 `src/bin/common/mod.rs` 单份实现；两二进制只留各自 `USAGE`、业务输出与专属测试，9 个同名共享测试合并为单份；`tools/test_name_baseline.json` 显式重锚，`wiki/test-list.md` / `CODE_WIKI.md` 机械标记重算；提交 `ce64b8b` |
 
 ### 2026-12-27 批次 272
 
