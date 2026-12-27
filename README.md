@@ -1,6 +1,15 @@
 # LiikeSim-rust
 
-LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：提供与原版 socket 协议兼容的仿真服务，以及独立的桌面查看器、运行控制、结果分析与路网编辑器。目标是**零改动接入现有训练程序**，作为可复现的 RL 环境与交通仿真基座。
+LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真引擎，兼容原版 socket 协议，现有训练程序可直接接入。
+
+## 当前状态
+
+<!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
+**0.3.3 · 仿真服务和桌面 GUI 已交付。** 可以编辑已有路网、运行仿真、回放轨迹和比较实验结果。
+
+- **验证进展**　目前仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。在[六个测试场景](benchmarks/vsl/FORMAL_RESULTS.md)中，采用反馈限速的总成本均高于固定限速 108 km/h 的方案。
+- **下一步建议**　第二张路网 `ramp_merging` 的[轨迹已可复现](benchmarks/model_validation/REPORT.md)。建议对照 Java 原版，比较交通流指标和策略排名。[TD-340 尚未立项](TECH_DEBT.md#技术债候选区)。
+- **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定。[多场景强化学习训练复验和画布绘制新路段](TO-TICKETS.md#活跃工单)仍暂停。
 
 > 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存两份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
 
@@ -18,7 +27,7 @@ LiikeSim（`com.nj.simapp` 微观交通仿真）的 **Rust 重写**：提供与�
 - **主路网副本**：`networks/` 只放两份 canonical 主路网（highM、ramp_merging）与索引，不搬动既有 fixture。
 - **技术文档**：协议、模块、约束、开关、数据格式与测试口径见 `CODE_WIKI.md` 与 `wiki/`；验收标准、当前状态与决策见 `PROJECT_REFERENCE.md`。
 
-## 当前状态
+## 验收与性能基准
 
 - socket 协议 **68/68** 条命令已实现（含 legacy 命令）。
 - 八项验收口径 **6/8**：轨迹 7 项 **6/7**（唯一未进带项为 `mean_vehicle_count`）；端到端 `mean_reward` 一项按 ADR-11 冻结。逐项当前值、目标带与说明以 `PROJECT_REFERENCE.md` §2.2 为准。
