@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 284（2026-12-27）—— `ramp_merging` 第二路网跨引擎验证方案与预注册（TD-340 / T-1137）
+
+基线 `7a9c10a`（工作树干净），全自动档，文档/预注册改动，不打包/不发布；四受保护源文件哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 5 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动）；TD-340 显式立项为 T-1137。四个设计问题询未获答复，按推荐项作明示假设（只设计/三档限速×三档需求/门禁+分类判定/直接 socket 驱动设计；见 ADR-35 与 `.scratch/batch284/preflight.md`）。
+
+**执行**　`077348c`（+462/−5，7 files；未改 `src/`/GUI/`Cargo.*`）新增 ADR-35、[`benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`](benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md) 与 [`ramp_cross_engine/preregistration.json`](benchmarks/model_validation/ramp_cross_engine/preregistration.json)：固定 ramp_merging 的观测口径（无预热、t=0.1 s 起控、观测 (0.1,180.1] 六窗、出口 road3、控制区=road2 全段+road1/4 末 100 m）、固定限速 108/90/60 × 需求 100%/75%/125%（100% 主）、Java n=9/Rust 3 种子、主指标=四路 `timeExitVehicleTravelTimeList` 之和÷road3 出口数、G1–G8 门禁与 `invalid/conflict/supported/partial/inconclusive` 穷尽判定、后续可分发小示例边界；同步 `PROJECT_REFERENCE` §6、`README`、`networks/README`、`TECH_DEBT`（移出 TD-340）。
+
+**事实与否证**　复核默认无控 3600 s 轨迹 69 车、首 3.0 s/末 114.0 s；直连 Rust 实测 108/60：观测期末空网，四路出口 44+25=69=69=69，主指标 13.142/14.697 s，区均速 27.014/23.672 m/s（仅验证方案协议与 G4/G5 在 Rust 默认路径可满足，未跑 Java/正式矩阵）。定向证伪：README 加空引用 ⇒ `doc_sync --check` exit 1；候选区加非开放状态行 ⇒ `pool_cleanup --check` exit 1；复原后全绿。JSON 与 canonical 网络哈希/拓扑/需求交叉核对一致。
+
+**验证**　`json.tool` 解析 OK；`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS（tests 1163 / 0 failed / 1 ignored）。**剩余**：TD-337/338/339 候选不动；正式驱动/小示例/正式矩阵未实现、未运行，需后续授权/立项；本批未改默认标定。
+
 ## 批次 283（2026-12-27）—— README 阶段摘要（T-1136）
 
 为便于重新接手项目，`58c0e05` 在 README 顶部概括已交付能力、验证边界和暂停事项，原有基准保留在下方。摘要随重要里程碑更新。
