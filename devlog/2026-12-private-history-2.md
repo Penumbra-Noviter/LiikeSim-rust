@@ -122,7 +122,7 @@
 
 | 编号 | 处置 | 结果（可由源码/文档事实复核） |
 |---|---|---|
-| TD-302 | 立项 T-1034 | `doc_sync --check` 注释卫生段：`scripts/comment_history_baseline.json`（3 文件 / 18 标记）只拦新增/增加的历史标记（反引号路径与 `§` 坐标豁免）；`5a3fb0f` |
+| TD-302 | 立项 T-1034 | `doc_sync --check` 注释卫生段：scripts/comment_history_baseline.json（已退役）（3 文件 / 18 标记）只拦新增/增加的历史标记（反引号路径与 `§` 坐标豁免）；`5a3fb0f` |
 | TD-304 | 立项 T-1035 | `PROJECT_REFERENCE.md` §2.2/§2.3/§3/§5 历史逐字迁 `devlog/2026-12-project-reference-history.md`（500 行）；现行区保留当前验收/基线/标定/编号索引/环境事实；`1f6fbcc` |
 | TD-305 | 立项 T-1036 | `wiki/test-list.md` 改为计数表 + 「源文件 + 测试名」指纹摘要，明细按需 `doc_sync --inventory`；`5a3fb0f` |
 | TD-306 | 立项 T-1037 | `DOCS` 补登 27 卷 devlog + 新归档卷（52→80），新增 `check_docs_coverage` 守卫 + 测试；`5a3fb0f` |

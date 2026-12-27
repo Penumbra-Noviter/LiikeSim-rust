@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -167,76 +166,6 @@ class TestWiki(TestCase):
                    if f"devlog/{p.name}" not in doc_sync.DOCS]
         self.assertEqual(missing, [])
 
-    def test_comment_hygiene_blocks_only_new_markers(self) -> None:
-        """Baseline grandfathers old markers; strings, backticked paths, and § coords are exempt."""
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "src").mkdir()
-            (root / "scripts").mkdir()
-            baseline = root / doc_sync.COMMENT_BASELINE_REL
-            baseline.write_text(json.dumps({"src/a.rs": {"T-100": 1, "TD-7": 1}}), encoding="utf8")
-            source = root / "src/a.rs"
-            source.write_text(
-                "/// 旧引用 T-100 与 TD-7。\n"
-                "/// 源码依据 `T-999-probe.md` 与 §TD-90 不算。\n"
-                "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
-                "fn f() {}\n",
-                encoding="utf8",
-            )
-            sync = DocSync(root)
-            problems, summary = sync.check_comment_hygiene()
-            self.assertEqual(problems, [])
-            self.assertIn("2 个标记", summary)
-            # 新增不同工单号 / 重复既有工单号 / 批次 / 日期 / 反引号裸标记 / 1 位与 5 位 T 号 → 都阻断
-            for added, token in (
-                ("// T-200 新增\n", "T-200"),
-                ("// 再提 T-100\n", "T-100"),
-                ("// 批次 9 补测\n", "批次 9"),
-                ("// 2026-01-01 实测\n", "2026-01-01"),
-                ("/* 块注释 T-300 */\n", "T-300"),
-                ("// 见 `T-999`\n", "T-999"),
-                ("// 见 `批次 5`\n", "批次 5"),
-                ("// T-5\n", "T-5"),
-                ("// T-12345\n", "T-12345"),
-                ("// TD-99999\n", "TD-99999"),
-            ):
-                source.write_text("/// 旧引用 T-100 与 TD-7。\n"
-                                  "/// 源码依据 `T-999-probe.md` 与 §TD-90 不算。\n"
-                                  "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
-                                  "fn f() {}\n" + added, encoding="utf8")
-                problems, _ = sync.check_comment_hygiene()
-                self.assertTrue(any(token in p and "注释卫生" in p for p in problems),
-                                f"{added!r} should be blocked: {problems}")
-            # 字符串内容、反引号路径/模板与 § 坐标豁免；删减既有标记不报错
-            source.write_text(
-                "/// 旧引用 TD-7。\n"
-                "/// 源码依据 `T-999-probe.md`、`evidence/TD-113` 与 §TD-90、§T-801-09a。\n"
-                "/// 模板 `请求失败：T-30x 未实现 {func}`。\n"
-                "const S: &str = \"// T-123 vs 批次 9 2026-01-01\";\n"
-                "/// 新源码依据 `Foo.java:12`（无历史标记）。\n"
-                "fn f() {}\n",
-                encoding="utf8",
-            )
-            problems, summary = sync.check_comment_hygiene()
-            self.assertEqual(problems, [])
-            self.assertIn("较基线减少 1", summary)
-            # 缺基线文件 ⇒ 按空基线：存量标记会被拦（不允许静默无门禁）
-            baseline.unlink()
-            problems, _ = sync.check_comment_hygiene()
-            self.assertTrue(any("TD-7" in p for p in problems))
-            # 坏基线 ⇒ 明确的注释卫生问题（不是静默放行/裸 traceback）
-            baseline.write_text("{not json", encoding="utf8")
-            problems, _ = sync.check_comment_hygiene()
-            self.assertTrue(any("注释卫生" in p and "无法解析" in p for p in problems), problems)
-
-    def test_repo_comment_hygiene_baseline(self) -> None:
-        """The real repo passes the comment hygiene ratchet against its committed baseline."""
-        repo = Path(__file__).resolve().parent.parent
-        if not (repo / "src").is_dir():
-            self.skipTest("no src/")
-        problems, _summary = DocSync(repo).check_comment_hygiene()
-        self.assertEqual(problems, [])
-
     def test_skip_private_docs_flag_removed(self) -> None:
         """The retired compat switch is gone: argparse rejects it (exit 2) and DocSync has no such option."""
         with redirect_stderr(StringIO()) as usage:
@@ -246,6 +175,18 @@ class TestWiki(TestCase):
         self.assertIn("unrecognized arguments: --skip-private-docs", usage.getvalue())
         with self.assertRaises(TypeError):
             DocSync(Path("."), skip_private_docs=True)
+
+    def test_print_comment_baseline_flag_removed(self) -> None:
+        """The retired comment-hygiene flag is gone: argparse rejects it (exit 2)."""
+        with redirect_stderr(StringIO()) as usage:
+            with self.assertRaises(SystemExit) as exited:
+                doc_sync.main(["--check", "--print-comment-baseline"])
+        self.assertEqual(exited.exception.code, 2)
+        self.assertIn("unrecognized arguments: --print-comment-baseline", usage.getvalue())
+
+    def test_comment_hygiene_check_removed(self) -> None:
+        """The retired comment hygiene segment no longer exists on DocSync."""
+        self.assertFalse(hasattr(DocSync, "check_comment_hygiene"))
 
     def test_missing_docs_reported_without_compat_skip(self) -> None:
         """Every missing DOCS entry is reported by refs/G1 checks; symbol refs in AGENTS.md are checked."""

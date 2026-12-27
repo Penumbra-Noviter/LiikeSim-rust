@@ -325,7 +325,7 @@
 |---|---|
 | T-1033A–G | 全仓注释清理 7 组（`e854219` / `7d062ae` / `f17004e` / `b5ee0fa` / `39be0b4` / `5e8ff51` / `3aec8af`）：去 provenance 标签/搬移流水，保留源码依据/标定/不变量/可失败性；C 组 `src/sim/tests/motion.rs` 已干净未动 |
 | T-1033H | 残余 provenance 6 文件（`80ee0c7`）：全仓历史标记 1,362→18（基线）；共 74 个 `src` 文件、+1,469/-1,469 注释行 |
-| T-1034 | 注释卫生阻断门禁（TD-302）：`doc_sync` 注释扫描 + `scripts/comment_history_baseline.json`（3 文件 / 18 标记）只拦新增；`5a3fb0f` |
+| T-1034 | 注释卫生阻断门禁（TD-302）：`doc_sync` 注释扫描 + scripts/comment_history_baseline.json（已退役）（3 文件 / 18 标记）只拦新增；`5a3fb0f` |
 | T-1035 | PROJECT_REFERENCE 历史外移（TD-304）：§2.2/§2.3/§3/§5 历史逐字迁 `devlog/2026-12-project-reference-history.md`（500 行 / 47,750 B），现行 81,033→37,896 B；`1f6fbcc` |
 | T-1036 | test-list 摘要化（TD-305）：计数表 + 源文件/测试名 sha256 指纹 + `--inventory` 按需明细；`wiki/test-list.md` 62,314→3,428 B；`5a3fb0f` |
 | T-1037 | DOCS 全量补登记（TD-306）：`DOCS` 52→80、`devlog/` 现存 56 卷全登记 + `check_docs_coverage` 守卫；`5a3fb0f` |

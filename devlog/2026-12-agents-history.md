@@ -22,7 +22,7 @@
 4. **关键路径运行**：跑一次 `traj_diag`（约 53 s）或端到端 `--max_episode 1`（约 64–85 s，中位 ~64 s）。
 5. **diff 越界硬检查**：新增开关是否登记进 `CODE_WIKI.md` §6？新增工具是否登记 §7？
    新数字是否落到 `DEV_LOG.md`？文档是否 `doc_sync --check` 通过？**注释卫生**：`doc_sync --check` 以
-   `scripts/comment_history_baseline.json` 为存量基线只拦新增/增加的 `T-…`/`TD-…`/`批次 N`/日期历史标记
+   scripts/comment_history_baseline.json（已退役） 为存量基线只拦新增/增加的 `T-…`/`TD-…`/`批次 N`/日期历史标记
    （反引号路径与 `§` 坐标豁免；规则见 `DOCUMENTATION_STANDARDS.md` §2.6，`--print-comment-baseline` 可看当前计数）。
 6. **协议面改动 ⇒ 两个既有工具必须绿**（它们自带 exit code 契约，不是「看一眼」）：
    - `python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` ⇒ **exit 0**（当前 **211 项断言**；

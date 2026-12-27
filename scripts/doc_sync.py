@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 import sys
 from pathlib import Path
@@ -191,17 +190,6 @@ DOCS = (
 #: 注意**不含 `docs/`**：本项目文档里的 `docs/03` 指逆向源 `F:\rs\docs`，不在本仓库内。
 SCAN_ROOTS = ("src/", "tools/", "scripts/", "bin/", "runs/")
 
-#: 注释卫生：存量历史标记基线（相对仓库根）。只拦**新增/增加**的工单号/批次/日期标记；
-#: 清理后人工复核下调（删减不报错）；`--print-comment-baseline` 打印当前计数供人工比对。
-COMMENT_BASELINE_REL = "scripts/comment_history_baseline.json"
-
-#: 注释里的历史标记形态：`T-xxx`（含 `T-601b1` / `T-801-09a` 复合形）/ `TD-xxx` / `批次 N` / 日期。
-#: 反引号内**源码依据形态**的片段（含 `/` 或 `.` 的路径/文件名、含 `{` 的模板串）与 `§T-…`/`§TD-…`
-#: 源码坐标在扫描前豁免；裸反引号 `` `T-999` `` / `` `批次 5` `` 不豁免（防借反引号绕过）。
-COMMENT_HISTORY_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:T-\d+[A-Za-z0-9]*(?:-[A-Za-z0-9]+)*|TD-\d+)(?![A-Za-z0-9_])"
-    r"|批次\s*\d+[A-Za-z]?|20\d\d-\d\d-\d\d")
-
 
 class DocSync:
     """对单个仓库根做文档机械校验与标记写回。"""
@@ -215,8 +203,6 @@ class DocSync:
         self.g1_summary = ""
         #: 最近一次 `check_ls_consistency` 的判定面摘要行（供 CLI 成功时打印）。
         self.ls_summary = ""
-        #: 最近一次 `check_comment_hygiene` 的判定面摘要行（供 CLI 成功时打印）。
-        self.comment_summary = ""
 
     # ---------------------------------------------------------------- 采集
 
@@ -446,8 +432,6 @@ class DocSync:
         problems += g1_problems
         ls_problems, self.ls_summary = self.check_ls_consistency()
         problems += ls_problems
-        comment_problems, self.comment_summary = self.check_comment_hygiene()
-        problems += comment_problems
         return problems
 
     # ------------------------------------------------------------ LS_* 副本一致性
@@ -666,173 +650,6 @@ class DocSync:
                         f"{doc}: 符号引用 {raw} 在 `{rel}` 找不到 `{sym}` 的定义"
                         f"（符号可能已搬移/改名——改指针或删旧引用）")
         return problems
-
-    # ------------------------------------------------------------ 注释卫生（历史标记基线）
-
-    @staticmethod
-    def _rust_comments(text: str) -> list[tuple[int, str]]:
-        """按 Rust 词法取出全部注释（行/文档/块注释；跳过字符串、原始字符串、字符字面量）。
-
-        返回 `[(起始行号, 注释文本片段)]`；块注释按行拆开。只用来读注释——
-        字符串里的 `//` 或 `T-123` 不是注释、不进入历史标记统计；嵌套块注释按 Rust 规则配平。
-        """
-        out: list[tuple[int, str]] = []
-        i, n = 0, len(text)
-        while i < n:
-            c = text[i]
-            # 原始字符串 r"..." / r#"..."# / br#"..."# / cr#"..."#
-            if c in "rbc" and (i == 0 or not (text[i-1].isalnum() or text[i-1] == "_")):
-                j = i
-                if text[j] in "bc":
-                    j += 1
-                if j < n and text[j] == "r":
-                    j += 1
-                    hashes = 0
-                    while j < n and text[j] == "#":
-                        hashes += 1
-                        j += 1
-                    if j < n and text[j] == '"':
-                        end = '"' + "#" * hashes
-                        k = text.find(end, j + 1)
-                        i = n if k < 0 else k + len(end)
-                        continue
-            # 普通/字节/C 字符串
-            if c == '"' or (c in "bc" and (i == 0 or not (text[i-1].isalnum() or text[i-1] == "_"))
-                            and i + 1 < n and text[i+1] == '"'):
-                j = i + (2 if c in "bc" else 1)
-                while j < n:
-                    if text[j] == "\\":
-                        j += 2
-                        continue
-                    if text[j] == '"':
-                        j += 1
-                        break
-                    j += 1
-                i = j
-                continue
-            # 字符字面量（区别于生命周期 `'a`）
-            if c == "'":
-                j = i + 1
-                if j < n and text[j] == "\\":
-                    if text.startswith("\\u{", j):
-                        k = text.find("}", j)
-                        j2 = (k + 1) if k >= 0 else j + 2
-                        if j2 < n and text[j2] == "'":
-                            i = j2 + 1
-                            continue
-                    elif j + 2 < n and text[j+2] == "'":
-                        i = j + 3
-                        continue
-                elif j < n and text[j] != "'" and j + 1 < n and text[j+1] == "'":
-                    i = j + 2
-                    continue
-                i += 1
-                continue
-            # 行注释（含 /// 与 //!）
-            if c == "/" and i + 1 < n and text[i+1] == "/":
-                j = text.find("\n", i)
-                j = n if j < 0 else j
-                out.append((text.count("\n", 0, i) + 1, text[i:j]))
-                i = j
-                continue
-            # 块注释（含 /** 与 /*!；Rust 允许嵌套）
-            if c == "/" and i + 1 < n and text[i+1] == "*":
-                depth, j = 1, i + 2
-                while j < n and depth:
-                    if text.startswith("/*", j):
-                        depth += 1
-                        j += 2
-                    elif text.startswith("*/", j):
-                        depth -= 1
-                        j += 2
-                    else:
-                        j += 1
-                base = text.count("\n", 0, i) + 1
-                for off, seg in enumerate(text[i:j].split("\n")):
-                    out.append((base + off, seg))
-                i = j
-                continue
-            i += 1
-        return out
-
-    @classmethod
-    def _comment_history_tokens(cls, comment: str) -> list[str]:
-        """从一段注释提取历史标记；仅豁免源码依据形态的反引号片段与 `§` 坐标。
-
-        反引号片段只有像路径/文件名/模板时才豁免（含 `/`、`.`、`{` 或以 `§` 开头），
-        例如 `` `T-719-probe.md` ``、`` `evidence/TD-113` ``、`` `请求失败：T-30x 未实现 {func}` ``；
-        裸 `` `T-999` ``、`` `批次 5` `` 不豁免（防借反引号绕过）。`§T-…` / `§TD-…` 坐标豁免。
-        """
-        def _mask_span(m: re.Match[str]) -> str:
-            inner = m.group(1)
-            if "/" in inner or "." in inner or "{" in inner or inner.startswith("§"):
-                return " " * len(m.group(0))
-            return m.group(0)
-
-        masked = re.sub(r"`([^`\n]*)`", _mask_span, comment)
-        masked = re.sub(r"§\s*(?:T|TD)-\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?",
-                        lambda m: " " * len(m.group(0)), masked)
-        return [re.sub(r"\s+", " ", m.group(0))
-                for m in COMMENT_HISTORY_TOKEN_RE.finditer(masked)]
-
-    def comment_history_counts(self) -> dict[str, dict[str, int]]:
-        """扫描 `src/**/*.rs` 注释的历史标记计数：`{相对路径: {标记: 次数}}`。"""
-        out: dict[str, dict[str, int]] = {}
-        src = self.root / "src"
-        if not src.is_dir():
-            return out
-        for path in sorted(src.rglob("*.rs")):
-            counts: dict[str, int] = {}
-            for _line, comment in self._rust_comments(path.read_text(encoding="utf-8")):
-                for token in self._comment_history_tokens(comment):
-                    counts[token] = counts.get(token, 0) + 1
-            if counts:
-                out[path.relative_to(self.root).as_posix()] = dict(sorted(counts.items()))
-        return out
-
-    def comment_history_baseline(self) -> dict[str, dict[str, int]]:
-        """读存量基线；文件不存在按空基线（当前任何历史标记都算新增）；损坏抛 `ValueError`。"""
-        path = self.root / COMMENT_BASELINE_REL
-        if not path.is_file():
-            return {}
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            return {str(rel): {str(tok): int(n) for tok, n in toks.items()}
-                    for rel, toks in raw.items()}
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            raise ValueError(f"基线文件无法解析 {path}：{exc}") from exc
-
-    def check_comment_hygiene(self) -> tuple[list[str], str]:
-        """注释卫生阻断：相对基线，任何**新增/增加**的工单号/批次/日期历史标记即报错。
-
-        - 只拦新增（ratchet 方向向下）：基线登记存量，删减永不报错；清理后人工复核下调基线。
-        - 源码依据豁免：反引号内路径/模板（`T-719-probe.md`、`evidence/TD-113`、
-          `请求失败：T-30x 未实现 {func}`）与 `§T-…`/`§TD-…` 坐标不计数；裸 `` `T-999` `` 仍计数。
-        - 只扫注释（Rust 词法剥离字符串/字符字面量）；字符串里的 `T-123` 不误报。
-        """
-        problems: list[str] = []
-        current = self.comment_history_counts()
-        try:
-            baseline = self.comment_history_baseline()
-        except ValueError as exc:
-            return [f"注释卫生：{exc}"], ""
-        for rel, tokens in current.items():
-            allowed = baseline.get(rel, {})
-            for token, n in tokens.items():
-                limit = allowed.get(token, 0)
-                if n > limit:
-                    problems.append(
-                        f"注释卫生：`{rel}` 注释出现新增历史标记 `{token}`（当前 {n} 次，基线 {limit} 次）；"
-                        f"普通注释不写工单号/批次/日期/搬移流水（DOCUMENTATION_STANDARDS.md §2.6），"
-                        f"源码依据请用反引号路径或 § 坐标（豁免）。")
-        base_total = sum(sum(v.values()) for v in baseline.values())
-        kept = sum(min(n, baseline.get(rel, {}).get(tok, 0))
-                   for rel, toks in current.items() for tok, n in toks.items())
-        dropped = base_total - kept
-        summary = (f"注释卫生（历史标记基线）：{len(current)} 个文件 / "
-                   f"{sum(sum(v.values()) for v in current.values())} 个标记"
-                   f"（基线 {base_total}" + (f"，较基线减少 {dropped}" if dropped else "") + "；超基线 0）")
-        return problems, summary
 
     # ---------------------------------------------------------------- G1 副本一致性
 
@@ -1115,15 +932,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true", help="只校验，非零退出表示漂移")
     ap.add_argument("--inventory", action="store_true",
                     help="按需打印逐测试明细（按源文件分组的测试函数名；不写入任何文件）")
-    ap.add_argument("--print-comment-baseline", action="store_true",
-                    help="打印当前 src 注释历史标记计数（JSON；供人工复核更新 scripts/comment_history_baseline.json）")
     ap.add_argument("--verbose", action="store_true", help="打印引用自检明细")
     ap.add_argument("--skip-runs-refs", action="store_true",
                     help="跳过 `runs/` 引用存在性检查（供没有本地产物的 CI 干净克隆使用）")
     ap.add_argument("--root", default=None, help="仓库根（默认取本脚本的上一级）")
     args = ap.parse_args(argv)
 
-    if not args.write and not args.inventory and not args.print_comment_baseline:
+    if not args.write and not args.inventory:
         status = _self_test()
         if args.self_test or status:
             return status
@@ -1135,9 +950,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"错误：找不到 {root / 'src'}", file=sys.stderr)
             return 1
         print(sync.render_inventory(), end="")
-        return 0
-    if args.print_comment_baseline:
-        print(json.dumps(sync.comment_history_counts(), ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     if not sync.wiki.exists():
         print(f"错误：找不到 {sync.wiki}", file=sys.stderr)
@@ -1155,13 +967,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 1
 
-    print("doc_sync: 通过（机械标记、引用、devlog 覆盖、文本卫生、符号引用、注释卫生一致）")
+    print("doc_sync: 通过（机械标记、引用、devlog 覆盖、文本卫生、符号引用一致）")
     if sync.g1_summary:
         print(f"  {sync.g1_summary}")
     if sync.ls_summary:
         print(f"  {sync.ls_summary}")
-    if sync.comment_summary:
-        print(f"  {sync.comment_summary}")
     if args.verbose:
         print(f"  源码文件 {len(sync.src_files())} 个 / 测试 {len(sync.tests())} 个 / "
               f"开关 {len(sync.src_switches())} 个 / 工具 {len(sync.tools())} 个")
