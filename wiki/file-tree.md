@@ -263,6 +263,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
     RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
     RAMP_CROSS_ENGINE_REPORT.md     v2 正式报告（T-1145；verdict=invalid）
     RAMP_CROSS_ENGINE_REPORT_V3.md  v3 正式报告（T-1147；verdict=partial）
+    RAMP_CROSS_ENGINE_REPORT_V4.md  v4 正式报告（T-1149；verdict=supported）
     ramp_cross_engine/
       RAMP_CROSS_ENGINE_PLAN_V2.md  v2 修订说明
       RAMP_CROSS_ENGINE_PLAN_V3.md  v3 修订说明（观测窗 240.1 s；ADR-38）
