@@ -1,7 +1,8 @@
 """ramp_merging 低/临界/高需求场景、开发预研与预注册 v2 校验测试（T-1142）。"""
 from __future__ import annotations
-import copy, hashlib, json, math, re, sys, types
+import copy, hashlib, json, math, re, shutil, subprocess, sys, types
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,9 @@ V1_PREREG = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistratio
 V2_PREREG = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
 PRE = ROOT / "benchmarks/model_validation/ramp_cross_engine/dev_prestudy_v2.json"
 PLAN = ROOT / "benchmarks/model_validation/ramp_cross_engine/RAMP_CROSS_ENGINE_PLAN_V2.md"
-V1_SHA256 = "f616527e593f7647025f9c411f77cfa28109f51e0003920d14a415ce974bf1f7"
+# v1 预注册 committed blob 的规范 LF 字节哈希（对工作区 CRLF/LF 检出均敏感于内容）
+V1_SHA256 = "1728f142b4a4dff1cb49e70c7ae21715330fe479dbceb4398ee4b3da5d9b262f"
+V1_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration.json"
 CANONICAL = ROOT / "networks/ramp_merging_into_the_road_network.xml"
 WINDOWS = [[2, 301], [302, 601], [602, 901], [902, 1201], [1202, 1501], [1502, 1801]]
 ROLES = ("low", "critical", "high")
@@ -276,10 +279,27 @@ def _recompute_selection(pre: dict) -> dict:
 
 class TestV1Frozen(TestCase):
     def test_v1_preregistration_bytes_unchanged_from_baseline(self) -> None:
-        self.assertEqual(hashlib.sha256(V1_PREREG.read_bytes()).hexdigest(), V1_SHA256)
+        raw = V1_PREREG.read_bytes()
+        normalized = raw.replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(normalized).hexdigest(), V1_SHA256)
+        if shutil.which("git") and (ROOT / ".git").exists():
+            proc = subprocess.run(["git", "show", f"HEAD:{V1_REL}"], cwd=str(ROOT),
+                                  capture_output=True)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(normalized, proc.stdout)
         v1 = _load(V1_PREREG)
         self.assertEqual((v1["schema_version"], v1["id"]), (1, "ramp-merging-cross-engine-v1"))
         self.assertEqual([d["id"] for d in v1["demands"]], ["d100", "d75", "d125"])
+
+    def test_v1_hash_not_tautological_tampered_copy_differs(self) -> None:
+        raw = V1_PREREG.read_bytes()
+        tampered = raw.replace(b'"d100"', b'"d999"', 1)
+        self.assertNotEqual(tampered, raw)
+        with TemporaryDirectory() as tmp:
+            copy_path = Path(tmp) / "preregistration.json"
+            copy_path.write_bytes(tampered)
+            tampered_norm = copy_path.read_bytes().replace(b"\r\n", b"\n")
+        self.assertNotEqual(hashlib.sha256(tampered_norm).hexdigest(), V1_SHA256)
 
     def test_v1_plan_and_default_profile_still_work(self) -> None:
         self.assertTrue((ROOT / "benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md").is_file())
