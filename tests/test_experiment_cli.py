@@ -23,6 +23,7 @@ _ARM_BASE = {"fixed-108": 5.0, "fixed-90": 6.0, "fixed-60": 7.0}
 _SEED_OFF = {"default": 0.0, "7": 0.1, "17": 0.2}
 _JITTER = (-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2)
 def _sha_file(path: object) -> str: return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def _normalized_file_sha(path: Path) -> str: return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 def _canonical_sha(value: object) -> str: return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 def _timing(profile: pf.ExperimentProfile) -> dict:
     t = profile.timing
@@ -67,7 +68,8 @@ def _record(profile: pf.ExperimentProfile, variant: dm.DemandVariant, arm: pf.Ar
                         timing=_timing(profile), net_wrapper_sha256=variant.sha256_wrapper, net_decoded_sha256=variant.sha256_decoded,
                         engine_sha256=(exe_sha if engine == "rust" else jar_sha), edge_exit_lists=exits, samples=samples)
 def _fake_runner(*, calls: list | None = None, write: bool = False, minimal: bool = False, fail_key: set | None = None,
-                 raise_key: tuple | None = None, none_key: tuple | None = None, status: str = "valid"):
+                 raise_key: tuple | None = None, none_key: tuple | None = None, status: str = "valid",
+                 corrupt_file: bool = False, corrupt_key: tuple | None = None):
     def runner(**kw: object) -> object:
         profile, variant, arm, engine = kw["profile"], kw["demand_variant"], kw["arm"], kw["engine"]
         seed, repeat, port = kw.get("seed"), kw.get("repeat"), int(kw["port"]); key = (engine, variant.demand_id, arm.id, seed, repeat)
@@ -81,6 +83,9 @@ def _fake_runner(*, calls: list | None = None, write: bool = False, minimal: boo
         record = _record(profile, variant, arm, engine, seed=seed, repeat=repeat, port=port, exe_sha=exe_sha, jar_sha=jar_sha,
                          minimal=minimal, status=effective, error="模拟任务失败" if effective != "valid" else None)
         if write: ob.write_run_record(record, Path(kw["out_dir"]))
+        if corrupt_file or (corrupt_key is not None and key == corrupt_key):
+            out_dir = Path(kw["out_dir"]); out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "record.json").write_text("{bad", encoding="utf-8")
         return record
     return runner
 def _run(argv: list[str]) -> int:
@@ -139,6 +144,30 @@ class TestCliArgs(TestCase):
                 code = cli.run_formal(out_dir=out, profile=_profile(data), preregistration=data, repo_root=ROOT,
                                       exe=_dummy(td), jar=_dummy(td, "j.jar", b"j"), java=_dummy(td, "java.exe", b"java"), confirm_formal=False)
             self.assertEqual(code, 2); self.assertFalse(out.exists())
+    def test_mode_alias_and_help(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar")
+            buf = io.StringIO()
+            with redirect_stdout(buf): self.assertEqual(cli.main(["--help"]), 0)
+            self.assertIn("--mode", buf.getvalue())
+            outputs = {}
+            for label, prefix in (("positional", ["smoke"]), ("mode_space", ["--mode", "smoke"]), ("mode_eq", ["--mode=smoke"])):
+                out = td / f"out_{label}"; outputs[label] = out
+                with patch.object(cli, "run_observation", _fake_runner()):
+                    self.assertEqual(_run(prefix + ["--out", str(out), "--profile", str(tiny), "--exe", str(exe), "--jar", str(jar)]), 0, label)
+                manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual((manifest["mode"], manifest["formal_matrix"], manifest["exit_code"]), ("smoke", False, 0))
+                self.assertTrue((out / "report.md").is_file())
+            bad_out = td / "bad_mode"
+            self.assertEqual(_run(["--mode", "bogus", "--out", str(bad_out), "--profile", str(tiny)]), 2); self.assertFalse(bad_out.exists())
+            formal_out = td / "formal_no_confirm"
+            self.assertEqual(_run(["--mode", "formal", "--out", str(formal_out), "--profile", str(tiny), "--exe", str(exe), "--jar", str(jar)]), 2)
+            self.assertFalse(formal_out.exists())
+            formal_ok = td / "formal_mode_ok"
+            with patch.object(cli, "run_observation", _fake_runner(write=True)):
+                self.assertEqual(_run(["--mode", "formal", "--out", str(formal_ok), "--profile", str(tiny), "--exe", str(exe),
+                                       "--jar", str(jar), "--confirm-formal"]), 0)
+            self.assertEqual(json.loads((formal_ok / "manifest.json").read_text(encoding="utf-8"))["formal_status"], "completed")
 
 class TestSmoke(TestCase):
     def _args(self, out: Path, tiny: Path, exe: Path, jar: Path, *extra: str) -> list[str]:
@@ -154,6 +183,10 @@ class TestSmoke(TestCase):
             self.assertEqual(manifest["tasks"][0]["status"], "valid")
             self.assertEqual(manifest["inputs"]["profile_sha256"], _canonical_sha(cli._profile_payload(profile)))
             self.assertEqual(manifest["inputs"]["preregistration_sha256"], _canonical_sha(data))
+            self.assertEqual(manifest["preregistration_file_sha256"], _normalized_file_sha(tiny))
+            self.assertEqual(manifest["preregistration_canonical_sha256"], _canonical_sha(data))
+            self.assertIs(manifest["preregistration_unchanged"], True)
+            self.assertEqual(manifest["inputs"]["preregistration_file_sha256"], _normalized_file_sha(tiny))
             self.assertEqual(manifest["exe"]["sha256"], _sha_file(exe))
             self.assertEqual(manifest["network"]["sha256_wrapper"], profile.network.sha256_wrapper)
             self.assertEqual(manifest["network"]["sha256_decoded"], profile.network.sha256_decoded)
@@ -207,6 +240,55 @@ class TestSmoke(TestCase):
                 rec = json.loads((out2 / m2["tasks"][0]["attempts"][0]["dir"] / "record.json").read_text(encoding="utf-8"))
                 self.assertEqual(rec["status"], "failed"); self.assertIn(needle, json.dumps(rec["errors"], ensure_ascii=False))
                 self.assertTrue((out2 / "report.json").is_file())
+    def test_corrupt_record_failure_and_resume(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); out = td / "corrupt_smoke"; calls: list = []
+            with patch.object(cli, "run_observation", _fake_runner(calls=calls, corrupt_file=True)):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar)), 1)
+            self.assertEqual(len(calls), 1)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["exit_code"], manifest["tasks"][0]["status"]), (1, "failed"))
+            self.assertIn("record.json 无法读取", json.dumps(manifest["tasks"][0]["attempts"][0]["errors"], ensure_ascii=False))
+            for name in ("SMOKE_NOTICE.md", "report.md", "report.json", "metrics_by_run.csv"): self.assertTrue((out / name).is_file(), name)
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["failed_runs"]); self.assertIn("record.json 无法读取", json.dumps(report["failed_runs"], ensure_ascii=False))
+            corrupt_dir = out / manifest["tasks"][0]["attempts"][0]["dir"]
+            self.assertEqual((corrupt_dir / "record.json").read_bytes(), b"{bad")
+            with patch.object(cli, "run_observation", _fake_runner(calls=calls)):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar, "--resume")), 0)
+            self.assertEqual(len(calls), 2); self.assertEqual((corrupt_dir / "record.json").read_bytes(), b"{bad")
+            resumed = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((resumed["exit_code"], resumed["tasks"][0]["status"]), (0, "valid"))
+            self.assertEqual(len(resumed["tasks"][0]["attempts"]), 2)
+            self.assertEqual(resumed["tasks"][0]["attempts"][1]["dir"], f"runs/{manifest['tasks'][0]['run_id']}-attempt-2")
+            self.assertTrue((out / resumed["tasks"][0]["attempts"][1]["dir"] / "record.json").is_file())
+    def test_preregistration_mutation_and_reread_failure(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); base = _fake_runner(); done = {"v": False}
+            def mutating(**kw):
+                if not done["v"]:
+                    payload = json.loads(tiny.read_text(encoding="utf-8")); payload["mutated"] = True
+                    tiny.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8"); done["v"] = True
+                return base(**kw)
+            out = td / "mut_out"
+            with patch.object(cli, "run_observation", mutating):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar)), 1)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(manifest["preregistration_unchanged"], False)
+            self.assertTrue(manifest["preregistration_unchanged_reason"])
+            self.assertEqual((manifest["status"], manifest["exit_code"]), ("failed", 1))
+            self.assertTrue((out / "report.md").is_file() and (out / "report.json").is_file())
+            self.assertNotEqual(manifest["preregistration_file_sha256"], manifest["preregistration_after"]["file_sha256"])
+            tiny2 = td / "tiny_delete.json"; tiny2.write_text(json.dumps(_tiny_data(), ensure_ascii=False), encoding="utf-8"); out2 = td / "del_out"
+            def deleting(**kw):
+                if tiny2.exists(): tiny2.unlink()
+                return base(**kw)
+            with patch.object(cli, "run_observation", deleting):
+                self.assertEqual(_run(self._args(out2, tiny2, exe, jar)), 1)
+            m2 = json.loads((out2 / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(m2["preregistration_unchanged"], False)
+            self.assertIn("无法读取预注册快照", m2["preregistration_unchanged_reason"])
+            self.assertTrue((out2 / "report.json").is_file())
 
 class TestFormal(TestCase):
     def _args(self, out: Path, tiny: Path, exe: Path, jar: Path, *extra: str) -> list[str]:
@@ -222,6 +304,9 @@ class TestFormal(TestCase):
             self.assertEqual((manifest["mode"], manifest["formal_matrix"], manifest["formal_status"], manifest["exit_code"]), ("formal", True, "completed", 0))
             self.assertEqual(manifest["inputs"]["profile_sha256"], _canonical_sha(cli._profile_payload(profile)))
             self.assertEqual(manifest["inputs"]["preregistration_sha256"], _canonical_sha(data))
+            self.assertEqual(manifest["preregistration_file_sha256"], _normalized_file_sha(tiny))
+            self.assertEqual(manifest["preregistration_canonical_sha256"], _canonical_sha(data))
+            self.assertIs(manifest["preregistration_unchanged"], True)
             self.assertEqual(manifest["network"]["sha256_wrapper"], profile.network.sha256_wrapper)
             self.assertEqual(manifest["network"]["sha256_decoded"], profile.network.sha256_decoded)
             self.assertEqual(manifest["exe"]["sha256"], _sha_file(exe)); self.assertEqual(manifest["jar"]["sha256"], _sha_file(jar))
@@ -289,6 +374,47 @@ class TestFormal(TestCase):
             (unsupported / "manifest.json").write_text(json.dumps(bad_manifest), encoding="utf-8")
             self.assertEqual(_run(self._args(unsupported, tiny, exe, jar, "--confirm-formal", "--resume")), 2)
             self.assertEqual(json.loads((unsupported / "manifest.json").read_text(encoding="utf-8"))["tasks"][0]["task_id"], "bogus__task")
+    def test_corrupt_attempt_and_resume(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); out = td / "corrupt_formal"; calls: list = []
+            bad_key = ("rust", "d_low", "fixed-108", "default", None)
+            with patch.object(cli, "run_observation", _fake_runner(calls=calls, corrupt_key=bad_key)):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal")), 1)
+            self.assertEqual(len(calls), 109)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            bad_task = next(t for t in manifest["tasks"] if (t["engine"], t["demand_id"], t["arm_id"], t["seed"], t["repeat"]) == bad_key)
+            self.assertEqual((manifest["formal_status"], manifest["exit_code"], bad_task["status"]), ("incomplete", 1, "failed"))
+            self.assertIn("record.json 无法读取", json.dumps(bad_task["attempts"][0]["errors"], ensure_ascii=False))
+            self.assertEqual(len(manifest["failed_tasks"]), 1)
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertTrue(any("record.json 无法读取" in json.dumps(r, ensure_ascii=False) for r in report["failed_runs"]))
+            bad_dir = out / bad_task["attempts"][0]["dir"]; self.assertEqual((bad_dir / "record.json").read_bytes(), b"{bad")
+            calls.clear()
+            with patch.object(cli, "run_observation", _fake_runner(calls=calls)):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal", "--resume")), 0)
+            self.assertEqual(len(calls), 1); self.assertEqual((bad_dir / "record.json").read_bytes(), b"{bad")
+            resumed = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            bad_task2 = next(t for t in resumed["tasks"] if t["task_id"] == bad_task["task_id"])
+            self.assertEqual((resumed["formal_status"], resumed["exit_code"], bad_task2["status"]), ("completed", 0, "valid"))
+            self.assertEqual(len(bad_task2["attempts"]), 2)
+            self.assertEqual(bad_task2["attempts"][0]["dir"], bad_task["attempts"][0]["dir"])
+            self.assertTrue((out / bad_task2["attempts"][1]["dir"] / "record.json").is_file())
+    def test_formal_preregistration_mutation_detected(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); base = _fake_runner(); done = {"v": False}
+            def mutating(**kw):
+                if not done["v"]:
+                    payload = json.loads(tiny.read_text(encoding="utf-8")); payload["mutated"] = True
+                    tiny.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8"); done["v"] = True
+                return base(**kw)
+            out = td / "formal_mut"
+            with patch.object(cli, "run_observation", mutating):
+                self.assertEqual(_run(self._args(out, tiny, exe, jar, "--confirm-formal")), 1)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["formal_status"], manifest["exit_code"], manifest["preregistration_unchanged"]), ("incomplete", 1, False))
+            self.assertTrue(manifest["preregistration_unchanged_reason"])
+            self.assertTrue(all(t["status"] == "valid" for t in manifest["tasks"]))
+            self.assertTrue((out / "report.json").is_file())
 
 class TestLiveSmoke(TestCase):
     @skipUnless(_LIVE, "需要 LIIKESIM_LIVE_SMOKE=1 与真实 Rust 二进制")
