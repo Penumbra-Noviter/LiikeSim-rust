@@ -16,6 +16,8 @@ from .execution import (
     SMOKE_ARM,
     SMOKE_DEMAND,
     SMOKE_SEED,
+    default_jar_path,
+    default_java_path,
     observer_run_id as _observer_run_id,
 )
 from .formal import build_formal_tasks, run_formal as _run_formal
@@ -78,8 +80,12 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--out", required=True, help="输出根目录（不得默认仓库根或 runs/）")
     common.add_argument("--profile", default=DEFAULT_PROFILE, help=f"预注册 profile（默认 {DEFAULT_PROFILE}）")
     common.add_argument("--exe", default=DEFAULT_EXE, help="Rust 可执行文件（相对仓库根）")
-    common.add_argument("--jar", default=DEFAULT_JAR, help="原版 jar 路径（formal/Java 用）")
-    common.add_argument("--java", default=DEFAULT_JAVA, help="java 可执行文件路径")
+    common.add_argument(
+        "--jar", default=default_jar_path(), help=f"原版 jar 路径（默认 {DEFAULT_JAR} 或 LIIKESIM_JAR；formal/Java 用）"
+    )
+    common.add_argument(
+        "--java", default=default_java_path(), help=f"java 可执行文件路径（默认 {DEFAULT_JAVA}、JAVA_HOME 或 LIIKESIM_JAVA）"
+    )
     common.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"基础端口（默认 {DEFAULT_PORT}）")
     common.add_argument("--jobs", type=int, default=1, help=f"formal 并行 worker 数（1..{MAX_JOBS}）")
     common.add_argument("--resume", action="store_true", help="断点续跑（需同模式 manifest）")

@@ -5,8 +5,10 @@ import json, math
 from collections.abc import Mapping, Sequence
 from typing import Any
 from .metrics import compute_run_metrics
+from .preregistration import verify_prereg_anchor
 from .profile import (
     ExperimentProfile,
+    ProfileError,
     canonical_sha256 as _canonical_sha256,
     demand_end_policy,
     metric_contract,
@@ -632,12 +634,22 @@ def _check_g8(profile: ExperimentProfile, preregistration: Any, fingerprints: An
             actual = preregistration
         else:
             try:
-                actual = _canonical_sha256(json.loads(preregistration))
+                parsed_prereg = json.loads(preregistration)
+                actual = _canonical_sha256(parsed_prereg)
             except ValueError:
                 fail(None, "G8 preregistration 字符串既非 SHA-256 也非合法 JSON")
                 return
+            if isinstance(parsed_prereg, Mapping):
+                try:
+                    verify_prereg_anchor(parsed_prereg)
+                except ProfileError as exc:
+                    fail(None, f"G8 {exc}")
     elif isinstance(preregistration, Mapping):
         actual = _canonical_sha256(preregistration)
+        try:
+            verify_prereg_anchor(preregistration)
+        except ProfileError as exc:
+            fail(None, f"G8 {exc}")
         net = preregistration.get("network")
         if isinstance(net, Mapping):
             for key, exp in (

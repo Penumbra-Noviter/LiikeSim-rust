@@ -36,7 +36,7 @@ def _with_canonical(profile: pf.ExperimentProfile, path: Path) -> pf.ExperimentP
     return replace(profile, network=net)
 class TestLoadProfile(TestCase):
     def test_load_ramp_merging_matches_v1_preregistration(self) -> None:
-        raw = _prereg(); p = pf.load_profile("ramp_merging")
+        raw = _prereg(); p = pf.load_profile("ramp_merging", preregistration_path=PREREG)
         self.assertEqual(
             (p.network.network_id, p.network.canonical_path, p.network.bytes,
              p.network.sha256_wrapper, p.network.sha256_decoded, p.network.entry_roads,
@@ -97,15 +97,27 @@ class TestLoadProfile(TestCase):
         with self.assertRaises(pf.ProfileError):
             pf.profile_from_preregistration([], repo_root=ROOT)  # type: ignore[arg-type]
         data = _prereg()
-        data["observation"] = {"sample_dt": 0.05, "stop_threshold_ms": 0.2}
+        data["observation"] = {"sample_dt": 0.1, "stop_threshold_ms": 0.2}
         data["metrics"].pop("secondary"); data["censoring"] = {"policy": "truncate"}
         p = pf.profile_from_preregistration(data, repo_root=ROOT)
         self.assertEqual((p.sample_dt, p.stop_threshold_ms, p.connector_filter, p.censoring),
-                         (0.05, 0.2, "isTransfer == true", {"policy": "truncate"}))
-        data = _prereg(); data.pop("metrics"); data["sample_dt"] = 0.2; data["stop_threshold_ms"] = 0.5
+                         (0.1, 0.2, "isTransfer == true", {"policy": "truncate"}))
+        data = _prereg(); data.pop("metrics"); data["sample_dt"] = 0.1; data["stop_threshold_ms"] = 0.5
         p2 = pf.profile_from_preregistration(data, repo_root=ROOT)
         self.assertEqual((p2.sample_dt, p2.stop_threshold_ms, p2.connector_filter),
-                         (0.2, 0.5, "isTransfer == true"))
+                         (0.1, 0.5, "isTransfer == true"))
+        for bad_dt in (0.05, 0.2):
+            with self.subTest(sample_dt=bad_dt):
+                bad = _prereg(); bad["sample_dt"] = bad_dt
+                with self.assertRaises(pf.ProfileError) as ctx:
+                    pf.profile_from_preregistration(bad, repo_root=ROOT)
+                self.assertIn("sample_dt", str(ctx.exception))
+    def test_load_profile_defaults_to_current_v4(self) -> None:
+        default = pf.load_profile("ramp_merging")
+        self.assertEqual((default.timing.max_sim_time_s, default.timing.total_ticks),
+                         (240.1, 2401))
+        self.assertEqual([d["id"] for d in default.demands], ["d_low", "d_critical", "d_high"])
+        self.assertEqual(default.runs.java_repeats, tuple(f"r{i}" for i in range(1, 50)))
 class TestValidation(TestCase):
     def _bad(self, cases: list[tuple[str, object]]) -> None:
         for needle, mutate in cases:
@@ -214,7 +226,7 @@ class TestValidation(TestCase):
             self.assertIn("解码失败", str(ctx.exception))
 class TestZoneMetricsAndDemand(TestCase):
     def test_vsl_zone_boundaries(self) -> None:
-        zone = pf.load_profile("ramp_merging").network.vsl_zone
+        zone = pf.load_profile("ramp_merging", preregistration_path=PREREG).network.vsl_zone
         for pos in (0.0, 50.0, 100.24, -1.0):
             self.assertTrue(zone.in_zone(2, pos))
         self.assertTrue(zone.in_zone(1, 50.64)); self.assertTrue(zone.in_zone(1, 150.64))
@@ -284,7 +296,7 @@ class TestZoneMetricsAndDemand(TestCase):
             with self.subTest(xml=xml_text, vols=vols), self.assertRaises(dm.DemandError):
                 dm.replace_car_input_volumes(xml_text, vols)  # type: ignore[arg-type]
     def test_derive_demand_variants_and_errors(self) -> None:
-        profile = pf.load_profile("ramp_merging"); raw = CANONICAL.read_bytes()
+        profile = pf.load_profile("ramp_merging", preregistration_path=PREREG); raw = CANONICAL.read_bytes()
         decoded = dm.decode_network_bytes(raw)
         d100 = dm.derive_demand(profile, "d100")
         self.assertEqual((d100.wrapper_bytes, d100.is_canonical, d100.volumes,
@@ -326,7 +338,7 @@ class TestZoneMetricsAndDemand(TestCase):
         for call in bad_calls:
             with self.assertRaises(dm.DemandError): call()
     def test_derive_hashes_and_canonical_failures(self) -> None:
-        profile = pf.load_profile("ramp_merging"); variant = dm.derive_demand(profile, "d75")
+        profile = pf.load_profile("ramp_merging", preregistration_path=PREREG); variant = dm.derive_demand(profile, "d75")
         good = {"id": "d75", "pct": 75, "volumes": {"1": 38, "4": 23}}
         self.assertEqual(dm.derive_demand(_with_demands(profile, good), "d75").volumes, variant.volumes)
         for bad in (dict(good, sha256_wrapper="0" * 64),
@@ -362,7 +374,7 @@ class TestZoneMetricsAndDemand(TestCase):
                                                      demand_id="s", pct=80, volumes={1: 40})
             self.assertEqual(derived.volumes, {1: 40, 4: 30})
     def test_network_hashes(self) -> None:
-        profile = pf.load_profile("ramp_merging")
+        profile = pf.load_profile("ramp_merging", preregistration_path=PREREG)
         expected = {"bytes": profile.network.bytes, "sha256_wrapper": profile.network.sha256_wrapper,
                     "sha256_decoded": profile.network.sha256_decoded}
         self.assertEqual(dm.network_hashes(CANONICAL), expected)
@@ -435,7 +447,7 @@ class TestV2PreRegValidation(TestCase):
                 )
             self.assertIn("d_low", str(ctx.exception))
             self.assertIn("volumes", str(ctx.exception))
-        v1 = pf.load_profile("ramp_merging")
+        v1 = pf.load_profile("ramp_merging", preregistration_path=PREREG)
         for demand_id in ("d100", "d75", "d125"):
             with self.subTest(demand=demand_id):
                 variant = dm.derive_demand(v1, demand_id)

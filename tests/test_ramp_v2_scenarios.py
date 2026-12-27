@@ -303,7 +303,7 @@ class TestV1Frozen(TestCase):
 
     def test_v1_plan_and_default_profile_still_work(self) -> None:
         self.assertTrue((ROOT / "benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md").is_file())
-        profile = pf.load_profile("ramp_merging", repo_root=ROOT)
+        profile = pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=V1_PREREG)
         self.assertEqual([d["id"] for d in profile.demands], ["d100", "d75", "d125"])
 
 

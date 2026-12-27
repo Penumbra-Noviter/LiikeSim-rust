@@ -16,11 +16,12 @@ from benchmarks.experiments import protocol as pr  # noqa: E402
 from benchmarks.experiments import server as sv  # noqa: E402
 __all__ = []
 _LIVE = os.environ.get("LIIKESIM_LIVE_SMOKE") == "1"
+_V1_PREREG = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration.json"
 _PROFILE: pf.ExperimentProfile | None = None
 def _profile() -> pf.ExperimentProfile:
     """加载 ramp profile 并把 total_ticks 缩到 6，供离线快速测试。"""
     global _PROFILE
-    if _PROFILE is None: _PROFILE = pf.load_profile("ramp_merging", repo_root=ROOT)
+    if _PROFILE is None: _PROFILE = pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=_V1_PREREG)
     return replace(_PROFILE, timing=replace(_PROFILE.timing, total_ticks=6))
 def _sha(path: Path) -> str: return hashlib.sha256(path.read_bytes()).hexdigest()
 def _free_port() -> int:
@@ -369,7 +370,7 @@ class TestLiveSmoke(TestCase):
     def _assert_repo_root_clean(self) -> None:
         for name in ("communication_log", "conf"): self.assertFalse((ROOT / name).exists(), f"仓库根出现 {name}/")
     def test_rust_smoke_d100_fixed_108(self) -> None:
-        profile = pf.load_profile("ramp_merging", repo_root=ROOT); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
+        profile = pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=_V1_PREREG); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
         arm = next(a for a in profile.arms if a.id == "fixed-108")
         exe = Path(r"D:\Desktop\ai-course\liikesim-rs\target\release\liikesim-rs.exe")
         self._assert_repo_root_clean()
@@ -382,7 +383,7 @@ class TestLiveSmoke(TestCase):
             self._assert_conservation(rec, expected_exits=69); self.assertEqual(ob.load_run_record(out), rec)
         self.assertFalse(_port_open(7065)); self._assert_repo_root_clean()
     def test_java_smoke_d100_fixed_108(self) -> None:
-        profile = pf.load_profile("ramp_merging", repo_root=ROOT); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
+        profile = pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=_V1_PREREG); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
         arm = next(a for a in profile.arms if a.id == "fixed-108")
         jar, java = Path(r"D:\Desktop\ai-course\simapp-socket.jar"), Path(r"D:\Desktop\ai-course\jre\bin\java.exe")
         self._assert_repo_root_clean()

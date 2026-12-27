@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -29,6 +30,8 @@ __all__ = [
     "SMOKE_SEED",
     "Runner",
     "check_out",
+    "default_jar_path",
+    "default_java_path",
     "effective_status",
     "entry_for_record",
     "failure_record",
@@ -54,6 +57,25 @@ DEFAULT_PORT, MAX_JOBS = 7200, 5
 SMOKE_DEMAND, SMOKE_ARM, SMOKE_SEED = "d_low", "fixed-108", "default"
 
 Runner = Callable[..., RunRecord]
+
+
+def default_jar_path() -> str:
+    """原版 jar 默认路径：优先环境变量 LIIKESIM_JAR，其次本机默认。"""
+    return os.environ.get("LIIKESIM_JAR") or DEFAULT_JAR
+
+
+def default_java_path() -> str:
+    """java 默认路径：优先 LIIKESIM_JAVA，其次 JAVA_HOME/bin/java(.exe)，最后本机默认。"""
+    override = os.environ.get("LIIKESIM_JAVA")
+    if override:
+        return override
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        for name in ("java.exe", "java"):
+            candidate = Path(java_home) / "bin" / name
+            if candidate.is_file():
+                return str(candidate)
+    return DEFAULT_JAVA
 
 
 def valid_hash(value: Any) -> bool:

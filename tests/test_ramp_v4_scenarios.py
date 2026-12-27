@@ -345,7 +345,32 @@ class TestV4Generalization(TestCase):
                    lambda d: d["timing"].__setitem__("total_ticks", 1801), lambda d: d["demands"][0].__setitem__("pct", 126),
                    lambda d: d["demands"][0].__setitem__("end_policy", "truncate_with_open_ledger"),
                    lambda d: d["demands"][1].__setitem__("wrapper_sha256", "0" * 64),
-                   lambda d: d["arms"][0].__setitem__("id", "renamed"))
+                   lambda d: d["arms"][0].__setitem__("id", "renamed"),
+                   lambda d: d["revision_log"][0].__setitem__("note", "tampered"))
         for idx, mut in enumerate(tampers):
             tampered = copy.deepcopy(data); mut(tampered)
             self.assertFalse(an.evaluate_gates(runs, profile, preregistration=tampered)["gates"]["G8"]["ok"], f"tamper-{idx}")
+
+    def test_prereg_anchors_cover_v1_to_v4_and_reject_tampered_copy(self) -> None:
+        from tempfile import TemporaryDirectory
+        from benchmarks.experiments import preregistration as preg
+        expected = {
+            "ramp-merging-cross-engine-v1": "preregistration.json",
+            "ramp-merging-cross-engine-v2": "preregistration_v2.json",
+            "ramp-merging-cross-engine-v3": "preregistration_v3.json",
+            "ramp-merging-cross-engine-v4": "preregistration_v4.json",
+        }
+        self.assertEqual(set(preg.PREREG_ANCHORS), set(expected))
+        for prereg_id, filename in expected.items():
+            data = json.loads((BASE / filename).read_text(encoding="utf-8"))
+            preg.verify_prereg_anchor(data)
+            self.assertEqual(pf.canonical_sha256(data), preg.PREREG_ANCHORS[prereg_id])
+        tampered = json.loads(V4_PREREG.read_text(encoding="utf-8"))
+        tampered["revision_log"][0]["note"] = "tampered"
+        with self.assertRaises(pf.ProfileError):
+            preg.verify_prereg_anchor(tampered)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preregistration_v4.json"
+            path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(pf.ProfileError):
+                cli._load_preregistration(str(path), ROOT)

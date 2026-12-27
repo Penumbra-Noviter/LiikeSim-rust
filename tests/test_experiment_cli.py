@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
 _BENCH = str(ROOT / "benchmarks"); _pkg = sys.modules.get("benchmarks")
 if _pkg is None: _pkg = types.ModuleType("benchmarks"); _pkg.__path__ = [_BENCH]; sys.modules["benchmarks"] = _pkg
 elif _BENCH not in list(getattr(_pkg, "__path__", [])): _pkg.__path__ = [_BENCH, *getattr(_pkg, "__path__", [])]
-from benchmarks.experiments import cli, demand as dm, metrics as mt, observer as ob, profile as pf  # noqa: E402
+from benchmarks.experiments import cli, demand as dm, execution as ex, metrics as mt, observer as ob, profile as pf  # noqa: E402
 __all__ = []
 V2_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
 V3_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json"
@@ -112,6 +112,18 @@ class TestBuildTasks(TestCase):
         self.assertEqual((fb_rerun["demand_id"], fb_rerun["arm_id"], fb_rerun["seed"]), ("d_low", "fixed-108", "default"))
 
 class TestCliArgs(TestCase):
+    def test_default_jar_java_env_overrides(self) -> None:
+        with patch.dict(os.environ, {"LIIKESIM_JAR": "X/jar.jar", "LIIKESIM_JAVA": "Y/java"}, clear=False):
+            self.assertEqual((ex.default_jar_path(), ex.default_java_path()), ("X/jar.jar", "Y/java"))
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp); bindir = home / "bin"; bindir.mkdir(); java = bindir / "java.exe"; java.write_bytes(b"x")
+            env = {k: v for k, v in os.environ.items() if k not in ("LIIKESIM_JAVA", "LIIKESIM_JAR")}
+            env["JAVA_HOME"] = str(home)
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(ex.default_java_path(), str(java))
+                parsed = cli._build_parser().parse_args(["smoke", "--out", "out"])
+                self.assertEqual(parsed.java, str(java))
+
     def test_help_errors_and_out_checks(self) -> None:
         with TemporaryDirectory() as td_raw:
             td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "dummy.jar", b"jar")

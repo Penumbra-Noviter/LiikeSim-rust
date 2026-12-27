@@ -16,7 +16,7 @@ METRIC_CATEGORIES = ("primary", "proxy", "rust_only")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _DEFAULT_STOP_THRESHOLD_MS = 0.1
 _DEFAULT_CONNECTOR_FILTER = "isTransfer == true"
-_DEFAULT_PREREG = "benchmarks/model_validation/ramp_cross_engine/preregistration.json"
+_DEFAULT_PREREG = "benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json"
 class ProfileError(ValueError):
     """实验 profile 缺失必需维度、字段非法或网络指纹不一致。"""
 def _metric(mid: str, category: str, direction: str | None, formula: str, source: str) -> dict[str, Any]:
@@ -280,6 +280,11 @@ def _observation_extras(
     obs_map = obs if isinstance(obs, Mapping) else {}
     sample_raw = obs_map.get("sample_dt", data.get("sample_dt"))
     sample_dt = _num(timing.tick_s if sample_raw is None else sample_raw, "sample_dt", positive=True)
+    if not math.isclose(sample_dt, timing.tick_s, rel_tol=0.0, abs_tol=1e-9):
+        raise ProfileError(
+            f"sample_dt={sample_dt} 必须等于 timing.tick_s={timing.tick_s}："
+            "观察器与指标契约按每个仿真 tick 采样，不支持独立采样间隔"
+        )
     stop_raw = obs_map.get("stop_threshold_ms", data.get("stop_threshold_ms"))
     stop = _num(_DEFAULT_STOP_THRESHOLD_MS if stop_raw is None else stop_raw, "stop_threshold_ms", 0.0)
     connector = _DEFAULT_CONNECTOR_FILTER
@@ -398,7 +403,10 @@ def load_profile(
     network_id: str, *, repo_root: Path | None = None,
     preregistration_path: Path | None = None,
 ) -> ExperimentProfile:
-    """按 network_id 加载预注册 profile（仅 ramp_merging；highM 旧链不迁移，未知路网须先扩 schema）。"""
+    """按 network_id 加载预注册 profile（默认当前 v4；历史冻结版本用显式 preregistration_path）。
+
+    仅 ramp_merging；highM 旧链不迁移，未知路网须先扩 schema。
+    """
     if not isinstance(network_id, str) or not network_id.strip():
         raise ProfileError("network_id 必须为非空字符串")
     if network_id != "ramp_merging":
