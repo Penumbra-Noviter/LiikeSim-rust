@@ -262,6 +262,21 @@ class TestSmoke(TestCase):
             self.assertEqual(len(resumed["tasks"][0]["attempts"]), 2)
             self.assertEqual(resumed["tasks"][0]["attempts"][1]["dir"], f"runs/{manifest['tasks'][0]['run_id']}-attempt-2")
             self.assertTrue((out / resumed["tasks"][0]["attempts"][1]["dir"] / "record.json").is_file())
+    def test_direct_api_mapping_preregistration(self) -> None:
+        with TemporaryDirectory() as td_raw:
+            td = Path(td_raw); exe = _dummy(td); data = _tiny_data(); out = td / "direct_mapping"; calls: list = []
+            with patch.object(cli, "run_observation", _fake_runner(calls=calls)):
+                code = cli.run_smoke(out_dir=out, profile=_profile(data), preregistration=data, repo_root=ROOT, exe=exe)
+            self.assertEqual(code, 0); self.assertEqual(len(calls), 1)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["preregistration_source"], "mapping")
+            self.assertIsNone(manifest["preregistration_file_sha256"])
+            self.assertEqual(manifest["preregistration_canonical_sha256"], _canonical_sha(data))
+            self.assertEqual(manifest["inputs"]["preregistration_sha256"], _canonical_sha(data))
+            self.assertIs(manifest["preregistration_unchanged"], True)
+            self.assertIsNone(manifest["inputs"]["preregistration_path"])
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["gates"]["gates"]["G8"]["ok"], report["gates"]["gates"]["G8"])
     def test_preregistration_mutation_and_reread_failure(self) -> None:
         with TemporaryDirectory() as td_raw:
             td = Path(td_raw); tiny = _tiny_file(td); exe = _dummy(td); jar = _dummy(td, "d.jar", b"jar"); base = _fake_runner(); done = {"v": False}
@@ -279,6 +294,11 @@ class TestSmoke(TestCase):
             self.assertEqual((manifest["status"], manifest["exit_code"]), ("failed", 1))
             self.assertTrue((out / "report.md").is_file() and (out / "report.json").is_file())
             self.assertNotEqual(manifest["preregistration_file_sha256"], manifest["preregistration_after"]["file_sha256"])
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["verdict"]["verdict"], "invalid")
+            self.assertTrue(any("运行期预注册" in b for b in report["verdict"]["boundaries"]))
+            md = (out / "report.md").read_text(encoding="utf-8")
+            self.assertIn("verdict: invalid", md); self.assertIn("运行期预注册", md)
             tiny2 = td / "tiny_delete.json"; tiny2.write_text(json.dumps(_tiny_data(), ensure_ascii=False), encoding="utf-8"); out2 = td / "del_out"
             def deleting(**kw):
                 if tiny2.exists(): tiny2.unlink()
@@ -414,7 +434,11 @@ class TestFormal(TestCase):
             self.assertEqual((manifest["formal_status"], manifest["exit_code"], manifest["preregistration_unchanged"]), ("incomplete", 1, False))
             self.assertTrue(manifest["preregistration_unchanged_reason"])
             self.assertTrue(all(t["status"] == "valid" for t in manifest["tasks"]))
-            self.assertTrue((out / "report.json").is_file())
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["verdict"]["verdict"], "invalid")
+            self.assertTrue(any("运行期预注册" in b for b in report["verdict"]["boundaries"]))
+            md = (out / "report.md").read_text(encoding="utf-8")
+            self.assertIn("verdict: invalid", md); self.assertIn("运行期预注册", md)
 
 class TestLiveSmoke(TestCase):
     @skipUnless(_LIVE, "需要 LIIKESIM_LIVE_SMOKE=1 与真实 Rust 二进制")
