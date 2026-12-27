@@ -35,14 +35,18 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""): digest.update(chunk)
     return digest.hexdigest()
 def ensure_port_variant(source_jar: Path, out_dir: Path, port: int) -> dict[str, Any]:
-    """确保目标端口的 jar：7000 返回原 jar；否则构建/复用变体并 verify，返回指纹记录。"""
-    src = Path(source_jar)
+    """确保目标端口的 jar：7000 返回原 jar；否则构建/复用变体并 verify，返回指纹记录。
+
+    返回的 ``path`` 与 ``source_jar``/``out_dir`` 均解析为绝对路径：Java 子进程的 CWD 是
+    各 run 的临时 server_cwd，相对 jar 路径会 ``Unable to access jarfile``。
+    """
+    src = Path(source_jar).resolve()
     if not src.is_file(): raise ServerError(f"源 jar 不存在: {src}")
     src_sha = _sha256_file(src)
     if int(port) == JAVA_ORIG_PORT:
         return {"path": str(src), "port": JAVA_ORIG_PORT, "sha256": src_sha,
                 "source_sha256": src_sha, "is_variant": False}
-    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    out = Path(out_dir).resolve(); out.mkdir(parents=True, exist_ok=True)
     dst = out / f"simapp-socket-{int(port)}.jar"
     try:
         if not dst.is_file(): make_port_variants.build_variant(src, dst, int(port))
