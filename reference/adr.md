@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-37 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-37。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-38 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-38。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -799,4 +799,24 @@
 **影响**　正面——第二张路网及后续路网有独立配置/统一观测/可复现报告，跨引擎差异可量化且边界诚实；highM 冻结路径零风险。代价——新增 `benchmarks/experiments/` 与 6 张执行票（T-1140–T-1145），需要为 Java 运行时间做并行/续跑预算；部分指标只能降级为代理或 Rust-only。
 
 **证伪面**　① 若某个新网络无法以 profile 表达入口/出口/控制区/时序，必须先扩 schema 再立项，不得在代码里再写死一张网；② 若指标在 Java 无对应协议读面，强制降级并报告，不得以 Rust 内部字段冒充跨引擎；③ 若高需求截断使守恒/指标定义失效，退回预注册修订而不是事后筛选结果；④ 任何默认标定改动或 `Cargo.*` diff 触发新 ADR，不包含在 V0.4.0 执行票内。
+
+### ADR-38：`ramp_merging` 跨引擎验证预注册 v3——仅延长观测窗至 240.1 s 以解除固定 60 km/h 臂 G4 截断（2026-12-27，T-1146）
+
+**背景**　v2 正式矩阵（T-1145，109/109 任务有效）总体 `verdict=invalid`：主需求 `d_critical`（200%，`end_policy=require_empty`）在 `fixed-60` 臂期末未清空（Rust 3 种子各剩 5 辆；Java `r7` 剩 1 辆），G4 失败；按 v2 §5/§6 invalid 优先，方向/排序分支不执行。根因：v2 临界档由 `fixed-108` 参考臂 Rust-only 预研选出（180.1 s 可清空），未覆盖 `fixed-60` 更低限速导致的更长行程与更低通行能力。v2 已冻结不可改，需另立版本才能得到可用结论。
+
+**前提拆解（第一性原理）**
+- **不可变事实**：v2 预注册/计划/报告与 `invalid` 结论保持不改写；需求档位、三臂、种子/重复、主指标、G1–G8 与判定规则是 v2 冻结合同；主指标分母为 road3 出口数，期末截断会把最慢车辆删失（Rust 全部种子截断 vs Java 仅部分，产生删失不对称）；Rust/Java 协议与 0.1 s 采样口径不变。
+- **重估惯例**：修正 v2 失败不应通过事后放宽门禁（把 `d_critical` 改为 `truncate_with_open_ledger`）或看过 v2 结果后重选需求档位；应保持假设、需求与判定规则不变，只修正观测窗设计缺陷（观测窗不足以让最低限速臂排空）。
+- **最小实验证据**：Rust-only 预研（T=240.1 s）显示 `d_critical×fixed-60` 三种子末次出口 tick 1886–1898，9 格默认种子最大末次出口 tick 2009（`d_high×fixed-60`），距 2401 余量 392 ticks（39.2 s）；所有 11 次 valid、账本闭合、`remaining_end=0`。
+
+**最终选择**
+1. 新增 `preregistration_v3.json`：**仅**将 timing 由 180.1 s / 1801 ticks / 6×30 s 窗延长为 240.1 s / 2401 ticks / 8×30 s 窗；各需求 `max_s/max_ticks` 同步；`zone_mean_speed_ms` 的 1.0 s 网格随观测期末延到 `11..2401 step 10`（k=1..240）。
+2. 需求档位（low=125 / critical=200 / high=225）、派生哈希、三臂、Rust 3 种子 + Java 9 重复 + G7 复跑、主指标公式、G1–G8 门禁结构与判定规则全部沿用 v2；不重选需求、不调参。
+3. 先产出 Rust-only 可行性预研 `dev_prestudy_v3.json`（不参与需求选择、不读正式跨引擎/Java 结果）；查看过 v2 正式结果的事实写入 v3 `timing_revision` 与 `RAMP_CROSS_ENGINE_PLAN_V3.md`，v2 报告保持 `invalid`。
+4. 代码泛化：`benchmarks/experiments/metrics.py` 的 `zone_mean_speed_ms` 采样网格按 `profile.timing.observation_end_tick` 推导（标签 `11..{obs_end} step 10`），`report.py` 指标公式串同步；CLI 默认 profile 切到 v3（保留 `v2` 别名指向冻结 v2 文件）；`load_profile` 默认保持 v1 不动。
+5. v3 独立重跑完整 109 任务并另出 `RAMP_CROSS_ENGINE_REPORT_V3.md`；运行前锚定 v3 哈希、运行后不改 v3。
+
+**影响**　正面——G4 在全部臂可满足且无需截断/删失，需求与判定合同与 v2 连续可对比，v2 作为历史基线保留。代价——完整矩阵需重跑（109 任务），Java 每运行仿真时长约增 33%；`zone_mean_speed_ms` 数值因网格延长而变化（仍只描述、不参与裁决）。
+
+**证伪面**　① 若 240.1 s 下任一格期末未清空或预研不可复现，则 v3 不成立、须回到设计阶段（再延长或改预注册定义）；② 若 v3 正式矩阵出现新的 G4/G5/G7 失败，按 v3 规则判 invalid 并保留证据，不得在本版改口径重报；③ 若 v3 判 `supported`，其边界仍只限三档固定限速与 `D_valid` 需求，不外推数值等价或 7 项轨迹验收带。
 

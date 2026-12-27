@@ -192,7 +192,7 @@ class TestV2Revision(TestCase):
         samples = [{"tick": t, "t": round(t * 0.1, 4), "vehicles": {}} for t in range(2, 32)]
         for tick, speed in ((3, 100.0), (11, 10.0), (21, 20.0), (31, 30.0)): samples[tick - 2]["vehicles"] = {"z": {"edge": 1, "lane": 1, "speed": speed, "position": 60.0, "is_transfer": False}}
         rec["samples"] = samples; m = mt.compute_run_metrics(rec, profile)["metrics"]; zone, tw = m["zone_mean_speed_ms"], m["time_weighted_mean_speed_ms"]
-        self.assertTrue(zone["grid_applied"]); self.assertEqual(zone["grid_ticks"], "11..1801 step 10"); self.assertEqual(zone["zone_samples"], 3); self.assertAlmostEqual(zone["value"], 20.0); self.assertEqual(zone["all_sample_zone_samples"], 4)
+        self.assertTrue(zone["grid_applied"]); self.assertEqual(zone["grid_ticks"], "11..31 step 10"); self.assertEqual(zone["zone_samples"], 3); self.assertAlmostEqual(zone["value"], 20.0); self.assertEqual(zone["all_sample_zone_samples"], 4)
         self.assertAlmostEqual(tw["by_zone"], 40.0); self.assertEqual(tw["by_zone_samples"], 4)
         profile2 = _profile(); rep = rp.build_report(an.analyze_matrix(_matrix(profile2), profile2), profile2)
         self.assertEqual(rep["comparable_fields"], ["vehicle_injection_count", "vehicle_exit_count", "vehicle_conservation", "mean_vehicles_in_network", "time_weighted_mean_speed_ms", "mean_network_edge_travel_time_s"])

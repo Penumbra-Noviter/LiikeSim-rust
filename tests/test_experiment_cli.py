@@ -15,6 +15,7 @@ elif _BENCH not in list(getattr(_pkg, "__path__", [])): _pkg.__path__ = [_BENCH,
 from benchmarks.experiments import cli, demand as dm, metrics as mt, observer as ob, profile as pf  # noqa: E402
 __all__ = []
 V2_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
+V3_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json"
 V1_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration.json"
 CANONICAL = ROOT / "networks/ramp_merging_into_the_road_network.xml"
 _LIVE = os.environ.get("LIIKESIM_LIVE_SMOKE") == "1"
@@ -463,7 +464,7 @@ class TestLiveSmoke(TestCase):
             for name in ("report.md", "report.json", "metrics_by_run.csv"): self.assertTrue((out / name).is_file(), name)
             task = manifest["tasks"][0]; self.assertEqual(task["status"], "valid")
             rec = ob.load_run_record(out / task["attempts"][0]["dir"]); self.assertEqual(rec.status, "valid")
-            profile = pf.profile_from_preregistration(json.loads(V2_PATH.read_text(encoding="utf-8")), repo_root=ROOT)
+            profile = pf.profile_from_preregistration(json.loads(V3_PATH.read_text(encoding="utf-8")), repo_root=ROOT)
             spec = next(d for d in profile.demands if d["id"] == "d_low"); led = mt.compute_run_metrics(rec, profile, demand_spec=spec)["ledger"]
             self.assertGreater(led["per_edge_exit_counts"]["3"], 0); self.assertEqual(led["remaining_end"], 0)
             self.assertEqual(led["entered"] + led["present_start"], led["exits"] + led["present_end"])

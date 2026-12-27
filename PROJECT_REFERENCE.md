@@ -346,7 +346,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-37（2026-12-27 现状；含 ADR-27–ADR-37）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-38（2026-12-27 现状；含 ADR-27–ADR-38）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -369,9 +369,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 | ADR-17 | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
 | ADR-18 | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
 | [ADR-34](reference/adr.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
-| [ADR-35](reference/adr.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`，尚未运行正式矩阵） |
+| [ADR-35](reference/adr.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`；v2 正式矩阵 T-1145 已运行 verdict=invalid，v3 修订见 ADR-38） |
 | [ADR-36](reference/adr.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`） |
 | [ADR-37](reference/adr.md#adr-37) | V0.4.0 跨路网实验通用化：profile 解耦、直连协议观测、指标三分级与场景/截断规则（T-1139–T-1145；路线图见 `research/v040-cross-network-experiment-roadmap-2026-12-27.md`） |
+| [ADR-38](reference/adr.md#adr-38) | `ramp_merging` 跨引擎验证预注册 v3：仅将观测窗 180.1→240.1 s 以解除 `fixed-60` 臂 G4 截断（T-1146；需求档位/臂/规则沿用 v2，不重选不调参） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
 | ADR-20 | 表族 module（C1）分期实施：一族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有；阶段 1–5 各期验收与例外上限（2026-12-22，本批 T-947 / TD-246） |

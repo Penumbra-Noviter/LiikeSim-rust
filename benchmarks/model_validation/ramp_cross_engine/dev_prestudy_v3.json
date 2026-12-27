@@ -1,0 +1,439 @@
+{
+ "schema_version": 1,
+ "id": "ramp-merging-v3-timing-prestudy",
+ "adr": "ADR-38",
+ "status": "complete",
+ "date": "2026-12-27",
+ "purpose": "v3 时序修订的可行性预研（非需求档位选择）：确认 T=240.1 s 下 3 需求×3 臂可清空、账本闭合，尤其覆盖 v2 失败的 d_critical×fixed-60。",
+ "formal_results_viewed": true,
+ "formal_results_used_for_demand_selection": false,
+ "disclosure": "在查看 v2 正式结果（verdict=invalid，d_critical×fixed-60 G4 未清空）后执行本预研；需求档位 low=125/critical=200/high=225 沿用 v2 冻结值，不重新选择；本预研不使用正式跨引擎结果或 Java 结果，也不调参。",
+ "protocol": {
+  "purpose": "T=240.1 s 清空可行性验证；不重跑 v2 需求选择规则",
+  "engine": "rust",
+  "exe": "target/release/liikesim-rs.exe",
+  "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+  "arms": [
+   "fixed-108",
+   "fixed-90",
+   "fixed-60"
+  ],
+  "seed": "default（9 格各 1 次）；d_critical×fixed-60 追加种子 7、17 各 1 次",
+  "demand_seed": "default",
+  "env_policy": "rust_env(seed)：仅设 LS_DEMAND_SEED=default；seed 非 default 时追加 LS_SEED；其余 LS_* 全部不设",
+  "network": {
+   "canonical_path": "networks/ramp_merging_into_the_road_network.xml",
+   "bytes": 15732,
+   "sha256_file": "0fd3859a0bbdabd83477a4ba82b8cbbcbc98caf4292b0d517bdb1be652474bff",
+   "sha256_decoded_xml": "c797a8832b0d7359343ca0eb07ae20c95270f814857ce1903989a3575b248c87"
+  },
+  "timing": {
+   "tick_s": 0.1,
+   "activation_tick": 1,
+   "control_start_s": 0.1,
+   "max_sim_time_s": 240.1,
+   "total_ticks": 2401,
+   "preheat_s": 0.0,
+   "observation_period": {
+    "start_exclusive_s": 0.1,
+    "end_inclusive_s": 240.1,
+    "start_tick": 2,
+    "end_tick": 2401
+   },
+   "windows_s": [
+    [
+     0.1,
+     30.1
+    ],
+    [
+     30.1,
+     60.1
+    ],
+    [
+     60.1,
+     90.1
+    ],
+    [
+     90.1,
+     120.1
+    ],
+    [
+     120.1,
+     150.1
+    ],
+    [
+     150.1,
+     180.1
+    ],
+    [
+     180.1,
+     210.1
+    ],
+    [
+     210.1,
+     240.1
+    ]
+   ],
+   "windows_ticks": [
+    [
+     2,
+     301
+    ],
+    [
+     302,
+     601
+    ],
+    [
+     602,
+     901
+    ],
+    [
+     902,
+     1201
+    ],
+    [
+     1202,
+     1501
+    ],
+    [
+     1502,
+     1801
+    ],
+    [
+     1802,
+     2101
+    ],
+    [
+     2102,
+     2401
+    ]
+   ],
+   "window_s": 30.0,
+   "window_count": 8,
+   "required_empty_at_end_tick": 2401
+  },
+  "demands_frozen": {
+   "d_low": 125,
+   "d_critical": 200,
+   "d_high": 225
+  },
+  "run_procedure": "每个单元用 benchmarks.experiments.demand.derive_variant_from_volumes 生成派生网络，调用 observer.run_observation（engine=rust，指定臂/种子，端口 7330+，输出在 .scratch 不提交），再用 metrics.compute_run_metrics 计算账本。",
+  "record_metric_definitions": {
+   "entered": "首次观测 tick>2 的车辆唯一 ID 数",
+   "present_start": "tick 2 样本车辆数（v3 从 tick 2 起观测，常规为 0）",
+   "remaining_end": "tick 2401 最后样本的在网车辆数",
+   "exports_per_edge": "timeExitVehicleTravelTimeList 各时间桶列表长度之和，键为观测路段 1/2/3/4",
+   "last_exit_tick": "road3 timeExitVehicleTravelTimeList 最大桶时间 round(t / 0.1)",
+   "ledger_ok": "status=='valid' 且无 errors 且 exports(road3)>0 且 entered+present_start == exports(road3)+remaining_end",
+   "require_empty_conservation_ok": "ledger_ok 且 remaining_end==0 且 exports(1)+exports(4)==exports(2)==exports(3)>0"
+  },
+  "expectation": "为 v3 修订提供可行性证据；若任一格未清空则 v3 不成立并回到设计阶段（本预研未发生）。"
+ },
+ "cells": [
+  {
+   "demand_id": "d_low",
+   "arm_id": "fixed-108",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_low-fixed-108-seed-default",
+   "wrapper_sha256": "c083f159271ebcd2e57d0c9d9771b351bd6784158f69e96f79836cfbea3da881",
+   "sha256_decoded": "261f73584d1bf7f1676b0ef418ad9174067528da4356ea818e1da739baac5fa3",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 89,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 59,
+    "2": 89,
+    "3": 89,
+    "4": 30
+   },
+   "last_exit_tick": 1154,
+   "mean_vehicles": 5.537916666666667,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "b2818cd5eddc2ea0b61067e978683bd10a5038c69371dd0ba683662292e948b5",
+   "samples_sha256": "f2d5bb3256dbc778b1674f69673ad98abe789b3af3ead67808e4fca09d3e51d6"
+  },
+  {
+   "demand_id": "d_low",
+   "arm_id": "fixed-90",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_low-fixed-90-seed-default",
+   "wrapper_sha256": "c083f159271ebcd2e57d0c9d9771b351bd6784158f69e96f79836cfbea3da881",
+   "sha256_decoded": "261f73584d1bf7f1676b0ef418ad9174067528da4356ea818e1da739baac5fa3",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 89,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 59,
+    "2": 89,
+    "3": 89,
+    "4": 30
+   },
+   "last_exit_tick": 1157,
+   "mean_vehicles": 5.939166666666667,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "932e9453ad48e7fe4986ae21dbba2155392926e448888a2c4c2d7f8a4d31e0ec",
+   "samples_sha256": "355adedb16a909d9a237d39c6df73d56b33bd5949a7d93a34f7ed48e3ab1f85a"
+  },
+  {
+   "demand_id": "d_low",
+   "arm_id": "fixed-60",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_low-fixed-60-seed-default",
+   "wrapper_sha256": "c083f159271ebcd2e57d0c9d9771b351bd6784158f69e96f79836cfbea3da881",
+   "sha256_decoded": "261f73584d1bf7f1676b0ef418ad9174067528da4356ea818e1da739baac5fa3",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 89,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 59,
+    "2": 89,
+    "3": 89,
+    "4": 30
+   },
+   "last_exit_tick": 1177,
+   "mean_vehicles": 6.891666666666667,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "a56c9fb084e533daa30f4794db19a1081cc85b4a96b8e755cbdf198f86d68ab9",
+   "samples_sha256": "5d31c982a970849964ce52e5e9228d69636377291484392bc156fb319e3e8cbe"
+  },
+  {
+   "demand_id": "d_critical",
+   "arm_id": "fixed-108",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_critical-fixed-108-seed-default",
+   "wrapper_sha256": "184421cd4b95bfa3756c3d4597f8fd3e52634d8b60b2685685a8fc1a64e66aec",
+   "sha256_decoded": "2a340e2078ea6752f547fd59e6bb0ce81508b8af01736ca90ae1a36b2b32ea9c",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 152,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 94,
+    "2": 152,
+    "3": 152,
+    "4": 58
+   },
+   "last_exit_tick": 1681,
+   "mean_vehicles": 13.389583333333333,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "d6996f734820a8e995b28a427f797ce0b5e241db0c1b285bb9baf3403e0fd46e",
+   "samples_sha256": "887cb862d114ee3018d5cc326d0be7104eba6761fdfc623ea84f63bbb3f48404"
+  },
+  {
+   "demand_id": "d_critical",
+   "arm_id": "fixed-90",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_critical-fixed-90-seed-default",
+   "wrapper_sha256": "184421cd4b95bfa3756c3d4597f8fd3e52634d8b60b2685685a8fc1a64e66aec",
+   "sha256_decoded": "2a340e2078ea6752f547fd59e6bb0ce81508b8af01736ca90ae1a36b2b32ea9c",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 152,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 94,
+    "2": 152,
+    "3": 152,
+    "4": 58
+   },
+   "last_exit_tick": 1699,
+   "mean_vehicles": 13.670416666666666,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "a5fbe70377e95b8ce78be1339702c8f09e024f9572729258724b32525b356f10",
+   "samples_sha256": "0f81d45d4af7cfb6f5ab40cf0ca4a8567c2e5c40436f8c3bd4a503841ea1ae7e"
+  },
+  {
+   "demand_id": "d_critical",
+   "arm_id": "fixed-60",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_critical-fixed-60-seed-default",
+   "wrapper_sha256": "184421cd4b95bfa3756c3d4597f8fd3e52634d8b60b2685685a8fc1a64e66aec",
+   "sha256_decoded": "2a340e2078ea6752f547fd59e6bb0ce81508b8af01736ca90ae1a36b2b32ea9c",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 152,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 94,
+    "2": 152,
+    "3": 152,
+    "4": 58
+   },
+   "last_exit_tick": 1891,
+   "mean_vehicles": 17.43,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "864da4e6ee38e45fa8d1834e98f4801f825012dba340dfd4c0d44ab52489c451",
+   "samples_sha256": "65d77f28ab082904b31b86a6c8eaa3de1fae709b3c92ea4afdd816bd73d2cccc"
+  },
+  {
+   "demand_id": "d_high",
+   "arm_id": "fixed-108",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_high-fixed-108-seed-default",
+   "wrapper_sha256": "15844866092120ded5fa7b0ff16eec2467342031c56fa5c00683e7f9ebfd6ad9",
+   "sha256_decoded": "687227f6e34c18987abc5e306a68f40adc6a2c9b5acefae13f2c66d8cf0bbe17",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 169,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 105,
+    "2": 169,
+    "3": 169,
+    "4": 64
+   },
+   "last_exit_tick": 1840,
+   "mean_vehicles": 14.686666666666667,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "ceadecce6e209538db6d25465a381e6df053a07e9be7d55a60adfa9499e93273",
+   "samples_sha256": "07f5086d924090d64ddf57b2eb5d145cdb493bf002b9461748a4ff323f706773"
+  },
+  {
+   "demand_id": "d_high",
+   "arm_id": "fixed-90",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_high-fixed-90-seed-default",
+   "wrapper_sha256": "15844866092120ded5fa7b0ff16eec2467342031c56fa5c00683e7f9ebfd6ad9",
+   "sha256_decoded": "687227f6e34c18987abc5e306a68f40adc6a2c9b5acefae13f2c66d8cf0bbe17",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 169,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 105,
+    "2": 169,
+    "3": 169,
+    "4": 64
+   },
+   "last_exit_tick": 1863,
+   "mean_vehicles": 15.655833333333334,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "a7fec49edf395dddbf41dc668b7db514dcaf02e762c7b0e5a88a4b952a227a54",
+   "samples_sha256": "8f4b93b6b3d8bdb572d7cc72bc0247ee6f5a76c44d57e93bdf5d5cffc924e802"
+  },
+  {
+   "demand_id": "d_high",
+   "arm_id": "fixed-60",
+   "seed": "default",
+   "run_id": "rust-ramp_merging-d_high-fixed-60-seed-default",
+   "wrapper_sha256": "15844866092120ded5fa7b0ff16eec2467342031c56fa5c00683e7f9ebfd6ad9",
+   "sha256_decoded": "687227f6e34c18987abc5e306a68f40adc6a2c9b5acefae13f2c66d8cf0bbe17",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 169,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 105,
+    "2": 169,
+    "3": 169,
+    "4": 64
+   },
+   "last_exit_tick": 2009,
+   "mean_vehicles": 18.8575,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "024c192995a9ef7071dfd080a7a5470608bd23aaec7a05055ececb6ebd4adca3",
+   "samples_sha256": "2a1211260b8e3f36346c40adada2689f3c2f1462080e7f977f65f4bc96223c4f"
+  },
+  {
+   "demand_id": "d_critical",
+   "arm_id": "fixed-60",
+   "seed": "7",
+   "run_id": "rust-ramp_merging-d_critical-fixed-60-seed-7",
+   "wrapper_sha256": "184421cd4b95bfa3756c3d4597f8fd3e52634d8b60b2685685a8fc1a64e66aec",
+   "sha256_decoded": "2a340e2078ea6752f547fd59e6bb0ce81508b8af01736ca90ae1a36b2b32ea9c",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 152,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 94,
+    "2": 152,
+    "3": 152,
+    "4": 58
+   },
+   "last_exit_tick": 1886,
+   "mean_vehicles": 16.828333333333333,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "2dbdb6df41a038828baa572f382c57edd9d6b5d98a8203cc6459b06611df1f21",
+   "samples_sha256": "a34cd1304499aefe71838b2e4d7a8f201729ab9f118b45d0b0f95ec5579be9e4"
+  },
+  {
+   "demand_id": "d_critical",
+   "arm_id": "fixed-60",
+   "seed": "17",
+   "run_id": "rust-ramp_merging-d_critical-fixed-60-seed-17",
+   "wrapper_sha256": "184421cd4b95bfa3756c3d4597f8fd3e52634d8b60b2685685a8fc1a64e66aec",
+   "sha256_decoded": "2a340e2078ea6752f547fd59e6bb0ce81508b8af01736ca90ae1a36b2b32ea9c",
+   "exe_sha256": "b2bb4f7095ee25775a2414d589aa2e9111a0089f1df32ffcc966e8246bb89cbd",
+   "status": "valid",
+   "errors": [],
+   "entered": 152,
+   "present_start": 0,
+   "remaining_end": 0,
+   "exports_per_edge": {
+    "1": 94,
+    "2": 152,
+    "3": 152,
+    "4": 58
+   },
+   "last_exit_tick": 1898,
+   "mean_vehicles": 16.78,
+   "ledger_ok": true,
+   "require_empty_conservation_ok": true,
+   "record_sha256": "e144b5ce50346c66c448c765c4ef0014a7c70bd6cc0a2e1e2513335a9a623c9c",
+   "samples_sha256": "dda829945b987212dd8a38627a82e845626e1b3724f6c7960bed4d9a8e2615e6"
+  }
+ ],
+ "summary": {
+  "cells_total": 11,
+  "all_valid": true,
+  "all_ledger_ok": true,
+  "all_require_empty_ok": true,
+  "all_remaining_end_zero": true,
+  "max_last_exit_tick": 2009,
+  "max_last_exit_tick_cell": {
+   "demand_id": "d_high",
+   "arm_id": "fixed-60",
+   "seed": "default"
+  },
+  "critical_fixed60_last_exit_ticks": {
+   "default": 1891,
+   "7": 1886,
+   "17": 1898
+  },
+  "margin_to_end_ticks": 392
+ }
+}

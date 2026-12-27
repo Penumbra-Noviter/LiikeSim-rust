@@ -22,7 +22,7 @@
 
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
 
-- `benchmarks/experiments/cli.py`：跨路网实验唯一命令入口。`python -m benchmarks.experiments.cli smoke --out <目录>` 运行单 Rust 单元并产出可复现报告（`manifest.json` 标 `formal_matrix: false`，非正式判定）；`formal --confirm-formal` 为全矩阵规划/续跑（**不进 `gate.py --full`**；正式矩阵 T-1145 须用户明确授权，尚未运行）。
+- `benchmarks/experiments/cli.py`：跨路网实验唯一命令入口（默认加载 v3 预注册，`--profile v2` 指向冻结 v2）。`python -m benchmarks.experiments.cli smoke --out <目录>` 运行单 Rust 单元并产出可复现报告（`manifest.json` 标 `formal_matrix: false`，非正式判定）；`formal --confirm-formal` 为全矩阵规划/续跑（**不进 `gate.py --full`**；正式矩阵须用户明确授权；v2 已于 T-1145 运行并判 invalid，v3 见 T-1147）。
 
 ### 兼容对拍（原版对照）
 

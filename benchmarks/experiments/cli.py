@@ -11,8 +11,9 @@ from .observer import RunRecord, load_run_record, run_observation, write_run_rec
 from .profile import Arm, ExperimentProfile, ProfileError, profile_from_preregistration
 from .report import write_report
 __all__ = ["DEFAULT_PROFILE", "PREREGISTRATION_REL", "build_formal_tasks", "main", "run_formal", "run_smoke"]
-DEFAULT_PROFILE = "ramp_merging-v2"
-PREREGISTRATION_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
+DEFAULT_PROFILE = "ramp_merging-v3"
+PREREGISTRATION_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json"
+PREREGISTRATION_V2_REL = "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
 DEFAULT_EXE = "target/release/liikesim-rs.exe"
 DEFAULT_JAR = "D:\\Desktop\\ai-course\\simapp-socket.jar"
 DEFAULT_JAVA = "D:\\Desktop\\ai-course\\jre\\bin\\java.exe"
@@ -58,9 +59,11 @@ def _write_json(path: Path, data: Mapping[str, Any]) -> None:
     """临时文件 + 原子替换写 JSON（失败不破坏既有 manifest）。"""
     tmp = path.with_name(path.name + ".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"); tmp.replace(path)
 def _load_preregistration(profile_arg: str, repo_root: Path) -> tuple[ExperimentProfile, dict[str, Any], Path]:
-    """按 --profile 加载预注册（默认 v2）并返回 (profile, 原始数据, 预注册路径)。"""
-    if profile_arg in (DEFAULT_PROFILE, "ramp_merging", "v2"):
+    """按 --profile 加载预注册（默认 v3；v2 别名指向冻结 v2 文件）并返回 (profile, 原始数据, 预注册路径)。"""
+    if profile_arg in (DEFAULT_PROFILE, "ramp_merging", "v3"):
         path = repo_root / PREREGISTRATION_REL
+    elif profile_arg == "v2":
+        path = repo_root / PREREGISTRATION_V2_REL
     else:
         candidate = Path(profile_arg); path = candidate if candidate.is_absolute() else repo_root / candidate
     try:
@@ -81,7 +84,7 @@ def _prereg_snapshot(path: Path) -> dict[str, Any]:
     return {"data": snapshot, "file_sha256": hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
             "canonical_sha256": _canonical_sha256(snapshot)}
 def _resolve_prereg_snapshot(preregistration: Any, prereg_path: Path | None, repo_root: Path) -> tuple[dict[str, Any], str, Path | None]:
-    """解析运行前预注册快照：显式 path 用磁盘；仅 Mapping 用内存 dict；否则默认 v2 文件。"""
+    """解析运行前预注册快照：显式 path 用磁盘；仅 Mapping 用内存 dict；否则默认 v3 文件。"""
     if prereg_path is not None:
         path = Path(prereg_path)
         return _prereg_snapshot(path), "disk", path
@@ -248,7 +251,7 @@ def _read_attempt_record(out: Path, attempt: Mapping[str, Any]) -> RunRecord | N
 def _smoke_notice() -> str:
     """smoke 报告诚实性提示正文。"""
     return ("# 重要提示：smoke 快速验证（非正式矩阵）\n\n- `mode`: `smoke`；`formal_matrix`: `false`。\n"
-            "- 本目录是快速运行态验证（单个 Rust 单元），**不是**预注册 formal 全矩阵判定。\n- 单 run 不满足完整矩阵的 G2/G7，`report.md` 中的 `verdict` 预期为 `invalid`；不能据此声称数值等价或 7 项轨迹验收。\n- 正式矩阵（108 单元 + G7 复跑）须使用 `formal --confirm-formal` 并由用户另行授权（T-1145）。\n")
+            "- 本目录是快速运行态验证（单个 Rust 单元），**不是**预注册 formal 全矩阵判定。\n- 单 run 不满足完整矩阵的 G2/G7，`report.md` 中的 `verdict` 预期为 `invalid`；不能据此声称数值等价或 7 项轨迹验收。\n- 正式矩阵（108 单元 + G7 复跑）须使用 `formal --confirm-formal` 并由用户明确授权。\n")
 def _fingerprints(inputs: Mapping[str, Any], mode: str) -> dict[str, Any]:
     """构造传给 analysis/report 的指纹（含 mode、网络、exe/jar 与变体哈希）。"""
     fp: dict[str, Any] = {"mode": mode, "formal_matrix": mode == "formal", "preregistration_sha256": inputs["preregistration_sha256"],
@@ -284,7 +287,7 @@ def run_smoke(*, out_dir: Path | str, profile: ExperimentProfile, preregistratio
               arm_id: str = SMOKE_ARM, seed: str = SMOKE_SEED, resume: bool = False,
               runner: Runner | None = None, profile_name: str = DEFAULT_PROFILE,
               preregistration_path: Path | None = None) -> int:
-    """smoke 一条命令：加载 v2 profile → 单 Rust 单元运行 → 分析/报告/manifest。
+    """smoke 一条命令：加载预注册 profile（默认 v3）→ 单 Rust 单元运行 → 分析/报告/manifest。
 
     返回 0（运行 valid 且报告落盘）、1（运行失败，记录/报告保留）、2（用法或拒绝覆盖/输入不一致）。
     """
@@ -492,7 +495,7 @@ def run_formal(*, out_dir: Path | str, profile: ExperimentProfile, preregistrati
     返回 0（全部任务有效并完成分析）、1（存在失败/不完整）、2（用法/确认/覆盖拒绝）。
     """
     if not confirm_formal:
-        print("[formal] 正式矩阵需显式 --confirm-formal（当前不应自动运行；T-1145 须用户授权）", file=sys.stderr)
+        print("[formal] 正式矩阵需显式 --confirm-formal（当前不应自动运行；须用户明确授权）", file=sys.stderr)
         return 2
     if not isinstance(jobs, int) or isinstance(jobs, bool) or not (1 <= jobs <= MAX_JOBS):
         print(f"[formal] --jobs 必须在 1..{MAX_JOBS} 之间: {jobs!r}", file=sys.stderr)
@@ -609,7 +612,7 @@ def _build_parser() -> argparse.ArgumentParser:
     smoke.add_argument("--arm", default=SMOKE_ARM, help=f"限速臂 id（默认 {SMOKE_ARM}）")
     smoke.add_argument("--seed", default=SMOKE_SEED, help=f"Rust 种子（默认 {SMOKE_SEED}）")
     formal = sub.add_parser("formal", parents=[common], help="formal 全矩阵规划/执行（须 --confirm-formal）")
-    formal.add_argument("--confirm-formal", action="store_true", help="显式确认运行正式矩阵（T-1145 须用户授权）")
+    formal.add_argument("--confirm-formal", action="store_true", help="显式确认运行正式矩阵（须用户明确授权）")
     return parser
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI 主入口；返回退出码 0/1/2（不直接退出，便于测试与复用）。"""
