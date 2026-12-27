@@ -12,6 +12,9 @@
 |---|---|---|---|---|---|
 | TD-338 | S9：27 个零引用 `tools/` 探针与判负/历史 `LS_*` 开关的去留（论文/汇报复现需求）需用户拍板 | 审计 S9 | 中 | 📝 待立项 | 工具/开关 |
 | TD-339 | S10：四个超大单文件的内联测试拆分（`gui/src/road_editor.rs`、`src/network_edit.rs`、`src/vehicle_api.rs`、`src/server.rs`；低优先级可读性） | 审计 S10 | 弱 | 📝 待立项 | 结构/可读性 |
+| TD-341 | V0.4.0 实验代码可读性与工具重复：`metrics.py`/`analysis.py`/`report.py` 受每票 1000 行门压缩导致超长单行（最长 >1600 字符）；`_profile_payload`/`_canonical_sha256`/`_file_sha256` 跨模块重复 | 批次 287 期末四轴（Standards/Architecture 非阻断） | 中 | 📝 待立项 | 实验/可维护性 |
+| TD-342 | V0.4.0 实验跨模块契约：`ledger`/`gate_inputs` 无类型字符串键 dict、`end_policy` 在 `analysis.py` 重复解析；`cli.py`（约 640 行）混合参数/快照/持久化/并发/恢复 | 批次 287 期末四轴（Architecture 非阻断） | 中 | 📝 待立项 | 实验/架构 |
+| TD-343 | V0.4.0 预注册锚点与通用化残余：G8 无独立外部冻结锚点（运行前一致改写 v2 仍通过，T-1145 前须人工/git 锚定）；`zone_mean_speed_ms` 1.0 s 网格硬编码 ramp tick；`load_profile` 默认 v1 与 CLI 默认 v2；`sample_dt` 未生效；`DEFAULT_JAR/JAVA` 本机路径；`dev_prestudy_v2` zone 0.1 s 与正式 1.0 s 口径差异 | 批次 287 期末四轴（Spec 非阻断） | 中 | 📝 待立项 | 实验/验证 |
 
 
 ## 复核关闭

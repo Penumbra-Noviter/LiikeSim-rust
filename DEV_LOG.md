@@ -1,5 +1,22 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 287（2026-12-27）—— V0.4.0 跨路网实验通用化实现（T-1140–T-1144）
+
+基线 `05325ba`，全自动档 `/goal` 阶段目标 = 实现五票（T-1145 正式矩阵需用户另行授权，未运行）。四受保护源码与 Cargo 哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`；`Cargo.toml` `8EA0199F…97B65`、`Cargo.lock` `E036A51A…A2B49`）。预检：persona 与经验已读；活跃表 T-1140–T-1145 与暂停 T-1064/T-1058；TD-338/339 未动；pre-commit 本地 hook 在位；无新增依赖。
+
+**执行**　五票按依赖串/并行交付（每票一个实现 commit + 合并；复核修订另 commit）：
+- T-1140（`3bac3ac`，998 行；复核 `e877f43`）：新增 `benchmarks/experiments/{__init__,profile,demand}.py` 与 `tests/test_experiment_profile.py`；`ExperimentProfile` 从 v1 预注册 JSON 读取 ramp 值（highM 显式拒绝）；`metric_contract()` 三分级 14 项；`derive_demand`/`derive_variant_from_volumes` 只改两条 `carInput.volume`、100% 返回 canonical 字节、命中预注册条目时强制校验 volumes/wrapper/decoded 哈希。覆盖率 99.0%。
+- T-1141（`7394d14`，885 行；复核 `0c238be`）：新增 `protocol.py`/`server.py`/`observer.py` 与 `tests/test_experiment_observer.py`；复用 `SocketSim`/`make_port_variants`；Java 首启败恰重试 1 次、`getEdgeIdList` 哨兵、端口变体/临时 CWD、停服 PID 树；`RunRecord` + `samples.jsonl`/`record.json`；输出目录拒绝仓库根/祖先。覆盖率 96.46%；live Rust/Java 单单元冒烟通过（Rust 44+25=69=69=69）。
+- T-1142（`99bee9b`，636 行；行尾修订 `ceeb366`；日志 `ee327a4`）：Rust-only 固定网格 `[25..300]` 预研（`fixed-108`/default/180.1 s）；按规则选出 `low=125`/`critical=200`/`high=225`（remaining 0/0/2，账本闭合）；冻结 `preregistration_v2.json`（三需求哈希/`max_s=180.1`/`end_policy`：low/critical `require_empty`、high `truncate_with_open_ledger`）与 `dev_prestudy_v2.json`、`RAMP_CROSS_ENGINE_PLAN_V2.md`；v1 文件未改。预研中 `eligible` 谓词按工单账本补全并记 `protocol_amendments`（v2 `revision_log` 已补记）。
+- T-1143（`4416dd8`，853 行；复核 `4e2e4c6`）：新增 `metrics.py`/`analysis.py`/`report.py` 与 `tests/test_experiment_analysis.py`；主判定/采样代理/Rust-only 指标与账本、G1–G8 门禁、Rust 同种子严格同号 + Java Welch 95% 区间、五分支判定与报告（AE 只描述、可比/不可比清单）；`zone_mean_speed_ms` 按预注册 1.0 s 网格（ticks 11..1801 step 10），`time_weighted_mean_speed_ms` 0.1 s 全样本。覆盖率 98.3%。
+- T-1144（`ce5af50`，900 行；复核 `f0479a1`/`30a1bc4`）：新增 `cli.py` 与 `tests/test_experiment_cli.py`：`--mode smoke|formal`（兼容位置子命令）；smoke 一条命令产出 manifest/report/SMOKE_NOTICE；formal 需 `--confirm-formal`、先落盘输入指纹、拒绝覆盖、`--resume` 跳 valid/失败保留新 attempt/损坏 record 不锁死、运行前后预注册文件哈希不变性（变更则 verdict invalid + exit 1）；未进 `gate --full`；README/wiki 登记。覆盖率 93.8%。**正式矩阵未运行**（T-1145 等待用户授权）。
+
+**审核与修订**　期末四轴 review（固定点 `05325ba`）判「需修 Critical」：2 个 Blocker——G1 把 v2 `primary=True` 派生需求误当 canonical、G4 对 `truncate_with_open_ledger` 仍查入口和==road3；另有 G8 字段校验不足、`zone_mean_speed_ms` 采样口径（0.1 s vs 冻结 1.0 s）、派生哈希未校验、CLI 损坏 record 锁死/输出目录守卫/停服静默、`--mode` 漂移等 Recommended。五项修订已合并并各补回归断言（真实 v2 109-run 合成矩阵 G1–G8 全 True、d_high 入 `D_valid`；损坏 record 恢复；G8 八类字段篡改红；`derive_*` 篡改拒绝）。复审确认 Blocker 清零，结论降为「需修 Recommended」；其 2 项（CLI `preregistration` 形参、运行期变更进报告 verdict）已由 `30a1bc4` 修复。剩余非阻断项落 TECH_DEBT 候选 TD-341–343。
+
+**验证**　`python -m unittest discover -s tests -p "test_*.py"` **260 tests OK (skipped=3)**；`gate --fast` 5/5 PASS（Rust tests 1163 passed/0 failed/1 ignored，warnings 0，test_names/doc_sync 绿）；`gate --full` 15/15 PASS（见 `.scratch/v040-experiments/gate_full.log`）；真实 `python -m benchmarks.experiments.cli --mode smoke --out .scratch/v040-experiments/smoke_final` exit 0（record valid、exits 89、守恒、G1/G3/G4/G6/G8=True，G2/G5/G7=False 为单 run 预期，verdict invalid）；`formal --out …` 未带 `--confirm-formal` exit 2 且不建目录；仓库根无 `communication_log/`/`conf/`；无残留服务端口。`Cargo.toml`/`Cargo.lock` 零 diff；highM G1 逐字节不变。
+
+**剩余**　T-1145（正式矩阵运行与报告定稿，须用户明确授权运行）留在活跃表；T-1064/T-1058 暂停未动；TD-338/339/341–343 候选未立项不动。工作树另有一处非本批的未提交 `.gitignore` 改动（未纳入本批 commit，未还原）。
+
 ## 批次 286（2026-12-27）—— V0.4.0 跨路网实验通用化方案修订与工单立项（T-1139）
 
 基线 `a64da47`（工作树干净），全自动档，文档/路线图/任务池改动，不打包/不发布；未改仿真源码、默认标定、`Cargo.*`。预检：活跃表仅两张暂停票（T-1064/T-1058 未动）；`TECH_DEBT` 候选 TD-338/339 未动；沿用本会话已读 persona 与经验。
