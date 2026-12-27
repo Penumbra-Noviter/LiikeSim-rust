@@ -21,7 +21,7 @@ class TestWiki(TestCase):
     def test_consistency_guards(self) -> None:
         """A disabled check must break the self-test, even when other checks still fail."""
         self.assertEqual(doc_sync.main(["--self-test"]), 0)
-        for name in ("check_g1_consistency", "check_ls_consistency", "check_test_floor_consistency"):
+        for name in ("check_g1_consistency", "check_ls_consistency"):
             with self.subTest(name=name), patch.object(DocSync, name, return_value=([], "")):
                 with redirect_stderr(StringIO()) as diagnostic:
                     self.assertEqual(doc_sync.main(["--self-test"]), 1)

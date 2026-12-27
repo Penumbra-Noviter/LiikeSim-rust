@@ -5,8 +5,8 @@
 污染、G1 哈希曾被手抄错）。**手抄的数字不是判据** ⇒ 硬常量全部写成本文件顶部常量、一个都不从文档读：
 否则文档漂移时判据跟着漂，等于没判据。
 
-`--fast`（提交前 ≈30 s）= build → warnings → tests → doc_sync；`--full`（收尾，并发默认 4 路）=
-`--fast` 四段 + python → g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
+`--fast`（提交前 ≈30 s）= build → warnings → tests → test_names → doc_sync；`--full`（收尾，并发默认 4 路）=
+`--fast` 五段 + python → g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
 **`--fast` 明确不含变更量核算**：`churn` 读
 `git show --numstat HEAD`（**本票 commit**），而 `--fast` 是**提交前**跑的 —— 那时该 commit 还不存在，
 读到的是上一票的改动面，只会得到「看起来核算过」的假绿（`AGENTS.md` §4 第 8 条末段要求的分工）。
@@ -70,7 +70,7 @@ from _spawn import no_window
 __all__ = [
     "CORPORA", "CORPUS_COUNT", "DEP_BASE_COMMIT", "G1_BYTES", "G1_SHA256", "HUMAN_LINE_MAX",
     "LS_SWITCH_COUNT", "PROTO_SMOKE_ASSERTS", "SELF_CASES", "SEGMENTS_EXTRA", "SEGMENTS_FAST",
-    "SEGMENTS_FULL", "TEST_MIN_LIB", "TEST_MIN_MAIN", "TEST_MIN_PASSED", "Verdict", "WARNING_MAX",
+    "SEGMENTS_FULL", "Verdict", "WARNING_MAX",
     "aggregate", "count_warnings", "failed_test_summary",
     "judge_api_surface", "judge_churn", "judge_deps", "judge_exit", "judge_g1", "judge_smoke",
     "judge_switches", "judge_tests", "judge_warnings", "main", "parse_numstat", "render",
@@ -163,51 +163,8 @@ WARNING_MAX = 18
 #: ⇒ 改开关后**两处都要同步**：跑 `doc_sync --write` 重算标记，再改本常量。
 #: 批次 210 / T-972：用户批准独立 LS_DEMAND_SEED，默认仍按路段和输入序号派生。
 LS_SWITCH_COUNT = 42
-#: `cargo test --release`（**全部 target 累加**）的 passed 下限。
-#:
-#: **单位必须与判据同口径**（`td-cleanup` 复审 F-04）：判据量的是「所有 `test result:` 行累加」，
-#: 所以地板也必须是**同一个累加值**。曾经把地板写成单目标 `lib` 的 667 而判据量累加 ⇒
-#: `judge_tests(0, "667 passed")` 也 PASS，即 **bin 目标的 671 条全消失仍绿**（容忍量 671，等于没门）。
-#: **新增测试必须同票抬高这个数**（否则新测试可以无声消失）：当前实测 lib 697 + bin 704 = **1401**
-#: （`td-cleanup2` P01 新增 3 条 bin 测试后同步抬高）。改测试数时同步改这里 + `SELF_CASES` 的
-#: `assumes` 与样本字面量；若只改常量不改样本，`--self-test` 会以 **exit 2「样本过期」** 提示（不是判据失效）。
-#: **批次 50B 新增 5 条 lib 测试（`LS_ZIP_RELEASE_FRAMES` 三态 + 三条行为）**：1396 → **1401**
-#: （本机实测 lib 697 + bin 704）。**评审补**：批次 50B 当时漏抬这个地板，本轮补齐。
-#: **T-003 seed 新增 2 条 lib 测试（parse_seed + seed 三态）**：1349 → **1353**。
-#: **TD-38 票 A 新增 3 条解析层测试（`network.rs`，被 lib 与 main 同编 ⇒ 两个 target 各 +3）**：
-#: 1353 → **1359**（本机实测 lib 676 + bin 683；同一处数字在 `SELF_CASES` 里还有三份副本，必须同批改）。
-#: **批次 76 T-76B 新增 1 条 lib 测试（`lc_lane_width_switch_uses_lane_width_not_road_width`，
-#: `sim.rs` 被 lib 与 bin 同编 ⇒ 两个 target 各 +1）**：1403 → **1405**（本机实测 lib 699 + bin 706）。
-#: **批次 79 T-79A 新增 1 条 lib 测试（`lc_reset_hop_clears_gains_only_on_connection_hops`，
-#: `sim.rs` 被 lib 与 bin 同编 ⇒ 两个 target 各 +1）**：1405 → **1407**（本机实测 lib 700 + bin 707）。
-#: **T-111E / TD-175 口径变更：1407 → 762**（不再「双 target 各编一遍」）。
-#: `src/main.rs` 的 26 条私有 `mod` 改为 `use liikesim_rs::{…};` 后，模块测试只编一遍 ⇒
-#: 累加 = **lib 755 + main 7 = 762**（本机 `cargo test --release` 实测；前值 1517 = 755 + 762 双编）。
-#: 判别力不变：bin target 测试全消失 ⇒ 累加掉到 755 < 762 ⇒ 仍 FAIL（见 `SELF_CASES` 那一对）。
-#: **批次 111 期末四轴 Falsify 补 2 条 lib 测试（acc 侧 clamp + 短上游 `min` 下界）**：762 → **764**
-#: （本机实测 lib 757 + main 7；模块测试仅 lib 编译 ⇒ 只 +2）。
-#: **批次 112 T-112C（TD-181）按 target 分列地板**：此前只比总地板 —— `lib 764 passed` 独占
-#: （`main.rs` 7 条全消失）或 lib 多 7 条、main 少 7 条都仍 PASS（实测假绿已复现）。
-#: 现在 `lib` 与 `main` 各有自己的地板，总地板 = 两者之和（不手抄第二个数字，保持同口径）。
-#: 判别面在 `judge_tests`：按 `cargo test` 的 `Running unittests <路径>` 标题行归属（`src/lib.rs`
-#: ⇒ lib、`src/main.rs` ⇒ main，`\` 与 `/` 都认；其他目标与 `Doc-tests` 只计入总 passed/failed）。
-#:
-#: **批次 132 T-132B（TD-205）：757 → 799，总地板 764 → 806。**
-#: 批次 112 之后 lib 从 757 长到 800，地板一直没跟 ⇒ **43 条 lib 测试可以被删而 `tests` 段仍绿**
-#: （门禁从「防回归」退化成「防雪崩」）。本次抬到**跨平台最小实测值**：
-#: `src/result_api.rs` 有一条 `#[cfg(windows)]` 用例（Windows 强制字节范围锁注入 write 失败，
-#: Linux 的 flock 是劝告式锁、构造不出该分支），故 lib = **800（Windows）/ 799（Linux）**、
-#: 取 **799** 作地板，两条腿都不假红；main 恒 7 ⇒ 总地板 = 799 + 7 = **806**。
-#: 这条 Windows 差值是**结构性**的，不是漏抬：地板取跨平台最小值，Windows 多出来的 1 条
-#: 由平台矩阵覆盖（`.github/workflows/ci.yml` 的 ubuntu + windows 双腿），不再写进地板。
-#: 维护口径不变：**新增测试同票抬高**（抬到新的跨平台最小值），删除/合并测试时同票下调。
-#: **批次 135 T-135A：测试地板按跨平台最小实测值重定 799 → 797（总地板 806 → 804）。**
-#: 删除 `src/sim/protocol.rs` 的 8 条 source-scan 自测（Simulator 字段私有化后已无守护对象，
-#: T-134D 降级为文档性检查，本票删除）；同票按「删除/合并测试时同票下调」重定地板到实测：
-#: lib = 798（Windows）/ 797（Linux）⇒ 取 797 + main 7 = 804。
-TEST_MIN_LIB, TEST_MIN_MAIN = 797, 7
-#: `cargo test --release`（**全部 target 累加**）的 passed 下限 = 分目标地板之和。
-TEST_MIN_PASSED = TEST_MIN_LIB + TEST_MIN_MAIN
+#: 测试删改守卫 = `test_names` 段（`tools/test_name_diff.py` + `tools/test_name_baseline.json`）；
+#: `judge_tests` 只判「测试实际跑起来且全绿」，不再维护会过期的 passed 数地板。
 #: `proto_smoke.py` 断言项数 + 对拍语料份数（§4 第 6 条：不得带着少掉的断言通过；清单加一行 + 份数同步
 #: 改，两者必须是同一份清单）。
 PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
@@ -235,18 +192,17 @@ CORPORA: tuple[str, ...] = (
     _M1, "tools/golden/m2_signals.json", _M3, _DCP, "tools/golden/m4_datacapture/m4_empty.json",
     "tools/golden/m5_obstacles/m5_obstacles.json", "tools/golden/m6_people_nmv/m6_people_nmv.json")
 
-SEGMENTS_FAST = ("build", "warnings", "tests", "doc_sync")
+SEGMENTS_FAST = ("build", "warnings", "tests", "test_names", "doc_sync")
 SEGMENTS_EXTRA = ("python", "g1", "proto_smoke", "corpora", "bands", "self_test", "switches", "deps", "churn",
-                  "api_surface", "test_names")
+                  "api_surface")
 SEGMENTS_FULL = SEGMENTS_FAST + SEGMENTS_EXTRA
 PASS, FAIL, UNDETERMINED, PARTIAL = "PASS", "FAIL", "无法判定", "部分"
 
 _WARNING_LINE = re.compile(r"^warning:", re.M)  # 与 §4 第 7 条 Select-String 同口径
 _TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed")
-#: ANSI CSI 转义序列（`CARGO_TERM_COLOR=always` 下 `cargo test/build` 会给 Running/test result/warning
-#: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `Running`/`warning:` 判丢）。
+#: ANSI CSI 转义序列（`CARGO_TERM_COLOR=always` 下 `cargo test/build` 会给 test result/warning
+#: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `test result:`/`warning:` 判丢）。
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_RUNNING_LINE = re.compile(r"^Running\b(.*)$")
 #: 失败用例点名（`failed_test_summary`，TD-262）：逐条用例行 `test <名> ... FAILED`（结尾 `failures:`
 #: 名单按缩进解析，见函数体）；panic 位置取 `panicked at <位置>` 行（位置形如 `src/x.rs:12:5:`）。
 _TEST_FAILED_LINE = re.compile(r"^test (\S+) \.\.\. FAILED\b")
@@ -341,93 +297,36 @@ def failed_test_summary(output: str) -> str:
 
 
 def judge_tests(returncode: int, output: str) -> Verdict:
-    """exit 0、全部目标 `failed == 0`、累加 `passed ≥ TEST_MIN_PASSED`，**且按 target 分列**
-    `lib ≥ TEST_MIN_LIB` / `main ≥ TEST_MIN_MAIN`；找不到汇总行或无法归属 ⇒ 无法判定。
+    """`exit 0`、全部 target `failed == 0`、至少一行 `test result:` 才 PASS；找不到汇总行 ⇒ 无法判定。
 
-    **按 target 分列地板**（TD-181，批次 112 T-112C；批次 132 T-132B 抬到跨平台最小实测）：
-    `cargo test` 会为每个 target 各打标题行 `Running unittests <路径> (...)` 与一行 `test result:`。
-    旧实现只把各汇总行求和后与总地板比 —— `lib 806 passed` 而 `src/main.rs` 的 7 条全消失
-    （或 lib 多 7 条、main 少 7 条）仍 PASS（实测假绿）。
-    现在按标题行归属：路径以 `src/lib.rs` 结尾 ⇒ `lib`、以 `src/main.rs` 结尾 ⇒ `main`
-    （Windows `\\` 与 POSIX `/` 都认）；其他目标（`src/bin/*` 等）与 `Doc-tests` 行只计入总
-    passed/failed、不计入分目标地板；遇 `Doc-tests` 行清空当前目标。
-    **有汇总行但一条 `Running` 标题行都没有**（无法归属）⇒ **无法判定**（不是 FAIL：
-    「没判成」与「判了不合格」必须分开）。
-
-    **按全部目标累加**（`td-cleanup` 修复轮）：`cargo test --release` 会为每个 target 各打一行
-    `test result:`（lib 与 bin 各有自己的用例）。旧实现只读**第一行**，于是 `src/main.rs` 里的
-    4 条 `serve_args_*` 从未被任何门禁覆盖 —— D03 新增的 CLI 校验测试就长在那个文件里。
-    现在 `passed` / `failed` 按所有汇总行求和。
-
-    找不到 `test result:` 行不是 PASS：那说明测试压根没跑起来（编译失败、参数错），与「跑了全绿」是两件
-    事 —— 「没判成」与「判了且合格」必须分开。
+    `cargo test` 会为每个 target 各打一行 `test result:`，`passed`/`failed` 按所有汇总行累加
+    （只看第一行会让 bin target 的测试逃出门禁）。测试删改由 `test_names` 段守卫，不再维护
+    passed 数地板（地板会过期成「防雪崩」假绿）。
     """
     passed = failed = 0
-    lib_passed = main_passed = 0
-    cur: str | None = None
     saw_result = False
-    saw_target = False
-    for raw in strip_ansi(output).splitlines():
-        line = raw.strip()
-        if line.startswith("Doc-tests"):
-            cur = None
-            continue
-        m_run = _RUNNING_LINE.match(line)
-        if m_run:
-            tokens = m_run.group(1).split()
-            if tokens and tokens[0] == "unittests":
-                tokens = tokens[1:]
-            path = tokens[0].replace("\\", "/") if tokens else ""
-            if path.endswith("src/lib.rs"):
-                cur = "lib"
-            elif path.endswith("src/main.rs"):
-                cur = "main"
-            else:
-                cur = None
-            saw_target = True
-            continue
+    for line in strip_ansi(output).splitlines():
         m = _TEST_RESULT.search(line)
         if m:
             saw_result = True
-            p, f = int(m.group(1)), int(m.group(2))
-            passed += p
-            failed += f
-            if cur == "lib":
-                lib_passed += p
-            elif cur == "main":
-                main_passed += p
-    expected = (f"exit 0 / passed ≥ {TEST_MIN_PASSED}（lib ≥ {TEST_MIN_LIB} / main ≥ {TEST_MIN_MAIN}）"
-                f" / failed 0")
-    actual = (f"exit {returncode} / passed {passed} / failed {failed} / "
-              f"lib {lib_passed} / main {main_passed}")
+            passed += int(m.group(1))
+            failed += int(m.group(2))
+    expected = "exit 0 / failed 0（至少一行 test result:）"
+    actual = f"exit {returncode} / passed {passed} / failed {failed}"
     if not saw_result:
         return Verdict("tests", UNDETERMINED, expected,
                        f"exit {returncode}，输出里找不到 `test result:` 行",
                        "测试没跑起来 ≠ 测试全绿（编译失败/参数错都落到这里）")
-    if not saw_target:
-        return Verdict("tests", UNDETERMINED, expected,
-                       f"exit {returncode} / passed {passed} / failed {failed}，"
-                       "有 `test result:` 行但找不到 `Running ...` 目标标题行（无法按 target 归属）",
-                       "目标标题行缺失 ⇒ 分目标地板（lib/main）没法判 ≠ 判了不合格")
     shortfalls: list[str] = []
     if returncode != 0:
         shortfalls.append(f"exit {returncode} ≠ 0")
     if failed != 0:
         shortfalls.append(f"failed {failed} ≠ 0")
-    if passed < TEST_MIN_PASSED:
-        shortfalls.append(f"passed {passed} < {TEST_MIN_PASSED}")
-    if lib_passed < TEST_MIN_LIB:
-        shortfalls.append(f"lib {lib_passed} < {TEST_MIN_LIB}")
-    if main_passed < TEST_MIN_MAIN:
-        shortfalls.append(f"main {main_passed} < {TEST_MIN_MAIN}")
     ok = not shortfalls
-    # 失败用例点名（TD-262）：取得到失败痕迹（用例名或 panic 位置）时接进 detail —— 此前只留汇总行，
-    # 偶发红时拿不到用例名（批次 201 实测）。地板类 FAIL 的全绿输出没有可点名的，摘要为空串、不加。
     summary = failed_test_summary(output)
-    detail = f"不达标：{'；'.join(shortfalls)}。测试红或数降 ⇒ 修到全绿；"
-    detail += "测试数怎么变以 CODE_WIKI.md §9 的机械标记为准"
+    detail = f"不达标：{'；'.join(shortfalls)}。修复到全绿" if shortfalls else ""
     if summary:
-        detail += f"。{summary}"
+        detail = f"{detail}。{summary}" if detail else summary
     return _v("tests", ok, expected, actual, detail)
 
 
@@ -1006,7 +905,7 @@ def _api_surface(root: Path, verbose: bool) -> Verdict:
 #: 每条判据都成对出现（该红的 + 该绿的）：只有「会红」的样本时，一个恒返回 FAIL 的实现也能通过自检。
 #:
 #: **可选第 4 项 `assumes`**（`dict[常量名, 该样本按哪个值写的]`，TD-112）：常量与样本字面量是同一件
-#: 事的两份副本 —— 维护者合法地调常量（如 `TEST_MIN_PASSED` 667→1338、`WARNING_MAX` 18→20）会让
+#: 事的两份副本 —— 维护者合法地调常量（如 `WARNING_MAX` 18→20）会让
 #: 按旧值写的样本失败，而旧实现把这种失败一律报成「判据已不灵敏」，下一个人于是照着错诊断去改判据。
 #: 声明 `assumes` 后，[`_self_check`] 能把「样本过期」（exit 2）与「判据失效」（exit 1）分开。
 #:
@@ -1043,14 +942,6 @@ def _judge_churn_prompt() -> Verdict:
               "1.5× 应只提示不阻断：超预估/未给预估都必须 PASS，不得回退成 FAIL 或 PARTIAL")
 
 
-#: `tests` 段样本共用的 `assumes`（TD-181，批次 112 T-112C）：总地板 + 两个分目标地板**三个常量逐个声明**
-#: （新增常量化判据必须补 `assumes` —— 漏声明会让该常量下次变更退回误诊）。
-_TESTS_FLOORS = {
-    "TEST_MIN_PASSED": 804,
-    "TEST_MIN_LIB": 797,
-    "TEST_MIN_MAIN": 7,
-}
-
 #: TD-262 的样本：真实 `cargo test` 失败形态（逐条用例行 + 结尾 `failures:` 名单 + stdout 块里的缩进文本）。
 _FAILED_OUTPUT = (
     "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
@@ -1076,26 +967,23 @@ _FAILED_OUTPUT = (
 )
 _OK_OUTPUT = (
     "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-    "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+    "test result: ok. 1155 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
     "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
     "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
 )
 
 
 def _judge_tests_names() -> Verdict:
-    """TD-262：`judge_tests` 的 detail 只在取得到失败痕迹时点名；地板类 FAIL（failed == 0）不点名。"""
+    """TD-262：`judge_tests` 的 detail 只在取得到失败痕迹时点名；全绿输出不点名。"""
     red = judge_tests(101, _FAILED_OUTPUT)
-    floor_only = judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 666 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n")
+    green = judge_tests(0, _OK_OUTPUT)
     ok = (red.status == FAIL and "失败用例（1）：a::flaky" in red.detail
           and "panic 位置：src/a.rs:12:5" in red.detail
-          and floor_only.status == FAIL and "失败用例" not in floor_only.detail
-          and "panic 位置" not in floor_only.detail)
-    return _v("tests_names", ok, "红样本 detail 点名用例 + panic 位置；地板类 FAIL 不点名",
+          and green.status == PASS and green.detail == "")
+    return _v("tests_names", ok, "红样本 detail 点名用例 + panic 位置；全绿样本无 detail",
               f"red={red.status}（点名={'是' if '失败用例（1）：a::flaky' in red.detail else '否'}） / "
-              f"floor={floor_only.status}（点名={'是' if '失败用例' in floor_only.detail else '否'}）",
-              "红样本必须点名、地板类 FAIL 不得点名：两件事任一不成立都是 detail 面的判据失效")
+              f"green={green.status}（detail={'空' if not green.detail else '非空'}）",
+              "红样本必须点名、全绿不得带 detail：任一不成立都是 detail 面的判据失效")
 
 
 def _judge_persist_pass() -> Verdict:
@@ -1164,81 +1052,38 @@ SELF_CASES = [
     ("warning ANSI 彩色行仍计数（CI CARGO_TERM_COLOR=always）", judge_warnings(
         count_warnings("\x1b[33mwarning:\x1b[0m unused variable\n" * 19)),
      FAIL, {"WARNING_MAX": 18}),
-    # ---- `tests` 段地板（TD-181，批次 112 T-112C；批次 132 T-132B 抬到跨平台最小实测；
-    # 批次 135 T-135A 删 8 条扫描器自测后按实测重定为 lib 797 + main 7 = 804）：
-    # 总地板 = lib 797 + main 7 = 804，**按 target 分列**。
-    # 标题行用 POSIX 斜杠（Windows `\` 形态另有一条真实全目标输出样本）；无标题行的样本见最末两条。
-    ("tests 667（lib 标题行、单 target 低地板）", judge_tests(
+    # ---- `tests` 段：只判「实际跑起来且全绿」，passed 数地板已退役（删改守卫在 `test_names` 段）----
+    ("tests 全 target 全绿（passed 累加）", judge_tests(
         0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 667 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    ("tests 666 降一条", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 666 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    # 地板与累加同口径的判别力样本（批次 135 后地板 = lib 797 + main 7 = 804）：
-    # 「lib + main 达分目标地板」必须 PASS；「只剩 lib」必须 FAIL。
-    ("tests 累加达地板（lib 797 + main 7 = 804）", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+           "test result: ok. 1155 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
            "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
            "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     PASS, _TESTS_FLOORS),
-    ("tests 只剩 lib 797（bin 目标全消失）必须红", judge_tests(
+     PASS),
+    ("tests rc=0 但第二行有 failed 必须红（failed 全 target 累加）", judge_tests(
         0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    # TD-181 假绿形态：旧实现按累加值判 ⇒ `lib 804` 独占（main 的 7 条全消失）仍 PASS；现在必须红。
-    ("tests lib 804 独占、无 main 标题行必须红（TD-181 假绿形态）", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 804 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    ("tests lib 798 + main 6（总数达地板、main 低于分目标地板）必须红", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 798 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+           "test result: ok. 1155 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
            "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
-           "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    ("tests lib 796 + main 8（总数达地板、lib 低于分目标地板）必须红", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 796 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
-           "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
-           "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    # rc=0 但第二行有 failed：证明 failed 也是全行累加，不只读第一行
-    ("tests 第二行有 failed（rc=0）必须红", judge_tests(
-        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
-           "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
-           "test result: ok. 673 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    ("tests 任一 target 红", judge_tests(
+           "test result: ok. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
+     FAIL),
+    ("tests 任一 target 红（rc=101）", judge_tests(
         101, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-             "test result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
-             "     Running unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
-             "test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     FAIL, _TESTS_FLOORS),
-    # 真实输出形态（Windows `\` 斜杠 + bin 目标各 0 条 + Doc-tests 0 passed / 1 ignored）⇒ PASS。
-    ("tests 全 target 输出形态（Windows 斜杠 + bin 0 + doc 0）", judge_tests(
-        0, "     Running unittests src\\lib.rs (target\\release\\deps\\liikesim_rs-abc.exe)\n"
-           "test result: ok. 798 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.34s\n"
+             "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
+     FAIL),
+    ("tests 少测试也 PASS（无 passed 地板；删改用 test_names 守卫）", judge_tests(
+        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+           "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
+     PASS),
+    ("tests 全 target 输出形态（Windows 斜杠 + bin 0 + doc 0 + ANSI）", judge_tests(
+        0, "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src\\lib.rs (target\\release\\deps\\liikesim_rs-abc.exe)\n"
+           "\x1b[32mtest result: ok. 1155 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.34s\x1b[0m\n"
            "     Running unittests src\\main.rs (target\\release\\deps\\liikesim_rs-def.exe)\n"
            "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
-           "     Running unittests src\\bin\\parse_diag.rs (target\\release\\deps\\parse_diag-ghi.exe)\n"
-           "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
            "   Doc-tests liikesim_rs\n"
            "test result: ok. 0 passed; 0 failed; 0 ignored; 1 measured; 0 filtered out; finished in 0.00s\n"),
-     PASS, _TESTS_FLOORS),
-    ("tests ANSI 彩色输出仍按 target 归属（CI CARGO_TERM_COLOR=always）", judge_tests(
-        0, "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
-           "\x1b[32mtest result: ok. 797 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\x1b[0m\n"
-           "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src/main.rs (target/release/deps/liikesim_rs-def)\n"
-           "\x1b[32mtest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\x1b[0m\n"),
-     PASS, _TESTS_FLOORS),
-    ("tests 无汇总行", judge_tests(101, "error[E0308]: mismatched types"), UNDETERMINED),
-    ("tests 有汇总行但无目标标题行 ⇒ 无法判定", judge_tests(
-        0, "test result: ok. 804 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
-     UNDETERMINED, _TESTS_FLOORS),
+     PASS),
+    ("tests 无汇总行 ⇒ 无法判定", judge_tests(101, "error[E0308]: mismatched types"), UNDETERMINED),
+    ("tests 有汇总行但无 Running 标题行仍按汇总判定", judge_tests(
+        0, "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"), PASS),
     # ---- TD-262（批次 202 / T-960）：`tests` 段失败用例点名 + 红日志落盘（`failed_test_summary` 为纯函数）
     ("tests 失败用例点名：逐条 FAILED 行 + failures: 名单去重 + panic 位置",
      failed_test_summary(_FAILED_OUTPUT), "失败用例（1）：a::flaky；panic 位置：src/a.rs:12:5"),
@@ -1252,7 +1097,7 @@ SELF_CASES = [
                          "test result: FAILED. 2 passed; 2 failed; 0 ignored;\n"),
      "失败用例（2）：a::flaky, b::slow；panic 位置：src/a.rs:12:5"),
     ("tests 失败用例点名：全绿输出取到空摘要", failed_test_summary(_OK_OUTPUT), ""),
-    ("tests detail 只在有失败痕迹时点名（地板类 FAIL 不点名）", _judge_tests_names(), PASS),
+    ("tests detail 只在有失败痕迹时点名（红样本点名、全绿不点名）", _judge_tests_names(), PASS),
     ("tests 段红日志：非 PASS 落盘 / PASS 不落盘 / 不覆盖旧红日志 / 不可写不崩", _judge_tests_glue(), PASS),
     ("tests 段红日志：`_persist_test_log` 自身对 PASS 返回 None 且不建目录", _judge_persist_pass(), PASS),
     ("exit 0", judge_exit("build", "x", 0, ""), PASS),
@@ -1352,15 +1197,15 @@ def _self_check() -> int:
     **样本过期为什么是 2 而不是 0**：那一刻自检**根本没有验证任何判据** —— 样本按旧常量写、
     判据按新常量算，两侧根本没被对照过，属「没判成」⇒ 必须非零、不能冒充通过。但它也不是
     「判了且不合格」⇒ 用 1 会把维护者引去「修判据」，那正是 TD-112 要治的误诊
-    （F-07 实测：合法地把 `TEST_MIN_PASSED` 收紧，自检却报「判据已不灵敏」）。
+    （F-07 实测：合法地把 `WARNING_MAX` 收紧，自检却报「判据已不灵敏」）。
     两类**同现**时 `1` 优先（红已确定，与 [`aggregate`] 的优先级同构）。
 
     `assumes` 的键必须是本模块的顶层常量名：写成不存在的名字属**脚本 bug**（不是样本过期，
     也不是判据失效）⇒ 打 `[BROKEN]` 并返回 1，且用**独立**的汇总句，否则拼错名字会永远被判成
     「样本过期」而把真失效盖住。
 
-    另锁三条**结构性**事实（不是判据，是脚本的存在理由）：`--fast` 恰好四段、`--full` = `--fast` + 追加
-    段（⇒ 变更量核算不在 `--fast` 里）、语料常量份数与 [`CORPUS_COUNT`] 一致（§4 第 6 条「清单一处」）。
+    另锁三条**结构性**事实（不是判据，是脚本的存在理由）：`--fast` 段清单固定（含 `test_names`，不含
+    `churn`）、`--full` = `--fast` + 追加段、语料常量份数与 [`CORPUS_COUNT`] 一致（§4 第 6 条「清单一处」）。
     """
     bad = 0
     broken = 0
@@ -1389,12 +1234,14 @@ def _self_check() -> int:
             continue
         print(f"[FAIL] {label}: 实得 {got}，期望 {want}", file=sys.stderr)
         bad += 1
-    if SEGMENTS_FAST != ("build", "warnings", "tests", "doc_sync") \
+    if SEGMENTS_FAST != ("build", "warnings", "tests", "test_names", "doc_sync") \
             or set(SEGMENTS_FULL) != set(SEGMENTS_FAST) | set(SEGMENTS_EXTRA) \
             or len(set(CORPORA)) != CORPUS_COUNT or len(CORPORA) != CORPUS_COUNT \
-            or "api_surface" not in SEGMENTS_EXTRA or "api_surface" in SEGMENTS_FAST:
+            or "api_surface" not in SEGMENTS_EXTRA or "api_surface" in SEGMENTS_FAST \
+            or "test_names" not in SEGMENTS_FAST or "churn" in SEGMENTS_FAST:
         print(f"[BROKEN] 段清单/语料常量被改动：--fast {SEGMENTS_FAST} / --full {SEGMENTS_FULL} / "
-              f"语料 {len(CORPORA)} 份（api_surface 必须只在 --full）", file=sys.stderr)
+              f"语料 {len(CORPORA)} 份（api_surface 必须只在 --full、test_names 必须在 --fast）",
+              file=sys.stderr)
         broken += 1
     if bad:
         print(f"自检失败 {bad} 项：判据已不灵敏，停止（不给出任何「通过」结论）", file=sys.stderr)
@@ -1410,9 +1257,7 @@ def _self_check() -> int:
         return 2
     print(f"[OK] 自检通过：--fast {len(SEGMENTS_FAST)} 段 / --full {len(SEGMENTS_FULL)} 段 / "
           f"语料 {CORPUS_COUNT} 份 / 硬常量 G1 {G1_SHA256[:8]}… {G1_BYTES} B、warning ≤ "
-          f"{WARNING_MAX}、LS_* {LS_SWITCH_COUNT}、测试 ≥ {TEST_MIN_PASSED}"
-          f"（lib ≥ {TEST_MIN_LIB} / main ≥ {TEST_MIN_MAIN}）、"
-          f"冒烟 {PROTO_SMOKE_ASSERTS} 项")
+          f"{WARNING_MAX}、LS_* {LS_SWITCH_COUNT}、冒烟 {PROTO_SMOKE_ASSERTS} 项")
     return 0
 
 # ---------------------------------------------------------------- CLI
@@ -1445,7 +1290,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true",
                       help="提交前：cargo build --release --locked + warning 计数 + "
-                           "cargo test --release --locked（全 target）+ doc_sync --check；全量另跑 python 段")
+                           "cargo test --release --locked（全 target）+ test_names + doc_sync --check；"
+                           "全量另跑 python 段")
     mode.add_argument("--full", action="store_true",
                       help="收尾：--fast 全部 + G1 + proto_smoke + 7 份语料 + 带自检/指纹 + 判据自检 "
                            "+ 变更量核算 + public API 面守卫（独立段并发执行，--jobs 控制并发度）")

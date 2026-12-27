@@ -7,7 +7,7 @@
 - 缺失项分两类报告：**跨平台**与 **Windows 特有**（测试属性块含 `#[cfg(windows)]`，独立计数）；
 - 允许显式合并/改名：`tools/test_name_exceptions.json` 的
   `renames: {"old": "new"}`（目标必须仍在当前源码里）与 `merged: {"old": "理由"}`；
-- 跨平台最低数兜底仍由 `tools/gate.py` 的 `TEST_MIN_LIB/MAIN` 承担（本工具不改地板）。
+- 本工具是删除/改名/合并测试名的唯一守卫（`gate.py --fast` 的 `test_names` 段调用）。
 
 退出码：0 = 无未申报缺失（改名/合并已解释）；1 = 有未申报缺失或改名目标不存在；
 2 = 无法判定（基线/例外文件缺失或损坏、当前源码零测试）。

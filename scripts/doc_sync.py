@@ -15,7 +15,7 @@
 用法：
     python scripts/doc_sync.py --check     # 漂移则非零退出（收尾/CI 用）
     python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：跳过 gitignored 的 runs/ 引用存在性
-    python scripts/doc_sync.py --self-test # 仅运行三段副本一致性自检
+    python scripts/doc_sync.py --self-test # 仅运行两段副本一致性自检
     python scripts/doc_sync.py --write     # 重算并写回机械标记
     python scripts/doc_sync.py --inventory # 按需打印逐测试明细（不入库）
     python scripts/doc_sync.py --verbose   # 额外打印引用自检明细
@@ -27,8 +27,7 @@
     <!-- doc_sync:end -->
 
 另有**副本一致性**段（不做标记、不裁决真值，只做多端取值互校）：G1 指纹（`PROJECT_REFERENCE.md` §2.3 ↔
-`tools/gate.py` 常量 ↔ `README.md`）、`LS_*` 开关计数（源码 ↔ `tools/gate.py` 常量 ↔ §6 标记）、
-测试地板（现状文档里 ``TEST_MIN_* = 数字`` 的具名陈述 ↔ `tools/gate.py` 常量；记历史的文档豁免）。
+`tools/gate.py` 常量 ↔ `README.md`）、`LS_*` 开关计数（源码 ↔ `tools/gate.py` 常量 ↔ §6 标记）。
 
 除上述具名形态的硬常量副本外，叙述部分的防漂移**不归本脚本管**（规模悖论）：那靠文件级引用校验 + code review。
 """
@@ -217,8 +216,6 @@ class DocSync:
         self.g1_summary = ""
         #: 最近一次 `check_ls_consistency` 的判定面摘要行（供 CLI 成功时打印）。
         self.ls_summary = ""
-        #: 最近一次 `check_test_floor_consistency` 的判定面摘要行（供 CLI 成功时打印）。
-        self.floor_summary = ""
         #: 最近一次 `check_comment_hygiene` 的判定面摘要行（供 CLI 成功时打印）。
         self.comment_summary = ""
 
@@ -450,8 +447,6 @@ class DocSync:
         problems += g1_problems
         ls_problems, self.ls_summary = self.check_ls_consistency()
         problems += ls_problems
-        floor_problems, self.floor_summary = self.check_test_floor_consistency()
-        problems += floor_problems
         comment_problems, self.comment_summary = self.check_comment_hygiene()
         problems += comment_problems
         return problems
@@ -518,85 +513,6 @@ class DocSync:
                 f"LS_* 计数不一致（脚本常量 vs 标记）：{ends}。由人裁定改哪端（两者都必须 = 源码去重数）。")
 
         summary = f"LS_* 副本一致性：{ends}"
-        return problems, summary
-
-    # ------------------------------------------------------------ 测试地板副本一致性
-
-    #: 测试地板数值的**唯一权威处**：`tools/gate.py` 顶部常量。两条正则都锚在行首，
-    #: 只抓赋值行——不抓注释与 `--self-test` 样本里的字面量。
-    FLOOR_GATE_REL = "tools/gate.py"
-    FLOOR_GATE_LIB_MAIN_RE = re.compile(
-        r"^TEST_MIN_LIB, TEST_MIN_MAIN[ \t]*=[ \t]*(\d+),[ \t]*(\d+)$", re.M)
-    FLOOR_GATE_PASSED_RE = re.compile(
-        r"^TEST_MIN_PASSED[ \t]*=[ \t]*TEST_MIN_LIB[ \t]*\+[ \t]*TEST_MIN_MAIN$", re.M)
-    #: 叙述里的**具名陈述**：完整名字后紧跟 `=` 与数字（如 `` `TEST_MIN_PASSED = 804` ``）即视为
-    #: 「当前值」。`\b` 锚住完整名字，防被更长的名字包含。历史值须用文字叙述（「当时抬到 799」），
-    #: 不得写成具名形态——写了就会被当成当前值校验。
-    FLOOR_NAMED_RES: dict[str, re.Pattern[str]] = {
-        "TEST_MIN_LIB": re.compile(r"\bTEST_MIN_LIB[ \t]*=[ \t]*(\d+)"),
-        "TEST_MIN_MAIN": re.compile(r"\bTEST_MIN_MAIN[ \t]*=[ \t]*(\d+)"),
-        "TEST_MIN_PASSED": re.compile(r"\bTEST_MIN_PASSED[ \t]*=[ \t]*(\d+)"),
-    }
-    #: 记历史的宿主不进校验面：`TECH_DEBT.md`「复核关闭」表与 `devlog/` 归档里写着当时的
-    #: `TEST_MIN_LIB = 799` 等合法历史值；`DEV_LOG.md` / `TO-TICKETS.md` 同理。
-    FLOOR_HISTORY_PREFIXES = ("devlog/",)
-    FLOOR_HISTORY_DOCS = frozenset({"DEV_LOG.md", "TO-TICKETS.md", "TECH_DEBT.md"})
-
-    def floor_current_docs(self) -> list[str]:
-        """测试地板叙述的校验面 = `DOCS` 去掉记历史的宿主。"""
-        return [rel for rel in DOCS
-                if not rel.startswith(self.FLOOR_HISTORY_PREFIXES)
-                and rel not in self.FLOOR_HISTORY_DOCS]
-
-    def check_test_floor_consistency(self) -> tuple[list[str], str]:
-        """测试地板副本一致性：现状文档里的具名陈述必须等于 `tools/gate.py` 顶部常量。
-
-        返回 `(问题清单, 判定面摘要行)`。权威处 = `tools/gate.py` 常量（它的 `tests` 段是物理判据、
-        不从文档读数字）；本段只守护**人读副本**——文档写了数值就必须对，且三个名字各至少出现一次
-        （全部删掉会让本段空转）。不一致时点名文件与行号、打印两端取值。
-        """
-        problems: list[str] = []
-        gate_text = self._g1_doc_text(self.FLOOR_GATE_REL)
-        if gate_text is None:
-            problems.append(f"测试地板一致性段无法读取 {self.FLOOR_GATE_REL}（文件不存在）")
-            return problems, ""
-        m = self.FLOOR_GATE_LIB_MAIN_RE.search(gate_text)
-        if not m:
-            problems.append(
-                f"测试地板一致性段：`{self.FLOOR_GATE_REL}` 找不到行首 "
-                f"`TEST_MIN_LIB, TEST_MIN_MAIN = <lib>, <main>` 赋值行，本段无从取权威值。由人裁定改哪端。")
-            return problems, "测试地板副本一致性：gate.py 常量=(未定位)"
-        want = {"TEST_MIN_LIB": int(m.group(1)), "TEST_MIN_MAIN": int(m.group(2))}
-        want["TEST_MIN_PASSED"] = want["TEST_MIN_LIB"] + want["TEST_MIN_MAIN"]
-        if not self.FLOOR_GATE_PASSED_RE.search(gate_text):
-            problems.append(
-                f"测试地板一致性段：`{self.FLOOR_GATE_REL}` 的 `TEST_MIN_PASSED` 不再是 "
-                f"`TEST_MIN_LIB + TEST_MIN_MAIN`，本段按「两者之和」比对的前提已变，需同步改本段。")
-
-        counts = dict.fromkeys(self.FLOOR_NAMED_RES, 0)
-        for rel in self.floor_current_docs():
-            text = self._g1_doc_text(rel)
-            if text is None:
-                continue
-            for name, rx in self.FLOOR_NAMED_RES.items():
-                for hit in rx.finditer(text):
-                    counts[name] += 1
-                    doc_n = int(hit.group(1))
-                    if doc_n != want[name]:
-                        line = text.count("\n", 0, hit.start()) + 1
-                        problems.append(
-                            f"测试地板叙述不一致：`{rel}` 第 {line} 行写 `{name} = {doc_n}`；"
-                            f"`{self.FLOOR_GATE_REL}` 常量 `{name}`={want[name]}（出处：顶部赋值行）。"
-                            f"以常量为准改叙述；若该改的是常量，须同票同步叙述。")
-        for name, n in counts.items():
-            if n == 0:
-                problems.append(
-                    f"测试地板一致性段：现状文档里没有任何 `{name} = <数字>` 的具名陈述（需 ≥ 1 处），"
-                    f"人读副本缺失。由人裁定补回叙述或改写本段校验面。")
-        summary = (
-            f"测试地板副本一致性：gate.py 常量 lib {want['TEST_MIN_LIB']} / main {want['TEST_MIN_MAIN']} / "
-            f"总 {want['TEST_MIN_PASSED']}；现状文档具名陈述 "
-            + " / ".join(f"{name}×{n}" for name, n in counts.items()))
         return problems, summary
 
     def check_refs(self) -> list[str]:
@@ -1133,7 +1049,7 @@ class DocSync:
 
 
 def _self_test() -> int:
-    """在独立小仓库经 check() 核对正例和单点变异，连同三段的调用路径一起测。"""
+    """在独立小仓库经 check() 核对正例和单点变异，连同两段的调用路径一起测。"""
     digest = "AB12CD34" * 8
     other = "FEDCBA98" * 8
     gate = "tools/gate.py"
@@ -1144,13 +1060,10 @@ def _self_test() -> int:
         "README.md": f"{digest}\nAB12CD34…12CD34\n",
         "AGENTS.md": "见 §2.3\n",
         gate: (f'G1_SHA256 = "{digest}"\nG1_BYTES = 12_345\n# {digest}\n'
-               "LS_SWITCH_COUNT = 1\nTEST_MIN_LIB, TEST_MIN_MAIN = 7, 2\n"
-               "TEST_MIN_PASSED = TEST_MIN_LIB + TEST_MIN_MAIN\n"),
+               "LS_SWITCH_COUNT = 1\n"),
         "src/lib.rs": "// LS_SAMPLE LS_SAMPLE LS_NO_*\n",
-        "CODE_WIKI.md": "LS_SAMPLE\nTEST_MIN_LIB = 7\nTEST_MIN_MAIN = 2\n",
-        volume: "tools/gate.py\nTEST_MIN_PASSED = 9\n",
-        "DEV_LOG.md": "TEST_MIN_LIB = 100\n",
-        "devlog/INDEX.md": "TEST_MIN_MAIN = 100\n",
+        "CODE_WIKI.md": "LS_SAMPLE\n",
+        volume: "tools/gate.py\n",
     }
     # 期望命中特定诊断。例如标记漂移也会报错，不能替代 LS 三端一致性检查。
     cases = [
@@ -1165,11 +1078,6 @@ def _self_test() -> int:
         (gate, "LS_SWITCH_COUNT = 1", "LS_SWITCH_COUNT = 2", "LS_* 计数不一致（脚本常量 vs 标记）"),
         (gate, "LS_SWITCH_COUNT", "COUNT", "LS_* 一致性段"),
         ("CODE_WIKI.md", "开关名去重后共 **1** 个", "开关名去重后共 **2** 个", "LS_* 计数不一致（标记 vs 源码）"),
-        ("CODE_WIKI.md", "TEST_MIN_LIB = 7", "TEST_MIN_LIB = 8", "测试地板叙述不一致"),
-        (volume, "PASSED = 9", "PASSED = 8", "测试地板叙述不一致"),
-        (volume, "TEST_MIN_PASSED", "OLD_TEST_MIN_PASSED", "测试地板一致性段：现状文档里没有任何"),
-        (gate, "7, 2", "7, 3", "测试地板叙述不一致"),
-        (gate, "TEST_MIN_LIB + TEST_MIN_MAIN", "9", "测试地板一致性段：`tools/gate.py` 的"),
     ]
     failed = []
     with TemporaryDirectory(prefix="doc-sync-") as tmp:
@@ -1209,7 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--self-test", action="store_true", help="在临时仓库自检三段副本一致性")
+    mode.add_argument("--self-test", action="store_true", help="在临时仓库自检两段副本一致性")
     mode.add_argument("--write", action="store_true", help="重算并写回机械标记")
     mode.add_argument("--check", action="store_true", help="只校验，非零退出表示漂移")
     ap.add_argument("--inventory", action="store_true",
@@ -1262,8 +1170,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {sync.g1_summary}")
     if sync.ls_summary:
         print(f"  {sync.ls_summary}")
-    if sync.floor_summary:
-        print(f"  {sync.floor_summary}")
     if sync.comment_summary:
         print(f"  {sync.comment_summary}")
     if args.verbose:

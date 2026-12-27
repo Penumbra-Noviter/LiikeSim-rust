@@ -14,6 +14,9 @@
 |---|---|---|---|---|
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
+| T-1125 | S4-1 退役测试数地板，测试名守卫进入 `--fast` | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S4 | 门禁/工具 |
+| T-1126 | S4-2 收紧 `WARNING_MAX` 到 0 | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S4 | 门禁/工具 |
+| T-1127 | S5 简化 churn（去 1.5× 预估与 ANSI 搬移解析） | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S5 | 门禁/工具 |
 
 > 批次 276 已归档，活跃表仅留暂停项。
 

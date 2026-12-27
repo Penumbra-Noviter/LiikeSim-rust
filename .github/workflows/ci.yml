@@ -42,9 +42,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # 直接复用 gate.py --fast：同时强制 ^warning: ≤ 18、分目标测试地板（总 ≥ 804）
-      # 与 doc_sync；干净克隆用 --skip-runs-refs 跳过 gitignored 的 runs/。
-      - name: Run gate --fast (warnings cap, test floor, doc sync)
+      # 直接复用 gate.py --fast：同时强制 ^warning: 上限、全绿测试、test_names（测试删改
+      # 守卫）与 doc_sync；干净克隆用 --skip-runs-refs 跳过 gitignored 的 runs/。
+      - name: Run gate --fast (warnings cap, tests, test names, doc sync)
         run: python tools/gate.py --fast --skip-runs-refs
 
   repository-checks:
