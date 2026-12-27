@@ -8,7 +8,11 @@ from typing import Any
 from .analysis import analyze_matrix
 from .demand import DemandError, DemandVariant, derive_demand, derive_variant_from_volumes
 from .observer import RunRecord, load_run_record, run_observation, write_run_record
-from .profile import Arm, ExperimentProfile, ProfileError, profile_from_preregistration
+from .profile import (
+    Arm, ExperimentProfile, ProfileError, canonical_sha256 as _canonical_sha256,
+    file_sha256 as _file_sha256, profile_from_preregistration,
+    profile_payload as _profile_payload, timing_payload as _timing_dict,
+)
 from .report import write_report
 __all__ = ["DEFAULT_PROFILE", "PREREGISTRATION_REL", "build_formal_tasks", "main", "run_formal", "run_smoke"]
 DEFAULT_PROFILE = "ramp_merging-v4"
@@ -25,37 +29,12 @@ Runner = Callable[..., RunRecord]
 def _repo_root() -> Path:
     """默认仓库根：本文件上两级目录。"""
     return Path(__file__).resolve().parents[2]
-def _canonical_sha256(value: Any) -> str:
-    """canonical JSON（sort_keys、无空白）的 SHA-256。"""
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-def _file_sha256(path: Path | None) -> str | None:
-    """文件存在时流式返回 SHA-256，否则 None（离线 patch runner 允许缺 exe/jar）。"""
-    if path is None or not Path(path).is_file():
-        return None
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 def _valid_hash(value: Any) -> bool:
     """判断是否为 64 位小写十六进制 SHA-256。"""
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 def _now() -> str:
     """UTC ISO 秒级时间戳。"""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-def _profile_payload(profile: ExperimentProfile) -> dict[str, Any]:
-    """用于 profile 指纹的规范化字段（与 report._profile_payload 同口径）。"""
-    t = profile.timing
-    return {"network": {"network_id": profile.network.network_id, "sha256_wrapper": profile.network.sha256_wrapper, "sha256_decoded": profile.network.sha256_decoded, "bytes": profile.network.bytes},
-            "timing": {"tick_s": t.tick_s, "activation_tick": t.activation_tick, "control_start_s": t.control_start_s, "total_ticks": t.total_ticks, "observation_start_tick": t.observation_start_tick, "observation_end_tick": t.observation_end_tick, "windows_ticks": [[int(a), int(b)] for a, b in t.windows_ticks]},
-            "arms": [{"id": a.id, "limit_kmh": a.limit_kmh, "reference": a.reference} for a in profile.arms],
-            "demands": [dict(d) for d in profile.demands],
-            "runs": {"rust_seeds": list(profile.runs.rust_seeds), "java_repeats": list(profile.runs.java_repeats), "cells": profile.runs.cells, "reproducibility": profile.runs.reproducibility},
-            "sample_dt": profile.sample_dt, "stop_threshold_ms": profile.stop_threshold_ms}
-def _timing_dict(profile: ExperimentProfile) -> dict[str, Any]:
-    """把 profile.timing 转成记录用 timing 字典。"""
-    t = profile.timing
-    return {"tick_s": t.tick_s, "activation_tick": t.activation_tick, "control_start_s": t.control_start_s, "total_ticks": t.total_ticks, "observation_start_tick": t.observation_start_tick, "observation_end_tick": t.observation_end_tick, "windows_ticks": [[int(a), int(b)] for a, b in t.windows_ticks]}
 def _write_json(path: Path, data: Mapping[str, Any]) -> None:
     """临时文件 + 原子替换写 JSON（失败不破坏既有 manifest）。"""
     tmp = path.with_name(path.name + ".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"); tmp.replace(path)
@@ -192,7 +171,7 @@ def _failure_record(profile: ExperimentProfile, *, run_id: str, engine: str, dem
                     engine_sha256: str = "") -> RunRecord:
     """runner 抛异常或返回非法对象时合成失败记录（保留现场并落盘）。"""
     return RunRecord(run_id=run_id, engine=engine, network_id=profile.network.network_id, demand_id=demand_id, arm_id=arm.id, limit_kmh=float(arm.limit_kmh),
-                     seed=seed, repeat=repeat, port=int(port), status="failed", errors=[error], timing=_timing_dict(profile), engine_sha256=engine_sha256,
+                     seed=seed, repeat=repeat, port=int(port), status="failed", errors=[error], timing=_timing_dict(profile.timing), engine_sha256=engine_sha256,
                      net_wrapper_sha256=variant.sha256_wrapper, net_decoded_sha256=variant.sha256_decoded)
 def _finalize_attempt(attempt_dir: Path, profile: ExperimentProfile, *, run_id: str, engine: str, demand_id: str,
                       arm: Arm, variant: DemandVariant, seed: str | None, repeat: str | None, port: int,

@@ -1,6 +1,6 @@
 """通用实验 profile schema、校验与加载，以及三级指标契约（纯函数、仅标准库）。"""
 from __future__ import annotations
-import copy, json, math, re
+import copy, hashlib, json, math, re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,8 +8,9 @@ from typing import Any
 from .demand import DemandError, decode_network_bytes, sha256_hex
 __all__ = [
     "Arm", "DemandInput", "ExperimentProfile", "METRIC_CATEGORIES", "NetworkProfile",
-    "ProfileError", "RunsSpec", "TimingProfile", "VslZone", "load_profile",
-    "metric_contract", "profile_from_preregistration",
+    "ProfileError", "RunsSpec", "TimingProfile", "VslZone", "canonical_sha256",
+    "file_sha256", "load_profile", "metric_contract", "profile_from_preregistration",
+    "profile_payload", "timing_payload",
 ]
 METRIC_CATEGORIES = ("primary", "proxy", "rust_only")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -294,6 +295,59 @@ def _observation_extras(
     if censoring is None: censoring = data.get("censoring_policy")
     if censoring is not None and not isinstance(censoring, Mapping): raise ProfileError("censoring 必须为对象或 null")
     return sample_dt, stop, connector, None if censoring is None else copy.deepcopy(dict(censoring))
+def canonical_sha256(value: Any) -> str:
+    """canonical JSON（sort_keys、无空白）的 SHA-256（实验跨模块共享口径）。"""
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def file_sha256(path: Path | str | None) -> str | None:
+    """文件存在时流式返回小写十六进制 SHA-256，缺失返回 None（离线 runner 允许缺 exe/jar）。"""
+    if path is None or not Path(path).is_file():
+        return None
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def timing_payload(timing: TimingProfile) -> dict[str, Any]:
+    """把 TimingProfile 转为记录/指纹共用的 timing 字典。"""
+    return {
+        "tick_s": timing.tick_s,
+        "activation_tick": timing.activation_tick,
+        "control_start_s": timing.control_start_s,
+        "total_ticks": timing.total_ticks,
+        "observation_start_tick": timing.observation_start_tick,
+        "observation_end_tick": timing.observation_end_tick,
+        "windows_ticks": [[int(a), int(b)] for a, b in timing.windows_ticks],
+    }
+
+
+def profile_payload(profile: ExperimentProfile) -> dict[str, Any]:
+    """提取用于 profile 指纹的规范化字段（profile 唯一 owner）。"""
+    return {
+        "network": {
+            "network_id": profile.network.network_id,
+            "sha256_wrapper": profile.network.sha256_wrapper,
+            "sha256_decoded": profile.network.sha256_decoded,
+            "bytes": profile.network.bytes,
+        },
+        "timing": timing_payload(profile.timing),
+        "arms": [{"id": a.id, "limit_kmh": a.limit_kmh, "reference": a.reference} for a in profile.arms],
+        "demands": [dict(d) for d in profile.demands],
+        "runs": {
+            "rust_seeds": list(profile.runs.rust_seeds),
+            "java_repeats": list(profile.runs.java_repeats),
+            "cells": profile.runs.cells,
+            "reproducibility": profile.runs.reproducibility,
+        },
+        "sample_dt": profile.sample_dt,
+        "stop_threshold_ms": profile.stop_threshold_ms,
+    }
+
+
 def _repo_root(repo_root: Path | None) -> Path:
     return Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
 def _verify_network(network: NetworkProfile, repo_root: Path | None) -> None:

@@ -1,6 +1,6 @@
 """服务端进程生命周期：环境清理、端口变体 jar、Rust serve 与 Java jar 起停。"""
 from __future__ import annotations
-import hashlib, os, socket, subprocess, sys, time, zipfile
+import os, socket, subprocess, sys, time, zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -8,6 +8,7 @@ _TOOLS = Path(__file__).resolve().parents[2] / "tools"
 if str(_TOOLS) not in sys.path: sys.path.insert(0, str(_TOOLS))
 from _spawn import no_window  # noqa: E402
 import make_port_variants  # noqa: E402
+from .profile import file_sha256  # noqa: E402
 from .protocol import ProtocolError, is_start_success, start_simulation  # noqa: E402
 __all__ = ["PortBusyError", "ServerError", "ServerProcess", "clean_env",
            "ensure_port_variant", "rust_env", "start_server", "start_with_retry"]
@@ -30,10 +31,10 @@ def rust_env(seed: str | None = None, demand_seed: str = "default") -> dict[str,
     return env
 def _sha256_file(path: Path) -> str:
     """流式计算文件 SHA-256（小写十六进制）。"""
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""): digest.update(chunk)
-    return digest.hexdigest()
+    digest = file_sha256(path)
+    if digest is None:
+        raise ServerError(f"文件不存在: {path}")
+    return digest
 def ensure_port_variant(source_jar: Path, out_dir: Path, port: int) -> dict[str, Any]:
     """确保目标端口的 jar：7000 返回原 jar；否则构建/复用变体并 verify，返回指纹记录。
 

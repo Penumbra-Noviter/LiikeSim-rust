@@ -1,9 +1,10 @@
 """直连协议观察器：start → 激活 → setRsuSpeedLimit → 0.1 s 采样 → 落盘；Rust/Java 共用。"""
 from __future__ import annotations
-import hashlib, json, math, time
+import json, math, time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
+from .profile import file_sha256, timing_payload as _timing_dict
 from .protocol import (
     ProtocolError, connect, get_all_vehicles, get_edge_exit_lists, get_edge_ids,
     get_simulation_time, set_rsu_speed_limit, step,
@@ -29,13 +30,6 @@ class RunRecord:
     net_wrapper_sha256: str = ""; net_decoded_sha256: str = ""; engine_sha256: str = ""
     edge_exit_lists: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     samples: list[dict[str, Any]] = field(default_factory=list); wall_seconds: float = 0.0
-def _timing_dict(timing: "TimingProfile") -> dict[str, Any]:
-    """把 TimingProfile 转成 timing 记录结构（windows_ticks 序列化为列表）。"""
-    return {"tick_s": timing.tick_s, "activation_tick": timing.activation_tick,
-            "control_start_s": timing.control_start_s, "total_ticks": timing.total_ticks,
-            "observation_start_tick": timing.observation_start_tick,
-            "observation_end_tick": timing.observation_end_tick,
-            "windows_ticks": [[int(a), int(b)] for a, b in timing.windows_ticks]}
 def _vehicle(attrs: dict[str, Any]) -> dict[str, Any]:
     """把协议车辆属性转成规范样本结构；缺字段/类型非法抛 ProtocolError。"""
     try:
@@ -58,9 +52,6 @@ def _validate_time(tick: int, actual: float, prev: float | None, tick_s: float,
     if prev is not None and actual <= prev:
         errors.append(f"tick {tick}: 时间未严格递增（{actual} <= {prev}）"); ok = False
     return ok
-def _file_sha256(path: Path) -> str:
-    """读取完整文件并返回 SHA-256 十六进制摘要。"""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def observe_session(sim: Any, profile: "ExperimentProfile", *, arm: "Arm", engine: str,
                     net_path: Path, demand_id: str, seed: str | None = None,
                     repeat: str | None = None, port: int, run_id: str,
@@ -164,7 +155,10 @@ def run_observation(profile: "ExperimentProfile", *, engine: str, arm: "Arm",
         exe_p: Path | None = None; jar_p: Path | None = None; java_p: Path | None = None
         if engine == "rust":
             exe_p = Path(exe) if exe is not None else root / "target" / "release" / "liikesim-rs.exe"
-            engine_sha256 = _file_sha256(exe_p)
+            digest = file_sha256(exe_p)
+            if digest is None:
+                raise FileNotFoundError(f"Rust 可执行文件不存在: {exe_p}")
+            engine_sha256 = digest
         else:
             if jar is None or java is None: raise ServerError("Java 运行需要 jar 与 java")
             variant = ensure_port_variant(Path(jar), Path(variant_dir) if variant_dir is not None else out / "jars", int(port))

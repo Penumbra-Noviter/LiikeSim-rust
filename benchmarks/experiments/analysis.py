@@ -1,5 +1,15 @@
 """跨引擎指标分析：G1–G8 门禁、效应判定、需求分类、效应表与总体判定（纯函数）。"""
-from __future__ import annotations; import hashlib, json, math; from collections.abc import Mapping, Sequence; from typing import Any; from .metrics import compute_run_metrics; from .profile import ExperimentProfile, metric_contract; __all__ = ["analyze_matrix", "classify_demand", "compute_effect_table", "evaluate_gates", "java_effect_resolved", "overall_verdict", "pair_relation", "rust_effect_resolved", "welch_ci_95"]; _CONTRACT = metric_contract(); _PRIMARY_IDS = tuple(k for k, v in _CONTRACT.items() if v["category"] == "primary"); _SCOPES = {"G1": "global", "G2": "per_demand", "G3": "per_run", "G4": "per_run", "G5": "per_demand", "G6": "global", "G7": "global", "G8": "global"}; _BOUNDARIES = ["supported 仅表示 D_valid 需求上三档固定限速的方向与排序在两引擎一致；不表示数值等价、精度达标或 7 项轨迹验收", "绝对误差（AE/Δ/相对 AE）只作描述性报告，不进入通过/不通过判定", "采样代理指标不参与裁决；Rust-only 诊断不进入跨引擎比较或差值表", "不因任何判定结果重调默认标定参数（调参须另立 ADR 并由用户授权）"]
+from __future__ import annotations
+import json, math
+from collections.abc import Mapping, Sequence
+from typing import Any
+from .metrics import compute_run_metrics
+from .profile import ExperimentProfile, canonical_sha256 as _canonical_sha256, metric_contract
+__all__ = ["analyze_matrix", "classify_demand", "compute_effect_table", "evaluate_gates", "java_effect_resolved", "overall_verdict", "pair_relation", "rust_effect_resolved", "welch_ci_95"]
+_CONTRACT = metric_contract()
+_PRIMARY_IDS = tuple(k for k, v in _CONTRACT.items() if v["category"] == "primary")
+_SCOPES = {"G1": "global", "G2": "per_demand", "G3": "per_run", "G4": "per_run", "G5": "per_demand", "G6": "global", "G7": "global", "G8": "global"}
+_BOUNDARIES = ["supported 仅表示 D_valid 需求上三档固定限速的方向与排序在两引擎一致；不表示数值等价、精度达标或 7 项轨迹验收", "绝对误差（AE/Δ/相对 AE）只作描述性报告，不进入通过/不通过判定", "采样代理指标不参与裁决；Rust-only 诊断不进入跨引擎比较或差值表", "不因任何判定结果重调默认标定参数（调参须另立 ADR 并由用户授权）"]
 def _f(obj: Any, key: str, default: Any = None) -> Any:
     """读取 dict 键或对象属性，缺失返回 default。"""
     return obj.get(key, default) if isinstance(obj, Mapping) else getattr(obj, key, default)
@@ -61,9 +71,6 @@ def _metric_value(run: dict[str, Any], mid: str, allow_bool: bool = False) -> An
 def _tag(run: dict[str, Any]) -> str:
     """运行可读标识。"""
     return f"{run['engine']}/{run['demand_id']}/{run['arm_id']}/{run['seed'] if run['engine'] == 'rust' else run['repeat'] or '-'}"
-def _canonical_sha256(value: Any) -> str:
-    """canonical JSON 的 SHA-256。"""
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 def _demand_expected_hashes(profile: ExperimentProfile) -> dict[str, tuple[Any, Any]]:
     """各 demand 预期 wrapper/decoded SHA-256：显式派生哈希优先；original_wrapper_bytes 或 pct==100 且无显式哈希用 canonical；无可判定期为 None。"""
     out: dict[str, tuple[Any, Any]] = {}
