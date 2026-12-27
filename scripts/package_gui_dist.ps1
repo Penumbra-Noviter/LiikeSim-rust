@@ -12,24 +12,32 @@
 #
 # 编译前注入环境变量 LIIKESIM_RELEASE_VERSION=$Version 与 LIIKESIM_GIT_COMMIT=git HEAD，
 # 使 exe 的版本横幅（--help/启动行/--bench）显示发行号与提交号（见 gui/build.rs）。
+# 发行号默认读取仓库根 VERSION（与 package_dist.ps1 共用单一来源），可由 -Version 显式覆盖。
 #
 # 与 headless 包（scripts\package_dist.ps1）相互独立：不覆盖其 dist\使用说明.md / SHA256SUMS.txt。
 # 退出码：0 成功 / 1 打包或校验失败（输入缺失、编译失败、zip 内容或哈希不符）。
 param(
   [switch]$SkipBuild,
-  [string]$Version = '0.3.3'
+  [string]$Version = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $PSBoundParameters.ContainsKey('Version')) {
+  $versionFile = Join-Path $root 'VERSION'
+  if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+    throw "缺少发行版本文件：$versionFile"
+  }
+  $Version = (Get-Content -LiteralPath $versionFile -Raw -Encoding UTF8).Trim()
+}
 if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '[\r\n]') {
   throw "Version 不能为空、纯空白或包含换行：$Version"
 }
 $Version = $Version.Trim()
 
-$root      = Split-Path -Parent $PSScriptRoot
 $dist      = Join-Path $root 'dist'
 $exeSrc    = Join-Path $root 'gui\target\release\liikesim-gui.exe'
 $usageMd   = Join-Path $root 'scripts\gui_dist_usage.md'

@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-337 | GUI 发行号（打包脚本默认 0.3.3）与 crate 版本（`gui/Cargo.toml` 0.1.0）仍是双源；统一版本或迁移 Workspace 受 `Cargo.toml`/`Cargo.lock` 零 diff 约束，需另做决策 | 批次 276 期末四轴 Architecture / 复核报告 P2-3 | 弱 | 📝 待立项 | 发行/构建 |
 | TD-338 | S9：27 个零引用 `tools/` 探针与判负/历史 `LS_*` 开关的去留（论文/汇报复现需求）需用户拍板 | 审计 S9 | 中 | 📝 待立项 | 工具/开关 |
 | TD-339 | S10：四个超大单文件的内联测试拆分（`gui/src/road_editor.rs`、`src/network_edit.rs`、`src/vehicle_api.rs`、`src/server.rs`；低优先级可读性） | 审计 S10 | 弱 | 📝 待立项 | 结构/可读性 |
 

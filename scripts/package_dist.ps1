@@ -3,6 +3,7 @@
 # 用法（在仓库任意位置执行均可）：
 #   pwsh -File scripts\package_dist.ps1              # cargo build --release → 打包 → 校验 zip
 #   pwsh -File scripts\package_dist.ps1 -SkipBuild   # 跳过编译，直接用现有 target\release\liikesim-rs.exe
+#   pwsh -File scripts\package_dist.ps1 -Version 0.3.4  # 显式覆盖发行号（默认读取仓库根 VERSION）
 #
 # 产物（dist\）：
 #   liikesim-rs-<版本>-win64.zip    交付压缩包（内含同名根目录）
@@ -12,14 +13,26 @@
 # 退出码：0 成功 / 1 打包或校验失败（输入缺失、编译失败、zip 内容或哈希不符）。
 param(
   [switch]$SkipBuild,
-  [string]$Version = '0.3.3'
+  [string]$Version = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$root    = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $PSBoundParameters.ContainsKey('Version')) {
+  $versionFile = Join-Path $root 'VERSION'
+  if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+    throw "缺少发行版本文件：$versionFile"
+  }
+  $Version = (Get-Content -LiteralPath $versionFile -Raw -Encoding UTF8).Trim()
+}
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '[\r\n]') {
+  throw "Version 不能为空、纯空白或包含换行：$Version"
+}
+$Version = $Version.Trim()
+
 $dist    = Join-Path $root 'dist'
 $exeSrc  = Join-Path $root 'target\release\liikesim-rs.exe'
 $usageMd = Join-Path $root 'scripts\dist_usage.md'

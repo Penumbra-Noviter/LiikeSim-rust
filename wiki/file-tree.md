@@ -252,7 +252,8 @@ src/
     sim_diag.rs    车辆数增长曲线
     traj_diag.rs   轨迹导出（与 tools/flow_compare.py 配套），stderr 打全部诊断计数器；`LIIKESIM_PROFILE=1` 时末尾另打分段计时
 tools/         诊断/对照工具，见 §7
-scripts/       doc_sync.py（文档机械防漂移）
+scripts/       doc_sync.py（文档机械防漂移）与打包脚本
+VERSION        产品发行号单一来源（打包脚本默认读取；crate 版本见各自 Cargo.toml）
 networks/      两份 canonical 主路网副本（highM / ramp_merging）+ README.md 索引，不替代既有 fixture
 runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/bench/smoke/inspect/interp/

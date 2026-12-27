@@ -755,3 +755,26 @@
 
 **证伪面**　① 实现时发现原版/本实现在 ramp_merging 上 `setRsuSpeedLimit` 无控制区或 60<108 区均速不成立 ⇒ 控制不可观测，判 `invalid` 并修订方案；② 期末未清空或四路段出口时长字段结构不一致 ⇒ 主指标/窗口假设不成立，另起版本延长 T 或换指标，不静默替代；③ 正式结果出现 `conflict`/`inconclusive` ⇒ 如实列为差异，不据此调参；④ 本 ADR 的推荐项假设若与用户意图不符 ⇒ 以新 ADR 取代，不把本轮设计当用户拍板。
 
+<a id="adr-36"></a>
+
+### ADR-36：发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（2026-12-27，TD-337 / T-1138）
+
+**背景**　`TD-337` 指出版本元数据横跨打包脚本 `-Version` 默认值、环境变量、`gui/build.rs` 与 `Cargo.toml` 的 crate 版本；两个打包脚本此前各自硬编码发行号 `0.3.3`，两个 crate 的版本为 `0.1.0`。复核报告 P2-3 认为有辨识风险；`T-1123` 已让 GUI 横幅同时显示 `发行版 / crate / commit`，但发行号仍是脚本内双写、且与 crate 版本的语义关系未冻结。
+
+**前提拆解（第一性原理）**
+- **不可变事实**：`Cargo.toml`/`Cargo.lock` 在 ADR-32 下为零 diff 硬门（`tools/gate.py::DEP_BASE_COMMIT` 判据）；两个 crate 独立构建，根 crate 依赖隔离是既有选择；发行号是产品交付版本，crate 版本是 Rust 包元数据，二者目前不同值（0.3.3 / 0.1.0）且被横幅分列展示。
+- **重估惯例**：为「版本号看起来一致」去改 `Cargo.toml`/`Cargo.lock` 或迁移 Workspace，会把一个弱发布标注问题升级为构建/锁文件/门禁基线变更；Gopher 语义上两者也未必必须相等。
+
+**可选方案**
+1. 统一为 0.3.3：修改两个 `Cargo.toml` 与两个 `Cargo.lock`，同步 `gate.py::DEP_BASE_COMMIT`、ADR-32 政策与所有包脚本默认值——代价是每次发版触碰锁文件与门禁基线，收益仅为显示一致。
+2. 迁移为 Cargo Workspace 共享 `workspace.package.version`：可真正单一来源，但改变两 crate 构建/锁文件布局，违背 ADR-32 对根 crate 依赖隔离与零 diff 的既有约束。
+3. **保留两个版本命名空间**，发行号以仓库根 `VERSION` 为单一来源（两个打包脚本默认读取、`-Version` 显式覆盖）；crate 版本继续由各 `Cargo.toml` 管（横幅明确标 `crate`）；不改 Cargo 文件——**选择**。
+
+**最终选择**　方案 3。根 [`VERSION`](../VERSION) 冻结当前发行号 `0.3.3`；`scripts/package_dist.ps1` 与 `scripts/package_gui_dist.ps1` 未显式传 `-Version` 时读取它并校验非空/无换行，缺文件或非法值即失败；GUI 打包仍在编译前注入 `LIIKESIM_RELEASE_VERSION` 并校验 exe 横幅。文档明确 `发行版` 来自 `VERSION`、`crate` 来自 `Cargo.toml`、`commit` 来自编译前 git HEAD。
+
+**理由**　消除了两个打包脚本的发行号双写；保持 Cargo 零 diff、不迁移 Workspace、不把 crate semver 与产品发行号硬绑定；GUI 横幅已分列三个字段，开发者可直接辨识。未来若业务要求统一 crate 版本或 Workspace，按新 ADR 重定 ADR-32 与门禁基线。
+
+**影响**　正面——发版只改 `VERSION`（及发布说明），打包脚本默认一致，`Cargo.*` 仍零 diff；代价——`VERSION` 与 README/发布说明中的版本叙述需在发版时同步，`crate` 版本仍由各 Cargo 清单独立维护（本决策不改变二者数值差异）。
+
+**证伪面**　① 若不传 `-Version` 且缺失/空白 `VERSION`，两个脚本必须失败而不是静默回落到旧硬编码；② 显式传 `-Version 0.0.0` 必须以传入值打包/注入（覆盖生效）；③ 若未来要求 crate 版本与发行号相等或迁移 Workspace，本 ADR 与 ADR-32 须重开，不允许在脚本内再抄一份发行号字面量。
+

@@ -49,7 +49,7 @@ liikesim-gui 发行版 0.3.3 / crate 0.1.0 / commit e09e6680d2dfd93e996cfb29db2f
 
 | 字段 | 来源 | 未注入时 |
 |---|---|---|
-| `发行版` | 打包脚本 `scripts/package_gui_dist.ps1 -Version` 注入的发行号 | 源码开发构建显示 `dev` |
+| `发行版` | 仓库根 `VERSION`（`scripts/package_gui_dist.ps1` 默认读取并注入；`-Version` 可覆盖） | 源码开发构建显示 `dev` |
 | `crate` | `gui/Cargo.toml` 的 crate 版本号 | 同左（始终显示） |
 | `commit` | 编译前注入的 git HEAD | 源码开发构建显示 `unknown` |
 
