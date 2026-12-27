@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 290（2026-12-28）—— `ramp_merging` 预注册 v4（Java 独立重复 9→49）与正式矩阵 supported（T-1148–T-1149 / ADR-39）
+
+用户指令：删除 `runs/v040_formal*/_jars/` 释放空间；继续把 v3 未分辨对 `(108,90)` 作为下一步（另立预注册/ADR）。用户未回答 n/λ 选择问题，按推荐默认执行（n=49、不启用 λ 对齐）并在预注册中披露。
+
+**磁盘**　`safe-rm.sh -P` 删除 `runs/v040_formal` 与 `runs/v040_formal_v3` 的 `_jars` 子目录（各 4 份 282 MB jar，共约 2.2 GB）；v2 目录降至 588 MB、v3 降至 299 MB。v4 运行后同样删除 `runs/v040_formal_v4` 的 `_jars` 子目录（1.1 GB），v4 输出保留 1.3 GB。jar 均可用 `tools/make_port_variants.py` 按端口重建。
+
+**T-1148（`344ebb3`，+1921/−580，15 files）**　v3 verdict=partial：Java n=9 时 `(108,90)` 在 `d_critical`/`d_high` unresolved（Welch 95% CI 含 0；Rust 3 种子同号），无 conflict。仅修订采样量：`preregistration_v4.json`（schema/version 4、ADR-39、`runs.java.repeat_labels` r1..r49、`n_per_cell` 49、`total_planned_runs` 468、G2/failure 文本；其余网络/时序/需求/臂/指标/门禁/判定与 v3 逐字段相同；披露已查看 v3 结果、不重选需求、不调参）、`dev_prestudy_v4.json`（样本量设计：按 v3 Java n=9 组内方差预测 `(108,90)` 的 `|z(n)|`，n=49 时三需求 7.03/4.04/2.23 均 >2.0，n=36 时 d_high 1.91 仍临界，n=64 时 2.55 但约 90 分钟；λ 对齐预研 27/27 runs 设 `LS_DEMAND_LAMBDA_2DP=1` 与 v3 记录 entered/exits/主指标/区均速完全一致 → 不启用）、`RAMP_CROSS_ENGINE_PLAN_V4.md`、ADR-39；CLI 默认 profile 切到 `ramp_merging-v4`（`v3`/`v2` 别名指向冻结文件；`load_profile` 默认仍 v1）；新增 `tests/test_ramp_v4_scenarios.py`（5 项）并更新 v3/CLI 测试；全量 Python 271 tests OK (skipped=3)。`reference/adr.md` 超 100 KB 硬顶 → 将 ADR-13–24 逐字分卷至 `reference/adr-13-24.md`（编号不变；ADR-13–24 无外链受影响），同步 `DOCUMENTATION_STANDARDS`/`PROJECT_REFERENCE`。会话期间另有外部 commit `757f391`（AGENTS/文档流程调整），非本批改动。
+
+**T-1149（`421247b` 报告）**　运行前锚定 v4（规范化文件 SHA-256 `71405fb1…7ba4e`、canonical `b6c318df…41c9e`、git blob `27fec558…d4e4`，锚定于 HEAD `344ebb3`；`.scratch/v040-v4/T-1148-anchor.json`）。`python -m benchmarks.experiments.cli formal --out runs/v040_formal_v4 --confirm-formal --jobs 4 --port 7200`（默认 v4；共享 `_jars/` 4 份）运行 2026-12-28 01:04 → 02:33（+0800，约 89.5 分钟；Java 441 次），**469/469 任务一次通过**（469 attempts、0 失败/重跑、superseded 0；Rust 27 + G7 复跑 1、Java 441），运行后预注册哈希一致。**结果：verdict=`supported`**——G1–G8 全 True；`D_valid=[d_low,d_critical,d_high]` 无排除；三需求均 `direction_full_match`/`rank_full_match`；主指标三对 `(108,90)`、`(108,60)`、`(90,60)` 全需求 `match`（Java 95% CI 如 `d_low (108,90) [-1.040,-0.592]`、`d_critical [-1.668,-0.946]`、`d_high [-2.057,-1.099]`；无 conflict）。账本 468/469 期末清空；**1 条允许截断**：`java/d_high/fixed-60/r17` 期末剩 3 辆、末次出口 tick 2396（239.6 s）、entered 207=exits 204+3、per-edge `{1:115,2:207,3:204,4:92}`、conservation_ok=true，按 d_high `truncate_with_open_ledger` 开放账本校验，不构成 G4 失败；末次出口 tick 范围 1103..2396。描述性 AE 仍大（如 `d_critical/fixed-60` 5.5489 s/28.03%；`d_low/fixed-108` 0.4790 s/3.48%），不进入判定、不据此调参。报告 [benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)。**边界**：`supported` 只表示三档固定限速方向/排序在两引擎一致，不是数值等价；`d_high×fixed-60` 已接近 240.1 s 窗末（239.6 s/剩 3 辆），后续如扩展实验需注意窗口余量。v3 报告保持 partial 历史记录。
+
+**验证**　T-1148 后全量 Python 271 tests OK (skipped=3)；代码状态 HEAD `421247b` `python tools/gate.py --full` **15/15 PASS**（`.scratch/v040-v4/gate_full.log`；Rust 1163 passed/1 ignored、warnings 0、G1 `447232A8…AB920EAB` 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、LS_* 42、Cargo.* 零 diff、churn +616/−4、api_surface OK）；四受保护源码与 Cargo.* 哈希未变；归档 commit 后复核 doc_sync/doc_standards/pool_cleanup。**剩余**：活跃表仅暂停 T-1064/T-1058；TD-338/339/341–343 候选未动。
+
 ## 批次 289（2026-12-28）—— `ramp_merging` 预注册 v3（观测窗 240.1 s）与正式矩阵重跑（T-1146–T-1147 / ADR-38）
 
 基线 `4c9fe7c`（工作树干净），全自动档；用户在方案选择中确认「延长观测窗至 240.1 s（推荐）」。四受保护源码与 `Cargo.*` 哈希全程不变；未改 `src/`、GUI、默认标定、`LS_*`；v1/v2 预注册与 v2 报告保持不改。
