@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 288（2026-12-27）—— T-1145 `ramp_merging` 跨引擎正式矩阵运行与报告定稿
+
+用户授权运行，运行前人工锚定 v2 预注册（规范化文件 SHA-256 `eab4031c…77693`、canonical JSON `3d202404…329a`、git blob `ff18a87a…4e8b1`，锚定于 HEAD `78ae33d`；运行后重读一致、v2 未改）。本轮只改 `benchmarks/experiments/` 运行修订 + 报告/文档，不改 `src/`、默认标定、`LS_*`、`Cargo.*`；四受保护源码哈希未变。
+
+**执行**　`python -m benchmarks.experiments.cli formal --out runs/v040_formal --confirm-formal --resume --jobs 4 --port 7200`。首轮 109 任务：93 valid / 16 Java 失败（5 路并行下 `start` 立即重试仍返回 `开启仿真失败：null`）→ `b7206cd` 修复：重试前等待 1.5 s（仍恰 1 次重试）、`metrics.compute_run_metrics` 去 O(n²) 列表包含（3.3 s→0.077 s，输出逐字段相同）、`--resume` 按预注册失败重跑规则对失败 cell 整单元（3 Rust + 9 Java）新 attempt。用户确认后删除 117 份逐 attempt 端口变体 jar（约 31GB，可由原始 jar 重建），`formal` 改为共享 `_jars/` 按端口复用（`ec1a0b4`）；共享路径相对导致第二轮 45 Java `Unable to access jarfile` → `cc01e15` 解析绝对路径。最终 **109/109 任务 valid**（Rust 27 + G7 复跑 1、Java 81；280 attempts，168 条旧/失败 attempt 保留为 superseded；G7 复跑与首跑逐位一致）。原始产物在 `runs/v040_formal/`（gitignore；manifest/report.json/metrics_by_run.csv/attempts），共享 `_jars/` 4 份。
+
+**结果（如实，不调参）**　总体 **verdict = invalid**：G1/G2/G3/G5/G6/G7/G8 通过，**G4 失败**——主需求 `d_critical`（`require_empty`）在 `fixed-60` 期末未清空（Rust 3 种子均剩 5 辆，入口出口和 151/152/151 vs road3 147、road2 149；Java r7 剩 1 辆，159 vs 158）；`D_valid={d_low,d_high}`，`d_critical` 排除。按 v2 预注册 §5/§6：主需求任一 gate 失败 ⇒ invalid，不执行方向/排序分支；`d_low`/`d_high` 的描述性 `direction_partial_match`/`rank_partial_match` 不构成结论。根因：T-1142 临界档由 `fixed-108` 参考臂预研选出（200% 清空），未覆盖 `fixed-60` 限速降低导致行程变长/通行能力下降；本版冻结口径不改，后续若需可用结论须另立预注册版本。正式报告 [benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT.md](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT.md)。
+
+**验证**　`python -m unittest discover -s tests -p "test_*.py"` 260 tests OK (skipped=3)；最终 HEAD `python tools/gate.py --full` 15/15 PASS（`.scratch/v040-experiments/gate_full.log`；Rust 1163 passed/1 ignored、G1 `447232A8…AB920EAB` 89,437,420 B、proto 211/211、corpora 7/7、LS_* 42、Cargo.* 零 diff）。**剩余**：活跃表仅暂停 T-1064/T-1058；TD-338/339/341–343 候选未动；`.scratch/v040-experiments/` 与 `runs/v040_formal/` 保留本地证据。
+
 ## 批次 287（2026-12-27）—— V0.4.0 跨路网实验通用化实现（T-1140–T-1144）
 
 基线 `05325ba`，全自动档 `/goal` 阶段目标 = 实现五票（T-1145 正式矩阵需用户另行授权，未运行）。四受保护源码与 Cargo 哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`；`Cargo.toml` `8EA0199F…97B65`、`Cargo.lock` `E036A51A…A2B49`）。预检：persona 与经验已读；活跃表 T-1140–T-1145 与暂停 T-1064/T-1058；TD-338/339 未动；pre-commit 本地 hook 在位；无新增依赖。
