@@ -54,6 +54,29 @@ pub fn crate_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// 返回 GUI 发行号：发布打包时由 `scripts/package_gui_dist.ps1` 经
+/// `LIIKESIM_RELEASE_VERSION` 注入；开发构建未注入时由 `gui/build.rs` 填 `dev`。
+pub fn release_version() -> &'static str {
+    env!("LIIKESIM_RELEASE_VERSION")
+}
+
+/// 返回构建时注入的 git 提交号；开发构建未注入时由 `gui/build.rs` 填 `unknown`。
+pub fn git_commit() -> &'static str {
+    env!("LIIKESIM_GIT_COMMIT")
+}
+
+/// 返回单行版本横幅：`发行版 <release> / crate <crate> / commit <commit>`。
+///
+/// `--help`、启动行与 `--bench` 标题共用本横幅（见 `gui/src/main.rs`）。
+pub fn version_banner() -> String {
+    format!(
+        "发行版 {} / crate {} / commit {}",
+        release_version(),
+        crate_version(),
+        git_commit()
+    )
+}
+
 /// 默认路网候选列表：先仓库开发态路径，再发布包随包样例回落（可执行文件同目录
 /// `sample/m4_with_dcp.xml` 与 CWD 相对 `sample/m4_with_dcp.xml`）。
 fn network_path_candidates(
@@ -138,5 +161,54 @@ mod tests {
         // 全部不存在时回落到最后一项（源码态候选），保留既有报错语义。
         let none = pick_existing_network_path(&candidates, |_| false);
         assert_eq!(none, candidates[4]);
+    }
+
+    #[test]
+    fn version_banner_contains_release_crate_and_commit_fields() {
+        let banner = version_banner();
+        assert_eq!(
+            banner,
+            format!(
+                "发行版 {} / crate {} / commit {}",
+                release_version(),
+                crate_version(),
+                git_commit()
+            ),
+            "横幅格式须与 `发行版 <release> / crate <crate> / commit <commit>` 一致"
+        );
+        assert!(banner.contains("发行版 "));
+        assert!(banner.contains(" / crate "));
+        assert!(banner.contains(" / commit "));
+        assert!(banner.contains(crate_version()));
+        assert!(!release_version().is_empty());
+        assert!(!git_commit().is_empty());
+        assert!(!banner.contains('\n'), "单行横幅不得含换行：{banner}");
+    }
+
+    /// 本次构建的发行号是否由构建脚本从环境变量注入。
+    fn release_version_injected() -> bool {
+        env!("LIIKESIM_RELEASE_VERSION_INJECTED") == "1"
+    }
+
+    /// 本次构建的提交号是否由构建脚本从环境变量注入。
+    fn commit_injected() -> bool {
+        env!("LIIKESIM_GIT_COMMIT_INJECTED") == "1"
+    }
+
+    #[test]
+    fn unset_injection_defaults_to_dev_release_and_unknown_commit() {
+        if !release_version_injected() {
+            assert_eq!(
+                release_version(),
+                "dev",
+                "未注入发行号时必须显示 dev（不得用 crate 号冒充）"
+            );
+            assert_ne!(release_version(), crate_version());
+        }
+        if !commit_injected() {
+            assert_eq!(git_commit(), "unknown", "未注入提交号时必须显示 unknown");
+        }
+        assert!(!release_version().is_empty());
+        assert!(!git_commit().is_empty());
     }
 }

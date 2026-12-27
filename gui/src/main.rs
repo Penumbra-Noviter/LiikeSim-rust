@@ -12,10 +12,34 @@ const USAGE: &str = "用法: liikesim-gui [--net <路网.xml>] [--dt 0.1] [--ben
   --smoke-speed <倍率>  窗口冒烟的播放速度倍率（默认 1.0，必须为有限正数）\n\
   --help                显示本用法\n";
 
+/// 完整用法文本：首行版本横幅 + 原有参数表；`--help` 与参数错误提示共用。
+fn usage_text() -> String {
+    format!("liikesim-gui {}\n{USAGE}", liikesim_gui::version_banner())
+}
+
+/// 启动行（带版本横幅；保留原有路网/路段数/dt 字段）。
+fn startup_line(net_path: &std::path::Path, roads: usize, dt: f64) -> String {
+    format!(
+        "liikesim-gui {}：打开路网 {}（{} 条路段，dt={dt}）",
+        liikesim_gui::version_banner(),
+        net_path.display(),
+        roads
+    )
+}
+
+/// `--bench` 标题行（带版本横幅；保留原有 net/dt 字段）。
+fn bench_title(net_path: &std::path::Path, dt: f64) -> String {
+    format!(
+        "liikesim-gui {} --bench（net={}, dt={dt}）",
+        liikesim_gui::version_banner(),
+        net_path.display()
+    )
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{USAGE}");
+        print!("{}", usage_text());
         return ExitCode::SUCCESS;
     }
     let mut net_path = liikesim_gui::default_network_path();
@@ -28,7 +52,7 @@ fn main() -> ExitCode {
         match args[i].as_str() {
             "--net" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("--net 缺少参数值\n{USAGE}");
+                    eprintln!("--net 缺少参数值\n{}", usage_text());
                     return ExitCode::from(2);
                 };
                 net_path = std::path::PathBuf::from(value);
@@ -36,7 +60,7 @@ fn main() -> ExitCode {
             }
             "--dt" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("--dt 缺少参数值\n{USAGE}");
+                    eprintln!("--dt 缺少参数值\n{}", usage_text());
                     return ExitCode::from(2);
                 };
                 match value.parse::<f64>() {
@@ -50,7 +74,7 @@ fn main() -> ExitCode {
             }
             "--bench" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("--bench 缺少参数值\n{USAGE}");
+                    eprintln!("--bench 缺少参数值\n{}", usage_text());
                     return ExitCode::from(2);
                 };
                 match value.parse::<usize>() {
@@ -64,7 +88,7 @@ fn main() -> ExitCode {
             }
             "--smoke-seconds" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("--smoke-seconds 缺少参数值\n{USAGE}");
+                    eprintln!("--smoke-seconds 缺少参数值\n{}", usage_text());
                     return ExitCode::from(2);
                 };
                 match value.parse::<f64>() {
@@ -78,7 +102,7 @@ fn main() -> ExitCode {
             }
             "--smoke-speed" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("--smoke-speed 缺少参数值\n{USAGE}");
+                    eprintln!("--smoke-speed 缺少参数值\n{}", usage_text());
                     return ExitCode::from(2);
                 };
                 match value.parse::<f64>() {
@@ -91,7 +115,7 @@ fn main() -> ExitCode {
                 i += 2;
             }
             other => {
-                eprintln!("未知参数: {other}\n{USAGE}");
+                eprintln!("未知参数: {other}\n{}", usage_text());
                 return ExitCode::from(2);
             }
         }
@@ -99,11 +123,7 @@ fn main() -> ExitCode {
     if let Some(steps) = bench_steps {
         return match liikesim_gui::bench::run_bench(&net_path, dt, steps) {
             Ok(report) => {
-                println!(
-                    "liikesim-gui {} --bench（net={}, dt={dt}）",
-                    liikesim_gui::crate_version(),
-                    net_path.display()
-                );
+                println!("{}", bench_title(&net_path, dt));
                 println!("{}", liikesim_gui::bench::format_report(&report));
                 ExitCode::SUCCESS
             }
@@ -115,12 +135,7 @@ fn main() -> ExitCode {
     }
     match liikesim_rs::network::load_network(&net_path) {
         Ok(net) => {
-            println!(
-                "liikesim-gui {}：打开路网 {}（{} 条路段，dt={dt}）",
-                liikesim_gui::crate_version(),
-                net_path.display(),
-                net.roads.len()
-            );
+            println!("{}", startup_line(&net_path, net.roads.len(), dt));
         }
         Err(err) => {
             eprintln!("读取路网失败: {err}");
@@ -137,5 +152,44 @@ fn main() -> ExitCode {
             eprintln!("GUI 启动失败: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_text_starts_with_version_banner() {
+        let text = usage_text();
+        let first = text.lines().next().expect("用法文本应至少一行");
+        assert_eq!(
+            first,
+            format!("liikesim-gui {}", liikesim_gui::version_banner())
+        );
+        assert!(text.contains("发行版 "), "用法首行须带发行号：{first}");
+        assert!(text.contains(" / crate "), "用法首行须带 crate 号：{first}");
+        assert!(text.contains(" / commit "), "用法首行须带提交号：{first}");
+        assert!(text.contains("--bench"), "原有用法条目不得丢失：{text}");
+    }
+
+    #[test]
+    fn startup_and_bench_lines_carry_version_banner() {
+        let net = std::path::Path::new("sample/m4_with_dcp.xml");
+        let banner = liikesim_gui::version_banner();
+        let startup = startup_line(net, 3, 0.1);
+        assert!(
+            startup.starts_with(&format!("liikesim-gui {banner}：打开路网 sample/m4_with_dcp.xml")),
+            "启动行须带版本横幅：{startup}"
+        );
+        assert!(startup.contains("3 条路段"), "{startup}");
+        assert!(startup.contains("dt=0.1"), "{startup}");
+        let bench = bench_title(net, 0.25);
+        assert!(
+            bench.starts_with(&format!(
+                "liikesim-gui {banner} --bench（net=sample/m4_with_dcp.xml, dt=0.25）"
+            )),
+            "bench 标题须带版本横幅：{bench}"
+        );
     }
 }
