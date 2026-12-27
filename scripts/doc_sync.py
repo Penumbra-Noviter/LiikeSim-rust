@@ -845,7 +845,6 @@ class DocSync:
         return out
 
     @classmethod
-    @classmethod
     def _comment_history_tokens(cls, comment: str) -> list[str]:
         """从一段注释提取历史标记；仅豁免源码依据形态的反引号片段与 `§` 坐标。
 
