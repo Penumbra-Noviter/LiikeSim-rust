@@ -120,6 +120,16 @@ def observe_session(sim: Any, profile: "ExperimentProfile", *, arm: "Arm", engin
         record.time_checks_ok, record.sentinel_ok = time_checks_ok, sentinel_ok
         record.wall_seconds = time.perf_counter() - t0
     return record
+def _check_out_dir(out_dir: Path, repo_root: Path | None) -> tuple[Path, Path]:
+    """解析 out_dir/repo_root（缺省=包父级 parents[2]）并拒绝仓库根及其祖先目录。
+
+    返回 `(out resolved, root resolved)`；out 等于仓库根或是其祖先（父目录及以上）时抛 ValueError。
+    """
+    out = Path(out_dir).resolve()
+    root = (Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]).resolve()
+    if out == root or out in root.parents:
+        raise ValueError(f"out_dir 不得为仓库根或其祖先目录: {out}（repo_root={root}）")
+    return out, root
 def _run_id(engine: str, profile: "ExperimentProfile", variant: "DemandVariant",
             arm: "Arm", seed: str | None, repeat: str | None) -> str:
     """构造确定性 run_id：engine-network-demand-arm-seed[-repeat]。"""
@@ -135,9 +145,10 @@ def run_observation(profile: "ExperimentProfile", *, engine: str, arm: "Arm",
     """在 out_dir 内完成一次真实运行并落盘记录；拒绝覆盖已有 record.json。
 
     写入 net.xml（两引擎相同输入字节）、server_cwd/、server.log；Java 经端口变体 jar。
+    拒绝 out_dir 为仓库根或其祖先目录（抛 ValueError，且不创建任何文件/目录）；仓库内子目录允许。
     无论成功失败都写 record.json + samples.jsonl，服务进程由上下文管理器停净。
     """
-    out = Path(out_dir).resolve()
+    out, root = _check_out_dir(out_dir, repo_root)
     if (out / "record.json").exists():
         raise FileExistsError(f"record.json 已存在，拒绝覆盖: {out / 'record.json'}")
     if engine not in ("rust", "java"): raise ValueError(f"未知引擎 {engine!r}（仅支持 rust / java）")
@@ -145,7 +156,6 @@ def run_observation(profile: "ExperimentProfile", *, engine: str, arm: "Arm",
     net_path = out / "net.xml"; net_path.write_bytes(demand_variant.wrapper_bytes)
     server_cwd = out / "server_cwd"; server_cwd.mkdir(exist_ok=True)
     log_path = out / "server.log"
-    root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
     run_id = _run_id(engine, profile, demand_variant, arm, seed, repeat)
     engine_sha256, errors, record = "", [], None
     try:
