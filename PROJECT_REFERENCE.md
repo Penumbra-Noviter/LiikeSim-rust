@@ -133,7 +133,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 >
 > **✓ 项的余量都极薄**——具体余量以上表为准，任何机理改动都必须重跑全套 7 项轨迹验收，不能只看单项。
 
-**第 8 项 e2e（端到端 `mean_reward`）当前实测 = −6.0457**（2026-12-16，HEAD `5217a22`，默认种子 `-Mode baseline` 一回合；三次独立进程同值，5 个 `LS_SEED` 面板均值 −5.9338 / 样本 sd 0.4660；证据 `D:\Desktop\ai-course\rs_rl_precheck\REPORT.md`）：带 [−2.5, −1.5] ⇒ **✗**；配套 `stop_event_count_sum` **387**、`congestion_penalty_sum` **288.69**、`ramp_speed_ms` 9.533 / `merge_speed_ms` 10.747。⇒ **八项口径 = 6/8**。
+**第 8 项 e2e（端到端 `mean_reward`）当前实测 = −6.0457**（首次默认实测 2026-12-16，HEAD `5217a22`，默认种子 `-Mode baseline` 一回合；三次独立进程同值，5 个 `LS_SEED` 面板均值 −5.9338 / 样本 sd 0.4660；证据 `D:\Desktop\ai-course\rs_rl_precheck\REPORT.md`；批次 271 T-1108 复测 2026-12-27，固定 release 二进制 HEAD `c2f36cd`、seed 42 一回合，同值 −6.0457，见 `DEV_LOG.md` 批次 271 第三批）：带 [−2.5, −1.5] ⇒ **✗**；配套 `stop_event_count_sum` **387**、`congestion_penalty_sum` **288.69**、`ramp_speed_ms` 9.533 / `merge_speed_ms` 10.747。⇒ **八项口径 = 6/8**。
 
 ### 2.3 验收基线（逐字节可复现）
 
@@ -224,8 +224,8 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ## 4. 已知差异（与原版不一致的地方）
 
-> **2026-12-10 分卷**：54 条**完整条目**在 `reference/known-differences.md`（正文逐字保留、编号 #1–#54 不变）；
-> **批次 76 追加 #55**（换道横向完成阈值，条目同样在明细文件）。本表只保留「编号 + 标题」作锚点——`PROJECT_REFERENCE.md` §4 #N 的引用以本表编号为准，
+> **2026-12-10 分卷时 54 条**：**完整条目**在 `reference/known-differences.md`（正文逐字保留、编号 #1–#54 不变）；
+> **批次 76 追加 #55**（换道横向完成阈值，条目同样在明细文件），此后追加 #56–#65（批次 83 / 84 / 86 / 89；完整条目见明细文件，#1–#20 全文另分卷在 `reference/known-differences-1-20.md`）。**当前本表覆盖 #1–#65**，只保留「编号 + 标题」作锚点——`PROJECT_REFERENCE.md` §4 #N 的引用以本表编号为准，
 > 需要细节时按编号到明细文件检索（或看本行标题定位）。
 
 | # | 标题（明细见 `reference/known-differences.md`） |
@@ -346,7 +346,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-31（2026-12-25 现状；含 ADR-27–ADR-31）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-34（2026-12-27 现状；含 ADR-27–ADR-34）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
