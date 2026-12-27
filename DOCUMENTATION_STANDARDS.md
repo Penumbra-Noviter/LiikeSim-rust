@@ -17,7 +17,7 @@
 | `CODE_WIKI.md` | 技术细节单一权威源（兼 CODE_MAP，不另建） | 文件结构**索引**（§1，文件树全文在 `wiki/file-tree.md`，模块职责明细在 `wiki/modules.md`）、socket 接口**索引**（§2，明细在 `wiki/socket-api.md`）、关键实现约束（§3，全文在 `wiki/constraints.md`）、逆向对应表（§4，明细在 `wiki/reverse-map.md`）、VSL 语义（§5，全文在 `wiki/vsl.md`）、开关登记索引（§6，全文在 `wiki/switches.md`）、诊断工具索引（§7，全表在 `wiki/tools.md`）、数据格式与口径（§8，全文在 `wiki/data-formats.md`）、测试基线与验证命令（§9，清单在 `wiki/test-list.md`，M1 手册在 `wiki/test-organization.md`）、调试（§10，字段清单在 `wiki/debugging.md`） |
 | `DEV_LOG.md` | 已做 + 叙述 | 每批的动机/改动/实测表/**否证清单**/预测偏差/过程遥测。只记「已做」，不记待办；记录字数与滚动/迁移约定见 §2.2 / §2.6 |
 | `TO-TICKETS.md` | **唯一任务池** | 活跃工单 + 已完成归档紧凑表（每票一行 `批次/票/标题/commit`，完整逐票原文逐字迁 `devlog/` 归档）+ 交付后复核断言；每票详细结果只写 `DEV_LOG.md` 一处；待办**绝不落** DEV_LOG / memory；滚动与归档约定见 §2.5 |
-| `TECH_DEBT.md` | 技术债候选池 | 未立项候选（编号/来源/强度/状态/归属方向）+ 复核关闭表 + 处置记录；滚动与 legacy 模式约定见 §2.5；不自动进入 preflight 认领 |
+| `TECH_DEBT.md` | 未立项候选 + 复核关闭表 | 未立项候选（编号/来源/强度/状态/归属方向）+ 复核关闭表；滚动与单一模式约定见 §2.5；不自动进入 preflight 认领 |
 | `DOCUMENTATION_STANDARDS.md` | 本文件（规范总表） | 文档角色与单一事实来源分配、体量/滚动/迁移规则、机械门禁挂载与职责、测试与知识库/记录约定 |
 | `README.md` | 用户视角 | 一句话定位、怎么跑、技术栈、G1 指纹、文档导航 |
 | `KNOWLEDGE_BASE.md` | 知识库路由（项目侧登记点） | 所属 vault / 项目页 / persona / 经验路径 |
@@ -76,8 +76,8 @@
 
 - 生命周期与滚动规则由本节承载（AI 执行边界见 `AGENTS.md`；机械判据 = `scripts/pool_cleanup_check.py`，挂 pre-commit，候选区节名 `## 技术债候选区`）：
   - **`TO-TICKETS.md`**：活跃表只留当前工单（禁止 ✅/❌ 滞留）；完成即移入「已完成归档」紧凑表 `批次 | 票 | 标题 | commit`（**每票一行**；标题取该票首提交 subject、commit 取结果句哈希；无票的折叠索引节各留一行指针，commit 为 `—`），完整逐票原文**先逐字迁 `devlog/` 归档**（原节逐字搬移、编号不变；卷登记进 `scripts/doc_sync.py` 的 `DOCS` 与 `devlog/INDEX.md`）；每票详细结果只写 `DEV_LOG.md` 一处，不再在归档表复写长句；历史归档索引 ≤60 行，超限先把最旧行迁 `devlog/` 归档再移出（文档已入 Git，仍按先归档后移出处理）。
-  - **`TECH_DEBT.md`**：候选区只留开放条目（📝 待立项 / 🔄 进行中）；处置后整行移出候选区（详情写 `DEV_LOG.md`）；关闭项压缩为「复核关闭」单行摘要（≤60 行，超限先迁 `devlog/` 归档再移出）；处置记录按日期分节（保留最近 2 节，更早先迁 `devlog/` 归档再移出）。**保留 `## 技术债处置记录` 标题以维持 `pool_cleanup_check` 的 legacy 模式**——删掉会切 simplified 模式，需同票显式处理。
-- 门禁已校验的细节（候选区状态、复核关闭表 J1/J2/J3、活跃表状态、历史归档索引上限、表格列数、脚注编号）由 `scripts/pool_cleanup_check.py` 承担，本文件只留规则与挂载概述（见 §四）。
+  - **`TECH_DEBT.md`**：候选区只留开放条目（📝 待立项 / 🔄 进行中）；处置后整行移出候选区（处置详情只写 `DEV_LOG.md`）；关闭项压缩为「复核关闭」单行摘要（≤60 行，超限先迁 `devlog/` 归档再移出）。**单一模式：不再有 `## 技术债处置记录` 台账节**（`pool_cleanup_check.py` 每次判定，出现即判违规；历史处置记录逐字迁 `devlog/` 归档卷，索引见 `devlog/INDEX.md`）。
+- 门禁已校验的细节（候选区状态、无处置记录台账节、复核关闭表 J1/J2/J3、活跃表状态、无完整批次节、历史归档索引上限、表格列数、脚注编号）由 `scripts/pool_cleanup_check.py` 承担，本文件只留规则与挂载概述（见 §四）。
 
 ### 2.6 记录与写作文书约定（面向未来）
 
@@ -98,7 +98,7 @@
 
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
-| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
+| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、无处置记录台账节、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、无完整批次节、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
 | `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` 副本一致性、**`devlog/` 卷覆盖守卫**（现存 `devlog/*.md` 必须在 `DOCS` 显式登记；2026-12-25 起 devlog 随库分发）、**注释卫生基线**（`src/**/*.rs` 注释相对 `scripts/comment_history_baseline.json` 只拦新增/增加的工单号/批次/日期标记；反引号路径/模板与 `§` 坐标豁免，裸反引号标记不豁免）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆；覆盖面 = `DOCS` 显式列举（不用 glob 动态发现） |
 | `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |

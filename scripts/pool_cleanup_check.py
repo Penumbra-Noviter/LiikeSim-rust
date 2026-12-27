@@ -6,22 +6,18 @@ r"""清出机制机械检查（挂 pre-commit，失败即拒绝提交）。
 
 本脚本为**结构自适应**通用版，适用于各开发项目的同款 TECH_DEBT.md /
 TO-TICKETS.md 文档（编号前缀 E-/TD-/R-/T- 均支持，连字符可选——`R64` 与 `TD-90`
-两种风格均兼容），按文档结构自动判定两种模式：
-
-- **simplified（B 简化，如 hanhua）**：无「技术债处置记录」台账节、已完成归档为每批一行
-  纯索引 → 启用全部检查（含台账节缺失、纯索引行数上限）。
-- **legacy（如 Control / GameCheating）**：保留处置记录台账与完整批次归档 → 跳过台账节
-  缺失与纯索引相关检查，保留通用检查（候选区状态 / 复核关闭状态 / 活跃工单无 ✅❌ /
-  重复标题 / 脚注最大编号一致 / 非空与必要节）。
+两种风格均兼容），**单一模式**（不再有 legacy/simplified 双模式）：TECH_DEBT 无
+「技术债处置记录」台账节（处置详情只写 DEV_LOG）、TO-TICKETS 已完成归档为每票一行索引
+（无完整批次节）——两项防回流检查每次执行，不按文档结构条件启用。
 
 检查项（唯一权威 = 各仓库 TECH_DEBT.md 规范说明「清出机制」，本清单为速览）：
 1. TECH_DEBT 候选区主表只留开放条目（📝 待立项 / 🔄 进行中）
-2. TECH_DEBT 不得再出现「技术债处置记录」台账节（仅 simplified 模式）
+2. TECH_DEBT 不得再出现「技术债处置记录」台账节（处置详情只写 DEV_LOG）
 3. TECH_DEBT 复核关闭表：锚点层级自适应（标题文本 == 复核关闭，2–4 级）；状态列按表头探测
    （无「状态」列 ⇒ 判定面显式声明「状态维度不适用」）；统一执行 J1 候选区编号 ∩ 关闭表编号 = ∅、
    J2 行数 ≤ 60、J3 表内编号唯一（归一化保留字母段，TD-C1 ≠ TD-01）
 4. TO-TICKETS 活跃工单/活跃表无 ✅/❌ 滞留
-5. TO-TICKETS 已完成归档为每批一行纯索引，不得出现完整批次节（仅 simplified 模式）
+5. TO-TICKETS 已完成归档为每票一行索引，不得出现完整批次节（`### 批次…` / `### 20xx…`）
 6. TO-TICKETS 历史归档索引行数 ≤ MAX_INDEX_ROWS
 7. 两文件无重复顶层（## ）标题（跳过代码块、忽略尾随空格）
 8. 脚注「当前最大 X-N」（维护说明/处置记录说明节内）与两文件表格行编号（含 +/ 简写）
@@ -63,7 +59,7 @@ _INDEX_SECTION_PREFIX = "## 已完成归档"
 _ARCHIVE_INDEX_SECTION = "## 历史归档索引"
 _MAINTENANCE_SECTIONS = ("## 维护说明", "## 处置记录说明")
 _TOP_HEADING = "## "
-_BATCH_SECTION_RE = re.compile(r"^### 20\d\d")
+_BATCH_SECTION_RE = re.compile(r"^###\s*(?:20\d\d|批次)")
 _INDEX_ROW_RE = re.compile(r"^\| \d+ \|")
 # 脚注/编号连字符可选：兼容带连字符（E-225 / TD-90）与无连字符（R64）两种编号风格
 _FOOTER_PATTERN = re.compile(r"当前最大 ([A-Za-z]+-?\d+)")
@@ -114,11 +110,6 @@ def _detect_prefix(td: str) -> str:
         if m:
             return m.group(1)
     return "E"
-
-
-def _is_simplified(td: str) -> bool:
-    """simplified = 无「技术债处置记录」台账节（B 简化结构）。"""
-    return _DISPOSAL_SECTION not in td
 
 
 def _section_end_line(lines: list[str], at: int, level: int) -> str | None:
@@ -396,7 +387,7 @@ def _check_no_full_batch_sections(text: str) -> list[str]:
     relics = [l for l in text.splitlines() if _BATCH_SECTION_RE.match(l)]
     if relics:
         return [
-            "TO-TICKETS 出现完整批次节，须折叠为索引行（每批一行）："
+            "TO-TICKETS 出现完整批次节，须折叠为每票一行索引（见 `DOCUMENTATION_STANDARDS.md` §2.5）："
             + "；".join(r.strip("# ").split("（")[0] for r in relics[:5])
         ]
     return []
@@ -442,7 +433,8 @@ def _check_duplicate_heads(text: str, label: str) -> list[str]:
 def _check_disposal_section_absent(text: str) -> list[str]:
     if _DISPOSAL_SECTION in text:
         return [
-            f"TECH_DEBT 出现「{_DISPOSAL_SECTION}」台账节——2026-08-31 简化后删除，处置详情只写 DEV_LOG"
+            f"TECH_DEBT 出现「{_DISPOSAL_SECTION}」台账节——处置详情只写 DEV_LOG"
+            "（历史处置记录已归档 `devlog/`，索引见 `devlog/INDEX.md`）"
         ]
     return []
 
@@ -494,16 +486,14 @@ def _check_footer_max(texts: list[str], footer_text: str, prefix: str) -> list[s
 def check_files(
     tech_debt: Path,
     tickets: Path,
-    mode: str | None = None,
     candidate_section: str = _CANDIDATE_SECTION,
     report: list[str] | None = None,
 ) -> list[str]:
     """对两文件执行全部清出规则检查，返回违规列表（空 = 合规）。
 
-    结构自适应：自动探测编号前缀；simplified/legacy 模式默认按「是否存在处置记录台账节」
-    自动判定，也可用 mode="simplified" / "legacy" 显式指定（测试/防护场景用显式，
-    避免「台账节重现」这类防护项自身翻转模式判定）。candidate_section 覆盖候选区节名
-    （conver mobile 用「候选区」）。
+    结构自适应：自动探测编号前缀。单一模式（无 legacy/simplified 双模式）：每次始终执行
+    「无处置记录台账节」「无完整批次节」，不按文档结构条件启用。
+    candidate_section 覆盖候选区节名（conver mobile 用「候选区」）。
 
     report（可选关键字参数）= **判定面（verdict ledger）**第二通道：每道检查一条
     「命中（布局 X，判据 Y）/ 跳过（原因）」，由各检查函数写入（与实际执行路径同源，
@@ -517,12 +507,8 @@ def check_files(
     td = tech_debt.read_text(encoding="utf-8")
     tk = tickets.read_text(encoding="utf-8")
     prefix = _detect_prefix(td)
-    simplified = (mode == "simplified") if mode else _is_simplified(td)
     violations: list[str] = []
-    ledger: list[str] = [
-        f"模式：{'simplified' if simplified else 'legacy'}"
-        f"（处置记录台账{'缺失' if simplified else '存在'}）"
-    ]
+    ledger: list[str] = ["模式：单一（无处置记录台账、已完成归档每票一行）"]
     if not td.strip():
         violations.append("TECH_DEBT.md 为空（应含候选区 / 复核关闭 / 维护说明）")
     if not tk.strip():
@@ -562,9 +548,11 @@ def check_files(
     if _ARCHIVE_INDEX_SECTION in tk:
         violations += _check_index_row_count(tk)
         ledger.append("历史归档索引上限：命中（历史归档索引节 ≤ 60 行）")
-    if simplified:
-        violations += _check_disposal_section_absent(td)
-        violations += _check_no_full_batch_sections(tk)
+    # 单一模式：防回流两项每次执行（不再由文档结构或 mode 参数条件启用）
+    violations += _check_disposal_section_absent(td)
+    ledger.append("处置记录台账节：命中（始终判定，禁止出现「## 技术债处置记录」）")
+    violations += _check_no_full_batch_sections(tk)
+    ledger.append("完整批次节：命中（始终判定，`### 批次` / `### 20xx` 须折叠为每票一行索引）")
     if report is not None:
         report.extend(ledger)
     return violations
@@ -607,6 +595,8 @@ def _self_test() -> int:
         ("表格列数异常", valid_td, valid_tk.replace(
             "| T-1 | 进行中 | 🔄 进行中 | 自检 | 自检 |",
             "| T-1 | 进行中 | 🔄 进行中 | 自检 |"), "格式异常"),
+        ("处置记录台账节重现", valid_td + "\n## 技术债处置记录\n", valid_tk, "台账节"),
+        ("完整批次节重现", valid_td, valid_tk + "\n### 批次 999（2026-01-01）\n", "完整批次节"),
     ]
     bad = 0
     for label, td, tk, want in cases:
@@ -623,7 +613,10 @@ def _self_test() -> int:
     if bad:
         print(f"自检失败 {bad} 项", file=sys.stderr)
         return 1
-    print(f"[OK] 自检通过：{len(cases)} 组（合规 + 候选区状态 / 活跃表状态 / 重复标题 / J1 / 列数异常）")
+    print(
+        f"[OK] 自检通过：{len(cases)} 组（合规 + 候选区状态 / 活跃表状态 / 重复标题 / J1 / "
+        "列数异常 / 处置记录台账节重现 / 完整批次节重现）"
+    )
     return 0
 
 
@@ -665,8 +658,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[pool-cleanup] {len(violations)} 项不通过：")
         for v in violations:
             print(f"  - {v}")
-        print("处置指引：候选区只留开放条目；处置详情写 DEV_LOG；归档每批一行入索引（≤60）；")
-        print("          表格行列数须与表头一致；脚注最大编号与全库一致；可 git commit --no-verify 临时绕过，但请随后补上。")
+        print("处置指引：候选区只留开放条目；不得留技术债处置记录台账节；处置详情写 DEV_LOG；")
+        print("          已完成归档每票一行索引（≤60）、不得留完整批次节；表格行列数须与表头一致；")
+        print("          脚注最大编号与全库一致；可 git commit --no-verify 临时绕过，但请随后补上。")
         return 1
     print("[pool-cleanup] OK：候选区 / 复核关闭 / 归档索引 / 脚注编号全部合规")
     print("[pool-cleanup] 判定面（verdict ledger）：")
