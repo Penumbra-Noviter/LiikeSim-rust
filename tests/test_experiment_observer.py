@@ -188,6 +188,28 @@ class TestServerHelpers(TestCase):
         with self.assertRaises(pr.SocketClosedError) as ctx:
             sv.start_with_retry(FakeSim(start_replies=[ConnectionError("首断")]), "n.xml", 0.1, retry=True)
         self.assertEqual(ctx.exception.details["attempts"], 1)
+    def test_server_process_exit_propagates_stop_failure(self) -> None:
+        class _DummyProc:
+            pid, returncode = 1, None
+            def poll(self): return None
+        def fake_stop(self):
+            self.port_released, self.stop_error = False, "模拟停服失败"
+            if self._log_fh is not None: self._log_fh.close(); self._log_fh = None
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for with_exc in (True, False):
+                states = iter([False, True, True])
+                with patch.object(sv.subprocess, "Popen", lambda *a, **k: _DummyProc()), \
+                        patch.object(sv, "_port_open", lambda port: next(states, True)), \
+                        patch.object(sv.ServerProcess, "_stop", fake_stop):
+                    srv = sv.ServerProcess(engine="test", port=7000, cwd=d / "c", log_path=d / "s.log",
+                                           cmd=["x"], env={}, ready_timeout_s=1.0, settle_s=0.0)
+                    with self.assertRaises(sv.ServerError) as ctx:
+                        with srv:
+                            if with_exc: raise RuntimeError("boom")
+                    self.assertIn("模拟停服失败", str(ctx.exception))
+                    if with_exc: self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
+                    else: self.assertIsNone(ctx.exception.__cause__)
     def test_server_process_lifecycle_busy_early_exit_and_timeout(self) -> None:
         with TemporaryDirectory() as tmp:
             d = Path(tmp); port = _free_port()
@@ -286,6 +308,22 @@ class TestObserver(TestCase):
             self.assertEqual(ob.load_run_record(out), rec)
             (out / "record.json").write_text(json.dumps(dict(raw, extra_field=1)), encoding="utf-8")
             with self.assertRaises(ValueError): ob.load_run_record(out)
+    def test_out_dir_guard_rejects_repo_root_and_ancestors(self) -> None:
+        profile, arm = self._base(); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
+        guarded = [ROOT / "net.xml", ROOT / "server_cwd", ROOT / "record.json"]
+        before = [p.exists() for p in guarded]
+        with self.assertRaises(ValueError):
+            ob.run_observation(profile, engine="rust", arm=arm, demand_variant=variant,
+                               out_dir=ROOT, port=7000, exe=Path("x"), repo_root=ROOT)
+        self.assertEqual([p.exists() for p in guarded], before)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"; root.mkdir()
+            for bad_dir in (root, root.parent, Path(tmp)):
+                with self.subTest(bad_dir=bad_dir), self.assertRaises(ValueError):
+                    ob._check_out_dir(bad_dir, root)
+            self.assertEqual(ob._check_out_dir(root / "runs" / "x", root)[0], (root / "runs" / "x").resolve())
+            self.assertEqual(ob._check_out_dir(Path(tmp) / "system-out", root)[0], (Path(tmp) / "system-out").resolve())
+            self.assertEqual(ob._check_out_dir(ROOT / "runs" / "x", None)[1], ROOT.resolve())
     def test_run_observation_rejects_overwrite_and_bad_engine(self) -> None:
         profile, arm = self._base(); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
         with TemporaryDirectory() as tmp:

@@ -124,10 +124,18 @@ class ServerProcess:
         if proc is not None and not self.port_released:
             self.port_released = _wait_port(self.port, False, PORT_FREE_TIMEOUT_S)
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        """退出时停服并再确认端口释放；无活动异常却未释放端口时报 ServerError。"""
+        """退出时停服并校验停净；停服失败（stop_error/端口未释放）一律抛 ServerError。
+
+        有活动异常时抛 `ServerError(...) from exc` 保留原异常为 `__cause__`，避免停服失败被静默吞掉。
+        """
         self._stop()
-        if exc_type is None and not self.port_released:
-            raise ServerError(f"{self.engine} 端口 {self.port} 停止后仍被占用（>{PORT_FREE_TIMEOUT_S}s）")
+        problems: list[str] = []
+        if self.stop_error: problems.append(f"停服错误: {self.stop_error}")
+        if not self.port_released: problems.append(f"端口 {self.port} 停止后仍被占用（>{PORT_FREE_TIMEOUT_S}s）")
+        if problems:
+            message = f"{self.engine} 服务未停净（{'；'.join(problems)}）"
+            if exc is not None: raise ServerError(message) from exc
+            raise ServerError(message)
         return False
     def is_running(self) -> bool:
         """进程是否仍在运行。"""
