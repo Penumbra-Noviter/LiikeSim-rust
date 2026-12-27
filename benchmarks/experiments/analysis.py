@@ -458,9 +458,15 @@ def _check_g4(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any)
 def _zone_info(run: dict[str, Any]) -> tuple[float | None, int | None]:
     """读取控制区均速与样本数（优先 zone_mean_speed_ms，回退 time_weighted 分层）。"""
     entry = run["metrics"].get("zone_mean_speed_ms")
-    if isinstance(entry, Mapping) and _finite(entry.get("value")) and _nonneg_int(entry.get("zone_samples")): return float(entry["value"]), entry["zone_samples"]
+    if isinstance(entry, Mapping) and _finite(entry.get("value")) and _nonneg_int(entry.get("zone_samples")):
+        return float(entry["value"]), entry["zone_samples"]
     tw = run["metrics"].get("time_weighted_mean_speed_ms")
-    if isinstance(tw, Mapping) and _finite(tw.get("by_zone")) and _nonneg_int(tw.get("by_zone_samples", tw.get("zone_samples"))): return float(tw["by_zone"]), tw.get("by_zone_samples", tw.get("zone_samples"))
+    if (
+        isinstance(tw, Mapping)
+        and _finite(tw.get("by_zone"))
+        and _nonneg_int(tw.get("by_zone_samples", tw.get("zone_samples")))
+    ):
+        return float(tw["by_zone"]), tw.get("by_zone_samples", tw.get("zone_samples"))
     return None, None
 
 
@@ -468,183 +474,399 @@ def _check_g5(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any)
     """G5 控制可观测：setRsuSpeedLimit 全成功；每需求每引擎 zone(fixed-60) < zone(fixed-108) 严格。"""
     active = [r for r in runs if not r["superseded"]]
     for run in active:
-        if run["gate_inputs"].get("limit_set_ok") is not True: fail(run["demand_id"], f"G5 [{_tag(run)}] setRsuSpeedLimit 未成功")
-    arms = list(profile.arms); arm60 = next((a for a in arms if a.id == "fixed-60"), None) or next((a for a in arms if abs(float(a.limit_kmh) - 60.0) < 1e-9), None); arm108 = next((a for a in arms if a.id == "fixed-108"), None) or next((a for a in arms if abs(float(a.limit_kmh) - 108.0) < 1e-9), None)
+        if run["gate_inputs"].get("limit_set_ok") is not True:
+            fail(run["demand_id"], f"G5 [{_tag(run)}] setRsuSpeedLimit 未成功")
+    arms = list(profile.arms)
+    arm60 = next((a for a in arms if a.id == "fixed-60"), None) or next(
+        (a for a in arms if abs(float(a.limit_kmh) - 60.0) < 1e-9), None
+    )
+    arm108 = next((a for a in arms if a.id == "fixed-108"), None) or next(
+        (a for a in arms if abs(float(a.limit_kmh) - 108.0) < 1e-9), None
+    )
     for demand in profile.demands:
         did = str(demand.get("id"))
         for eng in ("rust", "java"):
-            means: dict[str, float | None] = {}; arm_failed = False
+            means: dict[str, float | None] = {}
+            arm_failed = False
             for arm, label in ((arm60, "fixed-60"), (arm108, "fixed-108")):
-                if arm is None: fail(did, f"G5 缺少 {label} 臂"); arm_failed = True; means[label] = None; continue
-                group = [r for r in active if not r["rerun"] and r["engine"] == eng and r["demand_id"] == did and r["arm_id"] == arm.id]
-                if not group: fail(did, f"G5 [{eng}/{did}/{label}] 缺少运行，无法校验控制区均速"); arm_failed = True; means[label] = None; continue
+                if arm is None:
+                    fail(did, f"G5 缺少 {label} 臂")
+                    arm_failed = True
+                    means[label] = None
+                    continue
+                group = [
+                    r
+                    for r in active
+                    if not r["rerun"] and r["engine"] == eng and r["demand_id"] == did and r["arm_id"] == arm.id
+                ]
+                if not group:
+                    fail(did, f"G5 [{eng}/{did}/{label}] 缺少运行，无法校验控制区均速")
+                    arm_failed = True
+                    means[label] = None
+                    continue
                 zone_means = []
                 for run in group:
                     val, n = _zone_info(run)
-                    if val is None or not n: fail(did, f"G5 [{_tag(run)}] {label} 控制区样本数/均速不可用: n={n!r}, mean={val!r}"); arm_failed = True
-                    else: zone_means.append(val)
+                    if val is None or not n:
+                        fail(did, f"G5 [{_tag(run)}] {label} 控制区样本数/均速不可用: n={n!r}, mean={val!r}")
+                        arm_failed = True
+                    else:
+                        zone_means.append(val)
                 means[label] = (sum(zone_means) / len(zone_means)) if zone_means else None
-            if arm_failed or means["fixed-60"] is None or means["fixed-108"] is None: continue
-            if not (means["fixed-60"] < means["fixed-108"]): fail(did, f"G5 [{eng}/{did}] 控制区均速 fixed-60={means['fixed-60']:.6g} 未严格小于 fixed-108={means['fixed-108']:.6g}")
+            if arm_failed or means["fixed-60"] is None or means["fixed-108"] is None:
+                continue
+            if not (means["fixed-60"] < means["fixed-108"]):
+                fail(
+                    did,
+                    f"G5 [{eng}/{did}] 控制区均速 fixed-60={means['fixed-60']:.6g} 未严格小于 fixed-108={means['fixed-108']:.6g}",
+                )
 
 
 def _check_g6(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any) -> None:
     """G6 指标可用（全局）：四路段出口列表结构可读、主/辅指标有限、不得静默替代主指标。"""
     active = [r for r in runs if not r["superseded"]]
-    if not active: fail(None, "G6 没有运行记录可校验指标可用性"); return
+    if not active:
+        fail(None, "G6 没有运行记录可校验指标可用性")
+        return
     observe_edges = tuple(int(e) for e in profile.network.observe_edges)
     for run in active:
-        tag = _tag(run); counts = run["gate_inputs"].get("per_edge_exit_counts", run["ledger"].get("per_edge_exit_counts")); details = run["ledger"].get("per_edge_exit_details", run["gate_inputs"].get("per_edge_exit_details"))
-        if not isinstance(counts, Mapping) or not isinstance(details, Mapping): fail(run["demand_id"], f"G6 [{tag}] 缺少四路段出口列表结构")
+        tag = _tag(run)
+        counts = run["gate_inputs"].get("per_edge_exit_counts", run["ledger"].get("per_edge_exit_counts"))
+        details = run["ledger"].get("per_edge_exit_details", run["gate_inputs"].get("per_edge_exit_details"))
+        if not isinstance(counts, Mapping) or not isinstance(details, Mapping):
+            fail(run["demand_id"], f"G6 [{tag}] 缺少四路段出口列表结构")
         else:
             for edge in observe_edges:
-                key = str(edge); det = details.get(key)
-                if not isinstance(det, Mapping) or det.get("ok") is not True or not _nonneg_int(counts.get(key)) or not _finite(det.get("duration_sum_s")): fail(run["demand_id"], f"G6 [{tag}] 路段 {edge} timeExitVehicleTravelTimeList 不可读/结构非法")
+                key = str(edge)
+                det = details.get(key)
+                if (
+                    not isinstance(det, Mapping)
+                    or det.get("ok") is not True
+                    or not _nonneg_int(counts.get(key))
+                    or not _finite(det.get("duration_sum_s"))
+                ):
+                    fail(run["demand_id"], f"G6 [{tag}] 路段 {edge} timeExitVehicleTravelTimeList 不可读/结构非法")
         for mid in _PRIMARY_IDS:
             entry = _metric_entry(run, mid)
-            if entry is None: fail(run["demand_id"], f"G6 [{tag}] 缺少主指标 {mid}（不得静默替代）"); continue
+            if entry is None:
+                fail(run["demand_id"], f"G6 [{tag}] 缺少主指标 {mid}（不得静默替代）")
+                continue
             val = entry.get("value")
-            if mid == "vehicle_conservation" and not isinstance(val, bool): fail(run["demand_id"], f"G6 [{tag}] 主指标 {mid} 非布尔: {val!r}")
-            elif mid != "vehicle_conservation" and not _finite(val): fail(run["demand_id"], f"G6 [{tag}] 主指标 {mid} 缺失/非有限: {val!r}")
-        zone = _metric_entry(run, "zone_mean_speed_ms"); zval = zone.get("value") if zone is not None else None
-        if not _finite(zval): fail(run["demand_id"], f"G6 [{tag}] 辅助指标 zone_mean_speed_ms 缺失/非有限: {zval!r}")
+            if mid == "vehicle_conservation" and not isinstance(val, bool):
+                fail(run["demand_id"], f"G6 [{tag}] 主指标 {mid} 非布尔: {val!r}")
+            elif mid != "vehicle_conservation" and not _finite(val):
+                fail(run["demand_id"], f"G6 [{tag}] 主指标 {mid} 缺失/非有限: {val!r}")
+        zone = _metric_entry(run, "zone_mean_speed_ms")
+        zval = zone.get("value") if zone is not None else None
+        if not _finite(zval):
+            fail(run["demand_id"], f"G6 [{tag}] 辅助指标 zone_mean_speed_ms 缺失/非有限: {zval!r}")
 
 
 def _check_g7(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any) -> None:
     """G7 Rust 确定性：预注册复现单元首跑与额外复跑逐位一致（零容差）；缺失复跑即失败。"""
-    repro = profile.runs.reproducibility if isinstance(profile.runs.reproducibility, Mapping) else {}; cell, seed = repro.get("cell"), repro.get("seed", "default")
+    repro = profile.runs.reproducibility if isinstance(profile.runs.reproducibility, Mapping) else {}
+    cell, seed = repro.get("cell"), repro.get("seed", "default")
     if not (isinstance(cell, (list, tuple)) and len(cell) == 2):
-        prim = _primary_demand_ids(profile); did = prim[0] if prim else (str(profile.demands[0].get("id")) if profile.demands else ""); cell = [did, next((a.id for a in profile.arms if a.reference), profile.arms[0].id if profile.arms else "")]
-    did, aid, seed = str(cell[0]), str(cell[1]), str(seed); group = [r for r in runs if not r["superseded"] and r["engine"] == "rust" and r["demand_id"] == did and r["arm_id"] == aid and r["seed"] == seed]; initial, reruns = [r for r in group if not r["rerun"]], [r for r in group if r["rerun"]]
-    if len(initial) != 1: fail(did, f"G7 复现单元 {did}×{aid} seed={seed} 首次运行应恰 1 次，实际 {len(initial)}"); return
-    if len(reruns) != 1: fail(did, f"G7 复现单元 {did}×{aid} seed={seed} 额外复跑应恰 1 次，实际 {len(reruns)}（缺失无法判定）"); return
-    first, again = initial[0], reruns[0]; diffs: list[str] = []
+        prim = _primary_demand_ids(profile)
+        did = prim[0] if prim else (str(profile.demands[0].get("id")) if profile.demands else "")
+        cell = [did, next((a.id for a in profile.arms if a.reference), profile.arms[0].id if profile.arms else "")]
+    did, aid, seed = str(cell[0]), str(cell[1]), str(seed)
+    group = [
+        r
+        for r in runs
+        if not r["superseded"]
+        and r["engine"] == "rust"
+        and r["demand_id"] == did
+        and r["arm_id"] == aid
+        and r["seed"] == seed
+    ]
+    initial, reruns = [r for r in group if not r["rerun"]], [r for r in group if r["rerun"]]
+    if len(initial) != 1:
+        fail(did, f"G7 复现单元 {did}×{aid} seed={seed} 首次运行应恰 1 次，实际 {len(initial)}")
+        return
+    if len(reruns) != 1:
+        fail(did, f"G7 复现单元 {did}×{aid} seed={seed} 额外复跑应恰 1 次，实际 {len(reruns)}（缺失无法判定）")
+        return
+    first, again = initial[0], reruns[0]
+    diffs: list[str] = []
     for mid in list(_PRIMARY_IDS) + ["zone_mean_speed_ms"]:
-        va, vb = _metric_value(first, mid, mid == "vehicle_conservation"), _metric_value(again, mid, mid == "vehicle_conservation"); same = (isinstance(va, bool) and isinstance(vb, bool) and va == vb) if isinstance(va, bool) or isinstance(vb, bool) else (va is not None and vb is not None and va == vb)
-        if not same: diffs.append(f"{mid}: {va!r} != {vb!r}")
+        va, vb = (
+            _metric_value(first, mid, mid == "vehicle_conservation"),
+            _metric_value(again, mid, mid == "vehicle_conservation"),
+        )
+        same = (
+            (isinstance(va, bool) and isinstance(vb, bool) and va == vb)
+            if isinstance(va, bool) or isinstance(vb, bool)
+            else (va is not None and vb is not None and va == vb)
+        )
+        if not same:
+            diffs.append(f"{mid}: {va!r} != {vb!r}")
     for key in ("exits", "present_end", "per_window_exits", "last_exit_tick"):
-        va, vb = first["ledger"].get(key, first["gate_inputs"].get(key)), again["ledger"].get(key, again["gate_inputs"].get(key))
-        if va != vb: diffs.append(f"ledger.{key}: {va!r} != {vb!r}")
-    if diffs: fail(did, f"G7 Rust 确定性失败 ({did}×{aid} seed={seed}): " + "; ".join(diffs))
+        va, vb = (
+            first["ledger"].get(key, first["gate_inputs"].get(key)),
+            again["ledger"].get(key, again["gate_inputs"].get(key)),
+        )
+        if va != vb:
+            diffs.append(f"ledger.{key}: {va!r} != {vb!r}")
+    if diffs:
+        fail(did, f"G7 Rust 确定性失败 ({did}×{aid} seed={seed}): " + "; ".join(diffs))
 
 
 def _check_g8(profile: ExperimentProfile, preregistration: Any, fingerprints: Any, fail: Any) -> None:
     """G8 预注册前置：校验冻结内容摘要及与 profile 一致性；篡改/不一致即失败。"""
-    if preregistration is None: return
-    fp = fingerprints if isinstance(fingerprints, Mapping) else {}; expected = fp.get("preregistration_sha256")
-    if expected is None and isinstance(fp.get("preregistration"), str): expected = fp.get("preregistration")
-    if expected is None and isinstance(fp.get("preregistration"), Mapping): expected = fp["preregistration"].get("sha256")
-    if expected is not None and not _valid_hash(expected): fail(None, f"G8 fingerprints preregistration_sha256 非法: {expected!r}")
+    if preregistration is None:
+        return
+    fp = fingerprints if isinstance(fingerprints, Mapping) else {}
+    expected = fp.get("preregistration_sha256")
+    if expected is None and isinstance(fp.get("preregistration"), str):
+        expected = fp.get("preregistration")
+    if expected is None and isinstance(fp.get("preregistration"), Mapping):
+        expected = fp["preregistration"].get("sha256")
+    if expected is not None and not _valid_hash(expected):
+        fail(None, f"G8 fingerprints preregistration_sha256 非法: {expected!r}")
     if isinstance(preregistration, str):
-        if _valid_hash(preregistration): actual = preregistration
+        if _valid_hash(preregistration):
+            actual = preregistration
         else:
-            try: actual = _canonical_sha256(json.loads(preregistration))
-            except ValueError: fail(None, "G8 preregistration 字符串既非 SHA-256 也非合法 JSON"); return
+            try:
+                actual = _canonical_sha256(json.loads(preregistration))
+            except ValueError:
+                fail(None, "G8 preregistration 字符串既非 SHA-256 也非合法 JSON")
+                return
     elif isinstance(preregistration, Mapping):
-        actual = _canonical_sha256(preregistration); net = preregistration.get("network")
+        actual = _canonical_sha256(preregistration)
+        net = preregistration.get("network")
         if isinstance(net, Mapping):
-            for key, exp in (("sha256_file", profile.network.sha256_wrapper), ("sha256_decoded_xml", profile.network.sha256_decoded)):
-                if key in net and net.get(key) != exp: fail(None, f"G8 预注册 network.{key} 与 profile 不一致")
-        for field, profile_ids in (("arms", sorted(str(a.id) for a in profile.arms)), ("demands", sorted(str(d.get("id")) for d in profile.demands))):
+            for key, exp in (
+                ("sha256_file", profile.network.sha256_wrapper),
+                ("sha256_decoded_xml", profile.network.sha256_decoded),
+            ):
+                if key in net and net.get(key) != exp:
+                    fail(None, f"G8 预注册 network.{key} 与 profile 不一致")
+        for field, profile_ids in (
+            ("arms", sorted(str(a.id) for a in profile.arms)),
+            ("demands", sorted(str(d.get("id")) for d in profile.demands)),
+        ):
             raw = preregistration.get(field)
             if isinstance(raw, list):
                 ids = sorted(str(x.get("id")) for x in raw if isinstance(x, Mapping))
-                if ids != profile_ids: fail(None, f"G8 预注册 {field} 与 profile 不一致: {ids} != {profile_ids}")
-        prereg_demands = preregistration.get("demands"); profile_map = {str(d.get("id")): d for d in profile.demands}
+                if ids != profile_ids:
+                    fail(None, f"G8 预注册 {field} 与 profile 不一致: {ids} != {profile_ids}")
+        prereg_demands = preregistration.get("demands")
+        profile_map = {str(d.get("id")): d for d in profile.demands}
         if isinstance(prereg_demands, list):
             for pd in prereg_demands:
-                if not isinstance(pd, Mapping): continue
-                did = str(pd.get("id")); prof = profile_map.get(did)
-                if prof is None: continue
+                if not isinstance(pd, Mapping):
+                    continue
+                did = str(pd.get("id"))
+                prof = profile_map.get(did)
+                if prof is None:
+                    continue
                 for key in ("pct", "end_policy", "primary", "max_ticks"):
-                    if key in pd and pd.get(key) != prof.get(key): fail(None, f"G8 预注册 demand {did}.{key} 与 profile 不一致: {pd.get(key)!r} != {prof.get(key)!r}")
-                for kind, keys in (("volumes", ("volumes",)), ("wrapper", ("wrapper_sha256", "sha256_wrapper")), ("decoded", ("sha256_decoded", "sha256_decoded_xml"))):
+                    if key in pd and pd.get(key) != prof.get(key):
+                        fail(
+                            None,
+                            f"G8 预注册 demand {did}.{key} 与 profile 不一致: {pd.get(key)!r} != {prof.get(key)!r}",
+                        )
+                for kind, keys in (
+                    ("volumes", ("volumes",)),
+                    ("wrapper", ("wrapper_sha256", "sha256_wrapper")),
+                    ("decoded", ("sha256_decoded", "sha256_decoded_xml")),
+                ):
                     pv = next((pd[k] for k in keys if k in pd and pd[k] is not None), None)
-                    if pv is None: continue
+                    if pv is None:
+                        continue
                     qv = next((prof[k] for k in keys if k in prof and prof[k] is not None), None)
                     if kind == "volumes":
-                        norm_p = {str(k): v for k, v in pv.items()} if isinstance(pv, Mapping) else pv; norm_q = {str(k): v for k, v in qv.items()} if isinstance(qv, Mapping) else qv
-                        if norm_p != norm_q: fail(None, f"G8 预注册 demand {did}.volumes 与 profile 不一致: {pv!r} != {qv!r}")
-                    elif qv != pv: fail(None, f"G8 预注册 demand {did}.{kind} 哈希与 profile 不一致: {pv!r} != {qv!r}")
-                if "max_s" in pd and (not _finite(pd.get("max_s")) or not _finite(prof.get("max_s")) or abs(float(pd["max_s"]) - float(prof["max_s"])) > 1e-9): fail(None, f"G8 预注册 demand {did}.max_s 与 profile 不一致: {pd.get('max_s')!r} != {prof.get('max_s')!r}")
+                        norm_p = {str(k): v for k, v in pv.items()} if isinstance(pv, Mapping) else pv
+                        norm_q = {str(k): v for k, v in qv.items()} if isinstance(qv, Mapping) else qv
+                        if norm_p != norm_q:
+                            fail(None, f"G8 预注册 demand {did}.volumes 与 profile 不一致: {pv!r} != {qv!r}")
+                    elif qv != pv:
+                        fail(None, f"G8 预注册 demand {did}.{kind} 哈希与 profile 不一致: {pv!r} != {qv!r}")
+                if "max_s" in pd and (
+                    not _finite(pd.get("max_s"))
+                    or not _finite(prof.get("max_s"))
+                    or abs(float(pd["max_s"]) - float(prof["max_s"])) > 1e-9
+                ):
+                    fail(
+                        None,
+                        f"G8 预注册 demand {did}.max_s 与 profile 不一致: {pd.get('max_s')!r} != {prof.get('max_s')!r}",
+                    )
         timing = preregistration.get("timing")
         if isinstance(timing, Mapping):
-            if "tick_s" in timing and (not _finite(timing.get("tick_s")) or abs(float(timing["tick_s"]) - float(profile.timing.tick_s)) > 1e-9): fail(None, f"G8 预注册 timing.tick_s 与 profile 不一致: {timing.get('tick_s')!r}")
-            if "total_ticks" in timing and timing.get("total_ticks") != profile.timing.total_ticks: fail(None, f"G8 预注册 timing.total_ticks 与 profile 不一致: {timing.get('total_ticks')!r}")
-    else: fail(None, "G8 preregistration 类型非法（需对象/摘要字符串/null）"); return
-    if expected is not None and _valid_hash(expected) and expected != actual: fail(None, f"G8 预注册摘要不一致: 期望 {expected}，实际 {actual}")
+            if "tick_s" in timing and (
+                not _finite(timing.get("tick_s")) or abs(float(timing["tick_s"]) - float(profile.timing.tick_s)) > 1e-9
+            ):
+                fail(None, f"G8 预注册 timing.tick_s 与 profile 不一致: {timing.get('tick_s')!r}")
+            if "total_ticks" in timing and timing.get("total_ticks") != profile.timing.total_ticks:
+                fail(None, f"G8 预注册 timing.total_ticks 与 profile 不一致: {timing.get('total_ticks')!r}")
+    else:
+        fail(None, "G8 preregistration 类型非法（需对象/摘要字符串/null）")
+        return
+    if expected is not None and _valid_hash(expected) and expected != actual:
+        fail(None, f"G8 预注册摘要不一致: 期望 {expected}，实际 {actual}")
 
 
-def _evaluate_normalized(runs: list[dict[str, Any]], profile: ExperimentProfile, *, preregistration: Any = None, fingerprints: Any = None) -> dict[str, Any]:
+def _evaluate_normalized(
+    runs: list[dict[str, Any]], profile: ExperimentProfile, *, preregistration: Any = None, fingerprints: Any = None
+) -> dict[str, Any]:
     """在规范化 runs 上执行 G1–G8，生成 gates/per_demand/D_valid/overall_invalid。"""
-    demand_ids = [str(d.get("id")) for d in profile.demands]; primary_ids = set(_primary_demand_ids(profile)); reasons: dict[str, list[str]] = {d: [] for d in demand_ids}; extra_global: list[str] = []; gate_failures: dict[str, list[str]] = {gid: [] for gid in _SCOPES}; current = {"gid": "G1"}
+    demand_ids = [str(d.get("id")) for d in profile.demands]
+    primary_ids = set(_primary_demand_ids(profile))
+    reasons: dict[str, list[str]] = {d: [] for d in demand_ids}
+    extra_global: list[str] = []
+    gate_failures: dict[str, list[str]] = {gid: [] for gid in _SCOPES}
+    current = {"gid": "G1"}
+
     def fail(did: Any, msg: str) -> None:
         """记录门禁失败：归属需求；未知需求/全局归 extra_global。"""
         gate_failures[current["gid"]].append(msg)
-        if isinstance(did, str) and did in reasons: reasons[did].append(msg)
-        else: extra_global.append(msg)
-    for gid, fn in (("G1", lambda: _check_g1(runs, profile, fingerprints, fail)), ("G2", lambda: _check_g2(runs, profile, fail)), ("G3", lambda: _check_g3(runs, fail)), ("G4", lambda: _check_g4(runs, profile, fail)), ("G5", lambda: _check_g5(runs, profile, fail)), ("G6", lambda: _check_g6(runs, profile, fail)), ("G7", lambda: _check_g7(runs, profile, fail)), ("G8", lambda: _check_g8(profile, preregistration, fingerprints, fail))):
-        current["gid"] = gid; fn()
-    gates = {gid: {"ok": not gate_failures[gid], "failures": gate_failures[gid], "scope": _SCOPES[gid]} for gid in _SCOPES}; per_demand = {did: {"valid": not reasons[did], "demand_invalid": bool(reasons[did]) and did not in primary_ids, "reasons": reasons[did]} for did in demand_ids}; invalid_reasons: list[str] = []
-    for gid in ("G1", "G6", "G7", "G8"): invalid_reasons.extend(gates[gid]["failures"])
+        if isinstance(did, str) and did in reasons:
+            reasons[did].append(msg)
+        else:
+            extra_global.append(msg)
+
+    for gid, fn in (
+        ("G1", lambda: _check_g1(runs, profile, fingerprints, fail)),
+        ("G2", lambda: _check_g2(runs, profile, fail)),
+        ("G3", lambda: _check_g3(runs, fail)),
+        ("G4", lambda: _check_g4(runs, profile, fail)),
+        ("G5", lambda: _check_g5(runs, profile, fail)),
+        ("G6", lambda: _check_g6(runs, profile, fail)),
+        ("G7", lambda: _check_g7(runs, profile, fail)),
+        ("G8", lambda: _check_g8(profile, preregistration, fingerprints, fail)),
+    ):
+        current["gid"] = gid
+        fn()
+    gates = {
+        gid: {"ok": not gate_failures[gid], "failures": gate_failures[gid], "scope": _SCOPES[gid]} for gid in _SCOPES
+    }
+    per_demand = {
+        did: {
+            "valid": not reasons[did],
+            "demand_invalid": bool(reasons[did]) and did not in primary_ids,
+            "reasons": reasons[did],
+        }
+        for did in demand_ids
+    }
+    invalid_reasons: list[str] = []
+    for gid in ("G1", "G6", "G7", "G8"):
+        invalid_reasons.extend(gates[gid]["failures"])
     for did in primary_ids:
-        if did in per_demand: invalid_reasons.extend(per_demand[did]["reasons"])
-    invalid_reasons = list(dict.fromkeys(invalid_reasons + extra_global)); return {"gates": gates, "per_demand": per_demand, "D_valid": [d for d in demand_ids if per_demand[d]["valid"]], "overall_invalid": bool(invalid_reasons), "invalid_reasons": invalid_reasons}
+        if did in per_demand:
+            invalid_reasons.extend(per_demand[did]["reasons"])
+    invalid_reasons = list(dict.fromkeys(invalid_reasons + extra_global))
+    return {
+        "gates": gates,
+        "per_demand": per_demand,
+        "D_valid": [d for d in demand_ids if per_demand[d]["valid"]],
+        "overall_invalid": bool(invalid_reasons),
+        "invalid_reasons": invalid_reasons,
+    }
 
 
-def evaluate_gates(runs: Any, profile: ExperimentProfile, *, preregistration: Any = None, fingerprints: Any = None) -> dict[str, Any]:
+def evaluate_gates(
+    runs: Any, profile: ExperimentProfile, *, preregistration: Any = None, fingerprints: Any = None
+) -> dict[str, Any]:
     """执行 G1–G8 门禁（v1 §5 + v2 扩展），返回 gates/per_demand/D_valid/overall_invalid。
     输入可为 RunRecord/dict 或含 metrics_result/metrics 的运行条目；缺失/重复/NaN/格式异常记失败不崩溃。; G1/G6/G7/G8 失败或主需求（v2 primary=True / v1 original_wrapper_bytes=True）任一失败 ⇒ overall_invalid；; 辅助需求失败 ⇒ demand_invalid 并从 D_valid 排除。
     """
-    return _evaluate_normalized(_normalize_runs(runs, profile), profile, preregistration=preregistration, fingerprints=fingerprints)
+    return _evaluate_normalized(
+        _normalize_runs(runs, profile), profile, preregistration=preregistration, fingerprints=fingerprints
+    )
 
 
 def rust_effect_resolved(diffs: Sequence[float]) -> str:
     """Rust 配对差判定：diff=M(v1)-M(v2) 恰 3 种子且严格同号才 resolved，否则 undetermined。
     全 <0 ⇒ v1_faster；全 >0 ⇒ v2_faster；长度不足/含 0/非有限/混合符号 ⇒ undetermined。
     """
-    try: items = list(diffs)
-    except TypeError: return "undetermined"
-    if len(items) != 3 or any(not _finite(x) for x in items): return "undetermined"
-    return "v1_faster" if all(float(x) < 0 for x in items) else "v2_faster" if all(float(x) > 0 for x in items) else "undetermined"
+    try:
+        items = list(diffs)
+    except TypeError:
+        return "undetermined"
+    if len(items) != 3 or any(not _finite(x) for x in items):
+        return "undetermined"
+    return (
+        "v1_faster"
+        if all(float(x) < 0 for x in items)
+        else "v2_faster"
+        if all(float(x) > 0 for x in items)
+        else "undetermined"
+    )
 
 
 def _betacf(a: float, b: float, x: float) -> float:
     """Lentz 连分式计算不完全 Beta 连分式。"""
-    qab, qap, qam = a + b, a + 1.0, a - 1.0; c = 1.0; d = 1.0 - qab * x / qap; d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300); h = d
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300)
+    h = d
     for m in range(1, 201):
-        m2 = 2 * m; aa = m * (b - m) * x / ((qam + m2) * (a + m2)); d = 1.0 + aa * d; d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300); c = 1.0 + aa / c; c = c if abs(c) >= 1e-300 else 1e-300; h *= d * c; aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2)); d = 1.0 + aa * d; d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300); c = 1.0 + aa / c; c = c if abs(c) >= 1e-300 else 1e-300; delta = d * c; h *= delta
-        if abs(delta - 1.0) < 3e-14: break
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300)
+        c = 1.0 + aa / c
+        c = c if abs(c) >= 1e-300 else 1e-300
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) >= 1e-300 else 1e-300)
+        c = 1.0 + aa / c
+        c = c if abs(c) >= 1e-300 else 1e-300
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 3e-14:
+            break
     return h
 
 
 def _betainc(a: float, b: float, x: float) -> float:
     """正则化不完全 Beta 函数 I_x(a,b)。"""
-    if x <= 0.0: return 0.0
-    if x >= 1.0: return 1.0
-    front = math.exp(a * math.log(x) + b * math.log1p(-x) - math.lgamma(a) - math.lgamma(b) + math.lgamma(a + b)); return (front * _betacf(a, b, x) / a) if x < (a + 1.0) / (a + b + 2.0) else (1.0 - front * _betacf(b, a, 1.0 - x) / b)
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    front = math.exp(a * math.log(x) + b * math.log1p(-x) - math.lgamma(a) - math.lgamma(b) + math.lgamma(a + b))
+    return (
+        (front * _betacf(a, b, x) / a) if x < (a + 1.0) / (a + b + 2.0) else (1.0 - front * _betacf(b, a, 1.0 - x) / b)
+    )
 
 
 def _t_critical_95(df: float) -> float:
     """双侧 95% Student t 临界值 t_{0.975,df}：解 I_{df/(df+t^2)}(df/2,1/2)=0.05（二分）。"""
-    if not _finite(df) or float(df) <= 0: raise ValueError(f"自由度必须为正有限数: {df!r}")
-    def tail(t: float) -> float: return _betainc(df / 2.0, 0.5, df / (df + t * t))
+    if not _finite(df) or float(df) <= 0:
+        raise ValueError(f"自由度必须为正有限数: {df!r}")
+
+    def tail(t: float) -> float:
+        return _betainc(df / 2.0, 0.5, df / (df + t * t))
+
     lo, hi = 0.0, 1.0
-    while tail(hi) > 0.05: hi *= 2.0
+    while tail(hi) > 0.05:
+        hi *= 2.0
     for _ in range(100):
         mid = 0.5 * (lo + hi)
-        if tail(mid) > 0.05: lo = mid
-        else: hi = mid
+        if tail(mid) > 0.05:
+            lo = mid
+        else:
+            hi = mid
     return 0.5 * (lo + hi)
 
 
 def _sample_list(values: Any, name: str) -> list[float]:
     """校验数值序列（n>=2 且全部有限），否则抛 ValueError。"""
-    if isinstance(values, (str, bytes)): raise ValueError(f"{name} 必须是数值序列")
-    try: items = list(values)
-    except TypeError as exc: raise ValueError(f"{name} 必须是数值序列") from exc
-    if len(items) < 2: raise ValueError(f"{name} 至少需要 2 个样本")
-    if any(not _finite(x) for x in items): raise ValueError(f"{name} 含非有限值或非数值")
+    if isinstance(values, (str, bytes)):
+        raise ValueError(f"{name} 必须是数值序列")
+    try:
+        items = list(values)
+    except TypeError as exc:
+        raise ValueError(f"{name} 必须是数值序列") from exc
+    if len(items) < 2:
+        raise ValueError(f"{name} 至少需要 2 个样本")
+    if any(not _finite(x) for x in items):
+        raise ValueError(f"{name} 含非有限值或非数值")
     return [float(x) for x in items]
 
 
@@ -652,28 +874,61 @@ def welch_ci_95(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
     """双样本 Welch 95% t 区间（diff=mean(a)-mean(b)，Welch–Satterthwaite 自由度）。
     se=sqrt(var_a/n_a+var_b/n_b)（ddof=1）；df=(var_a/n_a+var_b/n_b)^2 / [(var_a/n_a)^2/(n_a-1)+(var_b/n_b)^2/(n_b-1)]；; CI=diff±t_{0.975,df}*se；两组方差均 0 时 df=n_a+n_b-2、se=0、区间退化 [diff,diff]，一组方差 0 公式仍有限。; 非有限/非数值或 n<2 抛 ValueError。
     """
-    aa, bb = _sample_list(a, "a"), _sample_list(b, "b"); na, nb = len(aa), len(bb); mean_a, mean_b = sum(aa) / na, sum(bb) / nb; var_a = sum((x - mean_a) ** 2 for x in aa) / (na - 1); var_b = sum((x - mean_b) ** 2 for x in bb) / (nb - 1); se_a, se_b = var_a / na, var_b / nb; se = math.sqrt(se_a + se_b); denom = (se_a ** 2) / (na - 1) + (se_b ** 2) / (nb - 1); df = ((se_a + se_b) ** 2) / denom if denom > 0 else float(na + nb - 2); t_critical = _t_critical_95(df); diff = mean_a - mean_b; half = t_critical * se; return {"ok": True, "mean_a": mean_a, "mean_b": mean_b, "diff": diff, "var_a": var_a, "var_b": var_b, "se": se, "df": df, "t_critical": t_critical, "ci_low": diff - half, "ci_high": diff + half}
+    aa, bb = _sample_list(a, "a"), _sample_list(b, "b")
+    na, nb = len(aa), len(bb)
+    mean_a, mean_b = sum(aa) / na, sum(bb) / nb
+    var_a = sum((x - mean_a) ** 2 for x in aa) / (na - 1)
+    var_b = sum((x - mean_b) ** 2 for x in bb) / (nb - 1)
+    se_a, se_b = var_a / na, var_b / nb
+    se = math.sqrt(se_a + se_b)
+    denom = (se_a**2) / (na - 1) + (se_b**2) / (nb - 1)
+    df = ((se_a + se_b) ** 2) / denom if denom > 0 else float(na + nb - 2)
+    t_critical = _t_critical_95(df)
+    diff = mean_a - mean_b
+    half = t_critical * se
+    return {
+        "ok": True,
+        "mean_a": mean_a,
+        "mean_b": mean_b,
+        "diff": diff,
+        "var_a": var_a,
+        "var_b": var_b,
+        "se": se,
+        "df": df,
+        "t_critical": t_critical,
+        "ci_low": diff - half,
+        "ci_high": diff + half,
+    }
 
 
 def java_effect_resolved(a_runs: Sequence[float], b_runs: Sequence[float]) -> str:
     """Java 方向：Welch 95% 区间不含 0 才 resolved（<0 v1_faster，>0 v2_faster）；非有限/不足返回 undetermined。"""
-    try: res = welch_ci_95(a_runs, b_runs)
-    except (TypeError, ValueError): return "undetermined"
+    try:
+        res = welch_ci_95(a_runs, b_runs)
+    except (TypeError, ValueError):
+        return "undetermined"
     return "v1_faster" if res["ci_high"] < 0 else "v2_faster" if res["ci_low"] > 0 else "undetermined"
 
 
 def pair_relation(rust_res: str, java_res: str) -> str:
     """两引擎方向合成为 match / conflict / unresolved。"""
-    resolved = ("v1_faster", "v2_faster"); return ("match" if rust_res == java_res else "conflict") if rust_res in resolved and java_res in resolved else "unresolved"
+    resolved = ("v1_faster", "v2_faster")
+    return (
+        ("match" if rust_res == java_res else "conflict")
+        if rust_res in resolved and java_res in resolved
+        else "unresolved"
+    )
 
 
 def _relations_mapping(relations: Any) -> dict[Any, str]:
     """将 Mapping 或 (pair, relation) 序列规范化为 dict。"""
-    if isinstance(relations, Mapping): return dict(relations)
+    if isinstance(relations, Mapping):
+        return dict(relations)
     out: dict[Any, str] = {}
     if isinstance(relations, Sequence) and not isinstance(relations, (str, bytes)):
         for item in relations:
-            if isinstance(item, (list, tuple)) and len(item) == 2: out[item[0]] = item[1]
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                out[item[0]] = item[1]
     return out
 
 
@@ -681,47 +936,173 @@ def classify_demand(relations: Any, direction_pairs: Sequence[Any]) -> dict[str,
     """按 v1 §6 互斥顺序产出 {"ranking": rank_*, "direction": direction_*}。
     ranking 用全部三对（conflict→full→partial→undetermined）；direction 只用 direction_pairs；缺失方向对按 unresolved。
     """
-    rels = _relations_mapping(relations); values = [str(v) for v in rels.values()]; ranking = "rank_conflict" if any(v == "conflict" for v in values) else "rank_full_match" if len(rels) >= 3 and all(v == "match" for v in values) else "rank_partial_match" if any(v == "match" for v in values) else "rank_undetermined"; dir_values = [str(rels.get(pair, "unresolved")) for pair in direction_pairs]; direction = "direction_conflict" if any(v == "conflict" for v in dir_values) else "direction_full_match" if dir_values and all(v == "match" for v in dir_values) else "direction_partial_match" if any(v == "match" for v in dir_values) else "direction_undetermined"; return {"ranking": ranking, "direction": direction}
+    rels = _relations_mapping(relations)
+    values = [str(v) for v in rels.values()]
+    ranking = (
+        "rank_conflict"
+        if any(v == "conflict" for v in values)
+        else "rank_full_match"
+        if len(rels) >= 3 and all(v == "match" for v in values)
+        else "rank_partial_match"
+        if any(v == "match" for v in values)
+        else "rank_undetermined"
+    )
+    dir_values = [str(rels.get(pair, "unresolved")) for pair in direction_pairs]
+    direction = (
+        "direction_conflict"
+        if any(v == "conflict" for v in dir_values)
+        else "direction_full_match"
+        if dir_values and all(v == "match" for v in dir_values)
+        else "direction_partial_match"
+        if any(v == "match" for v in dir_values)
+        else "direction_undetermined"
+    )
+    return {"ranking": ranking, "direction": direction}
 
 
 def overall_verdict(gates_result: Mapping[str, Any] | None, demand_classes: Mapping[str, Any] | None) -> dict[str, Any]:
     """按 v1 §6 顺序命中即停：invalid → conflict → supported → partial → inconclusive，仅作用于 D_valid。"""
-    gates = gates_result if isinstance(gates_result, Mapping) else {}; classes = demand_classes if isinstance(demand_classes, Mapping) else {}; boundaries = list(_BOUNDARIES); per = gates.get("per_demand") if isinstance(gates.get("per_demand"), Mapping) else {}; excluded = [str(did) for did, row in per.items() if isinstance(row, Mapping) and row.get("demand_invalid")]
-    if excluded: boundaries.append("被排除需求（demand_invalid，已从 D_valid 排除）: " + ", ".join(excluded) + "；判读时必须同时报告排除原因")
-    if gates.get("overall_invalid") is True or not gates: return {"verdict": "invalid", "boundaries": boundaries}
+    gates = gates_result if isinstance(gates_result, Mapping) else {}
+    classes = demand_classes if isinstance(demand_classes, Mapping) else {}
+    boundaries = list(_BOUNDARIES)
+    per = gates.get("per_demand") if isinstance(gates.get("per_demand"), Mapping) else {}
+    excluded = [str(did) for did, row in per.items() if isinstance(row, Mapping) and row.get("demand_invalid")]
+    if excluded:
+        boundaries.append(
+            "被排除需求（demand_invalid，已从 D_valid 排除）: " + ", ".join(excluded) + "；判读时必须同时报告排除原因"
+        )
+    if gates.get("overall_invalid") is True or not gates:
+        return {"verdict": "invalid", "boundaries": boundaries}
     d_valid = gates.get("D_valid")
-    if not isinstance(d_valid, (list, tuple)) or not d_valid: return {"verdict": "inconclusive", "boundaries": boundaries}
-    has_conflict = any_match = False; all_full = True
+    if not isinstance(d_valid, (list, tuple)) or not d_valid:
+        return {"verdict": "inconclusive", "boundaries": boundaries}
+    has_conflict = any_match = False
+    all_full = True
     for did in d_valid:
-        row = classes.get(str(did), {}); row = row if isinstance(row, Mapping) else {}; ranking, direction, raw_rels = row.get("ranking"), row.get("direction"), row.get("relations")
+        row = classes.get(str(did), {})
+        row = row if isinstance(row, Mapping) else {}
+        ranking, direction, raw_rels = row.get("ranking"), row.get("direction"), row.get("relations")
         if isinstance(raw_rels, Mapping):
-            vals = list(raw_rels.values()); has_conflict = has_conflict or any(str(v) == "conflict" for v in vals); any_match = any_match or any(str(v) == "match" for v in vals)
-        if ranking == "rank_conflict" or direction == "direction_conflict": has_conflict = True
-        if ranking in ("rank_partial_match", "rank_full_match") or direction in ("direction_partial_match", "direction_full_match"): any_match = True
-        if not (ranking == "rank_full_match" and direction == "direction_full_match"): all_full = False
-    return {"verdict": "conflict" if has_conflict else "supported" if all_full else "partial" if any_match else "inconclusive", "boundaries": boundaries}
+            vals = list(raw_rels.values())
+            has_conflict = has_conflict or any(str(v) == "conflict" for v in vals)
+            any_match = any_match or any(str(v) == "match" for v in vals)
+        if ranking == "rank_conflict" or direction == "direction_conflict":
+            has_conflict = True
+        if ranking in ("rank_partial_match", "rank_full_match") or direction in (
+            "direction_partial_match",
+            "direction_full_match",
+        ):
+            any_match = True
+        if not (ranking == "rank_full_match" and direction == "direction_full_match"):
+            all_full = False
+    return {
+        "verdict": "conflict"
+        if has_conflict
+        else "supported"
+        if all_full
+        else "partial"
+        if any_match
+        else "inconclusive",
+        "boundaries": boundaries,
+    }
 
 
 def _summarize_values(values: Sequence[float]) -> dict[str, Any] | None:
     """全为有限数值时返回 n/mean/sd/min/max，否则 None（不静默用子集）。"""
-    if not values or any(not _finite(v) for v in values): return None
-    nums = [float(v) for v in values]; n = len(nums); mean = sum(nums) / n; return {"n": n, "mean": mean, "sd": math.sqrt(sum((x - mean) ** 2 for x in nums) / (n - 1)) if n >= 2 else None, "min": min(nums), "max": max(nums)}
+    if not values or any(not _finite(v) for v in values):
+        return None
+    nums = [float(v) for v in values]
+    n = len(nums)
+    mean = sum(nums) / n
+    return {
+        "n": n,
+        "mean": mean,
+        "sd": math.sqrt(sum((x - mean) ** 2 for x in nums) / (n - 1)) if n >= 2 else None,
+        "min": min(nums),
+        "max": max(nums),
+    }
 
 
 def compute_effect_table(runs: Any, profile: ExperimentProfile) -> list[dict[str, Any]]:
     """每 (demand,arm) 主指标统计：rust mean/min/max、java mean/sd/95% t CI、AE、Δ=rust-java、relative_AE_pct。
     AE=|rust_mean-java_mean|、relative_AE_pct=100*AE/java_mean（仅 java_mean>0）只描述不进入判定；只统计非复跑; status=valid 运行，缺值/非有限使该侧统计 None。
     """
-    norm = _normalize_runs(runs, profile); primary = "mean_network_edge_travel_time_s"; table = []
+    norm = _normalize_runs(runs, profile)
+    primary = "mean_network_edge_travel_time_s"
+    table = []
     for demand in profile.demands:
         did = str(demand.get("id"))
         for arm in profile.arms:
-            group = [r for r in norm if not r["superseded"] and not r["rerun"] and r["status"] == "valid" and r["demand_id"] == did and r["arm_id"] == arm.id and r["engine"] in ("rust", "java")]; rust_runs, java_runs = [r for r in group if r["engine"] == "rust"], [r for r in group if r["engine"] == "java"]; rust_vals, java_vals = [_metric_value(r, primary) for r in rust_runs], [_metric_value(r, primary) for r in java_runs]; rust_ok, java_ok = bool(rust_runs) and all(v is not None for v in rust_vals), bool(java_runs) and all(v is not None for v in java_vals); rs, js = (_summarize_values(rust_vals) if rust_ok else None), (_summarize_values(java_vals) if java_ok else None); rust_mean, java_mean, java_sd, java_df, java_ci_low, java_ci_high = (rs["mean"] if rs else None), (js["mean"] if js else None), (js["sd"] if js else None), None, None, None
+            group = [
+                r
+                for r in norm
+                if not r["superseded"]
+                and not r["rerun"]
+                and r["status"] == "valid"
+                and r["demand_id"] == did
+                and r["arm_id"] == arm.id
+                and r["engine"] in ("rust", "java")
+            ]
+            rust_runs, java_runs = (
+                [r for r in group if r["engine"] == "rust"],
+                [r for r in group if r["engine"] == "java"],
+            )
+            rust_vals, java_vals = (
+                [_metric_value(r, primary) for r in rust_runs],
+                [_metric_value(r, primary) for r in java_runs],
+            )
+            rust_ok, java_ok = (
+                bool(rust_runs) and all(v is not None for v in rust_vals),
+                bool(java_runs) and all(v is not None for v in java_vals),
+            )
+            rs, js = (
+                (_summarize_values(rust_vals) if rust_ok else None),
+                (_summarize_values(java_vals) if java_ok else None),
+            )
+            rust_mean, java_mean, java_sd, java_df, java_ci_low, java_ci_high = (
+                (rs["mean"] if rs else None),
+                (js["mean"] if js else None),
+                (js["sd"] if js else None),
+                None,
+                None,
+                None,
+            )
             if js and js["n"] >= 2 and java_sd is not None:
                 java_df = js["n"] - 1
-                try: half = _t_critical_95(java_df) * java_sd / math.sqrt(js["n"]); java_ci_low, java_ci_high = java_mean - half, java_mean + half
-                except (ValueError, ZeroDivisionError): java_ci_low = java_ci_high = None
-            both = rust_mean is not None and java_mean is not None; ae = abs(rust_mean - java_mean) if both else None; delta = (rust_mean - java_mean) if both else None; rel = (100.0 * ae / java_mean) if ae is not None and java_mean is not None and java_mean > 0 else None; table.append({"demand_id": did, "arm_id": arm.id, "arm_limit_kmh": float(arm.limit_kmh), "metric": primary, "rust_n": len(rust_runs), "rust_mean": rust_mean, "rust_min": rs["min"] if rs else None, "rust_max": rs["max"] if rs else None, "rust_values": rust_vals, "rust_reason": None if rust_ok else "Rust 主指标缺失/非有限", "java_n": len(java_runs), "java_mean": java_mean, "java_sd": java_sd, "java_df": java_df, "java_ci_low": java_ci_low, "java_ci_high": java_ci_high, "java_values": java_vals, "java_reason": None if java_ok else "Java 主指标缺失/非有限", "AE": ae, "delta": delta, "relative_AE_pct": rel})
+                try:
+                    half = _t_critical_95(java_df) * java_sd / math.sqrt(js["n"])
+                    java_ci_low, java_ci_high = java_mean - half, java_mean + half
+                except (ValueError, ZeroDivisionError):
+                    java_ci_low = java_ci_high = None
+            both = rust_mean is not None and java_mean is not None
+            ae = abs(rust_mean - java_mean) if both else None
+            delta = (rust_mean - java_mean) if both else None
+            rel = (100.0 * ae / java_mean) if ae is not None and java_mean is not None and java_mean > 0 else None
+            table.append(
+                {
+                    "demand_id": did,
+                    "arm_id": arm.id,
+                    "arm_limit_kmh": float(arm.limit_kmh),
+                    "metric": primary,
+                    "rust_n": len(rust_runs),
+                    "rust_mean": rust_mean,
+                    "rust_min": rs["min"] if rs else None,
+                    "rust_max": rs["max"] if rs else None,
+                    "rust_values": rust_vals,
+                    "rust_reason": None if rust_ok else "Rust 主指标缺失/非有限",
+                    "java_n": len(java_runs),
+                    "java_mean": java_mean,
+                    "java_sd": java_sd,
+                    "java_df": java_df,
+                    "java_ci_low": java_ci_low,
+                    "java_ci_high": java_ci_high,
+                    "java_values": java_vals,
+                    "java_reason": None if java_ok else "Java 主指标缺失/非有限",
+                    "AE": ae,
+                    "delta": delta,
+                    "relative_AE_pct": rel,
+                }
+            )
     return table
 
 
@@ -729,48 +1110,209 @@ def _cell_seed_values(norm: list[dict[str, Any]], did: str, aid: str, metric_id:
     """某单元某指标的 Rust 种子取值（非复跑 status=valid）。"""
     out = {}
     for run in norm:
-        if not run["superseded"] and not run["rerun"] and run["engine"] == "rust" and run["demand_id"] == did and run["arm_id"] == aid and run["status"] == "valid" and run["seed"] is not None: out[str(run["seed"])] = _metric_value(run, metric_id)
+        if (
+            not run["superseded"]
+            and not run["rerun"]
+            and run["engine"] == "rust"
+            and run["demand_id"] == did
+            and run["arm_id"] == aid
+            and run["status"] == "valid"
+            and run["seed"] is not None
+        ):
+            out[str(run["seed"])] = _metric_value(run, metric_id)
     return out
 
 
-def _cell_repeat_values(norm: list[dict[str, Any]], did: str, aid: str, metric_id: str, repeats: Sequence[str]) -> tuple[list[float], list[str]]:
+def _cell_repeat_values(
+    norm: list[dict[str, Any]], did: str, aid: str, metric_id: str, repeats: Sequence[str]
+) -> tuple[list[float], list[str]]:
     """某单元某指标的 Java 重复样本（按 repeat_labels 完整收集）；返回 (样本, 缺失标签)。"""
     found = {}
     for run in norm:
-        if not run["superseded"] and not run["rerun"] and run["engine"] == "java" and run["demand_id"] == did and run["arm_id"] == aid and run["status"] == "valid" and run["repeat"] is not None: found[str(run["repeat"])] = _metric_value(run, metric_id)
+        if (
+            not run["superseded"]
+            and not run["rerun"]
+            and run["engine"] == "java"
+            and run["demand_id"] == did
+            and run["arm_id"] == aid
+            and run["status"] == "valid"
+            and run["repeat"] is not None
+        ):
+            found[str(run["repeat"])] = _metric_value(run, metric_id)
     values, missing = [], [str(label) for label in repeats if found.get(str(label)) is None]
-    if not missing: values = [found[str(label)] for label in repeats]
+    if not missing:
+        values = [found[str(label)] for label in repeats]
     return values, missing
 
 
-def analyze_matrix(runs: Any, profile: ExperimentProfile, *, preregistration: Any = None, fingerprints: Any = None, pairwise_metrics: Sequence[str] = ("mean_network_edge_travel_time_s", "zone_mean_speed_ms")) -> dict[str, Any]:
+def analyze_matrix(
+    runs: Any,
+    profile: ExperimentProfile,
+    *,
+    preregistration: Any = None,
+    fingerprints: Any = None,
+    pairwise_metrics: Sequence[str] = ("mean_network_edge_travel_time_s", "zone_mean_speed_ms"),
+) -> dict[str, Any]:
     """组合门禁、效应表、方向/排序判定与配对明细，输出可被 report 渲染的完整分析字典。
     Rust 3 种子按同种子配对；Java 9 重复为两组独立样本 Welch；跨引擎不配对。v2 primary 与 end_policy 缺省; 兼容 v1；demand_classes 与 verdict 仅由主指标驱动，次级指标（如 zone_mean_speed_ms）只描述。
     """
-    norm = _normalize_runs(runs, profile); gates_result = _evaluate_normalized(norm, profile, preregistration=preregistration, fingerprints=fingerprints); demands, arms = list(profile.demands), list(profile.arms); primary = "mean_network_edge_travel_time_s"; metric_list = list(dict.fromkeys((primary, *pairwise_metrics))); pair_defs = [(arms[i], arms[j]) for i in range(len(arms)) for j in range(i + 1, len(arms))]; ref_arm = next((a for a in arms if a.reference), arms[0] if arms else None); direction_keys = [(a.limit_kmh, b.limit_kmh) for a, b in pair_defs if ref_arm is not None and a.id == ref_arm.id] or [(a.limit_kmh, b.limit_kmh) for a, b in pair_defs[:2]]; repeats, seeds = [str(x) for x in profile.runs.java_repeats], [str(x) for x in profile.runs.rust_seeds]; pairs = {}; primary_relations = {}
+    norm = _normalize_runs(runs, profile)
+    gates_result = _evaluate_normalized(norm, profile, preregistration=preregistration, fingerprints=fingerprints)
+    demands, arms = list(profile.demands), list(profile.arms)
+    primary = "mean_network_edge_travel_time_s"
+    metric_list = list(dict.fromkeys((primary, *pairwise_metrics)))
+    pair_defs = [(arms[i], arms[j]) for i in range(len(arms)) for j in range(i + 1, len(arms))]
+    ref_arm = next((a for a in arms if a.reference), arms[0] if arms else None)
+    direction_keys = [
+        (a.limit_kmh, b.limit_kmh) for a, b in pair_defs if ref_arm is not None and a.id == ref_arm.id
+    ] or [(a.limit_kmh, b.limit_kmh) for a, b in pair_defs[:2]]
+    repeats, seeds = [str(x) for x in profile.runs.java_repeats], [str(x) for x in profile.runs.rust_seeds]
+    pairs = {}
+    primary_relations = {}
     for demand in demands:
-        did = str(demand.get("id")); pairs[did] = {}
+        did = str(demand.get("id"))
+        pairs[did] = {}
         for metric_id in metric_list:
             details, rel_map = [], {}
             for arm_a, arm_b in pair_defs:
-                ra, rb = _cell_seed_values(norm, did, arm_a.id, metric_id), _cell_seed_values(norm, did, arm_b.id, metric_id); diffs = [(ra[s] - rb[s]) if s in ra and s in rb and ra[s] is not None and rb[s] is not None else None for s in seeds]; rust_effect = rust_effect_resolved(diffs); ja, miss_a = _cell_repeat_values(norm, did, arm_a.id, metric_id, repeats); jb, miss_b = _cell_repeat_values(norm, did, arm_b.id, metric_id, repeats); java_effect = java_effect_resolved(ja, jb) if not miss_a and not miss_b else "undetermined"
-                try: welch = welch_ci_95(ja, jb) if not miss_a and not miss_b else None
-                except (TypeError, ValueError): welch = None
-                relation = pair_relation(rust_effect, java_effect); rel_map[(arm_a.limit_kmh, arm_b.limit_kmh)] = relation; details.append({"pair": [arm_a.limit_kmh, arm_b.limit_kmh], "arm_a": arm_a.id, "arm_b": arm_b.id, "rust_diffs": diffs, "rust_effect": rust_effect, "java_effect": java_effect, "java_welch": welch, "java_values_a": ja, "java_values_b": jb, "java_missing_a": miss_a, "java_missing_b": miss_b, "relation": relation, "in_verdict": metric_id == primary})
+                ra, rb = (
+                    _cell_seed_values(norm, did, arm_a.id, metric_id),
+                    _cell_seed_values(norm, did, arm_b.id, metric_id),
+                )
+                diffs = [
+                    (ra[s] - rb[s]) if s in ra and s in rb and ra[s] is not None and rb[s] is not None else None
+                    for s in seeds
+                ]
+                rust_effect = rust_effect_resolved(diffs)
+                ja, miss_a = _cell_repeat_values(norm, did, arm_a.id, metric_id, repeats)
+                jb, miss_b = _cell_repeat_values(norm, did, arm_b.id, metric_id, repeats)
+                java_effect = java_effect_resolved(ja, jb) if not miss_a and not miss_b else "undetermined"
+                try:
+                    welch = welch_ci_95(ja, jb) if not miss_a and not miss_b else None
+                except (TypeError, ValueError):
+                    welch = None
+                relation = pair_relation(rust_effect, java_effect)
+                rel_map[(arm_a.limit_kmh, arm_b.limit_kmh)] = relation
+                details.append(
+                    {
+                        "pair": [arm_a.limit_kmh, arm_b.limit_kmh],
+                        "arm_a": arm_a.id,
+                        "arm_b": arm_b.id,
+                        "rust_diffs": diffs,
+                        "rust_effect": rust_effect,
+                        "java_effect": java_effect,
+                        "java_welch": welch,
+                        "java_values_a": ja,
+                        "java_values_b": jb,
+                        "java_missing_a": miss_a,
+                        "java_missing_b": miss_b,
+                        "relation": relation,
+                        "in_verdict": metric_id == primary,
+                    }
+                )
             pairs[did][metric_id] = details
-            if metric_id == primary: primary_relations[did] = rel_map
-    demand_classes = {did: classify_demand(primary_relations.get(did, {}), direction_keys) for did in gates_result["D_valid"]}; verdict = overall_verdict(gates_result, demand_classes); effect_table = compute_effect_table(runs, profile)
+            if metric_id == primary:
+                primary_relations[did] = rel_map
+    demand_classes = {
+        did: classify_demand(primary_relations.get(did, {}), direction_keys) for did in gates_result["D_valid"]
+    }
+    verdict = overall_verdict(gates_result, demand_classes)
+    effect_table = compute_effect_table(runs, profile)
+
     def _summary(run: dict[str, Any]) -> dict[str, Any]:
         """失败/复跑摘要（JSON 友好）。"""
-        return {"index": run["index"], "run_id": run["run_id"], "engine": run["engine"], "demand_id": run["demand_id"], "arm_id": run["arm_id"], "seed": run["seed"], "repeat": run["repeat"], "status": run["status"], "errors": list(run["errors"]), "rerun": run["rerun"], "superseded": run["superseded"]}
-    failed = [_summary(r) for r in norm if not r["superseded"] and (r["status"] != "valid" or r["errors"])]; reruns = [_summary(r) for r in norm if r["rerun"] or r["superseded"]]; ledgers, run_rows = [], []
+        return {
+            "index": run["index"],
+            "run_id": run["run_id"],
+            "engine": run["engine"],
+            "demand_id": run["demand_id"],
+            "arm_id": run["arm_id"],
+            "seed": run["seed"],
+            "repeat": run["repeat"],
+            "status": run["status"],
+            "errors": list(run["errors"]),
+            "rerun": run["rerun"],
+            "superseded": run["superseded"],
+        }
+
+    failed = [_summary(r) for r in norm if not r["superseded"] and (r["status"] != "valid" or r["errors"])]
+    reruns = [_summary(r) for r in norm if r["rerun"] or r["superseded"]]
+    ledgers, run_rows = [], []
     for run in norm:
-        if run["superseded"]: continue
-        led, gi = run["ledger"], run["gate_inputs"]; ledgers.append({"index": run["index"], "run_id": run["run_id"], "engine": run["engine"], "demand_id": run["demand_id"], "arm_id": run["arm_id"], "seed": run["seed"], "repeat": run["repeat"], "rerun": run["rerun"], "entered": led.get("entered", gi.get("entered")), "present_start": led.get("present_start", gi.get("present_start")), "exits": led.get("exits", gi.get("exits")), "present_end": led.get("present_end", gi.get("present_end")), "remaining_end": led.get("remaining_end", gi.get("remaining_end")), "truncated": led.get("truncated", gi.get("truncated")), "conservation_ok": led.get("conservation_ok", gi.get("conservation_ok")), "per_window_exits": led.get("per_window_exits", gi.get("per_window_exits")), "last_exit_tick": led.get("last_exit_tick", gi.get("last_exit_tick")), "per_edge_exit_counts": led.get("per_edge_exit_counts", gi.get("per_edge_exit_counts")), "ledger_issues": list(led.get("ledger_issues", []))}); run_rows.append({"index": run["index"], "run_id": run["run_id"], "engine": run["engine"], "demand_id": run["demand_id"], "arm_id": run["arm_id"], "seed": run["seed"], "repeat": run["repeat"], "rerun": run["rerun"], "status": run["status"], "errors": list(run["errors"]), "primary_metric": _metric_value(run, primary), "zone_mean_speed_ms": _metric_value(run, "zone_mean_speed_ms"), "conservation_ok": led.get("conservation_ok", gi.get("conservation_ok")), "truncated": led.get("truncated", gi.get("truncated")), "remaining_end": led.get("remaining_end", gi.get("remaining_end")), "exits": led.get("exits", gi.get("exits"))})
+        if run["superseded"]:
+            continue
+        led, gi = run["ledger"], run["gate_inputs"]
+        ledgers.append(
+            {
+                "index": run["index"],
+                "run_id": run["run_id"],
+                "engine": run["engine"],
+                "demand_id": run["demand_id"],
+                "arm_id": run["arm_id"],
+                "seed": run["seed"],
+                "repeat": run["repeat"],
+                "rerun": run["rerun"],
+                "entered": led.get("entered", gi.get("entered")),
+                "present_start": led.get("present_start", gi.get("present_start")),
+                "exits": led.get("exits", gi.get("exits")),
+                "present_end": led.get("present_end", gi.get("present_end")),
+                "remaining_end": led.get("remaining_end", gi.get("remaining_end")),
+                "truncated": led.get("truncated", gi.get("truncated")),
+                "conservation_ok": led.get("conservation_ok", gi.get("conservation_ok")),
+                "per_window_exits": led.get("per_window_exits", gi.get("per_window_exits")),
+                "last_exit_tick": led.get("last_exit_tick", gi.get("last_exit_tick")),
+                "per_edge_exit_counts": led.get("per_edge_exit_counts", gi.get("per_edge_exit_counts")),
+                "ledger_issues": list(led.get("ledger_issues", [])),
+            }
+        )
+        run_rows.append(
+            {
+                "index": run["index"],
+                "run_id": run["run_id"],
+                "engine": run["engine"],
+                "demand_id": run["demand_id"],
+                "arm_id": run["arm_id"],
+                "seed": run["seed"],
+                "repeat": run["repeat"],
+                "rerun": run["rerun"],
+                "status": run["status"],
+                "errors": list(run["errors"]),
+                "primary_metric": _metric_value(run, primary),
+                "zone_mean_speed_ms": _metric_value(run, "zone_mean_speed_ms"),
+                "conservation_ok": led.get("conservation_ok", gi.get("conservation_ok")),
+                "truncated": led.get("truncated", gi.get("truncated")),
+                "remaining_end": led.get("remaining_end", gi.get("remaining_end")),
+                "exits": led.get("exits", gi.get("exits")),
+            }
+        )
     engine_fps: dict[str, list[str]] = {}
     for run in norm:
         if not run["superseded"] and run["engine_sha256"]:
             bucket = engine_fps.setdefault(run["engine"], [])
-            if run["engine_sha256"] not in bucket: bucket.append(run["engine_sha256"])
-    for bucket in engine_fps.values(): bucket.sort()
-    primary_ids = set(_primary_demand_ids(profile)); excluded = [{"demand_id": did, "primary": did in primary_ids, "reasons": list(row["reasons"])} for did, row in gates_result["per_demand"].items() if not row["valid"]]; return {"network_id": profile.network.network_id, "primary_metric": primary, "pairwise_metrics": metric_list, "gates": gates_result, "D_valid": list(gates_result["D_valid"]), "demand_classes": demand_classes, "pairs": pairs, "effect_table": effect_table, "verdict": verdict, "excluded_demands": excluded, "failed_runs": failed, "rerun_records": reruns, "ledgers": ledgers, "run_rows": run_rows, "engine_fingerprints": engine_fps}
+            if run["engine_sha256"] not in bucket:
+                bucket.append(run["engine_sha256"])
+    for bucket in engine_fps.values():
+        bucket.sort()
+    primary_ids = set(_primary_demand_ids(profile))
+    excluded = [
+        {"demand_id": did, "primary": did in primary_ids, "reasons": list(row["reasons"])}
+        for did, row in gates_result["per_demand"].items()
+        if not row["valid"]
+    ]
+    return {
+        "network_id": profile.network.network_id,
+        "primary_metric": primary,
+        "pairwise_metrics": metric_list,
+        "gates": gates_result,
+        "D_valid": list(gates_result["D_valid"]),
+        "demand_classes": demand_classes,
+        "pairs": pairs,
+        "effect_table": effect_table,
+        "verdict": verdict,
+        "excluded_demands": excluded,
+        "failed_runs": failed,
+        "rerun_records": reruns,
+        "ledgers": ledgers,
+        "run_rows": run_rows,
+        "engine_fingerprints": engine_fps,
+    }
