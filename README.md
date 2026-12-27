@@ -50,6 +50,8 @@ cargo build --release --locked
 
 完整验证：`python tools/gate.py --full`；本地两套 Cargo 测试入口（根 crate + GUI）：`python tools/local_verify.py`（`--gui-debug` 追加 GUI debug）；只检查文档一致性：`python scripts/doc_sync.py --check`。
 
+验证与诊断工具按「日常入口 / 兼容对拍 / 历史复验」分层索引：见 `wiki/tools.md` 顶部〈使用导航〉。
+
 ## 范围与边界
 
 - 默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网只做可复现性与边界对照，不作准确度声称。
