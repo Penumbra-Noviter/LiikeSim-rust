@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "id": "ramp-merging-cross-engine-v1",
+  "status": "preregistered-not-run",
+  "adr": "ADR-35",
+  "plan_doc": "benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md",
+  "network": {
+    "canonical_path": "networks/ramp_merging_into_the_road_network.xml",
+    "bytes": 15732,
+    "sha256_file": "0fd3859a0bbdabd83477a4ba82b8cbbcbc98caf4292b0d517bdb1be652474bff",
+    "sha256_decoded_xml": "c797a8832b0d7359343ca0eb07ae20c95270f814857ce1903989a3575b248c87",
+    "topology": {
+      "routes": [
+        {"road": 1, "lanes": 3, "length_m": 150.64, "from_node": 0, "to_node": 1, "role": "mainline_input"},
+        {"road": 4, "lanes": 1, "length_m": 150.38, "from_node": 0, "to_node": 1, "role": "ramp_input"},
+        {"road": 2, "lanes": 4, "length_m": 100.24, "from_node": 1, "to_node": 2, "role": "merge", "acceleration_lane": 4},
+        {"road": 3, "lanes": 3, "length_m": 107.84, "from_node": 2, "to_node": 0, "role": "exit"}
+      ],
+      "nodes": 2,
+      "signals": 4,
+      "capture_points": 0,
+      "rsu_count": 1,
+      "vehicle_types": ["家用小轿车"],
+      "connectors": [
+        {"from_edge": 1, "from_lane": 1, "to_edge": 2, "to_lane": 1},
+        {"from_edge": 1, "from_lane": 2, "to_edge": 2, "to_lane": 2},
+        {"from_edge": 1, "from_lane": 3, "to_edge": 2, "to_lane": 3},
+        {"from_edge": 4, "from_lane": 1, "to_edge": 2, "to_lane": 4},
+        {"from_edge": 2, "from_lane": 1, "to_edge": 3, "to_lane": 1},
+        {"from_edge": 2, "from_lane": 2, "to_edge": 3, "to_lane": 2},
+        {"from_edge": 2, "from_lane": 3, "to_edge": 3, "to_lane": 3},
+        {"from_edge": 2, "from_lane": 4, "to_edge": 3, "to_lane": 3}
+      ]
+    },
+    "rsu": {
+      "id": "RSU_1",
+      "x": 3005.75,
+      "y": 1982.35,
+      "radius_m": 500.0,
+      "enabled": true,
+      "note": "radius is communication/observation circle, not the VSL control zone"
+    },
+    "demand_inputs": [
+      {"road": 1, "start_s": 0, "end_s": 100, "volume": 50, "buckets_s": [1, 101], "target_road": 3},
+      {"road": 4, "start_s": 0, "end_s": 100, "volume": 30, "buckets_s": [1, 101], "target_road": 3}
+    ],
+    "exit_road": 3,
+    "vsl_zone": {
+      "rule": "roads containing acceleration lanes (whole road) plus upstream 100 m of each incoming road",
+      "whole_roads": [2],
+      "upstream": [
+        {"road": 1, "road_length_m": 150.64, "tail_m": 100.0, "from_pos_m": 50.64},
+        {"road": 4, "road_length_m": 150.38, "tail_m": 100.0, "from_pos_m": 50.38}
+      ],
+      "exclude_connectors": true,
+      "limit_semantics": "writes shared VehicleType.maxSpeed; only free-flow branch is bounded; following branch uses construction-time maxSpeedCopy"
+    }
+  },
+  "timing": {
+    "time_step_s": 0.1,
+    "preheat_s": 0.0,
+    "activation_steps": 1,
+    "control_start_s": 0.1,
+    "max_sim_time_s": 180.1,
+    "window_s": 30.0,
+    "window_count": 6,
+    "observation_period_s": [0.1, 180.1],
+    "windows_s": [
+      [0.1, 30.1],
+      [30.1, 60.1],
+      [60.1, 90.1],
+      [90.1, 120.1],
+      [120.1, 150.1],
+      [150.1, 180.1]
+    ],
+    "required_empty_at_end": true
+  },
+  "demands": [
+    {"id": "d100", "pct": 100, "volumes": {"1": 50, "4": 30}, "primary": true, "original_bytes": true},
+    {"id": "d75", "pct": 75, "volumes": {"1": 38, "4": 23}, "primary": false, "original_bytes": false},
+    {"id": "d125", "pct": 125, "volumes": {"1": 63, "4": 38}, "primary": false, "original_bytes": false}
+  ],
+  "demand_scaling": {
+    "formula": "(volume * pct + 50) // 100",
+    "applies_to": ["road1.volume", "road4.volume"],
+    "all_100_returns_original_bytes": true,
+    "other_fields_unchanged": true,
+    "store_variants_in_run_dir_only": true
+  },
+  "arms": [
+    {"id": "fixed-108", "limit_kmh": 108.0, "reference": true},
+    {"id": "fixed-90", "limit_kmh": 90.0, "reference": false},
+    {"id": "fixed-60", "limit_kmh": 60.0, "reference": false}
+  ],
+  "feedback_policy_included": false,
+  "runs": {
+    "cells": 9,
+    "rust": {
+      "engine": "target/release/liikesim-rs.exe",
+      "seeds": ["default", "7", "17"],
+      "demand_seed": "default",
+      "n_per_cell": 3,
+      "sim_seed_controlled": true,
+      "reproducibility_check": {"cell": ["d100", "fixed-108"], "seed": "default", "repeats": 2, "exact": true}
+    },
+    "java": {
+      "engine": "simapp-socket.jar",
+      "repeat_labels": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"],
+      "sim_seed": "uncontrolled",
+      "sim_seed_controlled": false,
+      "n_per_cell": 9,
+      "fresh_jvm_per_run": true,
+      "first_start_retry_limit": 1
+    },
+    "total_planned_runs": 108
+  },
+  "metrics": {
+    "primary": {
+      "id": "mean_network_edge_travel_time_s",
+      "direction_of_better": "lower",
+      "definition": "sum over roads 1,2,3,4 of timeExitVehicleTravelTimeList durations in observation period divided by road3 exit count",
+      "source": "getSingleEdgeInfo(edgeId, [timeExitVehicleTravelTimeList])",
+      "connector_time_included": false
+    },
+    "secondary": [
+      {"id": "zone_mean_speed_ms", "direction_of_better": "higher", "definition": "vehicle-time-weighted mean speed of non-transfer vehicles in vsl zone, sampled every 1.0 s"},
+      {"id": "exit_count_road3", "direction_of_better": "higher", "definition": "road3 exit count in observation period; conservation guardrail"},
+      {"id": "per_window_exits", "direction_of_better": null, "definition": "exit counts per 30 s window on road3"},
+      {"id": "last_exit_time_s", "direction_of_better": null, "definition": "last road3 exit time in observation period"},
+      {"id": "remaining_vehicles_at_end", "direction_of_better": null, "definition": "vehicles left in network at 180.1 s; must be 0"},
+      {"id": "zone_speed_change_60_vs_108", "direction_of_better": null, "definition": "zone_mean_speed_ms(fixed-60) - zone_mean_speed_ms(fixed-108) per engine and demand"}
+    ],
+    "comparison": {
+      "absolute_error": "abs(rust_mean - java_mean)",
+      "signed_error_rust_minus_java": "rust_mean - java_mean",
+      "relative_absolute_error_pct": "100 * abs(rust_mean - java_mean) / java_mean when java_mean > 0",
+      "absolute_error_in_verdict": false,
+      "rust_effect_resolved": "all 3 per-seed paired differences have the same strict sign",
+      "java_effect_resolved": "Welch 95% t interval of mean difference excludes 0 (zero-variance both groups: unequal means resolved by sign, equal means undetermined)",
+      "pair_relations": ["(108,90)", "(108,60)", "(90,60)"],
+      "direction_pairs": ["(108,90)", "(108,60)"]
+    }
+  },
+  "validity_gates": [
+    {"id": "G1_inputs", "rule": "canonical network bytes/decoded hash match; derived demand variants change only two volume attributes; both engines use identical network bytes per cell; exe/jar SHA256 recorded before run and constant"},
+    {"id": "G2_completeness", "rule": "9 cells; Rust 3 seeds per cell; Java 9 independent repeats per cell; no missing/duplicate/unregistered arms; exit code 0; Java first-start retry at most once and logged"},
+    {"id": "G3_timing_reset", "rule": "control from t=0.1 s after one activation step; total 180.1 s; 6 exact 30 s windows; every simulationStep ok; simulation time monotonic; getEdgeIdList non-empty at samples; no reset"},
+    {"id": "G4_conservation_clearance", "rule": "per run exits(road1)+exits(road4)=exits(road2)=exits(road3)=N>0; per-window exit sum equals cumulative query deltas; remaining vehicles at 180.1 s = 0; last exit < 180.1 s; all durations/counts finite and non-negative; durations > 0"},
+    {"id": "G5_control_observable", "rule": "every setRsuSpeedLimit returns success; per engine and demand zone_mean_speed_ms(fixed-60) < zone_mean_speed_ms(fixed-108) strictly with non-zero zone samples in both arms"},
+    {"id": "G6_metrics_available", "rule": "timeExitVehicleTravelTimeList readable with identical structure on all four roads in both engines; primary/secondary metrics finite; no silent substitution of primary metric"},
+    {"id": "G7_rust_determinism", "rule": "d100 x fixed-108 default-seed rerun matches first run exactly (zero tolerance); Java has no reproducibility requirement"},
+    {"id": "G8_preregistration_frozen", "rule": "gates and rules frozen before opening results; preregistration files unchanged after run; absolute error thresholds not used"}
+  ],
+  "decision_rules": {
+    "invalid_first": true,
+    "per_demand_ranking_classes": {
+      "rank_conflict": "any of the 3 speed pairs is conflict",
+      "rank_full_match": "all 3 speed pairs are match",
+      "rank_partial_match": "no conflict and at least one pair match",
+      "rank_undetermined": "no conflict and all 3 pairs unresolved"
+    },
+    "per_demand_direction_classes": {
+      "direction_conflict": "either of (108,90),(108,60) is conflict",
+      "direction_full_match": "both direction pairs are match",
+      "direction_partial_match": "no conflict and exactly one direction pair match",
+      "direction_undetermined": "no conflict and no direction pair match"
+    },
+    "overall_verdict_order": [
+      {"verdict": "invalid", "condition": "any validity gate fails"},
+      {"verdict": "conflict", "condition": "any demand has any pair relation conflict"},
+      {"verdict": "supported", "condition": "no conflict and all 3 demands have direction_full_match and rank_full_match"},
+      {"verdict": "partial", "condition": "no conflict and at least one pair relation match"},
+      {"verdict": "inconclusive", "condition": "no conflict and zero pair relations match"}
+    ],
+    "verdict_boundaries": [
+      "supported means only directional/ranking consistency on these three fixed arms and three demands",
+      "supported does not mean numerical equivalence, accuracy band, or 7-item trajectory acceptance",
+      "no parameter retuning on any outcome; retuning requires a new ADR and user authorization"
+    ]
+  },
+  "small_example": {
+    "status": "designed-not-implemented",
+    "path": "benchmarks/model_validation/ramp_merging_example/",
+    "purpose": "runnability demonstration only; not calibration or accuracy evidence",
+    "acceptance": [
+      "stdlib Python plus repo network and built Rust server or external Java jar",
+      "start, one activation step, set one fixed speed limit, run to 180.1 s, print JSON summary with exits/conservation/primary metric/zone speed/last exit/remaining/hashes",
+      "Rust default seed twice gives identical summary",
+      "non-zero exit when network/server/incomplete clearance",
+      "README states runnability only, not calibration"
+    ]
+  },
+  "out_of_scope": [
+    "simulation source, GUI, default calibration, LS_* switches, G1, seven trajectory acceptance bands",
+    "Cargo.toml/Cargo.lock changes",
+    "highM plan_defaults.json or highM preregistration changes",
+    "cross-engine driver or small example implementation in this batch",
+    "formal Java/Rust matrix execution in this batch",
+    "feedback/adaptive policy arms",
+    "claiming numerical equivalence or seven-band accuracy on ramp_merging"
+  ]
+}
