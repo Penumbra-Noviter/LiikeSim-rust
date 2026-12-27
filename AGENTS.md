@@ -14,10 +14,8 @@
 
 ## 2. 开工前检查
 
-1. 查看 `TO-TICKETS.md` 活跃工单，确认范围。微小维护沿用全局规则，可不建工单。
-2. 查 `PROJECT_REFERENCE.md`、相关约束和已有负结果，避免重做已否证方向。
-3. 记录 Git HEAD。涉及仿真默认路径时记录受保护源码哈希和 G1 基线。
-4. 仅在改动涉及对应领域时读取换道、合流、入口或 VSL 约束。
+1. 核对 Git HEAD、已有改动和本次范围。纯文字维护直接核对受影响内容，不要求工单或批次日志。
+2. 开发任务查看对应活跃工单。涉及机理时检索相关既有否证与基线，换道、合流、入口和 VSL 另查 `wiki/constraints.md`、`wiki/vsl.md`。
 
 ## 3. 改动纪律
 
@@ -27,7 +25,7 @@
 `ZIP_APPROACH_ZONE`、`adjustSpeed` 复刻）。规矩：
 
 - 将影响默认结果、协议语义或研究结论的偏离标明为标定项，并在 `PROJECT_REFERENCE.md` 记录事实和证据。
-  只有确实需要运行时切换的行为才新增 `LS_*` 开关。局部实验或一次性对照优先使用现有工具参数和独立配置。
+  优先沿用现有配置。确需新增 `LS_*` 开关须用户明确批准，默认关闭并登记到 `CODE_WIKI.md` §6。
 - 发现源码事实与本实现不符时，先做最小可证伪实验，再决定是否修改默认行为。不要为了保留每个历史候选而新增开关。
 
 ### 3.2 改动与归因
@@ -53,22 +51,16 @@
 按改动风险运行最小充分验证。仓库专属硬门仍以 `tools/gate.py` 为准。
 
 1. **仿真机理或默认路径**：记录受保护源码哈希，运行 `python tools/gate.py --full`，并核对 G1 与完整 7 项轨迹验收。
-2. **协议、数据格式、生成结果或发布**：运行受影响的 `proto_smoke`、corpora、构建或发布检查。不要用无关检查替代直接证据。
-3. **普通代码改动**：运行受影响测试、关键路径冒烟和 `python scripts/doc_sync.py --check`（若改了文档或机械标记）。
-4. **文案、注释、链接和规则维护**：检查链接、格式、差异和相关引用。免机理测试、协议冒烟和端到端运行。
+2. **协议改动**必须同时通过 `proto_smoke` 与全部 `corpora`，命令见 `DOCUMENTATION_STANDARDS.md` §三。数据格式、生成或发布改动另验相关产物。
+3. **普通代码改动**运行受影响测试和关键路径。覆盖率按现有设施和仓库约定执行。
+4. **文案、注释、链接和规则维护**核对格式、引用及语义。若改变实际命令、生成逻辑或运行契约，按相应影响验证。
 5. 对本次改动构造一个失败输入或状态。风险很低时可用静态核对替代。未执行的检查说明原因，不把未验证写成通过。
 
-`Cargo.toml`、`Cargo.lock`、G1、`LS_*` 登记、语料清单和 `gate.py` 段清单各自的权威处保持不变。不要在本文件复制会随版本变化的数字或完整命令清单。
+保留 `tools/gate.py` 的现有判据，包括依赖零变更、开关登记、构建警告、变更量和公共接口检查。不得通过压行或削弱测试达标。
 
 ## 5. 文档职责分工（改文档前先确认写哪个文件）
 
-> 文档角色、单一事实来源分配与「不要写进」表统一维护在 `DOCUMENTATION_STANDARDS.md` §一；本文件不复制，
-> 避免双写漂移。改文档前先看那张登记表。
->
-> 防漂移：`CODE_WIKI.md` 的机械标记（源码行数/测试清单/开关数/工具数）由 `python scripts/doc_sync.py --check`
-> 校验（**收尾必跑**）；钩子体在 `scripts/pre-commit.sh`（**不入库**，由 `scripts/install-hooks.bat` 安装到
-> `.git/hooks/pre-commit`，换机器/重 clone 须重装；自测 `sh .git/hooks/pre-commit`，临时跳过
-> `git commit --no-verify` 后收尾补跑）。三道门禁的脚本、挂载点与能力边界见 `DOCUMENTATION_STANDARDS.md` §四。
+> 文档分工与已有挂载见 `DOCUMENTATION_STANDARDS.md` §一、§四。改动文档或机械标记时运行 `python scripts/doc_sync.py --check`，同版本钩子或 gate 已覆盖时复用结果。
 
 ## 6. 环境事实与坑
 
@@ -90,7 +82,7 @@
 | **含反引号的文本不要用 PowerShell 双引号内嵌 `python -c "…"` 批改** | PowerShell 把双引号字符串里的反引号当转义符：`` `v ``→`\x0b`、`` `b ``→`\x08`、`` `f ``→`\x0c`，并吞掉前导字符。**做法**：批改脚本写成文件（`write` 工具落 `.py` 再执行），文本用 `edit` 工具改；含反引号/中文的 markdown 不要走 `python -c "…"`。**门禁**：`doc_sync --check` 的「文本卫生」段扫全部活跃文档与 `devlog/` 卷（`DocSync.docs()`）的 C0 控制字符与 U+FFFD；「符号引用」段校 `src/<file>.rs::<sym>` 与「`src/<file>.rs` 的 `<sym>`」须在该文件有定义（历史叙述豁免）。 |
 | **变异实验/临时改动还原后必须刷新 mtime** | `Copy-Item` **保留源文件 mtime** ⇒ cargo 判定未变更、**不重编** ⇒ 测试跑在变异后的旧二进制上，表现为"源码里明明有 `.round()` 但测试红"或反过来送假绿。还原后必须 `(Get-Item <file>).LastWriteTime = Get-Date`，或 `cargo clean -p liikesim-rs`。 |
 | **worktree 并行隔离** | 子智能体**必须在自己的 `.worktrees/<票>` 内改文件**。直接在主工作树改会：(a) 其他并发 worktree 看不到（它们各自 checkout 旧基线）⇒ 下游票会正确报 BLOCKED；(b) 主树改动未 commit 时，`git checkout --` 还原即丢工作。派单 prompt 必须显式写明工作目录，收尾必查主树 `git status` 为空。 |
-| **覆盖率口径** | 本机无常驻覆盖率工具（`cargo llvm-cov` / `tarpaulin` 均未安装），且硬门「零新增依赖」排除装工具链 ⇒ **覆盖率的替代证据 = 突变实验全杀 + 全量测试绿 + G1 逐字节**，不是机器百分比。详见 `CODE_WIKI.md` §9。 |
+| **Rust 覆盖率** | 无覆盖率工具时，仿真核心按 `CODE_WIKI.md` §9 用变异实验、完整测试和 G1 佐证。不得把替代证据报成实测百分比。 |
 | **worktree / CI 干净克隆没有 `runs/`** | `.gitignore` 有 `/runs` ⇒ 新 worktree / CI checkout 后**没有 `runs/` 目录**，而 `doc_sync --check` 默认校验文档里反引号包住的 `runs/...` 路径存在性。做法二选一：本地 worktree 建 junction `New-Item -ItemType Junction -Path runs -Target 'D:\Desktop\ai-course\liikesim-rs\runs'`；或 CI / 无本地产物环境显式 `python scripts/doc_sync.py --check --skip-runs-refs`（只跳过 `runs/` 引用存在性，G1 / `LS_*` 仍校验；本地默认与 pre-commit 不变）。 |
 | **改文档不要用 `Set-Content`/`Out-File` 重写整文件** | 本仓多份文档在工作区是 **CRLF**，git 对象是 LF。`doc_sync.py --write` **只替换标记区、保留原有 CRLF**；一旦用 cmdlet 重写整文件就会得到混行或全 LF ⇒ `git diff` 出现**整文件级**假改动。⇒ 改文档用编辑工具逐块替换，收尾必核 `git diff --stat` 不是整文件级。 |
 | **`.scratch/` 是本机工作区，不是可移植证据链**（用户裁决） | 它在本机存在，但 `.gitignore` 有 `/.scratch` ⇒ **不入库**，换机器/重 clone 后不存在。各文档里对 `.scratch/...` 的引用**仅作历史坐标**——用来告诉你去哪台机器的哪个目录找原始产物，**不是可复现的证据链**；引用失效时不要当成文档 bug 去修。**本行不写死处数**；要看当前数就现跑：`git grep -o '\.scratch' -- '*.md' \| Measure-Object -Line`（`git grep -c '\.scratch' -- '*.md'` 给分项）。另：`scripts/doc_sync.py` 的 `SCAN_ROOTS` 不含 `.scratch/` ⇒ **机械门禁对 `.scratch` 引用零覆盖**：这些路径打不打得开，`--check` 永远是绿的，只能靠人判断。裁决理由：扩 `SCAN_ROOTS` 会在 clone 后让这批引用全部变成假阳性，成本远高于收益。 |
@@ -109,10 +101,8 @@
 | 口径陷阱（连接器样本、`per_road` 第二个数、归一化误差两套口径、**`laneLength` vs `Road.length`**、**`traj_diag` 与 e2e 不可互换**） | `wiki/data-formats.md` §8（含 **§8.5 / §8.6 / §8.7**）；`PROJECT_REFERENCE.md` §2.2 |
 | **原版源码事实的最终仲裁**（行为/错误串/属性表的"到底哪个对"） | `<RS>\decompiled`（CFR；`<RS>` = 外部逆向事实源根目录，映射见 `wiki/reverse-map.md`，锚点见 `PROJECT_REFERENCE.md` §7）。三份反编译的差异见 `PROJECT_REFERENCE.md` §逆向源；类 → 路径表见 `CODE_WIKI.md` §7（`原版类名均在 <RS>\decompiled 下`）。⚠ **其中的中文串是 `\uXXXX` 转义**（如 `"\u6570\u636e\u91c7\u96c6\u70b9"` = `数据采集点`）⇒ 直接 grep 中文**恒 0 命中**，别据此断定"原版没有这句"；按**类名/方法名**定位，再读转义串 |
 
-**任何"再查一下 XX"之前，先 `Select-String` 搜这三处**——历轮重复排查的代价远高于搜索成本。
+重查机理前先按主题查上述索引，避免重复已否证的尝试。
 
 ## 8. 记录规矩
 
-- 事实与验收状态只写在 `PROJECT_REFERENCE.md`，技术细节只写在 `CODE_WIKI.md`，任务只写在 `TO-TICKETS.md`，未立项且值得回访的问题才写在 `TECH_DEBT.md`。
-- `DEV_LOG.md` 只记录 Git、代码或实验结果无法表达的重要决策、失败原因和验证边界。普通修复、文案、搬移和常规测试可以不增加日志。
-- 完成工单时按仓库文档规范归档。微小维护不强制创建工单或日志。
+按 `DOCUMENTATION_STANDARDS.md` §2.2、§2.5、§2.6 记录和归档。仅在有实质经验时写日志。
