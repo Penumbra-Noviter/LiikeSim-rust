@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 279（2026-12-27）—— 记录收敛与清出单模式（S3 + S8b）
+
+基线 `2c21c1b`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 均在位；开源预检无可吸收轮子。
+
+**执行**　T-1130（`ae7ec43`，+476/−361，5 files，churn 837）把 `TO-TICKETS.md`「已完成归档」下 51 个完整节/折叠节共 359 行逐字迁入 `devlog/2026-12-tickets-batches278-141.md`，原地改为 `| 批次 | 票 | 标题 | commit |` 紧凑表（100 票行 + 3 折叠指针）；标题取首提交 subject、commit 取结果句首哈希；`devlog/INDEX.md` 与 `DOCS` 登记新卷；`DOCUMENTATION_STANDARDS.md` §一/§2.5/§2.6 写明每票一行归档与「每票结果只写 `DEV_LOG.md` 一处」。T-1131（`370e18d`，+78/−79，6 files，churn 153）把 `TECH_DEBT.md` 的 `## 技术债处置记录` 整节 37 行逐字迁入 `devlog/2026-12-techdebt-disposal-278-270.md`，删除该节并改清出机制为处置详情只写 `DEV_LOG.md`；`scripts/pool_cleanup_check.py` 收敛单一模式（删 `mode`/`_is_simplified`/legacy 分支，始终检查无处置台账节与无完整批次节；`_BATCH_SECTION_RE` 同时拦 `### 批次` 与 `### 20xx`；自检 8 组含两条新违规）；`DOCUMENTATION_STANDARDS.md` §一/§2.5/§四与 `README.md` 文档导航同步。
+
+**Falsify**　T-1130：删归档卷一行 ⇒ 逐字校验失败；删紧凑表一票行 ⇒ 票标签覆盖断言失败；字节恢复后 `git diff --exit-code` 空、校验 exit 0。T-1131：插回 `## 技术债处置记录` ⇒ `pool_cleanup --check` exit 1；插 `### 批次 999` 或 `### 2026-12-27 残留` ⇒ exit 1（完整批次节）；`check_files(..., mode="simplified")` 抛 `TypeError`（参数已移除）；复原后 check exit 0。原始证据 `.scratch/batch279/evidence/T-1130.md`、`T-1131.md`。
+
+**验证**　`cargo test --release` 1163 passed / 0 failed / 1 ignored；`python -m unittest discover -s tests -p "test_*.py"` 178 tests OK；`pool_cleanup --check`（单一模式，判定面新增两条命中）与 `--self-test`（8 组）、`doc_sync --check`、`doc_standards --check` 全 exit 0（`reference/adr.md` 体量提示不阻断）；`python tools/gate.py --full` 在代码 HEAD `370e18d` **15/15 PASS**（warnings 0；tests 1163；test_names；doc_sync；python；G1 `447232A8…AB920EAB` / 89,437,420 B；proto_smoke 211/211；corpora 7/7；bands 7 项+指纹；self_test；switches 42；deps 空；churn 人写 +76/−77=153；api_surface 0）；日志 `.scratch/batch279/gate_full.log`。未改仿真机理/验收带/开关/依赖；未触碰 GUI（沿用批次 276 GUI release/debug 各 407）。
+
 ## 批次 278（2026-12-27）—— S8a 化石清理 + TD-336 诊断 CLI 去重
 
 基线 `a88a147`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `3893B217…75BCD9`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验（防漏项假绿 / 部分判定折 0 / 技术债前提过期 / 变异还原机械判据）已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-336 本批显式立项、TD-337 不动；本地 pre-commit 与 CI 均在位；Python 无统一锁（既有降级项）；开源预检无可吸收轮子。

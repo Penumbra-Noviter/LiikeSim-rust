@@ -93,7 +93,7 @@ wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）
 | `research/` | 外部生态调研与技术设计记录 |
 | `AGENTS.md` | 协作规则、开工预检、出口门与环境坑 |
 | `DEV_LOG.md` / `devlog/` | 各批动机、改动、实测证据、否证清单与历史归档（索引见 `devlog/INDEX.md`） |
-| `TO-TICKETS.md` / `TECH_DEBT.md` | 任务池与归档 / 技术债候选与处置记录 |
+| `TO-TICKETS.md` / `TECH_DEBT.md` | 任务池与每票一行归档 / 技术债候选与复核关闭（处置详情见 `DEV_LOG.md`） |
 | `DOCUMENTATION_STANDARDS.md` | 文档角色、体量滚动规则与机械门禁 |
 
 以上文档均随仓库分发。
