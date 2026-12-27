@@ -154,6 +154,8 @@ DOCS = (
     "devlog/2026-12-tickets-batch143.md",
     "devlog/2026-12-tickets-batches140-111.md",
     "devlog/2026-12-tickets-batches166-144.md",
+    # TO-TICKETS 归档卷（2026-12-27 批次 279 T-1130：已完成归档批次 278–141 逐字迁出）
+    "devlog/2026-12-tickets-batches278-141.md",
     "devlog/2026-12-tickets-index-batch76.md",
     "devlog/2026-12-tickets-index-batch77.md",
     "devlog/2026-12-tickets-index-batches75-50.md",
