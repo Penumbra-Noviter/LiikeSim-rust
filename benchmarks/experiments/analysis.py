@@ -64,17 +64,33 @@ def _tag(run: dict[str, Any]) -> str:
 def _canonical_sha256(value: Any) -> str:
     """canonical JSON 的 SHA-256。"""
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+def _demand_expected_hashes(profile: ExperimentProfile) -> dict[str, tuple[Any, Any]]:
+    """各 demand 预期 wrapper/decoded SHA-256：显式派生哈希优先；original_wrapper_bytes 或 pct==100 且无显式哈希用 canonical；无可判定期为 None。"""
+    out: dict[str, tuple[Any, Any]] = {}
+    for d in profile.demands:
+        w = next((d[k] for k in ("wrapper_sha256", "sha256_wrapper") if k in d and d[k] is not None), None)
+        dec = next((d[k] for k in ("sha256_decoded", "sha256_decoded_xml") if k in d and d[k] is not None), None)
+        pct = d.get("pct"); canonical = d.get("original_wrapper_bytes") is True or (isinstance(pct, int) and not isinstance(pct, bool) and pct == 100)
+        if w is None and canonical: w = profile.network.sha256_wrapper
+        if dec is None and canonical: dec = profile.network.sha256_decoded
+        out[str(d.get("id"))] = (w, dec)
+    return out
+
 def _check_g1(runs: list[dict[str, Any]], profile: ExperimentProfile, fingerprints: Any, fail: Any) -> None:
-    """G1 输入指纹：canonical/派生哈希、每需求字节一致、引擎指纹固定与可选 fingerprints 比对。"""
+    """G1 输入指纹：按每 demand 预注册预期哈希（显式派生优先；canonical 仅用于 original_wrapper_bytes/pct==100 无显式哈希）校验，并核对每需求跨运行/跨引擎字节一致、引擎指纹固定与可选 fingerprints。"""
     active = [r for r in runs if not r["superseded"]]
     if not active: fail(None, "G1 没有运行记录可校验输入指纹")
-    canonical_demands = set(_primary_demand_ids(profile)) | {str(d.get("id")) for d in profile.demands if d.get("original_wrapper_bytes") is True}; by_demand: dict[str, set[tuple[str, str]]] = {}; by_engine: dict[str, set[str]] = {}
+    expected_hashes = _demand_expected_hashes(profile); by_demand: dict[str, set[tuple[str, str]]] = {}; by_engine: dict[str, set[str]] = {}
     for run in active:
-        tag, did, w, d, eng_hash = _tag(run), run["demand_id"], run["net_wrapper_sha256"], run["net_decoded_sha256"], run["engine_sha256"]
+        tag, did, w, d, eng_hash = _tag(run), run["demand_id"], run["net_wrapper_sha256"], run["net_decoded_sha256"], run["engine_sha256"]; exp_w, exp_d = expected_hashes.get(did, (None, None))
         if not _valid_hash(w): fail(did, f"G1 [{tag}] wrapper SHA-256 缺失/非法: {w!r}")
         if not _valid_hash(d): fail(did, f"G1 [{tag}] decoded SHA-256 缺失/非法: {d!r}")
-        if did in canonical_demands and w and w != profile.network.sha256_wrapper: fail(did, f"G1 [{tag}] wrapper 与 canonical 不一致")
-        if did in canonical_demands and d and d != profile.network.sha256_decoded: fail(did, f"G1 [{tag}] decoded 与 canonical 不一致")
+        if exp_w is not None:
+            if not _valid_hash(exp_w): fail(did, f"G1 demand {did} 预期 wrapper SHA-256 非法: {exp_w!r}")
+            elif w and w != exp_w: fail(did, f"G1 [{tag}] wrapper 与 demand 预期不一致: {w!r} != {exp_w!r}")
+        if exp_d is not None:
+            if not _valid_hash(exp_d): fail(did, f"G1 demand {did} 预期 decoded SHA-256 非法: {exp_d!r}")
+            elif d and d != exp_d: fail(did, f"G1 [{tag}] decoded 与 demand 预期不一致: {d!r} != {exp_d!r}")
         by_demand.setdefault(did, set()).add((w, d))
         if not _valid_hash(eng_hash): fail(did, f"G1 [{tag}] engine SHA-256 缺失/非法: {eng_hash!r}")
         else: by_engine.setdefault(run["engine"], set()).add(eng_hash)
@@ -88,7 +104,8 @@ def _check_g1(runs: list[dict[str, Any]], profile: ExperimentProfile, fingerprin
         if exp is None: continue
         if exp != actual_profile: fail(None, f"G1 fingerprints {label} 与 profile 不一致")
         for run in active:
-            if run["demand_id"] in canonical_demands and run[key] != exp: fail(run["demand_id"], f"G1 [{_tag(run)}] {label} 与 fingerprints 不一致")
+            ew, ed = expected_hashes.get(run["demand_id"], (None, None)); demand_exp = ew if key == "net_wrapper_sha256" else ed
+            if demand_exp is not None and demand_exp == exp and run[key] != exp: fail(run["demand_id"], f"G1 [{_tag(run)}] {label} 与 fingerprints 不一致")
     for eng in ("rust", "java"):
         exp = fingerprints.get(eng); exp = exp.get("engine_sha256", exp.get("sha256")) if isinstance(exp, Mapping) else exp
         if exp is None: exp = fingerprints.get(f"{eng}_engine_sha256", fingerprints.get(f"{eng}_sha256"))
@@ -149,18 +166,23 @@ def _check_g4(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any)
             if left != right: fail(did, f"G4 [{tag}] 账本未闭合: entered+present_start={left} != exits+present_end={right}")
             if vals["remaining_end"] != vals["present_end"]: fail(did, f"G4 [{tag}] remaining_end={vals['remaining_end']} != present_end={vals['present_end']}")
             if policy == "require_empty" and vals["remaining_end"] != 0: fail(did, f"G4 [{tag}] require_empty 但期末剩余车辆 {vals['remaining_end']} != 0")
-            elif policy != "require_empty" and policy != "truncate_with_open_ledger": fail(did, f"G4 [{tag}] 未知 end_policy: {policy!r}")
+            elif policy not in ("require_empty", "truncate_with_open_ledger"): fail(did, f"G4 [{tag}] 未知 end_policy: {policy!r}")
         counts = g("per_edge_exit_counts")
         if not isinstance(counts, Mapping): fail(did, f"G4 [{tag}] 缺少 per_edge_exit_counts")
         else:
             try: valid_counts = all(_nonneg_int(counts.get(str(e))) for e in observe_edges); entry_sum = sum(int(counts[str(e)]) for e in entry_roads); n_total = counts.get(str(exit_road))
             except (TypeError, ValueError): valid_counts, entry_sum, n_total = False, None, None
             if not valid_counts: fail(did, f"G4 [{tag}] 四路段出口计数缺失/非法: {counts}")
-            else:
+            elif policy == "require_empty":
                 if not _nonneg_int(n_total) or n_total <= 0: fail(did, f"G4 [{tag}] 出口数 N={n_total!r} 必须 > 0")
                 if entry_sum != n_total: fail(did, f"G4 [{tag}] 入口出口和 {entry_sum} != 出口路 {exit_road} 出口数 {n_total}")
                 for edge in observe_edges:
                     if edge not in entry_roads and counts[str(edge)] != n_total: fail(did, f"G4 [{tag}] 路段 {edge} 出口数 {counts[str(edge)]} != N={n_total}")
+            elif policy == "truncate_with_open_ledger" and vals.get("remaining_end") == 0:
+                intermediates = [e for e in observe_edges if e not in entry_roads and e != exit_road]
+                if not intermediates: fail(did, f"G4 [{tag}] truncate remaining_end=0 缺少可校验中间路段")
+                for edge in intermediates:
+                    if entry_sum != counts[str(edge)]: fail(did, f"G4 [{tag}] 入口出口和 {entry_sum} != 路段 {edge} 出口数 {counts[str(edge)]}")
         per_window = g("per_window_exits")
         if not isinstance(per_window, (list, tuple)) or len(per_window) != len(profile.timing.windows_ticks) or any(not _nonneg_int(x) for x in per_window): fail(did, f"G4 [{tag}] per_window_exits 缺失/长度不符/非法: {per_window!r}")
         elif _nonneg_int(vals["exits"]) and sum(per_window) != vals["exits"]: fail(did, f"G4 [{tag}] 各窗出口和 {sum(per_window)} != 总出口 {vals['exits']}")
@@ -262,6 +284,23 @@ def _check_g8(profile: ExperimentProfile, preregistration: Any, fingerprints: An
             if isinstance(raw, list):
                 ids = sorted(str(x.get("id")) for x in raw if isinstance(x, Mapping))
                 if ids != profile_ids: fail(None, f"G8 预注册 {field} 与 profile 不一致: {ids} != {profile_ids}")
+        prereg_demands = preregistration.get("demands"); profile_map = {str(d.get("id")): d for d in profile.demands}
+        if isinstance(prereg_demands, list):
+            for pd in prereg_demands:
+                if not isinstance(pd, Mapping): continue
+                did = str(pd.get("id")); prof = profile_map.get(did)
+                if prof is None: continue
+                for key in ("pct", "end_policy", "primary", "max_ticks"):
+                    if key in pd and pd.get(key) != prof.get(key): fail(None, f"G8 预注册 demand {did}.{key} 与 profile 不一致: {pd.get(key)!r} != {prof.get(key)!r}")
+                for kind, keys in (("volumes", ("volumes",)), ("wrapper", ("wrapper_sha256", "sha256_wrapper")), ("decoded", ("sha256_decoded", "sha256_decoded_xml"))):
+                    pv = next((pd[k] for k in keys if k in pd and pd[k] is not None), None)
+                    if pv is None: continue
+                    qv = next((prof[k] for k in keys if k in prof and prof[k] is not None), None)
+                    if kind == "volumes":
+                        norm_p = {str(k): v for k, v in pv.items()} if isinstance(pv, Mapping) else pv; norm_q = {str(k): v for k, v in qv.items()} if isinstance(qv, Mapping) else qv
+                        if norm_p != norm_q: fail(None, f"G8 预注册 demand {did}.volumes 与 profile 不一致: {pv!r} != {qv!r}")
+                    elif qv != pv: fail(None, f"G8 预注册 demand {did}.{kind} 哈希与 profile 不一致: {pv!r} != {qv!r}")
+                if "max_s" in pd and (not _finite(pd.get("max_s")) or not _finite(prof.get("max_s")) or abs(float(pd["max_s"]) - float(prof["max_s"])) > 1e-9): fail(None, f"G8 预注册 demand {did}.max_s 与 profile 不一致: {pd.get('max_s')!r} != {prof.get('max_s')!r}")
         timing = preregistration.get("timing")
         if isinstance(timing, Mapping):
             if "tick_s" in timing and (not _finite(timing.get("tick_s")) or abs(float(timing["tick_s"]) - float(profile.timing.tick_s)) > 1e-9): fail(None, f"G8 预注册 timing.tick_s 与 profile 不一致: {timing.get('tick_s')!r}")

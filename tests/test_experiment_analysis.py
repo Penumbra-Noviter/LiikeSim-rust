@@ -162,3 +162,56 @@ class TestReport(TestCase):
             self.assertEqual(len(rows) - 1, 73); self.assertTrue(any("rank_full_match" in cell for row in rows for cell in row)); mut = copy.deepcopy(analysis); mut["run_rows"].append({"run_id": "bad", "engine": "rust", "demand_id": "d100", "arm_id": "fixed-108", "seed": "7", "repeat": None, "rerun": False, "status": "failed", "errors": ["x"], "primary_metric": None, "zone_mean_speed_ms": None, "conservation_ok": False, "truncated": False, "remaining_end": None, "exits": None}); no_csv = rp.write_report(td, mut, profile, write_csv=False); self.assertIsNone(no_csv["csv"]); self.assertTrue(Path(no_csv["json"]).is_file()); paths3 = rp.write_report(td, mut, profile)
             with Path(paths3["csv"]).open(encoding="utf-8", newline="") as f: rows3 = list(csv.reader(f))
             self.assertEqual(len(rows3) - 1, 73)
+_V2_PATH = "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
+_V2_BASE = {"d_low": ({"1": 59, "2": 89, "3": 89, "4": 30}, 89, 0), "d_critical": ({"1": 94, "2": 152, "3": 152, "4": 58}, 152, 0), "d_high": ({"1": 105, "2": 169, "3": 167, "4": 64}, 169, 2)}
+def _v2_result(did: str, arm_id: str, engine: str, label: str, over: dict | None = None) -> dict:
+    counts, entered, remaining = _V2_BASE[did]
+    if over: counts = over.get("counts", counts); entered = over.get("entered", entered); remaining = over.get("remaining", remaining)
+    exits = counts.get("3", 0); present_start = over.get("present_start", 0) if over else 0; present_end = over.get("present_end", remaining) if over else remaining
+    base = _ARM_BASE[arm_id] + (_SEED_OFF.get(label, 0.0) if engine == "rust" else _JITTER[int(label[1:]) - 1]); zone = _ARM_SPEED[arm_id]; conservation = (entered + present_start == exits + present_end) and present_end == remaining
+    details = {str(e): {"ok": True, "duration_sum_s": float(counts.get(str(e), 0) + 1)} for e in (1, 2, 3, 4)}; sums = {str(e): float(counts.get(str(e), 0) + 1) for e in (1, 2, 3, 4)}
+    ledger = {"entered": entered, "present_start": present_start, "exits": exits, "present_end": present_end, "remaining_end": remaining, "conservation_ok": conservation, "per_edge_exit_counts": {str(e): counts.get(str(e), 0) for e in (1, 2, 3, 4)}, "per_edge_exit_details": details, "per_window_exits": [0, 0, 0, 0, 0, exits], "last_exit_tick": {"d_low": 1154, "d_critical": 1681, "d_high": 1798}[did], "durations_finite_nonneg": True, "durations_positive": True, "per_edge_duration_sum_s": sums, "ledger_issues": [], "truncated": remaining > 0, "complete": True, "ticks_present": 1800, "ticks_expected": 1800, "conservation_detail": {"reason": None}}
+    gi = {**ledger, "timing_ok": True, "timing_issues": [], "time_checks_ok": True, "sentinel_ok": True, "reset_ticks": [], "limit_set_ok": True, "start_retry": {"attempts": 1, "first_failure": None, "replies": ["开启仿真成功"]}}
+    def ent(mid: str, val: object, **extra: object) -> dict: return {"id": mid, "category": "primary", "value": val, "status": "ok", **extra}
+    metrics = {"vehicle_injection_count": ent("vehicle_injection_count", entered), "vehicle_exit_count": ent("vehicle_exit_count", exits), "vehicle_conservation": ent("vehicle_conservation", True), "mean_vehicles_in_network": ent("mean_vehicles_in_network", 1.0), "time_weighted_mean_speed_ms": ent("time_weighted_mean_speed_ms", zone, by_zone=zone, by_zone_samples=2), "mean_network_edge_travel_time_s": ent("mean_network_edge_travel_time_s", base), "zone_mean_speed_ms": ent("zone_mean_speed_ms", zone, zone_samples=2)}
+    return {"metrics": metrics, "ledger": ledger, "gate_inputs": gi}
+def _v2_runs(profile: pf.ExperimentProfile, data: dict, overrides: dict | None = None) -> list[dict]:
+    runs = []; demands = {d["id"]: d for d in data["demands"]}
+    for did, demand in demands.items():
+        for arm in profile.arms:
+            for seed in profile.runs.rust_seeds:
+                runs.append({"cell": (did, arm.id), "engine": "rust", "seed": seed, "repeat": None, "status": "valid", "run_id": f"rust-{did}-{arm.id}-{seed}", "engine_sha256": "e" * 64, "net_wrapper_sha256": demand["wrapper_sha256"], "net_decoded_sha256": demand["sha256_decoded"], "metrics_result": _v2_result(did, arm.id, "rust", seed, (overrides or {}).get(did))})
+            for rep in profile.runs.java_repeats:
+                runs.append({"cell": (did, arm.id), "engine": "java", "seed": None, "repeat": rep, "status": "valid", "run_id": f"java-{did}-{arm.id}-{rep}", "engine_sha256": "f" * 64, "net_wrapper_sha256": demand["wrapper_sha256"], "net_decoded_sha256": demand["sha256_decoded"], "metrics_result": _v2_result(did, arm.id, "java", rep, (overrides or {}).get(did))})
+    cell = profile.runs.reproducibility.get("cell", ["d_critical", "fixed-108"]); seed = profile.runs.reproducibility.get("seed", "default"); did, arm_id = cell[0], cell[1]; demand = demands[did]
+    runs.append({"cell": (did, arm_id), "engine": "rust", "seed": seed, "repeat": None, "status": "valid", "rerun": True, "run_id": f"rust-{did}-{arm_id}-{seed}-repro", "engine_sha256": "e" * 64, "net_wrapper_sha256": demand["wrapper_sha256"], "net_decoded_sha256": demand["sha256_decoded"], "metrics_result": _v2_result(did, arm_id, "rust", seed, (overrides or {}).get(did))})
+    return runs
+class TestV2Revision(TestCase):
+    def test_zone_mean_1s_grid_and_report_fields(self) -> None:
+        profile = _profile(timing=_timing(ticks=31, windows=((2, 11), (12, 21), (22, 31)))); rec = _record(profile, "rust", "d100", "fixed-108", seed="default")
+        samples = [{"tick": t, "t": round(t * 0.1, 4), "vehicles": {}} for t in range(2, 32)]
+        for tick, speed in ((3, 100.0), (11, 10.0), (21, 20.0), (31, 30.0)): samples[tick - 2]["vehicles"] = {"z": {"edge": 1, "lane": 1, "speed": speed, "position": 60.0, "is_transfer": False}}
+        rec["samples"] = samples; m = mt.compute_run_metrics(rec, profile)["metrics"]; zone, tw = m["zone_mean_speed_ms"], m["time_weighted_mean_speed_ms"]
+        self.assertTrue(zone["grid_applied"]); self.assertEqual(zone["grid_ticks"], "11..1801 step 10"); self.assertEqual(zone["zone_samples"], 3); self.assertAlmostEqual(zone["value"], 20.0); self.assertEqual(zone["all_sample_zone_samples"], 4)
+        self.assertAlmostEqual(tw["by_zone"], 40.0); self.assertEqual(tw["by_zone_samples"], 4)
+        profile2 = _profile(); rep = rp.build_report(an.analyze_matrix(_matrix(profile2), profile2), profile2)
+        self.assertEqual(rep["comparable_fields"], ["vehicle_injection_count", "vehicle_exit_count", "vehicle_conservation", "mean_vehicles_in_network", "time_weighted_mean_speed_ms", "mean_network_edge_travel_time_s"])
+        self.assertNotIn("zone_mean_speed_ms", rep["comparable_fields"]); self.assertIn("zone_mean_speed_ms", rep["incomparable_fields"]); self.assertEqual(rep["derived_fields"], ["zone_mean_speed_ms"])
+        sec = rep["fields"]["secondary"][0]; self.assertEqual((sec["id"], sec["category"], sec["in_verdict"]), ("zone_mean_speed_ms", "secondary", False)); self.assertIn("1.0 s 网格", sec["formula"]); self.assertIn("派生/次要指标", rp.render_markdown(rep))
+    def test_real_v2_gates_truncation_and_tamper(self) -> None:
+        data = json.loads((ROOT / _V2_PATH).read_text(encoding="utf-8")); profile = pf.profile_from_preregistration(data, repo_root=ROOT); runs = _v2_runs(profile, data); fp = {"preregistration_sha256": _sha(data)}
+        res = an.analyze_matrix(runs, profile, preregistration=data, fingerprints=fp)
+        for gid in ("G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"): self.assertTrue(res["gates"]["gates"][gid]["ok"], f"{gid}: {res['gates']['gates'][gid]['failures']}")
+        self.assertEqual(res["D_valid"], ["d_low", "d_critical", "d_high"]); self.assertEqual(res["excluded_demands"], []); self.assertIn("d_high", res["demand_classes"]); self.assertEqual(res["verdict"]["verdict"], "supported")
+        f2 = _v2_runs(profile, data, {"d_high": {"counts": {"1": 3, "2": 2, "3": 2, "4": 0}, "entered": 3, "remaining": 1}}); r2 = an.evaluate_gates(f2, profile, preregistration=data, fingerprints=fp)
+        self.assertTrue(r2["gates"]["G4"]["ok"], r2["gates"]["G4"]["failures"]); self.assertFalse(r2["overall_invalid"]); self.assertTrue(r2["per_demand"]["d_high"]["valid"])
+        z0 = _v2_runs(profile, data, {"d_high": {"counts": {"1": 2, "2": 2, "3": 2, "4": 0}, "entered": 2, "remaining": 0}}); self.assertTrue(an.evaluate_gates(z0, profile, preregistration=data, fingerprints=fp)["gates"]["G4"]["ok"])
+        bad0 = _v2_runs(profile, data, {"d_high": {"counts": {"1": 3, "2": 2, "3": 2, "4": 0}, "entered": 2, "remaining": 0}}); self.assertFalse(an.evaluate_gates(bad0, profile, preregistration=data, fingerprints=fp)["gates"]["G4"]["ok"])
+        for field, value in (("entered", 2), ("remaining_end", 2)):
+            bad = copy.deepcopy(f2); target = next(r for r in bad if r["cell"] == ("d_high", "fixed-108") and r["engine"] == "rust"); target["metrics_result"]["gate_inputs"][field] = value; target["metrics_result"]["ledger"][field] = value
+            self.assertFalse(an.evaluate_gates(bad, profile, preregistration=data, fingerprints=fp)["gates"]["G4"]["ok"], field)
+        canon = copy.deepcopy(runs); target = next(r for r in canon if r["cell"] == ("d_low", "fixed-108") and r["engine"] == "rust" and not r.get("rerun")); target["net_wrapper_sha256"] = profile.network.sha256_wrapper
+        self.assertFalse(an.evaluate_gates(canon, profile, preregistration=data, fingerprints=fp)["gates"]["G1"]["ok"])
+        tampers = (lambda d: d["demands"][0].__setitem__("pct", 126), lambda d: d["demands"][0]["volumes"].__setitem__("1", 64), lambda d: d["demands"][0].__setitem__("wrapper_sha256", "0" * 64), lambda d: d["demands"][0].__setitem__("sha256_decoded", "0" * 64), lambda d: d["demands"][0].__setitem__("end_policy", "truncate_with_open_ledger"), lambda d: d["demands"][0].__setitem__("primary", False), lambda d: d["demands"][0].__setitem__("max_s", 200.0), lambda d: d["demands"][0].__setitem__("max_ticks", 2000))
+        for idx, mut in enumerate(tampers):
+            tampered = copy.deepcopy(data); mut(tampered); self.assertFalse(an.evaluate_gates(runs, profile, preregistration=tampered)["gates"]["G8"]["ok"], f"tamper-{idx}")
