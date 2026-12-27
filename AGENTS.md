@@ -6,54 +6,34 @@
 
 ## 1. 项目性质（决定了工作方式）
 
-- **git 仓库（2026-11-26 起）**：`.git` 已有提交历史，`master` 为工作分支。
-  **基线 = `git rev-parse HEAD` + `src/sim.rs` SHA256 双记**：git 给可 diff/可回滚的基线，
-  SHA256 给「默认路径本不该变」的逐字节证据（两者互补，都要记）。
-  开工前记录 `git rev-parse HEAD` + `Get-FileHash src\sim.rs`，收尾再各记一次；
-  改动面 = `git diff --stat <基线>`，默认路径未变则以**轨迹字节哈希**为最终证据。
-  > **2026-12-16（批次 110）起 SHA256 双记的对象扩面**：默认路径的行为也落在
-  > `src/sim/demand.rs`（需求投放）、`src/sim/vsl.rs`（RSU/VSL/BSM）、`src/halt.rs`（停驶谓词）
-  > ⇒ 纯搬移后 `src/sim.rs` 的哈希必然变化，此时**逐字节证据以 G1 轨迹为准**，
-  > 并同时记这三个文件的 `Get-FileHash`（三者本不该变）。
-- **验收只有一组硬指标**（8 项，见 `PROJECT_REFERENCE.md` §2），计数分**两套口径**：
-  **轨迹 7 项 = 6/7；e2e 第 8 项最新实测 = −6.0457（2026-12-27，批次 271 T-1108 复测，固定 release 二进制 HEAD c2f36cd；首次默认实测 2026-12-16，HEAD 5217a22）⇒ ✗ ⇒ 八项口径 6/8**
-  （轨迹侧：`rsu_mean_halting`、`stop_events`、ramp、merge、`lane_changes`、edge1 注入率六项在带内；
-  `mean_vehicle_count` 一项仍 ✗（归因见 §2.2 与 `devlog/2026-12-project-reference-history.md` 的历史取证）；
-  ⇒ **逐项现值、目标带与余量一律以 `PROJECT_REFERENCE.md` §2.2 为唯一权威处；本文件只留计数
-  与指针，不抄逐项数值**）。**报数时必须说清是哪一套**——批次 51 就因两边各写一套（3/7 vs 3/8）被评审记为不一致。
-- **✓ 项的余量极薄**：**任何机理改动都必须重跑全部 7 项轨迹验收**，不能只看你改的那一项
-  （当前余量与验收状态以上 `PROJECT_REFERENCE.md` §2.2 为唯一权威处，不在此抄数字）。
-- **默认构建确定性**（sd = 0）。若改动本不该影响默认路径，必须**逐字节相同**——
-  这是最强的"没有回归"证据，比数值接近更有说服力。
+- **基线与确定性**：Git HEAD 是回滚基线。涉及仿真默认路径时记录 `src/sim.rs`、
+  `src/sim/demand.rs`、`src/sim/vsl.rs`、`src/halt.rs` 的哈希，默认路径不应改变时以 G1
+  轨迹逐字节一致为最终证据。
+- **验收状态唯一来源**：8 项口径、当前数值和目标带只读 `PROJECT_REFERENCE.md` §2.2。涉及机理的改动
+  重跑完整 7 项轨迹验收。默认构建应保持确定性，行为不应改变时要求 G1 逐字节一致。
 
-## 2. 开工前 preflight（顺序固定，约 5 分钟）
+## 2. 开工前检查
 
-1. 读 `TO-TICKETS.md` 活跃工单 → 认领（📝 → 🔄），确认自己做的事在工单范围内。
-2. 读 `TECH_DEBT.md`「复核关闭」表 → **确认自己不是在做已关闭的项**。
-3. 读 `DEV_LOG.md` 各轮「否证清单」+ `PROJECT_REFERENCE.md`「已知差异」→
-   确认方向没被前几轮否证过。**这是本项目最省时间的一步**：历轮已否证 25+ 条捷径
-   （2026-12-14 起批次 74 及更早的节已分卷到 `devlog/`，检索入口 = `devlog/INDEX.md`）。
-4. 读 `PROJECT_REFERENCE.md` §2.3 基线，记录 `src/sim.rs` SHA256。
-5. 若涉及换道/合流/入口，先读 `wiki/constraints.md` §3「关键实现约束」与 `wiki/vsl.md` §5「VSL 语义」。
+1. 查看 `TO-TICKETS.md` 活跃工单，确认范围。微小维护沿用全局规则，可不建工单。
+2. 查 `PROJECT_REFERENCE.md`、相关约束和已有负结果，避免重做已否证方向。
+3. 记录 Git HEAD。涉及仿真默认路径时记录受保护源码哈希和 G1 基线。
+4. 仅在改动涉及对应领域时读取换道、合流、入口或 VSL 约束。
 
 ## 3. 改动纪律
 
-### 3.1 标定项 vs 源码事实必须分清
+### 3.1 标定项与源码事实
 
 本实现有多处**刻意偏离源码的标定补偿**（`min_gap_extra`、`entry_gap_extra`、
 `ZIP_APPROACH_ZONE`、`adjustSpeed` 复刻）。规矩：
 
-- 新增任何偏离源码的行为，**必须在代码注释与 `PROJECT_REFERENCE.md` 里标注为标定项**，
-  并给环境变量开关（`LS_*`），不得伪装成源码事实。
-- 反过来：发现源码事实与本实现不符时，**先实现为默认关闭的开关 + 实测**，
-  再决定是否入默认（见第 4–7 轮：`LS_LC_YIELD`、`LS_LC_PROB`、`LS_LC_RESET_GAIN` 全部实测后未入默认）。
+- 将影响默认结果、协议语义或研究结论的偏离标明为标定项，并在 `PROJECT_REFERENCE.md` 记录事实和证据。
+  只有确实需要运行时切换的行为才新增 `LS_*` 开关。局部实验或一次性对照优先使用现有工具参数和独立配置。
+- 发现源码事实与本实现不符时，先做最小可证伪实验，再决定是否修改默认行为。不要为了保留每个历史候选而新增开关。
 
-### 3.2 一次只改一件事 + 必须有量化归因
+### 3.2 改动与归因
 
-- 新机制先量**绑定率/生效占比**，再决定是否为它牺牲标定点
-  （第 6 轮后车让行绑定率仅 1.9% 就这么被否掉的）。
-- 多配置对比用 `tools/accept_error.py` 排序，不要凭单项指标拍板。
-- **不要为了凑单一指标而牺牲其它护栏**——第 4 轮「需求等比放大」已证「密度能凑，机理凑不出」。
+- 新机制先测是否实际生效，再用完整验收指标和护栏判断。多配置对比使用现有分析工具，不凭单项指标拍板。
+- 一次只改一个会影响结论的机制。若只是整理、搬移或文案修订，按受影响范围验证，不套用机理改动流程。
 
 ### 3.3 诊断优先于调参
 
@@ -68,90 +48,17 @@
 用 `tools/lane_band_profile.py` / `lc_matrix.py`（已默认两侧都剔）或
 `lane_occupancy.py` 的 B/C 口径。
 
-## 4. 批次出口门（收尾前必须过，不满足不宣告完成）
+## 4. 批次出口门
 
-> 本节是**全局 `AGENTS.md` §二 2「默认出口门」的本仓具体化**（基线记法、必绿门禁、逐字比的硬常量）。
-> **两节冲突时以本节为准**，全局那份只补本节没覆盖的面。
-> 实现史、事故展开与迁出前原文见 `devlog/2026-12-agents-history.md`（`AGENTS.md` §4 原文）。
+按改动风险运行最小充分验证。仓库专属硬门仍以 `tools/gate.py` 为准。
 
-1. **基线固定**：开工前 `src/sim.rs` SHA256，收尾复核；若默认路径本不该变，**逐字节相同**。
-2. **真实验证**：`cargo build --release` 干净 + `cargo test --release` **全绿**
-   （当前测试数以 `CODE_WIKI.md` §9 为准，此处不写死数字），
-   且本轮改动过机理时重跑 `r5_accept.py` 的 7 项并贴表。
-3. **Falsify 快审**：对本次改动构造 1–3 个失败输入/状态并给出结论。本项目已验证过的坑：
-   概率公式 `exp` 溢出、`gap2pred≈0` 除零、`pos<0` 渲染、连接器 `pos` 语义、
-   环境变量取负/极大值。
-4. **关键路径运行**：跑一次 `traj_diag`（约 2–5 s）或端到端 `--max_episode 1`（约 64–85 s，中位 ~64 s）。
-5. **diff 越界硬检查**：新增开关是否登记进 `CODE_WIKI.md` §6？新增工具是否登记 §7？
-   新数字是否落到 `DEV_LOG.md`？文档是否 `doc_sync --check` 通过？
-6. **协议面改动 ⇒ 两个既有工具必须绿**（它们自带 exit code 契约，不是「看一眼」）：
-   - `python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` ⇒ **exit 0**（当前 **211 项断言**；
-     以它末尾自打印的 `分节之和 N == 总 N：一致` 为准，N 现为 211 —— 不得带着少掉的断言通过）。
-     落盘根契约：默认写 `C:\simfiles\`，可用 `--result-dir` 覆盖；该目录不可创建/不可写即 **exit 2**；
-   - `python tools/gate.py --full --only corpora` 共 7 份，各 exit 0。M1 车辆（177 项）、M3 路段（232 项）各用专用比对器。
-     其余 5 份由 `python tools/m2_parity_diff.py --golden <语料>` 处理。
-     ① 默认 M2（`tools/golden/m2_signals.json`，门禁显式传路径）
-     ② `tools/golden/m4_datacapture/m4_dcp.json`
-     ③ 同目录 `m4_empty.json`
-     ④ `tools/golden/m5_obstacles/m5_obstacles.json`
-     ⑤ `tools/golden/m6_people_nmv/m6_people_nmv.json`
-     **新增语料必须同步本节**：清单加一行 + 份数同步改，两者必须是同一份清单。
-     **这两个工具是独立于被测代码的第三方断言——单元测试不算交叉验证，这两个才算。**
-7. **硬常量（比数字，不凭印象；写错一次就白跑一票）**：
-   - G1：**真值以 `PROJECT_REFERENCE.md` §2.3 为唯一权威处** —— 当前值、字节数、历史坐标块
-     与 `LS_SPAWN_HOLD_STEPS=0` 回退装置的旧值**全部写在那里**，本节只留指针；
-     门禁脚本 `tools/gate.py` 顶部常量 `G1_SHA256` / `G1_BYTES` 必须与 §2.3 逐字一致，
-     `python tools/gate.py --full` 的 `g1` 段是**物理判据**（脚本不读文档、文档不抄脚本）。
-     **本节零 G1 字面量**：副本一致性由 `python scripts/doc_sync.py --check` 的
-     「G1 副本一致性」段（G1a–G1d）双端互校落地 —— 不一致时**两端取值同时打印、由人裁定改哪端**，
-     脚本不裁决真值。
-   - `^warning:` **0**（`cargo build --release 2>&1 | Select-String '^warning:'` 的计数；现状实测 0）。
-     上限职责是防回归：任何新增 warning 直接 FAIL；确需保留时在源码消除或用 `#[allow(..)]` 并说明理由，
-     不放宽本常量。
-   - `Cargo.toml` / `Cargo.lock` 零 diff；**`LS_*` 计数以 `CODE_WIKI.md` §6 的 `env_switch_count`
-     机械标记为唯一权威处**（`doc_sync --write` 从源码重算 ⇒ 不会过期）；`gate.py::LS_SWITCH_COUNT`
-     由 `doc_sync --check` 的「`LS_*` 副本一致性」段与之互校（脚本不读文档、文档不抄脚本）。
-     **本节不写数字**；新增开关仍须用户明确批准，并把当前集合登记到 `CODE_WIKI.md` §6
-     （`env_switch_count` 机械标记）。`LS_*` 开关登记历史见 `devlog/2026-12-private-history.md`
-     〈附录：`LS_*` 开关登记历史〉。
-   > **以 `python tools/gate.py --full` 的判据为准**：上述四条硬常量（G1 指纹+字节数、`^warning:` = 0、`LS_*` 计数、
-   > `Cargo.toml`/`Cargo.lock` 零 diff）连同第 6 条的两个工具与第 8 条的变更量核算**全部内嵌在脚本里**
-   > （`--full` 覆盖第 6、7、8 条；`--fast` 覆盖第 2、5 条的命令面）。**不要再手抄这些数字**。
-   > 每个硬常量的权威处按它自己那一行确定（G1 → `PROJECT_REFERENCE.md` §2.3；`LS_*` → `CODE_WIKI.md` §6
-   > 机械标记），`gate.py` 顶部常量由 `doc_sync --check` 的「G1 副本一致性」「`LS_*` 副本一致性」两段
-   > 与文档互校（脚本不读文档、文档不抄脚本）。
-   >
-   > `--full` 另含 **`bands` 段**：跑 `tools/band_selfcheck.py`，要求**原版轨迹在官方口径下每项都进带** ——
-   > 防「改了口径/改了带却让原版自己出带」的自相矛盾。
-   >
-   > **`churn` 段只判人写逻辑行 ≤ 1000**；无预估参数/超预估提示（搬移例外见第 8 条，由人贴证据）。
-   >
-   > **`--full` 的段清单以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 为唯一权威处**（不在此抄段数/清单）。
-   > 当前行为：`build`/`warnings` 与 `tests` 仍串行（保留 build/tests FAIL 即早停），其余独立段并发执行
-   > （`--jobs` 默认 4；`--jobs 1` 串行）；`--only g1,corpora` 逗号分隔可只跑指定段；
-   > `churn` 的人写基线用 `git show -w --numstat`（纯缩进/空白变化不计人写；失败 ⇒ 无法判定）；
-   > `proto_smoke` 在 gate 内固定 7061/7062 端口（避免与 `corpora` 的 7036 撞端口）。
-   > 搬移验证用 `tools/verify_move.py --base <rev> --fn <name> --to <file>`（见 `CODE_WIKI.md` §7.8）。
-   > **`api_surface` 段**（`scripts/api_surface_check.py`）：`HEAD^..HEAD` 的 `src/` 显式 `pub` 项集合差——
-   > 被删除/收窄/改签名的项必须在提交说明用 `API-SURFACE: <name>` 行声明（或本次提交新增
-   > `.api-surface-allow` 行），否则 FAIL；提交说明声称「纯搬移」却删 public 项 ⇒ FAIL。
-8. **本票变更量核算（人写逻辑行 ≤ 1000；超即 FAIL，不满足不宣告完成）**：
-   核算命令（本票 commit 落地后**逐字复制执行**）：`git show -w --numstat HEAD`
-   —— `-w` 忽略纯空白变化（纯缩进重排不计人写）；只想看 numstat 行时可加 `--format=` 去掉提交头。
-   一票一 commit（见 `TO-TICKETS.md` 头部的维护节奏）⇒ `HEAD` 就是本票的完整改动面；
-   多票并成一次提交时走下方「例外」。
-   **求和口径**：每行形如「新增 TAB 删除 TAB 路径」，**变更量 = Σ 第 1 列 + Σ 第 2 列**；
-   二进制文件两列都是 `-`，按 0 计但必须在证据里具名列出。
-   **分母口径（两条，缺一条就算不清）**：
-   ① **人写逻辑行 ≤ 1000** —— 变更量扣掉 ② 之后的数字；**`> 1000` ⇒ FAIL**；
-   ② `doc_sync --write` 派生的机械语料（黄金 JSON 等）与 `--write` 重算的标记行**另计**，
-      证据里单列一行「机械 N 行」，不进 ① 的分母。
-   **例外（唯一，两种情形）**：① **并票**——多票并成一次提交；② **机械性搬移**——单票本身超 1000 行
-   但改动是整块剪贴。两种都要满足同一组条件：票面/证据显式写「预计超额 + 理由」，并附
-   `git diff --color-moved=blocks <基线>` 证明超额部分是**搬移而不是新写**。两项缺任一 ⇒ 例外不成立，仍按上面**分母口径 ①** 判 **FAIL**。
-   > **`--full` 覆盖本条**（`churn` 段：`git show -w --numstat HEAD` 扣机械行后判 `≤ HUMAN_LINE_MAX`）；
-   > `--fast` **明确不覆盖**——它是提交前跑的，那时 HEAD 还不是本票的 commit。
-   > 门禁不再解析 `--color-moved` ANSI 染色，也不再有预估参数/1.5× 提示：搬移例外由人贴证据。
+1. **仿真机理或默认路径**：记录受保护源码哈希，运行 `python tools/gate.py --full`，并核对 G1 与完整 7 项轨迹验收。
+2. **协议、数据格式、生成结果或发布**：运行受影响的 `proto_smoke`、corpora、构建或发布检查。不要用无关检查替代直接证据。
+3. **普通代码改动**：运行受影响测试、关键路径冒烟和 `python scripts/doc_sync.py --check`（若改了文档或机械标记）。
+4. **文案、注释、链接和规则维护**：检查链接、格式、差异和相关引用。免机理测试、协议冒烟和端到端运行。
+5. 对本次改动构造一个失败输入或状态。风险很低时可用静态核对替代。未执行的检查说明原因，不把未验证写成通过。
+
+`Cargo.toml`、`Cargo.lock`、G1、`LS_*` 登记、语料清单和 `gate.py` 段清单各自的权威处保持不变。不要在本文件复制会随版本变化的数字或完整命令清单。
 
 ## 5. 文档职责分工（改文档前先确认写哪个文件）
 
@@ -206,7 +113,6 @@
 
 ## 8. 记录规矩
 
-- 记录的格式、字数、滚动/迁移规则与注释/测试写作约定统一见 `DOCUMENTATION_STANDARDS.md` §2.2 / §2.5 / §2.6（不在此复制）。
-- 操作边界：本轮做完 → `DEV_LOG.md` 追加一节（倒序放最前）；本轮产生的新候选 → `TECH_DEBT.md` 候选区；
-  工单完成 → `TO-TICKETS.md` 移入「已完成归档」，活跃表**禁止 ✅ 滞留**；数字**只写一处**
-  （验收状态 → `PROJECT_REFERENCE.md` §2，实验矩阵 → `DEV_LOG.md`）。
+- 事实与验收状态只写在 `PROJECT_REFERENCE.md`，技术细节只写在 `CODE_WIKI.md`，任务只写在 `TO-TICKETS.md`，未立项且值得回访的问题才写在 `TECH_DEBT.md`。
+- `DEV_LOG.md` 只记录 Git、代码或实验结果无法表达的重要决策、失败原因和验证边界。普通修复、文案、搬移和常规测试可以不增加日志。
+- 完成工单时按仓库文档规范归档。微小维护不强制创建工单或日志。
