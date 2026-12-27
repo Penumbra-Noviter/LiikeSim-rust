@@ -9,8 +9,9 @@
     env_switch_count   源码里的 `LS_*` 开关与文档登记的差异（CODE_WIKI.md §6）
     tools_count        tools/ 脚本数与文档登记的差异（CODE_WIKI.md §7）
 
-另有不做标记的**引用自检**：所有文档里反引号包住的仓库相对路径必须真实存在；
-`devlog/` 下现存的每个 `.md` 卷必须显式登记在 `DOCS`（覆盖守卫，见 `check_docs_coverage`）。
+另有不做标记的**引用自检**：所有文档里反引号包住的仓库相对路径必须真实存在。
+扫描面由 `DocSync.docs()` 给出：活跃文档显式列举在 `DOCS`，`devlog/*.md` 由目录扫描自动
+纳入（新归档卷只落 `devlog/`，无需登记 `DOCS`；索引仍维护在 `devlog/INDEX.md`）。
 
 用法：
     python scripts/doc_sync.py --check     # 漂移则非零退出（收尾/CI 用）
@@ -61,13 +62,12 @@ MARKER_FILES = {
     "tools_count": "CODE_WIKI.md",
 }
 
-#: 会被扫描到的文档（README 只做导航，但仍校验它的链接）。
-#: **显式列举，不用 glob 动态发现**——动态发现会让「新增一份分卷文档」变成
+#: 会被扫描到的**活跃文档**（README 只做导航，但仍校验它的链接）。
+#: **活跃文档显式列举，不用 glob 动态发现**——动态发现会让「新增一份活跃分卷文档」变成
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
-#: 覆盖面的单一规则：根 8 + `devlog/` 现存全部（含 `INDEX.md`）+ `reference/` 4 + `wiki/` 12。
-#: `devlog/` 的历史卷必须在下面逐份登记；漏登由 `check_docs_coverage` 报红
-#: （2026-12-25 TD-306 全量补登记 27 份；同日起 `devlog/` 随仓库入库）。
-#: 新增分卷文档时必须在此显式追加一行。
+#: 覆盖面的单一规则：根 8 + `reference/` 4 + `wiki/` 12 显式列在这里；`devlog/*.md`
+#: 由 `DocSync.docs()` 目录扫描自动纳入（不递归子目录；目录不存在时只扫本元组）。
+#: 新增活跃文档时必须在此显式追加一行；新增 `devlog/` 归档卷无需登记（目录即登记）。
 #:
 #: **标记区内引用不进入校验面**：本脚本的 `check_refs` 对每份文档先 `_strip_markers`
 #: 剥掉 `<!-- doc_sync:begin … end -->` 区块再取反引号引用。`wiki/test-list.md`
@@ -85,86 +85,7 @@ DOCS = (
     "TECH_DEBT.md",
     "AGENTS.md",
     "DOCUMENTATION_STANDARDS.md",
-    # devlog/ 8（含 INDEX；2026-12-10 年代归档）
-    "devlog/INDEX.md",
-    "devlog/2026-11-calibration-rounds.md",
-    "devlog/2026-11-m1-m2.md",
-    "devlog/2026-11-t001.md",
-    "devlog/2026-12-m3-m4.md",
-    "devlog/2026-12-m5-m6.md",
-    "devlog/2026-12-t002-diagnostics.md",
-    "devlog/2026-12-t801-cleanup2.md",
-    # devlog/ 批次分卷 6 份（批次 85 分卷：DEV_LOG 批次 74 及更早）
-    "devlog/2026-12-batches74-62.md",
-    "devlog/2026-12-batches61-51.md",
-    "devlog/2026-12-batches51-40.md",
-    "devlog/2026-12-batches39-34.md",
-    "devlog/2026-12-batches32-28.md",
-    "devlog/2026-12-batches27-24.md",
-    # devlog/ 批次分卷 1 份（2026-12-15 分卷：DEV_LOG 批次 89–75）
-    "devlog/2026-12-batches89-75.md",
-    "devlog/2026-12-batches108-90.md",
-    # devlog/ 批次分卷 1 份（2026-12-16 批次 112 收口分卷：DEV_LOG 批次 108–111）
-    "devlog/2026-12-batches112-108.md",
-    # devlog/ 批次分卷 2 份（2026-12-18 /retro #5/#6 补登：118–112 之前漏列；125–119 本次滚动）
-    "devlog/2026-12-batches118-112.md",
-    "devlog/2026-12-batches125-119.md",
-    # devlog/ 批次分卷（2026-12-18 批次 128 收尾滚动：DEV_LOG 批次 127 / 门禁调整 / 批次 126）
-    "devlog/2026-12-batches127-126.md",
-    # devlog/ 批次分卷（2026-12-18 批次 131 收尾滚动：DEV_LOG 批次 130–128）
-    "devlog/2026-12-batches130-128.md",
-    # devlog/ 批次分卷（2026-12-18 批次 132 收尾滚动：DEV_LOG 批次 131 + 2026-12-18 维护节）
-    "devlog/2026-12-batches132-131.md",
-    # devlog/ 批次分卷（2026-12-19 批次 134 收尾滚动：DEV_LOG 批次 133–132）
-    "devlog/2026-12-batches134-132.md",
-    # devlog/ 批次分卷（2026-12-19 批次 139 收尾滚动：DEV_LOG 批次 138–135）
-    "devlog/2026-12-batches138-135.md",
-    # devlog/ 批次分卷（2026-12-24 体量整理：DEV_LOG 批次 217–206；TO-TICKETS 批次 199–167）
-    "devlog/2026-12-batches217-206.md",
-    "devlog/2026-12-tickets-batches199-167.md",
-    # devlog/ 私有历史归档（2026-12-25 T-1032：DEV_LOG/TO-TICKETS 与 TECH_DEBT/AGENTS 迁出段，因 100 KB 硬顶拆两卷）
-    "devlog/2026-12-private-history.md",
-    "devlog/2026-12-private-history-2.md",
-    # devlog/ 其余归档卷（2026-12-25 TD-306 全量补登记；此前 27 卷未列入 DOCS ⇒ 引用存在性未校验）
-    "devlog/2026-12-batches140-139.md",
-    "devlog/2026-12-batches145-141.md",
-    "devlog/2026-12-batches150-146.md",
-    "devlog/2026-12-batches157-151.md",
-    "devlog/2026-12-batches162-157.md",
-    "devlog/2026-12-batches165-163.md",
-    "devlog/2026-12-batches174-166.md",
-    "devlog/2026-12-batches182-175.md",
-    "devlog/2026-12-batches183.md",
-    "devlog/2026-12-batches187-184.md",
-    "devlog/2026-12-batches190-187.md",
-    "devlog/2026-12-batches198-191.md",
-    "devlog/2026-12-batches205-199.md",
-    "devlog/2026-12-batches223-218.md",
-    "devlog/2026-12-batches227-224.md",
-    "devlog/2026-12-batches228-227.md",
-    "devlog/2026-12-batches230-229.md",
-    # devlog/ 批次分卷（2026-12-26 批次 266 收尾滚动：DEV_LOG 批次 265–232）
-    "devlog/2026-12-batches265-232.md",
-    # devlog/ 批次分卷（2026-12-27 批次 277 收尾滚动：DEV_LOG 批次 276–266）
-    "devlog/2026-12-batches277-266.md",
-    "devlog/2026-12-techdebt-rolled.md",
-    "devlog/2026-12-tickets-batch141.md",
-    "devlog/2026-12-tickets-batch142.md",
-    "devlog/2026-12-tickets-batch143.md",
-    "devlog/2026-12-tickets-batches140-111.md",
-    "devlog/2026-12-tickets-batches166-144.md",
-    # TO-TICKETS 归档卷（2026-12-27 批次 279 T-1130：已完成归档批次 278–141 逐字迁出）
-    "devlog/2026-12-tickets-batches278-141.md",
-    # TECH_DEBT 归档卷（2026-12-27 批次 279 T-1131：技术债处置记录 278–270 逐字迁出）
-    "devlog/2026-12-techdebt-disposal-278-270.md",
-    "devlog/2026-12-tickets-index-batch76.md",
-    "devlog/2026-12-tickets-index-batch77.md",
-    "devlog/2026-12-tickets-index-batches75-50.md",
-    "devlog/2026-12-tickets-index-batches80-78.md",
-    # devlog/ 项目事实历史归档（2026-12-25 批次 233 TD-304：PROJECT_REFERENCE §2.2/§2.3/§3/§5 历史取证）
-    "devlog/2026-12-project-reference-history.md",
-    # devlog/ 文档规则历史归档（2026-12-25 TD-303 / T-1040：AGENTS.md §4/§6 迁出前原文）
-    "devlog/2026-12-agents-history.md",
+    # devlog/*.md 不在此登记：由 DocSync.docs() 目录扫描自动纳入（含 INDEX.md 与全部归档卷）
     # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
@@ -298,6 +219,17 @@ class DocSync:
                 names.update(re.findall(r"tools/([A-Za-z0-9_.-]+\.(?:py|ps1))", text))
         return names
 
+    def docs(self) -> tuple[str, ...]:
+        """扫描面：`DOCS` 活跃文档 + `root/devlog/*.md`（按文件名排序的相对路径）。
+
+        目录缺失（干净克隆 / 临时夹具）时只返回 `DOCS`；不递归子目录。
+        """
+        devlog = self.root / "devlog"
+        if not devlog.is_dir():
+            return DOCS
+        volumes = tuple(f"devlog/{p.name}" for p in sorted(devlog.glob("*.md")))
+        return (*DOCS, *volumes)
+
     # ---------------------------------------------------------------- 渲染
 
     def render(self, name: str) -> str:
@@ -425,7 +357,6 @@ class DocSync:
             if actual != want:
                 problems.append(f"标记 `{name}` 漂移（跑 --write 重算）")
         problems += self.check_refs()
-        problems += self.check_docs_coverage()
         problems += self.check_text_hygiene()
         problems += self.check_symbol_refs()
         g1_problems, self.g1_summary = self.check_g1_consistency()
@@ -506,7 +437,7 @@ class DocSync:
         """
         problems: list[str] = []
         seen: set[tuple[Path, str]] = set()
-        for doc in DOCS:
+        for doc in self.docs():
             path = self.root / doc
             if not path.exists():
                 problems.append(f"缺少文档 {doc}")
@@ -531,25 +462,6 @@ class DocSync:
                 seen.add((target, ref))
                 if not target.exists():
                     problems.append(f"{doc}: 引用不存在 `{ref}`")
-        return problems
-
-    def check_docs_coverage(self) -> list[str]:
-        """`devlog/` 下现存的每个 `.md` 卷都必须显式登记在 `DOCS`。
-
-        防「新归档卷漏登 ⇒ 引用存在性/文本卫生静默漏检」（TD-306 实测此前 27 卷未登）。
-        `DOCS` 仍是显式列举（不改成 glob 动态发现：新增卷必须经 review 显式登记）；
-        本检查只核对现存卷集合被 `DOCS` 覆盖。2026-12-25 起 `devlog/` 随仓库分发；
-        目录缺失（旧式干净检出/临时夹具）时跳过。
-        """
-        problems: list[str] = []
-        devlog = self.root / "devlog"
-        if not devlog.is_dir():
-            return problems
-        for path in sorted(devlog.glob("*.md")):
-            rel = f"devlog/{path.name}"
-            if rel not in DOCS:
-                problems.append(
-                    f"devlog 卷未登记进 DOCS: {rel}（新增/归档卷须在 scripts/doc_sync.py 的 DOCS 显式登记）")
         return problems
 
     # ---------------------------------------------------- 文本卫生与符号引用
@@ -580,7 +492,8 @@ class DocSync:
         return any(re.search(p, src_text) for p in pats)
 
     def check_text_hygiene(self) -> list[str]:
-        """所有已存在文档（`DOCS`）不得含 C0 控制字符（`\\t`/`\\r`/`\\n` 除外）或 U+FFFD。
+        """所有已存在文档（`docs()`：`DOCS` + `devlog/*.md` 扫描）不得含 C0 控制字符
+        （`\\t`/`\\r`/`\\n` 除外）或 U+FFFD。
 
         2026-12-18 立：批次 126 收尾用 PowerShell 双引号包 `python -c "…"` 批改 `TECH_DEBT.md`，
         反引号被 PowerShell 当转义符吃掉（`verify_t126a.py` 变 `erify_t126a.py`、提交哈希
@@ -588,7 +501,7 @@ class DocSync:
         偶然报错，**正文丢字无任何门禁**。本检查按行逐字符扫原文（不剥标记区），逐个报告字符位置。
         """
         problems: list[str] = []
-        for doc in DOCS:
+        for doc in self.docs():
             path = self.root / doc
             if not path.exists():
                 continue
@@ -620,11 +533,11 @@ class DocSync:
         「文件对了、符号已搬走」的死指针（`reference/known-differences.md` 的 `src/sim.rs::cap_zip`
         等 8 处、`wiki/modules.md` 的 `tests.rs` 测试数、`CODE_WIKI.md` 的私有字段直读），
         只靠四轴评审/Neat 才抓到。这里按「定义形态」判（不按词出现判——旧文件注释里仍会提到
-        搬走的符号名）。校验范围 = `DOCS` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`；
+        搬走的符号名）。校验范围 = `docs()` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`；
         `devlog/` 归档、`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` 允许保留旧坐标。
         """
         problems: list[str] = []
-        for doc in DOCS:
+        for doc in self.docs():
             if doc in self.SYMBOL_REF_SKIP_DOCS or doc.startswith("devlog/"):
                 continue
             path = self.root / doc
@@ -967,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 1
 
-    print("doc_sync: 通过（机械标记、引用、devlog 覆盖、文本卫生、符号引用一致）")
+    print("doc_sync: 通过（机械标记、引用含 devlog 卷扫描、文本卫生、符号引用一致）")
     if sync.g1_summary:
         print(f"  {sync.g1_summary}")
     if sync.ls_summary:

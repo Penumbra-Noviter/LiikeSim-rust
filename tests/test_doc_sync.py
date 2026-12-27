@@ -1,4 +1,4 @@
-"""Regression tests for the two generated wiki indexes."""
+"""Regression tests for the documentation gates (`doc_sync` / `doc_standards_check`)."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
@@ -141,30 +141,46 @@ class TestWiki(TestCase):
             self.assertEqual(sync.documented_tools(), {"a.py", "b.ps1"})
             self.assertNotIn("缺少文档 wiki/tools.md", sync.check_refs())
 
-    def test_docs_coverage_guard(self) -> None:
-        """Every existing devlog volume must be registered in DOCS; absent dir is skipped."""
+    def test_docs_discovers_devlog_volumes(self) -> None:
+        """DOCS lists active docs only; devlog/*.md is discovered by directory scan (sorted, no recursion)."""
+        self.assertFalse([d for d in doc_sync.DOCS if d.startswith("devlog/")])
         with TemporaryDirectory() as temp:
             root = Path(temp)
             sync = DocSync(root)
-            self.assertEqual(sync.check_docs_coverage(), [])
+            # 无 devlog/ 目录（干净克隆 / 临时夹具）：docs() 仅 DOCS，不报错
+            self.assertEqual(sync.docs(), doc_sync.DOCS)
+            self.assertFalse([p for p in sync.check_refs() if "devlog/" in p])
+            # 有 devlog/*.md：按文件名排序自动纳入，其悬空引用被 check_refs 报出
             (root / "devlog").mkdir()
-            (root / "devlog/2026-12-new-volume.md").write_text("x", encoding="utf8")
-            problems = sync.check_docs_coverage()
-            self.assertEqual(len(problems), 1)
-            self.assertIn("devlog 卷未登记进 DOCS: devlog/2026-12-new-volume.md", problems[0])
-            rel = "devlog/2026-12-new-volume.md"
-            with patch.object(doc_sync, "DOCS", doc_sync.DOCS + (rel,)):
-                self.assertEqual(sync.check_docs_coverage(), [])
+            (root / "devlog/new.md").write_text("见 `src/missing.rs`\n", encoding="utf8")
+            (root / "devlog/alpha.md").write_text("x\n", encoding="utf8")
+            (root / "devlog/nested").mkdir()
+            (root / "devlog/nested/deep.md").write_text("x\n", encoding="utf8")
+            self.assertEqual(
+                sync.docs(),
+                doc_sync.DOCS + ("devlog/alpha.md", "devlog/new.md"),
+            )
+            refs = sync.check_refs()
+            self.assertIn("devlog/new.md: 引用不存在 `src/missing.rs`", refs)
+            self.assertFalse([p for p in refs if "nested/deep.md" in p])
 
-    def test_repo_devlog_volumes_registered(self) -> None:
-        """The real repo's devlog volumes are all registered (skipped in clean clones without devlog)."""
-        repo = Path(__file__).resolve().parent.parent
-        devlog = repo / "devlog"
-        if not devlog.is_dir():
-            self.skipTest("no devlog/ directory")
-        missing = [f"devlog/{p.name}" for p in sorted(devlog.glob("*.md"))
-                   if f"devlog/{p.name}" not in doc_sync.DOCS]
-        self.assertEqual(missing, [])
+    def test_docs_scan_still_reports_missing_active_doc(self) -> None:
+        """Directory scan does not mask an absent active document."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "devlog").mkdir()
+            (root / "devlog/2026-12-volume.md").write_text("x\n", encoding="utf8")
+            for doc in doc_sync.DOCS:
+                if doc == "wiki/tools.md":
+                    continue
+                path = root / doc
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n", encoding="utf8")
+            self.assertEqual(DocSync(root).check_refs(), ["缺少文档 wiki/tools.md"])
+
+    def test_docs_coverage_guard_removed(self) -> None:
+        """The retired DOCS-registration guard is gone: devlog volumes are auto-discovered instead."""
+        self.assertFalse(hasattr(DocSync, "check_docs_coverage"))
 
     def test_skip_private_docs_flag_removed(self) -> None:
         """The retired compat switch is gone: argparse rejects it (exit 2) and DocSync has no such option."""
