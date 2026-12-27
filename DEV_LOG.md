@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 281（2026-12-27）—— S2 `devlog/` 自动发现与归档规则收敛
+
+基线 `ffdbb44`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 在位；开源预检无可吸收轮子。
+
+**执行**　T-1134（`e18f273`，+70/−140，4 files，churn 208）把 `scripts/doc_sync.py::DOCS` 收敛为 24 条活跃文档（根 8 + `reference/` 4 + `wiki/` 12，零 `devlog/` 条目），新增 `DocSync.docs()` 动态返回 `DOCS` + `sorted(root/devlog/*.md)`（本仓 85 份 = 24 活跃 + 61 卷），`check_refs` / `check_text_hygiene` / `check_symbol_refs` 改遍历 `self.docs()`，删除 `check_docs_coverage` 及调用；`tests/test_doc_sync.py` 删 2 旧测补 3 新测（`DOCS` 无 devlog / 新卷被扫描且悬空引用报红 / 缺活跃文档仍报 / `check_docs_coverage` 已移除），Python 测试 178→179；`DOCUMENTATION_STANDARDS.md` §一/§2.2/§2.5/§四同步为「活跃文档显式列举、`devlog/*.md` 目录扫描自动纳入、新卷只落 `devlog/` 并写 `devlog/INDEX.md`」，新增「不新建 `<5 KB` 微碎片归档卷（按大阶段/月合卷）」规则；修正 `devlog/2026-12-tickets-batch141.md` 卷头过期前提（2026-12-25 起已入 Git；正文未动）。
+
+**Falsify**　临时在 `devlog/` 新增含悬空引用 `` `src/missing_probe.rs` `` 的探针卷 ⇒ `doc_sync --check` exit 1 并报该卷引用，移除后 exit 0；让 `docs()` 只返回 `DOCS` ⇒ 新测试 FAIL；临时恢复 `check_docs_coverage` 方法 ⇒ 新测试 FAIL；后两项复原后哈希逐字一致、重跑绿。证据 `.scratch/batch281/evidence/T-1134.md`。
+
+**验证**　`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`doc_sync --check` / `--self-test`（正例 1 + 变异 11）、`doc_standards --check`、`pool_cleanup --check`（单一模式）全 exit 0（`reference/adr.md` 体量提示不阻断）；`python tools/gate.py --fast` 5 段 PASS（warnings 0；Rust tests 1163 / failed 0 / ignored 1；test_names；doc_sync）；收尾 `python tools/gate.py --full` 在最终 HEAD 15/15 PASS（见 `.scratch/batch281/gate_full*.log`）。未触碰 GUI（沿用批次 276 GUI release/debug 各 407）；未改仿真行为、验收带、开关默认值或依赖。
+
 ## 批次 280（2026-12-27）—— 注释卫生门禁退役与注释瘦身（S6 + S1 子集）
 
 基线 `e22f8a6`（工作树干净），全自动档，源码 + 文档，不打包/不发布。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 在位；开源预检无可吸收轮子。保护面：`src/sim.rs` 因纯注释变化 SHA256 `3893B217…75BCD9` → `470FDE95…8D376`（收尾复核），`src/sim/demand.rs` / `src/sim/vsl.rs` / `src/halt.rs` 全程保持 `E2838057…1C7BAC` / `7C90F47B…589712` / `8449F717…3A5FCC78`；默认轨迹 G1 最终以物理判据证逐字节不变。
