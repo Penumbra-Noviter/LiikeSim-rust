@@ -1,7 +1,7 @@
 # 决策记录（ADR 摘要）（`PROJECT_REFERENCE.md` §6 分卷）
 
-> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-36 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-36。
+> 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-13–ADR-37 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；本文件保留 ADR-13–ADR-37。
 
 ## 6. 决策记录（ADR 摘要）
 
@@ -777,4 +777,26 @@
 **影响**　正面——发版只改 `VERSION`（及发布说明），打包脚本默认一致，`Cargo.*` 仍零 diff；代价——`VERSION` 与 README/发布说明中的版本叙述需在发版时同步，`crate` 版本仍由各 Cargo 清单独立维护（本决策不改变二者数值差异）。
 
 **证伪面**　① 若不传 `-Version` 且缺失/空白 `VERSION`，两个脚本必须失败而不是静默回落到旧硬编码；② 显式传 `-Version 0.0.0` 必须以传入值打包/注入（覆盖生效）；③ 若未来要求 crate 版本与发行号相等或迁移 Workspace，本 ADR 与 ADR-32 须重开，不允许在脚本内再抄一份发行号字面量。
+
+<a id="adr-37"></a>
+
+### ADR-37：V0.4.0 跨路网实验通用化——profile 解耦、直连协议观测与指标分级（2026-12-27，T-1139）
+
+**背景**　用户提出 V0.4.0「跨路网验证与实验通用化」六项计划。审核确认方向正确，但现有 highM 工具链写死 highM 模板/时序/出口/训练客户端；用户指标中队列、入口等待、换道、停车、VSL 内部状态并非全部跨引擎可观测；ADR-35 的「期末空网」门禁与高需求拥堵场景冲突。T-1137 已完成第二路网预注册设计，T-1138 已消费 TD-337；V0.4.0 执行需先冻结通用契约，避免边写边改口径。
+
+**前提拆解（第一性原理）**
+- **不可变事实**：highM 的 `benchmarks/vsl/plan_defaults.json`、`cross_engine.py` 与 highM 预注册已冻结，不能为其改口径；`Cargo.*` 零 diff、`src/sim*` 默认路径 G1 逐字节是硬约束；Java 原版随机源不可控，且协议不暴露 `queue_stat`/`deferred_total`/内部换道计数/VSL latch。
+- **重估惯例**：不为「统一所有实验工具」重写 highM 工具链；新建 `benchmarks/experiments/` 通用包，复用 `SocketSim` 与服务器启停/端口变体的通用部分，huge高M 旧链保持只读。
+- **观测原则**：能用协议共同观测的指标才进入跨引擎判定；其余按采样代理或 Rust-only 诊断分级；采样相位、连接器归属与截断按 ADR-35 的失败教训统一口径。
+
+**最终选择**
+1. **配置解耦**：新建 `NetworkProfile` + `ExperimentProfile`（见路线图 `research/v040-cross-network-experiment-roadmap-2026-12-27.md` §2），ramp_merging 从 ADR-35 预注册读取/扩展，不复制数字；highM 不迁移到新 profile。
+2. **直接 socket 观测**：`benchmarks/experiments/` 以 Python 标准库 + `tools/orig_socket_traj.py::SocketSim` 直连 Rust/Java；0.1 s 采样，同一驱动与口径；不复用 highM 训练客户端；Java 首启失败重试一次、哨兵检查、端口变体与临时 CWD 按既有约束落实。
+3. **指标三分级**：主判定（注入/出口/守恒、平均在网车辆、车时加权平均速度、ADR-35 主指标旅行时间）、采样代理（排队、停车、采样换道、VSL 区影响，只报告不单独裁决）、Rust-only 诊断（`deferred_total`/内部队列/`lc_start_*`/latch，不进入跨引擎差值表）。测试/报告均带类别与公式。
+4. **场景与截断规则**：低/临界/高需求由固定公式与 Rust-only 开发预研按预注册规则选出并冻结；正式前由 T-1142 产出 **预注册 v2**（保留 v1 历史），每变体冻结 `max_s` 与 `end_policy`；若允许截断则用未完成车账本，不再套用 `remaining=0` 硬门。不得用正式跨引擎结果反选临界档。
+5. **一条命令与验收**：`benchmarks/experiments/cli.py` 提供 `smoke|formal` 模式；formal 需显式触发、拒绝覆盖、可断点续跑，不进入 `gate --full`。阶段退出条件按路线图 §6；正式矩阵（T-1145）需用户明确授权，不改默认标定、不新增 `LS_*`、不改 `Cargo.*`，保持 highM G1 与 `gate --full` 15/15。
+
+**影响**　正面——第二张路网及后续路网有独立配置/统一观测/可复现报告，跨引擎差异可量化且边界诚实；highM 冻结路径零风险。代价——新增 `benchmarks/experiments/` 与 6 张执行票（T-1140–T-1145），需要为 Java 运行时间做并行/续跑预算；部分指标只能降级为代理或 Rust-only。
+
+**证伪面**　① 若某个新网络无法以 profile 表达入口/出口/控制区/时序，必须先扩 schema 再立项，不得在代码里再写死一张网；② 若指标在 Java 无对应协议读面，强制降级并报告，不得以 Rust 内部字段冒充跨引擎；③ 若高需求截断使守恒/指标定义失效，退回预注册修订而不是事后筛选结果；④ 任何默认标定改动或 `Cargo.*` diff 触发新 ADR，不包含在 V0.4.0 执行票内。
 

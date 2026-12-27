@@ -6,6 +6,7 @@
 - 本批边界：只冻结方案、验收标准与机器可读预注册（`ramp_cross_engine/preregistration.json`）。
   不改仿真源码、默认标定、开关、验收带；不实现运行脚本；不运行 Java/Rust 正式矩阵。
 - 结论边界：本方案不建立第二路网的七项轨迹验收带，不宣称两引擎数值等价，不用于调参。
+- **V0.4.0 修订（2026-12-27，T-1139 / ADR-37）**：本文件 v1 保持为已冻结的设计基线（`preregistration.json` 未改）；V0.4.0 的 profile 通用化、指标三分级、低/临界/高场景与截断规则见 §9 与 [路线图](../../research/v040-cross-network-experiment-roadmap-2026-12-27.md)。正式矩阵运行前由 T-1142 产出**预注册 v2**并冻结，v2 覆盖本文件与 JSON 中相应条目，v1 保留历史。
 
 ## 1. 网络与需求事实（预检复核）
 
@@ -261,3 +262,16 @@
 - 本文件与 `ramp_cross_engine/preregistration.json` 是同一预注册的文档/机器可读两面；数字不一致时以
   `preregistration.json` 为机器判据、本文件为说明，先修订再运行。
 - 本方案不建立第二路网的七项轨迹验收带，不声称与原版等价，不用于标定。
+
+## 9. V0.4.0 通用化修订（ADR-37，预注册 v2 范围；v1 仍为基线）
+
+V0.4.0 在**不改本文件 v1 已冻结核心参数与 `preregistration.json`** 的前提下，扩展实验通用层与指标契约；执行工单见 `TO-TICKETS.md` T-1140–T-1145，实现方案见 [V0.4.0 路线图](../../research/v040-cross-network-experiment-roadmap-2026-12-27.md)。本条只列对 v1 的增量与冲突处理，v2 文件冻结后以 v2 为准：
+
+1. **配置解耦**：新建 `benchmarks/experiments/` 的 `NetworkProfile` + `ExperimentProfile`，独立表达每张路网的入口、出口、预热/起控、时长、窗口、RSU 控制区与采样参数；ramp 值从本预注册读取/校验，不另抄一份数字；highM 旧工具链与 `plan_defaults.json` 不迁移、不改动。
+2. **直连协议观测**：新驱动使用 Python 标准库 + `tools/orig_socket_traj.py::SocketSim` 直连 Rust/Java，统一 0.1 s 采样；不使用 highM 训练客户端；Java 首启失败重试一次/哨兵/临时 CWD/端口变体沿用既有约束。
+3. **指标三分级**：
+   - **主判定（跨引擎）**：注入量、出口量、车辆守恒、平均在网车辆数、车时加权平均速度、旅行时间（沿用本文件 §4.1 主指标，采样首末行程仅辅助）、期末清空/截断；
+   - **采样代理（辅助，不单独裁决）**：排队长度（共同采样算法，Rust 内部 `queue_stat` 不可比）、停车事件（0.1 s 采样速度阈值）、换道（同 edge 相邻采样 laneId 变化）、VSL 实际影响范围（目标成功 + 几何控制区 + 区内样本/均速/超限占比；RSU 半径不是控制区）；
+   - **Rust-only 诊断（不进跨引擎差值表）**：`deferred_total`/入口等待、内部队列、`lc_start_*` 换道计数、`vsl_trace` latch。
+4. **需求变体与截断**：低/临界/高需求按 profile 只改两条 `carInput.volume` 生成派生字节（不改 canonical）；临界档由与正式结果隔离的 Rust-only 开发预研按预注册规则确定并冻结。每个变体须在 v2 冻结 `max_s` 与 `end_policy`：能清空则保留 §5 G4 `remaining=0`；若高需求拥堵导致期末未清空，v2 必须显式允许截断并以未完成车账本计（守恒仍校验），不得沿用 v1「一律空网」判定。
+5. **v2 冻结与不调参**：T-1142 产出带版本号/修订日志/指标公式/门禁/判定规则的预注册 v2，正式运行前记录哈希；运行后不改 v2，不用正式跨引擎结果反选临界档，不据结果调默认标定。highM 的 G1、`benchmarks/vsl` 与 `Cargo.*` 零 diff 不变。
