@@ -5,6 +5,7 @@
 > **摘要制（2026-12-25 TD-305）**：标记区只存「按源文件测试计数表 + 排序后的『源文件 + 测试名』清单 `sha256` 指纹 + 总数」；
 > 逐测试名明细**按需**运行 `python scripts/doc_sync.py --inventory` 输出（不写入文件）。
 > 改名/新增/删除/移动测试都会改变指纹（计数表另标出每文件数量），漏同步会被 `--check` 判漂移。
+> 测试删改守卫 = `gate.py --fast` 的 `test_names` 段（`tools/test_name_diff.py` 与 `tools/test_name_baseline.json`）；本文件标记区只跟踪源码测试计数摘要与指纹。
 > **口径**：标记区末尾「共 **N** 个测试」= 源码 `#[test] fn` 去重后的**独立测试函数数**；
 > `cargo test --release` 的 `passed` 是各 target 累计（T-111E 起 `src/main.rs` 不再双写 `mod`、模块测试只编一遍；累计与本文件的独立函数数仍是两套口径，不可直接互等——见 `CODE_WIKI.md` §9）。
 

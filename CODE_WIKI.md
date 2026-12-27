@@ -217,7 +217,7 @@ cargo test --release                  # 全绿；**以下方机械标记区的�
 > **为什么不写死数字**：这里是叙述区，`doc_sync` 只守护 `<!-- doc_sync:begin/end -->` 标记区。
 > 测试数唯一可信来源 = 下方 `test_list` 机械标记区。
 
-> **测试数两套口径**：`wiki/test-list.md` 机械标记里的「共 **N** 个测试」按源码 `#[test] fn` **去重独立函数数**计（数值由 `doc_sync --write` 从源码重算，以该文件为准，不手抄）；`cargo test --release` 的 `passed` 是**各 target 累计**。验收全绿看 `cargo test --release`（`tests` 段判 exit 0 / failed 0）；测试删改由 `test_names` 段（`tools/test_name_diff.py` 相对基线无未申报缺失）守卫；清单覆盖看 `wiki/test-list.md` 的独立函数数。
+> **测试数两套口径**：`wiki/test-list.md` 机械标记里的「共 **N** 个测试」按源码 `#[test] fn` **去重独立函数数**计（数值由 `doc_sync --write` 从源码重算，以该文件为准，不手抄）；`cargo test --release` 的 `passed` 是**各 target 累计**。验收全绿看 `cargo test --release`（`tests` 段判 exit 0 / failed 0 / passed > 0）；测试删改由 `test_names` 段（`tools/test_name_diff.py` 相对基线无未申报缺失）守卫；清单覆盖看 `wiki/test-list.md` 的独立函数数。
 
 ### 覆盖率口径：**替代证据，不是机器百分比**（M3 立的口径）
 

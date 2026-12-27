@@ -10,6 +10,8 @@
 
 **验证**　`python tools/gate.py --full` 在代码 HEAD `523c25f` **15/15 PASS**：build / warnings 0 / tests 1163 / test_names / doc_sync / python / g1 `447232A8…AB920EAB` 89,437,420 B / proto_smoke 211/211 / corpora 7/7 / bands 7 项+指纹 / self_test / switches 42 / deps 空 / churn 人写 `+68/−228 = 296` / api_surface 0；日志 `.scratch/batch277/gate_full_code.log`。三道文档门禁 exit 0（`reference/adr.md` 体量提示不阻断）；本批未触及 GUI，沿用批次 276 GUI release/debug 各 407。预测偏差：T-1125 `+84/−338` vs 预估 `+180/−120`（删除远大于预估：退役地板校验与其样本）；T-1126 `+17/−23` vs `+15/−15`；T-1127 `+69/−229` vs `+80/−110`（删除侧超 1.5×）。未改仿真机理、验收带、开关默认值或依赖。
 
+**独立审核与修复**　期末四轴独立审核结论：**通过**（0 Critical / 0 阻断；1 Recommended + 若干 NIT）。Recommended：删 passed 地板后，`#[ignore]` 或整体 `#[cfg(any())]` 关掉测试可使 `tests` 与 `test_names` 同时判绿 ⇒ 已修：`judge_tests` 增 `passed > 0` 判据（`_TEST_RESULT` 解析 ignored 仅作展示；全 ignore/cfg 掉 ⇒ passed==0 红；现存 1 条 doc-test ignored 保持通过）并补两条自检样本；NIT 同步：gate 并发段清单与 `assumes` 示例、`TO-TICKETS` 两条历史回访注记、`wiki/test-list.md` 删改守卫指针、spec 文件范围措辞。审核未发现越界或残留死机制（`tools/verify_move.py` 等历史工具未动）；证据 `.scratch/batch277/evidence/`。
+
 ## 归档与历史指针
 
 > 2026-12-21 至 2026-12-25 批次 229 的预检召回记要、旧 `## 索引` 表与历史滚动横幅、`## 维护` 各节（2026-12-24 架构审查 / 文档体量整理 / 2026-12-22 期末架构审查 / 2026-12-21 CI 逻辑修复与复核 / 全库检查与大清扫 / 2026-12-19 取消不做 GUI 定位）、以及〈附录：`LS_*` 开关登记历史〉已**逐字迁入** `devlog/2026-12-private-history.md`（原节逐字搬移、编号不变）；批次 231 与其预检召回于批次 232 收尾逐字滚动追加至同卷。

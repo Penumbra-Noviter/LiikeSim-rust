@@ -15,7 +15,7 @@
 
 **并发（/retro #4，2026-12-18）**：`build`/`warnings` 先跑（一段 cargo build 同时产出两判据），
 `tests` 串行跑（保留「build FAIL / tests FAIL ⇒ 后续段跳过」的早停语义），其余互不依赖的段
-（g1 / proto_smoke / corpora / bands / self_test / switches / deps / churn / api_surface / doc_sync）
+（g1 / proto_smoke / corpora / bands / self_test / switches / deps / churn / api_surface / doc_sync / test_names）
 用线程池并发执行（`--jobs N`，默认 4；`--jobs 1` 回到串行）。各段临时文件互不重名，`proto_smoke`
 在 gate 内固定用 7061/7062 端口（默认 7033/7036 会与语料 m4_dcp 的 7036 撞端口）；
 **汇总顺序仍按 `SEGMENTS_FULL`**，逐段输出缓冲后按该顺序打印。
@@ -194,7 +194,7 @@ SEGMENTS_FULL = SEGMENTS_FAST + SEGMENTS_EXTRA
 PASS, FAIL, UNDETERMINED, PARTIAL = "PASS", "FAIL", "无法判定", "部分"
 
 _WARNING_LINE = re.compile(r"^warning:", re.M)  # 与 §4 第 7 条 Select-String 同口径
-_TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed")
+_TEST_RESULT = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
 #: ANSI CSI 转义序列（`CARGO_TERM_COLOR=always` 下 `cargo test/build` 会给 test result/warning
 #: 行套颜色；CI 的 GitHub runner 设置了该环境变量，不剥离就会把 `test result:`/`warning:` 判丢）。
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -292,13 +292,14 @@ def failed_test_summary(output: str) -> str:
 
 
 def judge_tests(returncode: int, output: str) -> Verdict:
-    """`exit 0`、全部 target `failed == 0`、至少一行 `test result:` 才 PASS；找不到汇总行 ⇒ 无法判定。
+    """`exit 0`、全部 target `failed == 0`、累加 `passed > 0`、至少一行 `test result:` 才 PASS；找不到汇总行 ⇒ 无法判定。
 
-    `cargo test` 会为每个 target 各打一行 `test result:`，`passed`/`failed` 按所有汇总行累加
+    `cargo test` 会为每个 target 各打一行 `test result:`，`passed`/`failed`/`ignored` 按所有汇总行累加
     （只看第一行会让 bin target 的测试逃出门禁）。测试删改由 `test_names` 段守卫，不再维护
-    passed 数地板（地板会过期成「防雪崩」假绿）。
+    passed 数地板（地板会过期成「防雪崩」假绿）；`passed == 0` 防「测试全被 `#[ignore]` 或整体
+    cfg 掉」时 tests/test_names 两段同时静默通过（现存 1 条 doc-test ignored 不影响）。
     """
-    passed = failed = 0
+    passed = failed = ignored = 0
     saw_result = False
     for line in strip_ansi(output).splitlines():
         m = _TEST_RESULT.search(line)
@@ -306,8 +307,9 @@ def judge_tests(returncode: int, output: str) -> Verdict:
             saw_result = True
             passed += int(m.group(1))
             failed += int(m.group(2))
-    expected = "exit 0 / failed 0（至少一行 test result:）"
-    actual = f"exit {returncode} / passed {passed} / failed {failed}"
+            ignored += int(m.group(3))
+    expected = "exit 0 / failed 0 / passed > 0（至少一行 test result:）"
+    actual = f"exit {returncode} / passed {passed} / failed {failed} / ignored {ignored}"
     if not saw_result:
         return Verdict("tests", UNDETERMINED, expected,
                        f"exit {returncode}，输出里找不到 `test result:` 行",
@@ -317,6 +319,8 @@ def judge_tests(returncode: int, output: str) -> Verdict:
         shortfalls.append(f"exit {returncode} ≠ 0")
     if failed != 0:
         shortfalls.append(f"failed {failed} ≠ 0")
+    if passed == 0:
+        shortfalls.append("passed == 0")
     ok = not shortfalls
     summary = failed_test_summary(output)
     detail = f"不达标：{'；'.join(shortfalls)}。修复到全绿" if shortfalls else ""
@@ -462,7 +466,7 @@ def aggregate(verdicts: Sequence[Verdict]) -> int:
     「该段没有完整判成」（例如某段只判了子判据、其余判据因缺输入没跑）。若让它落进 0，
     `--full` 就会在「某条判据从未执行」的情况下报 PASS 且 exit 0 ——
     这正是全局 `AGENTS.md` §4 第 7 条与知识库〈防漏项门禁的假绿比不设门禁更危险〉要防的形态。
-    （注：`churn` 不再有预估提示/部分态；`部分` 仍是契约状态，供只跑了部分子判据的段使用。）
+    （注：当前无段产生 `部分`；`部分` 作为契约状态保留，折 2 不得冒充 0。）
     """
     if any(v.status == FAIL for v in verdicts):
         return 1
@@ -807,7 +811,7 @@ def _api_surface(root: Path, verbose: bool) -> Verdict:
 #: 每条判据都成对出现（该红的 + 该绿的）：只有「会红」的样本时，一个恒返回 FAIL 的实现也能通过自检。
 #:
 #: **可选第 4 项 `assumes`**（`dict[常量名, 该样本按哪个值写的]`，TD-112）：常量与样本字面量是同一件
-#: 事的两份副本 —— 维护者合法地调常量（如 `WARNING_MAX` 18→20）会让
+#: 事的两份副本 —— 维护者合法地调常量（如 `WARNING_MAX` 0→2）会让
 #: 按旧值写的样本失败，而旧实现把这种失败一律报成「判据已不灵敏」，下一个人于是照着错诊断去改判据。
 #: 声明 `assumes` 后，[`_self_check`] 能把「样本过期」（exit 2）与「判据失效」（exit 1）分开。
 #:
@@ -952,6 +956,16 @@ SELF_CASES = [
     ("tests 少测试也 PASS（无 passed 地板；删改用 test_names 守卫）", judge_tests(
         0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
+     PASS),
+    ("tests passed=0（全部被忽略或整体 cfg 掉）必须红", judge_tests(
+        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+           "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"),
+     FAIL),
+    ("tests 有 doc-test ignored 且 passed>0 仍 PASS", judge_tests(
+        0, "     Running unittests src/lib.rs (target/release/deps/liikesim_rs-abc)\n"
+           "test result: ok. 1155 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+           "   Doc-tests liikesim_rs\n"
+           "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;\n"),
      PASS),
     ("tests 全 target 输出形态（Windows 斜杠 + bin 0 + doc 0 + ANSI）", judge_tests(
         0, "\x1b[0m\x1b[1m\x1b[32m     Running\x1b[0m unittests src\\lib.rs (target\\release\\deps\\liikesim_rs-abc.exe)\n"
