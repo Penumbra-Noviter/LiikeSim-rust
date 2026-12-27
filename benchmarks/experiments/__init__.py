@@ -1,5 +1,8 @@
 """V0.4.0 通用跨路网实验包：profile、需求变体、协议/服务生命周期与运行记录（仅标准库）。"""
 from __future__ import annotations
+from .analysis import analyze_matrix, classify_demand, compute_effect_table, evaluate_gates, java_effect_resolved, overall_verdict, pair_relation, rust_effect_resolved, welch_ci_95
+from .metrics import compute_run_metrics, summarize_engine_samples
+from .report import build_report, render_markdown, write_report
 from .demand import (
     DemandError, DemandVariant, decode_network_bytes, derive_demand,
     derive_variant_from_volumes, encode_network_bytes, network_hashes,
@@ -35,5 +38,6 @@ __all__ = [
     "metric_contract", "network_hashes", "observe_session", "profile_from_preregistration",
     "replace_car_input_volumes", "run_observation", "rust_env", "scaled_volume",
     "set_rsu_speed_limit", "sha256_hex", "start_server", "start_simulation",
-    "start_with_retry", "step", "write_run_record",
+    "start_with_retry", "step", "analyze_matrix", "build_report", "classify_demand", "compute_effect_table", "compute_run_metrics", "evaluate_gates", "java_effect_resolved", "overall_verdict", "pair_relation", "render_markdown", "rust_effect_resolved", "summarize_engine_samples", "welch_ci_95", "write_report",
+    "write_run_record",
 ]
