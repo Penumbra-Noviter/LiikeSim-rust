@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 285（2026-12-27）—— 发行号单一来源与 crate 版本语义冻结（TD-337 / T-1138）
+
+基线 `8ff8676`（工作树干净），全自动档，脚本 + 文档，不打包分发；四受保护仿真源码与四份 `Cargo.*` 哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`；`Cargo.toml` `8EA0199F…97B65`、`Cargo.lock` `E036A51A…A2B49`、`gui/Cargo.toml` `30ABBE05…EA5F5`、`gui/Cargo.lock` `ACC7EBE8…C9672`）。预检：活跃表仅两张暂停票（T-1064/T-1058 未动）；TD-337 显式立项为 T-1138。
+
+**执行**　`c2ab962`（+56/−10，9 files；新增根 `VERSION` = `0.3.3`）按 ADR-36 决定「不迁移 Workspace、不改 Cargo」：发行号收敛到 `VERSION` 单一来源，`scripts/package_dist.ps1` / `scripts/package_gui_dist.ps1` 默认读取它并校验缺失/空白/换行，`-Version` 显式覆盖保留；crate 版本 0.1.0 保留为内部 crate 语义，GUI 横幅继续分列 `发行版 / crate / commit`。同步 `scripts/gui_dist_usage.md`、`reference/adr.md`（ADR-36）、`PROJECT_REFERENCE` §6、`DOCUMENTATION_STANDARDS` 分卷范围至 ADR-36、`wiki/file-tree.md`，并从 `TECH_DEBT.md` 移出 TD-337。
+
+**事实与否证**　PowerShell 语法解析两脚本通过；headless 脚本临时夹具：默认 `VERSION` → 生成 `liikesim-rs-0.3.3-win64.zip`（exit 0），`-Version 9.9.9` → `liikesim-rs-9.9.9-win64.zip`（exit 0），缺失 `VERSION`、空白 `VERSION`、显式 `-Version ''` 均 exit 1；GUI 脚本以 `VERSION` + HEAD 注入重建横幅 `liikesim-gui 发行版 0.3.3 / crate 0.1.0 / commit 8ff8676`，`-SkipBuild` 默认打包 exit 0 并校验通过，`-Version 0.0.0` 因横幅不匹配 exit 1；测试备份还原 `dist/`。
+
+**验证**　`doc_sync --check`、`doc_standards_check --check`（ADR 体量提示不阻断）、`pool_cleanup --check` 全 exit 0；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS；最终 HEAD `gate.py --full` 15 段 PASS（见 `.scratch/batch285/gate_full.log`）。**剩余**：TD-338/339 候选不动；未改 `Cargo.toml`/`Cargo.lock`、默认仿真或打包产物。
+
 ## 批次 284（2026-12-27）—— `ramp_merging` 第二路网跨引擎验证方案与预注册（TD-340 / T-1137）
 
 基线 `7a9c10a`（工作树干净），全自动档，文档/预注册改动，不打包/不发布；四受保护源文件哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 5 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动）；TD-340 显式立项为 T-1137。四个设计问题询未获答复，按推荐项作明示假设（只设计/三档限速×三档需求/门禁+分类判定/直接 socket 驱动设计；见 ADR-35 与 `.scratch/batch284/preflight.md`）。
