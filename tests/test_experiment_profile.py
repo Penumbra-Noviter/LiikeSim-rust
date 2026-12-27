@@ -21,6 +21,7 @@ from benchmarks.experiments import demand as dm  # noqa: E402
 from benchmarks.experiments import profile as pf  # noqa: E402
 __all__ = []
 PREREG = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration.json"
+V2_PREREG = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json"
 CANONICAL = ROOT / "networks/ramp_merging_into_the_road_network.xml"
 WINDOWS = ((2, 301), (302, 601), (602, 901), (902, 1201), (1202, 1501), (1502, 1801))
 def _prereg() -> dict:
@@ -374,3 +375,98 @@ class TestZoneMetricsAndDemand(TestCase):
         with TemporaryDirectory() as tmp:
             bad_file = Path(tmp) / "bad.bin"; bad_file.write_bytes(b"!!!!")
             with self.assertRaises(dm.DemandError): dm.network_hashes(bad_file)
+class TestV2PreRegValidation(TestCase):
+    def test_v2_derivation_matches_recorded_hashes_and_custom_id_stays_open(self) -> None:
+        profile = pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=V2_PREREG)
+        data = json.loads(V2_PREREG.read_text(encoding="utf-8"))
+        for demand in data["demands"]:
+            with self.subTest(demand=demand["id"]):
+                volumes = {int(k): int(v) for k, v in demand["volumes"].items()}
+                derived = dm.derive_demand(profile, demand["id"])
+                self.assertEqual((derived.pct, derived.volumes, derived.is_canonical),
+                                 (demand["pct"], volumes, False))
+                self.assertEqual((derived.sha256_wrapper, derived.sha256_decoded),
+                                 (demand["wrapper_sha256"], demand["sha256_decoded"]))
+                explicit = dm.derive_variant_from_volumes(
+                    profile, demand_id=demand["id"], pct=demand["pct"], volumes=volumes
+                )
+                self.assertEqual((explicit.sha256_wrapper, explicit.sha256_decoded),
+                                 (demand["wrapper_sha256"], demand["sha256_decoded"]))
+        custom = dm.derive_variant_from_volumes(
+            profile, demand_id="prestudy_p25", pct=25, volumes={1: 13, 4: 8}
+        )
+        self.assertEqual((custom.demand_id, custom.pct, custom.volumes, custom.is_canonical),
+                         ("prestudy_p25", 25, {1: 13, 4: 8}, False))
+    def _profile_with(self, mutate: object) -> pf.ExperimentProfile:
+        data = json.loads(V2_PREREG.read_text(encoding="utf-8"))
+        mutate(data)  # type: ignore[operator]
+        return pf.profile_from_preregistration(data, repo_root=ROOT)
+    def test_tampered_v2_entry_rejected_by_both_apis(self) -> None:
+        original = json.loads(V2_PREREG.read_text(encoding="utf-8"))["demands"][0]
+        cases = [
+            ("wrapper_sha256", lambda d: d["demands"][0].__setitem__("wrapper_sha256", "0" * 64), "0" * 64),
+            ("sha256_decoded", lambda d: d["demands"][0].__setitem__("sha256_decoded", "0" * 64), "0" * 64),
+            ("volumes", lambda d: d["demands"][0].__setitem__("volumes", {"1": 63, "4": 39}), "volumes"),
+        ]
+        volumes = {int(k): int(v) for k, v in original["volumes"].items()}
+        for field, mutate, needle in cases:
+            with self.subTest(field=field):
+                profile = self._profile_with(mutate)
+                with self.assertRaises(dm.DemandError) as ctx:
+                    dm.derive_demand(profile, "d_low")
+                message = str(ctx.exception)
+                self.assertIn("d_low", message)
+                self.assertIn(field, message)
+                if field != "volumes":
+                    self.assertIn(needle, message)
+                    self.assertIn(original[field], message)
+                with self.assertRaises(dm.DemandError) as ctx2:
+                    dm.derive_variant_from_volumes(
+                        profile, demand_id="d_low", pct=original["pct"], volumes=volumes
+                    )
+                self.assertIn("d_low", str(ctx2.exception))
+                self.assertIn(field, str(ctx2.exception))
+    def test_pct_conflict_formula_volumes_and_original_bytes(self) -> None:
+        profile = self._profile_with(lambda d: None)
+        for volumes in ({1: 63, 4: 38}, {1: 50, 4: 30}):
+            with self.subTest(volumes=volumes), self.assertRaises(dm.DemandError) as ctx:
+                dm.derive_variant_from_volumes(
+                    profile, demand_id="d_low", pct=100, volumes=volumes
+                )
+            self.assertIn("d_low", str(ctx.exception))
+            self.assertIn("volumes", str(ctx.exception))
+        v1 = pf.load_profile("ramp_merging")
+        for demand_id in ("d100", "d75", "d125"):
+            with self.subTest(demand=demand_id):
+                variant = dm.derive_demand(v1, demand_id)
+                self.assertEqual(variant.demand_id, demand_id)
+                recomputed = dm.derive_variant_from_volumes(
+                    v1, demand_id=demand_id, pct=variant.pct, volumes=variant.volumes
+                )
+                self.assertEqual(recomputed.wrapper_bytes, variant.wrapper_bytes)
+                self.assertEqual(recomputed.is_canonical, variant.is_canonical)
+        self.assertTrue(dm.derive_demand(v1, "d100").is_canonical)
+        variant = dm.derive_demand(v1, "d75")
+        alias_record = {"id": "d75", "pct": 75, "volumes": {1: 38, 4: 23},
+                        "sha256_wrapper": variant.sha256_wrapper,
+                        "sha256_decoded_xml": variant.sha256_decoded}
+        self.assertEqual(dm.derive_demand(_with_demands(v1, alias_record), "d75").wrapper_bytes,
+                         variant.wrapper_bytes)
+        bad_alias = dict(alias_record, sha256_wrapper="0" * 64)
+        with self.assertRaises(dm.DemandError) as ctx:
+            dm.derive_demand(_with_demands(v1, bad_alias), "d75")
+        self.assertIn("d75", str(ctx.exception))
+        self.assertIn("sha256_wrapper", str(ctx.exception))
+        original_profile = _with_demands(v1, {"id": "d100", "pct": 100, "volumes": {1: 50, 4: 30},
+                                              "original_wrapper_bytes": True})
+        self.assertTrue(dm.derive_variant_from_volumes(
+            original_profile, demand_id="d100", pct=100, volumes={1: 50, 4: 30}
+        ).is_canonical)
+        bad_original = _with_demands(v1, {"id": "orig_only", "pct": 100,
+                                          "original_wrapper_bytes": True})
+        with self.assertRaises(dm.DemandError) as ctx:
+            dm.derive_variant_from_volumes(
+                bad_original, demand_id="orig_only", pct=75, volumes={1: 50, 4: 30}
+            )
+        self.assertIn("orig_only", str(ctx.exception))
+        self.assertIn("original_wrapper_bytes", str(ctx.exception))
