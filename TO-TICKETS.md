@@ -14,17 +14,22 @@
 |---|---|---|---|---|
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1125 | S4-1 退役测试数地板，测试名守卫进入 `--fast` | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S4 | 门禁/工具 |
-| T-1126 | S4-2 收紧 `WARNING_MAX` 到 0 | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S4 | 门禁/工具 |
-| T-1127 | S5 简化 churn（去 1.5× 预估与 ANSI 搬移解析） | 🔄 进行中 | `research/over-engineering-audit-2026-12-27.md` S5 | 门禁/工具 |
 
-> 批次 276 已归档，活跃表仅留暂停项。
+> 批次 277 已归档，活跃表仅留暂停项。
 
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
 
 ## 已完成归档
+
+### 批次 277（2026-12-27）—— S4/S5 门禁减负
+
+| 票 | 结果一句话 |
+|---|---|
+| T-1125 | 退役 `TEST_MIN_*` 测试地板与 `doc_sync` 测试地板副本校验/自检；`judge_tests` 只判 exit 0 / failed 0 / 有 `test result:`；`test_names` 移入 `--fast`（CI 生效）；保留 `test_name_diff.py` + `wiki/test-list.md`；`8274fb7` |
+| T-1126 | `WARNING_MAX` 18→0；自检样本与 3 处 Rust 注释同步；`3751cd0` |
+| T-1127 | `churn` 删除 `--estimate-*`、`ESTIMATE_RATIO`、1.5× 提示与 ANSI `--color-moved` 解析；保留 `git show -w --numstat` + 机械行扣除判人写 ≤1000；搬移例外人工贴证据；AGENTS/DOCUMENTATION_STANDARDS/wiki/tools/两处测试注释同步；`523c25f` |
 
 ### 批次 276（2026-12-27）—— 治理止血与可移植性
 
