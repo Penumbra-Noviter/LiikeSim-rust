@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 282（2026-12-27）—— 治理减负原则文档化与剩余候选登记（S1/S7 收尾）
+
+基线 `ca4bcc7`（工作树干净），全自动档，文档/候选池改动，不打包/不发布；四受保护仿真源码文件哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动。
+
+**执行**　T-1135（`eb75776`，+10/−1，3 files，churn 11）：`AGENTS.md` §6 文本卫生行改「扫全部活跃文档与 `devlog/` 卷（`DocSync.docs()`）」（批次 281 改目录扫描后的措辞同步）；`DOCUMENTATION_STANDARDS.md` 新增 `### 2.7 治理减负原则（2026-12-27 S1/S7）`：门禁分层（G1/`proto_smoke`/corpora/bands + 构建测试 + `doc_sync`/`pool_cleanup`/`doc_standards`/`api_surface` 极薄检查）、暂停新增独立脚本检查器（须实测失败案例 + 用户批准，优先扩展现有判据/行为测试）、源码自扫冻结（不新增 `include_str!` 元测试，优先类型/可见性/行为测试，存量待等价替代后删）；`TECH_DEBT.md` 候选区追加 TD-338（S9 零引用探针与判负/历史 `LS_*` 开关去留需用户拍板）、TD-339（S10 四个超大单文件内联测试拆分）、TD-340（P2-1 `ramp_merging` 第二路网原版对照绝对误差/方向/策略排序与可分发小示例），TD-337 原位保留。
+
+**Falsify**　临时把 TD-338 状态改 `✅ 已修` ⇒ `pool_cleanup --check` exit 1（非开放条目）；临时在 `DOCUMENTATION_STANDARDS.md` 加不存在路径反引号（scripts/ghost_checker.py）⇒ `doc_sync --check` exit 1；复原后 `git diff` 哈希一致、三道门禁全绿。证据 `.scratch/batch282/evidence/T-1135.md`。
+
+**验证**　`python scripts/doc_sync.py --check`、`python scripts/doc_standards_check.py --check`、`python scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` 全 exit 0（`reference/adr.md` 体量提示不阻断）；`python -m unittest discover -s tests -p "test_*.py"` 179 tests OK；`python tools/gate.py --fast` 5 段 PASS（warnings 0；Rust tests 1163 / failed 0 / ignored 1）；收尾 `python tools/gate.py --full` 在最终 HEAD 15/15 PASS（`.scratch/batch282/gate_full.log`）。未改仿真行为/验收带/开关/依赖；未触碰 GUI（沿用批次 276 GUI release/debug 各 407）。**剩余候选**：S9 需用户拍板（TD-338）、S10 低优先级（TD-339）、P2-1 需新实验设计/预注册（TD-340）、TD-337（Cargo 零 diff 下的版本双源决策）、暂停票 T-1064/T-1058 不动；P2-2 已由 T-1046 评估「暂不实现 native/batch，保留并行 runner」。
+
 ## 批次 281（2026-12-27）—— S2 `devlog/` 自动发现与归档规则收敛
 
 基线 `ffdbb44`（工作树干净），全自动档，源码 + 文档，不打包/不发布；四个受保护仿真源码文件哈希全程不变（`src/sim.rs` `470FDE95…8D376`、`src/sim/demand.rs` `E2838057…1C7BAC`、`src/sim/vsl.rs` `7C90F47B…589712`、`src/halt.rs` `8449F717…3A5FCC78`）。预检：persona 与 4 条相关经验已读；活跃表仅两张暂停票（T-1064/T-1058 未动），`TECH_DEBT` 候选 TD-337 未动；本地 pre-commit 与 CI 在位；开源预检无可吸收轮子。
