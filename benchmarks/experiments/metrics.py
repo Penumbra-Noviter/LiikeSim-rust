@@ -3,12 +3,77 @@
 from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, TypedDict
 from .profile import ExperimentProfile, metric_contract
 
-__all__ = ["compute_run_metrics", "summarize_engine_samples"]
+__all__ = [
+    "GateInputsData",
+    "LedgerData",
+    "RunMetricsResult",
+    "compute_run_metrics",
+    "summarize_engine_samples",
+]
 _CONTRACT = metric_contract()
 _RUST_ONLY = ("entry_wait_deferred", "internal_queue", "lc_start_counts", "vsl_latch")
+
+
+class LedgerData(TypedDict):
+    """单次运行的守恒账本（ledger/gate_inputs 的共同键集）。"""
+
+    entered: int | None
+    present_start: int | None
+    exits: int | None
+    exits_by_edge: dict[str, int | None]
+    per_edge_exit_counts: dict[str, int | None]
+    per_edge_exit_details: dict[str, dict[str, Any]]
+    present_end: int | None
+    remaining_end: int | None
+    truncated: bool
+    last_exit_tick: int | None
+    per_window_exits: list[int] | None
+    conservation_ok: bool
+    conservation_detail: dict[str, Any]
+    ledger_issues: list[str]
+    exit_metric_ok: bool
+    exit_metric_reason: str | None
+    durations_finite_nonneg: bool
+    durations_positive: bool
+    duration_values_count: int
+    duration_sum_s: float
+    per_edge_duration_sum_s: dict[str, float | None]
+    ticks_present: int
+    ticks_expected: int
+    complete: bool
+    observation_duration_s: float
+
+
+class GateInputsData(LedgerData):
+    """门禁输入（ledger 键集 + 运行状态/时序/哨兵/限速标志）。"""
+
+    status: str
+    errors: list[str]
+    limit_set_ok: bool
+    time_checks_ok: bool
+    sentinel_ok: bool
+    reset_ticks: list[int]
+    start_retry: dict[str, Any]
+    timing_ok: bool
+    timing_issues: list[str]
+
+
+class RunMetricsResult(TypedDict):
+    """compute_run_metrics 的返回契约（metrics/ledger/gate_inputs 三段）。"""
+
+    run_id: str
+    engine: str
+    demand_id: str
+    arm_id: str
+    seed: str | None
+    repeat: str | None
+    demand_spec: dict[str, Any] | None
+    metrics: dict[str, dict[str, Any]]
+    ledger: LedgerData
+    gate_inputs: GateInputsData
 
 
 def _field(obj: Any, name: str, default: Any = None) -> Any:
@@ -189,7 +254,7 @@ def _parse_exit_lists(
     return details, ticks, durations
 
 
-def compute_run_metrics(record: Any, profile: ExperimentProfile, *, demand_spec: dict | None = None) -> dict[str, Any]:
+def compute_run_metrics(record: Any, profile: ExperimentProfile, *, demand_spec: dict | None = None) -> RunMetricsResult:
     """计算单次运行全部指标、守恒账本与门禁输入（纯函数，不读文件/不联网）。
     观测期 [observation_start_tick, observation_end_tick]；时间桶 tick=round(t/tick_s)；速度/车道/; 排队/换道统计排除 is_transfer=True 连接器样本；非有限速度/位置使指标 unavailable 不静默平均；; 分母为 0 返回 None。主指标 mean_network_edge_travel_time_s = observe_edges 观测期时长和 ÷; exit_road 出口数（缺路段/坏桶/出口数 0 ⇒ None）；mean_vehicles_in_network = 观测期每 tick 在网; 车辆数算术均值（=车秒/观测时长，缺 tick 时 unavailable 并记 ticks_present/ticks_expected）。; 守恒 entered+present_start == exits+present_end；缺车/多车/重现 ID/非有限或负值使守恒失败。采样代理：; queue_length = 观测样本逐 tick 非连接器 speed < profile.stop_threshold_ms 的停止样本数均值（逐边另报; mean/max；不读 Rust queue_stat）；stop_events = 每车相邻样本进入停止的事件数与停止样本时长合计；; sampled_lane_changes = 同车相邻样本同 edge 且 lane 不同计数（漏短时/连接器换道）；vsl_zone_impact =; 控制区样本数/均速/超限占比（speed > arm.limit_kmh/3.6）与区外样本/均速、按边分层；连接器样本均排除。
     `zone_mean_speed_ms` 按预注册 1.0 s 网格 ticks 11..observation_end_tick step 10（tick % 10 == 1；v2 为
@@ -558,7 +623,7 @@ def compute_run_metrics(record: Any, profile: ExperimentProfile, *, demand_spec:
     )
     for mid in _RUST_ONLY:
         m[mid] = _entry(mid, None, "not_applicable", "Rust-only 诊断，不进入跨引擎比较")
-    ledger = {
+    ledger: LedgerData = {
         "entered": entered,
         "present_start": present_start,
         "exits": exits,
@@ -585,7 +650,7 @@ def compute_run_metrics(record: Any, profile: ExperimentProfile, *, demand_spec:
         "complete": complete,
         "observation_duration_s": ticks_expected * tick_s,
     }
-    gi = dict(ledger)
+    gi: GateInputsData = dict(ledger)  # type: ignore[assignment] - 动态扩展键集，与 GateInputsData 对应
     gi.update(
         {
             "status": str(_field(record, "status", "failed") or "failed"),

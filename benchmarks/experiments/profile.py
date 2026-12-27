@@ -9,8 +9,8 @@ from .demand import DemandError, decode_network_bytes, sha256_hex
 __all__ = [
     "Arm", "DemandInput", "ExperimentProfile", "METRIC_CATEGORIES", "NetworkProfile",
     "ProfileError", "RunsSpec", "TimingProfile", "VslZone", "canonical_sha256",
-    "file_sha256", "load_profile", "metric_contract", "profile_from_preregistration",
-    "profile_payload", "timing_payload",
+    "demand_end_policy", "file_sha256", "load_profile", "metric_contract",
+    "profile_from_preregistration", "profile_payload", "timing_payload",
 ]
 METRIC_CATEGORIES = ("primary", "proxy", "rust_only")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -346,6 +346,14 @@ def profile_payload(profile: ExperimentProfile) -> dict[str, Any]:
         "sample_dt": profile.sample_dt,
         "stop_threshold_ms": profile.stop_threshold_ms,
     }
+
+
+def demand_end_policy(profile: ExperimentProfile, demand_id: str) -> str:
+    """解析需求 end_policy：demand.end_policy > censoring.end_policy > 默认 require_empty。"""
+    demand = next((d for d in profile.demands if str(d.get("id")) == demand_id), None)
+    censoring = profile.censoring if isinstance(profile.censoring, Mapping) else {}
+    policy = (demand or {}).get("end_policy") or censoring.get("end_policy") or "require_empty"
+    return str(policy)
 
 
 def _repo_root(repo_root: Path | None) -> Path:

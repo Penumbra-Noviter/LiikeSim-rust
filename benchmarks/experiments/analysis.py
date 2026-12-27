@@ -5,7 +5,12 @@ import json, math
 from collections.abc import Mapping, Sequence
 from typing import Any
 from .metrics import compute_run_metrics
-from .profile import ExperimentProfile, canonical_sha256 as _canonical_sha256, metric_contract
+from .profile import (
+    ExperimentProfile,
+    canonical_sha256 as _canonical_sha256,
+    demand_end_policy,
+    metric_contract,
+)
 
 __all__ = [
     "analyze_matrix",
@@ -369,17 +374,15 @@ def _check_g3(runs: list[dict[str, Any]], fail: Any) -> None:
 
 def _check_g4(runs: list[dict[str, Any]], profile: ExperimentProfile, fail: Any) -> None:
     """G4 守恒/清空/截断：按 demand end_policy 校验账本闭合、四路出口恒等、窗口和、末次出口与时长。"""
-    demands = {str(d.get("id")): d for d in profile.demands}
     obs_end = int(profile.timing.observation_end_tick)
     observe_edges = tuple(int(e) for e in profile.network.observe_edges)
     entry_roads = tuple(int(e) for e in profile.network.entry_roads)
     exit_road = int(profile.network.exit_road)
-    censoring = profile.censoring if isinstance(profile.censoring, Mapping) else {}
     for run in runs:
         if run["superseded"]:
             continue
         did, tag, gi, led = run["demand_id"], _tag(run), run["gate_inputs"], run["ledger"]
-        policy = demands.get(did, {}).get("end_policy") or censoring.get("end_policy") or "require_empty"
+        policy = demand_end_policy(profile, did)
 
         def g(key: str) -> Any:
             return gi[key] if key in gi and gi[key] is not None else led.get(key)
