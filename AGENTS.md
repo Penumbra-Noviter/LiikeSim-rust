@@ -126,22 +126,20 @@
    > `--full` 另含 **`bands` 段**：跑 `tools/band_selfcheck.py`，要求**原版轨迹在官方口径下每项都进带** ——
    > 防「改了口径/改了带却让原版自己出带」的自相矛盾。
    >
-   > **`--full` 的票面预估是可选参数**：`python tools/gate.py --full [--estimate-added <a> --estimate-deleted <b>]`。
-   > 不给预估只跳过这条提示、不判 `部分`/exit 2。**1.5× 超预估是提示、不阻断**（`churn` 段仍 PASS），
-   > 硬上限 `人写逻辑行 ≤ 1000` 仍阻断。
+   > **`churn` 段只判人写逻辑行 ≤ 1000**；无预估参数/超预估提示（搬移例外见第 8 条，由人贴证据）。
    >
    > **`--full` 的段清单以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 为唯一权威处**（不在此抄段数/清单）。
    > 当前行为：`build`/`warnings` 与 `tests` 仍串行（保留 build/tests FAIL 即早停），其余独立段并发执行
    > （`--jobs` 默认 4；`--jobs 1` 串行）；`--only g1,corpora` 逗号分隔可只跑指定段；
-   > `churn` 的**人写基线**用 `git show -w --numstat`（纯缩进/空白变化不计人写；`-w` 失败 ⇒ 无法判定）；
+   > `churn` 的人写基线用 `git show -w --numstat`（纯缩进/空白变化不计人写；失败 ⇒ 无法判定）；
    > `proto_smoke` 在 gate 内固定 7061/7062 端口（避免与 `corpora` 的 7036 撞端口）。
    > 搬移验证用 `tools/verify_move.py --base <rev> --fn <name> --to <file>`（见 `CODE_WIKI.md` §7.8）。
    > **`api_surface` 段**（`scripts/api_surface_check.py`）：`HEAD^..HEAD` 的 `src/` 显式 `pub` 项集合差——
    > 被删除/收窄/改签名的项必须在提交说明用 `API-SURFACE: <name>` 行声明（或本次提交新增
    > `.api-surface-allow` 行），否则 FAIL；提交说明声称「纯搬移」却删 public 项 ⇒ FAIL。
 8. **本票变更量核算（人写逻辑行 ≤ 1000；超即 FAIL，不满足不宣告完成）**：
-   核算命令（本票 commit 落地后**逐字复制执行**）：`git show --numstat HEAD`
-   —— 只想看 numstat 行时可加 `--format=` 去掉提交头（`git show --numstat --format= HEAD`），numstat 行不变。
+   核算命令（本票 commit 落地后**逐字复制执行**）：`git show -w --numstat HEAD`
+   —— `-w` 忽略纯空白变化（纯缩进重排不计人写）；只想看 numstat 行时可加 `--format=` 去掉提交头。
    一票一 commit（见 `TO-TICKETS.md` 头部的维护节奏）⇒ `HEAD` 就是本票的完整改动面；
    多票并成一次提交时走下方「例外」。
    **求和口径**：每行形如「新增 TAB 删除 TAB 路径」，**变更量 = Σ 第 1 列 + Σ 第 2 列**；
@@ -150,17 +148,12 @@
    ① **人写逻辑行 ≤ 1000** —— 变更量扣掉 ② 之后的数字；**`> 1000` ⇒ FAIL**；
    ② `doc_sync --write` 派生的机械语料（黄金 JSON 等）与 `--write` 重算的标记行**另计**，
       证据里单列一行「机械 N 行」，不进 ① 的分母。
-   **与票面预估的比对（提示，不阻断）**：票面〈预估变更量〉写 `+a / −b`，实测写 `+A / −B`；
-   **`A > 1.5a` 或 `B > 1.5b` 只打「提示（不阻断）」**（`churn` 段仍 PASS，detail 带提示）。
-   仍建议在收尾汇报写一行「超预估：+A/−B 实测 vs +a/−b 预估，原因：…」并在 `DEV_LOG.md` 记预测偏差（惯例，不是门禁）。
    **例外（唯一，两种情形）**：① **并票**——多票并成一次提交；② **机械性搬移**——单票本身超 1000 行
-   但改动是整块剪贴。两种都要满足同一组条件：票面显式写「预计超额 + 理由」，并贴
+   但改动是整块剪贴。两种都要满足同一组条件：票面/证据显式写「预计超额 + 理由」，并附
    `git diff --color-moved=blocks <基线>` 证明超额部分是**搬移而不是新写**。两项缺任一 ⇒ 例外不成立，仍按上面**分母口径 ①** 判 **FAIL**。
-   > **搬移判据已机械化**：`gate.py` 的 `churn` 段用 `git --color-moved=blocks`（强制 magenta/cyan 配色）
-   > 逐侧数搬移行并在人写侧扣除——**纯搬移不计人写、复制没有删除侧不计**。因此「整块剪贴」的例外
-   > 不再靠人肉贴证据：脚本直接按搬移行扣分，剩下的新增/删除才受 1000 行硬上限约束。
-   > **`--full` 覆盖本条**（含 1000 行硬上限与超预估提示），`--fast` **明确不覆盖**——它是提交前跑的，
-   > 那时 `git show --numstat HEAD` 拿到的还不是本票的 commit。
+   > **`--full` 覆盖本条**（`churn` 段：`git show -w --numstat HEAD` 扣机械行后判 `≤ HUMAN_LINE_MAX`）；
+   > `--fast` **明确不覆盖**——它是提交前跑的，那时 HEAD 还不是本票的 commit。
+   > 门禁不再解析 `--color-moved` ANSI 染色，也不再有预估参数/1.5× 提示：搬移例外由人贴证据。
 
 ## 5. 文档职责分工（改文档前先确认写哪个文件）
 

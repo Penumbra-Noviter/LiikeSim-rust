@@ -3,7 +3,7 @@
 // **这是文本片段，不是模块**：由 `src/sim/view.rs` 尾部的
 // `#[cfg(test)] mod tests { include!("view/tests.rs"); }` 原样插入。为什么用 `include!` 而不是
 // `#[path] mod tests;`：搬移行必须**逐字节相同**（缩进不变），否则 `git --color-moved=blocks`
-// 认不出搬移、churn 段会把这 1.3k 行算成人写行并判 FAIL（照 `src/sim/tests.rs` 的同一约定）。
+// 认不出搬移（人工搬移例外证据见 `AGENTS.md` §4 第 8 条；照 `src/sim/tests.rs` 的同一约定）。
 //
 // `include_str!("…")` 之类结构锁的路径以**本文件所在目录**（`src/sim/view/`）为基准，
 // 故 `view.rs` 写 `"../view.rs"`、`network.rs` 写 `"../../network.rs"`。

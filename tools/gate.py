@@ -8,7 +8,7 @@
 `--fast`（提交前 ≈30 s）= build → warnings → tests → test_names → doc_sync；`--full`（收尾，并发默认 4 路）=
 `--fast` 五段 + python → g1 → proto_smoke → corpora → bands → self_test → switches → deps → churn → api_surface。
 **`--fast` 明确不含变更量核算**：`churn` 读
-`git show --numstat HEAD`（**本票 commit**），而 `--fast` 是**提交前**跑的 —— 那时该 commit 还不存在，
+`git show -w --numstat HEAD`（**本票 commit**），而 `--fast` 是**提交前**跑的 —— 那时该 commit 还不存在，
 读到的是上一票的改动面，只会得到「看起来核算过」的假绿（`AGENTS.md` §4 第 8 条末段要求的分工）。
 `api_surface` 同理只在 `--full`（`scripts/api_surface_check.py` 比较 `HEAD^..HEAD` 的显式 `pub` 项，
 拦「纯搬移」偷偷收窄公共 API，/retro #3）。
@@ -41,7 +41,7 @@ G1 轨迹（约 84 MB）与冒烟日志/结果目录全写**系统临时目录**
 用法::
 
     python tools/gate.py --fast
-    python tools/gate.py --full --estimate-added 330 --estimate-deleted 5
+    python tools/gate.py --full
     python tools/gate.py --full --only g1 --expect-g1 0000
     python tools/gate.py --fast --only tests --log-dir .scratch/gate
     python tools/gate.py --self-test
@@ -164,11 +164,10 @@ LS_SWITCH_COUNT = 42
 #: `proto_smoke.py` 断言项数 + 对拍语料份数（§4 第 6 条：不得带着少掉的断言通过；清单加一行 + 份数同步
 #: 改，两者必须是同一份清单）。
 PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
-#: §4 第 8 条：人写逻辑行上限（**阻断**）。`ESTIMATE_RATIO` = 超票面预估的**提示**倍数阈值：
-#: **2026-12-18 用户指示：`A > 1.5a` 或 `B > 1.5b` 由阻断门禁降为提示** —— 超过时 churn 段仍 PASS，
-#: 只在 detail 打「提示（不阻断）…」。1.5 这个数保留为提示口径（T-126D 实测：零逻辑的整块左移缩进
-#: + 调用点机械改写把人写行推到 2.0–2.5× ⇒ 旧 FAIL 是假红；真正该拦的 API 收窄/封装缺失在四轴评审）。
-HUMAN_LINE_MAX, ESTIMATE_RATIO = 1000, 1.5
+#: §4 第 8 条：人写逻辑行上限（**阻断**）。口径 = `git show -w --numstat`（忽略纯空白）扣除
+#: 机械行（`MECHANICAL_ROOTS` 与 `MARKER_FILES` 标记块）后，各侧相加 ≤ 1000；> 即 FAIL。
+#: 机械性搬移例外须人工在证据里贴 `git diff --color-moved=blocks <基线>`，门禁不解析 ANSI 染色。
+HUMAN_LINE_MAX = 1000
 #: §4 第 7 条「`Cargo.toml`/`Cargo.lock` 零 diff」的**批基线**（「零 diff」相对批基线而言，见
 #: `CONSENSUS.md` §1 第 6 条）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
 #: **2026-12-17 重定（批次 116 T-116A / TD-184）**：旧值 `97bf0b1d6…` 已不在当前 git 历史
@@ -432,88 +431,28 @@ def parse_numstat(text: str) -> list[tuple[int, int, str]]:
     return rows
 
 
-#: `git diff --color-moved=blocks` 判为「搬移」的行前缀色（本脚本用 `-c` 强制成 magenta/cyan，
-#: 不依赖用户配色；见 [`_moved_lines`]）。搬移行两侧都染同一个色，故按 `+`/`-` 分别计数。
-_MOVED_LINE_RE = re.compile(r"^\x1b\[(?:1;)?(?:35|36)m([+-])")
-
-
-def count_moved_lines(diff_text: str) -> tuple[int, int]:
-    """从 `git diff --color=always --color-moved=blocks` 的文本里数搬移行 → (新增侧, 删除侧)。
-
-    **只认 `--color-moved` 真给的染色**，不做内容交集之类的近似：内容相同的「复制」若在 diff 里
-    没有成对的删除侧，git 不会染色 ⇒ 复制不会被当搬移（这是本判据的安全方向）。
-    """
-    added = sum(1 for ln in diff_text.splitlines() if (m := _MOVED_LINE_RE.match(ln)) and m.group(1) == "+")
-    deleted = sum(1 for ln in diff_text.splitlines() if (m := _MOVED_LINE_RE.match(ln)) and m.group(1) == "-")
-    return added, deleted
-
-
 def judge_churn(added: int, deleted: int, mech_added: int, mech_deleted: int,
-                estimate: tuple[int, int] | None, binaries: Sequence[str] = (),
-                moved: tuple[int, int] = (0, 0),
-                ws: tuple[int, int] | None = None) -> Verdict:
-    """§4 第 8 条：人写逻辑行（Σ增+Σ删−机械−**搬移**−**纯空白变化**）≤ [`HUMAN_LINE_MAX`]（**阻断**）；
-    超票面预估 [`ESTIMATE_RATIO`]× 与「未给预估」只作**提示**（写进 detail，不改变 PASS）。
+                binaries: Sequence[str] = ()) -> Verdict:
+    """§4 第 8 条：人写逻辑行（各侧 `-w` 增删数 − 各侧机械行，夹到 ≥0）之和 ≤ [`HUMAN_LINE_MAX`] 才 PASS。
 
-    **2026-12-18 用户指示：1.5× 判据从阻断门禁降为提示**。实测依据（批次 126 T-126D）：解除
-    `impl Simulator` 块须把 154 行整体左移 4 空格 + 27 处调用点机械改写 ⇒ 人写行 2.0–2.5× 预估、
-    churn 判 FAIL，但**逻辑改动为零**（G1 逐字节 + 归一化等价校验）；而真正值得拦的 API 收窄 /
-    封装缺失由四轴评审抓到（现在另由 `api_surface` 段机械拦）。⇒ 提示保留可见性，不保留阻断力；
-    `> HUMAN_LINE_MAX` 的硬上限仍是 FAIL。
-
-    **`ws`（/retro #4，2026-12-18）**：`git show -w --numstat` 的 (增, 删) 总数。给了它时**人写基线**
-    用 `-w` 口径（纯前导/内部空白变化的行不计增删），`added`/`deleted` 仍作为原始总数展示。
-    理由：`-w` 在 T-126D 实测把 354 行降到 144 行（154 行整体左移 4 空格全是「只改空白」）；
-    旧口径把整块去缩进/缩进当人写，1000 行硬上限遇大块 left-shift 仍可能假红。
-    `ws=None` 时退回原始总数（旧行为，自检样本兼容）。
-
-    **口径：机械行/搬移行按侧各自扣除，1.5× 提示也判在扣除后的人写侧**（`td-cleanup` 修复轮，D01-fix）。
-    旧实现在这里只用 `human` 判 1000 行上限，1.5× 却判在**原始** `added`/`deleted` 上 ⇒
-    任何碰 `src/sim.rs` 的票都会结构性假红：`CODE_WIKI.md` 的 `test_list` 行号随 `sim.rs` 整体位移，
-    重算行全在 `<!-- doc_sync:begin/end -->` 标记块内（属机械行），却被算进分子。
-    实测（D06）：`+216/−168，机械 337 ⇒ 人写 47`，旧实现仍报「新增 +216 > 1.5×38」⇒ FAIL，
-    而按 §4 口径 ① 人写仅 47 ≤ 57 ⇒ 应 PASS。§4 原文「变更量**扣掉** ② 之后的数字」是同一个分母，
-    预估 `+a/−b` 也是人写口径 ⇒ 两侧必须同口径比。
-
-    **`moved`**（批次 85）：`git --color-moved=blocks` 判定的搬移行数 → (新增侧, 删除侧)，
-    按侧扣除后才是「人写」。这是 §4 第 8 条〈机械性搬移例外〉的**机械化落点**：整块搬移不计人写，
-    但搬移里夹的新增/删除仍计（染色只覆盖真正被搬的块）。**复制不算搬移**（无删除侧即不染色）。
-
-    `estimate` 为空时只判 1000 行上限、跳过超预估提示 ⇒ 状态仍 `PASS`（2026-12-18 前是 `部分`/exit 2；
-    1.5× 降为提示后缺预估不再构成阻断）。
+    `added`/`deleted` 已是 `git show -w --numstat` 的忽略纯空白口径；机械行按侧扣
+    （`MECHANICAL_ROOTS` 与 `MARKER_FILES` 标记块内重算行）。纯搬移不再由门禁自动扣除：
+    搬移例外须在证据里人工贴 `git diff --color-moved=blocks <基线>` 并按 §4 第 8 条申报。
+    二进制文件按 0 计但必须在 `binaries` 具名列出。
     """
-    moved_added, moved_deleted = moved
-    base_added, base_deleted = ws if ws is not None else (added, deleted)
-    # 单侧扣除不得把某侧压成负数（机械块/搬移块整段重写时理论上可能出现单侧倒挂）⇒ 夹到 0。
-    human_added = max(base_added - mech_added - moved_added, 0)
-    human_deleted = max(base_deleted - mech_deleted - moved_deleted, 0)
+    # 单侧扣除不得把某侧压成负数（机械块整段重写时可能出现单侧倒挂）⇒ 夹到 0。
+    human_added = max(added - mech_added, 0)
+    human_deleted = max(deleted - mech_deleted, 0)
     human = human_added + human_deleted
-    actual = f"+{added}/−{deleted}"
-    if ws is not None:
-        actual += f"（-w 略纯空白后 +{ws[0]}/−{ws[1]}）"
-    actual += (f"，机械 +{mech_added}/−{mech_deleted}，"
-               f"搬移 +{moved_added}/−{moved_deleted} ⇒ "
-               f"人写 +{human_added}/−{human_deleted} = {human}")
+    actual = (f"-w +{added}/−{deleted}，机械 +{mech_added}/−{mech_deleted} ⇒ "
+              f"人写 +{human_added}/−{human_deleted} = {human}")
     if binaries:
         actual += f"；二进制（按 0 计）: {', '.join(binaries)}"  # §4 第 8 条：必须具名列出
     if human > HUMAN_LINE_MAX:
         return Verdict("churn", FAIL, f"人写逻辑行 ≤ {HUMAN_LINE_MAX}", actual,
-                       f"人写 {human} > {HUMAN_LINE_MAX}：拆票，或走 §4 第 8 条的〈粒度例外申报〉")
-    expected = f"人写逻辑行 ≤ {HUMAN_LINE_MAX}"
-    if estimate is None:
-        return Verdict("churn", PASS, expected, actual,
-                       "提示（不阻断）：未给 --estimate-added/--estimate-deleted ⇒ 1.5× 超预估提示未输出")
-    est_add, est_del = estimate
-    over = [f"人写新增 +{human_added} > {ESTIMATE_RATIO}×{est_add}"] * (
-        human_added > ESTIMATE_RATIO * est_add) + [
-        f"人写删除 −{human_deleted} > {ESTIMATE_RATIO}×{est_del}"] * (
-        human_deleted > ESTIMATE_RATIO * est_del)
-    if over:
-        return Verdict("churn", PASS, expected, actual,
-                       "提示（不阻断）：" + "；".join(over) + "：确属超预估请在收尾汇报写"
-                       "「超预估：+A/−B vs +a/−b，原因：…」并记 DEV_LOG 预测偏差"
-                       "（2026-12-18 起 1.5× 仅提示，不判 FAIL）")
-    return Verdict("churn", PASS, expected, actual, "")
+                       f"人写 {human} > {HUMAN_LINE_MAX}：拆票；纯搬移须人工贴 "
+                       f"`git diff --color-moved=blocks <基线>` 证据按 §4 第 8 条例外申报")
+    return Verdict("churn", PASS, f"人写逻辑行 ≤ {HUMAN_LINE_MAX}", actual, "")
 
 
 def aggregate(verdicts: Sequence[Verdict]) -> int:
@@ -523,7 +462,7 @@ def aggregate(verdicts: Sequence[Verdict]) -> int:
     「该段没有完整判成」（例如某段只判了子判据、其余判据因缺输入没跑）。若让它落进 0，
     `--full` 就会在「某条判据从未执行」的情况下报 PASS 且 exit 0 ——
     这正是全局 `AGENTS.md` §4 第 7 条与知识库〈防漏项门禁的假绿比不设门禁更危险〉要防的形态。
-    （注：2026-12-18 起 `churn` 的 1.5× 超预估与「未给预估」已降为提示 ⇒ 不再返回 `部分`。）
+    （注：`churn` 不再有预估提示/部分态；`部分` 仍是契约状态，供只跑了部分子判据的段使用。）
     """
     if any(v.status == FAIL for v in verdicts):
         return 1
@@ -810,74 +749,41 @@ def _regions(text: str) -> str:
     return "\n".join(out)
 
 
-def _moved_lines(root: Path, verbose: bool) -> tuple[int, int]:
-    """`git --color-moved=blocks` 判定的搬移行 → (新增侧, 删除侧)；不可用/失败返回 `(0, 0)`。
+def _churn(root: Path, verbose: bool) -> Verdict:
+    """`churn` 段：`git show -w --numstat --format= HEAD` + 机械行扣除 ⇒ [`judge_churn`]。
 
-    失败时**不静默放松**：返回 0 等于「没有搬移」，方向更严（纯搬移票会照旧判超限）。
-    颜色用 `-c` 强制成 magenta/cyan，避免用户 `color.*` 配置让 [`count_moved_lines`] 认不出。
+    机械行 = `tools/golden/` 与 `wiki/test-list.md`（`doc_sync --write` 派生）+ `CODE_WIKI.md`
+    标记块内的重算行（`difflib.unified_diff` 只比标记块正文：块外叙述仍按人写计 —— 叙述是人写的，
+    不该借机械通道逃出分母）。标记块两侧都取 `HEAD^`/`HEAD` git 对象，不读工作树；取不到任一侧
+    或 `git show -w` 失败 ⇒ **无法判定**（不静默少扣机械行，方向更严/不会更松）。
     """
-    rc, out = _run(
-        ["git", "-c", "color.ui=always",
-         "-c", "color.diff.newMoved=magenta", "-c", "color.diff.oldMoved=magenta",
-         "-c", "color.diff.newMovedAlternate=cyan", "-c", "color.diff.oldMovedAlternate=cyan",
-         "show", "--color-moved=blocks", "--color-moved-ws=no", "--format=", "HEAD"],
-        root, verbose)
-    if rc != 0:
-        return (0, 0)
-    return count_moved_lines(out)
-
-
-def _churn(root: Path, verbose: bool, estimate: tuple[int, int] | None) -> Verdict:
-    """`churn` 段：`git show --numstat --format= HEAD` + 机械行扣除 ⇒ [`judge_churn`]。
-
-    机械行 = `tools/golden/` 下派生语料 + `wiki/test-list.md`（整份由 `doc_sync --write` 按
-    cargo test 输出重算的机械表格，零叙述）+ `CODE_WIKI.md` 标记块内的重算行（后者用
-    `difflib.unified_diff` 只比标记块正文：块外叙述改动仍按人写计 —— 叙述是人写的，
-    不该借机械通道逃出分母）。取不到 `HEAD^` 时
-    少扣机械行并**打印警告**（不静默降级；方向更严、不会更松）。
-
-    **`-w` 口径（/retro #4，2026-12-18）**：另跑一次 `git show -w --numstat` 取「忽略纯空白」的
-    总数（`ws`），机械行也按 `-w` 口径扣，人写基线用 `ws`（原始总数只作展示）。纯缩进行变化
-    不再计人写（T-126D 实测 354 → 144 行）；`-w` 跑失败 ⇒ **无法判定**（不静默退回原始口径）。
-    """
-    rc, out = _run(["git", "show", "--numstat", "--format=", "HEAD"], root, verbose)
-    if rc != 0:
-        return Verdict("churn", UNDETERMINED, f"人写逻辑行 ≤ {HUMAN_LINE_MAX}", "git show 失败",
-                       "git 不可用")
     rc_w, out_w = _run(["git", "show", "-w", "--numstat", "--format=", "HEAD"], root, verbose)
     if rc_w != 0:
         return Verdict("churn", UNDETERMINED, f"人写逻辑行 ≤ {HUMAN_LINE_MAX}",
-                       "git show -w 失败（无法取忽略纯空白口径的总数）",
-                       "拿不到 -w 口径 ⇒ 人写基线不可信，无法判定")
-    rows = parse_numstat(out)
-    ws_rows = parse_numstat(out_w)
-    mech_added = sum(a for a, d, p in ws_rows if any(p.startswith(x) for x in MECHANICAL_ROOTS))
-    mech_deleted = sum(d for a, d, p in ws_rows if any(p.startswith(x) for x in MECHANICAL_ROOTS))
+                       "git show -w --numstat 失败（无法取忽略纯空白口径的总数）",
+                       "git 不可用或 HEAD 取不到 ⇒ 无法判定")
+    rows = parse_numstat(out_w)
+    mech_added = sum(a for a, d, p in rows if any(p.startswith(x) for x in MECHANICAL_ROOTS))
+    mech_deleted = sum(d for a, d, p in rows if any(p.startswith(x) for x in MECHANICAL_ROOTS))
     for rel in MARKER_FILES:
         rc_old, old = _run(["git", "show", f"HEAD^:{rel}"], root, verbose)
-        # **两侧都必须取 git 对象**（`td-cleanup` 修复轮 F-02）：numstat 量的是 `HEAD` vs `HEAD^`，
-        # 若新侧读工作树，则「HEAD 的标记块」与「工作树的标记块」被混在一份 diff 里 ⇒
-        # 工作区的未提交标记改写会被当成机械行扣掉，而它并不在 numstat 里 ⇒ **判据被单向放松**
-        #（实测：干净树 exit 1，只多加一段未提交的标记块改写就变 exit 0）。
+        # **两侧都必须取 git 对象**：numstat 量的是 `HEAD` vs `HEAD^`，若新侧读工作树，
+        # 未提交的标记改写会被当成机械行扣掉（单向放松判据）。
         rc_new, new = _run(["git", "show", f"HEAD:{rel}"], root, verbose)
         if rc_old != 0 or rc_new != 0:
-            # 取不到任一侧 ⇒ 不静默降级成「少扣机械行」：直接判无法判定，
-            # 否则「机械行扣多了」会让超预估漏判（下界方向才是安全的方向）。
             return Verdict("churn", UNDETERMINED, f"人写逻辑行 ≤ {HUMAN_LINE_MAX}",
                            f"{rel} 的 HEAD/HEAD^ 版本取不到",
                            "机械行无法从同一对 git 对象里算出 ⇒ 判据不可信")
         delta = [ln for ln in difflib.unified_diff(
             _regions(old).splitlines(), _regions(new).splitlines(), n=0)
             if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
-        # 标记块内的重算行**按两侧分别**计入机械（`td-cleanup` D01-fix）：
-        # `test_list` 会随 `src/*.rs` 行号整体位移 ⇒ 一次「删 N 加 N」，不拆侧会让两侧都虚高。
+        # 标记块内的重算行**按两侧分别**计入机械：`test_list` 随 `src/*.rs` 行号整体位移
+        # ⇒ 一次「删 N 加 N」，不拆侧会让两侧都虚高。
         mech_added += sum(1 for ln in delta if ln[:1] == "+")
         mech_deleted += sum(1 for ln in delta if ln[:1] == "-")
     return judge_churn(sum(r[0] for r in rows), sum(r[1] for r in rows),
-                       mech_added, mech_deleted, estimate,
-                       [p for a, d, p in rows if (a, d) == (0, 0)],
-                       _moved_lines(root, verbose),
-                       (sum(r[0] for r in ws_rows), sum(r[1] for r in ws_rows)))
+                       mech_added, mech_deleted,
+                       [p for a, d, p in rows if (a, d) == (0, 0)])
 
 def _api_surface(root: Path, verbose: bool) -> Verdict:
     """`api_surface` 段（/retro #3）：`scripts/api_surface_check.py` 比较 `HEAD^..HEAD` 的 public 项。
@@ -906,36 +812,14 @@ def _api_surface(root: Path, verbose: bool) -> Verdict:
 #: 声明 `assumes` 后，[`_self_check`] 能把「样本过期」（exit 2）与「判据失效」（exit 1）分开。
 #:
 #: **新增常量化判据时必须补 `assumes`**：漏声明 ⇒ 该常量下一次变更会退回误诊。
-#: `assumes` 的值类型用 `float`（`ESTIMATE_RATIO` 是 1.5）；整数常量照写整数即可。
+#: `assumes` 的值类型用 `float`（整数常量照写整数即可）。
 #: 判据是「与**声明值**比」，不是与当前常量比（后者恒等 ⇒ 永不触发，票面〈可失败性说明〉第一条）。
-def _judge_moved_parse() -> Verdict:
-    """自检样本：`count_moved_lines` 只认 `--color-moved` 的染色，不把普通增删/复制当搬移。"""
-    sample = ("\x1b[35m+搬移行\x1b[m\n"
-              "\x1b[35m-搬移行\x1b[m\n"
-              "\x1b[32m+新增行\x1b[m\n"
-              "\x1b[31m-删除行\x1b[m\n"
-              "\x1b[36m+交替块\x1b[m\n"
-              "+无染色行\n")
-    got = count_moved_lines(sample)
-    return _v("moved_parse", got == (2, 1), "搬移行 (2,1)", f"({got[0]},{got[1]})",
-              "magenta/cyan 的两侧计数；绿色新增、红色删除、无染色行都不计")
-
-
-def _judge_churn_prompt() -> Verdict:
-    """2026-12-18：1.5× 超预估降为提示 ⇒ 超预估状态仍 PASS 且 detail 打「提示（不阻断）」；
-    未超 PASS 无 detail；未给预估 PASS + 提示（不得回退成 FAIL/PARTIAL）。"""
-    over = judge_churn(496, 0, 0, 0, (330, 5))
-    under = judge_churn(495, 0, 0, 0, (330, 5))
-    missing = judge_churn(500, 0, 0, 0, None)
-    ok = (over.status == PASS and "提示（不阻断）" in over.detail
-          and under.status == PASS and under.detail == ""
-          and missing.status == PASS and "提示（不阻断）" in missing.detail)
-    return _v("churn_prompt", ok,
-              "超预估 PASS+提示（不阻断） / 未超 PASS 无提示 / 未给预估 PASS+提示",
-              f"over={over.status}（提示={'是' if '提示（不阻断）' in over.detail else '否'}） / "
-              f"under={under.status}（detail={'空' if not under.detail else '非空'}） / "
-              f"missing={missing.status}（提示={'是' if '提示（不阻断）' in missing.detail else '否'}）",
-              "1.5× 应只提示不阻断：超预估/未给预估都必须 PASS，不得回退成 FAIL 或 PARTIAL")
+def _judge_churn_binaries() -> Verdict:
+    """二进制文件按 0 计但必须在 actual 里具名列出。"""
+    got = judge_churn(0, 0, 0, 0, ["bin.dat"])
+    ok = got.status == PASS and "二进制" in got.actual and "bin.dat" in got.actual
+    return _v("churn_binaries", ok, "二进制按 0 计且具名列出", got.actual,
+              "二进制列 `-` 必须具名列出（§4 第 8 条）")
 
 
 #: TD-262 的样本：真实 `cargo test` 失败形态（逐条用例行 + 结尾 `failures:` 名单 + stdout 块里的缩进文本）。
@@ -1123,55 +1007,23 @@ SELF_CASES = [
     ("deps 空 diff", judge_deps("", DEP_BASE_COMMIT), PASS),
     ("deps 有 diff", judge_deps("diff --git a/Cargo.toml", DEP_BASE_COMMIT), FAIL),
     ("deps git 不可用", judge_deps(None, DEP_BASE_COMMIT), UNDETERMINED),
-    ("churn 1001 行超限", judge_churn(1001, 0, 0, 0, None), FAIL, {"HUMAN_LINE_MAX": 1000}),
-    ("churn 机械行不进分母（未给预估 ⇒ PASS + 提示）", judge_churn(1200, 0, 1200, 0, None), PASS,
+    ("churn 1001 行超限", judge_churn(1001, 0, 0, 0), FAIL, {"HUMAN_LINE_MAX": 1000}),
+    ("churn 恰 1000 行 PASS", judge_churn(1000, 0, 0, 0), PASS, {"HUMAN_LINE_MAX": 1000}),
+    ("churn 机械行不进分母（1200−1200=0）", judge_churn(1200, 0, 1200, 0), PASS,
      {"HUMAN_LINE_MAX": 1000}),
-    # 2026-12-18 用户指示：1.5× 超预估由阻断降为提示 ⇒ 超预估样本期望 PASS（不再 FAIL）。
-    ("churn 超预估（仅提示，不判 FAIL）", judge_churn(496, 0, 0, 0, (330, 5)), PASS,
-     {"ESTIMATE_RATIO": 1.5}),
-    ("churn 超预估提示确实出现（PASS + detail 带提示）", _judge_churn_prompt(), PASS),
-    ("churn 恰 1.5× 边界", judge_churn(495, 0, 0, 0, (330, 5)), PASS,
-     {"ESTIMATE_RATIO": 1.5, "HUMAN_LINE_MAX": 1000}),
-    ("churn 超预估但人写 >1000 硬上限仍 FAIL", judge_churn(1001, 400, 0, 0, (100, 100)), FAIL,
-     {"HUMAN_LINE_MAX": 1000}),
-    # ---- 批次 85：§4 第 8 条〈机械性搬移例外〉的机械化判据（`--color-moved=blocks`）
-    ("moved 解析只认 color-moved 染色", _judge_moved_parse(), PASS),
-    ("churn 纯搬移不计人写（1200/1200 全搬移）",
-     judge_churn(1200, 1200, 0, 0, (10, 10), moved=(1200, 1200)), PASS,
-     {"HUMAN_LINE_MAX": 1000, "ESTIMATE_RATIO": 1.5}),
-    ("churn 搬移夹带真实新增（人写 1001）必须红",
-     judge_churn(2201, 1200, 0, 0, None, moved=(1200, 1200)), FAIL,
-     {"HUMAN_LINE_MAX": 1000}),
-    ("churn 只有新增侧（复制）不算搬移必须红",
-     judge_churn(1200, 0, 0, 0, None, moved=(0, 0)), FAIL, {"HUMAN_LINE_MAX": 1000}),
-    # ---- `td-cleanup` D01-fix：机械行**两侧各自**扣除，1.5× 判在扣除后的人写侧。
-    # 上一对用的是真实事故数据（D06：`CODE_WIKI.md` 的 `test_list` 随 `sim.rs` 位移，
-    # 标记块内 169 增/168 删全属机械行）：不拆侧就报「新增 +216 > 1.5×38」假红，拆侧后应 PASS。
-    ("churn 标记块机械行不触发假超预估", judge_churn(216, 168, 169, 168, (38, 2)), PASS,
-     {"ESTIMATE_RATIO": 1.5}),
-    # ---- /retro #4（2026-12-18）：`-w` 忽略纯空白后的总数作人写基线（纯缩进不再算人写）
-    ("churn -w 略纯空白：354 行整块左移缩进降到 144 仍 PASS",
-     judge_churn(354, 354, 0, 0, None, ws=(144, 144)), PASS,
-     {"HUMAN_LINE_MAX": 1000}),
-    ("churn -w 略纯空白后仍 >1000 硬上限必须红",
-     judge_churn(4000, 0, 0, 0, None, ws=(1001, 0)), FAIL,
-     {"HUMAN_LINE_MAX": 1000}),
-    ("churn -w 略纯空白后 1.5× 仍只提示（不阻断）",
-     judge_churn(354, 354, 0, 0, (50, 50), ws=(144, 144)), PASS,
-     {"ESTIMATE_RATIO": 1.5, "HUMAN_LINE_MAX": 1000}),
+    ("churn 两侧机械行各自扣除（216/168 − 169/168 ⇒ 人写 47）",
+     judge_churn(216, 168, 169, 168), PASS, {"HUMAN_LINE_MAX": 1000}),
+    ("churn 单侧扣除倒挂夹到 0", judge_churn(0, 5, 10, 0), PASS, {"HUMAN_LINE_MAX": 1000}),
+    ("churn 二进制按 0 计但具名列出", _judge_churn_binaries(), PASS),
     # ---- /retro #3：api_surface 段的三值映射
     ("api_surface exit 0（无未声明 public 项移除）", judge_api_surface(0, "[OK] 未发现"), PASS),
     ("api_surface exit 1（public 项被收窄且未声明）",
      judge_api_surface(1, "[FAIL] 以下 public 项被删除 / 收窄 / 改签名"), FAIL),
     ("api_surface exit 2（取不到 HEAD^）⇒ 无法判定",
      judge_api_surface(2, "[无法判定] 取不到提交 HEAD^"), UNDETERMINED),
-    ("churn 同一份改动若不计机械行 ⇒ 超 1.5× 只提示（2026-12-18 起）",
-     judge_churn(216, 168, 0, 0, (38, 2)), PASS,
-     {"ESTIMATE_RATIO": 1.5, "HUMAN_LINE_MAX": 1000}),
     ("numstat 二进制列按 0 计", parse_numstat("7\t0\tCODE_WIKI.md\n-\t-\tbin.dat\n"),
      [(7, 0, "CODE_WIKI.md"), (0, 0, "bin.dat")]),
-    # `部分` 必须折 2：它是「该段没完整判成」（如 churn 未给预估 ⇒ §4 第 8 条从未执行）。
-    # 旧期望是 0，那让 `--full` 裸跑在 §4.8 未执行时也报 PASS/exit 0（`td-cleanup` 修复轮 F-01）。
+    # `部分` 必须折 2：它是「该段没完整判成」（例：某段只判了子判据）。
     ("聚合 全 PASS / 含 FAIL / 含无法判定 / 部分必须折 2（不得冒充 0）",
      [aggregate([Verdict("a", s, "", "")]) for s in (PASS, FAIL, UNDETERMINED, PARTIAL)], [0, 1, 2, 2]),
     ("聚合 FAIL 优先于无法判定", aggregate([Verdict("a", UNDETERMINED, "", ""),
@@ -1290,7 +1142,7 @@ def main(argv: list[str] | None = None) -> int:
                            "全量另跑 python 段")
     mode.add_argument("--full", action="store_true",
                       help="收尾：--fast 全部 + G1 + proto_smoke + 7 份语料 + 带自检/指纹 + 判据自检 "
-                           "+ 变更量核算 + public API 面守卫（独立段并发执行，--jobs 控制并发度）")
+                           "+ 变更量核算（人写 ≤1000）+ public API 面守卫（独立段并发执行，--jobs 控制并发度）")
     ap.add_argument("--only", action="append", default=[], metavar="NAME",
                     help=f"只跑指定段（可重复，或逗号分隔 `--only g1,corpora`）；"
                          f"可选：{', '.join(SEGMENTS_FULL)}")
@@ -1305,8 +1157,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--expect-g1", default=G1_SHA256, help="覆盖 G1 期望哈希（可失败性实测）")
     ap.add_argument("--expect-g1-bytes", type=int, default=G1_BYTES,
                     help="覆盖 G1 期望字节数（可失败性实测）")
-    ap.add_argument("--estimate-added", type=int, default=None, help="票面预估 +a（§4 第 8 条）")
-    ap.add_argument("--estimate-deleted", type=int, default=None, help="票面预估 −b（§4 第 8 条）")
     ap.add_argument("--verbose", action="store_true", help="打印每条实际执行的命令")
     ap.add_argument("--log-dir", default=None, metavar="DIR",
                     help=f"显式指定时保留 corpora 日志。tests 段非 PASS 时原始 cargo test 输出的落盘目录"
@@ -1327,8 +1177,6 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"未知段名 {unknown}；可选：{', '.join(SEGMENTS_FULL)}")
     if args.jobs < 1:
         ap.error("--jobs 必须 ≥ 1")
-    if (args.estimate_added is None) != (args.estimate_deleted is None):
-        ap.error("--estimate-added 与 --estimate-deleted 必须同时给（票面预估是 +a/−b 一对）")
 
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
     log_dir = Path(args.log_dir) if args.log_dir else root / ".scratch" / "gate"
@@ -1336,7 +1184,6 @@ def main(argv: list[str] | None = None) -> int:
             if not only or n in only]
     if not todo:
         ap.error(f"--only {only} 与所选模式无交集")
-    estimate = None if args.estimate_added is None else (args.estimate_added, args.estimate_deleted)
     tmp = Path(tempfile.mkdtemp(prefix="liikesim-gate-"))
     corpus_dir = log_dir.resolve() / "corpora" if args.log_dir else tmp
     doc_cmd = [sys.executable, str(root / "scripts" / "doc_sync.py"), "--check"]
@@ -1363,7 +1210,7 @@ def main(argv: list[str] | None = None) -> int:
             [sys.executable, str(Path(__file__).resolve()), "--self-test"], root, args.verbose)),
         "switches": lambda: _switches(root),
         "deps": lambda: _deps(root, args.verbose),
-        "churn": lambda: _churn(root, args.verbose, estimate),
+        "churn": lambda: _churn(root, args.verbose),
         "api_surface": lambda: _api_surface(root, args.verbose),
         "test_names": lambda: _test_names(root, args.verbose)}
 

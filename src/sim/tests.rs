@@ -4,8 +4,8 @@
 //
 // **这是文本片段，不是模块**：由 `src/sim.rs` 的 `mod tests { include!("sim/tests.rs"); }`
 // 原样插入。为什么用 `include!` 而不是 `#[path] mod tests;`：文本片段可逐字节相同地
-// 移动（缩进不变），`git --color-moved=blocks` 才能识别移动、churn 段不把这 7.7k 行
-// 算成人手写行；顺带保住 `sim::tests::<name>` 路径不变（`wiki/test-list.md` 稳定）。
+// 移动（缩进不变），`git --color-moved=blocks` 才能识别移动（人工搬移例外证据见
+// `AGENTS.md` §4 第 8 条），顺带保住 `sim::tests::<name>` 路径不变（`wiki/test-list.md` 稳定）。
 //
 // `include_str!("sim.rs")` 之类结构锁的路径以**本文件所在目录**（`src/sim/`）为基准，
 // 故一律写 `"../sim.rs"`。

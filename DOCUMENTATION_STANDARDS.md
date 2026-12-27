@@ -90,7 +90,7 @@
 
 - 单元/集成：`cargo build --release` 干净 + `cargo test --release` 全绿（测试数以 `wiki/test-list.md` 与
   `CODE_WIKI.md` §9 的机械标记为准，不写死）。
-- 一键门禁：`python tools/gate.py --full [--estimate-added <a> --estimate-deleted <b>]`；`--fast`（提交前）覆盖 build/warnings/tests/doc_sync，`--full` 的段清单、并发与早停语义以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 常量为唯一权威处（不在此抄固定段数与清单）；票面预估可选，给了只打「超预估」提示、不阻断。
+- 一键门禁：`python tools/gate.py --full`；`--fast`（提交前）覆盖 build/warnings/tests/test_names/doc_sync，`--full` 的段清单、并发与早停语义以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 常量为唯一权威处（不在此抄固定段数与清单）。
 - 协议面：`python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` 与
   `python tools/gate.py --full --only corpora`（7 份语料），两者是**独立于被测代码的第三方断言**。
 
