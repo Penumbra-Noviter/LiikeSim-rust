@@ -352,7 +352,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [四臂对照 v3](benchmarks/vsl/strategy_pilot/floor90/REPORT.md) 中，最低限速抬至 90 km/h 后，highM 三档相对原反馈均减损，成本仍高于恒 108。ramp_merging 未触发限幅。
 
-[highM 开环对照 v4](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) 中，短时限速后恢复 108 有局部节省，三种时机均未达到预注册的候选收益条件。[干预前状态分析](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益)未找到能稳定区分同档收益与损失的触发条件。
+[highM 开环对照 v4](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) 中，短时限速后恢复 108 有局部节省，三种时机均未达到预注册的候选收益条件。[全网状态](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益)与[合流段局部状态](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#合流段局部状态)均未稳定区分同档收益与损失。
 
 ## 6. 决策记录（ADR 摘要）
 

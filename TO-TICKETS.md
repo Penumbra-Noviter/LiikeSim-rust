@@ -24,7 +24,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
-| 296 | T-1159 | [干预前交通状态与收益方向分析](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益) | — |
+| 297 | T-1160 | [合流段局部状态与开环收益识别](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#合流段局部状态) | — |
+| 296 | T-1159 | [干预前交通状态与收益方向分析](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益) | 1962973 |
 | 295 | T-1158 | [高峰前短时降速与定时恢复的开环对照](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) | 07df034 |
 | 294 | T-1157 | [最低 90 km/h 限幅反馈四臂对照](benchmarks/vsl/strategy_pilot/floor90/REPORT.md) | 7154de7 |
 | 293 | T-1156 | [反馈失效诊断](benchmarks/vsl/strategy_pilot/REPORT.md#反馈失效诊断)与限幅对照建议 | 38783b7 |
