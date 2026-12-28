@@ -186,6 +186,17 @@ python benchmarks/vsl/repeat_stats.py runs/vsl209/comparison/cross_windows.csv -
   原版 RSU 在首个仿真步之后才激活，探针先走一步再设初速——否则 `setRsuSpeedLimit`
   会返回“RSU does not exist or is inactive”。
 
+## 动态限速响应跨引擎对照（T-1161）
+
+[预注册](dynamic_response/PREREGISTRATION.md) · [报告](dynamic_response/REPORT.md) · [驱动](dynamic_response/run.py)
+
+~~~powershell
+python benchmarks/vsl/dynamic_response/run.py runs/dynamic_response_v1 --jobs 3
+python benchmarks/vsl/dynamic_response/run.py runs/dynamic_response_v1 --check
+~~~
+
+直连协议在同路网、同调度下比较 Java 与 Rust 的多段动态限速（108→60→108→90→108，固定 108 对照，各 600 s、1 s 采样），门禁与判据见预注册；输出目录不复用。
+
 ## 读数
 
 打开 dashboard.html 可切换需求、指标、种子和配对差值。cases.csv 每行一个回合，summary.csv 每行一个需求和限速组合。后缀 _min、_max 是种子范围，_delta 是同需求同种子减 108 后的均值，_higher、_lower 统计严格大于、小于对照的种子数。相同值两者都不计。所有比较使用未舍入值。

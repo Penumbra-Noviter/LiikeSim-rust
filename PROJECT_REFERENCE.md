@@ -354,6 +354,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [highM 开环对照 v4](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) 中，短时限速后恢复 108 有局部节省，三种时机均未达到预注册的候选收益条件。[全网状态](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益)与[合流段局部状态](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#合流段局部状态)均未稳定区分同档收益与损失。
 
+### 5.9 highM 动态限速响应跨引擎对照（2026-12-28）
+
+[highM 动态限速响应小矩阵](benchmarks/vsl/dynamic_response/REPORT.md)在相同 108→60→108→90→108 序列（600 s，Java 3 次独立重复、Rust 3 个交互种子）上比较两侧响应。协议层与 60 km/h 降档/恢复两侧同向，90 km/h 降档/恢复方向相反，预注册判定为 `conflict`；只约束该序列与该路网，不声称数值等价或策略收益。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
