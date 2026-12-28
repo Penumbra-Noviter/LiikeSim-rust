@@ -2,6 +2,19 @@
     use super::*;
     use std::net::TcpListener;
 
+    #[test]
+    fn portable_root_stays_next_to_gui() {
+        let gui = Path::new("portable kit/bin/gui.exe");
+        assert_eq!(runtime_root(gui), Path::new("portable kit/bin"));
+        assert!(repo_root().join("benchmarks/vsl/sweep.py").is_file());
+    }
+
+    #[test]
+    fn missing_python_is_reported_before_attempt() {
+        assert!(preflight(Path::new("."), "missing-python-1165.exe")
+            .unwrap_err().contains("Python"));
+    }
+
     /// 测试辅助入口：被 `helper_launch` 以子进程方式调用时执行动作后退出；
     /// 正常 `cargo test` 运行时环境变量未设置，直接返回（作为普通通过用例）。
     #[test]

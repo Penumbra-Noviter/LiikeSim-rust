@@ -110,7 +110,7 @@ fn pick_existing_network_path(
 
 /// 解析默认路网路径：优先仓库 `runs/highM_decoded.xml` 的常见相对位置，
 /// 其次回落可执行文件同目录 `sample/m4_with_dcp.xml`（发布包随包样例），
-/// 最后回落到 `CARGO_MANIFEST_DIR/../runs/highM_decoded.xml`（源码态启动）。
+/// 最后回落到运行时工作区的默认路网（源码态启动）。
 ///
 /// 找不到时仍返回源码态候选路径，由调用方给出明确的「读取路网失败」错误。
 pub fn default_network_path() -> std::path::PathBuf {
@@ -118,7 +118,7 @@ pub fn default_network_path() -> std::path::PathBuf {
         .ok()
         .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
     let candidates = network_path_candidates(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        &experiment::repo_root().join("gui"),
         exe_dir.as_deref(),
     );
     pick_existing_network_path(&candidates, |path| path.is_file())

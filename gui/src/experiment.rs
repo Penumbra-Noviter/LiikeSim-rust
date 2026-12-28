@@ -566,11 +566,38 @@ pub fn port_in_use(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
 }
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."))
+fn runtime_root(exe: &Path) -> PathBuf {
+    let dir = exe.parent().unwrap_or(exe);
+    if dir.join("benchmarks/experiments/research.py").is_file() {
+        return dir.to_owned();
+    }
+    // Only walk up from a Cargo build layout, never search the launch CWD.
+    for ancestor in dir.ancestors().take(4) {
+        if ancestor.ends_with("gui/target") {
+            if let Some(root) = ancestor.parent().and_then(Path::parent) {
+                return root.to_owned();
+            }
+        }
+    }
+    dir.to_owned()
+}
+
+pub(crate) fn repo_root() -> PathBuf {
+    std::env::var_os("LIIKESIM_EXPERIMENT_ROOT")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| runtime_root(&std::env::current_exe().expect("GUI executable path")))
+}
+
+fn preflight(root: &Path, python: &str) -> Result<(), String> {
+    let mut cmd = Command::new(python);
+    hide_window(&mut cmd);
+    let output = cmd.current_dir(root).args(["-B", "-X", "utf8", "benchmarks/vsl/preflight.py"])
+        .output().map_err(|e| format!("无法启动 Python ({python})，请检查 LIIKESIM_GUI_PYTHON 和实验目录。{e}"))?;
+    if !output.status.success() {
+        return Err(format!("highM 依赖检查失败 {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(())
 }
 
 /// Resolve the configured output base (absolute as-is, relative to repo root).
@@ -612,7 +639,7 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
     let analyze_script = root.join("benchmarks/vsl/analyze.py");
     if !sweep_script.is_file() || !analyze_script.is_file() {
         return Err(format!(
-            "找不到实验脚本：{} / {}（需在仓库工作区内运行 GUI）",
+            "highM 需要开发工作区，请设置 LIIKESIM_EXPERIMENT_ROOT。缺少 {} / {}",
             sweep_script.display(),
             analyze_script.display()
         ));
@@ -1092,6 +1119,7 @@ impl ExperimentPanel {
         }
         let attempt = self.planned_attempt();
         let launch = build_launch(&self.config, attempt)?;
+        preflight(&launch.cwd, &launch.sweep_program)?;
         self.start_launch(launch, ctx)
     }
 
