@@ -121,7 +121,7 @@ class TestProtocol(TestCase):
         ctor.assert_called_once_with(host="h", port=7002, timeout=5.0)
 class TestServerHelpers(TestCase):
     def test_clean_env_and_rust_env_allowlist(self) -> None:
-        with patch.dict(os.environ, {"LS_SEED": "9", "LS_FOO": "x", "KEEP": "1"}, clear=True):
+        with patch.object(os, "environ", {"LS_SEED": "9", "LS_FOO": "x", "KEEP": "1"}):
             self.assertEqual(sv.clean_env(), {"KEEP": "1"})
             self.assertEqual(sv.clean_env({"A": "b"}), {"KEEP": "1", "A": "b"})
             for seed in (None, "", "default"):

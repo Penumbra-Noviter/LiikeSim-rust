@@ -23,7 +23,7 @@
 
 ## 二、怎么启动
 
-在包根目录（`liikesim-gui-0.3.5-win64\`）打开终端：
+在解压后的 GUI 包根目录打开终端：
 
 ```powershell
 # 不带 --net：按仓库路径 → 随包样例的顺序回落；解压目录里会打开 sample/m4_with_dcp.xml
@@ -44,7 +44,7 @@
 都带同一条单行版本横幅，同时显示发行号、crate 号与提交号：
 
 ```text
-liikesim-gui 发行版 0.3.5 / crate 0.1.0 / commit 8731a29dd315f476a42d11a0c3c44db3c6329d30
+liikesim-gui 发行版 0.4.0 / crate 0.1.0 / commit <构建提交>
 ```
 
 | 字段 | 来源 | 未注入时 |
@@ -91,6 +91,8 @@ liikesim-gui 发行版 0.3.5 / crate 0.1.0 / commit 8731a29dd315f476a42d11a0c3c4
 ---
 
 ## 四、常见问题
+
+- **实验任务** 轻量 GUI 包未包含实验脚本。运行 ramp_merging 请使用研究包及 Python 3.12。highM 需要完整开发工作区及外部训练环境，可用 LIIKESIM_EXPERIMENT_ROOT 指向可信仓库绝对路径，LIIKESIM_GUI_PYTHON 指定 Python 解释器。
 
 - **启动报「读取路网失败」** → `--net` 路径写错或文件不是合法路网 XML；不传 `--net` 时确认包内
   `sample/m4_with_dcp.xml` 仍在原位置。

@@ -13,7 +13,8 @@
 # 退出码：0 成功 / 1 打包或校验失败（输入缺失、编译失败、zip 内容或哈希不符）。
 param(
   [switch]$SkipBuild,
-  [string]$Version = ''
+  [string]$Version = '',
+  [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +39,7 @@ if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') {
 }
 
 $dist    = Join-Path $root 'dist'
+if ($OutputDirectory) { $dist = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path) }
 $exeSrc  = Join-Path $root 'target\release\liikesim-rs.exe'
 $usageMd = Join-Path $root 'scripts\dist_usage.md'
 $pkgName = "liikesim-rs-$Version-win64"

@@ -5,7 +5,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 当前状态
 
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
-**0.3.5 · 仿真服务和桌面 GUI 已交付。** 可以编辑已有路网、运行仿真、回放轨迹和比较实验结果。
+**0.4.0 · 仿真服务、桌面 GUI 和研究包。** 研究包支持在开发工作区外运行 ramp_merging 单次 Rust 实验、读取归档并复算指标。
 
 - **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧对 108→60→108→90→108 的方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史）；数值等价性未验证。
 - **限速策略**　[原反馈](benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](benchmarks/vsl/strategy_pilot/floor90/REPORT.md)和[峰前短时限速](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)均未稳定胜过固定 108 km/h。短时限速在部分 highM 场景有收益。
@@ -62,6 +62,8 @@ cargo build --release --locked
 验证与诊断工具按「日常入口 / 兼容对拍 / 历史复验」分层索引：见 `wiki/tools.md` 顶部〈使用导航〉。
 
 ## 跨路网实验通用化（V0.4.0）
+
+研究包的运行、复核范围和依赖见[使用说明](scripts/research_usage.md)。在 Windows 仓库根执行 `python scripts/package_research.py --out dist/0.4.0`，向全新目录生成三个 ZIP。开发工作区可用 `LIIKESIM_EXPERIMENT_ROOT` 指定可信仓库绝对路径。原 highM 动态响应 v2 的严格校验保留，另可用 `python -m benchmarks.experiments.research v2-offline runs/dynamic_response_v2` 仅复算已有样本，不校验原程序。
 
 - **一条命令入口**：`python -m benchmarks.experiments.cli smoke --out <输出目录>` 运行单个 Rust 单元并产出可复现报告（`report.md` / `report.json` / `metrics_by_run.csv` 与 `manifest.json`）。它是快速运行态验证，`manifest.json` 标 `formal_matrix: false`、`verdict` 预期 `invalid`，**不是**正式矩阵判定。
 - **formal 全矩阵**：`python -m benchmarks.experiments.cli formal --out <输出目录> --confirm-formal`（默认加载 v4 预注册；`--profile v3`/`v2` 可复跑冻结历史），支持输入指纹先落盘、拒绝覆盖、断点续跑与失败保留；**正式矩阵须用户明确授权**，`formal` 不进入 `gate --full`。v2 已运行且 `verdict=invalid`（T-1145）；v3 已运行且 `verdict=partial`（T-1147）；v4 已运行且 `verdict=supported`（T-1149）。

@@ -113,13 +113,14 @@ class TestBuildTasks(TestCase):
 
 class TestCliArgs(TestCase):
     def test_default_jar_java_env_overrides(self) -> None:
-        with patch.dict(os.environ, {"LIIKESIM_JAR": "X/jar.jar", "LIIKESIM_JAVA": "Y/java"}, clear=False):
+        # Windows 恢复进程环境会丢掉空字符串的 Git 配置值，只替换 Python 映射。
+        with patch.object(os, "environ", {"LIIKESIM_JAR": "X/jar.jar", "LIIKESIM_JAVA": "Y/java"}):
             self.assertEqual((ex.default_jar_path(), ex.default_java_path()), ("X/jar.jar", "Y/java"))
         with TemporaryDirectory() as tmp:
             home = Path(tmp); bindir = home / "bin"; bindir.mkdir(); java = bindir / "java.exe"; java.write_bytes(b"x")
             env = {k: v for k, v in os.environ.items() if k not in ("LIIKESIM_JAVA", "LIIKESIM_JAR")}
             env["JAVA_HOME"] = str(home)
-            with patch.dict(os.environ, env, clear=True):
+            with patch.object(os, "environ", env):
                 self.assertEqual(ex.default_java_path(), str(java))
                 parsed = cli._build_parser().parse_args(["smoke", "--out", "out"])
                 self.assertEqual(parsed.java, str(java))

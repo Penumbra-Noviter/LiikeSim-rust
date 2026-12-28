@@ -5221,7 +5221,7 @@ pub(crate) fn phase_state_light(state: &str, link_index: i32) -> Option<&'static
 ///
 /// 非正灯位号、越界灯位跳过（循环内显式 `checked_sub` + `try_from` 守卫，不依赖上游过滤）；
 /// 串内未识别字符（非 `G`/`Y`/`R`）按既有展示口径记为 `"off"`。
-pub(crate) fn phase_state_preview(
+fn phase_state_preview(
     model: &liikesim_rs::network_edit::NetworkEditModel,
     timing: &SignalTimingRow,
 ) -> Vec<(i32, &'static str)> {
