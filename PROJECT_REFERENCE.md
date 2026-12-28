@@ -352,6 +352,8 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [四臂对照 v3](benchmarks/vsl/strategy_pilot/floor90/REPORT.md) 中，最低限速抬至 90 km/h 后，highM 三档相对原反馈均减损，成本仍高于恒 108。ramp_merging 未触发限幅。
 
+[highM 开环对照 v4](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) 中，短时限速后恢复 108 有局部节省，三种时机均未达到预注册的候选收益条件。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

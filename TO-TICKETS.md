@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1158 | 高峰前短时降速与定时恢复的开环对照 | 🔄 进行中 | 用户请求 / T-1157 | 实验/VSL |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -25,6 +24,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 295 | T-1158 | [高峰前短时降速与定时恢复的开环对照](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md) | 07df034 |
 | 294 | T-1157 | [最低 90 km/h 限幅反馈四臂对照](benchmarks/vsl/strategy_pilot/floor90/REPORT.md) | 7154de7 |
 | 293 | T-1156 | [反馈失效诊断](benchmarks/vsl/strategy_pilot/REPORT.md#反馈失效诊断)与限幅对照建议 | 38783b7 |
 | 292 | T-1155 | 双路网三档需求策略预注册与 36 格配对验证 | e8aa16b |
