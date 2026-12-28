@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 312（2026-12-29）—— TD-338 清单执行（T-1175）
+
+基线 `01b76eb`。按用户确认的逐项分类执行最小清理；未改默认标定与 `Cargo.*`。
+
+**工具归档（`b7c8d10`）**　把 16 个历史诊断探针从 `tools/` 顶层移入 `tools/archive/`（保留脚本与 `README.md` 说明），同步更新文档路径引用与 `wiki/tools.md`；顶层脚本 62→46，`doc_sync --write` 刷新 `tools_count` 标记。保留 11 个有日常/口径/取证价值的探针（`m3_probe.py`、`m6_probe.py`、`runs_guard.py`、`verify_move.py`、`lane_band_profile.py`、`lc_matrix.py`、`lane_occupancy.py`、`dwell_decomp.py`、`accept_error.py`、`vsl_probe.py`、`entry_release.py`）。
+
+**开关退役（`2a6bf3a`）**　删除 `LS_ENTRY_FREE_S`、`LS_CONN_HOLD`、`LS_CONN_HOLD_GAP` 的解析/字段/执行分支与对应 `SimStats::conn_hold_trigger`；`SimConfig` 删 `entry_free_s`、`conn_hold`、`conn_hold_gap`，`zipper.rs` 删 `conn_hold_hit`；速度链注释 ⓪–⑧ 九站更新为 ⓪–⑦ 八站。提交说明含 `API-SURFACE: conn_hold, conn_hold_gap, entry_free_s, conn_hold_hit, conn_hold_trigger`。`wiki/switches.md` / `CODE_WIKI.md` 删除对应登记，`gate.py` `LS_SWITCH_COUNT` 42→39 并同步 `SELF_CASES` 样本；`doc_sync --write` 刷新 `env_switch_count` 标记。次级删除候选 `LS_CONN_GAP` / `LS_INIT_GAP_CONSISTENT` / `LS_MAND_STOP` 本次保留待后续确认。
+
+**验证**　`python tools/gate.py --full --jobs 4` **15/15 PASS**：build/warnings 0、Rust tests 1163 passed/1 ignored、python exit 0、G1 `447232A8…AB920EAB` / 89,437,420 B 未变、proto 211/211、corpora 7/7、bands 7/7、self_test OK、switches 39、deps 零 diff、churn 人写 182、api_surface OK；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过。
+
 ## 批次 311（2026-12-29）—— 架构审查候选 1/2 深模块抽取（T-1173–T-1174）
 
 基线 `f951d05`。只改 Python 实验工具；未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`。既有拥堵/跨引擎冻结 `inputs.json` 指纹涉及的 `run.py`、`sweep.py`、`observer.py` 等文件均保持原字节。

@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1175 | 清理 16 个历史诊断探针与 3 个拟废弃 LS_* 开关（TD-338） | 🔄 进行中 | 用户确认 2026-12-29 | 工具/开关 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 312 | T-1175 | [清理 16 个历史诊断探针与 3 个拟废弃 LS_* 开关（TD-338）](tools/archive/README.md) | b7c8d10/2a6bf3a |
 | 311 | T-1174 | [统一任务执行生命周期深模块并接入 cross_engine（候选 2）](benchmarks/vsl/task_executor.py) | b848308 |
 | 311 | T-1173 | [抽取拥堵 sealed-matrix 驱动共用生命周期（候选 1）](benchmarks/experiments/sealed_matrix.py) | 4132456 |
 | 310 | T-1172 | [研究包接入 highM/训练实验链与外部依赖说明（ADR-41）](scripts/research_usage.md) | 7dd6449 |
