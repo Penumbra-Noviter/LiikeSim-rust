@@ -574,7 +574,7 @@ fn runtime_root(exe: &Path) -> PathBuf {
         return dir.to_owned();
     }
     // Only walk up from a Cargo build layout, never search the launch CWD.
-    for ancestor in dir.ancestors().take(4) {
+    for ancestor in dir.ancestors() {
         if ancestor.ends_with("gui/target") {
             if let Some(root) = ancestor.parent().and_then(Path::parent) {
                 return root.to_owned();

@@ -10,6 +10,12 @@
     }
 
     #[test]
+    fn runtime_root_walks_build_script_out_layout() {
+        let exe = Path::new("repo/gui/target/debug/build/liikesim-gui/abc123/out/liikesim_gui-abc123.exe");
+        assert_eq!(runtime_root(exe), Path::new("repo"));
+    }
+
+    #[test]
     fn missing_python_is_reported_before_attempt() {
         assert!(preflight(Path::new("."), "missing-python-1165.exe")
             .unwrap_err().contains("Python"));
