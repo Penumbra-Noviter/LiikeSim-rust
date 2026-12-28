@@ -1,6 +1,6 @@
 # highM 固定限速响应实验
 
-拥堵状态下的控制能力见 [T-1168 Rust 配对矩阵](congestion/REPORT.md)和[预注册与复核命令](congestion/PREREGISTRATION.md)。
+拥堵状态下的控制能力见 [T-1168 Rust 配对矩阵](congestion/REPORT.md)、[预注册与复核命令](congestion/PREREGISTRATION.md)及 [T-1169 跨引擎基准可比性验证](congestion/flow/REPORT.md)。
 
 **策略可辨识性实验**见[预注册方案与开发回放](PREREGISTRATION.md)。新场景独立存放，默认场景库保持原样。正式矩阵已于批次 273 运行，结果与独立复核见[FORMAL_RESULTS.md](FORMAL_RESULTS.md)。
 

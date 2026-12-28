@@ -364,6 +364,8 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [Rust 配对矩阵](benchmarks/vsl/congestion/REPORT.md)中，90% 需求下持续拥堵时短时降至 60 km/h，三块出口均减少并达到流量对拍筛选线。两档均未达到逐块速度筛选线。Java 在同一状态下的出口响应尚未验证，训练仍暂停。
 
+[跨引擎流量验证](benchmarks/vsl/congestion/flow/REPORT.md)中，Rust 协议出口与前轮行程账本一致。相同派生路网的 Java 恒 108 基准只有 2/5 次达到持续拥堵条件，未过 4/5 门槛，预注册判定为 `not_comparable`。未运行 Java 短时限速组。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
