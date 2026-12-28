@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 313（2026-12-29）—— 无线 M4/M5 范围决策（T-1176 / ADR-42）
+
+基线 `299a276`（工作树干净），全自动档。只出范围决策与证据文档，未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`；OLSR 上界原型为临时改动，已还原（`git diff` 为空、已重编基线二进制核对）。
+
+**源码核对**　`<RS>\decompiled` 全树 grep：`ApplicationLayer.sendUnicastMessage`（`ApplicationLayer.java:52`）与 `MAPMessage.sendMAPMessage`（`MAPMessage.java:85`）零调用方；`NetworkLayer.sendPacket`（唯一查路由）只被 `sendUnicastMessage` 调用；`StaticRoutingProtocol` 无 `new` 实例化；运行期 BSM/VSL 均为 `broadcastPacket`（`finalDest == null`）。`BSMMessage` 构造 ASN.1 对象但不调用 `encode`，帧长按固定模拟大小 214 字节（1872 bit，本实现已同值）；VSL 文本长度口径本实现 `vsl_frame_bits` 已同值。唯一实际动作是每节点 OLSR：`OLSRRoutingProtocol` 周期广播 HELLO 2 s、TC 1 s（双向邻居门控），`OlsrPayload` 载荷 0 字节 ⇒ 160 bit 广播 DATA 帧；邻居/路由表仅 GUI `SimulationPanel` 画线读取，socket/训练不读。
+
+**上界实测**　临时原型给每个 OBU/RSU 从激活起无条件排 HELLO 2 s + TC 1 s（160 bit 广播，真实负载上界），highM 默认无线种子：30 s enqueued 2336→2761（+18.2%）、RSU BSM 接收 302→296（−1.99% 相对）；300 s enqueued 53527→62197（+16.2%）、接收 7267→7305（+0.52% 相对）；attempts 不变（2336/53409）。两时长符号相反、幅度 ≤2% 且含 RNG 流位移 ⇒ 无系统损失证据。同机 300 s Rust 三模式：ideal 0.524/0 μs、phy 0.1603/312 μs、phy_mac 0.1361/4249 μs；phy_mac 墙钟 30 s 0.165 s、300 s 6.97 s。
+
+**决策（`fb63d45`）**　ADR-42：M4 收口为不实现（OLSR 路由表/MPR/邻居状态机、静态路由、单播/转发、MAP、ASN.1 编码、OLSR 控制帧）；`phy_mac` 帧长/字段口径无需改，默认 `ideal`、G1、`LS_*` 不变。M5 拆三项活跃工单（已录入）：T-1177 跨引擎对拍（Java vs Rust 三模式 highM 300 s 分箱与延迟）、T-1178 观测/策略/奖励影响、T-1179 性能基线与优化边界。证据落 `benchmarks/wireless/REPORT.md` 的 T-1176 节、`research/wireless-gap-2026-12-24.md`、已知差异 #7 与能力矩阵。
+
+**验证**　`python tools/gate.py --full --jobs 4`（代码状态 `fb63d45`）**15/15 PASS**：build/warnings 0、Rust tests 1163 passed/1 ignored、python exit 0、G1 `447232A8…AB920EAB` / 89,437,420 B 未变、proto 211/211、corpora 7/7、bands 7/7、self_test OK、switches 39、deps 零 diff、churn 人写 +87/−6=93、api_surface OK；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过。**剩余**：T-1177–T-1179 未执行；TD-338 剩余 3 个次级删除候选开关未动；暂停票 T-1058 未动。
+
 ## 批次 312（2026-12-29）—— TD-338 清单执行（T-1175）
 
 基线 `01b76eb`。按用户确认的逐项分类执行最小清理；未改默认标定与 `Cargo.*`。
