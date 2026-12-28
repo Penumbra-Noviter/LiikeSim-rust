@@ -71,22 +71,31 @@ def _wait_port(port: int, want_open: bool, timeout: float) -> bool:
 class ServerProcess:
     """服务端进程上下文管理器：进入即启动并等端口就绪，退出按 PID 树杀进程并等端口释放。"""
     def __init__(self, *, engine: str, port: int, cwd: Path, log_path: Path, cmd: list[str],
-                 env: dict[str, str], ready_timeout_s: float, settle_s: float) -> None:
+                 env: dict[str, str], ready_timeout_s: float, settle_s: float,
+                 hidden_desktop: bool = False) -> None:
         """记录启动参数；实际启动发生在 `__enter__`。"""
         self.engine, self.port, self.cwd, self.log_path = engine, int(port), Path(cwd), Path(log_path)
         self.cmd, self.env = list(cmd), dict(env)
         self.ready_timeout_s, self.settle_s = float(ready_timeout_s), float(settle_s)
-        self.proc: subprocess.Popen[bytes] | None = None
+        self.hidden_desktop = bool(hidden_desktop)
+        self.proc: Any = None
         self._log_fh: Any = None
         self.port_released, self.stop_error = True, ""
     def __enter__(self) -> "ServerProcess":
-        """检查端口占用 → Popen（无窗）→ 等待端口就绪并 settle；失败时清理进程。"""
+        """检查端口占用 → 启动（无窗；可选隐藏桌面）→ 等待端口就绪并 settle；失败时清理进程。"""
         if _port_open(self.port): raise PortBusyError(f"端口 {self.port} 已被占用，拒绝启动 {self.engine}")
         self.cwd.mkdir(parents=True, exist_ok=True); self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._log_fh = self.log_path.open("wb")
         try:
-            self.proc = subprocess.Popen(self.cmd, cwd=str(self.cwd), stdout=self._log_fh,
-                                         stderr=subprocess.STDOUT, env=self.env, **no_window())
+            if self.hidden_desktop:
+                if self.engine != "java":
+                    raise ServerError("hidden_desktop 仅支持 java 引擎")
+                from .hidden_desktop import launch_hidden_desktop
+                self.proc = launch_hidden_desktop(
+                    self.cmd, cwd=str(self.cwd), env=self.env, log_path=str(self.log_path))
+            else:
+                self._log_fh = self.log_path.open("wb")
+                self.proc = subprocess.Popen(self.cmd, cwd=str(self.cwd), stdout=self._log_fh,
+                                             stderr=subprocess.STDOUT, env=self.env, **no_window())
             self.port_released = False
             self._wait_ready()
         except BaseException:
@@ -126,6 +135,9 @@ class ServerProcess:
         if self._log_fh is not None:
             try: self._log_fh.close()
             finally: self._log_fh = None
+        if proc is not None and hasattr(proc, "cleanup"):
+            try: proc.cleanup()
+            except OSError as exc: self.stop_error = (self.stop_error + "; " if self.stop_error else "") + f"cleanup: {exc}"
         if proc is not None and not self.port_released:
             self.port_released = _wait_port(self.port, False, PORT_FREE_TIMEOUT_S)
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
@@ -148,8 +160,12 @@ class ServerProcess:
 def start_server(engine: str, *, port: int, cwd: Path, log_path: Path,
                  net_path: Path | None = None, time_step: float = 0.1,
                  exe: Path | None = None, jar: Path | None = None,
-                 java: Path | None = None, seed: str | None = None) -> ServerProcess:
-    """构造服务端上下文管理器：Rust serve 或 Java jar；cwd 必须为调用方临时目录。"""
+                 java: Path | None = None, seed: str | None = None,
+                 hidden_desktop: bool = False) -> ServerProcess:
+    """构造服务端上下文管理器：Rust serve 或 Java jar；cwd 必须为调用方临时目录。
+
+    ``hidden_desktop``（仅 Java/Windows）把 JavaFX 窗口放到隔离桌面，避免前台弹窗。
+    """
     cwd_path = Path(cwd)
     if cwd_path.resolve() == Path(__file__).resolve().parents[2].resolve():
         raise ServerError("服务进程 cwd 不得为仓库根（避免 communication_log/conf 污染）")
@@ -158,6 +174,7 @@ def start_server(engine: str, *, port: int, cwd: Path, log_path: Path,
         exe_p, net_p = Path(exe), Path(net_path)
         if not exe_p.is_file() or not net_p.is_file():
             raise ServerError(f"Rust 启动文件不存在: exe={exe_p} net={net_p}")
+        if hidden_desktop: raise ServerError("hidden_desktop 仅支持 java 引擎")
         cmd = [str(exe_p), "serve", "--net", str(net_p), "--port", str(int(port)), "--dt", str(time_step)]
         return ServerProcess(engine="rust", port=port, cwd=cwd_path, log_path=log_path, cmd=cmd,
                              env=rust_env(seed), ready_timeout_s=RUST_READY_TIMEOUT_S, settle_s=RUST_SETTLE_S)
@@ -167,8 +184,11 @@ def start_server(engine: str, *, port: int, cwd: Path, log_path: Path,
         if not jar_p.is_file() or not java_p.is_file():
             raise ServerError(f"Java 启动文件不存在: jar={jar_p} java={java_p}")
         cmd = [str(java_p), "-Dfile.encoding=UTF-8", "-Djava.awt.headless=false", "-jar", str(jar_p)]
+        if hidden_desktop and os.name != "nt":
+            raise ServerError("hidden_desktop 仅支持 Windows")
         return ServerProcess(engine="java", port=port, cwd=cwd_path, log_path=log_path, cmd=cmd,
-                             env=clean_env(), ready_timeout_s=JAVA_READY_TIMEOUT_S, settle_s=JAVA_SETTLE_S)
+                             env=clean_env(), ready_timeout_s=JAVA_READY_TIMEOUT_S, settle_s=JAVA_SETTLE_S,
+                             hidden_desktop=hidden_desktop)
     raise ServerError(f"未知引擎 {engine!r}（仅支持 rust / java）")
 def start_with_retry(sim: Any, net_path: str | Path, time_step: float, *,
                      retry: bool, retry_delay_s: float = 1.5) -> dict[str, Any]:

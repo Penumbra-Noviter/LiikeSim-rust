@@ -1,0 +1,100 @@
+{
+  "schema_version": 2,
+  "id": "highm-dynamic-vsl-response-v2",
+  "revision_of": "highm-dynamic-vsl-response-v1",
+  "revision_log": "查看 v1 结果后仅提高 Java 独立重复数 3->9：v1 判 conflict，集中在 90 km/h 段；Java W3 跨重复 SD 3.71/2.42 km/h，D90=+0.83（Welch 95% CI [-7.30,+8.96]），n=3 的精确置换检验下限 0.10；Rust 三个种子 D90 全负。调度、路网、窗口、观测、门禁与判定规则均与 v1 逐字段相同，不改判据、不重选窗口、不调参。Java 启动改在隔离隐藏 Windows 桌面（jar 字节、JVM 参数与协议不变），避免前台窗口。",
+  "adr_basis": "ADR-34 先冻结 VSL 策略比较规则再使用未见场景；本轮只验证跨引擎动态限速响应，不评价策略收益",
+  "network": {
+    "canonical_path": "networks/highM.xml",
+    "sha256_wrapper": "a71a9ab5114aa5a19154411ce92ea9366afc242ae0903e581541e9e864fb24bd",
+    "demand": "canonical 100%: six carInput.volume unchanged",
+    "control_zone": {
+      "whole_edges": [3],
+      "upstream": [{"edge": 2, "tail_m": 100.0}],
+      "exclude_transfer": true,
+      "rule": "edge 3 whole plus edge 2 last 100 m; road lengths read from XML"
+    }
+  },
+  "timing": {
+    "tick_s": 0.1,
+    "activation_tick": 1,
+    "total_duration_s": 600.0,
+    "total_ticks": 6000,
+    "sample_grid_s": 1.0,
+    "first_sample_s": 1.0,
+    "last_sample_s": 600.0,
+    "samples_per_run": 600,
+    "preheat_s": 0.0,
+    "limit_switch_tick_rule": "for segment i>0 with start_s, setRsuSpeedLimit is called at tick round(start_s/0.1)+1 before stepping into that tick (same convention as vsl_coverage)"
+  },
+  "analysis_windows": [
+    {"id": "w0", "start_s": 0.0, "end_s": 120.0},
+    {"id": "w1", "start_s": 120.0, "end_s": 240.0},
+    {"id": "w2", "start_s": 240.0, "end_s": 360.0},
+    {"id": "w3", "start_s": 360.0, "end_s": 480.0},
+    {"id": "w4", "start_s": 480.0, "end_s": 600.0}
+  ],
+  "windows_rule": "left-open right-closed (start_s, end_s]; each window is 120 samples at t=start_s+1..end_s",
+  "arms": [
+    {"id": "fixed108", "segments": [{"start_s": 0.0, "end_s": 600.0, "limit_kmh": 108.0}]},
+    {"id": "dyn", "segments": [
+      {"start_s": 0.0, "end_s": 120.0, "limit_kmh": 108.0},
+      {"start_s": 120.0, "end_s": 240.0, "limit_kmh": 60.0},
+      {"start_s": 240.0, "end_s": 360.0, "limit_kmh": 108.0},
+      {"start_s": 360.0, "end_s": 480.0, "limit_kmh": 90.0},
+      {"start_s": 480.0, "end_s": 600.0, "limit_kmh": 108.0}
+    ]}
+  ],
+  "runs": {
+    "java": {"controlled": false, "sim_seed": "uncontrolled", "repeats": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"], "note": "fresh JVM, cwd and port per run; unpaired independent samples"},
+    "rust": {"controlled": true, "seeds": ["default", "7", "17"], "demand_seed": "default", "note": "LS_SEED vehicle interaction seeds; LS_DEMAND_SEED=default"},
+    "expected_total_runs": 24,
+    "sample_size_rationale": "Java v1 组内重复 SD 中位约 3.3 km/h，取保守 sigma=3.5；n=9/臂时 D 的 SE 约 1.65 km/h，检出 5 km/h 单侧 0.05 的把握约 0.92、3 km/h 约 0.57；若真实效应接近 0 则任何 n 都不能改变符号"
+  },
+  "launch": {
+    "java": "benchmarks/experiments/hidden_desktop.py: isolated Windows desktop via CreateDesktopW/CreateProcessW(lpDesktop); same jar bytes, -Dfile.encoding=UTF-8 -Djava.awt.headless=false -jar, port 7000, fresh JVM/cwd per run; first start may fail once and retry exactly once after 1.5 s (recorded)",
+    "rust": "unchanged serve subprocess with LS_SEED per seed",
+    "window_visibility": "hidden desktop keeps JavaFX window off the interactive desktop; simulation classes and protocol commands unchanged"
+  },
+  "observation": {
+    "vehicle_attributes": ["edgeId", "laneId", "position", "speed", "isTransfer", "vehicleType"],
+    "rsu_attributes": ["sequence", "vehicleId", "generationTimeSeconds", "receiveTimeSeconds", "x", "y", "speedMs"],
+    "speed_unit": "m/s",
+    "zone_sample": "non-transfer vehicles with edge 3 whole or edge 2 position >= road2_length - 100",
+    "window_mean_speed": "first per-sample mean over non-transfer zone vehicles, then equal-weight mean over 1 s samples in the window (same as vsl_coverage.summarize)",
+    "over_limit": "speed > limit_kmh/3.6 + 0.5 m/s; per-sample ratio then equal-weight mean over samples with zone_count>0",
+    "target_broadcast": "setRsuSpeedLimit success reply; getRsuReceivedBsms hasTargetSpeedLimit/targetSpeedLimitKmh and hasBroadcast/lastBroadcastSpeedLimitKmh/lastBroadcastTimeSeconds; 1 s sampling resolution; delay = first in-window sample time with matching value minus window start_s",
+    "secondary_exits": "end-of-run edge 4 timeExitVehicleTravelTimeList total record count and travel-time sum; descriptive only",
+    "comparable": ["target_kmh", "broadcast_kmh", "target_delay_s", "broadcast_delay_s", "zone_samples", "zone_mean_kmh", "zone_p90_kmh", "zone_max_kmh", "over_limit_ratio", "lane_coverage", "vehicle_type_coverage"],
+    "non_comparable": ["seed pairing (Java uncontrolled)", "wall clock and per-step timing", "per-vehicle identity or trajectories", "absolute speed levels between engines"]
+  },
+  "gates": [
+    "G1 inputs.json fingerprints match preregistration/script/network/engine binaries; each run.json records network and engine hashes",
+    "G2 each run has exactly 600 samples at t=1..600, simulation time within 1e-5 s of the 0.1 s grid and strictly increasing; getEdgeIdList non-empty at every sample; initial and every switch setRsuSpeedLimit succeeds; Java start succeeds within at most one recorded retry",
+    "G3 every sample in each analysis window reports target_kmh and broadcast_kmh equal to that arm's scheduled limit; target and broadcast first-hit delay <= 1.0 s",
+    "G4 every analysis window in every run has zone_samples > 0 with finite speeds; no missing window"
+  ],
+  "effects": {
+    "D60": "mean_rep zone_mean_kmh(dyn, w1) - mean_rep zone_mean_kmh(fixed108, w1)",
+    "D90": "mean_rep zone_mean_kmh(dyn, w3) - mean_rep zone_mean_kmh(fixed108, w3)",
+    "R60": "mean_rep [zone_mean_kmh(dyn, w2) - zone_mean_kmh(dyn, w1)]",
+    "R90": "mean_rep [zone_mean_kmh(dyn, w4) - zone_mean_kmh(dyn, w3)]"
+  },
+  "decision": {
+    "engine_criteria": {
+      "drop60": "D60 < 0",
+      "drop90": "D90 < 0",
+      "recovery60": "R60 > 0",
+      "recovery90": "R90 > 0",
+      "order": "D60 < D90 < 0"
+    },
+    "verdict_rule": {
+      "invalid": "any gate fails or any run missing/failed",
+      "conflict": "any of D60/D90/R60/R90 has strictly opposite signs across engines (one <0, the other >0)",
+      "supported": "both engines pass all five engine criteria",
+      "partial": "otherwise (no opposite response sign, but not all engine criteria pass)"
+    },
+    "boundary": "supported means direction/ordering/recovery consistency only; not numerical equivalence, not proof of identical internals, not extrapolated to other networks, demands, schedules or engineering benefit"
+  },
+  "rerun_policy": "engine or protocol failures keep their evidence directories; only rerunning the same preregistered inputs in a fresh directory (whole matrix or failed cell, disclosed in the report) is allowed; no silent replacement or reweighting"
+}
