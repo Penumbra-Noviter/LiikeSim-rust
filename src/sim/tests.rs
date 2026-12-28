@@ -1370,14 +1370,13 @@
             zip_cap_sub_tenth: 28,
             conn_adm_sub_tenth: 29,
             conn_follow_sub_tenth: 30,
-            conn_hold_trigger: 31,
-            zip_release_hit: 32,
-            chain_steps: 33,
-            chain_base_centi: 34,
-            chain_final_centi: 35,
-            chain_cut_steps: 36,
+            zip_release_hit: 31,
+            chain_steps: 32,
+            chain_base_centi: 33,
+            chain_final_centi: 34,
+            chain_cut_steps: 35,
         };
-        // 36 个互异值（1..=36）⇒ `Debug` 串里字段名与值恰好一一对应，顺序错位即失配。
+        // 35 个互异值（1..=35）⇒ `Debug` 串里字段名与值恰好一一对应，顺序错位即失配。
         assert_eq!(
             format!("{a:?}"),
             "SimStats { veh_steps: 1, mandatory_slow: 2, zip_slow: 3, lookahead_lead: 4, \
@@ -1387,15 +1386,15 @@ lc_no_target: 15, lc_try_mand: 16, lc_try_gain: 17, lc_nt_mand: 18, lc_nt_gain: 
 lc_nt_both_blocked: 20, lc_nt_dir_not_allowed: 21, lc_line_bound_hit: 22, lc_esc_will: 23, \
 lc_esc_start: 24, lc_esc_unsafe: 25, lc_esc_prob_drop: 26, \
 zip_cap_sub_half: 27, zip_cap_sub_tenth: 28, \
-conn_adm_sub_tenth: 29, conn_follow_sub_tenth: 30, conn_hold_trigger: 31, \
-zip_release_hit: 32, chain_steps: 33, chain_base_centi: 34, \
-chain_final_centi: 35, chain_cut_steps: 36 }",
+conn_adm_sub_tenth: 29, conn_follow_sub_tenth: 30, \
+zip_release_hit: 31, chain_steps: 32, chain_base_centi: 33, \
+chain_final_centi: 34, chain_cut_steps: 35 }",
             "字段名/顺序是诊断输出口径：前 26 个字段须与宏化前逐字相同，\
 新字段只能追加在尾部（TD-13）"
         );
     }
 
-    /// `AddAssign` 逐字段累加与旧版手写汇总等价（25 个字段全部走非零值，避免恒 0 掩盖漏加）。
+    /// `AddAssign` 逐字段累加与旧版手写汇总等价（35 个字段全部走非零值，避免恒 0 掩盖漏加）。
     #[test]
     fn add_assign_is_equivalent_to_hand_written_fieldwise_sum() {
         let delta = SimStats {
@@ -1429,17 +1428,16 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
             zip_cap_sub_tenth: 28,
             conn_adm_sub_tenth: 29,
             conn_follow_sub_tenth: 30,
-            conn_hold_trigger: 31,
-            zip_release_hit: 32,
-            chain_steps: 33,
-            chain_base_centi: 34,
-            chain_final_centi: 35,
-            chain_cut_steps: 36,
+            zip_release_hit: 31,
+            chain_steps: 32,
+            chain_base_centi: 33,
+            chain_final_centi: 34,
+            chain_cut_steps: 35,
         };
         // 起点全 0，累加一次后每个字段应等于 delta 自身——即「旧版 += 一遍」的期望值。
         let mut acc = SimStats::default();
         acc += &delta;
-        // 手算：0 + delta == delta（25 个字段逐个写死期望，不复用累加表达式）
+        // 手算：0 + delta == delta（35 个字段逐个写死期望，不复用累加表达式）
         assert_eq!(acc.veh_steps, 1);
         assert_eq!(acc.mandatory_slow, 2);
         assert_eq!(acc.zip_slow, 3);
@@ -1470,8 +1468,7 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(acc.zip_cap_sub_tenth, 28);
         assert_eq!(acc.conn_adm_sub_tenth, 29);
         assert_eq!(acc.conn_follow_sub_tenth, 30);
-        assert_eq!(acc.conn_hold_trigger, 31);
-        assert_eq!(acc.zip_release_hit, 32);
+        assert_eq!(acc.zip_release_hit, 31);
 
         // 再来一次：两次累加应为 2 × delta —— 锁住「累加」而非「赋值」语义。
         acc += &delta;
@@ -1483,12 +1480,11 @@ chain_final_centi: 35, chain_cut_steps: 36 }",
         assert_eq!(acc.zip_cap_sub_tenth, 56);
         assert_eq!(acc.conn_adm_sub_tenth, 58);
         assert_eq!(acc.conn_follow_sub_tenth, 60);
-        assert_eq!(acc.conn_hold_trigger, 62);
-        assert_eq!(acc.zip_release_hit, 64);
-        assert_eq!(acc.chain_steps, 66);
-        assert_eq!(acc.chain_base_centi, 68);
-        assert_eq!(acc.chain_final_centi, 70);
-        assert_eq!(acc.chain_cut_steps, 72);
+        assert_eq!(acc.zip_release_hit, 62);
+        assert_eq!(acc.chain_steps, 64);
+        assert_eq!(acc.chain_base_centi, 66);
+        assert_eq!(acc.chain_final_centi, 68);
+        assert_eq!(acc.chain_cut_steps, 70);
     }
 
     /// `merge_stats` 与 `AddAssign` 同义：`step()` 的汇总口径没在这一层被改写。

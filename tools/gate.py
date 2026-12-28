@@ -105,7 +105,7 @@ WARNING_MAX = 0
 #: （源码去重 / 本常量 / §6 标记 三端同值；不一致时两端取值同时打印、由人裁定改哪端）。
 #: 不能从文档读的理由：文档是本常量的互校对象，判据若从文档取值就失去独立的一端，文档漂移时判据
 #: 跟着漂。⇒ 改开关后**两处都要同步**：跑 `doc_sync --write` 重算标记，再改本常量。
-LS_SWITCH_COUNT = 42
+LS_SWITCH_COUNT = 39
 #: 测试删改守卫 = `test_names` 段（`tools/test_name_diff.py` + `tools/test_name_baseline.json`）；
 #: `judge_tests` 只判「测试实际跑起来且全绿」，不再维护会过期的 passed 数地板。
 #: `proto_smoke.py` 断言项数 + 对拍语料份数（§4 第 6 条：不得带着少掉的断言通过；清单加一行 + 份数同步
@@ -950,12 +950,12 @@ SELF_CASES = [
     ("smoke 分节不一致", judge_smoke(0, "通过 211/211\n分节之和 209 == 总 211：不一致"), FAIL,
      {"PROTO_SMOKE_ASSERTS": 211}),
     ("smoke 无汇总行", judge_smoke(2, "环境失败"), UNDETERMINED),
-    ("switches 42（恰等于）", judge_switches({f"LS_{i}" for i in range(42)}), PASS,
-     {"LS_SWITCH_COUNT": 42}),
-    ("switches 41（少一个）", judge_switches({f"LS_{i}" for i in range(41)}), FAIL,
-     {"LS_SWITCH_COUNT": 42}),
-    ("switches 43（多一个）", judge_switches({f"LS_{i}" for i in range(43)}), FAIL,
-     {"LS_SWITCH_COUNT": 42}),
+    ("switches 39（恰等于）", judge_switches({f"LS_{i}" for i in range(39)}), PASS,
+     {"LS_SWITCH_COUNT": 39}),
+    ("switches 38（少一个）", judge_switches({f"LS_{i}" for i in range(38)}), FAIL,
+     {"LS_SWITCH_COUNT": 39}),
+    ("switches 40（多一个）", judge_switches({f"LS_{i}" for i in range(40)}), FAIL,
+     {"LS_SWITCH_COUNT": 39}),
     ("bands 原版全进带", judge_exit("bands", "exit 0", 0, "全部进带：带的定义与官方口径自洽。"), PASS),
     ("bands 原版出带", judge_exit("bands", "exit 0", 1, "[FAIL] merge_speed_ms geo 原版 = 11.183"), FAIL),
     # TD-148-③：带定义指纹（防「原版仍进带、但带被单侧放宽」的假绿）

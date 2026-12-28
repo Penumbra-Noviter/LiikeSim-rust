@@ -72,9 +72,9 @@
 | `src/server_state.rs` | 190 |
 | `src/signal.rs` | 2517 |
 | `src/signal_api.rs` | 1780 |
-| `src/sim/chain.rs` | 371 |
-| `src/sim/config.rs` | 652 |
-| `src/sim/demand.rs` | 695 |
+| `src/sim/chain.rs` | 366 |
+| `src/sim/config.rs` | 637 |
+| `src/sim/demand.rs` | 691 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
 | `src/sim/lane_change.rs` | 2026 |
@@ -83,7 +83,7 @@
 | `src/sim/observer.rs` | 91 |
 | `src/sim/protocol.rs` | 364 |
 | `src/sim/routing.rs` | 265 |
-| `src/sim/stats.rs` | 358 |
+| `src/sim/stats.rs` | 354 |
 | `src/sim/test_support.rs` | 180 |
 | `src/sim/tests/capture_points.rs` | 433 |
 | `src/sim/tests/chain.rs` | 272 |
@@ -97,7 +97,7 @@
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4685 |
+| `src/sim/tests.rs` | 4681 |
 | `src/sim/vehicle.rs` | 563 |
 | `src/sim/view/tests.rs` | 2052 |
 | `src/sim/view.rs` | 1245 |
@@ -110,12 +110,12 @@
 | `src/sim/wireless_mac/mac_tests.rs` | 415 |
 | `src/sim/wireless_mac/tests.rs` | 539 |
 | `src/sim/wireless_mac.rs` | 666 |
-| `src/sim/zipper.rs` | 330 |
-| `src/sim.rs` | 1184 |
+| `src/sim/zipper.rs` | 312 |
+| `src/sim.rs` | 1174 |
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77369** |
+| **合计** | **77309** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -160,7 +160,7 @@
 
 ### 6.2 源码字面口径（保持默认即当前行为，`=0`/开关可切到别处）
 
-明细见 `wiki/switches.md` §6.2：`LS_ZIP_GAP` · `LS_ZIP_ZONE` · `LS_CONN_GAP` · `LS_CONN_LEADER_SAME_CONN` · `LS_ENTRY_FREE_S` · `LS_ENTRY_CLEAR_EXCLUDE_TRANSFER` · `LS_DEMAND_MERGE_CARINPUT` · `LS_ENTRY_CLEAR_TYPE_LEN` · `LS_INIT_GAP_CONSISTENT` · `LS_FOLLOW_LANE_CAP` · `LS_SPAWN_HOLD_STEPS` · `LS_SPAWN_HOLD_FREEZE`
+明细见 `wiki/switches.md` §6.2：`LS_ZIP_GAP` · `LS_ZIP_ZONE` · `LS_CONN_GAP` · `LS_CONN_LEADER_SAME_CONN` · `LS_ENTRY_CLEAR_EXCLUDE_TRANSFER` · `LS_DEMAND_MERGE_CARINPUT` · `LS_ENTRY_CLEAR_TYPE_LEN` · `LS_INIT_GAP_CONSISTENT` · `LS_FOLLOW_LANE_CAP` · `LS_SPAWN_HOLD_STEPS` · `LS_SPAWN_HOLD_FREEZE`
 
 ### 6.3 源码缺口补全（已实现但**默认关**，见 PROJECT_REFERENCE「已知差异」）
 
@@ -168,10 +168,10 @@
 
 ### 6.4 实验/对照开关
 
-明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_CONN_HOLD` · `LS_CONN_HOLD_GAP` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER` · `LS_WIRELESS_MODE` · `LS_WIRELESS_SEED`
+明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER` · `LS_WIRELESS_MODE` · `LS_WIRELESS_SEED`
 
 <!-- doc_sync:begin env_switch_count -->
-源码中出现的 `LS_*` 开关名去重后共 **42** 个，本文件登记 **42** 个。
+源码中出现的 `LS_*` 开关名去重后共 **39** 个，本文件登记 **39** 个。
 
 登记完整：源码与文档的开关集合一致。
 <!-- doc_sync:end -->

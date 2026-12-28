@@ -398,22 +398,12 @@ pub struct Simulator {
 /// 取值依据与扫描表以 `PROJECT_REFERENCE.md` §3.1 为唯一权威处。
 const DEFAULT_MIN_GAP_EXTRA: f64 = 3.5;
 
-/// 入口门控对新投放车辆的豁免窗口（秒）。**默认 0（关闭），勿开启**。
-///
-/// 历史：曾根据「原版新车 2 s 不挡入口」的推断引入此窗口，随后用
-/// `tools/transfer_semantics.py` 证伪了该推断（原版源路段投放车 `is_transfer` 恒 0，
-/// `is_transfer=1` 是「已在下游连接器上」）。本实现的新车直接放在 pos=0，
-/// 开窗会让同车道两车重叠投放：实测 `LS_ENTRY_FREE_S=1/2` 把系统打死
-/// （在网 312 辆 / 入口 dwell p50 128–165 s / 峰值 836 辆）。
-/// 保留字段仅为实验开关与负结论留痕。
-const DEFAULT_ENTRY_FREE_S: f64 = 0.0;
-
 /// **速度约束链的一次求值上下文**（速度链 seam）。
 ///
 /// 把「本车这一步的全部输入」收成**只读快照**，于是链上每一站都能写成
 /// `fn(&self, &SpeedChainCtx, …) -> Option<f64>`（只回答「要不要限速、限到多少」），
 /// 而**次序**由 `src/sim/chain.rs` 的 `evaluate_speed_chain` 里的调用顺序显式表达
-/// （那儿的 ⓪–⑧ 契约）。
+/// （那儿的 ⓪–⑦ 契约）。
 ///
 /// 为什么不直接把 `&mut SimStats` 也放进来：每一站的记账只增自己的字段（`free` /
 /// `lookahead_lead` / `lc_yield` / `zip_slow` / `mandatory_slow` / `conn_blocked`），
@@ -1053,8 +1043,8 @@ impl Simulator {
         {
         let _g = crate::prof::guard(crate::prof::UV_SPEED_LOOP);
         for (idx, id) in ids.iter().enumerate() {
-            // 逐车一次链求值：三类早退 / hold cap / ⓪–⑧ 站取 min / 诊断记账 / `next_speed[idx]`
-            // 写回全部在 `evaluate_speed_chain` 内（次序即语义，见 `sim/chain.rs` 的 ⓪–⑧ 契约）。
+            // 逐车一次链求值：三类早退 / hold cap / ⓪–⑦ 站取 min / 诊断记账 / `next_speed[idx]`
+            // 写回全部在 `evaluate_speed_chain` 内（次序即语义，见 `sim/chain.rs` 的 ⓪–⑦ 契约）。
             self.evaluate_speed_chain(id, idx, &index, &zip, &lc_yield, &mut stats_delta, &mut next_speed);
         }
         self.merge_stats(&stats_delta);

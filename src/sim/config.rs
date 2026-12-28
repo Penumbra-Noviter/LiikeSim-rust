@@ -18,7 +18,7 @@
 //! （`SimConfig::seed` 的解析概念不再跨两文件）。
 
 use super::{
-    CONN_ENTRY_CLEAR, DEFAULT_ENTRY_FREE_S, DEFAULT_ENTRY_GAP_EXTRA, DEFAULT_ENTRY_ZONE_M,
+    CONN_ENTRY_CLEAR, DEFAULT_ENTRY_GAP_EXTRA, DEFAULT_ENTRY_ZONE_M,
     DEFAULT_MIN_GAP_EXTRA, INJECT_SPAWN_HOLD_STEPS, WHOLE_SECOND_EPS, ZIP_APPROACH_ZONE,
     ZIP_EXTRA_GAP, ZIP_ZONE,
 };
@@ -175,14 +175,6 @@ pub struct SimConfig {
     /// 入口区跟驰间距余量（`LS_ENTRY_GAP`，默认 `DEFAULT_ENTRY_GAP_EXTRA`）。
     /// 单位米。默认等于 `min_gap_extra`（即不区分，保持旧行为）。
     pub entry_gap_extra: f64,
-    /// 连接器驻留实验（`LS_CONN_HOLD`，默认 0 = 关）。
-    /// `LS_CONN_HOLD=<s>`：车辆进连接器后的头 `hold` 秒内，若到下游车道头车的总距离小于
-    /// `conn_hold_gap`，则速度置 0。**仅用于量化「复刻原版连接器入口 1 s 驻留」对宏观指标的
-    /// 影响，默认关闭**——原版那 1 s 停车已结案为 `zipperMergeVehicles`（该驻留实验的形状与
-    /// 真正的机理不对），不能当源码事实使用。
-    pub conn_hold: f64,
-    /// 驻留实验的间距阈值（`LS_CONN_HOLD_GAP`，默认 45 m）。见 `conn_hold`。
-    pub conn_hold_gap: f64,
     /// 合流队列跟驰的 Krauss 间距余量（`LS_ZIP_KRAUSS_EXTRA`）；`None` = 沿用位置相关余量。
     /// 单位米，用于合流（zipper）队列里跟车时。**默认 `None` = 沿用位置相关余量**（入口区
     /// `entry_gap_extra`、其余 `min_gap_extra`），与旧行为逐位一致。
@@ -212,10 +204,6 @@ pub struct SimConfig {
     /// `0` 是显式关闭。取值经 [`SimConfig::from_lookup`] 的**单一口径解析入口**，测试可注入
     /// 查表覆盖（不改进程环境）。
     pub zip_release_frames: u8,
-    /// 入口门控对新投放车辆的豁免窗口（`LS_ENTRY_FREE_S`，默认 `DEFAULT_ENTRY_FREE_S`）。
-    /// 单位秒。原版 transfer 态实测 ≈2 s（见 `entry_clear`）。`LS_ENTRY_FREE_S=0` 可恢复
-    /// 严格门控做对照。
-    pub entry_free_s: f64,
     /// **连接器相位占位**（`LS_ENTRY_CLEAR_EXCLUDE_TRANSFER`，布尔，**默认关 = 现行为**：
     /// 入口占用判据把 transfer 车（`conn = Some`，仍在连接器内）算作同车道前车）。
     /// 开 = 把 transfer 车从占位过滤中排除（Prototype 对拍：缺陷成真，绑定率 23.9%）。
@@ -257,7 +245,7 @@ pub struct SimConfig {
     /// max **33.33**；原版 **0 例**、max **30.00**。突破样本 87.5% 落在跟驰分支。
     ///
     /// **开 = 在 ⓪ `speed_base` 之后把跟驰结果夹到 `cap`**（`cap` 即 `lane_speed_cap`，
-    /// 与原版 `speedLimit` 同源）。链上 ⓪ 是唯一会抬高速度的一站、①–⑧ 只取 min，
+    /// 与原版 `speedLimit` 同源）。链上 ⓪ 是唯一会抬高速度的一站、①–⑦ 只取 min，
     /// 故在 ⓪ 出口封顶等价于给整条链封顶。
     /// **默认关 ⇒ 逐字节不变**（G1 由 `gate.py --full` 的 `g1` 段背书）。
     ///
@@ -479,8 +467,6 @@ impl SimConfig {
             conn_entry_clear: num("LS_CONN_GAP").unwrap_or(CONN_ENTRY_CLEAR),
             entry_zone: num("LS_ENTRY_ZONE").unwrap_or(DEFAULT_ENTRY_ZONE_M),
             entry_gap_extra: num("LS_ENTRY_GAP").unwrap_or(DEFAULT_ENTRY_GAP_EXTRA),
-            conn_hold: num("LS_CONN_HOLD").unwrap_or(0.0),
-            conn_hold_gap: num("LS_CONN_HOLD_GAP").unwrap_or(45.0),
             zip_krauss_extra: num("LS_ZIP_KRAUSS_EXTRA"),
             // 合流站放行的停驶帧数门槛（**标定项，默认 0 = 关 = 现行为**；`=0` 是显式关闭）。
             // 坏输入一律落回现行为：未设/非法 ⇒ `None` ⇒ 0；负数按数值语义夹到 0；超大值饱和到 255。
@@ -489,7 +475,6 @@ impl SimConfig {
             zip_release_frames: num("LS_ZIP_RELEASE_FRAMES")
                 .map(|v| v.max(0.0).min(255.0).round() as u8)
                 .unwrap_or(0),
-            entry_free_s: num("LS_ENTRY_FREE_S").unwrap_or(DEFAULT_ENTRY_FREE_S),
             entry_clear_exclude_transfer: env_flag(&get, "LS_ENTRY_CLEAR_EXCLUDE_TRANSFER"),
             entry_clear_type_len: env_flag(&get, "LS_ENTRY_CLEAR_TYPE_LEN"),
             init_gap_consistent: env_flag(&get, "LS_INIT_GAP_CONSISTENT"),

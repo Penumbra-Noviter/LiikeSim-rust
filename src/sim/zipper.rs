@@ -256,24 +256,6 @@ impl Simulator {
         Some(out)
     }
 
-    /// ⑧ **连接器驻留实验**（`LS_CONN_HOLD`，默认 0 = 关）：命中则**直接置 0**，不是取 min。
-    ///
-    /// 原版实测：停驶恰 1.00 s、起点 `transferPos` 3.4–5.5 m、96% 的停车对应目标车道头车
-    /// 总距 < 50 m（机理已由 `DEVLogger` §5.9 结案为 `zipperMergeVehicles`）。复刻实验的
-    /// 形状不对（§5.6），故只保留为实验开关。
-    pub(super) fn conn_hold_hit(&self, ctx: &SpeedChainCtx<'_>) -> bool {
-        if !(self.cfg.conn_hold > 0.0) {
-            return false;
-        }
-        let Some(c) = ctx.v.conn else { return false };
-        let progress = Self::conn_progress(ctx.v.pos, c.len);
-        let head_gap = self
-            .leader_in_lane(ctx.index, c.to_edge, c.to_lane, 0.0, ctx.id)
-            .map(|(g, _, _)| g + (c.len - progress))
-            .unwrap_or(f64::INFINITY);
-        (self.current_time() - ctx.v.conn_t0) < self.cfg.conn_hold
-            && head_gap < self.cfg.conn_hold_gap
-    }
 }
 
 /// 从连接器拓扑推导合流点：同一 (node, to_edge, to_lane) 由 ≥2 条不同 from_lane 汇入。

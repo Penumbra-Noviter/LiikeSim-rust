@@ -7,7 +7,7 @@
 全部为环境变量（不是 CLI 参数），`=1` 或数值。**默认值即当前标定构建**。
 
 > **状态列图例**（只标注分类，不改任何开关的默认值、行为与名称）：§6.1–§6.4 四张开关表都带「状态」列，
-> 每个 `LS_*` 有且仅有一个状态；一行列出多个开关时（如 §6.4 的 `LS_CONN_HOLD` / `LS_CONN_HOLD_GAP`），
+> 每个 `LS_*` 有且仅有一个状态；一行列出多个开关时（如 §6.4 的 `LS_NO_LC` / `LS_NO_ZIP`），
 > 该行状态覆盖行内全部开关。
 >
 > | 状态 | 含义 |
@@ -64,12 +64,11 @@
 | `LS_ZIP_ZONE=<m>` | 当前使用 | zipper 作用区半径，**以合流点（连接器末端）为原点**（默认 30）。⚠ **「源码字面」只对上游半边成立**：源码 `VehicleFollower:110-123` 的队列只收节点内车 + 进口尾车；「已落地下游 0–30 m」的收录是本实现的偏离（`PROJECT_REFERENCE.md` §4 **#61**，批次 34 判负仅补记账） |
 | `LS_CONN_GAP=<m>` | 历史复验 | 连接器入口准入：同一连接器尾部车须已推进多少米才准下一辆驶入（默认 0 = 关；实测扫到 24 m 也几乎无影响，因为连接器从未饱和） |
 | `LS_CONN_LEADER_SAME_CONN=<0\|1>` | 历史复验 | **连接器相「同车道前车」只认同一条连接器的车**（默认关 = 现行为，开 = 源码字面，`src/sim/lane_index.rs::leader_vehicle_in_lane`）。源码依据：原版 `VehicleDto.findPredVehicle:192-223` 对 `isTransfer` 车先在 `intersectionVehicleNum` 里按 **`getNextConnection()` 等值**过滤再取 `transferPos` 最近者，找不到才回落到下游车道头车 ⇒ 3-2→4-2 与 3-3→4-2 两股车在节点内**互不可见**（跨 lane 只由 zipper 仲裁）。本实现的车道索引按 `(edge,lane)` 建、两条 3→4 连接器都落在 `(4,2)` ⇒ 默认会把另一股车当同车道前车（缺口只减半车长、不减 zip 5 m），跨 lane 冲突被**双重计数**。**实测判负**：默认档 `stop_events` 427→**474**（靠向原版 493）、`veh` 45.99→46.93，但 halting 0.131→**0.148**、ramp 8.243→**7.813**、merge 10.303→**9.910**、inject 0.602→**0.595**（仍是「速度 vs 密度」二选一前沿）；在源码字面成员集（`LS_ZIP_APPROACH=0`）下**零效果**（stop 52→56、3 车组占比 41.1%→39.4%、`J0` 位置 25.96 m 不变）⇒ 保留作对照，默认关 |
-| `LS_ENTRY_FREE_S=<s>` | 拟废弃候选（待确认） | 入口门控对新车的豁免窗口（默认 0；**非 0 会重叠投放并打死系统**，已被证伪的推断） |
 | `LS_ENTRY_CLEAR_EXCLUDE_TRANSFER=1` | 历史复验 | 入口占用判据 `entry_clear` 把 transfer 车（`conn = Some`，仍在连接器内）排除出占位（**默认关 = 现行为**，把它们算作同车道前车）；#64 连接器相位占位修复开关（Prototype 对拍：缺陷成真，绑定率 23.9%）。**复核判负、保持默认关**：改造网 A/B 重复可复现——road 2 成功投放 +3.9%/重试累计 −32%，road 5 成功投放 −10.4%/重试累计 +204,099；highM 绑定 0（开关 ON 逐字节 = G1）。详见 `DEV_LOG.md`〈批次 97 复核补记〉 |
 | `LS_DEMAND_MERGE_CARINPUT=1` | 历史复验 | 同边多条 `carInput` 的车型表按源码语义「最后一个覆盖整边」：把同一 `road_no` 上的所有 `carInput` 合并，车型表取**最后一条** `carInput` 的 `vehicle_types`（源码 `Init.calculateVehicleDistribution` 循环里 `buildVehicle(edge, carInput.getVehicleTypeHashMap())` 每次 `put(edge, ...)` 覆盖；counts 仍按各 `carInput` 的 λ 累加，与源码 `possion` 同构）。**默认关 = 现行为**（每条 `carInput` 独立建栈、各用各的车型）⇒ 默认路径逐字节不变（G1 背书）；#64 第 2 子项。默认路网 3 条 road-1 `carInput` 全用同一车型 ⇒ 绑定 0 |
 | `LS_ENTRY_CLEAR_TYPE_LEN=1` | 历史复验 | 入口判据 `entry_clear` 的新车长从硬编码 5.0 改为**实际投放车型**的 length（原版 isAvailableDepartureForVehicle 用的是已绑定车型）。**默认关 = 硬编码 5.0**（现行为）⇒ 默认路径逐字节不变（G1 背书）；开时先抽车型再判入口，RNG 顺序改变。#64 第 3 子项；默认路网全车型 length=5.0 ⇒ 绑定 0 |
 | `LS_INIT_GAP_CONSISTENT=<0\|1>` | 历史复验 | 投放初速改用**入场跟驰同源**的间距余量（默认关）。开 = 初速不再按余量 0 解出却被余量 2.0 约束。**实测判负**：整跑轨迹与默认逐字节相同（`AD3EBCD6…`），本路网投放序列不改变二分收敛点；保留作对照 |
-| `LS_FOLLOW_LANE_CAP=<0\|1>` | 历史复验 | **跟驰分支按车道限速封顶**（默认关）。源码依据：原版 `CalculateSpeed:82` 取 `speedLimit = currentLane.getLane().getSpeed()`（本路网 30.0）→ `:91` 作为 `desSpeed` 传入 `followSpeed` → `:115` Krauss 分支 `Math.min(kraussFollowSpeed, desSpeed)` ⇒ 跟驰**最终**被封顶在车道限速。本实现 `follow_speed_with_extra` 只夹 `vmax_cap = maxSpeedCopy`（XML `maxSpeed` 33.33，`setMaxSpeedCopy` 全库零调用者）。开 = 在 ⓪ `speed_base` 的跟驰出口再 `.min(cap)`（`cap` 即 `lane_speed_cap`，与原版 `speedLimit` 同源；⓪ 是链上唯一会抬速的一站、①–⑧ 只取 min，故 ⓪ 出口封顶等价于全链封顶）。**实测判负**：超速样本确实归零（44,827 → 0，max 33.33 → 30.00，与原版一致），但 ramp 8.243→7.516、merge 10.303→9.542、stop_events 427→548 ⇒ 验收 3/7 → 2/7（下游 edge4 减速经回压传导至合流）；保留作对照 |
+| `LS_FOLLOW_LANE_CAP=<0\|1>` | 历史复验 | **跟驰分支按车道限速封顶**（默认关）。源码依据：原版 `CalculateSpeed:82` 取 `speedLimit = currentLane.getLane().getSpeed()`（本路网 30.0）→ `:91` 作为 `desSpeed` 传入 `followSpeed` → `:115` Krauss 分支 `Math.min(kraussFollowSpeed, desSpeed)` ⇒ 跟驰**最终**被封顶在车道限速。本实现 `follow_speed_with_extra` 只夹 `vmax_cap = maxSpeedCopy`（XML `maxSpeed` 33.33，`setMaxSpeedCopy` 全库零调用者）。开 = 在 ⓪ `speed_base` 的跟驰出口再 `.min(cap)`（`cap` 即 `lane_speed_cap`，与原版 `speedLimit` 同源；⓪ 是链上唯一会抬速的一站、①–⑦ 只取 min，故 ⓪ 出口封顶等价于全链封顶）。**实测判负**：超速样本确实归零（44,827 → 0，max 33.33 → 30.00，与原版一致），但 ramp 8.243→7.516、merge 10.303→9.542、stop_events 427→548 ⇒ 验收 3/7 → 2/7（下游 edge4 减速经回压传导至合流）；保留作对照 |
 | `LS_SPAWN_HOLD_STEPS=<n>` | 当前使用 | **自然投放车**（`carInput` 撒出来的车）保持初速的步数。**默认 = `INJECT_SPAWN_HOLD_STEPS`（= 4）= 源码事实，不是实验项**（批次 28 / TD-78 翻默认）：原版 `PedestrianYieldAdvisorImpl.java:43-50` 的 `clearFrameCount` 初值 0 对**全体车**生效、`< 5` 时返回当前速度不加速 ⇒ 自然车出生后速度恒定恰好 4 步（T-002 实测占 99.5%）。与外部注入车**走同一生效分支**，但字段已按 TD-120 拆为 `SpawnHold::{NaturalSpawn,Injected}(u8)`（枚举同时承载剩余步数与来源判别，批次 39），只是作用对象与来源不同。**保持期的语义（批次 88 起）**：照跑整条速度链、终值取 `min(链, 当前速度)` ⇒ **只禁加速、允许减速**（源码 `VehicleFollower.java:83-84` 的 `if (cap < nextSpeed)`）。**`=0` 是显式关闭**（回退装置：产物须逐字节等于旧 G1，即 `=0` 的回退目标见 `PROJECT_REFERENCE.md` §2.3 的历史坐标；本文件**不写死哈希与字节数**，只指向）。⚠ 坏输入落到**相反**端点，不许当成同一类：`abc`（解析失败）⇒ 默认 **4 = 开**、`-1` ⇒ `max(0)` ⇒ **0 = 关**、`300` ⇒ 夹到 255（不 panic）。默认轨迹因此在批次 28 改变，G1 已重冻结（`PROJECT_REFERENCE.md` §2.3） |
 | `LS_SPAWN_HOLD_FREEZE=1` | 历史复验 | 把上面那条保持期退回旧「**速度冻结**」语义（整条速度链短路）——**布尔，默认关 = 源码语义**（批次 88 / T-88A，逐字节回退装置）。批次 86 审计（audit-m5m6）实测原版 **4.94%** 的车在头 4 步净减速（median −0.40 m/s、p10 −1.31、max −1.80）⇒ 旧「冻结」在物理上不允许刹车。批次 88 翻默认后轨迹 7 项仍 **6/7**（`stop` 400→392、ramp 9.646→9.793、merge 11.311→11.356、`lane_changes` 2135→2145、inject 0.644→0.645；`veh` 44.73→44.603 本已 ✗），G1 已重冻结；`=1` 的产物逐字节等于批次 79 的旧 G1（`PROJECT_REFERENCE.md` §2.3） |
 
@@ -95,7 +94,6 @@
 | `LS_INIT_SPEED=<m/s>` | 历史复验 | 投放初速覆盖（诊断用；**已证伪它不改入口 dwell**） |
 | `LS_DEMAND_SEED=<n>` | 当前使用 | ADR-23，Rust 需求场景。解析同下，未设或非法保留原来源初态，显式 0 有效。改变逐秒泊松到达及栈模式派生车型流，不改变交互与障碍物初态。 |
 | `LS_SEED=<n>` | 当前使用 | **仿真核可控随机种子**（T-003 / ADR-001 方案 B，默认 = 旧硬编码常量 `0x5DEE_CE66_D0F1_1234`）。仅接管 `Simulator.rng`（**不动** `obstacle_rng` / `DemandSource.rng`，两者独立性是 ADR-001 明确保留的不变量）。取值支持十进制与 `0x`/`0X` 十六进制（`u64` 全域值域，`_` 分隔符剔除，不像 `num` 的 f64 路径会在 >2^53 丢精度）；**未设或非法值均落回默认** ⇒ 默认轨迹逐字节不变（G1 由 `gate.py --full` 的 g1 段背书）。用途：对拍复现、随机性敏感度回归、故障种子归档 |
-| `LS_CONN_HOLD=<s>` / `LS_CONN_HOLD_GAP=<m>` | 拟废弃候选（待确认） | 连接器驻留实验（默认 0 = 关）：进连接器后头 `<s>` 秒内若到下游车道头车总距 < `<m>` 则速度置 0。用来量「硬编码原版 1 s 驻留」的代价——实测形状不对（停车超原版 4–13 倍） |
 | `LS_MAND_STOP=1` | 历史复验 | 强制换道改用源码字面硬停车（会匝道死锁，仅用于对照） |
 | ~~`LS_NO_MANDATORY_SLOW=1`~~ | — | ~~关闭强制换道礼让减速~~ → **已改名为 `LS_MANDATORY_SLOW`（默认关）**，见 §6.1。旧名不再被读取 |
 | `LS_NO_LC=1` / `LS_NO_ZIP=1` / `LS_NO_LOOKAHEAD=1` / `LS_IGNORE_CONN_LEADER=1` | 当前使用 | 分别关闭换道 / zipper 合流 / 跨连接器前视 / 把连接器内车辆当前车 |

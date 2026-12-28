@@ -454,9 +454,8 @@ impl Simulator {
     /// 投放的车辆首次出现时 `is_transfer` 恒为 0，**不存在「入口 transfer 态豁免」**；
     /// `is_transfer=1` 表示车辆已在下游连接器上（`position` 为 connector 相对里程 0–40 m），
     /// 属于「正在离开该路段」。因此本函数对**所有**车道内车辆一视同仁。
-    /// （早期曾误把连接器里程当入口里程，据此加过 `entry_free_s` 豁免窗口，
-    /// 实测会导致同车道重叠投放并打死系统——负结论见 `DEV_LOG.md` §4.6 的
-    /// 「⚠ 被证伪的推断（勿重犯）」。）
+    /// （早期曾误把连接器里程当入口里程并据此加过可选豁免窗口；该窗口已按 T-1175 退役，
+    /// 负结论见 `DEV_LOG.md` §4.6 的「⚠ 被证伪的推断（勿重犯）」。）
     ///
     /// `new_len` = 即将投放的新车长度。原版 `isAvailableDepartureForVehicle` 用的是
     /// **实际投放车辆**的 `vehicleType.length`（`VehicleDto` 已在 `buildVehicle` 时绑定车型）；
@@ -472,9 +471,6 @@ impl Simulator {
             // pos 为负；默认把它们算作同车道前车（现行为）。开关开时把它们排除，
             // 避免需求投放被错误阻塞（Prototype 对拍：绑定率 23.9%）。
             if self.cfg.entry_clear_exclude_transfer && v.conn.is_some() {
-                return false;
-            }
-            if self.time - v.edge_enter_time < self.cfg.entry_free_s {
                 return false;
             }
             v.pos - 0.5 * (new_len + v.params.length) < follow::SEEN_DISTANCE
