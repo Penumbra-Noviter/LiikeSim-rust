@@ -20,12 +20,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import e2e_restart_smoke as smoke
 import make_port_variants
-from _proof_harness import clean_env
-from _spawn import no_window
 
 import plan_contract as pc
 import run_contract as rc
 import sweep
+import task_executor as te
 import task_record as tr
 
 __all__ = ["load_plan", "plan_tasks", "run_task", "record_existing", "ensure_jar", "main"]
@@ -162,79 +161,43 @@ def run_task(
         "note": "shared host; this task may run concurrently with other simulations/tests",
     }
     task_path = folder / "task.json"
-
-    def publish(status: str, **kwargs: object) -> None:
-        rc.write_task_status(task_path, record, status, **kwargs)
-        if request is not None:
-            request(status, task, folder, record.get("exit_code"), kwargs.get("error"))
-
-    publish("queued")
-    publish("running", started_at=tr.now_iso())
-    env = clean_env()
-    env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONUTF8="1")
-    started = time.perf_counter()
-    client_rc: int | None = None
-    try:
-        timing = pc.default_timing()
-        if engine == "java":
-            jar = java_jar
-            server_cmd = [str(getattr(args, "java", JAVA)),
-                          "-Dfile.encoding=UTF-8", "-Djava.awt.headless=false",
-                          "-jar", str(jar)]
-            server_env = env
-            client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), *pc.timing_cli_args(),
-                      "--simulator_dir", str(jar.parent), "--simulator_jar", str(jar),
-                      "--socket_port", str(port), "--fixed_speed_limit", str(task["speed_kmh"]),
-                      "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
-                      "--output", str(folder)]
-        else:
-            server_cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
-                          "--dt", str(timing["time_step"])]
-            server_env = env if task["seed"] == "default" else dict(env, LS_SEED=task["seed"])
-            client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
-                      "--net", str(net), *pc.timing_cli_args(),
-                      "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
-                      "--fixed_speed_limit", str(task["speed_kmh"]),
-                      "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
-                      "--output", str(folder)]
-        meta = dict(case=[task["demand_pct"], task["seed"], task["speed_kmh"]],
-                    repeat=task.get("repeat", 1), task_id=task["task_id"], engine=engine,
-                    server=server_cmd, client=client, net_sha256=_hash(net))
-        (folder / "case.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
-        with (folder / "client.log").open("wb") as clog:
-            with rc.start_server(
-                server_cmd, cwd=folder, env=server_env, port=port,
-                timeout=90 if engine == "java" else 15,
-                settle_secs=0.8 if engine == "java" else 0.2,
-                log_path=folder / "server.log",
-            ):
-                done = subprocess.run(client, cwd=Path(args.trainer).parent, env=env, stdout=clog,
-                                      stderr=subprocess.STDOUT, timeout=DEFAULT_TIMEOUT[engine], **no_window())
-                client_rc = done.returncode
-        publish("validating")
-        try:
-            rc.validate_run_folder(folder, task["speed_kmh"], client_seed)
-        except Exception as exc:
-            validation = {"ok": False, "errors": [str(exc)], "checked_at": tr.now_iso()}
-            publish("failed", exit_code=client_rc, error=f"validation: {exc}",
-                    validation=validation, ended_at=tr.now_iso(),
-                    wall_seconds=time.perf_counter() - started)
-            raise
-        _, effective = rc.effective_summary(
-            folder, sim_seed_controlled=config["sim_seed_controlled"]
-        )
-        publish("done", exit_code=client_rc or 0,
-                validation={"ok": True, "errors": [], "checked_at": tr.now_iso()},
-                effective=effective, ended_at=tr.now_iso(),
-                wall_seconds=time.perf_counter() - started)
-        return record
-    except BaseException as exc:
-        if record["status"] not in ("failed", "cancelled"):
-            publish("failed", exit_code=client_rc, error=repr(exc), ended_at=tr.now_iso(),
-                    validation={"ok": False, "errors": [repr(exc)], "checked_at": tr.now_iso()},
-                    wall_seconds=time.perf_counter() - started)
-        raise
+    timing = pc.default_timing()
+    if engine == "java":
+        jar = java_jar
+        server_cmd = [str(getattr(args, "java", JAVA)),
+                      "-Dfile.encoding=UTF-8", "-Djava.awt.headless=false",
+                      "-jar", str(jar)]
+        server_env: dict[str, str] = {}
+        client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
+                  "--net", str(net), *pc.timing_cli_args(),
+                  "--simulator_dir", str(jar.parent), "--simulator_jar", str(jar),
+                  "--socket_port", str(port), "--fixed_speed_limit", str(task["speed_kmh"]),
+                  "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
+                  "--output", str(folder)]
+    else:
+        server_cmd = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
+                      "--dt", str(timing["time_step"])]
+        server_env = {} if task["seed"] == "default" else {"LS_SEED": task["seed"]}
+        client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed",
+                  "--net", str(net), *pc.timing_cli_args(),
+                  "--simulator_dir", str(args.simulator_dir), "--socket_port", str(port),
+                  "--fixed_speed_limit", str(task["speed_kmh"]),
+                  "--device", "cpu", "--seed", str(client_seed), "--max_episode", "1",
+                  "--output", str(folder)]
+    meta = dict(case=[task["demand_pct"], task["seed"], task["speed_kmh"]],
+                repeat=task.get("repeat", 1), task_id=task["task_id"], engine=engine,
+                server=server_cmd, client=client, net_sha256=_hash(net))
+    launch = te.TaskLaunch(
+        server=server_cmd,
+        client=client,
+        server_env=server_env,
+        client_cwd=Path(args.trainer).parent,
+        server_timeout=90 if engine == "java" else 15,
+        client_timeout=DEFAULT_TIMEOUT[engine],
+        settle_secs=0.8 if engine == "java" else 0.2,
+        case=meta,
+    )
+    return te.execute_task(folder, task, record, task_path, launch, request=request)
 
 
 def record_existing(folder: Path, engine: str, demand: int, *, port: int | None = None) -> dict:

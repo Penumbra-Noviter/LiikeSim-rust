@@ -30,7 +30,8 @@ def research_files(root: Path) -> list[str]:
         "server", "smoke"))
     files.extend(f"benchmarks/vsl/{module}.py" for module in (
         "analyze", "compare_engines", "control_policy", "cross_engine", "plan_contract",
-        "policy_runner", "preflight", "run_contract", "scenario_library", "sweep", "task_record"))
+        "policy_runner", "preflight", "run_contract", "scenario_library", "sweep",
+        "task_executor", "task_record"))
     return sorted(files)
 
 

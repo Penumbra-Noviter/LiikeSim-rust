@@ -24,7 +24,8 @@ class ResearchKitTest(unittest.TestCase):
         required = {
             "benchmarks/vsl/sweep.py", "benchmarks/vsl/analyze.py",
             "benchmarks/vsl/preflight.py", "benchmarks/vsl/plan_contract.py",
-            "benchmarks/vsl/run_contract.py", "benchmarks/vsl/task_record.py",
+            "benchmarks/vsl/run_contract.py", "benchmarks/vsl/task_executor.py",
+            "benchmarks/vsl/task_record.py",
             "benchmarks/vsl/plan_defaults.json", "benchmarks/vsl/scenarios/catalog.json",
             "benchmarks/vsl/control_policy.py", "benchmarks/vsl/policy_runner.py",
             "benchmarks/vsl/cross_engine.py", "benchmarks/vsl/compare_engines.py",

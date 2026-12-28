@@ -123,10 +123,15 @@ class TestRunContract(TestCase):
 
     def test_running_server_wrapper_is_removed_and_runners_use_start_server(self) -> None:
         self.assertFalse(hasattr(rc, "running_server"), "重复生命周期包装必须删除")
+        executor = (ROOT / "benchmarks/vsl" / "task_executor.py").read_text(encoding="utf-8")
+        self.assertIn("rc.start_server", executor, "task_executor.py")
         for name in ("sweep.py", "cross_engine.py", "policy_runner.py", "vsl_coverage.py"):
             text = (ROOT / "benchmarks/vsl" / name).read_text(encoding="utf-8")
             self.assertNotIn("running_server", text, name)
-            self.assertIn("rc.start_server", text, name)
+            if name == "cross_engine.py":
+                self.assertIn("te.execute_task", text, name)
+            else:
+                self.assertIn("rc.start_server", text, name)
 
     def test_write_task_status_publishes_transitions_atomically(self) -> None:
         config = {
