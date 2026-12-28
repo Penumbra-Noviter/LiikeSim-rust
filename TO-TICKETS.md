@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1172 | 研究包接入 highM/训练实验链并入包注明外部运行依赖 | 🔄 进行中 | 用户确认 0.5.0 | 工程/发行 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 310 | T-1172 | [研究包接入 highM/训练实验链与外部依赖说明（ADR-41）](scripts/research_usage.md) | 7dd6449 |
 | 309 | T-1171 | [120% 需求短时限速跨引擎对拍，Java 出口损失方向 supported](benchmarks/vsl/congestion/flow120/REPORT.md) | 7c6e946 |
 | 308 | T-1170 | [恒 108 跨引擎需求扫描与独立复验，120%/130% 两端全部通过](benchmarks/vsl/congestion/capacity/REPORT.md) | f400b8f |
 | 307 | T-1169 | [跨引擎流量验证，Java 基准未满足持续拥堵条件](benchmarks/vsl/congestion/flow/REPORT.md) | 1171cd0 |
