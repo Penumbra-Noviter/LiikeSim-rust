@@ -23,7 +23,7 @@
 
 ## 二、怎么启动
 
-在包根目录（`liikesim-gui-0.3.3-win64\`）打开终端：
+在包根目录（`liikesim-gui-0.3.5-win64\`）打开终端：
 
 ```powershell
 # 不带 --net：按仓库路径 → 随包样例的顺序回落；解压目录里会打开 sample/m4_with_dcp.xml
@@ -44,7 +44,7 @@
 都带同一条单行版本横幅，同时显示发行号、crate 号与提交号：
 
 ```text
-liikesim-gui 发行版 0.3.3 / crate 0.1.0 / commit e09e6680d2dfd93e996cfb29db2fe0e8ee12b339
+liikesim-gui 发行版 0.3.5 / crate 0.1.0 / commit 8731a29dd315f476a42d11a0c3c44db3c6329d30
 ```
 
 | 字段 | 来源 | 未注入时 |

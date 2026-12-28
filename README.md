@@ -5,11 +5,11 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 当前状态
 
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
-**0.3.3 · 仿真服务和桌面 GUI 已交付。** 可以编辑已有路网、运行仿真、回放轨迹和比较实验结果。
+**0.3.5 · 仿真服务和桌面 GUI 已交付。** 可以编辑已有路网、运行仿真、回放轨迹和比较实验结果。
 
 - **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧对 108→60→108→90→108 的方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史）；数值等价性未验证。
 - **限速策略**　[原反馈](benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](benchmarks/vsl/strategy_pilot/floor90/REPORT.md)和[峰前短时限速](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)均未稳定胜过固定 108 km/h。短时限速在部分 highM 场景有收益。
-- **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（第二路网验证同样不重调参数）。[多场景强化学习训练复验和画布绘制新路段](TO-TICKETS.md#活跃工单)仍暂停。
+- **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（第二路网验证同样不重调参数）。[多场景强化学习训练复验](TO-TICKETS.md#活跃工单)仍暂停；GUI 拓扑编辑（节点拖拽联动与画布两点新增路段）已在 0.3.5 交付。
 
 > 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存两份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
 
