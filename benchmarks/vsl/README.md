@@ -198,7 +198,7 @@ python benchmarks/vsl/dynamic_response/v2/run.py runs/dynamic_response_v2 --jobs
 python benchmarks/vsl/dynamic_response/v2/run.py runs/dynamic_response_v2 --check
 ~~~
 
-直连协议在同路网、同调度下比较 Java 与 Rust 的多段动态限速（108→60→108→90→108，固定 108 对照，各 600 s、1 s 采样），门禁与判据见预注册；输出目录不复用。需要隐藏 Java 窗口时用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（Windows，见 `benchmarks/experiments/hidden_desktop.py`）。
+直连协议在同路网、同调度下比较 Java 与 Rust 的多段动态限速（108→60→108→90→108，固定 108 对照，各 600 s、1 s 采样），门禁与判据见预注册；输出目录不复用。需要隐藏 Java 窗口时用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（Windows，见 `benchmarks/experiments/hidden_desktop.py`）。`server.py` 与 `hidden_desktop.py` 已包含在 v2 的 `inputs.json` 指纹内（本机 `runs/dynamic_response_v2/inputs.json`），改动会让 v2 `--check` 失配；需改行为时新建版本，不改冻结驱动。
 
 ## 读数
 

@@ -36,7 +36,7 @@
 | 原版抓取 `tools/orig_socket_traj.py`、`tools/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
 | `tools/make_port_variants.py`、`tools/shadow/` | 并行对拍的端口变体 jar／原版插桩工具链（不改 jar 本体） | §7.1 |
 
-在线对拍前先读 `AGENTS.md` §6 的原版 jar 起停规程（第一次 `start` 必失败、换道 NPE 会重置场景、两个调用会断连接）。
+在线对拍前先读 `AGENTS.md` §6 的原版 jar 起停规程（第一次 `start` 必失败、换道 NPE 会重置场景、两个调用会断连接）。Windows 上需要无前台窗口跑原版时，用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（见 `benchmarks/experiments/hidden_desktop.py` 与 `AGENTS.md` §6「原版 Java 隐藏桌面启动」）。
 
 ### 历史复验（诊断探针与守卫）
 
