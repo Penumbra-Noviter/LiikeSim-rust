@@ -344,6 +344,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 按 [ADR-34](reference/adr.md#adr-34) 与冻结预注册，在 highM 独立验证/测试场景上完成正式非训练矩阵（批次 273）。验证胜者为固定 108 km/h；反馈策略（14/17 m/s 滞回）的离线判定为 `no_engineering_benefit`（六场出口损失均超过 2% 护栏，反馈成本亦均高于恒 108）。逐场实测、统计与独立复核见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)，执行记录归 `DEV_LOG.md` 批次 273。结论仅约束本反馈规则、控制权限与测试场景，不训练、不恢复训练、不据此调参。
 
+### 5.8 策略可辨识性小矩阵（2026-12-28）
+
+[highM 两个突增场景](benchmarks/vsl/strategy_identification_v1_1/REPORT.md)中，14/17 m/s 反馈的平均奖励和出口数均低于固定 108。v1.1 是同样本成本复核。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

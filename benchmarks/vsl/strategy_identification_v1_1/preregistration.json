@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "experiment_id": "strategy-identification-v1.1",
+  "status": "preregistered_pilot",
+  "network": "highM",
+  "purpose": "在此前未登记的需求形状上识别固定限速与一条预先指定反馈规则的行为差异，作为恢复 RL 训练前的可辨识性检查。",
+  "scope": {
+    "engine": "rust",
+    "cross_engine": false,
+    "training": false,
+    "default_calibration_change": false,
+    "formal_matrix": false
+  },
+  "timing": {
+    "preheat_s": 180,
+    "max_s": 3600,
+    "window_s": 30,
+    "throughput_edge": 4,
+    "client_seed": 42
+  },
+  "policies": [
+    {"id": "fixed-108", "type": "fixed", "speed_kmh": 108, "role": "reference"},
+    {"id": "fixed-90", "type": "fixed", "speed_kmh": 90, "role": "fixed_control"},
+    {"id": "feedback-14-17", "type": "feedback", "low_ms": 14, "high_ms": 17, "role": "dynamic_candidate"}
+  ],
+  "scenarios": [
+    {
+      "id": "pilot-mainline-rise",
+      "split": "test",
+      "mainline_pct": [100, 120, 100],
+      "ramp_pct": [100, 100, 100],
+      "demand_seed": "27301",
+      "interaction_seed": "37301"
+    },
+    {
+      "id": "pilot-ramp-rise",
+      "split": "test",
+      "mainline_pct": [100, 100, 100],
+      "ramp_pct": [100, 130, 100],
+      "demand_seed": "27302",
+      "interaction_seed": "37302"
+    }
+  ],
+  "metrics": {
+    "primary": "total_cost",
+    "primary_formula": "vehicle_seconds + entry_waiting_vehicle_seconds",
+    "primary_owner": "benchmarks/vsl/trip_analysis.py::summarize_run",
+    "secondary": ["downstream_exit_count", "stop_event_count_sum", "congestion_penalty_sum", "speed_limits_kmh"],
+    "paired_unit": "scenario",
+    "repeat_policy": "one deterministic run per scenario and policy",
+    "negative_evidence": "a candidate is not promoted when it has higher total_cost than fixed-108 on both pilot scenarios or reduces exits on either scenario"
+  },
+  "decision_rules": {
+    "candidate_promoted": "feedback-14-17 has total_cost <= fixed-108 on both scenarios and downstream exits >= fixed-108 on both scenarios",
+    "candidate_rejected": "feedback-14-17 has total_cost > fixed-108 on both scenarios or downstream exits < fixed-108 on either scenario",
+    "inconclusive": "all other outcomes",
+    "training_gate": "RL remains paused for every pilot outcome; only a later preregistered test may reopen T-1058"
+  },
+  "run_contract": {
+    "catalog": "strategy_identification_v1_1/catalog.json",
+    "one_output_directory_per_cell": true,
+    "refuse_overwrite": true,
+    "record_executable_hash": true,
+    "record_network_hash": true,
+    "record_policy_log": true
+  }
+}

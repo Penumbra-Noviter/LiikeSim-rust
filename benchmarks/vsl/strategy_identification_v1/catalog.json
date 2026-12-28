@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "network": "highM",
+  "scenarios": [
+    {
+      "id": "pilot-mainline-rise",
+      "split": "test",
+      "mainline_pct": [100, 120, 100],
+      "ramp_pct": [100, 100, 100],
+      "demand_seed": "27301",
+      "interaction_seed": "37301"
+    },
+    {
+      "id": "pilot-ramp-rise",
+      "split": "test",
+      "mainline_pct": [100, 100, 100],
+      "ramp_pct": [100, 130, 100],
+      "demand_seed": "27302",
+      "interaction_seed": "37302"
+    }
+  ]
+}
