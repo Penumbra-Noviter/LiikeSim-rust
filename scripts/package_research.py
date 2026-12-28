@@ -7,8 +7,30 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-__all__ = ["main"]
+__all__ = ["main", "research_files"]
 _ROOT = Path(__file__).resolve().parents[1]
+_OBSERVER = Path("target/release/examples/vsl_observe.exe")
+
+
+def research_files(root: Path) -> list[str]:
+    """Repository-relative source files shipped in the research kit."""
+    files = ["benchmarks/__init__.py",
+             "networks/ramp_merging_into_the_road_network.xml", "networks/highM.xml",
+             "tools/_spawn.py", "tools/_proof_harness.py", "tools/e2e_restart_smoke.py",
+             "tools/orig_socket_traj.py", "tools/make_port_variants.py",
+             "benchmarks/vsl/dashboard.html",
+             "benchmarks/vsl/plan_defaults.json", "benchmarks/vsl/scenarios/catalog.json",
+             "benchmarks/vsl/scenarios/highM-7.json", "benchmarks/vsl/scenarios/highM-17.json",
+             "benchmarks/vsl/scenarios/preregistered.json"]
+    files.extend(f"benchmarks/model_validation/ramp_cross_engine/preregistration_v{i}.json"
+                 for i in (2, 3, 4))
+    files.extend(f"benchmarks/experiments/{module}.py" for module in (
+        "__init__", "analysis", "cli", "demand", "execution", "formal", "metrics", "observer",
+        "preregistration", "profile", "protocol", "report", "research", "server", "smoke"))
+    files.extend(f"benchmarks/vsl/{module}.py" for module in (
+        "analyze", "compare_engines", "control_policy", "cross_engine", "plan_contract",
+        "policy_runner", "preflight", "run_contract", "scenario_library", "sweep", "task_record"))
+    return sorted(files)
 
 
 def _read_package(out: Path, version: str, product: str, names: list[str]) -> dict[str, bytes]:
@@ -27,20 +49,16 @@ def main() -> None:
     for script in ("package_dist.ps1", "package_gui_dist.ps1"):
         subprocess.run(["pwsh", "-NoProfile", "-File", str(_ROOT / "scripts" / script),
                         "-OutputDirectory", str(out)], check=True, cwd=_ROOT)
+    subprocess.run(["cargo", "build", "--release", "--locked", "--example", "vsl_observe"],
+                   check=True, cwd=_ROOT)
     assets = _read_package(out, version, "gui", [
         "liikesim-gui.exe", "licenses/OFL.txt", "sample/m4_with_dcp.xml", "BUILD_INFO.txt"])
     server = _read_package(out, version, "rs", ["liikesim-rs.exe", "BUILD_INFO.txt"])
     assets["target/release/liikesim-rs.exe"] = server["liikesim-rs.exe"]
     assets["server-build.txt"] = server["BUILD_INFO.txt"]
     assets["使用说明.md"] = (_ROOT / "scripts/research_usage.md").read_bytes()
-    files = ["benchmarks/__init__.py", "networks/ramp_merging_into_the_road_network.xml",
-             "tools/_spawn.py", "tools/orig_socket_traj.py", "tools/make_port_variants.py"]
-    files.extend(f"benchmarks/model_validation/ramp_cross_engine/preregistration_v{i}.json"
-                 for i in (2, 3, 4))
-    files.extend(f"benchmarks/experiments/{module}.py" for module in (
-        "__init__", "analysis", "demand", "execution", "metrics", "observer", "preregistration",
-        "profile", "protocol", "report", "research", "server", "smoke"))
-    assets.update({name: (_ROOT / name).read_bytes() for name in files})
+    assets.update({name: (_ROOT / name).read_bytes() for name in research_files(_ROOT)})
+    assets[_OBSERVER.as_posix()] = (_ROOT / _OBSERVER).read_bytes()
     assets["SHA256SUMS.txt"] = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(assets.items())
     ).encode()

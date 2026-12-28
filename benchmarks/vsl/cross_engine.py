@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -29,8 +30,20 @@ import task_record as tr
 
 __all__ = ["load_plan", "plan_tasks", "run_task", "record_existing", "ensure_jar", "main"]
 PLAN_SCHEMA_VERSION = pc.PLAN_SCHEMA_VERSION
-JAVA = Path(r"D:\Desktop\ai-course\jre\bin\java.exe")
-JAR = Path(r"D:\Desktop\ai-course\simapp-socket.jar")
+
+
+def _resolve_external(env_name: str, sibling: Path, legacy: Path) -> Path:
+    override = os.environ.get(env_name)
+    if override:
+        return Path(override)
+    candidate = ROOT.parent / sibling
+    return candidate if candidate.exists() else legacy
+
+
+JAVA = _resolve_external("LIIKESIM_JAVA", Path("jre") / "bin" / "java.exe",
+                         Path(r"D:\Desktop\ai-course\jre\bin\java.exe"))
+JAR = _resolve_external("LIIKESIM_JAR", Path("simapp-socket.jar"),
+                        Path(r"D:\Desktop\ai-course\simapp-socket.jar"))
 DEFAULT_TIMEOUT = {"java": 5400, "rust": 600}
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

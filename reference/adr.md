@@ -1,4 +1,14 @@
-# 决策记录（ADR-25–ADR-40）（`PROJECT_REFERENCE.md` §6 分卷）
+# 决策记录（ADR-25–ADR-41）（`PROJECT_REFERENCE.md` §6 分卷）
+
+<a id="adr-41"></a>
+
+### ADR-41 研究包接入 highM/训练实验链与外部运行依赖（T-1172）
+
+ADR-40 决定研究包只复用 ramp_merging 快速验证、highM 旧链留在开发工作区。用户要求消除该覆盖缺口：研究包与 GUI 实验面板同时接入 highM 旧实验链（固定限速 `sweep.py`/`analyze.py`/`preflight.py`、固定与反馈策略 `policy_runner.py`、跨引擎 `cross_engine.py`/`compare_engines.py` 及实验 CLI），不再依赖源码工作区。
+
+决定：研究包额外携带上述脚本与契约模块、`plan_defaults.json`、场景文件、canonical `networks/highM.xml` 与同源构建的 `target/release/examples/vsl_observe.exe`；路径默认按包根、同级目录与仓库 canonical 路网解析，外部依赖可用 `LIIKESIM_TRAINER`/`LIIKESIM_TRAINER_PYTHON`/`LIIKESIM_SIMULATOR_DIR`/`LIIKESIM_JAR`/`LIIKESIM_JAVA` 覆盖。Python 3.12、训练程序目录及其 Python 环境、Java jar/JRE 与 numpy 不随包分发，只在包内使用说明注明运行环境依赖与默认同级布局（用户指示：包内注明即可，不单独配置）。GUI 研究面板在研究包（无 `.git`）默认显示 ramp_merging，开发工作区保持 highM 默认。历史动态响应 v2 离线复算与需携带原样本的正式矩阵仍在开发工作区执行。
+
+代价：研究包增加约 1.3 MB 观察器；外部依赖缺失时 highM/训练实验在 preflight 阶段失败并列出具体路径。验收：脱开源码目录解压后，按包内说明放置或指定外部依赖，preflight、单格 highM sweep→replay→analyze 与 GUI 脚本定位通过，ramp_merging 快速实验与归档复核保持通过。
 
 <a id="adr-40"></a>
 
@@ -11,7 +21,7 @@
 研究包复用已注册的 ramp 版本做 Rust 快速验证，highM 旧链保留在开发工作区。验收要求脱离源码目录运行、重读结果、拒绝覆盖和损坏资产。正式矩阵仍须单独授权。
 
 > 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-25–ADR-39 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；**2026-12-28 分卷**：ADR-13–ADR-24 全文移至 `reference/adr-13-24.md`（原编号与标题不变）；本文件保留 ADR-25–ADR-39。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；**2026-12-28 分卷**：ADR-13–ADR-24 全文移至 `reference/adr-13-24.md`（原编号与标题不变）；本文件保留 ADR-25–ADR-41。
 
 ## 6. 决策记录（ADR 摘要）
 

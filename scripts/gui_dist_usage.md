@@ -92,7 +92,7 @@ liikesim-gui 发行版 0.4.0 / crate 0.1.0 / commit <构建提交>
 
 ## 四、常见问题
 
-- **实验任务** 轻量 GUI 包未包含实验脚本。运行 ramp_merging 请使用研究包及 Python 3.12。highM 需要完整开发工作区及外部训练环境，可用 LIIKESIM_EXPERIMENT_ROOT 指向可信仓库绝对路径，LIIKESIM_GUI_PYTHON 指定 Python 解释器。
+- **实验任务** 轻量 GUI 包未包含实验脚本。运行 ramp_merging 请使用研究包及 Python 3.12；highM 实验同样使用研究包，但需按包内使用说明自备同级外部训练程序环境与训练 Python（策略/跨引擎另需 numpy、Java jar/JRE）。开发工作区可用 LIIKESIM_EXPERIMENT_ROOT 指向可信仓库绝对路径，LIIKESIM_GUI_PYTHON 指定 Python 解释器。
 
 - **启动报「读取路网失败」** → `--net` 路径写错或文件不是合法路网 XML；不传 `--net` 时确认包内
   `sample/m4_with_dcp.xml` 仍在原位置。

@@ -370,6 +370,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [120% 短时限速跨引擎对拍](benchmarks/vsl/congestion/flow120/REPORT.md)中，Java 恒 108 与短时组状态门各 5/5 通过；短时组出口均值 238.0 对 245.8，差 −7.8 辆（Welch 95% 区间 [−9.73, −5.87]），预注册判定 `supported` 并达到 −5 辆筛选线；Rust 五对新种子配对差 −1/−1/−8/−7/−7（均值 −4.8）。只验证出口损失方向，不声称幅度等价或策略收益，训练仍暂停。
 
+### 5.11 研究包 highM/训练实验链
+
+研究包与 GUI 实验面板现已接入 highM 固定限速/训练客户端实验链（`sweep.py`/`analyze.py`/`preflight.py`）、固定/反馈策略（`policy_runner.py`）、跨引擎工具与实验 CLI，并携带 canonical `highM.xml` 与 `vsl_observe.exe` 观察器；外部 Python 3.12、训练程序目录/venv38、Java jar/JRE 仅在包内使用说明注明并按同级目录或 `LIIKESIM_*` 环境变量解析，不随包分发。详见 [ADR-41](reference/adr.md#adr-41) 与 [使用说明](scripts/research_usage.md)。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
@@ -400,6 +404,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 | [ADR-37](reference/adr.md#adr-37) | V0.4.0 跨路网实验通用化：profile 解耦、直连协议观测、指标三分级与场景/截断规则（T-1139–T-1145；路线图见 `research/v040-cross-network-experiment-roadmap-2026-12-27.md`） |
 | [ADR-38](reference/adr.md#adr-38) | `ramp_merging` 跨引擎验证预注册 v3：仅将观测窗 180.1→240.1 s 以解除 `fixed-60` 臂 G4 截断（T-1146；需求档位/臂/规则沿用 v2，不重选不调参） |
 | [ADR-40](reference/adr.md#adr-40) | 实验资产与研究发行边界 |
+| [ADR-41](reference/adr.md#adr-41) | 研究包接入 highM/训练实验链与外部运行依赖（T-1172；包内脚本、canonical 路网与观察器随包，外部训练程序/Python/Java 依赖在包内注明） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

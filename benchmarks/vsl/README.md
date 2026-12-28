@@ -6,7 +6,7 @@
 
 [实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr.md#adr-25)
 
-实验设计见 [PLAN.md](PLAN.md)。使用仓库根目录运行，建议 Python 3.12，仿真与重放只依赖仓库已有 Rust 工具链。训练客户端依赖本机配套训练程序和它的 Python 环境，未随本仓库分发。
+实验设计见 [PLAN.md](PLAN.md)。使用仓库根目录运行，建议 Python 3.12，仿真与重放只依赖仓库已有 Rust 工具链。训练客户端依赖本机配套训练程序和它的 Python 环境，未随本仓库分发；研究包已携带本页 highM 脚本、canonical `networks/highM.xml` 与 `vsl_observe.exe`，外部训练程序/Python/Java 按同级目录或 `LIIKESIM_*` 环境变量解析，详见 [研究包使用说明](../../scripts/research_usage.md)。
 
 ## Rust 需求场景库（T-972）
 

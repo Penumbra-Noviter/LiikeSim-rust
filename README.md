@@ -5,7 +5,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 当前状态
 
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
-**0.4.0 · 仿真服务、桌面 GUI 和研究包。** 研究包支持在开发工作区外运行 ramp_merging 单次 Rust 实验、读取归档并复算指标。
+**0.4.0 · 仿真服务、桌面 GUI 和研究包。** 研究包支持在开发工作区外运行 ramp_merging 单次 Rust 实验、读取归档并复算指标；highM 固定限速/训练实验链、策略与跨引擎工具随包提供（外部 Python 3.12、训练程序与 Java 依赖见包内说明）。
 
 - **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧对 108→60→108→90→108 的方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史）；数值等价性未验证。
 - **限速策略**　[原反馈](benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](benchmarks/vsl/strategy_pilot/floor90/REPORT.md)和[峰前短时限速](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)均未稳定胜过固定 108 km/h。短时限速在部分 highM 场景有收益。

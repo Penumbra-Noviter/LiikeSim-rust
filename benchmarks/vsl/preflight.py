@@ -19,8 +19,9 @@ def main() -> int:
         "观察器": sweep.ROOT / "target/release/examples/vsl_observe.exe",
     }
     missing = [f"{name} {path}" for name, path in required.items() if not path.is_file()]
-    if not defaults.DEFAULT_SIMULATOR_DIR.is_dir():
-        missing.append(str(defaults.DEFAULT_SIMULATOR_DIR))
+    simulator_dir = defaults.DEFAULT_SIMULATOR_DIR
+    if not (simulator_dir / "simapp-socket.jar").is_file():
+        missing.append(f"仿真器目录（缺 simapp-socket.jar） {simulator_dir}")
     if missing:
         print("缺少以下依赖\n" + "\n".join(missing), file=sys.stderr)
     return int(bool(missing))

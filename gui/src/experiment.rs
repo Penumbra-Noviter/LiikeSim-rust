@@ -641,7 +641,7 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
     let analyze_script = root.join("benchmarks/vsl/analyze.py");
     if !sweep_script.is_file() || !analyze_script.is_file() {
         return Err(format!(
-            "highM 需要开发工作区，请设置 LIIKESIM_EXPERIMENT_ROOT。缺少 {} / {}",
+            "缺少 highM 实验脚本，请使用完整研究包或设置 LIIKESIM_EXPERIMENT_ROOT。缺少 {} / {}",
             sweep_script.display(),
             analyze_script.display()
         ));

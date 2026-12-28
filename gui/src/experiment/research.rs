@@ -9,6 +9,11 @@ pub(super) struct Panel {
     message: String,
 }
 
+/// Research kit (no `.git`) opens the ramp_merging panel first; a dev workspace keeps highM.
+fn default_ramp_panel(root: &Path) -> bool {
+    !root.join(".git").exists() || !root.join("benchmarks/vsl/sweep.py").is_file()
+}
+
 impl Default for Panel {
     fn default() -> Self {
         let root = repo_root();
@@ -17,7 +22,7 @@ impl Default for Panel {
             .unwrap_or_else(std::env::temp_dir)
             .join("LiikeSim/experiments");
         Self {
-            selected: !root.join("benchmarks/vsl/sweep.py").is_file(),
+            selected: default_ramp_panel(&root),
             version: "v4",
             directory: base
                 .join(format!("attempt-{}", next_attempt_number(&base, 0)))
@@ -118,7 +123,7 @@ impl Panel {
         ui.add_enabled_ui(!busy && self.job.is_none(), |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.selected, true, "ramp_merging 研究包");
-                ui.selectable_value(&mut self.selected, false, "highM 开发工作区");
+                ui.selectable_value(&mut self.selected, false, "highM 实验");
             });
         });
         if !self.selected {
@@ -185,8 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_relative_archive_before_spawn() {
-        assert!(
+    fn default_panel_prefers_ramp_in_research_kit() {
+        assert!(!default_ramp_panel(&repo_root()));
+        let kit = std::env::temp_dir().join(format!("liikesim-kit-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&kit);
+        std::fs::create_dir_all(kit.join("benchmarks/vsl")).unwrap();
+        std::fs::write(kit.join("benchmarks/vsl/sweep.py"), "").unwrap();
+        assert!(default_ramp_panel(&kit));
+        let _ = std::fs::remove_dir_all(&kit);
+    }
+
+    #[test]
+    fn rejects_relative_archive_before_spawn() {        assert!(
             run(Path::new("."), "run", Path::new("data"), "v4", 7200)
                 .unwrap_err()
                 .contains("绝对路径")
