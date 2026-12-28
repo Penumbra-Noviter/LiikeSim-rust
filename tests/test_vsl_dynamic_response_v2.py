@@ -70,12 +70,17 @@ class TestDynamicResponseV2(unittest.TestCase):
             jar, java, cwd, log = d / "a.jar", d / "java.exe", d / "c", d / "s.log"
             for p in (jar, java):
                 p.write_bytes(b"x")
-            hidden = sv.start_server("java", port=7071, cwd=cwd, log_path=log,
-                                     jar=jar, java=java, hidden_desktop=True)
-            self.assertTrue(hidden.hidden_desktop)
             plain = sv.start_server("java", port=7071, cwd=cwd, log_path=log,
                                     jar=jar, java=java)
             self.assertFalse(plain.hidden_desktop)
+            if os.name == "nt":
+                hidden = sv.start_server("java", port=7071, cwd=cwd, log_path=log,
+                                         jar=jar, java=java, hidden_desktop=True)
+                self.assertTrue(hidden.hidden_desktop)
+            else:
+                with self.assertRaises(sv.ServerError):
+                    sv.start_server("java", port=7071, cwd=cwd, log_path=log,
+                                    jar=jar, java=java, hidden_desktop=True)
             exe, net = d / "e.exe", d / "n.xml"
             for p in (exe, net):
                 p.write_bytes(b"x")
