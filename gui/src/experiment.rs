@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use serde_json::{Value, json};
 
+mod research;
+
 const PLAN_DEFAULTS_JSON: &str = include_str!("../../benchmarks/vsl/plan_defaults.json");
 
 /// 整数下/上界（`plan_defaults.json` 的 `{min, max}`）。
@@ -1071,6 +1073,7 @@ fn runner_main(
 
 /// 实验任务面板状态（配置、进度、日志尾巴与后台句柄）。
 pub struct ExperimentPanel {
+    research: research::Panel,
     pub visible: bool,
     pub config: ExperimentConfig,
     pub state: ExperimentState,
@@ -1090,6 +1093,7 @@ pub struct ExperimentPanel {
 impl Default for ExperimentPanel {
     fn default() -> Self {
         Self {
+            research: research::Panel::default(),
             visible: false,
             config: ExperimentConfig::default(),
             state: ExperimentState::Idle,
@@ -1292,6 +1296,9 @@ impl ExperimentPanel {
             .resizable(true)
             .default_width(560.0)
             .show(ctx, |ui| {
+                if self.research.show(ui, self.state.is_active()) {
+                    return;
+                }
                 ui.label("模板：highM / 当前地图（net_path）；场景来自 scenarios/catalog.json");
                 ui.horizontal(|ui| {
                     ui.label("场景");
