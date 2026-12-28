@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1162 | highM 动态限速响应跨引擎 v2（Java n=9、隐藏桌面启动） | 🔄 进行中 | 用户请求 / T-1161 复核 | 实验/VSL |
 | T-1064 | 编辑器画布绘制新路段/几何（T-1063 剩余） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/gui-gap-and-roadmap-2026-12-21.md` | GUI/编辑器 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
@@ -25,6 +24,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 299 | T-1162 | [highM 动态限速响应跨引擎 v2（Java n=9、隐藏桌面启动）](benchmarks/vsl/dynamic_response/v2/REPORT.md) | a9c25aa |
 | 298 | T-1161 | [highM 动态限速响应跨引擎预注册与小矩阵对照](benchmarks/vsl/dynamic_response/REPORT.md) | a53a8d5 |
 | 297 | T-1160 | [合流段局部状态与开环收益识别](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#合流段局部状态) | — |
 | 296 | T-1159 | [干预前交通状态与收益方向分析](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md#干预前能否识别收益) | 1962973 |

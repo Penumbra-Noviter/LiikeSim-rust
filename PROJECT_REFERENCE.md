@@ -356,7 +356,9 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ### 5.9 highM 动态限速响应跨引擎对照（2026-12-28）
 
-[highM 动态限速响应小矩阵](benchmarks/vsl/dynamic_response/REPORT.md)在相同 108→60→108→90→108 序列（600 s，Java 3 次独立重复、Rust 3 个交互种子）上比较两侧响应。协议层与 60 km/h 降档/恢复两侧同向，90 km/h 降档/恢复方向相反，预注册判定为 `conflict`；只约束该序列与该路网，不声称数值等价或策略收益。
+[highM 动态限速响应小矩阵 v1](benchmarks/vsl/dynamic_response/REPORT.md)在相同 108→60→108→90→108 序列（600 s，Java 3 次独立重复、Rust 3 个交互种子）上比较两侧响应；协议层与 60 km/h 降档/恢复两侧同向，90 km/h 段方向相反，预注册判定为 `conflict`。
+
+[v2 复核](benchmarks/vsl/dynamic_response/v2/REPORT.md)将 Java 独立重复增至 9（并从隔离隐藏桌面启动避免前台窗口；其余门禁、观测与判据不变），24 格全部通过，两侧均满足降档、恢复与 D60 < D90 < 0 排序条件，判定为 `supported`。结论只表示该序列的方向/排序/恢复一致，不表示数值等价或策略收益；v1 的 `conflict` 保留历史。
 
 ## 6. 决策记录（ADR 摘要）
 

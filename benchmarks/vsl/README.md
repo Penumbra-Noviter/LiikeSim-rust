@@ -186,16 +186,19 @@ python benchmarks/vsl/repeat_stats.py runs/vsl209/comparison/cross_windows.csv -
   原版 RSU 在首个仿真步之后才激活，探针先走一步再设初速——否则 `setRsuSpeedLimit`
   会返回“RSU does not exist or is inactive”。
 
-## 动态限速响应跨引擎对照（T-1161）
+## 动态限速响应跨引擎对照（T-1161 / T-1162）
 
-[预注册](dynamic_response/PREREGISTRATION.md) · [报告](dynamic_response/REPORT.md) · [驱动](dynamic_response/run.py)
+- **v1**：[预注册](dynamic_response/PREREGISTRATION.md) · [报告](dynamic_response/REPORT.md) · [驱动](dynamic_response/run.py)（Java n=3，`conflict`）
+- **v2**：[预注册](dynamic_response/v2/PREREGISTRATION.md) · [报告](dynamic_response/v2/REPORT.md) · [驱动](dynamic_response/v2/run.py)（Java n=9，`supported`；Java 经隔离隐藏桌面启动，不弹前台窗口）
 
 ~~~powershell
 python benchmarks/vsl/dynamic_response/run.py runs/dynamic_response_v1 --jobs 3
 python benchmarks/vsl/dynamic_response/run.py runs/dynamic_response_v1 --check
+python benchmarks/vsl/dynamic_response/v2/run.py runs/dynamic_response_v2 --jobs 3
+python benchmarks/vsl/dynamic_response/v2/run.py runs/dynamic_response_v2 --check
 ~~~
 
-直连协议在同路网、同调度下比较 Java 与 Rust 的多段动态限速（108→60→108→90→108，固定 108 对照，各 600 s、1 s 采样），门禁与判据见预注册；输出目录不复用。
+直连协议在同路网、同调度下比较 Java 与 Rust 的多段动态限速（108→60→108→90→108，固定 108 对照，各 600 s、1 s 采样），门禁与判据见预注册；输出目录不复用。需要隐藏 Java 窗口时用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（Windows，见 `benchmarks/experiments/hidden_desktop.py`）。
 
 ## 读数
 

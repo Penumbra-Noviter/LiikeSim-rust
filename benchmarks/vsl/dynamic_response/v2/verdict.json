@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "highm-dynamic-vsl-response-v2",
+  "verdict": "supported",
+  "gates_ok": true,
+  "errors_by_run": {},
+  "conflict_effects": [],
+  "engine_criteria": {
+    "java": {
+      "drop60": true,
+      "drop90": true,
+      "recovery60": true,
+      "recovery90": true,
+      "order": true,
+      "all_pass": true
+    },
+    "rust": {
+      "drop60": true,
+      "drop90": true,
+      "recovery60": true,
+      "recovery90": true,
+      "order": true,
+      "all_pass": true
+    }
+  },
+  "effects": [
+    {
+      "engine": "java",
+      "d60_kmh": -14.442859551609189,
+      "d90_kmh": -3.098084804510293,
+      "r60_kmh": 13.628483851135156,
+      "r90_kmh": 3.3786041706773613,
+      "drop60": true,
+      "drop90": true,
+      "recovery60": true,
+      "recovery90": true,
+      "order": true,
+      "all_pass": true
+    },
+    {
+      "engine": "rust",
+      "d60_kmh": -20.362364581349226,
+      "d90_kmh": -7.425026618095785,
+      "r60_kmh": 5.4321511348164035,
+      "r90_kmh": 10.970450436374009,
+      "drop60": true,
+      "drop90": true,
+      "recovery60": true,
+      "recovery90": true,
+      "order": true,
+      "all_pass": true
+    }
+  ]
+}
