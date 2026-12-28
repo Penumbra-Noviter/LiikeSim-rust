@@ -7,8 +7,8 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
 **0.3.3 · 仿真服务和桌面 GUI 已交付。** 可以编辑已有路网、运行仿真、回放轨迹和比较实验结果。
 
-- **验证进展**　目前仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。在[六个测试场景](benchmarks/vsl/FORMAL_RESULTS.md)中，采用反馈限速的总成本均高于固定限速 108 km/h 的方案。
-- **下一步建议**　第二张路网 `ramp_merging` 的[轨迹已可复现](benchmarks/model_validation/REPORT.md)。V0.4.0 [跨路网实验通用化](research/v040-cross-network-experiment-roadmap-2026-12-27.md)（[ADR-37](reference/adr.md#adr-37)）已实现；[v2 预注册](benchmarks/model_validation/ramp_cross_engine/preregistration_v2.json) 正式矩阵（T-1145）判 `verdict=invalid`（`d_critical×fixed-60` 期末未清空，[报告](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT.md)）；[v3 预注册](benchmarks/model_validation/ramp_cross_engine/preregistration_v3.json)（[ADR-38](reference/adr.md#adr-38)）将观测窗延至 240.1 s，正式矩阵（T-1147）109/109 有效、G1–G8 全过、判 `verdict=partial`（`d_low` 方向/排序全匹配；`d_critical`/`d_high` 的 108/90 对未分辨；[报告](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V3.md)）；[v4 预注册](benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json)（[ADR-39](reference/adr.md#adr-39)）将 Java 独立重复 9→49；正式矩阵（T-1149）469/469 有效、G1–G8 全过、判 `verdict=supported`（三需求方向/排序全部匹配；[报告](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)）；仅表示方向/排序一致，不表示数值等价或 7 项轨迹验收。
+- **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。
+- **限速策略**　[highM 正式实验](benchmarks/vsl/FORMAL_RESULTS.md)与[双路网小矩阵](benchmarks/vsl/strategy_pilot/REPORT.md)均未发现 14/17 m/s 反馈规则相对固定 108 km/h 的稳定收益。
 - **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（第二路网验证同样不重调参数）。[多场景强化学习训练复验和画布绘制新路段](TO-TICKETS.md#活跃工单)仍暂停。
 
 > 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存两份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。

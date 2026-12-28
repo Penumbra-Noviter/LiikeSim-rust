@@ -348,6 +348,8 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [highM 两个突增场景](benchmarks/vsl/strategy_identification_v1_1/REPORT.md)中，14/17 m/s 反馈的平均奖励和出口数均低于固定 108。v1.1 是同样本成本复核。
 
+[双路网小矩阵 v2](benchmarks/vsl/strategy_pilot/REPORT.md) 用新种子和合流段实际均速检验同一反馈规则。highM 三档均无候选收益。ramp_merging 低档未激活，临界和高档证据不足。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39（2026-12-28 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
