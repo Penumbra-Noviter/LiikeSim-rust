@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import sys
 import tempfile
@@ -28,11 +29,28 @@ class ResearchKitTest(unittest.TestCase):
             "benchmarks/vsl/control_policy.py", "benchmarks/vsl/policy_runner.py",
             "benchmarks/vsl/cross_engine.py", "benchmarks/vsl/compare_engines.py",
             "benchmarks/experiments/cli.py", "benchmarks/experiments/formal.py",
+            "benchmarks/experiments/hidden_desktop.py",
             "tools/e2e_restart_smoke.py", "tools/_proof_harness.py",
             "networks/highM.xml",
         }
         self.assertLessEqual(required, set(files))
         self.assertEqual([name for name in files if not (ROOT / name).is_file()], [])
+
+    def test_packaged_relative_imports_resolve(self) -> None:
+        files = set(research_files(ROOT))
+        missing = []
+        for name in sorted(files):
+            path = ROOT / name
+            if path.suffix != ".py":
+                continue
+            package = Path(name).parent.as_posix()
+            tree = ast.parse(path.read_text(encoding="utf8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+                    target = f"{package}/{node.module.replace('.', '/')}.py"
+                    if target not in files:
+                        missing.append(target)
+        self.assertEqual(missing, [])
 
     def test_runtime_defaults_use_canonical_network_and_env_override(self) -> None:
         self.assertEqual(smoke.DEFAULT_NET, ROOT / "networks" / "highM.xml")

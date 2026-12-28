@@ -25,8 +25,9 @@ def research_files(root: Path) -> list[str]:
     files.extend(f"benchmarks/model_validation/ramp_cross_engine/preregistration_v{i}.json"
                  for i in (2, 3, 4))
     files.extend(f"benchmarks/experiments/{module}.py" for module in (
-        "__init__", "analysis", "cli", "demand", "execution", "formal", "metrics", "observer",
-        "preregistration", "profile", "protocol", "report", "research", "server", "smoke"))
+        "__init__", "analysis", "cli", "demand", "execution", "formal", "hidden_desktop",
+        "metrics", "observer", "preregistration", "profile", "protocol", "report", "research",
+        "server", "smoke"))
     files.extend(f"benchmarks/vsl/{module}.py" for module in (
         "analyze", "compare_engines", "control_policy", "cross_engine", "plan_contract",
         "policy_runner", "preflight", "run_contract", "scenario_library", "sweep", "task_record"))
