@@ -231,6 +231,8 @@ impl RoadEditor {
                 self.session = Some(session);
                 self.save_preview = None;
                 self.pending_discard = None;
+                self.canvas_route_start = None;
+                self.canvas_route_mode = false;
                 self.reset_drag(DragSlot::Geometry);
                 self.reset_drag(DragSlot::CarRouteMarker);
                 self.close_intent = None;

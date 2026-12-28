@@ -969,6 +969,112 @@ mod tests {
     }
 
     #[test]
+    fn canvas_right_click_two_points_adds_route_with_world_coords_and_saves() {
+        let mut fx = EpochFixture::new("canvas_add_route");
+        fx.editor.set_canvas_route_add(true);
+        assert_eq!(fx.editor.canvas_right_click(), CanvasRightClick::AddRoute);
+        let start = fx.screen([20.0, 5.0]);
+        let end = fx.screen([80.0, -5.0]);
+        // 第一次右键只记录起点：不建路段、不压撤销、不记历史。
+        fx.handle(right_click(Some(start)));
+        assert!(
+            fx.editor.message.as_deref().is_some_and(|m| m.contains("起点")),
+            "{:?}",
+            fx.editor.message
+        );
+        assert!(!fx.editor.can_undo(), "记录起点不压撤销");
+        assert!(fx.editor.history().is_empty(), "记录起点不记历史");
+        // 第二次右键按世界坐标（非屏幕像素）提交两点折线。
+        fx.handle(right_click(Some(end)));
+        assert!(fx.editor.error.is_none(), "{:?}", fx.editor.error);
+        assert_eq!(fx.editor.history().first().map(String::as_str), Some("新增路段"));
+        // 撤销/重做各一步，保存后磁盘随之更新。
+        assert!(!fx.editor.diff_lines().is_empty(), "新增路段应在差异中可见");
+        assert!(fx.editor.undo(), "新增路段应可撤销");
+        assert!(fx.editor.diff_lines().is_empty(), "撤销回到基线无差异");
+        assert!(fx.editor.redo(), "撤销后可重做");
+        assert!(!fx.editor.diff_lines().is_empty(), "重做恢复新增路段");
+        fx.editor.save().expect("画布新增路段应保存");
+        assert!(fx.editor.diff_lines().is_empty(), "保存后基线刷新");
+        let saved =
+            liikesim_rs::network_edit::NetworkEditModel::from_file(&fx.path).expect("保存后可重载");
+        let route = saved
+            .routes()
+            .iter()
+            .find(|r| r.road_no == 3)
+            .expect("应新增 3 号路段");
+        assert_eq!(route.geom.len(), 2);
+        assert!(
+            (route.geom[0].x - 20.0).abs() < 1e-6
+                && (route.geom[0].y - 5.0).abs() < 1e-6
+                && route.geom[0].z == 0.0,
+            "{:?}",
+            route.geom
+        );
+        assert!(
+            (route.geom[1].x - 80.0).abs() < 1e-6
+                && (route.geom[1].y + 5.0).abs() < 1e-6
+                && route.geom[1].z == 0.0,
+            "{:?}",
+            route.geom
+        );
+    }
+
+    #[test]
+    fn canvas_right_click_route_add_takes_priority_over_other_tools() {
+        let mut fx = EpochFixture::new("canvas_route_priority");
+        fx.editor.set_canvas_route_add(true);
+        fx.editor.set_car_route_picking(true);
+        fx.editor.set_car_route_marker_edit(true);
+        fx.editor.set_canvas_rsu_add(true);
+        let marker = fx.screen([11.0, 0.0]);
+        let end = fx.screen([60.0, 0.0]);
+        assert_eq!(fx.editor.canvas_right_click(), CanvasRightClick::AddRoute);
+        fx.handle(right_click(Some(marker)));
+        fx.handle(right_click(Some(end)));
+        let state = fx.editor.canvas_car_route_state().unwrap();
+        assert_eq!(state.car_routes.len(), 1, "画布新增路段优先：不得选线或删标记");
+        assert_eq!(state.static_routes[0].len(), 1, "既有静态路径不变");
+        assert_eq!(fx.editor.history().first().map(String::as_str), Some("新增路段"));
+        assert!(
+            !fx.editor.diff_lines().iter().any(|l| l.contains("RSU 新增")),
+            "{:?}",
+            fx.editor.diff_lines()
+        );
+        // 关闭画布新增路段后，右键回到既有优先级：画布选线优先于标记删除与新增 RSU。
+        fx.editor.set_canvas_route_add(false);
+        fx.handle(right_click(Some(marker)));
+        assert_eq!(
+            fx.editor.canvas_car_route_state().unwrap().car_routes.len(),
+            2,
+            "关闭后右键应回到画布选线"
+        );
+    }
+
+    #[test]
+    fn canvas_right_click_route_add_rejects_foreign_net() {
+        let mut fx = EpochFixture::new("canvas_route_src_a");
+        let other = temp_network("canvas_route_src_b", EPOCH_XML);
+        fx.editor.open_path(&other).unwrap();
+        fx.editor.set_canvas_route_add(true);
+        let start = fx.screen([20.0, 5.0]);
+        let end = fx.screen([80.0, -5.0]);
+        let expected = "编辑中的路网与当前查看路网不同，无法画布交互；请先保存/另存为并重新载入";
+        fx.handle(right_click(Some(start)));
+        assert_eq!(fx.editor.error.as_deref(), Some(expected));
+        fx.handle(right_click(Some(end)));
+        assert_eq!(fx.editor.error.as_deref(), Some(expected));
+        assert!(!fx.editor.can_undo(), "异源拒绝不得压撤销");
+        assert!(fx.editor.history().is_empty(), "异源拒绝不得记历史");
+        assert!(
+            !fx.editor.diff_lines().iter().any(|l| l.contains("新增路段")),
+            "{:?}",
+            fx.editor.diff_lines()
+        );
+        let _ = std::fs::remove_file(other);
+    }
+
+    #[test]
     fn box_select_picks_sorted_nodes_without_undo() {
         let mut fx = EpochFixture::new("box_select");
         fx.editor.set_node_edit_for_test(true);

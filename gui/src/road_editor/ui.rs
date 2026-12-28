@@ -136,6 +136,8 @@ impl RoadEditor {
         let mut geometry_error: Option<String> = None;
         let can_undo = self.can_undo();
         let can_redo = self.can_redo();
+        let mut canvas_route_add = self.canvas_route_add_enabled();
+        let mut canvas_route_add_changed = false;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(!modal_open && can_undo, egui::Button::new("撤销"))
@@ -206,6 +208,19 @@ impl RoadEditor {
             ui.separator();
             ui.label("路段（路由）");
             ui.small("路段宽度 = 该路段各车道宽度之和（保存时按车道同步）；车道数用「＋/－」外侧增减");
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(&mut canvas_route_add, "画布新增路段（右键两点）")
+                    .changed()
+                {
+                    canvas_route_add_changed = true;
+                }
+                ui.small(if canvas_route_add {
+                    "右键画布记录起点，再右键终点提交两点路段；优先于画布选线/标记删除/新增 RSU"
+                } else {
+                    "画布新增路段未启用"
+                });
+            });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut session.lane_mode_inner, "内侧调整（laneNo 1 侧）");
                 ui.small(if session.lane_mode_inner {
@@ -1046,6 +1061,9 @@ impl RoadEditor {
                 });
             });
 
+        if canvas_route_add_changed {
+            self.set_canvas_route_add(canvas_route_add);
+        }
         if draft_table_changed {
             if let Some(session) = self.session.as_mut() {
                 session.draft_dirty = true;

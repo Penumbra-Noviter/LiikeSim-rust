@@ -3736,7 +3736,7 @@ fn parse_f64(s: &str, label: &str) -> Result<f64, String> {
 
 /// 画布右键的动作优先级（TD-249）。
 ///
-/// 优先级即语义：① 画布选线（右键创建起点/终点）② 标记删除 ③ 新增 RSU。
+/// 优先级即语义：① 画布新增路段 ② 画布选线（右键创建起点/终点）③ 标记删除 ④ 新增 RSU。
 /// 判定收在 [`RoadEditor::canvas_right_click`]，`canvas_interaction.rs` 只按返回的动作执行拾取，
 /// 不再自己拼「是否同源 / 哪个开关优先」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3856,6 +3856,7 @@ impl RoadEditor {
                 self.pending_discard = None;
                 self.pending_route_delete = None;
                 self.canvas_route_start = None;
+                self.canvas_route_mode = false;
                 self.reset_drags();
                 self.new_route = RouteCreateForm::default();
                 if let Some(session) = self.session.as_ref() {
@@ -4848,7 +4849,7 @@ impl RoadEditor {
 
     /// 画布右键的动作优先级（TD-249）：准入与优先级由编辑器单点判定。
     ///
-    /// 顺序：画布选线 > 标记删除 > 新增 RSU；编辑器不可见时一律 `None`。
+    /// 顺序：画布新增路段 > 画布选线 > 标记删除 > 新增 RSU；编辑器不可见时一律 `None`。
     /// 两个开关同时开启时返回 [`CanvasRightClick::RemoveMarkerThenAddRsu`]——「标记未命中 ⇒
     /// 回落新增 RSU」也是优先级的一部分，调用方不再自己查开关（review-187）。
     pub fn canvas_right_click(&self) -> CanvasRightClick {
@@ -4874,6 +4875,11 @@ impl RoadEditor {
 
     /// 画布新增路段的一次落点。第一次记录起点，第二次以两点折线提交新增。
     pub fn canvas_add_route_point(&mut self, x: f64, y: f64) -> Result<Option<i32>, String> {
+        if self.session.is_none() {
+            let err = "尚未打开路网".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
         if !self.canvas_route_mode {
             let err = "画布新增路段未启用".to_string();
             self.error = Some(err.clone());
@@ -4922,24 +4928,20 @@ impl RoadEditor {
         Ok(None)
     }
 
-    /// 开启/关闭画布两点新增路段。关闭时丢弃未完成的起点。
+    /// 开启/关闭画布两点新增路段；无会话时为空操作。关闭时丢弃未完成的起点。
     pub fn set_canvas_route_add(&mut self, enabled: bool) {
         self.canvas_route_start = None;
-        self.canvas_route_mode = enabled;
-        if let Some(session) = self.session.as_ref() {
-            if !enabled {
-                self.message = None;
-            } else if session.model.routes().is_empty() {
-                self.message = Some("画布新增路段：右键点击起点，再右键点击终点".into());
-            } else {
-                self.message = Some("画布新增路段：右键点击起点，再右键点击终点".into());
-            }
+        if self.session.is_none() {
+            self.canvas_route_mode = false;
+            return;
         }
+        self.canvas_route_mode = enabled;
+        self.message = enabled.then(|| "画布新增路段：右键点击起点，再右键点击终点".to_string());
     }
 
-    /// 画布两点新增路段是否启用。
+    /// 画布两点新增路段是否启用（默认关闭）。
     pub fn canvas_route_add_enabled(&self) -> bool {
-        self.canvas_route_start.is_some() || self.session.is_some() && self.canvas_route_mode
+        self.session.is_some() && self.canvas_route_mode
     }
 
     /// 当前车辆路径画布状态（供画布叠加层与状态提示）。
@@ -8541,14 +8543,18 @@ mod tests {
         let mut ed = RoadEditor::default();
         assert!(!ed.car_route_marker_edit_enabled(), "无会话默认关闭");
         assert!(!ed.canvas_rsu_add_enabled(), "无会话默认关闭");
+        assert!(!ed.canvas_route_add_enabled(), "无会话默认关闭画布新增路段");
         ed.open_path(&p).unwrap();
         assert!(!ed.car_route_marker_edit_enabled(), "新会话默认关闭标记编辑");
         assert!(!ed.canvas_rsu_add_enabled(), "新会话默认关闭画布新增 RSU");
+        assert!(!ed.canvas_route_add_enabled(), "新会话默认关闭画布新增路段");
         let before = ed.session.as_ref().unwrap().snapshot().to_json();
         ed.set_car_route_marker_edit(true);
         ed.set_canvas_rsu_add(true);
+        ed.set_canvas_route_add(true);
         assert!(ed.car_route_marker_edit_enabled());
         assert!(ed.canvas_rsu_add_enabled());
+        assert!(ed.canvas_route_add_enabled());
         let after = ed.session.as_ref().unwrap().snapshot().to_json();
         assert_eq!(before, after, "UI 开关不进撤销/持久化快照");
         // 三个画布开关彼此独立：关标记编辑不关画布选线与右键新增 RSU。
@@ -8561,11 +8567,14 @@ mod tests {
         let mut empty = RoadEditor::default();
         empty.set_car_route_marker_edit(true);
         empty.set_canvas_rsu_add(true);
+        empty.set_canvas_route_add(true);
         assert!(!empty.car_route_marker_edit_enabled());
         assert!(!empty.canvas_rsu_add_enabled());
-        // 持久化恢复（restored 构造）后两个开关回到默认关闭。
+        assert!(!empty.canvas_route_add_enabled());
+        // 持久化恢复（restored 构造）后各开关回到默认关闭。
         ed.set_car_route_marker_edit(true);
         ed.set_canvas_rsu_add(true);
+        ed.set_canvas_route_add(true);
         let session_file = temp_file_with("canvas_toggles_session", "");
         ed.persist_to(&session_file).expect("写会话快照");
         let mut restored = RoadEditor::default();
@@ -8580,6 +8589,10 @@ mod tests {
         assert!(
             !restored.canvas_rsu_add_enabled(),
             "恢复会话不保留右键新增 RSU 开关"
+        );
+        assert!(
+            !restored.canvas_route_add_enabled(),
+            "恢复会话不保留画布新增路段开关"
         );
         let _ = std::fs::remove_file(p);
         let _ = std::fs::remove_file(session_file);
@@ -9011,7 +9024,21 @@ mod tests {
         assert_eq!(
             ed.canvas_right_click(),
             CanvasRightClick::PickCarRoute,
-            "画布选线优先级最高"
+            "画布选线优先于标记删除与新增 RSU"
+        );
+        ed.set_car_route_marker_edit(true);
+        ed.set_canvas_rsu_add(true);
+        ed.set_canvas_route_add(true);
+        assert_eq!(
+            ed.canvas_right_click(),
+            CanvasRightClick::AddRoute,
+            "画布新增路段优先级最高"
+        );
+        ed.set_canvas_route_add(false);
+        assert_eq!(
+            ed.canvas_right_click(),
+            CanvasRightClick::PickCarRoute,
+            "关闭画布新增路段后回到画布选线"
         );
         ed.visible = false;
         assert_eq!(
