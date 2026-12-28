@@ -2,6 +2,7 @@
 
 2026-12-24 · [已知差异 #7](../reference/known-differences-1-20.md) · 研究候选 TD-268，**已立项**：
 [ADR-30](../reference/adr.md#adr-30) / T-995～T-998（批次 224；T-995+T-996 第一切片、T-997 下行 VSL、T-998 对拍均完成，批次 226）。
+2026-12-29：M4 范围已收口（ADR-42 / T-1176：路由/单播/MAP/编码不实现，OLSR 控制帧上界实测影响小不建模）；M5 范围拆为 T-1177–T-1179。
 
 立项参考可直接读[工作量与性能预算](#budget)、[实测依据](#measurements)和[分阶段方案](#stages)。
 
@@ -155,6 +156,21 @@ Full 用于全协议栈对照。各模式共用 BSM 和 VSL 应用接口。是�
 
 M5 的测量从 M1 开始，完整模式验收依赖 M4。若首轮研究只关心功率对观测的影响，
 可在 M2 结束时先评审结果。若误差随车流密度增大，优先用 M3 的竞争与干扰实验验证归因。
+
+## M4/M5 范围决策（2026-12-29 / ADR-42 / T-1176）
+
+- **M4 不实现 OLSR 路由/静态路由/单播转发/MAP/ASN.1 编码**：原版运行期这些路径零调用方
+  （`ApplicationLayer.sendUnicastMessage`、`MAPMessage.sendMAPMessage` 无人调用，`StaticRoutingProtocol` 无实例化），
+  BSM/VSL 都走 `broadcastPacket` 且 `finalDest == null`；`BasicSafetyMessage` 只建对象不调用 `encode`，
+  帧长由固定模拟大小 214 字节（本实现 `BSM_FRAME_BITS` 1872 bit）与 VSL 文本长度决定，现有 `phy_mac` 已对齐。
+- **OLSR 控制帧不建模**：原版每个 OBU/RSU 启动 OLSR，周期广播 HELLO（2 s）与 TC（1 s，双向邻居门控），
+  载荷 0 字节 ⇒ 160 bit 广播 DATA 帧，是唯一会占用共享信道的运行期动作；邻居表/路由表仅 GUI 画线读取，
+  socket/训练观测不读。临时原型按上界（每节点无条件 HELLO 2 s + TC 1 s）实测：highM 30 s 接收 302→296
+  （−1.99% 相对）、300 s 7267→7305（+0.52% 相对），符号相反、无系统损失（方法与原始统计见
+  [`benchmarks/wireless/REPORT.md`](../benchmarks/wireless/REPORT.md) 的 T-1176 节）。
+- **M5 范围**：T-1177 跨引擎对拍（Java vs Rust `ideal`/`phy`/`phy_mac`，highM 300 s 分箱与到达时延）、
+  T-1178 观测/策略/奖励影响（同一观测编码器与固定/反馈策略比较字段缺失、动作分歧与闭环配对奖励）、
+  T-1179 性能基线与优化边界（30/300/600/3600 s 墙钟、内存、事件量）。均不改默认 `ideal` 模式与 G1。
 
 ## 实测结果（T-998，批次 225，2026-12-24）
 

@@ -1,4 +1,38 @@
-# 决策记录（ADR-25–ADR-41）（`PROJECT_REFERENCE.md` §6 分卷）
+# 决策记录（ADR-25–ADR-42）（`PROJECT_REFERENCE.md` §6 分卷）
+
+<a id="adr-42"></a>
+
+### ADR-42：无线 M4 范围收口与 M5 验收范围（T-1176，批次 313，2026-12-29）
+
+**背景**：ADR-30/31 已交付 M1–M3（`ideal` 默认、`phy`、`phy_mac`），M4（OLSR、静态路由、完整 V2X 消息与编码）和 M5（联合对拍、性能优化、训练与评价验证）尚未立项。wireless-gap 调研按原版全协议栈估算 M4 的 OLSR/路由 6–12 人日、消息/编码 4–10 人日。本票先回答「OLSR/路由是否真的需要」。
+
+**源码事实（`<RS>\decompiled` CFR 树）**
+- **单播/路由无消费者**：`ApplicationLayer.sendUnicastMessage`（`ApplicationLayer.java:52`）与 `MAPMessage.sendMAPMessage`（`MAPMessage.java:85`）在整个 `com/nj/simapp` 树中零调用方；`NetworkLayer.sendPacket`（`NetworkLayer.java:59`，唯一走路由查表）只被 `sendUnicastMessage` 调用；`StaticRoutingProtocol` 仅被 import/`instanceof`，无 `new` 实例化；运行期 BSM（`BSMMessage.java:99-104` → `ApplicationLayer.broadcastSafetyMessage`）与 RSU VSL（`RSUAppLayer.java:122-131`）均为 `NetworkLayer.broadcastPacket`（`finalDest == null`），不查路由、不转发。
+- **ASN.1 编码不执行**：`BSMMessage` 构造 `BasicSafetyMessage` 对象但只提供 `getAsn1Bsm` 访问器，树内无 `encode` 调用；实际只按固定模拟大小 `40 + 54 + 120 = 214` 字节计入帧长（`MacLayer.estimateSize` ⇒ 1872 bit；本实现 `BSM_FRAME_BITS` 同值）。VSL 文本走 `AppDataPayload(sender, msg, time)` ⇒ `msg.getBytes().length + 54`，忽略 `broadcastSafetyMessage` 的 `packetSize=200` 实参；本实现 `vsl_frame_bits` 同口径。M4 不改帧长与消息字段。
+- **OLSR 控制帧是运行期唯一实际无线动作**：`NodeV2XRegistry.syncFromDirector`（`:34,46`）给每个 OBU/RSU 装配 `new OLSRRoutingProtocol(node)`；`NodeV2X.activate`（`:152`）启动协议（`isRunning` 守卫下只启动一次）。`OLSRRoutingProtocol` 周期广播 HELLO（2.0 s，`:42,81`）与 TC（1.0 s，`:43,124`；仅当存在至少一个双向邻居时发送，`:131-137`；邻居变化即时补发 TC，`:315-319`），`OlsrPayload` 无 simulatedSize ⇒ 载荷 0 字节 ⇒ `MacLayer.estimateSize` 得 **160 bit** 广播 DATA 帧；与 BSM/VSL 共用 MAC 队列和共享信道。邻居表/MPR/路由表/ETX 仅被 GUI `SimulationPanel.drawConnections` 读取（`SimulationPanel.java:75-80`），socket 与训练观测均不读取；`NetworkLayer.getNeighbors` 无调用方。
+- **测试与线缆面**：Rust 现有 `phy_mac`（M3）的 BSM 帧 1872 bit、VSL 帧 `vsl_frame_bits`、网络层 `(src, seq)` 去重与 RSU/OBU 应用语义与上述原版广播路径一致，本决策不需要改代码。
+
+**OLSR 控制帧上界实测**（临时原型：每个 OBU/RSU 在激活时刻起无条件每 2 s HELLO、每 1 s TC 各入队一条 160 bit 广播帧；真实 TC 受双向邻居门控，故这是上界；原型已还原、未入库；方法见 `benchmarks/wireless/REPORT.md` 的 T-1176 节）
+- highM 30 s（默认无线种子）：attempts 2336 不变；enqueued 2336→2761（+18.2% 帧量）；RSU BSM 接收 302→296（**−1.99% 相对**，接受率 0.129281→0.126712）。
+- highM 300 s：attempts 53409 不变；enqueued 53527→62197（+16.2%）；接收 7267→7305（**+0.52% 相对**，接受率 0.136063→0.136775）。
+- 两时长符号相反、幅度 ≤2%，且原型还包含固定的 RNG 流位移（退避/衰落抽样序列随新增帧改变）⇒ 无系统性损失证据；`lastEventTimeSeconds` 也因只增少量同网格事件而无量级变化（MAC tick 已每节点 0.01 s 推进事件时钟）。
+- 同机 300 s Rust 三模式：`ideal` 0.524 / 0 μs；`phy` 0.1603 / 312 μs；`phy_mac` 0.1361 / 4249 μs（T-998 Java base 300 s 3 次合并 0.1301 / 4.19 ms，仅作量级参照，正式跨引擎对照属 M5a）。
+
+**可选方案**
+1. 完整复刻 M4：实现 OLSR 路由表/MPR/Dijkstra、静态路由、单播转发、MAP、ASN.1 编码——主要路径零调用方、无任何 socket/训练可观测消费，成本 10–22 人日仅换来死代码与额外事件开销。
+2. 最小 M4：只为 OLSR 控制帧建模（160 bit HELLO/TC + 双向邻居门控）——上界实测信道效果 ≤2% 且符号不定；需新增邻居表/平滑 RSSI/门控状态与定时事件，收益与行为差异不成比例。
+3. **收口 M4：不实现 OLSR/路由/编码；M5 按三项范围立项，先做跨引擎对拍与性能基线**（本 ADR 选择）。
+
+**最终选择**：方案 3。
+- **M4 关闭**：不实现 OLSR 路由表/MPR/邻居状态机、静态路由、单播/转发、MAP、ASN.1 编解码、OLSR 控制帧；现有 `phy_mac` 的 BSM/VSL 帧长与字段口径经本票核对无需改动。不新增 `LS_*`，默认 `ideal`、G1 与 `phy_mac` 输出不变。残余近似登记到已知差异 #7 与 wireless-gap 调研。
+- **M5 范围**（拆票 `T-1177`–`T-1179`，均不改变默认模式）：
+  - **M5a 跨引擎对拍（T-1177）**：highM 300 s、10 m 箱、默认种子；Java 独立重复运行（RNG 不可播种，沿用 T-998 的独立重复口径），Rust 确定性跑 `ideal`/`phy`/`phy_mac`；报告分箱接受率、到达时延、合并值与缓存/过期检查；描述性对照，不设「数值接近即通过」的任意阈值，不改参数来贴曲线。
+  - **M5b 观测/策略/奖励影响（T-1178）**：把各模式收到的 BSM 交给同一观测编码器与固定/反馈策略（复用训练程序 `LiikesimEnv`/`policy_runner.py` 口径），比较字段缺失率、观测差异与动作分歧；闭环奖励另做同种子配对实验；不得把开环观测差异直接归因为奖励变化。
+  - **M5c 性能基线与优化边界（T-1179）**：测 `ideal`/`phy`/`phy_mac` 在 highM 30/300/600/3600 s 的墙钟、峰值内存与事件/帧量（记录 commit 与二进制摘要）；现有基线：30 s 0.165 s、300 s 6.97 s（`phy_mac`，本机单次）。先评估是否需在 M5b 全回合前优化；任何优化须保持模式语义/种子可复现，破坏既有 fixture 读数的行为改动另立 ADR。
+
+**代价与边界**：M4 残余为「OLSR 控制帧不建模」——理论上共享信道竞争/NAV/干扰与 `lastEventTimeSeconds` 微序可能不同，上界实测 ≤2% 相对且无系统方向；训练/评估若要逐包对齐 Java 仍需先证伪此项。M5a 仍是描述性对照，`supported` 不宣称逐包等价；M5b 依赖外部训练程序环境与时延较长的 `phy_mac` 全回合（M5c 先给成本）；M5c 不承诺具体加速倍数。默认路径、`LS_*` 数与 `Cargo.*` 不变。
+
+**证伪面**：① 若发现原版运行期路径实际调用 `sendUnicastMessage`/`MAPMessage`/路由表或 socket/训练读取 OLSR 邻居状态 ⇒ M4 重开；② 若后续高密度/多场景实测发现 OLSR 控制帧或路由变化显著改变收包/观测（超出本票上界幅度与随机涨落）⇒ 重评最小 OLSR 控制帧建模；③ 若 M5a 出现与 MAC/时序解释不符的分箱形状差异 ⇒ 先诊断模型而非调参，必要时另立 ADR；④ 若 M5b 因全回合耗时无法执行 ⇒ 按 M5c 结果限定场景或先优化，不静默改默认模式；⑤ 若本决策改动默认轨迹/G1 或新增 `LS_*` ⇒ 判错。
 
 <a id="adr-41"></a>
 
@@ -21,7 +55,7 @@ ADR-40 决定研究包只复用 ramp_merging 快速验证、highM 旧链留在�
 研究包复用已注册的 ramp 版本做 Rust 快速验证，highM 旧链保留在开发工作区。验收要求脱离源码目录运行、重读结果、拒绝覆盖和损坏资产。正式矩阵仍须单独授权。
 
 > 自 `PROJECT_REFERENCE.md` §6 分卷（2026-12-18，按文档单体体量阈值分卷）；ADR-25–ADR-39 编号与标题不变，索引在 `PROJECT_REFERENCE.md` §6。
-> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；**2026-12-28 分卷**：ADR-13–ADR-24 全文移至 `reference/adr-13-24.md`（原编号与标题不变）；本文件保留 ADR-25–ADR-41。
+> **2026-12-24 分卷**：ADR-1–ADR-12 全文移至 `reference/adr-1-12.md`（原编号与标题不变）；**2026-12-28 分卷**：ADR-13–ADR-24 全文移至 `reference/adr-13-24.md`（原编号与标题不变）；本文件保留 ADR-25–ADR-42。
 
 ## 6. 决策记录（ADR 摘要）
 
