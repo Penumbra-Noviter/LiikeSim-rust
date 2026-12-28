@@ -30,7 +30,7 @@ Start-Process "$opt\jre\bin\javaw.exe" -ArgumentList @(
   -RedirectStandardOutput probe.log -WindowStyle Hidden
 ```
 
-然后 `python tools/orig_probe.py --net <路网.xml> --out <dir> --end 1250` 驱动仿真，
+然后 `python tools/archive/orig_probe.py --net <路网.xml> --out <dir> --end 1250` 驱动仿真，
 `[GB] ...` 行就是探针输出。
 
 ## 反编译源的两个必要修补（CFR 残留）

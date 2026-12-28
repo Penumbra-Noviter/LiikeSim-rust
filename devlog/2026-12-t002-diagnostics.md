@@ -833,7 +833,7 @@ python tools\r5_accept.py ".scratch\t002\L3a.csv:INIT71"
 | 「缩短入口闸门距离能提注入」 | **否证**：`LS_ENTRY_ZONE=8` ⇒ 0.616；高峰段 dwell p50 与默认同为 2.70，差异在量化步长内 |
 | 「拆掉礼让慢行就能提注入」 | **否证其净收益**：+1%（0.628），代价 halting 0.013 / stops 246 / lane 2366 三项破 |
 
-**AC4 偏离（`entry_v0.py` 未交付，判正当）**：起草时新写了它，随后发现既有 `tools/init_speed_map.py`
+**AC4 偏离（`entry_v0.py` 未交付，判正当）**：起草时新写了它，随后发现既有 `tools/archive/init_speed_map.py`
 已覆盖核心（首样本初速分位 + 前车距/前车速联合分箱），故**撤下未入库**（草稿移至 `.scratch/t002/entry_v0.py.bak`），
 工具数仍 **41**。草稿独有的只有 `mean`、`dwell_implied=15/v0`、`pos0` 三列，不值得为此单养一个工具。
 

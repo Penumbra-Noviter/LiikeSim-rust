@@ -218,7 +218,7 @@ B（都剔）/C（+300–3600 s）三种口径复核。
 
 ### 6.5 注入亏口的算术：入口容量在高需求下结构性饱和
 
-`tools/entry_report.py`（窗口 300–3600 s）：
+`tools/archive/entry_report.py`（窗口 300–3600 s）：
 
 | 量 | ORIG | BASE |
 |---|---|---|
@@ -300,7 +300,7 @@ B（都剔）/C（+300–3600 s）三种口径复核。
 
 ### 5.3 原版那 1 s 停车的机理：当时的排除记录（**已被 5.9 结案取代**）
 
-`tools/halt_breakdown.py` + 逐秒普查全部 479 次停车：
+`tools/archive/halt_breakdown.py` + 逐秒普查全部 479 次停车：
 
 - 停驶时长**恒为 1.00 s**（p10=p50=p90=1.0），停驶位置 `transferPos = 3.44/4.13/5.49`（p10/p50/p90）；
 - 车辆开始减速的时机压在**刚进连接器那一瞬**，且以 `emergencyDecel * dt = 0.8 m/s` 的斜率
@@ -321,7 +321,7 @@ B（都剔）/C（+300–3600 s）三种口径复核。
 
 ### 5.5 入口初速已定位到公式差（同状态 +0.72 m/s），且它恰好等于入口余量
 
-把投放时刻按「前车中心距 × 前车速度」联合分箱（`tools/init_speed_map.py`），**同一格内**对比
+把投放时刻按「前车中心距 × 前车速度」联合分箱（`tools/archive/init_speed_map.py`），**同一格内**对比
 （前车速度 6–9 m/s）：
 
 | 格（前车中心距） | FINAL gap均值 | FINAL v0 | ORIG gap均值 | ORIG v0 | 差 |
@@ -370,7 +370,7 @@ B（都剔）/C（+300–3600 s）三种口径复核。
 
 ### 5.7 官方 socket API 已抽干：`gap2pred` 根本不在协议里
 
-为了排除「换个字段就能看出来」的可能，新写 `tools/orig_probe.py`，用**官方协议**多要了
+为了排除「换个字段就能看出来」的可能，新写 `tools/archive/orig_probe.py`，用**官方协议**多要了
 `lastSpeed / acceleration / nextEdgeId / routeEdgeId`（不改 jar、只读）跑了 1250 s：
 
 | 字段 | 停车（73 个 transfer 样本） | 移动（13496） |
@@ -460,7 +460,7 @@ transferPos=4.167 nextConnLen=30.286 speed=0.0 gap2pred=-0.4339 predSpd=8.627
 
 ### 4.2 原版的停车到底在哪（逐样本实测，同 jar、无 VSL、3700 s）
 
-`tools/halt_breakdown.py` / `halt_positions.py` / `stop_dwell.py`（本轮新增）：
+`tools/archive/halt_breakdown.py` / `halt_positions.py` / `stop_dwell.py`（本轮新增）：
 
 | 归属 | 原版停车样本 | 原版停车起点 | 本实现（旧） | 本实现（旧）停车起点 |
 |---|---|---|---|---|

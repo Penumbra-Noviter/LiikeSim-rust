@@ -17,7 +17,7 @@
 | `tools/band_selfcheck.py` | 目标带自洽性（原版轨迹必须每项进带，已挂 `gate.py --full` 的 `bands` 段） | §7.2 |
 | `tools/proto_smoke.py` | 协议冒烟（真 socket 自起自停，按 M1–M6 分节断言） | §7.6 |
 | `tools/gui_smoke_check.py` | GUI 窗口冒烟（`--archive` 解包后跑同一条冒烟） | §7.0 |
-| `tools/run_e2e_train.ps1`、`tools/e2e_restart_smoke.py`、`tools/verify.ps1` | 端到端：指定回合跑测／两回合重启回归冒烟／快速健康检查 | §7.5 |
+| `tools/run_e2e_train.ps1`、`tools/e2e_restart_smoke.py`、`tools/archive/verify.ps1` | 端到端：指定回合跑测／两回合重启回归冒烟／快速健康检查 | §7.5 |
 | `tools/model_validation.py` | 跨路网、跨场景模型验证（可复现性与边界，只报告已建立的适用面） | §7.7 |
 
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
@@ -33,7 +33,7 @@
 | `tools/m3_parity_diff.py` | M3 路段/车道族对拍（按 `kind` 策略表定比较口径） | §7.6 |
 | 黄金语料 `tools/golden/` | 入库、可 diff、CI 可复现：`tools/golden/m1_cmds/`、`tools/golden/m2_signals.json`、`tools/golden/m3_roads.json`、`tools/golden/m4_datacapture/`、`tools/golden/m5_obstacles/`、`tools/golden/m6_people_nmv/` | §7.6 |
 | 原版采集 `tools/orig_cmd_probe.py`、`tools/m3_probe.py`、`tools/m4_probe.py`、`tools/m5_probe.py`、`tools/m6_probe.py` | 起原版 jar 采黄金响应（环境不可用即退出码 3，不伪造数据） | §7.6（m5/m6 见 §7.1） |
-| 原版抓取 `tools/orig_socket_traj.py`、`tools/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
+| 原版抓取 `tools/orig_socket_traj.py`、`tools/archive/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
 | `tools/make_port_variants.py`、`tools/shadow/` | 并行对拍的端口变体 jar／原版插桩工具链（不改 jar 本体） | §7.1 |
 
 在线对拍前先读 `AGENTS.md` §6 的原版 jar 起停规程（第一次 `start` 必失败、换道 NPE 会重置场景、两个调用会断连接）。Windows 上需要无前台窗口跑原版时，用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（见 `benchmarks/experiments/hidden_desktop.py` 与 `AGENTS.md` §6「原版 Java 隐藏桌面启动」）。
@@ -43,10 +43,10 @@
 | 入口 | 用途 | 详见 |
 |---|---|---|
 | 诊断二进制 `parse_diag`、`sim_diag`（`traj_diag` 导出轨迹） | 路网解析摘要／车辆数增长曲线／轨迹导出与诊断计数器；参数语义、退出码与最小示例见 [wiki/debugging.md §10.2](debugging.md#102-诊断二进制用法与最小示例) | §7.5 |
-| 宏观/区域统计探针（`tools/flow_compare.py`、`tools/entry_release.py`、`tools/accept_error.py`、`tools/collect_episodes.py`、`tools/dwell_decomp.py`） | 区域口径统计、入口放行探针、多配置排序、回合汇总、停留时间分解 | §7.2 |
-| 车道/里程维度探针（`tools/speed_profile.py`、`tools/lane_band_profile.py`、`tools/lane_occupancy.py`、`tools/window_occupancy.py`、`tools/lc_positions.py`、`tools/lc_matrix.py`） | 分带/分车道速度与占用剖面、换道时机与换道矩阵 | §7.3 |
-| 入口/停车/合流机理探针（`tools/entry_report.py`、`tools/halt_breakdown.py`、`tools/stop_dwell.py`、`tools/merge_capacity_probe.py` 等） | 投放与入口门控、停车样本与停车起点、停驶时长、合流区通行能力等归因探针（全节见 §7.4） | §7.4 |
-| 专项探针（`tools/vsl_probe.py`、`tools/e2e_decomp.py`） | VSL 语义对照／端到端奖励的分量与位置分解 | §7.5 |
+| 宏观/区域统计探针（`tools/flow_compare.py`、`tools/entry_release.py`、`tools/accept_error.py`、`tools/archive/collect_episodes.py`、`tools/dwell_decomp.py`） | 区域口径统计、入口放行探针、多配置排序、回合汇总、停留时间分解 | §7.2 |
+| 车道/里程维度探针（`tools/speed_profile.py`、`tools/lane_band_profile.py`、`tools/lane_occupancy.py`、`tools/archive/window_occupancy.py`、`tools/lc_positions.py`、`tools/lc_matrix.py`） | 分带/分车道速度与占用剖面、换道时机与换道矩阵 | §7.3 |
+| 入口/停车/合流机理探针（`tools/archive/entry_report.py`、`tools/archive/halt_breakdown.py`、`tools/stop_dwell.py`、`tools/merge_capacity_probe.py` 等） | 投放与入口门控、停车样本与停车起点、停驶时长、合流区通行能力等归因探针（全节见 §7.4） | §7.4 |
+| 专项探针（`tools/vsl_probe.py`、`tools/archive/e2e_decomp.py`） | VSL 语义对照／端到端奖励的分量与位置分解 | §7.5 |
 | 搬移与 API 面守卫（`tools/verify_move.py`、`scripts/api_surface_check.py`） | 纯搬移逐字节验证／`pub` 面收窄守卫 | §7.8 |
 | 其它守卫（`tools/test_name_diff.py`、`tools/check_no_window.py`、`tools/runs_guard.py`） | 测试名差异门禁／`_spawn.py` 约定的机械判据／`runs/` 体积盘点与保留策略 | §7.7、§7.0、§7.5 |
 | 公共入口模块（`tools/_spawn.py`、`tools/_proof_harness.py`、`tools/_probe_table.py`） | 被其它工具 import 的公共实现（本身不是诊断工具） | §7.0 |
@@ -87,7 +87,7 @@
 |---|---|
 | `tools/orig_socket_traj.py` | 从原版（socket 7000，`simapp-socket.jar`）抓 `edge/lane/speed/position/x/y`（**推荐**） |
 | `tools/orig_traj.py` | 从原版（HTTP 8010）抓逐车位置轨迹（**教育版 jar，无 OBU，只适合看位置**） |
-| `tools/orig_probe.py` | 用**官方 socket 协议**采集扩展属性（`lastSpeed/acceleration/nextEdgeId/routeEdgeId`）；并证明该协议里没有 `gap2pred` |
+| `tools/archive/orig_probe.py` | 用**官方 socket 协议**采集扩展属性（`lastSpeed/acceleration/nextEdgeId/routeEdgeId`）；并证明该协议里没有 `gap2pred` |
 | `tools/m5_probe.py` | **M5 障碍物族 2 条命令的原版在线探针**（T-501c）：起 `simapp-socket.jar` → `start` 重试 → 采 20 个 case（读侧四形态 / 加落石 / 三属性回读 / 第二块顶替 / 塌方 / 未知类型 / 五条缺键坏值 / 负坐标原样），落 `tools/golden/m5_obstacles/orig_responses.json`（**受版本控制**，是语料的唯一来源）。**case 顺序是契约**：会让原版关连接的 `P8*` 必须排在全部读侧 case 之后（否则后续用例拿到假空响应），脚本内 `assert_case_order()` 把这条钉成断言。环境不可用 ⇒ 退出码 `3` + `UNAVAILABLE.log`，**不伪造数据** |
 | `tools/m6_probe.py` | **M6 行人族 + 非机动车族 10 条命令的原版在线探针**（T-601a，派生自 `m5_probe.py`）：起 `simapp-socket.jar` → `start` 重试 → **一个会话**跑 Phase 0–I 覆盖 P1–P37，落 **262 条 case** 到 `tools/golden/m6_people_nmv/orig_responses.json`（**受版本控制**，是 M6 语料的唯一来源）：读侧四形态 / 加人 / 大坐标 f32 判别 / 角度环绕 / 缺 id 三串 / `attributes` 三段 / 关连接 14 条 / 让行可达性 / 永久毒化。`--phases` 可按 phase 独立重跑；`assert_case_order()` 把「关连接段位置」与「毒化段必为末例」钉成断言；脚本内零响应字面量；环境不可用 ⇒ 退出码 `3` + `UNAVAILABLE.log`，**不伪造数据** |
 | `tools/make_port_variants.py` | 生成不同 socket 端口的 `simapp-socket-<port>.jar` 副本（并行跑原版对照用，逐条目校验） |
@@ -104,7 +104,7 @@
 | `tools/band_selfcheck.py` | **目标带自洽性门禁**（TD-142）：原版轨迹（默认 `runs/orig_sock_highM/traj.csv`）在 `r5_accept` 的官方口径下必须**每项进带**。存在理由：带「来自原版实测」，口径一变而带不重锚就会出现「原版自己判 ✗」（实测：`merge` 旧带 11.2–12.2 vs 原版几何 11.183）。退出码 `0` 全进带 / `1` 有出带 / `3` 缺基准轨迹；已挂进 `gate.py --full` 的 **`bands`** 段 |
 | `tools/entry_release.py` | **入口放行探针**（只读，T-69A / TD-141）：以 **edge1 的一次投放**为单元，量 `t_clear15`（首现 → 首次 `pos ≥ 15`，阈值 = `SEEN_DISTANCE(10)` + 半车长）、同车道相邻投放间隔 `Δ`、**闭合残差** `Δ − ceil(t_clear15)`、以及「多等一整秒时头车还差多少到 15 m」。预注册判据：**H1** 闭合率 ≥0.80（整秒量化是否说尽机制）、**H2** `t_clear15` 原版 ≤2.0 ∧ 我们 ≥2.2、**H3** 首样本速度差 ≥1 m/s ⇒ 下一跳是初速/hold，否则入口跟驰。`--pin vid,t` 单点。**行口径**：`is_transfer=1` 的行一律剔除（原版连接器样本的 `position` 是连接器进度、且该车已不在车道车辆表里；混进来会伪造 `gap < 0` 的「紧前车」，见批次 72）。`--self-test` 机械自检：连接器样本不得当前车（4 条断言）。退出码 `0`/`1`/`3`（表头既无 `pos` 也无 `position`） |
 | `tools/accept_error.py` | **多配置排序**：按验收带半宽归一化的越界距离总和打分，支持 `--rewards label=value` 并入端到端奖励 |
-| `tools/collect_episodes.py` | 汇总多个 run 的 `episodes.csv`，出分布（均值/极值/sd） |
+| `tools/archive/collect_episodes.py` | 汇总多个 run 的 `episodes.csv`，出分布（均值/极值/sd） |
 | `tools/dwell_decomp.py` | **停留时间四段分解**（只读，三列对照；ADR-6 第一段 / T-58A）：把每车在网时长按帧分到 `entry`（edge1/5 入口段）/ `travel`（edge2 + edge3 非合流带 + edge4）/ `merge`（edge3 最后 30 m，即 `ZIP_APPROACH_ZONE`）/ `connector`（两侧口径各自判：本实现 `pos<0`+下游 `edge`、原版 `is_transfer=1`+上游 `edge`）四段，**互斥穷尽** ⇒ 四段之和 = 该车在网时长。每列打「秒/车、时间占比、停驶%（帧数）、p10/p50/p90、主/匝道分列、长度、时间占比/里程占比」+ **两份闭合校验**（① 四段和 − dt == 每车 `last−first`；② `ΣW_i == W=L/λ`，`W_i` 按 `T_window/span` 缩放）。`--baseline` 选对照列，`--merge-zone` / `--merge-downstream` 做口径敏感性。⚠ **`W=L/λ` 不是平均停留时间**（λ 只数 edge1 到达、L 含匝道车），见 §8.8。退出码 `0` / `1`（文件、表头、空轨迹）/ `2`（闭合 >5%）。背景与三列实测见 `DEV_LOG.md`〈批次 58〉 |
 
 ### 7.3 车道/里程维度
@@ -114,7 +114,7 @@
 | `tools/speed_profile.py` | 路段内沿里程分带的速度/低速占比剖面（**按 edge 聚合**，会抹平车道差异） |
 | `tools/lane_band_profile.py` | **分车道分带**速度/占用剖面（保留车道维度）；连接器样本两侧同口径剔除 |
 | `tools/lane_occupancy.py` | **逐车道占用/速度**，A（全含连接器）/B（都剔）/C（+300–3600 s）三种口径并排 |
-| `tools/window_occupancy.py` | 任意 x 窗口内的平均车辆数/速度/低速占比（判断连接器是否在排队） |
+| `tools/archive/window_occupancy.py` | 任意 x 窗口内的平均车辆数/速度/低速占比（判断连接器是否在排队） |
 | `tools/lc_positions.py` | **换道时机分布**：按里程分箱统计某 (edge, from_lane→to_lane) 的换道样本（两侧列名自适应） |
 | `tools/lc_matrix.py` | **换道矩阵**：按 `(edge, from→to)` 拆换道次数 + 逐车道样本占比/均速 |
 
@@ -122,22 +122,22 @@
 
 | 工具 | 用途 |
 |---|---|
-| `tools/entry_report.py` | 入口专项：注入率、入口可投放车道占比、新车 dwell |
-| `tools/admit_gap.py` | 同车道相邻投放间隔分布（判断入口真实放行容量，两侧通用，不依赖占用推断） |
-| `tools/entry_state.py` / `tools/entry_gate.py` / `tools/entry_gate2.py` | 入口占用与门控列联表；**`entry_gate2.py` 是修正版**（剔除 transfer 样本，前两个的结论已被它推翻） |
+| `tools/archive/entry_report.py` | 入口专项：注入率、入口可投放车道占比、新车 dwell |
+| `tools/archive/admit_gap.py` | 同车道相邻投放间隔分布（判断入口真实放行容量，两侧通用，不依赖占用推断） |
+| `tools/archive/entry_state.py` / `tools/archive/entry_gate.py` / `tools/archive/entry_gate2.py` | 入口占用与门控列联表；**`entry_gate2.py` 是修正版**（剔除 transfer 样本，前两个的结论已被它推翻） |
 | `tools/transfer_semantics.py` | **核实 `is_transfer` 语义**：证明 tr=1 是「已在下游连接器上」而非「入口 transfer 态」 |
-| `tools/init_speed_map.py` | 投放时刻「前车距 × 前车速度 → 初速」分箱，用于区分公式差异与状态差异 |
+| `tools/archive/init_speed_map.py` | 投放时刻「前车距 × 前车速度 → 初速」分箱，用于区分公式差异与状态差异 |
 | `tools/inject_rate.py` | 按固定窗口统计各 edge 的注入/驶出率（首现时刻法） |
-| `tools/halt_breakdown.py` | **按 (edge, lane) 拆停车样本/停车起点**（两侧同一几何口径） |
-| `tools/halt_positions.py` | **停车位置的 10 m 分箱直方图**，区分「车道中间礼让」与「合流点排队」 |
+| `tools/archive/halt_breakdown.py` | **按 (edge, lane) 拆停车样本/停车起点**（两侧同一几何口径） |
+| `tools/archive/halt_positions.py` | **停车位置的 10 m 分箱直方图**，区分「车道中间礼让」与「合流点排队」 |
 | `tools/stop_dwell.py` | **停车时长分布**（mean/p50/p90）与停车起点车道，把「停几次」与「每次停多久」分开；**停驶起点分区**（T-60A）：按起点的 `(edge, pos, 连接器归属)` 分成 `entry` / `merge_road`（edge3 末 30 m）/ `connector` / `travel`，连接器口径两侧各自判（本实现 `pos<0`、原版 `is_transfer=1`） |
-| `tools/zip_sustain_probe.py` | **停驶尾巴的帧序归因**（只读，两侧同一几何口径）：`speed<0.1` 切连续停驶段 → 段长分布 + 段内 `>=10/15/20` 帧的 `real_queue`（同车道前方 15 m 有无慢车）与 `gate`（候选合流放行规则的**离线绑定面**）占比 + 直行车道 3-1 的停车段数与释放帧状态；`path:label` 可多传。口径与 `stop_dwell.py` 一致，`edge/lane` 一律走 `flow_compare.classify()`；退出码 `0` / `1`（空轨迹）/ `2`（读不到文件） |
+| `tools/archive/zip_sustain_probe.py` | **停驶尾巴的帧序归因**（只读，两侧同一几何口径）：`speed<0.1` 切连续停驶段 → 段长分布 + 段内 `>=10/15/20` 帧的 `real_queue`（同车道前方 15 m 有无慢车）与 `gate`（候选合流放行规则的**离线绑定面**）占比 + 直行车道 3-1 的停车段数与释放帧状态；`path:label` 可多传。口径与 `stop_dwell.py` 一致，`edge/lane` 一律走 `flow_compare.classify()`；退出码 `0` / `1`（空轨迹）/ `2`（读不到文件） |
 | `tools/edge_speed_probe.py` | **边内速度水平探针**（只读，两侧同口径并排）：按边统计**自由流速度**（前方 100 m 内无车，含「本车道最前一辆」）、**跟驰速度**、间隙曲线、以及 `(间隙箱 × 前车速度箱)` 格内均速；末行打 `[gate-free]`（3 条边中 ≥2 条 `Δ ≤ −1.0` ⇒ H-F 上限差）与 `[gate-cell]`（可比格 = 两侧 n ≥ 30；≥ 半数 `Δ ≤ −1.0` ⇒ H-C 跟驰态差；全部 `|Δ| < 1.0` ⇒ H-S 结构差）。窗口 600–3600 s，只取路段样本（剔除连接器，两侧同口径）。**判读注意**：本探针的「前车」只取**同边同车道**（与原版 `calculateSafeInitSpeed` 一致），多车道边上「无前车」不等于无横向影响。退出码 `0` / `1`（空轨迹）/ `2`（读不到）/ `3`（表头缺列或位置列不是恰好一个）。背景见 `DEV_LOG.md`〈批次 55〉 |
 | `tools/ramp_capacity_probe.py` | **匝道承载（H15-A）成因探针**（只读，两侧同口径并排）：把每个**匝道排队帧**（走廊 ≥2 车 ∧ 队尾 `<0.5 m/s`）的**排队首车**按「被什么挡住」三分类 —— `H-A 下游反压`（首车在走廊末段 30 m 内 ∧ edge2-lane3 尾部 `<6 m/s`）/ `H-B 局部`（首车前方 30 m 无车）/ `其余队内`；末行打 `[gate0]` 占比与判定（`≥60%` 归属，排队帧 `<100` 判样本不足）。另有速度位置剖面（5 段 × 30 m）、edge2-lane3 尾部速度耦合、单车间走廊停留时长（Little 定律核对）。**Q6 入场段段（批次 53）**：按**入场首帧净距**分箱（10–15 / 15–20 / 20–30 / ≥30 m，无前车记 999）比 `v_entry` 与 `v_30`，并按全轨迹首帧判定入场车是否**源头投放**（含投放首速）；末行打 `[gate0-entry]`（可比箱 <2 ⇒ 样本不足；全箱 `|Δv_entry| <1.0 m/s` ⇒ 分布差 H-B；≥半数箱我们低 ≥1.0 且同向 ⇒ 行为差 H-A）。**Q7 2-D 对照（批次 54）**：`(间隙箱 × 前车速度箱)` 分格比入场初速（无前车单独一格），末行打 `[gate1-2d]`（可比格 = 两侧 n ≥15，容差同为 1.0 m/s）—— 初速是**二元函数**，只控间隙等于没控变量（批次 53 就是在这里把「前车速度差」误判成「行为差」）。**走廊坐标两侧同口径**：路段 `u=pos`，连接器 `u=road_len(5)+进度`（原版 `position` 是进度；本实现 `进度=conn_len+pos`）。⚠ **本实现里匝道出口连接器记 `(edge=2, lane=3)`**（汇入 edge2 的 lane3），`from_lane` 才是 1 —— 按 `(2,1)` 过滤会静默丢掉整条 39.5 m 走廊。退出码 `0` / `1`（空轨迹）/ `2`（读不到）/ `3`（表头缺列或无位置列/两位置列）。背景与实测见 `DEV_LOG.md`〈批次 52〉〈批次 53〉 |
 | `tools/conn_stop_onset.py` | **停驶起点触发点探针**（只读，两侧各自判相位）：把每个**停驶起点**（`speed<0.1` 的首帧）按 spec 的五类**互斥穷尽**分类（`step` 一步突降 / `gradual` 渐进 / `creep` 爬行 / `entered_stopped` 进区段首帧即停 / `short_window` 窗不足），并给出停驶首帧的 `D`（到合流点的剩余距离，与 `zipper_constraints` 的 `s` 同量）、`own_gap`（同 lane/同连接器前车）、`zip_gap`（跨 lane 虚拟前车，已减 `ZIP_EXTRA_GAP`）及其前车 id/速度。**`conn_len` 从数据自标定**（本实现用「路段→连接器」、原版用「连接器→路段」的位移守恒式，取中位数；样本 <5 回落 XML 属性值并打 `[warn]`）——不要抄 XML 属性（`5→2` 属性 40.27 vs 运行时 39.5257）。**两侧相位口径相反**（本实现 `pos<0`、原版 `is_transfer=1`，见 §8.3），`from_edge/from_lane` 本实现取上一个路段相位样本。段 = `connector`（连接器内，主口径）与 `merge_band`（edge3 末 30 m，**次级输出、不参与判定**）。`--pin vid,t` 打印单点状态与前 3 帧，可直接复现结论。末行打 `⇒ 判据 A/B/C` 或「样本不足」。**帧对齐容差（批次 62 修）**：`frame_at` 用「最近样本 + `dt/2` 容差」而不是精确 `1e-6` 相等 —— 原版 `sim_time` 带 ±1e-4 浮点抖动，精确匹配会漏掉同帧约 **22%** 的车辆、把真实前车判成「不存在」（批次 61 报的「104/493 无前车」即由此而来，修正后是 **0/493**）。退出码 `0` / `1`（空轨迹或读不到）/ `3`（表头缺列或位置列不唯一）。背景与实测见 `DEV_LOG.md`〈批次 61〉〈批次 62〉§62.1 |
-| `tools/entry_context.py` | **进场上下文探针**（只读，T-64A）：以「**有前向 peer 的合流连接器穿越**」为单元，回答「为什么进场那一刻对面那辆车快一倍」。每 episode 记 `v_in` / `peer_speed_in` / `peer_d_in` / **`peer_frames_in_conn`**（peer 已在本连接器连续停留的样本数）/ peer 的**同连接器前车** / peer 的**合流前车**（跨 lane，`D` 更小里最近）/ **`peer_ahead`**（peer 前方合流组车数）/ **`group_n`**（进场帧合流组总车数）/ ego **进场前一帧的同车道前车**（`edge3` 同 lane、`pos` 更大）/ `persistence`；另出**到达节拍**（全列合流进场间隔的分位与 ≤1 s / ≤2 s 占比）。判据（spec §2，互斥穷尽）：**L0** `persistence ≈ round((v_in−peer_speed)/0.8)` / **L1** 相位（peer 多停留 ≥2 帧或 `D` 差 ≥3 m）/ **L2** peer 被前车压（缺口 ≥5 m 或前车慢 ≥2 m/s）/ **L3** ego 上游排队（缺口 ≥5 m）/ **L4** 未解释 / 样本不足。`--pin vid,t` 打印该帧合流组与同车道车辆。退出码 `0` / `1` / `3`。背景与实测见 `DEV_LOG.md`〈批次 64〉 |
+| `tools/archive/entry_context.py` | **进场上下文探针**（只读，T-64A）：以「**有前向 peer 的合流连接器穿越**」为单元，回答「为什么进场那一刻对面那辆车快一倍」。每 episode 记 `v_in` / `peer_speed_in` / `peer_d_in` / **`peer_frames_in_conn`**（peer 已在本连接器连续停留的样本数）/ peer 的**同连接器前车** / peer 的**合流前车**（跨 lane，`D` 更小里最近）/ **`peer_ahead`**（peer 前方合流组车数）/ **`group_n`**（进场帧合流组总车数）/ ego **进场前一帧的同车道前车**（`edge3` 同 lane、`pos` 更大）/ `persistence`；另出**到达节拍**（全列合流进场间隔的分位与 ≤1 s / ≤2 s 占比）。判据（spec §2，互斥穷尽）：**L0** `persistence ≈ round((v_in−peer_speed)/0.8)` / **L1** 相位（peer 多停留 ≥2 帧或 `D` 差 ≥3 m）/ **L2** peer 被前车压（缺口 ≥5 m 或前车慢 ≥2 m/s）/ **L3** ego 上游排队（缺口 ≥5 m）/ **L4** 未解释 / 样本不足。`--pin vid,t` 打印该帧合流组与同车道车辆。退出码 `0` / `1` / `3`。背景与实测见 `DEV_LOG.md`〈批次 64〉 |
 | `tools/conn_traversal.py` | **连接器穿越级机制分解**（只读，T-62A）：以**一次合流连接器穿越**（同车、同一 `(3,2)`/`(3,3)` 连接器、样本相邻）为分析单元，回答「**位置差**与**次数差**能否被同一条链条解释」。每 episode 记 `v_in` / `peer_occ_in`（进场帧另一条合流连接器是否有车）/ `zip_gap_in`（**前向** peer 的缺口，`D_me − D_peer − 车长 − ZIP_EXTRA_GAP`；对侧车在自己后面时不算约束）/ `halt`（episode 内任何 `speed<0.1`）/ `D_halt`。输出 `P(halt)`、`P(peer_occ_in)`、`P(halt\|peer_occ)`、`P(halt\|peer_empty)`、进场 zip 缺口分位、`D_halt` 分位、帧级占用（0/1/≥2 车、两连接器同帧都被占）。判据（spec §5，互斥穷尽）：**J0**（`D_halt` p50 差 ≤4 m ⇒ 位置由成员集/作用区完全解释）/ `J0-部分` / `J0-不成立` / `J0-未定`；**J1**（条件命中率更缩 ⇒ 规则差）/ **J2**（到达条件更缩 ⇒ 队列没形成）/ **J3**（双因）/ **J4**（链条不足）/ `J-退化`（分母 0）/ `J-不适用`（本列连接器内零停驶）。另有**事后三分**（不改 J1–J4）：`P(zip_gap_in<0 \| peer_occ)` × `P(halt \| peer_occ ∧ 负缺口)`。**ADR-7 追加量（批次 63）**：`persistence`（负缺口从进场帧起**连续为负到离场**的帧数）、`need`（`ceil(v_in / 0.8)`，用地板磨掉进场速度所需帧数）、「磨得下来」= `persistence ≥ need` 及其真停率、**前向 peer 速度 p50**（外生描述量），并按 ADR-7 输出 `K1 / K2* / K-样本不足`（`*` = 预注册统计量 `persistence ≥ 3` 已饱和、零判别力）。条件概率一律以 **episode 数**为分母。`--pin vid,t` 打印该帧两条连接器上的全部车与缺口。退出码 `0` / `1`（空轨迹或读不到）/ `3`（表头缺列或位置列不唯一）。背景与实测见 `DEV_LOG.md`〈批次 62〉 |
-| `tools/conn_timeline.py` | **连接器穿越时间轴 + 放行节拍差额的三锚点分解**（只读，T-76A）：每个 episode 记五个时刻 `t_last_edge3 → t_d30 → t_enter → t_release → t_exit`（`t_d30` = 到合流点剩余 ≤ `conn_len+30` 的**相位中立**几何锚点；`t_release` = 停驶后首个 `speed ≥ 0.1` 帧），三种配对锚点各自给出**逐对恒等式**（闭合差应恒 0）：进场锚 `Δ_enter = admit + dwell_pre + dwell_post`、离场锚 `Δ_exit = admit_n + dwell_pre_n + dwell_post_n`、D30 锚 `Δ_exit = reach_lag + wait_zone + tail`。`--metric node` 取节点 2 全部三条进口连接器、`merge` 只取两条合流连接器（**口径陷阱**：批次 75 的「放行间隔 1.00 vs 1.20 s」只在 node 口径复现，merge 口径两侧 1.9–2.0 s、被需求空档主导）。子集：`saturated`（后车在前车离开时已在末 30 m）与 `queue_active`（前车在末 30 m 被扣 ≥3 s）。`--pin vid` 打单点逐帧时间轴，`--out-dir` 才写逐车/逐对/时间轴产物。退出码 `0` / `1`（空轨迹或读不到）/ `3`（表头不合格）。背景与实测见 `DEV_LOG.md`〈批次 76〉（TD-143 收口：残差是**上游等待/管线深度**，不是合流放行槽） |
+| `tools/archive/conn_timeline.py` | **连接器穿越时间轴 + 放行节拍差额的三锚点分解**（只读，T-76A）：每个 episode 记五个时刻 `t_last_edge3 → t_d30 → t_enter → t_release → t_exit`（`t_d30` = 到合流点剩余 ≤ `conn_len+30` 的**相位中立**几何锚点；`t_release` = 停驶后首个 `speed ≥ 0.1` 帧），三种配对锚点各自给出**逐对恒等式**（闭合差应恒 0）：进场锚 `Δ_enter = admit + dwell_pre + dwell_post`、离场锚 `Δ_exit = admit_n + dwell_pre_n + dwell_post_n`、D30 锚 `Δ_exit = reach_lag + wait_zone + tail`。`--metric node` 取节点 2 全部三条进口连接器、`merge` 只取两条合流连接器（**口径陷阱**：批次 75 的「放行间隔 1.00 vs 1.20 s」只在 node 口径复现，merge 口径两侧 1.9–2.0 s、被需求空档主导）。子集：`saturated`（后车在前车离开时已在末 30 m）与 `queue_active`（前车在末 30 m 被扣 ≥3 s）。`--pin vid` 打单点逐帧时间轴，`--out-dir` 才写逐车/逐对/时间轴产物。退出码 `0` / `1`（空轨迹或读不到）/ `3`（表头不合格）。背景与实测见 `DEV_LOG.md`〈批次 76〉（TD-143 收口：残差是**上游等待/管线深度**，不是合流放行槽） |
 | `tools/merge_capacity_probe.py` | **合流区通行能力的四问会计 + 逐边密度-速度**（只读，两侧同口径并排）：Q1 `(3,4)` 出口流量 + 连接器占用时长、Q2 edge3 合流区内（`pos>=82 m`）停驶样本/连续停驶段、Q3 edge4 密度/慢车数/速度与回压耦合、Q4 离线重建合流队列后按 `gap_extra` 分档的净要求间距 + **用 `_follow` 逐字复刻跟驰链算出的「5 m 双计」精确生效面**、**Q5 逐边密度-速度**（帧均车数 / 均速 / 停驶占比，连接器样本剔除——`DEV_LOG.md`〈批次 51A〉那张逐边表的生产者）；末行打 `[gate0]` 判据。`path:label` 多传，**第 1 个=本实现、第 2 个=原版**；加载走 `flow_compare.load(extra_cols=...)`，`conn_len`/`road_len` 从数据反推并打印。**输入必须是完整轨迹**（从 t≈0 跑到结束）：三道 `[warn]` 守卫检查反推长度可信度（`conn_len==0` / 同一 `from_edge` 兄弟长度比 >1.05 / 出现物理不可能的 `from_edge=4`），警告不改退出码。**Q1 流量窗口 = 600–3600 s**，与 `r5_accept.inject_edge1` 的 300–3600 s **不同源**。退出码 `0` / `1`（空轨迹）/ `2`（读不到）/ `3`（表头缺 `sim_time`/`vehicle_id`/`x`/`y`/`speed`/`lane`/`edge`，或无位置列/两位置列并存）。背景与实测见 `DEV_LOG.md`〈批次 51A〉（含 §Falsify 的坏输入脚本） |
 
 ### 7.5 专项探针与端到端
@@ -148,8 +148,8 @@
 | `tools/orig_capture.py` | 原版抓包（原始 response 落盘，供离线解析） |
 | `tools/run_e2e_train.ps1` | **端到端验证**：起 serve(7021) → 跑指定回合 → 收尾停服并落日志。M1 起参数化：`-Root`/`-Out`/`-Mode`（`train` 或 `baseline`）/`-MaxEpisode`/`-Port`，全部带默认值且默认行为与第 6 轮等价；末尾 `exit $code` 使退出码可作确定性门 |
 | `tools/e2e_restart_smoke.py` | **训练程序两回合重启回归冒烟**（release 检查清单用，约 10–30 s）：起 `liikesim-rs serve`（默认端口 7103、剔除继承 `LS_*`）→ 跑 `main.py --mode baseline --max_episode 2 --max_sim_time 300 --preheat 60 --ctr_period 30` → 断言 `status=complete`、`episodes.csv` 两行除 `episode`/`wall_seconds` 外逐位相同、`windows.jsonl` 两回合除身份/计时字段外逐位相同、`simulation_steps.csv` 非空、收尾后子进程退出且端口释放。退出码 `0` 全过 / `1` 断言失败（含 main.py 非零）/ `2` 环境或用法错误（缺文件、端口占用、超时）；默认产物落系统临时目录，`--out` 可保留 |
-| `tools/verify.ps1` | **快速健康检查 / 现场验收演示**：查端口空闲（默认 7104）→ 无窗起 serve（剔 `LS_*`）→ 跑 `main.py --mode baseline --max_episode 1`（默认仿真 60 s / 预热 30 s）→ 断言 `status=complete`、`episodes=1/1` → 停服并复核端口释放。退出码 `0` / `1`（训练或断言失败）/ `2`（环境或端口占用）；日志落 `-Out` 目录（默认系统临时目录） |
-| `tools/e2e_decomp.py` | **端到端奖励的分量/位置分解**（只读，T-78A）：读训练程序的 `windows.jsonl`（`--col LABEL=path` 可多份），输出 ① 总账（窗口均值：`mean_reward`/合流速度/合流车数/停车事件/拥堵惩罚/速度奖励，并注明验收口径是 `episodes.csv` 的车样本加权值）；② 分桶时序（速度/车数/停车事件，看差异是「全程水平」还是「某段塌」）；③ **停车事件位置**按 `(edge_id, lane_id, is_transfer)` 聚合（两侧连接器相位约定相反，只比「在不在连接器内」与「哪个车道」）；④ 合流区「同密度下谁更慢」。背景：e2e 带 [−2.5,−1.5] 是原版**好分支**（原版 5 次中 2 次在内），分布 −3.21±1.22；当前默认实测 **−6.0457**（2026-12-16，HEAD `5217a22`；权威见 `PROJECT_REFERENCE.md` §2.2）仍在原版全区间 [−4.608,−1.427] 之外（差 1.44）⇒ 真实缺口（ADR-11 维持 6/8）。退出码 `0` / `1`（空输入或读不到）/ `3`（schema 缺键）。判读见 `DEV_LOG.md`〈批次 78〉 |
+| `tools/archive/verify.ps1` | **快速健康检查 / 现场验收演示**：查端口空闲（默认 7104）→ 无窗起 serve（剔 `LS_*`）→ 跑 `main.py --mode baseline --max_episode 1`（默认仿真 60 s / 预热 30 s）→ 断言 `status=complete`、`episodes=1/1` → 停服并复核端口释放。退出码 `0` / `1`（训练或断言失败）/ `2`（环境或端口占用）；日志落 `-Out` 目录（默认系统临时目录） |
+| `tools/archive/e2e_decomp.py` | **端到端奖励的分量/位置分解**（只读，T-78A）：读训练程序的 `windows.jsonl`（`--col LABEL=path` 可多份），输出 ① 总账（窗口均值：`mean_reward`/合流速度/合流车数/停车事件/拥堵惩罚/速度奖励，并注明验收口径是 `episodes.csv` 的车样本加权值）；② 分桶时序（速度/车数/停车事件，看差异是「全程水平」还是「某段塌」）；③ **停车事件位置**按 `(edge_id, lane_id, is_transfer)` 聚合（两侧连接器相位约定相反，只比「在不在连接器内」与「哪个车道」）；④ 合流区「同密度下谁更慢」。背景：e2e 带 [−2.5,−1.5] 是原版**好分支**（原版 5 次中 2 次在内），分布 −3.21±1.22；当前默认实测 **−6.0457**（2026-12-16，HEAD `5217a22`；权威见 `PROJECT_REFERENCE.md` §2.2）仍在原版全区间 [−4.608,−1.427] 之外（差 1.44）⇒ 真实缺口（ADR-11 维持 6/8）。退出码 `0` / `1`（空输入或读不到）/ `3`（schema 缺键）。判读见 `DEV_LOG.md`〈批次 78〉 |
 | `tools/runs_guard.py` | **`runs/` 体积盘点与保留策略**（默认**只读**）：按目录量体积降序打印，标出**保护区**（被文档正文引用的 `runs/...` 路径，删掉会让文档引用悬空）与删除候选；仅 `--prune` 推进到删除，且**一律经 `safe-rm`**（默认移入回收站），`--prune` 不带 `--yes` 时只打印命令不删任何文件。保护区由扫文档原文得出，不在代码里另存清单 |
 | `bin/traj_diag.rs` | 本实现的轨迹导出（`traj_diag <net> <end> <out.csv>`），stderr 打需求层与换道诊断计数器 |
 | `bin/parse_diag.rs` | 路网解析诊断（road/connector/carInput 摘要） |
