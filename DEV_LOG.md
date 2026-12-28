@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 311（2026-12-29）—— 架构审查候选 1/2 深模块抽取（T-1173–T-1174）
+
+基线 `f951d05`。只改 Python 实验工具；未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`。既有拥堵/跨引擎冻结 `inputs.json` 指纹涉及的 `run.py`、`sweep.py`、`observer.py` 等文件均保持原字节。
+
+**T-1173（`4132456`）**　新增 `benchmarks/experiments/sealed_matrix.py`：`sealed_cell`（attempt-1/2 封条与一次重试、identity 校验、`failure.json` 保留）、`run_stage`（有序并发与输入漂移回调）、`freeze_json`（清单创建/校验）；新增 `tests/test_sealed_matrix.py` 5 项。已冻结的 `congestion/flow|flow120|capacity/run.py` 不改，后续拥堵式驱动复用该模块。
+
+**T-1174（`b848308`）**　新增 `benchmarks/vsl/task_executor.py`：`TaskLaunch` / `execute_task` 统一 queued→running→validating→done/failed、`case.json`、server/client 环境分离、验证与 effective 落盘；`cross_engine.py::run_task` 改为适配器并保持原状态与失败语义；研究包清单补入 `task_executor.py`。新增 `tests/test_task_executor.py` 3 项，`tests/test_run_contract.py` 守护适配为检查 `task_executor.py` 使用 `rc.start_server`、`cross_engine.py` 委托 `te.execute_task`。
+
+**验证**　全量 Python `python -m unittest discover -s tests -q`：308 tests OK（skipped=4）；`python tools/gate.py --full --jobs 4` 15/15 PASS（Rust tests 1163 passed/1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 未变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 42、deps 零 diff、churn 人写 354、api_surface OK）。
+
 ## 批次 292（2026-12-28）—— 策略可辨识性小矩阵
 
 预注册前应先拿同一开发输入走完所有臂的取数路径。固定臂行程观察器不产出客户端奖励。看过结果后用原种子改指标重跑仅能核对复现性，指标补测与新样本须分开报告。

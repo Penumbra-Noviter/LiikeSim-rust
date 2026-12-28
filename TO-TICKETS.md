@@ -12,8 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1174 | 统一任务执行生命周期深模块并接入 cross_engine（候选 2） | 🔄 进行中 | 架构审查 2026-12-29 候选 2 | 工程/实验 |
-| T-1173 | 抽取拥堵 sealed-matrix 驱动共用生命周期（候选 1） | 🔄 进行中 | 架构审查 2026-12-29 候选 1 | 工程/实验 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -25,6 +23,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 311 | T-1174 | [统一任务执行生命周期深模块并接入 cross_engine（候选 2）](benchmarks/vsl/task_executor.py) | b848308 |
+| 311 | T-1173 | [抽取拥堵 sealed-matrix 驱动共用生命周期（候选 1）](benchmarks/experiments/sealed_matrix.py) | 4132456 |
 | 310 | T-1172 | [研究包接入 highM/训练实验链与外部依赖说明（ADR-41）](scripts/research_usage.md) | 7dd6449 |
 | 309 | T-1171 | [120% 需求短时限速跨引擎对拍，Java 出口损失方向 supported](benchmarks/vsl/congestion/flow120/REPORT.md) | 7c6e946 |
 | 308 | T-1170 | [恒 108 跨引擎需求扫描与独立复验，120%/130% 两端全部通过](benchmarks/vsl/congestion/capacity/REPORT.md) | f400b8f |
