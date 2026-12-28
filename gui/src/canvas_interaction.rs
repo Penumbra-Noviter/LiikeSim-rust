@@ -376,6 +376,10 @@ fn right_click(pointer: egui::Pos2, frame: &CanvasFrame<'_>, editor: &mut RoadEd
         return;
     }
     match mode {
+        CanvasRightClick::AddRoute => {
+            let world = frame.camera.screen_to_world(pointer, frame.rect);
+            let _ = editor.canvas_add_route_point(world[0], world[1]);
+        }
         CanvasRightClick::PickCarRoute => {
             let picked = frame.static_view.and_then(|view| {
                 road_editor::pick_road_location(frame.camera, frame.rect, view, pointer, 12.0)

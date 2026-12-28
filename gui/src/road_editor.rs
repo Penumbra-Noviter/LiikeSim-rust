@@ -3751,6 +3751,8 @@ pub enum CanvasRightClick {
     RemoveMarkerThenAddRsu,
     /// 新增 RSU。
     AddRsu,
+    /// 画布两点新增路段。
+    AddRoute,
 }
 
 /// 路网编辑面板状态（由 `GuiApp` 持有）。
@@ -3777,6 +3779,9 @@ pub struct RoadEditor {
     new_route: RouteCreateForm,
     /// 待确认的级联删除路段（road_no, 阻断原因）。
     pending_route_delete: Option<(i32, String)>,
+    /// 画布新增路段的起点，第二次右键完成两点折线。
+    canvas_route_start: Option<[f64; 2]>,
+    canvas_route_mode: bool,
     /// 脏关闭确认状态（保存预览/丢弃确认之外的第三类模态确认，统一收在编辑器内）。
     close_intent: Option<EditorCloseIntent>,
     /// 操作历史（最新在前，上限 `HISTORY_LIMIT`；成功变更的命令记中文标签）。
@@ -3821,6 +3826,8 @@ impl Default for RoadEditor {
             edits: EditTransactions::default(),
             new_route: RouteCreateForm::default(),
             pending_route_delete: None,
+            canvas_route_start: None,
+            canvas_route_mode: false,
             close_intent: None,
             history: Vec::new(),
             edit_revision: 0,
@@ -3848,6 +3855,7 @@ impl RoadEditor {
                 self.save_preview = None;
                 self.pending_discard = None;
                 self.pending_route_delete = None;
+                self.canvas_route_start = None;
                 self.reset_drags();
                 self.new_route = RouteCreateForm::default();
                 if let Some(session) = self.session.as_ref() {
@@ -4847,6 +4855,9 @@ impl RoadEditor {
         if !self.visible {
             return CanvasRightClick::None;
         }
+        if self.canvas_route_add_enabled() {
+            return CanvasRightClick::AddRoute;
+        }
         if self.car_route_picking_enabled() {
             return CanvasRightClick::PickCarRoute;
         }
@@ -4859,6 +4870,76 @@ impl RoadEditor {
             (false, true) => CanvasRightClick::AddRsu,
             (false, false) => CanvasRightClick::None,
         }
+    }
+
+    /// 画布新增路段的一次落点。第一次记录起点，第二次以两点折线提交新增。
+    pub fn canvas_add_route_point(&mut self, x: f64, y: f64) -> Result<Option<i32>, String> {
+        if !self.canvas_route_mode {
+            let err = "画布新增路段未启用".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        if !x.is_finite() || !y.is_finite() {
+            let err = "画布路段坐标必须为有限数".to_string();
+            self.error = Some(err.clone());
+            return Err(err);
+        }
+        if let Some([sx, sy]) = self.canvas_route_start.take() {
+            let mut input = self.parse_new_route()?;
+            let road_no = self
+                .session
+                .as_ref()
+                .ok_or_else(|| "尚未打开路网".to_string())?
+                .model
+                .next_route_no();
+            input.road_no = road_no;
+            input.geom = vec![RoutePoint { x: sx, y: sy, z: 0.0 }, RoutePoint { x, y, z: 0.0 }];
+            let result = self.run_edit(
+                TxnTiming::Immediate,
+                Some("新增路段"),
+                |s| s.add_route(input).map(Edit::changed),
+                |report| {
+                    let mut msg = format!("画布新增路段 {road_no}");
+                    if !report.warnings.is_empty() {
+                        msg.push_str("；");
+                        msg.push_str(&report.warnings.join("；"));
+                    }
+                    Some(msg)
+                },
+            );
+            if result.is_ok() {
+                self.new_route.road_no = self
+                    .session
+                    .as_ref()
+                    .map(|s| s.model.next_route_no().to_string())
+                    .unwrap_or_default();
+                return Ok(Some(road_no));
+            }
+            return Err(self.error.clone().unwrap_or_else(|| "新增路段失败".into()));
+        }
+        self.canvas_route_start = Some([x, y]);
+        self.message = Some("画布新增路段：已记录起点，请右键点击终点".into());
+        Ok(None)
+    }
+
+    /// 开启/关闭画布两点新增路段。关闭时丢弃未完成的起点。
+    pub fn set_canvas_route_add(&mut self, enabled: bool) {
+        self.canvas_route_start = None;
+        self.canvas_route_mode = enabled;
+        if let Some(session) = self.session.as_ref() {
+            if !enabled {
+                self.message = None;
+            } else if session.model.routes().is_empty() {
+                self.message = Some("画布新增路段：右键点击起点，再右键点击终点".into());
+            } else {
+                self.message = Some("画布新增路段：右键点击起点，再右键点击终点".into());
+            }
+        }
+    }
+
+    /// 画布两点新增路段是否启用。
+    pub fn canvas_route_add_enabled(&self) -> bool {
+        self.canvas_route_start.is_some() || self.session.is_some() && self.canvas_route_mode
     }
 
     /// 当前车辆路径画布状态（供画布叠加层与状态提示）。
@@ -13597,6 +13678,37 @@ mod tests {
         assert_eq!(
             ed.history().iter().map(String::as_str).collect::<Vec<_>>(),
             vec!["删除静态车辆路径", "新增 RSU"]
+        );
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn canvas_add_route_saves_undoes_and_rolls_back_failures() {
+        let p = temp_file_with("canvas_add_route", &mini_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.visible = true;
+        ed.set_canvas_route_add(true);
+        assert_eq!(ed.canvas_right_click(), CanvasRightClick::AddRoute);
+        assert_eq!(ed.canvas_add_route_point(100.0, 20.0).unwrap(), None);
+        let before = ed.session.as_ref().unwrap().snapshot();
+        assert_eq!(ed.canvas_add_route_point(160.0, 20.0).unwrap(), Some(2));
+        assert_eq!(ed.session.as_ref().unwrap().model.routes().len(), 2);
+        assert!(ed.undo());
+        assert_snapshot_equal(&before, &ed.session.as_ref().unwrap().snapshot(), "新增后保存快照");
+        assert!(ed.redo());
+        assert_eq!(ed.session.as_ref().unwrap().model.routes().len(), 2);
+        ed.save().expect("新增路段应保存");
+        let saved = NetworkEditModel::from_file(&p).expect("保存后可重载");
+        assert!(saved.routes().iter().any(|r| r.road_no == 2 && r.geom.len() == 2));
+
+        let failed_before = ed.session.as_ref().unwrap().snapshot();
+        let err = ed.canvas_add_route_point(f64::NAN, 0.0).unwrap_err();
+        assert_eq!(err, "画布路段坐标必须为有限数");
+        assert_snapshot_equal(
+            &failed_before,
+            &ed.session.as_ref().unwrap().snapshot(),
+            "失败回滚快照",
         );
         let _ = std::fs::remove_file(p);
     }
