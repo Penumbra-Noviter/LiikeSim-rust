@@ -8,7 +8,9 @@ use std::path::Path;
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 4 {
-        return Err("usage: strategy_pilot <net> <highM|ramp_merging> <108|90|feedback>".into());
+        return Err(
+            "usage: strategy_pilot <net> <highM|ramp_merging> <108|90|feedback|floor90>".into(),
+        );
     }
     let (warmup, windows, merge, outlet) = match args[2].as_str() {
         "highM" => (1800, 114, 3, 4),
@@ -16,9 +18,11 @@ fn main() -> Result<(), String> {
         _ => return Err("unknown network".into()),
     };
     let ladder = [60, 70, 80, 90, 100, 108];
-    let mut level: usize = match args[3].as_str() {
-        "90" => 3,
-        "108" | "feedback" => 5,
+    let (mut level, floor): (usize, Option<usize>) = match args[3].as_str() {
+        "90" => (3, None),
+        "108" => (5, None),
+        "feedback" => (5, Some(0)),
+        "floor90" => (5, Some(3)),
         _ => return Err("unknown arm".into()),
     };
     let network = load_network(Path::new(&args[1])).map_err(|e| e.to_string())?;
@@ -87,9 +91,9 @@ fn main() -> Result<(), String> {
                 "pending": sim.deferred_total()
             })
         );
-        if w > 0 && args[3] == "feedback" {
+        if let (true, Some(min_level)) = (w > 0, floor) {
             match mean {
-                Some(speed) if speed < 14.0 => level = level.saturating_sub(1),
+                Some(speed) if speed < 14.0 => level = level.saturating_sub(1).max(min_level),
                 Some(speed) if speed > 17.0 => level = (level + 1).min(ladder.len() - 1),
                 _ => {}
             }
