@@ -256,12 +256,22 @@ def load_or_run_sealed(cell_dir: Path, identity: Mapping[str, Any], runner: Call
         if fail_path.is_file():
             return None, "damaged" if seal_path.exists() else "failed"
         if not (data_path.is_file() and seal_path.is_file()):
-            return None, "damaged"
+            if resume and not verify_only:
+                # 进程中断可能留下已创建但未密封的目录；保留现场后重新执行该单元。
+                backup = cell_dir.with_name(cell_dir.name + ".interrupted")
+                suffix = 2
+                while backup.exists():
+                    backup = cell_dir.with_name(f"{cell_dir.name}.interrupted-{suffix}")
+                    suffix += 1
+                cell_dir.rename(backup)
+            else:
+                return None, "damaged"
         actual_sha = file_sha256(data_path)
-        if not actual_sha or actual_sha != seal_path.read_text(encoding="ascii").strip():
+        if cell_dir.exists() and (not actual_sha or actual_sha != seal_path.read_text(encoding="ascii").strip()):
             return None, "damaged"
-        record = read_json(data_path)
-        return (record, "ok") if record.get("identity") == dict(identity) else (None, "identity_mismatch")
+        if cell_dir.exists():
+            record = read_json(data_path)
+            return (record, "ok") if record.get("identity") == dict(identity) else (None, "identity_mismatch")
     if verify_only:
         return None, "missing"
     cell_dir.mkdir(parents=True, exist_ok=False)

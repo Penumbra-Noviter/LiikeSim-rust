@@ -425,13 +425,17 @@ def execute_matrix(
         loaded, inputs = ev.collect_inputs(selected, mode=mode, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p)
         manifest_path, inputs_path = out / "manifest.json", out / "inputs.json"
         if resume:
-            if not (manifest_path.is_file() and inputs_path.is_file()):
-                raise ev.MatrixError("--resume 需要既有 manifest.json 与 inputs.json")
+            if not inputs_path.is_file():
+                raise ev.MatrixError("--resume 需要既有 inputs.json")
             freeze_json(inputs_path, inputs, check=True)
-            prev = ev.read_json(manifest_path)
-            if prev.get("mode") != mode or prev.get("profiles") != selected:
-                raise ev.MatrixError("--resume 模式或 profile 列表与既有 manifest 不一致")
-            created_at = prev.get("created_at", now_utc())
+            if manifest_path.is_file():
+                prev = ev.read_json(manifest_path)
+                if prev.get("mode") != mode or prev.get("profiles") != selected:
+                    raise ev.MatrixError("--resume 模式或 profile 列表与既有 manifest 不一致")
+                created_at = prev.get("created_at", now_utc())
+            else:
+                # 中断可能发生在最终清单写入前；inputs.json 与密封单元足以恢复。
+                created_at = now_utc()
         else:
             if out.exists() and any(out.iterdir()):
                 raise ev.MatrixError(f"输出目录非空，拒绝覆盖（如需续跑请传 --resume）: {out}")

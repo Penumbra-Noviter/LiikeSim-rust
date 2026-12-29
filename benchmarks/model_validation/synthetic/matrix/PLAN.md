@@ -26,7 +26,7 @@
   3. `observation_coverage`：非空、哨兵正常、时间单调且误差 ≤ `time_tolerance_s`、期末在网为 0、VSL 区整段有样本、分窗完整、`signal_observations` 覆盖精确 `(tick, traffic_light_id)` 网格。
   4. `event_receipts`：每条事件与 `arms.<arm>.events` 逐项一致且回复成功；无事件臂不得出现控制回执。
   5. `vehicle_ledger`：由逐车账本独立重算 `entered/exited/present_end/origins/exits/od`，要求无非法末边、全部注册 OD 命中、边际严格闭合。
-- `reruns=0`：已落盘的 `failure.json` 在 `--resume` 下**不会**静默重跑，仅跳过已密封通过的单元并执行尚未开始的单元。
+- `reruns=0`：已落盘的 `failure.json` 在 `--resume` 下**不会**静默重跑；已密封通过的单元直接复用，进程中断留下的未密封目录会改名保留现场后重跑，缺少最终 `manifest.json` 时凭 `inputs.json` 直接续跑。
 - 拒绝覆盖非空输出目录（exit 2）；若不传 `--confirm-formal` 调 `formal` 直接 exit 2。
 
 ## 边界

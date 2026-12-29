@@ -466,6 +466,47 @@ class TestSyntheticMatrix(TestCase):
                 # 已密封通过的 baseline 与已失败的 control（reruns=0）都不应再调用 runner
                 self.assertEqual(calls, [])
 
+    def test_resume_rebuilds_missing_manifest_after_interruption(self) -> None:
+        calls: list[str] = []
+
+        def interrupted(profile: dict[str, Any], spec: dict[str, Any], **kw: Any) -> dict[str, Any]:
+            calls.append(spec["key"])
+            if spec["arm"] == "control":
+                raise KeyboardInterrupt()
+            return _fake_session_factory()(profile, spec, **kw)
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe, traj, _, _ = self._fake_bins(base)
+            out = base / "interrupted"
+            with unittest_patch_traj():
+                with self.assertRaises(KeyboardInterrupt):
+                    matrix.execute_matrix(
+                        mode="smoke", out_dir=out, profiles=["multi_entry_exit_highway"],
+                        exe=exe, traj_exe=traj, session_runner=interrupted,
+                    )
+                self.assertTrue((out / "inputs.json").is_file())
+                self.assertFalse((out / "manifest.json").exists())
+                self.assertTrue((out / "multi_entry_exit_highway" / "sessions" /
+                                 "rust__baseline__default" / "sha256.txt").is_file())
+
+                resumed_calls: list[str] = []
+
+                def resumed(profile: dict[str, Any], spec: dict[str, Any], **kw: Any) -> dict[str, Any]:
+                    resumed_calls.append(spec["key"])
+                    return _fake_session_factory()(profile, spec, **kw)
+
+                self.assertEqual(matrix.execute_matrix(
+                    mode="smoke", out_dir=out, profiles=["multi_entry_exit_highway"],
+                    exe=exe, traj_exe=traj, resume=True, session_runner=resumed,
+                ), 0)
+                self.assertEqual(resumed_calls, ["rust__control__default"])
+                self.assertTrue((out / "multi_entry_exit_highway" / "sessions" /
+                                 "rust__control__default.interrupted").is_dir())
+                manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["mode"], "smoke")
+                self.assertTrue(manifest["all_ok"])
+
 
 def unittest_patch_traj() -> Any:
     """替换 traj_repro 为快速确定性桩，避免测试拉起真实 Rust 进程。"""

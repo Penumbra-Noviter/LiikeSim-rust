@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 336（2026-12-30）—— 中断矩阵支持无最终 manifest 续跑（T-1217）
+
+立项消费 TD-344。`benchmarks/model_validation/synthetic/matrix/run.py` 在 `--resume` 时只要求既有且未漂移的 `inputs.json`；最终 `manifest.json` 尚未写出时，执行完成后会正常重建。`evidence.load_or_run_sealed` 对无 `failure.json` 的未密封单元先改名为 `.interrupted`（必要时递增后缀）保留现场，再执行新的密封尝试；已有 `failure.json` 的失败单元仍遵守 `reruns=0`，不会静默重跑。
+
+新增 `tests/test_synthetic_matrix.py::test_resume_rebuilds_missing_manifest_after_interruption`，用 `KeyboardInterrupt` 复现中断、确认 `manifest.json` 缺失、基线单元复用、半成品单元恢复及最终清单重建。受影响测试 6 项通过（含 11 个子断言）。
+
 ## 批次 335（2026-12-30）—— 五类合成路网正式矩阵运行（T-1216）
 
 经用户明确授权运行 `formal` 全矩阵（`c7e2271`；Rust + Java 8 `r1..r3`，44 个协议会话 + 5 组 `traj_diag` 2× 复现），详情见 [FORMAL_REPORT.md](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md)。总体判定 `invalid`：`consecutive_merge_diverge_highway` 与 `bottleneck_lane_highway` 判 `supported`；`multi_entry_exit_highway`（r2 VSL 区控制降速 0.7943 m/s 未过 > 1.0 判据）与 `signal_corridor`（r2 基线恢复窗下游支路穿越为 0）判 `inconclusive`；`signalized_intersection` 判 `invalid`（`java__control__r1` 期末在网 1 辆致 `observation_coverage`/`vehicle_ledger` 完整性失败，`java__baseline__r3` 红停窗东西进口停驶样本为 0）。`--verify` 离线重算各项一致，输入前后无漂移；未改 `src/`、`v1/` 预注册、`LS_*` 或 highM G1。首次运行中途被外部终止，未密封半成品会话目录移出后以 `--resume` 补齐剩余 14 个单元，未重跑任何已密封或带 `failure.json` 的单元；`--resume` 依赖运行结束才写的 `manifest.json` 这一恢复缺口登记为候选 TD-344。
