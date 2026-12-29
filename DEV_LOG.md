@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 328（2026-12-29）—— 0.7.0 第二类：连续合流与分流高速合成路网与验证（T-1199–T-1201）
+
+基线 `c617b0a`（本批开始前已推送 `origin/master`）。按交接文档与 `research/roadmap-0.5-to-1.0.md` §0.7.0 推进第二类「连续合流与分流」，复用第一类验证结构；未改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`，highM G1 不受影响。
+
+**T-1199 合成路网**　新增 canonical `networks/consecutive_merge_diverge_highway.xml`（base64 包装 28,192 B；wrapper SHA-256 `d195c08d…0fbfa9c`、decoded `4b4d42f4…1f56ce`，21,142 B decoded）：9 路段 / 18 车道 / 14 连接器 / 4 节点 / 3 需求输入 / 3 车辆路径 / 9 条静态路径 / 1 RSU。拓扑：连续合流——node1 road7（入口匝道 A）并入 road2 lane3（加速车道），node2 road8（入口匝道 B）并入 road3 lane4（加速车道）；连续分流——node3 road9（出口匝道 A）从 road3 lane4 分出，node4 road10（出口匝道 B）从 road5 lane3 分出；road6 为主线出口。需求 0–300 s：road1 volume 200、road7/road8 volume 95；`<staticCarRoutes>` road1→6/9/10 = 50/25/25、road7 = 30/35/35、road8 = 40/30/30。VSL 控制区 = 带加速车道的 road2、road3 全段 + 上游 road1/road7/road8 末 100 m。路网由 `tools/consecutive_merge_diverge_validation.py::build_network_xml()` 确定性生成（`--write-network` 重建），`networks/README.md` 登记哈希与用途。发现 Java 加载约束：节点连接器最大 `linkIndex` 为 4 时 `phaseState` 需 4 字符（`IntersectionDto.initOther` 按 `linkIndex-1` 取字符，`GGG` 会「路口初始化失败」）；`tools/multi_io_validation.py::build_network_xml` 按节点最大 `linkIndex` 生成相位串，第一类三连接器节点仍为 `GGG`、canonical 字节不变。
+
+**T-1200 验证工具与报告**　`tools/multi_io_validation.py` 的构建器/静态检查/控制区判据/协议采样/行为汇总加可选参数（默认值保持第一类行为，原 7 条测试与第一类 canonical 字节不变）；新增 `tools/consecutive_merge_diverge_validation.py`：静态拓扑/份额（3 入口 1/7/8、3 出口 6/9/10、加速车道 2@3 与 3@4）、Rust `traj_diag` 两次逐字节复现、Rust/Java 协议采样（420 s、t=60 s 设 RSU 40 km/h、VSL 区窗 t∈[90,120] s、3 入口/3 出口/9 条 OD、守恒、控制区两个路段均有采样）、`--with-java` 隐藏桌面原版（原版 jar 端口固定 7000，两臂顺序运行）、`--write-report` 生成 `benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md`；新增 `tests/test_consecutive_merge_diverge_validation.py` 8 条（生成器字节一致/静态拒绝坏份额/控制区边界/3×3 OD 判据/控制路段覆盖与响应/报告分支）。实测（420 s）：
+- Rust：基线 entered/exited/present_end = 391/391/0、origins {1:209, 7:95, 8:87}、exits {6:162, 9:102, 10:127}、OD `1->6=100,1->9=52,1->10=57,7->6=26,7->9=26,7->10=43,8->6=36,8->9=24,8->10=27`；控制臂 391/391/0、exits {6:159, 9:105, 10:127}、OD `96/50/63/27/28/40/36/27/24`；VSL 区窗均速 21.8347 → 17.6689 m/s（降 4.1658，控制窗超限样本比 0.8141），控制区采样覆盖 road1/2/3/7/8；`traj_diag` 两次 SHA-256 `2737fc3a26cd815fd16caf2ef30535a4c36b80e704c356b5ee177b03ecba4fa6`（12,963,472 B）一致。
+- Java：基线 384/384/0、origins {1:182, 7:90, 8:112}、exits {6:188, 9:66, 10:130}、OD `1->6=106,1->9=22,1->10=54,7->6=36,7->9=16,7->10=38,8->6=46,8->9=28,8->10=38`；控制臂 416/416/0、origins {1:210, 7:101, 8:105}、exits {6:203, 9:77, 10:136}、OD `133/16/61/31/23/47/39/38/28`；VSL 区窗均速 17.9651 → 15.9996 m/s（降 1.9656，控制窗超限样本比 0.6725），控制区采样覆盖 road1/2/3/7/8；两臂 `sentinel_ok`/时间检查/守恒/九条 OD 均通过（墙钟基线 376.6 s、控制 662.1 s）。两引擎结构（3 入口 3 出口 9 条 OD）与控制响应方向一致；Java 出口份额与降幅差异（Java 更偏 exit6、exit9 较低；降幅 1.9656 小于 Rust 4.1658）按既有 VSL 共享限速语义、randomRoute 随机流与选路不配对边界描述，不声称数值等价。
+
+**T-1201 README 当前状态**　更新 `README.md` 当前状态为 0.7.0 开发中（0.5.0 两阶段无稳定收益、0.6.0 初步完整实现、0.7.0 第一/二类合成路网验证），并把 `networks/` 三处「两份 canonical 主路网」修正为四份；`wiki/file-tree.md` 同步四份目录说明；发布号 `VERSION` 仍为 0.4.0 不变。
+
+**验证**　`python -m pytest -q tests/test_consecutive_merge_diverge_validation.py tests/test_multi_io_validation.py` 15 passed；`python -m unittest discover -s tests -q` 350 passed (skipped=4)；`python tools/consecutive_merge_diverge_validation.py`（Rust only）PASS；`python tools/multi_io_validation.py`（Rust only）PASS 且基线 284/284/0 不变；`python tools/consecutive_merge_diverge_validation.py --with-java --write-report benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md` 11 项门禁全 PASS；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过；`python tools/gate.py --full --jobs 4` 15/15 PASS。
+
 ## 批次 327（2026-12-29）—— 0.7.0 第一类：多入口多出口高速合成路网与验证（T-1196–T-1198）
 
 基线 `0db10d0`。按交接文档「进入 0.7.0 多路网验证」建议，用户选择先设计合成多入口多出口路网作为第一类证据。未改默认标定、`LS_*`、`Cargo.toml`/`Cargo.lock`；highM 默认路径 G1 逐字节不变。

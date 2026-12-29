@@ -5,13 +5,14 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 当前状态
 
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
-**0.4.0 · 仿真服务、桌面 GUI 和研究包。** 研究包支持在开发工作区外运行 ramp_merging 单次 Rust 实验、读取归档并复算指标；highM 固定限速/训练实验链、策略与跨引擎工具随包提供（见[使用说明](scripts/research_usage.md)；外部 Python 3.12、训练程序与 Java 依赖见包内说明）。
+**0.7.0 开发中 · 多路网与复杂交通场景。** 已发布版本 0.4.0 保持仿真服务、桌面 GUI 与研究包不变；0.5.0 控制研究完成前两阶段、0.6.0 实验平台完成初步完整实现、0.7.0 多路网完成第一类（多入口多出口高速）与第二类（连续合流与分流）合成路网验证（阶段目标见[0.5.0–1.0.0 路线图](research/roadmap-0.5-to-1.0.md)）。
 
-- **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧对 108→60→108→90→108 的方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史），数值等价性未验证。
-- **限速策略**　[原反馈](benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](benchmarks/vsl/strategy_pilot/floor90/REPORT.md)、[峰前短时限速](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)与[策略可辨识性 pilot](benchmarks/vsl/strategy_identification_v1_1/REPORT.md)均未稳定胜过固定 108 km/h；短时限速有局部节省，未发现可重复的工程收益。120% 需求持续拥堵下[短时 60 km/h 跨引擎对拍](benchmarks/vsl/congestion/flow120/REPORT.md)的出口损失方向 `supported`（Java 组差 −7.8 辆，95% CI [−9.734, −5.866]；Rust 配对 −1 至 −8 辆），只判方向、不声称幅度等价。
-- **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（第二路网验证同样不重调参数）。[多场景强化学习训练复验](TO-TICKETS.md#活跃工单)仍暂停；GUI 拓扑编辑（节点拖拽联动与画布两点新增路段）已在 0.3.5 交付。
+- **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史），数值等价性未验证。合成路网[多入口多出口高速](benchmarks/model_validation/MULTI_IO_REPORT.md)（0.7.0 第一类）与[连续合流与分流](benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md)（0.7.0 第二类）完成加载、守恒、特有行为、VSL 控制响应方向与跨引擎结构核对，均不宣称数值等价。
+- **限速策略与控制研究**　[原反馈](benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](benchmarks/vsl/strategy_pilot/floor90/REPORT.md)、[峰前短时限速](benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)与[策略可辨识性 pilot](benchmarks/vsl/strategy_identification_v1_1/REPORT.md)均未稳定胜过固定 108 km/h；120% 需求持续拥堵下[短时 60 km/h 跨引擎对拍](benchmarks/vsl/congestion/flow120/REPORT.md)的出口损失方向 `supported`（Java 组差 −7.8 辆，95% CI [−9.734, −5.866]；Rust 配对 −1 至 −8 辆），只判方向、不声称幅度等价。0.5.0 第一阶段[四状态与形成/消散响应](benchmarks/vsl/congestion/states/REPORT.md)与第二阶段[需求时间结构](benchmarks/vsl/demand_structure/REPORT.md)均未形成稳定收益，扩展权限阶段未启动。
+- **实验平台**　0.6.0 初步完成时空分析、双实验同步回放、场景管理、实验断点续跑与对比报告（详见 [DEV_LOG](DEV_LOG.md) 批次 318–326）；面向实际使用的剩余体验候选仍待评估。
+- **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（跨路网与合成路网验证同样不重调参数）。[多场景强化学习训练复验](TO-TICKETS.md#活跃工单)仍暂停。
 
-> 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存两份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
+> 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存四份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
 
 ## 背景
 
@@ -24,7 +25,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 - **仿真服务 `liikesim-rs`**：TCP 单行 JSON 协议（默认端口 7000），实现全部 68 条命令（含 11 条 legacy）；支持服务运行、轨迹导出、诊断与无窗使用。
 - **独立 GUI `gui/`**：路网查看与播放、运行期控制、结果分析与时空分析（速度时空图、排队与入口积压）、图表/CSV 导出、路网编辑与实验任务（基于 `egui` 的独立 crate）。
 - **验证与诊断**：`tools/` 提供协议冒烟、语料对拍、模型验证、性能与诊断工具；`tests/` 为 Python 回归；`benchmarks/` 保存可复现基准与报告。
-- **主路网副本**：`networks/` 只放两份 canonical 主路网（highM、ramp_merging）与索引，不搬动既有 fixture。
+- **主路网副本**：`networks/` 只放四份 canonical 主路网（highM、ramp_merging、multi_entry_exit_highway、consecutive_merge_diverge_highway）与索引，不搬动既有 fixture。
 - **技术文档**：协议、模块、约束、开关、数据格式与测试口径见 `CODE_WIKI.md` 与 `wiki/`；验收标准、当前状态与决策见 `PROJECT_REFERENCE.md`。
 
 ## 验收与性能基准
@@ -73,7 +74,7 @@ cargo build --release --locked
 
 - 默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网只做可复现性与边界对照，不作准确度声称。
 - GUI 为独立实现，不复刻原版 JavaFX 界面的每个控件；部分拓扑编辑能力仍在演进（见 `research/gui-topology-decision.md`）。
-- 训练程序与原版 JAR 需自备，不在仓库内；`networks/` 只保存两份 canonical 主路网副本（来源与哈希见索引），其余路网需自备。
+- 训练程序与原版 JAR 需自备，不在仓库内；`networks/` 只保存四份 canonical 主路网副本（来源与哈希见索引），其余路网需自备。
 
 ## 技术栈
 
@@ -93,7 +94,7 @@ tools/        协议冒烟、对拍、诊断、基准与验收工具
 scripts/      构建/打包、文档校验与启停脚本
 tests/        Python 回归测试
 benchmarks/   基准实验报告与可复现脚本
-networks/     两份 canonical 主路网 + 索引（不替代既有 fixture）
+networks/     四份 canonical 主路网 + 索引（不替代既有 fixture）
 research/     外部调研与技术设计记录
 reference/    ADR 与已知差异全文
 wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）

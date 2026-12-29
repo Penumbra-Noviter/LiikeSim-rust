@@ -23,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 328 | T-1201 | [README 当前状态更新（0.5.0–0.7.0 进展与四份 canonical 主路网）](README.md) | — |
+| 328 | T-1200 | [连续合流与分流高速验证工具与报告：加载/守恒/3 入口 3 出口 9 条 OD/连续合流分流控制响应/跨引擎结构](benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md) | — |
+| 328 | T-1199 | [合成连续合流与分流高速 canonical 路网、生成器与网络索引（0.7.0 第二类样本）](networks/consecutive_merge_diverge_highway.xml) | — |
 | 327 | T-1198 | [多入口多出口高速验证工具与报告：加载/守恒/特有行为/VSL 控制响应/Rust+Java 跨引擎结构](benchmarks/model_validation/MULTI_IO_REPORT.md) | — |
 | 327 | T-1197 | [Rust 补齐 `<staticCarRoutes>` 按首条 `<carRoute>` 份额选路与单测（默认单路径不消费 RNG，G1 不变）](src/sim/routing.rs) | — |
 | 327 | T-1196 | [合成多入口多出口高速 canonical 路网、生成器与网络索引（0.7.0 第一类样本）](networks/multi_entry_exit_highway.xml) | — |
