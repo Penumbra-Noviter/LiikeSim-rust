@@ -56,6 +56,8 @@ DEFAULT_EXE = "target/release/liikesim-rs.exe"
 DEFAULT_TRAJ_EXE = "target/release/traj_diag.exe"
 DEFAULT_JAR = r"D:\Desktop\ai-course\simapp-socket.jar"
 DEFAULT_JAVA = r"D:\Desktop\ai-course\jre\bin\java.exe"
+# 分窗 `edge_stopped_samples` 判据：非连接器样本 speed 低于该值记为静止/排队。
+STOPPED_SPEED_EPS = 0.5
 
 # (roadNo, laneNum, geom, upNodeId, downNodeId, typeId, lane overrides)
 ROAD_DEFS = (
@@ -129,12 +131,19 @@ def build_network_xml(
     *,
     rsu_def: tuple[int, int, str, str] = (2, 1, "RSU_1", "[2950.0,1975.0]"),
     node_ids: tuple[int, ...] = (1, 2, 3),
+    node_overrides: dict[int, dict[str, str]] | None = None,
+    signal_defs: tuple[tuple[int, int, str, str, int, int, int], ...] | None = None,
 ) -> str:
     """生成确定性明文 XML（规范来源；`--write-network` 再 base64 包装写盘）。
 
     默认参数生成第一类多入口多出口路网；其它合成路网可传入自己的 `road_defs` 等定义复用本构建器。
     节点相位字符串按该节点连接器的最大 `linkIndex` 生成（Java `IntersectionDto.initOther` 按
     `linkIndex-1` 取字符，长度不足会「路口初始化失败」）。
+
+    `node_overrides` 可按节点号覆盖 `<node>` 属性（如 `{1: {"tl": "1", "type": "signal"}}`）；
+    `signal_defs` 非空时完全替代默认全绿两相位，逐元组为
+    `(nodeId, phaseNo, phaseName, phaseState, nxtPhaseState, phaseDuration, offset)`。
+    两者缺省时输出与既有 canonical 路网逐字节一致。
     """
     roads = {r[0]: r for r in road_defs}
     parts: list[str] = ['<?xml version="1.0" encoding="UTF-8"?><root>']
@@ -181,11 +190,17 @@ def build_network_xml(
     parts.append("  <connectors>\n" + "\n".join(conn_tags) + "\n  </connectors>")
     node_tags = []
     for num in node_ids:
-        node_tags.append(
-            f'    <node num="{num}" directionNum="4" latitude="0.0" longitude="0.0" keepClear="true" '
-            f'radius="0.0" tl="0" x="0.0" y="0.0" z="0.0" createTime="0000-00-00" updateTime="0000-00-00" '
-            f'fringe="default" rightOfWay="default" tlLayout="opposites" tlType="static" type="priority"/>'
+        base_attrs = (
+            ("num", str(num)), ("directionNum", "4"), ("latitude", "0.0"), ("longitude", "0.0"),
+            ("keepClear", "true"), ("radius", "0.0"), ("tl", "0"),
+            ("x", "0.0"), ("y", "0.0"), ("z", "0.0"),
+            ("createTime", "0000-00-00"), ("updateTime", "0000-00-00"),
+            ("fringe", "default"), ("rightOfWay", "default"),
+            ("tlLayout", "opposites"), ("tlType", "static"), ("type", "priority"),
         )
+        overrides = (node_overrides or {}).get(num, {})
+        attr_str = " ".join(f'{k}="{overrides.get(k, v)}"' for k, v in base_attrs)
+        node_tags.append(f"    <node {attr_str}/>")
     parts.append("  <nodes>\n" + "\n".join(node_tags) + "\n  </nodes>")
     car_input_tags = []
     for i, (road_no, start, end, volume, cino, node_id) in enumerate(car_input_defs, start=1):
@@ -219,18 +234,26 @@ def build_network_xml(
         'minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>\n'
         "  </rsus>"
     )
-    max_link: dict[int, int] = {}
-    for node, _, _, _, _, link in connector_defs:
-        max_link[node] = max(max_link.get(node, 0), link)
-    signal_tags = []
-    for node_id in node_ids:
-        state = "G" * max_link.get(node_id, 1)
-        for phase in (1, 2):
-            nxt = 2 if phase == 1 else 1
-            signal_tags.append(
-                f'    <signalTiming nodeId="{node_id}" phaseNo="{phase}" phaseName="东西" '
-                f'phaseState="{state}" pedPhaseState="" nxtPhaseState="{nxt}" phaseDuration="20" offset="0"/>'
-            )
+    if signal_defs is None:
+        max_link: dict[int, int] = {}
+        for node, _, _, _, _, link in connector_defs:
+            max_link[node] = max(max_link.get(node, 0), link)
+        signal_tags = []
+        for node_id in node_ids:
+            state = "G" * max_link.get(node_id, 1)
+            for phase in (1, 2):
+                nxt = 2 if phase == 1 else 1
+                signal_tags.append(
+                    f'    <signalTiming nodeId="{node_id}" phaseNo="{phase}" phaseName="东西" '
+                    f'phaseState="{state}" pedPhaseState="" nxtPhaseState="{nxt}" phaseDuration="20" offset="0"/>'
+                )
+    else:
+        signal_tags = [
+            f'    <signalTiming nodeId="{node_id}" phaseNo="{phase}" phaseName="{name}" '
+            f'phaseState="{state}" pedPhaseState="" nxtPhaseState="{nxt}" '
+            f'phaseDuration="{duration}" offset="{offset}"/>'
+            for node_id, phase, name, state, nxt, duration, offset in signal_defs
+        ]
     parts.append("  <signalTimings>\n" + "\n".join(signal_tags) + "\n  </signalTimings>")
     parts.append(
         '  <trunkLine trunkNo="1" trunkName="干线" minEdgeId="1" maxEdgeId="0" minEdgeClo="2" maxEdgeClo="0"/>'
@@ -308,6 +331,17 @@ def network_static_checks(
     for cr_no, by_des in rates.items():
         road = root_road_by_cr.get(cr_no, 0)
         route_share[str(road)] = by_des
+    signal_phases = sorted(
+        [
+            int(s.attrib.get("nodeId", "0")), int(s.attrib.get("phaseNo", "0")),
+            s.attrib.get("phaseState", ""), int(s.attrib.get("nxtPhaseState", "0")),
+            int(s.attrib.get("phaseDuration", "0")), int(s.attrib.get("offset", "0")),
+        ]
+        for s in root.findall("./signalTimings/signalTiming")
+    )
+    signal_nodes = sorted(
+        int(n.attrib.get("num", "0")) for n in nodes if int(n.attrib.get("tl", "0")) != 0
+    )
     actual: dict[str, Any] = {
         "routes": len(roads),
         "lanes": len(lanes),
@@ -323,6 +357,8 @@ def network_static_checks(
         "route_share": route_share,
         "road_lanes": road_lanes,
         "connector_pairs": connector_pairs,
+        "signal_nodes": signal_nodes,
+        "signal_phases": signal_phases,
     }
     checks = {key: actual.get(key) == value for key, value in want.items()}
     wrapper_bytes = net_path.read_bytes()
@@ -340,6 +376,7 @@ def network_static_checks(
             "rsu": len(rsus), "origins": origins, "exits": exits,
             "acceleration_lanes": acceleration_lanes, "route_share": route_share,
             "road_lanes": road_lanes, "connector_pairs": connector_pairs,
+            "signal_nodes": signal_nodes, "signal_phases": signal_phases,
         },
         "road_lengths": {
             str(road_no): _polyline_len(_parse_geom(r.attrib.get("geom", "")))
@@ -420,12 +457,18 @@ def run_protocol(
     exit_edges: tuple[int, ...] = (4, 6),
     lane_events: tuple[tuple[float, int, int, int], ...] = (),
     window_bands: tuple[tuple[str, float, float], ...] = (),
+    signal_events: tuple[tuple[float, str, dict[str, Any]], ...] = (),
+    signal_observations: tuple[tuple[float, int], ...] = (),
+    run_label: str | None = None,
 ) -> dict[str, Any]:
     """启动一个引擎，经 socket 采样逐车进入/离开、OD、期末在网与窗口内 VSL 区均速。
 
     可选 `lane_events` 为 `(时刻 s, edge, lane, isOpen)` 序列：在对应步末调用 `setLaneOpen`
     并记录原始回复；`window_bands` 为 `(名称, 起 s, 止 s)` 序列，按 `(起, 止]` 统计各窗
     各 `(edge, lane)` 非连接器样本数与逐路段均速。默认空序列不改变既有行为。
+    `signal_events` 为 `(时刻 s, 命令名, 参数 dict)` 序列（按时直接 `sim.call` 并记录回复），
+    `signal_observations` 为 `(时刻 s, 信号交叉口 id)` 序列（读取 `currentPhaseId` 并解析）；
+    `run_label` 可覆盖运行目录/日志的会话名，避免同工作量两臂共用同一目录。
     """
     from benchmarks.experiments.protocol import (
         ProtocolError, connect, get_all_vehicles, get_edge_ids,
@@ -433,7 +476,10 @@ def run_protocol(
     )
     from benchmarks.experiments.server import start_server, start_with_retry
 
-    session = "control" if limit_kmh is not None else ("lane-events" if lane_events else "baseline")
+    session = run_label or (
+        "control" if limit_kmh is not None
+        else ("lane-events" if lane_events
+              else ("signal-events" if signal_events or signal_observations else "baseline")))
     cwd = work_dir / f"{engine}_{session}_cwd"
     cwd.mkdir(parents=True, exist_ok=True)
     log_path = work_dir / f"{engine}_{session}.log"
@@ -450,6 +496,14 @@ def run_protocol(
     for t_ev, edge_ev, lane_ev, open_ev in lane_events:
         events_by_tick.setdefault(int(round(float(t_ev) / TICK_S)), []).append(
             (float(t_ev), int(edge_ev), int(lane_ev), int(open_ev)))
+    signal_events_by_tick: dict[int, list[tuple[float, str, dict[str, Any]]]] = {}
+    for t_ev, cmd_ev, params_ev in signal_events:
+        signal_events_by_tick.setdefault(int(round(float(t_ev) / TICK_S)), []).append(
+            (float(t_ev), str(cmd_ev), dict(params_ev)))
+    observations_by_tick: dict[int, list[tuple[float, int]]] = {}
+    for t_obs, light_id in signal_observations:
+        observations_by_tick.setdefault(int(round(float(t_obs) / TICK_S)), []).append(
+            (float(t_obs), int(light_id)))
     band_defs = [(str(name), int(round(lo / TICK_S)), int(round(hi / TICK_S)))
                  for name, lo, hi in window_bands]
     errors: list[str] = []
@@ -473,7 +527,12 @@ def run_protocol(
     edge_transitions: Counter[tuple[int, int, int, int]] = Counter()
     last_nontransfer: dict[str, tuple[int, int]] = {}
     lane_events_log: list[dict[str, Any]] = []
+    signal_events_log: list[dict[str, Any]] = []
+    signal_observations_log: list[dict[str, Any]] = []
     band_lane: dict[str, Counter[tuple[int, int]]] = {name: Counter() for name, _, _ in band_defs}
+    band_transitions: dict[str, Counter[tuple[int, int, int, int]]] = {
+        name: Counter() for name, _, _ in band_defs}
+    band_stopped: dict[str, Counter[int]] = {name: Counter() for name, _, _ in band_defs}
     band_speed_sum: dict[str, dict[int, float]] = {name: {} for name, _, _ in band_defs}
     band_speed_n: dict[str, dict[int, int]] = {name: {} for name, _, _ in band_defs}
     t0 = time.perf_counter()
@@ -518,6 +577,28 @@ def run_protocol(
                         })
                         if not ok:
                             errors.append(f"tick {tick}: setLaneOpen failed: {reply!r}")
+                    for t_ev, cmd_ev, params_ev in signal_events_by_tick.get(tick, ()):
+                        reply = sim.call(cmd_ev, params_ev)
+                        signal_events_log.append({
+                            "t": t_ev, "tick": tick, "command": cmd_ev,
+                            "params": params_ev, "reply": reply,
+                        })
+                    for t_obs, light_id in observations_by_tick.get(tick, ()):
+                        reply = sim.call("getSingleTrafficLightInfo", {
+                            "trafficLightId": light_id,
+                            "attributes": ["currentPhaseId"],
+                        })
+                        phase = None
+                        try:
+                            parsed = json.loads(reply or "{}")
+                            if isinstance(parsed, dict):
+                                phase = parsed.get("currentPhaseId")
+                        except (ValueError, TypeError):
+                            phase = None
+                        signal_observations_log.append({
+                            "t": t_obs, "tick": tick, "traffic_light_id": light_id,
+                            "reply": reply, "current_phase_id": phase,
+                        })
                     raw = get_all_vehicles(sim, ("edgeId", "laneId", "position", "speed", "isTransfer"))
                     current_active: set[str] = set()
                     for vid, attrs in raw.items():
@@ -544,7 +625,8 @@ def run_protocol(
                         if not transfer:
                             lane_samples[(edge, lane)] += 1
                             prev_cell = last_nontransfer.get(vid)
-                            if prev_cell is not None and prev_cell[0] != edge:
+                            crossed = prev_cell is not None and prev_cell[0] != edge
+                            if crossed:
                                 edge_transitions[(prev_cell[0], prev_cell[1], edge, lane)] += 1
                             last_nontransfer[vid] = (edge, lane)
                             for band_name, lo_t, hi_t in band_defs:
@@ -554,6 +636,11 @@ def run_protocol(
                                         band_speed_sum[band_name].get(edge, 0.0) + speed)
                                     band_speed_n[band_name][edge] = (
                                         band_speed_n[band_name].get(edge, 0) + 1)
+                                    if crossed:
+                                        band_transitions[band_name][
+                                            (prev_cell[0], prev_cell[1], edge, lane)] += 1
+                                    if speed < STOPPED_SPEED_EPS:
+                                        band_stopped[band_name][edge] += 1
                         if not transfer and zone_contains(edge, pos, lengths, z_edges, z_upstream):
                             if tick <= int(round(apply_t / TICK_S)):
                                 zone_sum_before += speed
@@ -613,6 +700,8 @@ def run_protocol(
         "errors": errors,
         "valid": (not errors) and sentinel_ok and time_ok and entered > 0,
         "lane_events": lane_events_log,
+        "signal_events": signal_events_log,
+        "signal_observations": signal_observations_log,
         "lane_samples": {f"{e}:{l}": n for (e, l), n in sorted(lane_samples.items())},
         "edge_transitions": {f"{fe}:{fl}->{te}:{tl}": n
                              for (fe, fl, te, tl), n in sorted(edge_transitions.items())},
@@ -623,6 +712,13 @@ def run_protocol(
                     str(e): (round(band_speed_sum[name][e] / band_speed_n[name][e], 4)
                              if band_speed_n[name].get(e) else None)
                     for e in sorted(band_speed_sum[name])
+                },
+                "edge_transitions": {
+                    f"{fe}:{fl}->{te}:{tl}": n
+                    for (fe, fl, te, tl), n in sorted(band_transitions[name].items())
+                },
+                "edge_stopped_samples": {
+                    str(e): n for e, n in sorted(band_stopped[name].items())
                 },
             }
             for name, _, _ in band_defs
