@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import math
 
-__all__ = ["BIN_M", "BinAccumulator", "bin_of", "format_probe_table", "parse_probe_table",
-           "merge_tables", "compare_tables", "tables_equal"]
+__all__ = ["BIN_M", "BinAccumulator", "aggregate_rows", "bin_of", "format_probe_table",
+           "parse_probe_table", "merge_tables", "compare_tables", "tables_equal"]
 BIN_M = 10.0
 HEADER = "bin_start_m bin_end_m attempts accepted accept_rate mean_delay_us"
 
@@ -135,6 +135,20 @@ def compare_tables(left: list[dict], right: list[dict]) -> list[dict]:
                     "left_mean_delay_us": ld, "right_mean_delay_us": rd,
                     "mean_delay_delta_us": rd - ld if ld is not None and rd is not None else None})
     return out
+
+
+def aggregate_rows(rows: list[dict]) -> dict:
+    """Aggregate per-bin rows into attempts, accepted, accept_rate and mean_delay_us."""
+    attempts = sum(int(r["attempts"]) for r in rows)
+    accepted = sum(int(r["accepted"]) for r in rows)
+    delay_sum = sum(float(r["mean_delay_us"]) * int(r["accepted"])
+                    for r in rows if r["mean_delay_us"] is not None)
+    return {
+        "attempts": attempts,
+        "accepted": accepted,
+        "accept_rate": accepted / attempts if attempts else None,
+        "mean_delay_us": delay_sum / accepted if accepted else None,
+    }
 
 
 def tables_equal(a: list[dict], b: list[dict]) -> bool:

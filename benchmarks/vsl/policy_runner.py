@@ -186,6 +186,9 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
                            encoding="utf8")
     seeds = rc.seed_env({"seed": resolved["ls_seed"],
                           "demand_seed": resolved["demand_seed"]})
+    wireless_mode = getattr(args, "wireless_mode", None)
+    if wireless_mode is not None:
+        seeds["LS_WIRELESS_MODE"] = wireless_mode
     env = clean_env()
     server = [str(Path(args.exe).resolve(strict=True)), "serve", "--net", str(net_path),
               "--port", str(args.port), "--dt", str(DEFAULT_TIMING["time_step"])]
@@ -207,6 +210,7 @@ def run_network(args: argparse.Namespace, policy: dict, out: Path) -> dict:
             "net": str(net_path), "net_sha256": rc.hash_file(net_path),
             "client_seed": args.client_seed, "ls_seed": resolved["ls_seed"],
             "demand_seed": resolved["demand_seed"], "port": args.port,
+            "wireless_mode": wireless_mode,
             "timing": DEFAULT_TIMING,
             "build": {"exe": str(Path(args.exe).resolve()),
                       "exe_sha256": rc.hash_file(args.exe)},
@@ -237,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--client-seed", type=int, default=42)
     parser.add_argument("--ls-seed", default=None)
     parser.add_argument("--ls-demand-seed", default=None)
+    parser.add_argument("--wireless-mode", choices=("ideal", "phy", "phy_mac"), default=None,
+                        help="optional LS_WIRELESS_MODE passed to the simulator server")
     parser.add_argument("--replay-log", type=Path, default=None)
     parser.add_argument("--compare-log", type=Path, default=None)
     args = parser.parse_args(argv)
