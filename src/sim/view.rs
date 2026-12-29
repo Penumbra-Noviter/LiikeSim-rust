@@ -257,7 +257,7 @@ pub struct SignalNodeView {
     /// 看不到那次改写。需要「此刻」的相位时钟请看 [`FrameView::signals`] 的 `phase` /
     /// `phase_duration` / `next_phase` / `cycle_time`（运行期值，ADR-15）。
     pub cycle_time: i32,
-    /// 相位偏移（秒，XML `offset`；本实现只存不用于对齐）。
+    /// 初始对齐使用的原始相位偏移（秒，XML `offset`）。
     pub offset: i32,
     /// 各相位，按 `phase_no` 升序。
     pub phases: Vec<SignalPhaseView>,

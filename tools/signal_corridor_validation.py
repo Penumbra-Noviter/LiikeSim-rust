@@ -173,7 +173,7 @@ def evaluate(
     static: dict[str, Any], traj: dict[str, Any], rust_runs: dict[str, Any],
     java_runs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """从原始协议记录判定放行方向，单独核对非零偏移已知差异。"""
+    """从原始协议记录判定放行方向，按同一时间表核对两引擎的偏移。"""
     checks = {"static": static["ok"], "rust_repro": traj["ok"]}
     summaries = {}
     for engine, runs in (("rust", rust_runs), ("java", java_runs)):
@@ -190,8 +190,7 @@ def evaluate(
             summaries[engine][arm] = run
             key = f"{engine}_{arm}"
             checks[f"{key}_routes"] = run["routes_ok"]
-            clock = "baseline" if arm == "offset10" and engine == "rust" else arm
-            checks[f"{key}_clock"] = clock_matches(run["signal_observations"], clock)
+            checks[f"{key}_clock"] = clock_matches(run["signal_observations"], arm)
             expected_events = _EVENTS if arm == "control" else ()
             checks[f"{key}_events"] = run["signal_events"] == [
                 {"t": t, "tick": t * 10, "command": cmd, "params": params, "reply": "设置信号灯相位成功"}
@@ -232,7 +231,7 @@ def render_report(static: dict[str, Any], traj: dict[str, Any], verdict: dict[st
         "# 双信号路口走廊验证（0.7.0 第五类）", "",
         f"**{'PASS' if verdict['ok'] else 'FAIL'}** · "
         f"{'Rust 与原版 Java' if java else '仅 Rust，未运行 Java'}。"
-        "本次分别检验协议协调与 XML 偏移。偏移对照按各引擎的已知行为判定。", "",
+        "本次分别检验协议协调与 XML 偏移。两引擎采用同一相位时间表验收。", "",
         f"`python tools/signal_corridor_validation.py{' --with-java' if java else ''} "
         "--write-report benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md`", "",
         f"路网 `{NET_REL}`，base64 包装 {static['wrapper_bytes']} B，SHA-256 "
@@ -281,8 +280,8 @@ def render_report(static: dict[str, Any], traj: dict[str, Any], verdict: dict[st
         for arm, r in arms.items():
             lines.append(f"| {engine} | {arm} | {_clock_changes(r, 1)} | {_clock_changes(r, 2)} |")
     if java and verdict["ok"]:
-        lines += ["", "两引擎的协议控制均改变下游放行窗口并恢复同步。XML 偏移的效果不同，"
-                  "Java 下游从相位 2 开始，在第 11 秒进入相位 1。Rust 仍与上游同步。"]
+        lines += ["", "两引擎的协议控制均改变下游放行窗口并恢复同步。下游 XML 偏移 10 s 时，"
+                  "两端下游第 1–10 秒均为相位 2，第 11 秒进入相位 1。上游时钟保持不变。"]
     lines += [
         "", "## 复现与判定", "",
         f"Rust 基线两次 traj_diag 的 SHA-256 与字节数为 `{traj.get('hashes', [])}`、"

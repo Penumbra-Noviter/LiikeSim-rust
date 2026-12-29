@@ -332,8 +332,13 @@
    （`FE8A93B2…DD58E19`）。
    **不再是「未实现」**：换成含 `R` 相位的路网即生效（门控真实性由合成路网测试锁定，
    见 `CODE_WIKI.md` §9 的 `gating_stops_at_len_minus_5_5_when_red` / `zipper_ignores_red_connectors`）。
-   本条的剩余差异与信号有关但**不属门控**：灯色上色（`lampChange()` GUI `Paint`）已由 GUI 渲染（`gui/src/signals.rs` / `gui/src/render.rs` 按帧侧灯色绘制）、
-   `offset != 0` 的相位对齐不做（字段解析并保留）、行人相位 `pedPhaseState` 与左转区分支归 M3/M6。
+   相位偏移已按原版 `IntersectionDto.initOther` 对齐。取最小相位号的 `offset`，大于周期时只减一次周期。
+   周期减去调整后的偏移得到初始时钟。沿 `nxtPhaseState` 顺序查找“前一相位末秒 < 时钟 ≤ 当前相位末秒”，
+   命中时保留该相位和时钟，首个整秒刷新灯色。未命中（包括落在首相位内）、零偏移或零周期时从首相位零秒启动并立即填充灯色。
+   例如 20 + 20 s 配时，偏移 10 和 50 都从相位 2 的周期第 30 秒启动，偏移 20、21 和 90 都回到相位 1 零秒。
+   偏移仅在建表时应用，运行时手动切相不再叠加。见[双路口实测](../benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)。
+   灯色上色（`lampChange()` GUI `Paint`）已由 GUI 渲染（`gui/src/signals.rs` / `gui/src/render.rs` 按帧侧灯色绘制）。
+   行人相位 `pedPhaseState` 与左转区分支归 M3/M6。
 
 9. **`getSingleEdgeInfo.timeExitVehicleTravelTimeList` 已实现（M3 收尾订正）**。
    旧表述为「恒空（训练未用 `--throughput_edge` 时无影响）」，**该表述已于 M3 失效**：

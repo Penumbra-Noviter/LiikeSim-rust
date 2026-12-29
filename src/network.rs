@@ -331,8 +331,7 @@ pub struct SignalPhase {
     /// 相位时长（秒）。原版 `SignalTiming.getPhaseDuration()` 是 `int`，故收为 `i32`；
     /// 非整数/缺失的 XML 值回落 0（解析路径见 `handle_element` 的 `"signalTiming"` 分支）。
     pub duration: i32,
-    /// 相位偏移（秒，XML `offset`）。本路网全 0；字段必须解析并存住，
-    /// 否则将来路网出现非 0 偏移时会静默错相位（行为侧暂不对齐，见 M2 共识 §2）。
+    /// 相位偏移（秒，XML `offset`）。建表时取该节点最小相位号的值。
     pub offset: i32,
 }
 

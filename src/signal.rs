@@ -7,8 +7,7 @@
 //! `IntersectionDto:100-172` 的构型期（节点集合、相位环、`phaseTime`、`phaseConnLight`），
 //! `IntesectionControl:34-56` 的时钟（本模块只存状态，推进在 `sim` 侧接线）。
 //!
-//! 三处**有意偏离**原版，均写入 [`IntersectionTable::warnings`] 而不 panic：
-//! 相位环断裂、`state` 短于灯位号、`offset != 0`（不做对齐，仅存字段）。
+//! 相位环断裂、`state` 短于灯位号等异常写入 [`IntersectionTable::warnings`] 而不 panic。
 
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,9 +91,9 @@ pub struct Intersection {
     cycle_time: i32,
     /// 当前相位号（0 = 无相位）
     now_phase: i32,
-    /// 当前相位已过秒数
+    /// 当前周期已过秒数
     now_cycle_time: i32,
-    /// 相位偏移（秒，XML `offset`）；本实现只存不用于对齐
+    /// 最小相位号的 XML 原始偏移（秒）
     offset: i32,
     /// 本节点**全部**参与信号判定的灯位号（1 基），= 原版 `connectionHashMap.keySet()`。
     ///
@@ -157,12 +156,12 @@ impl Intersection {
         self.now_phase
     }
 
-    /// 当前相位已过秒数。
+    /// 当前周期已过秒数。
     pub fn now_cycle_time(&self) -> i32 {
         self.now_cycle_time
     }
 
-    /// 相位偏移（秒，XML `offset`；本实现只存不用于对齐）。
+    /// 建表时用于对齐的 XML 原始偏移（秒），不随运行期切相位而变化。
     pub fn offset(&self) -> i32 {
         self.offset
     }
@@ -770,6 +769,25 @@ fn ring_times(
     (phase_time, acc)
 }
 
+/// 对应原版 `IntersectionDto.initOther`。超周期只减一次。沿环匹配相邻累计
+/// 末时刻的左开右闭区间，首相位没有这样的前驱区间，未命中时回到首相位零秒。
+fn offset_start(
+    offset: i32,
+    cycle: i32,
+    order: &[i32],
+    deadlines: &BTreeMap<i32, i32>,
+) -> Option<(i32, i32)> {
+    if offset <= 0 || cycle == 0 {
+        return None;
+    }
+    let delay = if offset > cycle { offset - cycle } else { offset };
+    let clock = cycle - delay;
+    let pair = order
+        .windows(2)
+        .find(|p| deadlines[&p[0]] < clock && clock <= deadlines[&p[1]])?;
+    (pair[1] != 0).then_some((pair[1], clock))
+}
+
 /// 建一个节点的交叉口构型。配置非法时清空该交叉口并记警告，**不 panic、不死循环**。
 fn build_one(
     inter: &mut Intersection,
@@ -781,20 +799,17 @@ fn build_one(
 
     // phases 表：键 = XML `phaseNo`（R4：键必须等于 Phase.no，不按下标）
     let mut table: BTreeMap<i32, Phase> = BTreeMap::new();
-    let mut offset: Option<i32> = None;
+    let offset = phases.iter().min_by_key(|p| p.phase_no).map_or(0, |p| p.offset);
     for p in phases {
         if table.contains_key(&p.phase_no) {
             warnings.push(format!("路口 {node_id} 的相位 {0} 重复定义，已忽略后者", p.phase_no));
             continue;
         }
-        // 同一节点的 offset 取首条；不一致时只是警告（不做对齐，字段仅存）
-        match offset {
-            None => offset = Some(p.offset),
-            Some(o) if o != p.offset => warnings.push(format!(
-                "路口 {node_id} 的相位 offset 不一致（{o} vs {}），取首条",
+        if p.offset != offset {
+            warnings.push(format!(
+                "路口 {node_id} 的相位 offset 不一致（{offset} vs {}），取最小相位号的值",
                 p.offset
-            )),
-            Some(_) => {}
+            ));
         }
         table.insert(
             p.phase_no,
@@ -806,11 +821,6 @@ fn build_one(
                 duration: p.duration,
             },
         );
-    }
-    let offset = offset.unwrap_or(0);
-    if offset != 0 {
-        // 明确不做 offset 对齐（共识 §2）；只警告，时钟仍从 min(phases) 起
-        warnings.push(format!("路口 {node_id} 的 offset = {offset}，本实现不做相位对齐（按 0 处理）"));
     }
 
     // 走环：从 min(phases) 起沿 next 走回起点，边算累计秒边记相位环。
@@ -896,15 +906,20 @@ fn build_one(
         }
     }
 
-    let now_light = phase_light.get(&first).cloned().unwrap_or_default();
+    // initOther 仅在回退分支写当前灯色。偏移命中时由首个 phase_change 刷新。
+    let start = offset_start(offset, cycle_time, &order, &phase_time);
+    let (now_phase, now_cycle_time, now_light) = match start {
+        Some((phase, clock)) => (phase, clock, BTreeMap::new()),
+        None => (first, 0, phase_light.get(&first).cloned().unwrap_or_default()),
+    };
     inter.phases = table;
     inter.phase_time = phase_time;
     inter.now_to_next = now_to_next;
     inter.phase_light = phase_light;
     inter.now_light = now_light;
     inter.cycle_time = cycle_time;
-    inter.now_phase = first;
-    inter.now_cycle_time = 0;
+    inter.now_phase = now_phase;
+    inter.now_cycle_time = now_cycle_time;
     inter.offset = offset;
     // 写入侧（`apply_state`）重建映射时遍历的灯位全集，= 原版 `connectionHashMap.keySet()`。
     inter.link_indices = link_indices;
@@ -1365,23 +1380,76 @@ mod tests {
         assert_eq!(inter2.cycle_time, 25);
     }
 
-    /// `offset != 0`：字段存住、留警告、仍从 `min(phases)` 起步（不做相位对齐）。
     #[test]
-    fn nonzero_offset_is_stored_with_warning_and_not_aligned() {
+    fn nonzero_offset_aligns_clock_and_refreshes_lights_on_first_tick() {
         let mut net = net_with_nodes(&[1]);
-        net.signal_phases = vec![phase(1, 1, "GGG", 2, 20, 5), phase(1, 2, "GGG", 1, 20, 5)];
+        net.signal_phases = vec![phase(1, 1, "R", 2, 20, 10), phase(1, 2, "G", 1, 20, 10)];
         net.connectors = vec![conn(1, 1, ConnKind::Connection)];
-        let table = IntersectionTable::build(&net);
+        let mut table = IntersectionTable::build(&net);
         let inter = table.intersection(1).expect("交叉口");
+        assert_eq!(inter.offset(), 10);
+        assert_eq!((inter.now_phase(), inter.now_cycle_time()), (2, 30));
+        assert_eq!(inter.remaining_green_time(1), 10);
+        assert_eq!(inter.light_at(1), None, "原版对齐成功时到首个整秒才写灯色");
+        assert!(table.warnings().is_empty());
+        for t in 1..=10 {
+            table.phase_change();
+            let inter = table.intersection(1).unwrap();
+            assert_eq!((inter.now_phase(), inter.now_cycle_time()), (2, 30 + t));
+            assert_eq!(inter.light_at(1), Some(Light::Green));
+        }
+        table.phase_change();
+        let inter = table.intersection(1).unwrap();
+        assert_eq!((inter.now_phase(), inter.now_cycle_time()), (1, 1));
+        assert_eq!(inter.light_at(1), Some(Light::Red));
+    }
 
-        assert_eq!(inter.offset, 5, "offset 字段必须存住");
-        assert_eq!(inter.now_phase, 1, "未对齐：仍取 min(phases)");
-        assert_eq!(inter.now_cycle_time, 0, "未对齐：时钟从 0 起");
-        assert!(
-            table.warnings().iter().any(|w| w.contains("offset")),
-            "非 0 offset 应留警告：{:?}",
-            table.warnings()
-        );
+    #[test]
+    fn offset_matches_java_at_first_phase_and_cycle_boundaries() {
+        let mut net = net_with_nodes(&[1]);
+        net.connectors = vec![conn(1, 1, ConnKind::Connection)];
+        // 原版 20 + 20 秒配时，20 和 21 都回退到首相位零秒，90 不等价于 10。
+        for (offset, expected) in [
+            (0, (1, 0)), (1, (2, 39)), (19, (2, 21)), (20, (1, 0)), (21, (1, 0)),
+            (39, (1, 0)), (40, (1, 0)), (41, (2, 39)), (50, (2, 30)), (60, (1, 0)),
+            (80, (1, 0)), (90, (1, 0)), (-10, (1, 0)), (i32::MIN, (1, 0)), (i32::MAX, (1, 0)),
+        ] {
+            net.signal_phases = vec![
+                phase(1, 1, "G", 2, 20, offset),
+                phase(1, 2, "R", 1, 20, offset),
+            ];
+            let table = IntersectionTable::build(&net);
+            let s = table.intersection(1).unwrap();
+            assert_eq!(s.offset(), offset);
+            assert_eq!((s.now_phase(), s.now_cycle_time()), expected, "offset={offset}");
+            if expected.1 == 0 {
+                assert_eq!(s.light_at(1), Some(Light::Green));
+            }
+        }
+    }
+
+    #[test]
+    fn offset_uses_minimum_phase_and_follows_next_at_exact_deadline() {
+        let mut net = net_with_nodes(&[1]);
+        // XML 顺序 2,1,3，实际相位环 1→3→2。偏移 20 s 落在相位 3 的末秒。
+        net.signal_phases = vec![
+            phase(1, 2, "R", 1, 20, 0),
+            phase(1, 1, "G", 3, 10, 20),
+            phase(1, 3, "Y", 2, 10, 20),
+        ];
+        net.connectors = vec![conn(1, 1, ConnKind::Connection)];
+        let mut table = IntersectionTable::build(&net);
+        let s = table.intersection(1).unwrap();
+        assert_eq!((s.offset(), s.now_phase(), s.now_cycle_time()), (20, 3, 20));
+        assert!(table.warnings().iter().any(|w| w.contains("offset 不一致")));
+        table.phase_change();
+        let s = table.intersection(1).unwrap();
+        assert_eq!((s.now_phase(), s.now_cycle_time()), (2, 21));
+        assert_eq!(s.light_at(1), Some(Light::Red));
+        table.apply_phase(1, 1).unwrap();
+        table.phase_change();
+        let s = table.intersection(1).unwrap();
+        assert_eq!((s.now_phase(), s.now_cycle_time()), (1, 1), "手动切相后不再套用偏移");
     }
 
     /// 无 `<signalTiming>` 的节点：在表内但空相位 ⇒ 该节点所有连接器都不门控。

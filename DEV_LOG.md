@@ -1,5 +1,16 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 332（2026-12-29）—— 信号 offset 初始化对齐（T-1211）
+
+基线 `dfb9d6e`。按本机原版 socket JAR 的 `IntersectionDto.initOther` 字节码核对[初始化规则](reference/known-differences-1-20.md)。用 22 个路口逐秒比对 0–46 s 的 `currentPhaseId` 和 `isCyclePoint`，含两相位、乱序三相位、边界、负偏移、跨周期和各相位偏移不一致。修复前 1,034 组中 253 组不同，修复后全部一致。把右端改为开区间、改用取模或取 XML 首条的三种变异均被测试检出。[走廊工具](tools/signal_corridor_validation.py)撤销 Rust 零偏移特例，双端共用偏移时间表。
+
+highM 3700 s 与 `runs/b88_default_r1.csv` 逐字节相同，七项仍为 6/7，仅平均在网车辆数 44.603 出带。受保护文件 SHA-256 与基线相同。
+
+- `src/sim.rs` · `4E9F49A9D3D8F307E1AD971B6F54825132AC3FDE4E14DDB7F3C81613BABF6E22`
+- `src/sim/demand.rs` · `0D5C0976766816B3DA78447622A560F7B99D71C99C6444C42936A110401C96AF`
+- `src/sim/vsl.rs` · `74DF0EC1835E3BA29B698F53684B615A5DF22DA52332AB77544536A5EA1CBF65`
+- `src/halt.rs` · `91A51CA246F958C3FE610E83516CCFABA34C3937AE90843AF558EC32BC01D24F`
+
 ## 批次 331（2026-12-29）—— 双信号路口协调控制（T-1208–T-1210）
 
 从 `0e28641` 继续 0.7.0 第五类，新增[双路口走廊](networks/signal_corridor.xml)和[验证报告](benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)。主实验用零偏移和协议指令隔离控制响应。另测下游 XML 偏移 10 s，Java 在第 11 秒进入相位 1，Rust 仍与上游同步。已据实修订已知差异 #8、#23，未改仿真内核、协议、默认标定或发行号。

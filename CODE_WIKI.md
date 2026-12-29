@@ -49,7 +49,7 @@
 | `src/legacy_api.rs` | 811 |
 | `src/lib.rs` | 305 |
 | `src/main.rs` | 432 |
-| `src/network.rs` | 2434 |
+| `src/network.rs` | 2433 |
 | `src/network_doc.rs` | 1126 |
 | `src/network_edit/table_family.rs` | 2116 |
 | `src/network_edit.rs` | 10850 |
@@ -70,8 +70,8 @@
 | `src/road_api.rs` | 1963 |
 | `src/server.rs` | 2251 |
 | `src/server_state.rs` | 190 |
-| `src/signal.rs` | 2517 |
-| `src/signal_api.rs` | 1780 |
+| `src/signal.rs` | 2585 |
+| `src/signal_api.rs` | 1779 |
 | `src/sim/chain.rs` | 331 |
 | `src/sim/config.rs` | 608 |
 | `src/sim/demand.rs` | 684 |
@@ -115,7 +115,7 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77775** |
+| **合计** | **77841** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

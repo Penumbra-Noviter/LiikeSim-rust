@@ -190,9 +190,8 @@ fn light_attr_names(params: &Value) -> Result<Vec<String>, String> {
 ///
 /// 语义来源 `TrafficLightsValueRetrieval:24-100`：
 /// - `currentPhaseId` = `now_phase`（裸整数）；
-/// - `isCyclePoint` = `now_cycle_time == cycle_time ? 1 : 0`（裸整数）。本路网**恒 0**
-///   （共识 §4.4，400+ 采样实测）—— 因为 `phase_change` 在同一函数内把 `now_cycle_time`
-///   归 1，客户端永远观测不到相等那一刻。照公式实现、照实返回 0，**不为它建「环点」语义**；
+/// - `isCyclePoint` = `now_cycle_time == cycle_time ? 1 : 0`（裸整数）。
+///   周期末可读到 1，下个整秒才回到周期第 1 秒。
 /// - `phases` = `{phaseNo: {phaseNo, phaseName, phaseState, nextPhaseNo, phaseDuration}}`，
 ///   五个键固定、值全为整数或字符串（无 4 位舍入问题）。
 ///
@@ -620,7 +619,7 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, vec!["currentPhaseId", "isCyclePoint", "phases"]);
         assert_eq!(obj["currentPhaseId"], json!(1));
-        assert_eq!(obj["isCyclePoint"], json!(0), "本路网恒 0");
+        assert_eq!(obj["isCyclePoint"], json!(0), "初始时刻不是周期末");
 
         let phases = obj["phases"].as_object().expect("phases 是对象");
         let mut pkeys: Vec<&str> = phases.keys().map(|k| k.as_str()).collect();
@@ -1017,7 +1016,7 @@ mod tests {
             sub.sort_unstable();
             assert_eq!(sub, vec!["currentPhaseId", "isCyclePoint", "phases"]);
             assert_eq!(inner["currentPhaseId"], json!(1), "id={id}");
-            assert_eq!(inner["isCyclePoint"], json!(0), "本路网恒 0：id={id}");
+            assert_eq!(inner["isCyclePoint"], json!(0), "初始时刻不是周期末：id={id}");
             assert_eq!(inner["phases"].as_object().expect("phases").len(), 2);
         }
     }

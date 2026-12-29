@@ -107,7 +107,7 @@ class CorridorTests(TestCase):
             if java is not None:
                 self.assertFalse(verdict["checks"]["java_complete"])
 
-    def test_direction_commands_and_known_offset_difference(self) -> None:
+    def test_direction_commands_and_offset_alignment_in_both_engines(self) -> None:
         rust = {arm: _run("rust", arm) for arm in ("baseline", "control", "offset10")}
         java = {arm: _run("java", arm) for arm in rust}
 
@@ -121,6 +121,8 @@ class CorridorTests(TestCase):
         self.assertFalse(verdict()["checks"]["rust_control_progression"])
         java["offset10"]["signal_observations"] = java["baseline"]["signal_observations"]
         self.assertFalse(verdict()["checks"]["java_offset10_clock"])
+        rust["offset10"]["signal_observations"] = rust["baseline"]["signal_observations"]
+        self.assertFalse(verdict()["checks"]["rust_offset10_clock"])
         rust["control"]["signal_events"][0]["params"]["trafficLightId"] = 1
         self.assertFalse(verdict()["checks"]["rust_control_events"])
         java["control"]["crossings"]["a"][1][2] = 990
@@ -150,7 +152,7 @@ def _run(engine: str, arm: str) -> dict:
     for t in range(1, 241):
         up = 1 if (t - 1) % 40 < 20 else 2
         phase = 3 - up if control and 80 < t <= 200 else up
-        if engine == "java" and arm == "offset10":
+        if arm == "offset10":
             phase = 1 if 11 <= (t - 1) % 40 + 1 <= 30 else 2
         for n, p in ((1, up), (2, phase)):
             observations.append({"t": t, "tick": t * 10, "traffic_light_id": n, "current_phase_id": p})
