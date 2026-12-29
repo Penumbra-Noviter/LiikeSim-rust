@@ -19,6 +19,7 @@
 | `tools/gui_smoke_check.py` | GUI 窗口冒烟（`--archive` 解包后跑同一条冒烟） | §7.0 |
 | `tools/run_e2e_train.ps1`、`tools/e2e_restart_smoke.py`、`tools/archive/verify.ps1` | 端到端：指定回合跑测／两回合重启回归冒烟／快速健康检查 | §7.5 |
 | `tools/model_validation.py` | 跨路网、跨场景模型验证（可复现性与边界，只报告已建立的适用面） | §7.7 |
+| `tools/multi_io_validation.py` | 多入口多出口高速合成路网验证（加载/守恒/特有行为/VSL 控制响应/跨引擎结构；`--with-java` 启动原版） | §7.7 |
 
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
 
@@ -240,6 +241,7 @@
 | 工具 | 用途 |
 |---|---|
 | `tools/model_validation.py` | **跨路网/跨场景模型验证（T-1007 / TD-286）**：对 `highM`、`m4_with_dcp`/稀疏采集点、合成直路、`LS_DEMAND_SEED=7` 与匝道合流路网（`ramp_merging`）场景各跑两次 `traj_diag`，报告 SHA256 可复现性、拓扑/需求元数据、采集点不变性、需求种子敏感性与独立几何/运动学边界；只报告已建立的适用范围（仅 highM 有 7 项验收带），不写 `runs/`。`--end-time` / `--write-report` / `--json-out`；报告见 `benchmarks/model_validation/REPORT.md` |
+| `tools/multi_io_validation.py` | **多入口多出口高速合成路网验证（0.7.0 第一类）**：核对 `networks/multi_entry_exit_highway.xml` 的静态拓扑/静态路径份额、Rust `traj_diag` 两次逐字节可复现、协议采样逐车进入/离开/期末在网守恒、双入口（road1/road5）双出口（road4/road6）四条 OD 与 VSL 控制区 40 km/h 响应；`--with-java` 启动原版 jar（隐藏桌面）做同网同流程的跨引擎结构/方向比较，仅描述差异不声称数值等价；`--write-network` 重生成 canonical base64 路网，`--write-report` 生成 `benchmarks/model_validation/MULTI_IO_REPORT.md`，不写 `runs/`（Java 采样逐 tick 约 2–3 分钟/次） |
 | `tools/test_name_diff.py` | **测试名差异门禁（T-1109，挂 `gate.py --fast` 的 `test_names` 段）**：扫描 `src/**/*.rs` 与 `gui/src/**/*.rs` 的 `#[test] fn` 测试名，对比 `tools/test_name_baseline.json`；缺失分「跨平台」与「Windows 特有（属性块含 `#[cfg(windows)]`）」独立报告；改名/合并/删除须在 `tools/test_name_exceptions.json` 显式申报（`renames` 旧键->新键且新键须在当前源码、`merged` 旧键->理由）。退出码 0 无未申报缺失 / 1 有缺失或改名目标不存在 / 2 无法判定（基线或例外损坏、当前零测试）；`--write-baseline` 仅在显式重锚基线时用 |
 | `tools/local_verify.py` | **本地双 Cargo 验证入口（T-1109）**：一次调用根 crate release 测试 + GUI crate release 测试（`--gui-debug` 追加 GUI debug 测试；`--no-root`/`--no-gui` 单独跑一侧；`--list` 只打印命令）；顺序执行、逐条打印 `[run]`/`[exit]`，全部 exit 0 返回 0，任一失败返回 1，参数矛盾返回 2 |
 | `tools/gate.py` | **一键门禁**：把 `AGENTS.md` §4 的 8 条出口门收成两条命令，硬常量写死在脚本顶部（不读文档）。`--fast`（提交前）= `build` + `warnings`（`^warning: = 0`）+ `tests`（`cargo test --release --locked` 全部 target 全绿且 passed > 0；无 passed 数地板，测试删改由 `test_names` 守卫）+ `test_names`（`tools/test_name_diff.py` 相对基线无未申报缺失，跨平台/Windows 分列）+ `doc_sync --check`（`--skip-runs-refs` 供干净克隆）。`--full` = `--fast` + `python` + G1 指纹 + `proto_smoke` + 7 份语料 + `bands`（原版进带 + `BANDS_FINGERPRINT`）+ `self_test` + `switches` + `deps` + `churn`（`git show -w --numstat` 扣机械行后判人写 ≤1000；搬移例外人工贴 `--color-moved` 证据）+ `api_surface`。三值退出码：0 全 PASS / 1 有 FAIL / 2 无法判定（含 `部分` 段，不折 0）。`--self-test` 用 `SELF_CASES` 锁判据两侧；`--only` 逗号分隔；`--jobs` 默认 4，build/tests 串行早停；`tests` 非 PASS 的原始输出落盘 `.scratch/gate/cargo_test.log`；G1 产物写系统临时目录并删净。详见 `tools/gate.py` 顶部说明。 |
