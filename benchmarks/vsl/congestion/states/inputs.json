@@ -1,0 +1,490 @@
+{
+  "hashes": {
+    "PREREGISTRATION.md": "8463cebce0138beeb236c874b3eb34a874f0d76d35d5df371917e6eaa62b9936",
+    "run.py": "8fa4b86e064a3ec12ffae33bb0caaa271cc284131574eaf768f7ed8fd162f7cc",
+    "vsl_states.rs": "63428b25e22a3fc160f45e7cac0c477a42d3e95bf17f232a895e7f9ae391b478",
+    "mod.rs": "89815261b4c566a21a5ac9ab56738267061e97726124c3d58b01a266b0587e36",
+    "sweep.py": "f9e634647890f5bb165a4bc97b02fd0a9c0514994fe3a04132d9f0363b237bb4",
+    "run_contract.py": "9fea22d5ce077658f29dfe9e99cdeb142941da312246cb9008b456b576b08fb6",
+    "highM.xml": "a71a9ab5114aa5a19154411ce92ea9366afc242ae0903e581541e9e864fb24bd",
+    "highM90.xml": "3e6da9eaec0b152d4329ac7c6128d259be1024cbc7130f989b55269168ee3fda",
+    "vsl_states.exe": "f8edc3b084871012ccd6957d773a1f92996fbd10ea632c76b29f8ab6b4d6f7a8"
+  },
+  "jobs": {
+    "s1-control": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62001",
+      "LS_SEED": "72001"
+    },
+    "s1-formation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62001",
+      "LS_SEED": "72001"
+    },
+    "s1-formation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62001",
+      "LS_SEED": "72001"
+    },
+    "s1-dissipation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62001",
+      "LS_SEED": "72001"
+    },
+    "s1-dissipation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62001",
+      "LS_SEED": "72001"
+    },
+    "s2-control": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62002",
+      "LS_SEED": "72002"
+    },
+    "s2-formation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62002",
+      "LS_SEED": "72002"
+    },
+    "s2-formation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62002",
+      "LS_SEED": "72002"
+    },
+    "s2-dissipation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62002",
+      "LS_SEED": "72002"
+    },
+    "s2-dissipation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62002",
+      "LS_SEED": "72002"
+    },
+    "s3-control": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62003",
+      "LS_SEED": "72003"
+    },
+    "s3-formation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62003",
+      "LS_SEED": "72003"
+    },
+    "s3-formation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62003",
+      "LS_SEED": "72003"
+    },
+    "s3-dissipation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62003",
+      "LS_SEED": "72003"
+    },
+    "s3-dissipation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62003",
+      "LS_SEED": "72003"
+    },
+    "s4-control": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62004",
+      "LS_SEED": "72004"
+    },
+    "s4-formation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62004",
+      "LS_SEED": "72004"
+    },
+    "s4-formation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62004",
+      "LS_SEED": "72004"
+    },
+    "s4-dissipation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62004",
+      "LS_SEED": "72004"
+    },
+    "s4-dissipation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62004",
+      "LS_SEED": "72004"
+    },
+    "s5-control": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62005",
+      "LS_SEED": "72005"
+    },
+    "s5-formation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62005",
+      "LS_SEED": "72005"
+    },
+    "s5-formation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 1050,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 1050,
+          "end_s": 1170,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 1170,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62005",
+      "LS_SEED": "72005"
+    },
+    "s5-dissipation-60": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 60
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62005",
+      "LS_SEED": "72005"
+    },
+    "s5-dissipation-90": {
+      "schedule": [
+        {
+          "start_s": 0,
+          "end_s": 3150,
+          "limit_kmh": 108
+        },
+        {
+          "start_s": 3150,
+          "end_s": 3270,
+          "limit_kmh": 90
+        },
+        {
+          "start_s": 3270,
+          "end_s": 3600,
+          "limit_kmh": 108
+        }
+      ],
+      "LS_DEMAND_SEED": "62005",
+      "LS_SEED": "72005"
+    }
+  }
+}
