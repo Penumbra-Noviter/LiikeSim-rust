@@ -460,6 +460,7 @@ def run_protocol(
     signal_events: tuple[tuple[float, str, dict[str, Any]], ...] = (),
     signal_observations: tuple[tuple[float, int], ...] = (),
     run_label: str | None = None,
+    record_crossings: bool = False,
 ) -> dict[str, Any]:
     """启动一个引擎，经 socket 采样逐车进入/离开、OD、期末在网与窗口内 VSL 区均速。
 
@@ -469,6 +470,7 @@ def run_protocol(
     `signal_events` 为 `(时刻 s, 命令名, 参数 dict)` 序列（按时直接 `sim.call` 并记录回复），
     `signal_observations` 为 `(时刻 s, 信号交叉口 id)` 序列（读取 `currentPhaseId` 并解析）；
     `run_label` 可覆盖运行目录/日志的会话名，避免同工作量两臂共用同一目录。
+    `record_crossings` 按车记录到达下游非连接器路段的 tick，供连续路口配对。
     """
     from benchmarks.experiments.protocol import (
         ProtocolError, connect, get_all_vehicles, get_edge_ids,
@@ -525,6 +527,7 @@ def run_protocol(
     zone_edge_samples: Counter[int] = Counter()
     lane_samples: Counter[tuple[int, int]] = Counter()
     edge_transitions: Counter[tuple[int, int, int, int]] = Counter()
+    crossings: dict[str, list[tuple[int, int, int]]] = {}
     last_nontransfer: dict[str, tuple[int, int]] = {}
     lane_events_log: list[dict[str, Any]] = []
     signal_events_log: list[dict[str, Any]] = []
@@ -628,6 +631,8 @@ def run_protocol(
                             crossed = prev_cell is not None and prev_cell[0] != edge
                             if crossed:
                                 edge_transitions[(prev_cell[0], prev_cell[1], edge, lane)] += 1
+                                if record_crossings:
+                                    crossings.setdefault(vid, []).append((prev_cell[0], edge, tick))
                             last_nontransfer[vid] = (edge, lane)
                             for band_name, lo_t, hi_t in band_defs:
                                 if lo_t < tick <= hi_t:
@@ -702,6 +707,7 @@ def run_protocol(
         "lane_events": lane_events_log,
         "signal_events": signal_events_log,
         "signal_observations": signal_observations_log,
+        **({"crossings": crossings} if record_crossings else {}),
         "lane_samples": {f"{e}:{l}": n for (e, l), n in sorted(lane_samples.items())},
         "edge_transitions": {f"{fe}:{fl}->{te}:{tl}": n
                              for (fe, fl, te, tl), n in sorted(edge_transitions.items())},
