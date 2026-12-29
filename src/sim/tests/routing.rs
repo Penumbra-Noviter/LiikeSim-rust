@@ -267,3 +267,98 @@
         assert_eq!(edge, RouteEdge::Exhausted, "非空计划未命中 ⇒ Exhausted（不是 Unset）");
     }
 
+
+    /// 分支小网：1→2→{3,4}，自然链 `edge_order=[1,2,3]` 只走 3。
+    fn branch_net_with_routes(routes: &[(i32, i32, i32, f64)], first_parent: Option<(i32, i32)>) -> Network {
+        let mut net = Network::default();
+        for e in [1, 2, 3, 4] {
+            net.roads.insert(e, straight_road_t102(e, 50.0, 1));
+        }
+        link(&mut net, 1, 2, 1.0);
+        link(&mut net, 2, 3, 1.0);
+        link(&mut net, 2, 4, 1.0);
+        net.edge_order = vec![1, 2, 3];
+        for &(parent, from, des, volume) in routes {
+            net.static_routes.push(crate::network::StaticRoute {
+                car_route_no: parent,
+                from_road_no: from,
+                from_location: 0.0,
+                des_road_no: des,
+                des_location: 0.0,
+                volume,
+            });
+        }
+        if let Some((road, parent)) = first_parent {
+            net.first_car_route_by_road.insert(road, parent);
+        }
+        net
+    }
+
+    /// 单条静态路径：直接采用该目的地（可偏离自然链），且**不消费主 RNG** ——
+    /// 默认路网（highM / ramp_merging 每起点一条 100% 静态路径）逐字节不变的前提。
+    #[test]
+    fn birth_route_uses_single_static_destination_without_consuming_rng() {
+        let net = branch_net_with_routes(&[(1, 1, 4, 100.0)], Some((1, 1)));
+        let mut sim = Simulator::new(net, 0.1);
+        assert_eq!(sim.route_for(1), vec![2, 3], "自然链只走 3");
+        let before = sim.rng;
+        assert_eq!(sim.route_for_birth(1), vec![2, 4], "静态路径把目的地改到 4");
+        assert_eq!(sim.rng, before, "单条静态路径不得消费 RNG");
+    }
+
+    /// 多条静态路径：按累计 volume 份额抽样，直接是主 RNG 的确定性函数（可复现）。
+    #[test]
+    fn birth_route_distributes_multiple_static_destinations_and_is_deterministic() {
+        let net = branch_net_with_routes(&[(1, 1, 3, 70.0), (1, 1, 4, 30.0)], Some((1, 1)));
+        let mut sim = Simulator::new(net.clone(), 0.1);
+        let mut n3 = 0usize;
+        let mut n4 = 0usize;
+        let mut first_routes = Vec::new();
+        for i in 0..2000 {
+            let route = sim.route_for_birth(1);
+            if i < 20 {
+                first_routes.push(route.clone());
+            }
+            if route == vec![2, 3] {
+                n3 += 1;
+            } else if route == vec![2, 4] {
+                n4 += 1;
+            } else {
+                panic!("意外路径: {route:?}");
+            }
+        }
+        assert_eq!(n3 + n4, 2000, "全部落到两条份额路径之一");
+        let share3 = n3 as f64 / 2000.0;
+        assert!((0.62..=0.78).contains(&share3), "70/30 份额实测 share3={share3:.3}");
+
+        let mut replay = Simulator::new(net, 0.1);
+        let replayed: Vec<Vec<i32>> = (0..20).map(|_| replay.route_for_birth(1)).collect();
+        assert_eq!(replayed, first_routes, "同种子同序列（零外部随机源）");
+    }
+
+    /// 同起点多条 `<carRoute>` 时只认文档顺序第一条父路径（原版 `getCarRoutes().get(0)`）。
+    #[test]
+    fn birth_route_uses_first_car_route_parent_only() {
+        let net = branch_net_with_routes(&[(2, 1, 4, 100.0), (1, 1, 3, 100.0)], Some((1, 1)));
+        let mut sim = Simulator::new(net, 0.1);
+        assert_eq!(sim.route_for_birth(1), vec![2, 3], "只取第一条父路径（carRouteNo=1）");
+    }
+
+    /// 无静态路径 / 总份额非正 / 目的地不可达：回落自然链，不 panic。
+    #[test]
+    fn birth_route_falls_back_when_missing_nonpositive_or_unreachable() {
+        let mut sim = Simulator::new(branch_net_with_routes(&[], None), 0.1);
+        assert_eq!(sim.route_for_birth(1), vec![2, 3], "无静态路径 ⇒ 自然链");
+
+        let mut sim = Simulator::new(
+            branch_net_with_routes(&[(1, 1, 4, 0.0)], Some((1, 1))),
+            0.1,
+        );
+        assert_eq!(sim.route_for_birth(1), vec![2, 3], "总份额为 0 ⇒ 自然链");
+
+        let mut sim = Simulator::new(
+            branch_net_with_routes(&[(1, 1, 9, 100.0)], Some((1, 1))),
+            0.1,
+        );
+        assert_eq!(sim.route_for_birth(1), vec![2, 3], "目的地不可达 ⇒ 自然链");
+    }

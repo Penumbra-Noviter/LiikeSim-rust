@@ -49,7 +49,7 @@
 | `src/legacy_api.rs` | 811 |
 | `src/lib.rs` | 305 |
 | `src/main.rs` | 432 |
-| `src/network.rs` | 2427 |
+| `src/network.rs` | 2434 |
 | `src/network_doc.rs` | 1126 |
 | `src/network_edit/table_family.rs` | 2116 |
 | `src/network_edit.rs` | 10850 |
@@ -82,7 +82,7 @@
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
 | `src/sim/protocol.rs` | 364 |
-| `src/sim/routing.rs` | 265 |
+| `src/sim/routing.rs` | 313 |
 | `src/sim/stats.rs` | 346 |
 | `src/sim/test_support.rs` | 180 |
 | `src/sim/tests/capture_points.rs` | 433 |
@@ -94,7 +94,7 @@
 | `src/sim/tests/history.rs` | 39 |
 | `src/sim/tests/lane_change.rs` | 275 |
 | `src/sim/tests/motion.rs` | 143 |
-| `src/sim/tests/routing.rs` | 269 |
+| `src/sim/tests/routing.rs` | 364 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
 | `src/sim/tests.rs` | 4673 |
@@ -111,11 +111,11 @@
 | `src/sim/wireless_mac/tests.rs` | 539 |
 | `src/sim/wireless_mac.rs` | 716 |
 | `src/sim/zipper.rs` | 312 |
-| `src/sim.rs` | 1163 |
+| `src/sim.rs` | 1164 |
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77624** |
+| **合计** | **77775** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

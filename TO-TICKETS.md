@@ -23,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 327 | T-1198 | [多入口多出口高速验证工具与报告：加载/守恒/特有行为/VSL 控制响应/Rust+Java 跨引擎结构](benchmarks/model_validation/MULTI_IO_REPORT.md) | — |
+| 327 | T-1197 | [Rust 补齐 `<staticCarRoutes>` 按首条 `<carRoute>` 份额选路与单测（默认单路径不消费 RNG，G1 不变）](src/sim/routing.rs) | — |
+| 327 | T-1196 | [合成多入口多出口高速 canonical 路网、生成器与网络索引（0.7.0 第一类样本）](networks/multi_entry_exit_highway.xml) | — |
 | 325 | T-1195 | [0.6.0 对比分析与报告：多策略多种子配对差值、95% CI 与指纹/口径/复核导出](gui/src/compare.rs) | — |
 | 325 | T-1194 | [0.6.0 实验管理断点续跑：暂停/继续、历史失败原因、sweep/analyze --resume](gui/src/experiment.rs) | — |
 | 325 | T-1193 | [0.6.0 场景管理：主线/匝道需求曲线编辑、保存重开与分段流量总量核对](gui/src/scenario.rs) | — |

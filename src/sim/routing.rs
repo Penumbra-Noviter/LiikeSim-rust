@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::network::Connector;
 
-use super::{RouteEdge, Simulator};
+use super::{lcg, RouteEdge, Simulator};
 
 
 impl Simulator {
@@ -46,6 +46,54 @@ impl Simulator {
             }
         }
         route
+    }
+
+    /// 出生路由选择（原版 `VehicleManagement.planVehicleNextRouteWhenDeparting` +
+    /// `TrafficUtils.getMvDirectionByRouteRate`）：按起点路段首条 `<carRoute>` 的
+    /// `<staticCarRoutes>` volume 份额选目的地，再用 [`Self::route_between`] 展开路径。
+    ///
+    /// 只有一条静态路径时直接取该目的地、**不消费 RNG**（highM / ramp_merging 的每条
+    /// 起点均如此 ⇒ 默认路径逐字节不变，G1 护栏）。多条静态路径时按累计份额抽样，随机源
+    /// 复用主 RNG（原版 `Math.random()` 的确定性替身）；同份额时按文档顺序落桶，与
+    /// `CarRoute.initStaticCarRouteRate` 的 cumulative 区间同构。
+    ///
+    /// 无静态路径、总份额非正、抽不到区间或目的地不可达时回落自然链 [`Self::route_for`]。
+    pub(super) fn route_for_birth(&mut self, road_no: i32) -> Vec<i32> {
+        let Some(&first_parent) = self.net.first_car_route_by_road.get(&road_no) else {
+            return self.route_for(road_no);
+        };
+        let entries: Vec<(f64, i32)> = self.net.static_routes.iter()
+            .filter(|r| r.from_road_no == road_no && r.car_route_no == first_parent)
+            .map(|r| (r.volume, r.des_road_no))
+            .collect();
+        let total: f64 = entries.iter().map(|&(v, _)| v).sum();
+        if !total.is_finite() || total <= 0.0 {
+            return self.route_for(road_no);
+        }
+        let des = if entries.len() == 1 {
+            entries[0].1
+        } else {
+            let u = lcg(&mut self.rng);
+            let mut cumulative = 0.0;
+            let mut chosen = None;
+            for &(vol, d) in &entries {
+                let low = cumulative / total;
+                cumulative += vol;
+                let high = cumulative / total;
+                if u >= low && u < high {
+                    chosen = Some(d);
+                    break;
+                }
+            }
+            match chosen {
+                Some(d) => d,
+                None => return self.route_for(road_no),
+            }
+        };
+        match self.route_between(road_no, des) {
+            Some(route) => route,
+            None => self.route_for(road_no),
+        }
     }
     // ------------------------------------------------- 路径计划（共识 §4.4）
     //

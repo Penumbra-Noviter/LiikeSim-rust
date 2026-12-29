@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 327（2026-12-29）—— 0.7.0 第一类：多入口多出口高速合成路网与验证（T-1196–T-1198）
+
+基线 `0db10d0`。按交接文档「进入 0.7.0 多路网验证」建议，用户选择先设计合成多入口多出口路网作为第一类证据。未改默认标定、`LS_*`、`Cargo.toml`/`Cargo.lock`；highM 默认路径 G1 逐字节不变。
+
+**T-1196 合成路网**　新增 canonical `networks/multi_entry_exit_highway.xml`（base64 包装 18,792 B；wrapper SHA-256 `4b971485…46d48c7`、decoded `308cc1ba…32cddff`，14,094 B decoded）：6 路段 / 12 车道 / 3 节点 / 9 连接器 / 2 需求输入 / 4 条静态路径 / 1 RSU。拓扑为 road1 主线（2 车道）+ road5 入口匝道（1 车道）在 node1 合流到 road2（3 车道，lane3 为加速车道 ⇒ VSL 控制区 + road1/road5 末 100 m），经 road3 主线段到 node3 分流至 road4 主线出口（2 车道）与 road6 出口匝道（1 车道）；需求 road1 volume 180、road5 volume 90（0–300 s，λ≈0.6/0.3 辆/s）；`<staticCarRoutes>` 按首条 `<carRoute>` 份额 road1→road4/road6 = 70/30、road5→road4/road6 = 30/70。路网由 `tools/multi_io_validation.py` 的确定性生成器 `build_network_xml()` / `--write-network` 产生，`networks/README.md` 增表项与哈希。
+
+**T-1197 静态路径选路补齐**　做多出口时发现 Rust 此前只在 `network.rs` 解析 `static_routes`，仿真路径始终走 `route_for` 的自然主链（按 `edge_order`/最小后继），不会按 `<staticCarRoutes>` 目的地分配：多出口路网上所有车只会走同一条出口。按原版补齐：`Network` 增 `first_car_route_by_road`（`Init.initEdgeDto:105` 只绑定 `route.getCarRoutes().get(0)`），`src/sim/routing.rs::route_for_birth` 按该首条父路径的子路径 volume 累计份额选目的地（原版 `TrafficUtils.getMvDirectionByRouteRate` + `route_between` 展开），`src/sim.rs::birth_vehicle` 改调它。单条静态路径（highM / ramp_merging 每个起点仅一条 volume=100 路径）直接取目的地、不消费 RNG，路径与 `route_for` 相同 ⇒ 默认路径逐字节不变（`gate.py --full --only g1` 复核 `447232A8…AB920EAB` / 89,437,420 B 一致）；多条路径才用主 RNG 确定性抽样，抽不到/目的地不可达回落 `route_for`。新增 4 条单测覆盖单路径不耗 RNG、70/30 份额与确定性复放、只认首条父路径、缺失/零份额/不可达回落。
+
+**T-1198 验证工具与报告**　新增 `tools/multi_io_validation.py`（静态拓扑/路径份额、Rust `traj_diag` 两次逐字节复现、Rust/Java 协议逐 0.1 s 采样逐车进出/OD/期末在网、VSL 控制窗均速、`--with-java` 隐藏桌面起原版；`--write-report`、`--json`、`--out-dir`、`--write-network`，不写 `runs/`）与 `tests/test_multi_io_validation.py`（6 条，含生成器与 canonical 字节一致、静态坏份额拒绝、VSL 区边界、行为/评估/报告分支）。实测（380 s、t=60 s 设 RSU 40 km/h；窗口 t∈[90,120] s）：
+- Rust：基线入网/驶出/期末 = 284/284/0、四项 OD `1->4=120,1->6=69,5->4=28,5->6=67`、出口 4/6 = 148/136；控制臂 284/284/0、OD `126/63/23/72`；VSL 区窗均速 16.1075 → 11.6508 m/s（降 4.4567，控制窗超限样本比 0.3593）；`traj_diag` 两次 SHA-256 相同。
+- Java：基线 271/271/0、OD `130/53/29/59`、出口 159/112；控制臂 280/280/0、OD `148/48/30/54`；VSL 区窗均速 17.9877 → 16.1159 m/s（降 1.8718，超限样本比 0.7281）；两臂 `sentinel_ok`/时间检查/守恒均通过。两引擎结构（双入口、双出口、四条 OD）与 VSL 控制响应方向一致；Java 幅度较小符合既有 VSL 共享限速/进出区语义与随机流不配对边界，不声称数值等价。报告见 [`benchmarks/model_validation/MULTI_IO_REPORT.md`](benchmarks/model_validation/MULTI_IO_REPORT.md)。
+
 ## 批次 326（2026-12-29）—— 0.6.0 真实窗口体验细化与离线跨引擎核对
 
 基线 `e0ed032`（含工作区未提交的批次 319–325）。按交接文档「细化 0.6.0 的体验与跨引擎核对」执行，用户确认范围为「体验 + 离线跨引擎归档核对」，**不启动原版 Java 进程**。改动只限 `gui/src`（replay/scenario/compare/fonts）、用户说明与文档，不改 `src/`、默认仿真路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock` 或 G1；新增测试 5 项（GUI 450→455）。

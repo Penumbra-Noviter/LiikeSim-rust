@@ -845,7 +845,8 @@ impl Simulator {
     /// `sim::demand::commit_natural_spawn`）经 [`BirthArgs`] 只显式传差异项。
     ///
     /// 登记顺序与副作用（两个来源共用，逐位保持既有行为）：
-    /// 1. `route = route_for(edge)`（在插入**之前**算）；
+    /// 1. `route = route_for_birth(edge)`（静态路径份额选目的地；无多路径时等价 `route_for`，
+    ///    在插入**之前**算）；
     /// 2. `vehicles.insert(id, Vehicle { … })`；
     /// 3. `departed_tick.push(id)`（「本步出发」增量，`ChangeVehicleState.addVehicle` 同
     ///    `departVehicle` 的记录点）；
@@ -855,7 +856,7 @@ impl Simulator {
     ///
     /// 可见性私有（`sim` 及其后代可见：外部注入在 `sim.rs`、自然投放在 `sim::demand`）。
     fn birth_vehicle(&mut self, args: BirthArgs<'_>) {
-        let route = self.route_for(args.edge);
+        let route = self.route_for_birth(args.edge);
         let id = args.id.to_string();
         let instance_id = self.next_vehicle_instance;
         self.next_vehicle_instance = self.next_vehicle_instance.wrapping_add(1);

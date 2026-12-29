@@ -393,6 +393,12 @@ pub struct Network {
     pub connectors: Vec<Connector>,
     pub car_inputs: Vec<CarInput>,
     pub static_routes: Vec<StaticRoute>,
+    /// 起点路段 → 文档顺序**第一条** `<carRoute>` 的 `carRouteNo`。
+    ///
+    /// 原版 `Init.initEdgeDto:105` 只把 `route.getCarRoutes().get(0)` 绑定到 `EdgeDto`，
+    /// 同路段后续 `<carRoute>` 不参与仿真选路；因此 `static_routes` 需要按该父编号分组，
+    /// 否则「第一条父路径无静态子路径、第二条有」时会错选第二条（原版为空表 ⇒ 回落随机邻边）。
+    pub first_car_route_by_road: HashMap<i32, i32>,
     /// `<nonMotorizedVehicles><nonMotorizedVehInput>` 输入表（GUI NMV 运行时绑定用；
     /// 默认路网无该段 ⇒ 空 vec，主库仿真/G1 默认路径不受影响）。
     pub nmv_inputs: Vec<NmvInput>,
@@ -834,6 +840,7 @@ impl<'a> NetworkBuilder<'a> {
         let cr_no = attr_i32(attrs, "carRouteNo").unwrap_or(0);
         if road_no > 0 {
             self.current_car_route = Some((cr_no, road_no, loc));
+            self.net.first_car_route_by_road.entry(road_no).or_insert(cr_no);
         }
     }
 
