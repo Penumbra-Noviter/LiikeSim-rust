@@ -288,6 +288,16 @@ def network_static_checks(
         {"edge": int(l.attrib["roadsegId"]), "lane": int(l.attrib["laneNo"])}
         for l in lanes if l.attrib.get("acceleration", "false").lower() == "true"
     ]
+    road_lanes: dict[str, int] = {}
+    for l in lanes:
+        edge_key = str(int(l.attrib["roadsegId"]))
+        road_lanes[edge_key] = road_lanes.get(edge_key, 0) + 1
+    road_lanes = {k: road_lanes[k] for k in sorted(road_lanes, key=int)}
+    connector_pairs = sorted(
+        [int(c.attrib["fromEdge"]), int(c.attrib["fromLane"]),
+         int(c.attrib["toEdge"]), int(c.attrib["toLane"])]
+        for c in connectors
+    )
     rates: dict[str, dict[str, int]] = {}
     for s in static_routes:
         parent = int(s.attrib["carRouteNo"])
@@ -311,6 +321,8 @@ def network_static_checks(
         "exits": exits,
         "acceleration_zone": acceleration_lanes,
         "route_share": route_share,
+        "road_lanes": road_lanes,
+        "connector_pairs": connector_pairs,
     }
     checks = {key: actual.get(key) == value for key, value in want.items()}
     wrapper_bytes = net_path.read_bytes()
@@ -327,6 +339,7 @@ def network_static_checks(
             "static_routes": len(static_routes),
             "rsu": len(rsus), "origins": origins, "exits": exits,
             "acceleration_lanes": acceleration_lanes, "route_share": route_share,
+            "road_lanes": road_lanes, "connector_pairs": connector_pairs,
         },
         "road_lengths": {
             str(road_no): _polyline_len(_parse_geom(r.attrib.get("geom", "")))
@@ -405,17 +418,25 @@ def run_protocol(
     zone_edges: frozenset[int] | set[int] | None = None,
     zone_upstream: dict[int, float] | None = None,
     exit_edges: tuple[int, ...] = (4, 6),
+    lane_events: tuple[tuple[float, int, int, int], ...] = (),
+    window_bands: tuple[tuple[str, float, float], ...] = (),
 ) -> dict[str, Any]:
-    """启动一个引擎，经 socket 采样逐车进入/离开、OD、期末在网与窗口内 VSL 区均速。"""
+    """启动一个引擎，经 socket 采样逐车进入/离开、OD、期末在网与窗口内 VSL 区均速。
+
+    可选 `lane_events` 为 `(时刻 s, edge, lane, isOpen)` 序列：在对应步末调用 `setLaneOpen`
+    并记录原始回复；`window_bands` 为 `(名称, 起 s, 止 s)` 序列，按 `(起, 止]` 统计各窗
+    各 `(edge, lane)` 非连接器样本数与逐路段均速。默认空序列不改变既有行为。
+    """
     from benchmarks.experiments.protocol import (
         ProtocolError, connect, get_all_vehicles, get_edge_ids,
         get_simulation_time, set_rsu_speed_limit, step,
     )
     from benchmarks.experiments.server import start_server, start_with_retry
 
-    cwd = work_dir / f"{engine}_{'control' if limit_kmh is not None else 'baseline'}_cwd"
+    session = "control" if limit_kmh is not None else ("lane-events" if lane_events else "baseline")
+    cwd = work_dir / f"{engine}_{session}_cwd"
     cwd.mkdir(parents=True, exist_ok=True)
-    log_path = work_dir / f"{engine}_{'control' if limit_kmh is not None else 'baseline'}.log"
+    log_path = work_dir / f"{engine}_{session}.log"
     net_path = Path(net_path).resolve()
     lengths = road_lengths or {}
     z_edges = DEFAULT_ZONE_EDGES if zone_edges is None else zone_edges
@@ -425,6 +446,12 @@ def run_protocol(
     apply_tick = int(round(apply_t / TICK_S)) if limit_kmh is not None else None
     window_lo = int(round(WINDOW_START_T / TICK_S))
     window_hi = int(round(WINDOW_END_T / TICK_S))
+    events_by_tick: dict[int, list[tuple[float, int, int, int]]] = {}
+    for t_ev, edge_ev, lane_ev, open_ev in lane_events:
+        events_by_tick.setdefault(int(round(float(t_ev) / TICK_S)), []).append(
+            (float(t_ev), int(edge_ev), int(lane_ev), int(open_ev)))
+    band_defs = [(str(name), int(round(lo / TICK_S)), int(round(hi / TICK_S)))
+                 for name, lo, hi in window_bands]
     errors: list[str] = []
     sentinel_ok = time_ok = True
     set_limit_reply = ""
@@ -442,6 +469,13 @@ def run_protocol(
     zone_sum = zone_n = zone_over = 0
     zone_sum_before = zone_n_before = 0
     zone_edge_samples: Counter[int] = Counter()
+    lane_samples: Counter[tuple[int, int]] = Counter()
+    edge_transitions: Counter[tuple[int, int, int, int]] = Counter()
+    last_nontransfer: dict[str, tuple[int, int]] = {}
+    lane_events_log: list[dict[str, Any]] = []
+    band_lane: dict[str, Counter[tuple[int, int]]] = {name: Counter() for name, _, _ in band_defs}
+    band_speed_sum: dict[str, dict[int, float]] = {name: {} for name, _, _ in band_defs}
+    band_speed_n: dict[str, dict[int, int]] = {name: {} for name, _, _ in band_defs}
     t0 = time.perf_counter()
     try:
         kwargs: dict[str, Any] = {
@@ -473,6 +507,17 @@ def run_protocol(
                         sentinel_ok = False
                     if apply_tick is not None and tick == apply_tick:
                         set_limit_reply = set_rsu_speed_limit(sim, "RSU_1", float(limit_kmh))
+                    for t_ev, edge_ev, lane_ev, open_ev in events_by_tick.get(tick, ()):
+                        reply = sim.call("setLaneOpen", {
+                            "edgeId": edge_ev, "laneId": lane_ev, "isOpen": open_ev,
+                        })
+                        ok = "设置车道开闭状态成功" in (reply or "")
+                        lane_events_log.append({
+                            "t": t_ev, "tick": tick, "edge": edge_ev, "lane": lane_ev,
+                            "is_open": open_ev, "reply": reply, "ok": ok,
+                        })
+                        if not ok:
+                            errors.append(f"tick {tick}: setLaneOpen failed: {reply!r}")
                     raw = get_all_vehicles(sim, ("edgeId", "laneId", "position", "speed", "isTransfer"))
                     current_active: set[str] = set()
                     for vid, attrs in raw.items():
@@ -496,6 +541,19 @@ def run_protocol(
                             seen[vid].update({"edge": edge, "lane": lane, "pos": pos,
                                               "speed": speed, "transfer": transfer, "tick": tick})
                         last_edge[vid] = edge
+                        if not transfer:
+                            lane_samples[(edge, lane)] += 1
+                            prev_cell = last_nontransfer.get(vid)
+                            if prev_cell is not None and prev_cell[0] != edge:
+                                edge_transitions[(prev_cell[0], prev_cell[1], edge, lane)] += 1
+                            last_nontransfer[vid] = (edge, lane)
+                            for band_name, lo_t, hi_t in band_defs:
+                                if lo_t < tick <= hi_t:
+                                    band_lane[band_name][(edge, lane)] += 1
+                                    band_speed_sum[band_name][edge] = (
+                                        band_speed_sum[band_name].get(edge, 0.0) + speed)
+                                    band_speed_n[band_name][edge] = (
+                                        band_speed_n[band_name].get(edge, 0) + 1)
                         if not transfer and zone_contains(edge, pos, lengths, z_edges, z_upstream):
                             if tick <= int(round(apply_t / TICK_S)):
                                 zone_sum_before += speed
@@ -554,6 +612,21 @@ def run_protocol(
         "time_checks_ok": time_ok,
         "errors": errors,
         "valid": (not errors) and sentinel_ok and time_ok and entered > 0,
+        "lane_events": lane_events_log,
+        "lane_samples": {f"{e}:{l}": n for (e, l), n in sorted(lane_samples.items())},
+        "edge_transitions": {f"{fe}:{fl}->{te}:{tl}": n
+                             for (fe, fl, te, tl), n in sorted(edge_transitions.items())},
+        "window_stats": {
+            name: {
+                "lane_samples": {f"{e}:{l}": n for (e, l), n in sorted(band_lane[name].items())},
+                "edge_mean_speed": {
+                    str(e): (round(band_speed_sum[name][e] / band_speed_n[name][e], 4)
+                             if band_speed_n[name].get(e) else None)
+                    for e in sorted(band_speed_sum[name])
+                },
+            }
+            for name, _, _ in band_defs
+        },
         "wall_seconds": round(elapsed, 3),
     }
 
