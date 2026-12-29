@@ -505,7 +505,7 @@ impl Simulator {
             return params.norm_speed;
         }
         let gap = gap_center - 0.5 * (params.length + pv.params.length);
-        let v0 = self.lane_speed_cap(edge, lane, params);
+        let v0 = self.vehicle_lane_speed_cap(edge, 0.0, lane, params);
         // 在 [0, max(v0, predSpeed)] 里二分找「下一步速度不小于当前速度」的最大值
         let mut low = 0.0;
         let mut high = v0.max(pv.speed);

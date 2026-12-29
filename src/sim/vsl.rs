@@ -85,6 +85,14 @@ pub(crate) struct VslControl {
     pub(super) vsl_latched: HashMap<String, bool>,
     /// PHY 模式逐车 OBU VSL 接收状态（与 `vsl_latched` 分开；Ideal 下恒空）。
     pub(super) phy_vsl: HashMap<String, PhyVslState>,
+    /// 研究专用逐车 VSL 请求（km/h）。只由 typed seam 写入，默认为空。
+    pub(super) research_vehicle_vsl_targets: HashMap<String, f64>,
+    /// 研究专用逐车 VSL 当前生效值（m/s）。只在 Ideal 模式、控制区内生效。
+    pub(super) research_vehicle_vsl_active: HashMap<String, f64>,
+    /// ADR-43 开发对照只跳过出区时的车型表恢复，逐车 latch 照常清除。
+    sticky_shared_vsl: bool,
+    /// ADR-43 对照：共享车型上限只在控制区内被读取，区外车辆回退车型基础上限。
+    research_zone_bounded_shared_vsl: bool,
 }
 
 /// 构造默认状态：**唯一的构造入口** —— `Simulator::new_with_config` 走 `Default::default()`，
@@ -110,6 +118,10 @@ impl Default for VslControl {
             type_base_max_speed: HashMap::new(),
             vsl_latched: HashMap::new(),
             phy_vsl: HashMap::new(),
+            research_vehicle_vsl_targets: HashMap::new(),
+            research_vehicle_vsl_active: HashMap::new(),
+            sticky_shared_vsl: false,
+            research_zone_bounded_shared_vsl: false,
         }
     }
 }
@@ -215,6 +227,22 @@ pub enum RsuSetSpeedLimitError {
     RsuUnavailable { rsu_id: String },
     /// RSU 所在路网没有 VSL 控制区。
     NoVslZone { rsu_id: String },
+}
+
+/// 研究专用逐车 VSL seam 的结构化错误。
+///
+/// 该接口不接入既有 socket 协议，也不读取环境变量。它只接受 Rust `ideal` 模式，
+/// 供开发样本和获批后的预注册驱动使用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResearchVehicleVslError {
+    /// 限速值不是有限非负数。
+    InvalidLimit,
+    /// 目标车辆不存在。清除请求（`None`）对已不存在的车辆保持幂等。
+    VehicleUnavailable { vehicle_id: String },
+    /// 路网没有 VSL 控制区。
+    NoVslZone,
+    /// 研究接口只允许在 Rust `ideal` 模式使用。
+    UnsupportedWirelessMode { mode: super::WirelessMode },
 }
 
 impl RsuSetSpeedLimitError {
@@ -342,14 +370,47 @@ impl Simulator {
     /// `params.max_speed` 同源（都来自 XML 的 `maxSpeed`）⇒ 该 `.min` 是恒等，
     /// 删除由轨迹 hash（G1）+ 单测 `lane_speed_cap_follows_shared_type_cap` 双背书。
     pub(super) fn lane_speed_cap(&self, edge: i32, lane: i32, params: &VehicleParams) -> f64 {
+        let type_cap = self.vsl.type_max_speed.get(&params.type_id).copied().unwrap_or(params.max_speed);
+        self.lane_speed_cap_with_type_cap(edge, lane, type_cap)
+    }
+
+    fn lane_speed_cap_with_type_cap(&self, edge: i32, lane: i32, type_cap: f64) -> f64 {
         let default = self.net.roads.get(&edge)
             .and_then(|r| r.lane(lane))
             .map(|l| l.speed)
             .unwrap_or(30.0);
         // 覆盖层优先，XML 仅作默认值
         let lane_speed = self.lanes.speed_limit(edge, lane, default);
-        let type_cap = self.vsl.type_max_speed.get(&params.type_id).copied().unwrap_or(params.max_speed);
         lane_speed.min(type_cap)
+    }
+
+    /// 车辆当前位置的有效上限。默认路径直接走 [`Self::lane_speed_cap`]；
+    /// 研究用控制区限定共享上限开启时，区外车辆回退到车型基础上限。
+    pub(super) fn vehicle_lane_speed_cap(
+        &self,
+        edge: i32,
+        pos: f64,
+        lane: i32,
+        params: &VehicleParams,
+    ) -> f64 {
+        if self.vsl.research_zone_bounded_shared_vsl && !self.in_vsl_zone(edge, pos) {
+            let type_cap = self
+                .vsl
+                .type_base_max_speed
+                .get(&params.type_id)
+                .copied()
+                .unwrap_or(params.max_speed);
+            return self.lane_speed_cap_with_type_cap(edge, lane, type_cap);
+        }
+        self.lane_speed_cap(edge, lane, params)
+    }
+
+    /// 研究专用逐车 VSL 当前生效上限（m/s）。空表快路径保持默认速度链的额外查找为零。
+    pub(super) fn research_vehicle_vsl_limit_ms(&self, id: &str) -> Option<f64> {
+        if self.vsl.research_vehicle_vsl_active.is_empty() {
+            return None;
+        }
+        self.vsl.research_vehicle_vsl_active.get(id).copied()
     }
 
     /// VSL 控制区：加速车道所在路段整幅 + 上游 100 m 延伸
@@ -374,6 +435,7 @@ impl Simulator {
         if self.wireless.is_phy() || self.wireless_mac.is_active() {
             return; // PHY 走逐车收包/10 Hz 清出（见 `update_vsl_phy`）；PhyMac 走 M3 事件驱动
         }
+        self.update_research_vehicle_vsl();
         // `None` = 从未提交目标（原版 `targetSpeedLimitKmh == null`）；`Some(0.0)` 是**合法目标**。
         let Some(target_kmh) = self.vsl.rsu_speed_limit_kmh else {
             return;
@@ -388,7 +450,9 @@ impl Simulator {
         for id in &ids {
             let Some(v) = self.vehicles.get(*id) else { continue };
             if self.vsl.vsl_latched.get(*id).copied().unwrap_or(false) && !self.in_vsl_zone(v.edge, v.pos) {
-                clears.push(v.params.type_id);
+                if !self.vsl.sticky_shared_vsl {
+                    clears.push(v.params.type_id);
+                }
                 self.vsl.vsl_latched.insert((*id).to_string(), false);
             }
         }
@@ -417,6 +481,63 @@ impl Simulator {
         // ⇒ 训练侧「RSU 已广播本次限速 / 广播时间已推进」的自检有真实观测意义。
         let now = self.current_time();
         self.vsl.record_broadcast(now, target_kmh);
+    }
+
+    /// 研究专用逐车 VSL 的 Ideal 更新。请求按秒网格生效，离开控制区按步清除。
+    fn update_research_vehicle_vsl(&mut self) {
+        if self.wireless_mode() != super::WirelessMode::Ideal {
+            return;
+        }
+        self.vsl
+            .research_vehicle_vsl_targets
+            .retain(|id, _| self.vehicles.contains_key(id));
+        self.vsl
+            .research_vehicle_vsl_active
+            .retain(|id, _| self.vehicles.contains_key(id));
+
+        let mut active_ids: Vec<String> = self
+            .vsl
+            .research_vehicle_vsl_active
+            .keys()
+            .cloned()
+            .collect();
+        active_ids.sort_unstable();
+        for id in active_ids {
+            let in_zone = self
+                .vehicles
+                .get(&id)
+                .is_some_and(|v| self.in_vsl_zone(v.edge, v.pos));
+            if !in_zone {
+                self.vsl.research_vehicle_vsl_active.remove(&id);
+            }
+        }
+
+        if !self.whole_second_tick {
+            return;
+        }
+        let mut target_ids: Vec<String> = self
+            .vsl
+            .research_vehicle_vsl_targets
+            .keys()
+            .cloned()
+            .collect();
+        target_ids.sort_unstable();
+        for id in target_ids {
+            let Some(target_kmh) = self.vsl.research_vehicle_vsl_targets.get(&id).copied() else {
+                continue;
+            };
+            let in_zone = self
+                .vehicles
+                .get(&id)
+                .is_some_and(|v| self.in_vsl_zone(v.edge, v.pos));
+            if in_zone {
+                self.vsl
+                    .research_vehicle_vsl_active
+                    .insert(id, target_kmh / 3.6);
+            } else {
+                self.vsl.research_vehicle_vsl_active.remove(&id);
+            }
+        }
     }
 
     /// PHY：应用一条 VSL 限速到逐车 OBU 状态，并写共享车型上限（原版
@@ -737,6 +858,84 @@ impl Simulator {
             .map(|(_, state)| state)
     }
 
+    /// 设置或清除研究专用的逐车 VSL 临时上限。
+    ///
+    /// `Some(kmh)` 写入目标请求，车辆在控制区内的下一次整秒更新时获得该上限。
+    /// `None` 清除请求和当前生效值。该 seam 只接受 Rust `ideal`，不接入 socket 协议，
+    /// 也不修改按车型共享的 `type_max_speed`。车辆离开控制区后，当前值在下一步清除，
+    /// 车辆重新进入后按下一次整秒更新重新应用。
+    pub fn try_set_research_vehicle_vsl_limit(
+        &mut self,
+        vehicle_id: &str,
+        limit_kmh: Option<f64>,
+    ) -> Result<(), ResearchVehicleVslError> {
+        if self.wireless_mode() != super::WirelessMode::Ideal {
+            return Err(ResearchVehicleVslError::UnsupportedWirelessMode {
+                mode: self.wireless_mode(),
+            });
+        }
+        if let Some(limit_kmh) = limit_kmh {
+            if !limit_kmh.is_finite() || limit_kmh < 0.0 {
+                return Err(ResearchVehicleVslError::InvalidLimit);
+            }
+            if !self.vehicles.contains_key(vehicle_id) {
+                return Err(ResearchVehicleVslError::VehicleUnavailable {
+                    vehicle_id: vehicle_id.to_string(),
+                });
+            }
+            if !self.has_vsl_zone() {
+                return Err(ResearchVehicleVslError::NoVslZone);
+            }
+            self.vsl
+                .research_vehicle_vsl_targets
+                .insert(vehicle_id.to_string(), limit_kmh);
+            return Ok(());
+        }
+        self.vsl.research_vehicle_vsl_targets.remove(vehicle_id);
+        self.vsl.research_vehicle_vsl_active.remove(vehicle_id);
+        Ok(())
+    }
+
+    /// 读取研究专用逐车 VSL 当前生效上限（km/h）。请求尚未在整秒相位应用时返回 `None`。
+    pub fn research_vehicle_vsl_limit(&self, vehicle_id: &str) -> Option<f64> {
+        self.vsl
+            .research_vehicle_vsl_active
+            .get(vehicle_id)
+            .map(|limit_ms| limit_ms * 3.6)
+    }
+
+    /// 仅供 Ideal 开发对照。到 reset 为止，出区不恢复车型表。
+    /// 启用本身不写限速，首次应用及后续写入仍由原 RSU 整秒进区逻辑决定。
+    pub fn enable_research_sticky_shared_vsl(&mut self) -> Result<(), ResearchVehicleVslError> {
+        if self.wireless_mode() != super::WirelessMode::Ideal {
+            return Err(ResearchVehicleVslError::UnsupportedWirelessMode {
+                mode: self.wireless_mode(),
+            });
+        }
+        if !self.has_vsl_zone() {
+            return Err(ResearchVehicleVslError::NoVslZone);
+        }
+        self.vsl.sticky_shared_vsl = true;
+        Ok(())
+    }
+
+    /// 仅供 Ideal 开发对照。共享车型表的写入、恢复与整秒应用时机不变，
+    /// 只在速度计算时让控制区外车辆回退到车型基础上限。到 reset 为止。
+    pub fn enable_research_zone_bounded_shared_vsl(
+        &mut self,
+    ) -> Result<(), ResearchVehicleVslError> {
+        if self.wireless_mode() != super::WirelessMode::Ideal {
+            return Err(ResearchVehicleVslError::UnsupportedWirelessMode {
+                mode: self.wireless_mode(),
+            });
+        }
+        if !self.has_vsl_zone() {
+            return Err(ResearchVehicleVslError::NoVslZone);
+        }
+        self.vsl.research_zone_bounded_shared_vsl = true;
+        Ok(())
+    }
+
     /// 全部在网车辆的只读 VSL 诊断快照（按车辆 id 升序返回）。
     ///
     /// 一次按 `(edge, lane, pos, id)` 排序即可为每条车道的每辆车找到最近前车；
@@ -768,12 +967,17 @@ impl Simulator {
                         super::WirelessMode::Phy | super::WirelessMode::PhyMac => {
                             self.vsl.has_phy_vsl_limit(vehicle.id.as_str())
                         }
-                        super::WirelessMode::Ideal => self
-                            .vsl
-                            .vsl_latched
-                            .get(vehicle.id.as_str())
-                            .copied()
-                            .unwrap_or(false),
+                        super::WirelessMode::Ideal => {
+                            self.vsl
+                                .vsl_latched
+                                .get(vehicle.id.as_str())
+                                .copied()
+                                .unwrap_or(false)
+                                || self
+                                    .vsl
+                                    .research_vehicle_vsl_active
+                                    .contains_key(vehicle.id.as_str())
+                        }
                     },
                     on_road_phase: vehicle.on_road_phase(),
                     leader_gap_m,
@@ -863,13 +1067,15 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::{
-        rsu_set_speed_limit, try_rsu_set_speed_limit, PhyVslState, RsuSetSpeedLimitError, Simulator,
-        VslControl, BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
+        rsu_set_speed_limit, try_rsu_set_speed_limit, PhyVslState, ResearchVehicleVslError,
+        RsuSetSpeedLimitError, Simulator, VslControl, BSM_CAP, RSU_SET_SPEED_FAIL_PREFIX,
+        RSU_SET_SPEED_OK,
     };
     use crate::network::{
         CarInput, ConnKind, Connector, LaneInfo, Network, RadioConfig, Road, Rsu, VehicleType,
     };
     use crate::sim::{Bsm, Landing, SimConfig, VehicleParams, WirelessMode};
+    use crate::sim::test_support::put_car;
 
     fn bsm(sequence: u64) -> Bsm {
         Bsm {
@@ -1186,6 +1392,186 @@ mod tests {
         assert!(state.latched, "整秒相位内进区的车被 latch");
     }
 
+    #[test]
+    fn research_vehicle_vsl_is_isolated_and_clears_on_zone_exit() {
+        let mut sim = Simulator::new(vsl_upstream_net(), 0.1);
+        let params = VehicleParams::default();
+        sim.insert_external_vehicle("target", &params, Landing::on_road(1, 1, 250.0));
+        sim.insert_external_vehicle("other", &params, Landing::on_road(1, 2, 250.0));
+        sim.vehicles.get_mut("target").expect("target").speed = 20.0;
+        sim.vehicles.get_mut("other").expect("other").speed = 20.0;
+        assert_eq!(
+            sim.try_set_research_vehicle_vsl_limit("target", Some(60.0)),
+            Ok(())
+        );
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+        assert_eq!(sim.research_vehicle_vsl_limit("target"), None);
+
+        for _ in 0..10 {
+            sim.step();
+        }
+        assert!((sim.research_vehicle_vsl_limit("target").expect("active limit") - 60.0).abs() < 1e-9);
+        assert_eq!(sim.research_vehicle_vsl_limit("other"), None);
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+        assert!(
+            sim.vehicles["target"].speed < sim.vehicles["other"].speed,
+            "target speed={} other speed={}",
+            sim.vehicles["target"].speed,
+            sim.vehicles["other"].speed
+        );
+        assert!(sim.vsl_vehicle_state("target").expect("target state").latched);
+        assert!(!sim.vsl_vehicle_state("other").expect("other state").latched);
+
+        sim.test_vehicles_mut().get_mut("target").expect("target").pos = 100.0;
+        sim.step();
+        assert_eq!(sim.research_vehicle_vsl_limit("target"), None);
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+
+        assert_eq!(sim.try_set_research_vehicle_vsl_limit("target", None), Ok(()));
+        assert_eq!(sim.vsl.research_vehicle_vsl_targets.len(), 0);
+        assert_eq!(sim.vsl.research_vehicle_vsl_active.len(), 0);
+    }
+
+    #[test]
+    fn research_vehicle_vsl_seam_rejects_invalid_scope_and_mode() {
+        let mut plain = Simulator::new(straight_net(1, 100.0, 1, 0.0), 0.1);
+        let params = VehicleParams::default();
+        put_car(&mut plain, "v1", 1, 1, 20.0);
+        assert_eq!(
+            plain.try_set_research_vehicle_vsl_limit("v1", Some(f64::NAN)),
+            Err(ResearchVehicleVslError::InvalidLimit)
+        );
+        assert_eq!(
+            plain.try_set_research_vehicle_vsl_limit("v1", Some(60.0)),
+            Err(ResearchVehicleVslError::NoVslZone)
+        );
+        assert_eq!(
+            plain.try_set_research_vehicle_vsl_limit("missing", Some(60.0)),
+            Err(ResearchVehicleVslError::VehicleUnavailable { vehicle_id: "missing".into() })
+        );
+
+        let mut cfg = SimConfig::default();
+        cfg.wireless_mode = WirelessMode::Phy;
+        let mut phy = Simulator::new_with_config(vsl_upstream_net(), 0.1, &cfg);
+        phy.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 250.0));
+        assert_eq!(
+            phy.try_set_research_vehicle_vsl_limit("v1", Some(60.0)),
+            Err(ResearchVehicleVslError::UnsupportedWirelessMode { mode: WirelessMode::Phy })
+        );
+        assert_eq!(phy.research_vehicle_vsl_limit("v1"), None);
+    }
+
+    #[test]
+    fn research_sticky_shared_vsl_waits_for_apply_and_leaves_other_types_alone() {
+        let mut net = vsl_upstream_net();
+        let mut other = net.car_inputs[0].vehicle_types[0].clone();
+        other.id = 99;
+        net.car_inputs[0].vehicle_types.push(other);
+        let mut sim = Simulator::new_with_config(net, 0.1, &SimConfig::default());
+        let params = VehicleParams::default();
+        sim.set_type_max_speed(99, 12.0);
+        sim.set_rsu_speed_limit(60.0);
+        sim.enable_research_sticky_shared_vsl().unwrap();
+        run_steps(&mut sim, 10);
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+        sim.insert_external_vehicle("v", &params, Landing::on_road(1, 1, 230.0));
+        run_steps(&mut sim, 9);
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+        sim.step();
+        assert_eq!(sim.type_max_speed(params.type_id), Some(60.0 / 3.6));
+        assert_eq!(sim.type_max_speed(99), Some(12.0));
+    }
+
+    #[test]
+    fn research_sticky_shared_vsl_keeps_shared_cap_after_zone_exit() {
+        let params = VehicleParams::default();
+        let mut sim = Simulator::new(vsl_upstream_net(), 0.1);
+        sim.set_rsu_speed_limit(60.0);
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 250.0));
+        for _ in 0..10 {
+            sim.step();
+        }
+        assert_eq!(sim.type_max_speed(params.type_id), Some(60.0 / 3.6));
+
+        sim.test_vehicles_mut().get_mut("v1").expect("v1").pos = 100.0;
+        sim.step();
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+
+        sim.enable_research_sticky_shared_vsl().unwrap();
+        sim.test_vehicles_mut().get_mut("v1").expect("v1").pos = 250.0;
+        for _ in 0..10 {
+            sim.step();
+        }
+        sim.test_vehicles_mut().get_mut("v1").expect("v1").pos = 100.0;
+        sim.step();
+        assert_eq!(sim.type_max_speed(params.type_id), Some(60.0 / 3.6));
+
+        assert!(!sim.vsl_vehicle_state("v1").unwrap().latched);
+        sim.reset();
+        assert!(!sim.vsl.sticky_shared_vsl);
+        assert_eq!(sim.type_max_speed(params.type_id), Some(params.max_speed));
+    }
+
+    #[test]
+    fn research_sticky_shared_vsl_rejects_radio_and_missing_zone() {
+        for mode in [WirelessMode::Phy, WirelessMode::PhyMac] {
+            let cfg = SimConfig { wireless_mode: mode, ..SimConfig::default() };
+            let mut sim = Simulator::new_with_config(vsl_upstream_net(), 0.1, &cfg);
+            assert_eq!(sim.enable_research_sticky_shared_vsl(),
+                Err(ResearchVehicleVslError::UnsupportedWirelessMode { mode }));
+            assert!(!sim.vsl.sticky_shared_vsl);
+        }
+        let mut sim = Simulator::new_with_config(Network::default(), 0.1, &SimConfig::default());
+        assert_eq!(sim.enable_research_sticky_shared_vsl(), Err(ResearchVehicleVslError::NoVslZone));
+    }
+
+    #[test]
+    fn research_zone_bounded_shared_vsl_limits_only_in_zone_vehicles() {
+        let params = VehicleParams::default();
+        let mut bounded = Simulator::new(vsl_upstream_net(), 0.1);
+        bounded.set_rsu_speed_limit(60.0);
+        bounded.enable_research_zone_bounded_shared_vsl().unwrap();
+        bounded.insert_external_vehicle("inside", &params, Landing::on_road(1, 1, 250.0));
+        bounded.insert_external_vehicle("outside", &params, Landing::on_road(1, 2, 100.0));
+        bounded.vehicles.get_mut("inside").unwrap().speed = 20.0;
+        bounded.vehicles.get_mut("outside").unwrap().speed = 20.0;
+        run_steps(&mut bounded, 30);
+        assert_eq!(bounded.type_max_speed(params.type_id), Some(60.0 / 3.6));
+        assert!(bounded.vehicles["inside"].speed < 20.0);
+        assert!(bounded.vehicles["outside"].speed > 20.0);
+        assert_eq!(bounded.vehicle_lane_speed_cap(1, 250.0, 1, &params), 60.0 / 3.6);
+        assert_eq!(bounded.vehicle_lane_speed_cap(1, 100.0, 2, &params), 30.0);
+        bounded.reset();
+        assert!(!bounded.vsl.research_zone_bounded_shared_vsl);
+
+        let mut shared = Simulator::new(vsl_upstream_net(), 0.1);
+        shared.set_rsu_speed_limit(60.0);
+        shared.insert_external_vehicle("inside", &params, Landing::on_road(1, 1, 250.0));
+        shared.insert_external_vehicle("outside", &params, Landing::on_road(1, 2, 100.0));
+        shared.vehicles.get_mut("inside").unwrap().speed = 20.0;
+        shared.vehicles.get_mut("outside").unwrap().speed = 20.0;
+        run_steps(&mut shared, 30);
+        assert!(shared.vehicles["inside"].speed < 20.0);
+        assert!(
+            shared.vehicles["outside"].speed < 20.0,
+            "默认共享上限应同时压低区外同型车：{:?}",
+            shared.vehicles["outside"].speed
+        );
+    }
+
+    #[test]
+    fn research_zone_bounded_shared_vsl_rejects_radio_and_missing_zone() {
+        for mode in [WirelessMode::Phy, WirelessMode::PhyMac] {
+            let cfg = SimConfig { wireless_mode: mode, ..SimConfig::default() };
+            let mut sim = Simulator::new_with_config(vsl_upstream_net(), 0.1, &cfg);
+            assert_eq!(sim.enable_research_zone_bounded_shared_vsl(),
+                Err(ResearchVehicleVslError::UnsupportedWirelessMode { mode }));
+            assert!(!sim.vsl.research_zone_bounded_shared_vsl);
+        }
+        let mut sim = Simulator::new_with_config(Network::default(), 0.1, &SimConfig::default());
+        assert_eq!(sim.enable_research_zone_bounded_shared_vsl(), Err(ResearchVehicleVslError::NoVslZone));
+    }
+
     /// 三模式诊断读表：Ideal 读 `vsl_latched`，Phy/PhyMac 读 `phy_vsl`。
     /// 两表给相反状态，读错表必红。
     #[test]
@@ -1278,11 +1664,11 @@ mod tests {
         assert_eq!(sim.first_available_bsm_sequence(), 1);
     }
 
-    /// `VslControl` 的构造与复位由它自己持有 —— `Default` 的 13 个取值
+    /// `VslControl` 的构造与复位由它自己持有 —— `Default` 的 17 个取值
     /// 必须与 `VslControl` 的字段清单**逐项相同**，`Simulator::reset()` 后本用例断言 8 个
     /// 有状态字段送回默认（`phy_vsl` 由 PHY 用例覆盖）。
     ///
-    /// 期望值来源：`Simulator::new_with_config` 的 13 行构造字面量（已整块变成
+    /// 期望值来源：`Simulator::new_with_config` 的 17 行构造字面量（已整块变成
     /// `VslControl::default()`，见本文件 `impl Default for VslControl`），以及 `Simulator::reset`
     /// 的逐字段复位（旧 `VslControl::reset` API 已移除；现为重建式
     /// `*self = Self::new_with_config(..)`，同样经 `VslControl::default()` ⇒ 复位仍回默认）。字段语义见
@@ -1296,7 +1682,7 @@ mod tests {
     /// 字段（漏 `vsl_latched`）⇒ 本用例红（构造侧 unaffected、复位侧被抓）。
     #[test]
     fn vsl_control_default_equals_a_fresh_round() {
-        // ---- 1) 13 个字段的默认值（逐项对照 `VslControl` 的字段清单）----
+        // ---- 1) 17 个字段的默认值（逐项对照 `VslControl` 的字段清单）----
         let d = VslControl::default();
         assert_eq!(d.rsu_speed_limit_kmh, None, "从未提交目标（`Some(0.0)` 是合法目标，不是默认）");
         assert!(!d.rsu_has_broadcast, "未广播过");
@@ -1314,6 +1700,10 @@ mod tests {
         assert!(d.type_base_max_speed.is_empty(), "车型原始上限表同理");
         assert!(d.vsl_latched.is_empty(), "latch 表空");
         assert!(d.phy_vsl.is_empty(), "PHY 逐车 VSL 状态表空");
+        assert!(d.research_vehicle_vsl_targets.is_empty(), "研究逐车 VSL 请求表空");
+        assert!(d.research_vehicle_vsl_active.is_empty(), "研究逐车 VSL 生效表空");
+        assert!(!d.sticky_shared_vsl);
+        assert!(!d.research_zone_bounded_shared_vsl);
 
         // ---- 2) 造一个「跑过几步 + 提交过 VSL + 发过 BSM + latch 过」的脏回合 ----
         let mut net = straight_net(1, 300.0, 1, 0.0);
@@ -1358,6 +1748,10 @@ mod tests {
             sim.vsl.vsl_latched.is_empty(),
             "reset 后 latch 表必须清空：漏清会让第 2 回合沿用第 1 回合的 VSL 限速（M1 回归）"
         );
+        assert!(sim.vsl.research_vehicle_vsl_targets.is_empty(), "reset 后研究请求表必须清空");
+        assert!(sim.vsl.research_vehicle_vsl_active.is_empty(), "reset 后研究生效表必须清空");
+        assert!(!sim.vsl.sticky_shared_vsl);
+        assert!(!sim.vsl.research_zone_bounded_shared_vsl);
     }
 
     /// `setRsuSpeedLimit` 只记目标，广播记账延到 1 s 相位（源码

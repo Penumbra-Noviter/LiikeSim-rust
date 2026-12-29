@@ -72,7 +72,7 @@
 | `src/server_state.rs` | 190 |
 | `src/signal.rs` | 2517 |
 | `src/signal_api.rs` | 1780 |
-| `src/sim/chain.rs` | 328 |
+| `src/sim/chain.rs` | 331 |
 | `src/sim/config.rs` | 608 |
 | `src/sim/demand.rs` | 684 |
 | `src/sim/follow.rs` | 186 |
@@ -101,7 +101,7 @@
 | `src/sim/vehicle.rs` | 563 |
 | `src/sim/view/tests.rs` | 2052 |
 | `src/sim/view.rs` | 1245 |
-| `src/sim/vsl.rs` | 1757 |
+| `src/sim/vsl.rs` | 2151 |
 | `src/sim/wireless.rs` | 1358 |
 | `src/sim/wireless_mac/app.rs` | 249 |
 | `src/sim/wireless_mac/app_tests.rs` | 341 |
@@ -111,11 +111,11 @@
 | `src/sim/wireless_mac/tests.rs` | 539 |
 | `src/sim/wireless_mac.rs` | 716 |
 | `src/sim/zipper.rs` | 312 |
-| `src/sim.rs` | 1162 |
+| `src/sim.rs` | 1163 |
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77226** |
+| **合计** | **77624** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

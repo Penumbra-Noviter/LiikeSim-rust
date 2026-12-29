@@ -91,3 +91,13 @@
   `energyDetectionThreshold_dBm=0.0` 等源码事实仍保留，但不再据此推断真实步进下行必败。
 
 源码依据与边界见 [ADR-31](../reference/adr.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。
+
+## 研究专用 seam（ADR-43，非默认路径）
+
+下列 typed seam 只在 Rust `ideal` 开发样本启用，默认关闭、不进协议、不新增 `LS_*`，`reset()` 随 `VslControl` 重建清除；默认共享 VSL 行为不变：
+
+- `try_set_research_vehicle_vsl_limit` / `research_vehicle_vsl_limit`：逐车请求表与生效表；车辆在控制区内按整秒相位获得上限，离开控制区按步清除，不写 `type_max_speed`。逐车上限只进入自由流分支。
+- `enable_research_sticky_shared_vsl`：跳过出区时的车型表恢复；出区仍清本车 latch，首次限速及后续写入仍由 RSU 整秒进区逻辑决定。
+- `enable_research_zone_bounded_shared_vsl`：共享表写入/恢复/整秒应用不变，速度链读取时区外车辆回退 `type_base_max_speed`；`chain.rs`、`lane_change.rs`、`demand.rs` 共用 `vehicle_lane_speed_cap`。默认开关为 false，默认路径仍直接读 `lane_speed_cap`。
+
+授权边界、单因素对照口径与开发样本结果见 [ADR-43](../reference/adr.md#adr-43) 与 `DEV_LOG.md` 批次 319–323。

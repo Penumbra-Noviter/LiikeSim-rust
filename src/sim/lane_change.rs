@@ -1304,7 +1304,7 @@ impl Simulator {
 
     /// 预计下一步速度（`anticipateNextSpeed`）：用目标车道的自由流/跟驰速度估计
     pub(super) fn anticipate_speed<V: LcVehicle + ?Sized>(&self, v: &V, lane: i32, index: &LaneIndex) -> f64 {
-        let cap = self.lane_speed_cap(v.edge(), lane, &v.params());
+        let cap = self.vehicle_lane_speed_cap(v.edge(), v.pos(), lane, &v.params());
         match self.leader_in_lane_with_len(
             index, v.edge(), lane, v.pos(), v.id(), v.params().length) {
             Some((gap, sp, dec)) => {

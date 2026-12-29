@@ -121,7 +121,7 @@ impl Simulator {
         }
         let cap = {
             let _g = crate::prof::guard(crate::prof::SL_LANE_CAP);
-            self.lane_speed_cap(v.edge, v.lane, &params)
+            self.vehicle_lane_speed_cap(v.edge, v.pos, v.lane, &params)
         };
         // 前车：连接器相位与路段相位口径不同
         // * **连接器上**（`conn == Some`）：只跟**同一连接器**的前车（原版 transfer 分支），
@@ -256,7 +256,10 @@ impl Simulator {
             }
             None => {
                 stats.free += 1;
-                follow::free_speed_at(self.dt, ctx.v.speed, ctx.cap, ctx.params)
+                let cap = self
+                    .research_vehicle_vsl_limit_ms(ctx.id)
+                    .map_or(ctx.cap, |vehicle_cap| ctx.cap.min(vehicle_cap));
+                follow::free_speed_at(self.dt, ctx.v.speed, cap, ctx.params)
             }
         }
     }

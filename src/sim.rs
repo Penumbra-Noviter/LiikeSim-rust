@@ -90,8 +90,9 @@ use self::zipper::MergeControl;
 
 /// [`Simulator::rsu_status`] 的返回类型：子模块是私有的，但公共方法的返回类型必须能命名。
 pub use self::vsl::{
-    rsu_set_speed_limit, try_rsu_set_speed_limit, RsuSetSpeedLimitError, RsuStatus,
-    VslVehicleState, RSU_SET_SPEED_FAIL_PREFIX, RSU_SET_SPEED_OK,
+    rsu_set_speed_limit, try_rsu_set_speed_limit, ResearchVehicleVslError,
+    RsuSetSpeedLimitError, RsuStatus, VslVehicleState, RSU_SET_SPEED_FAIL_PREFIX,
+    RSU_SET_SPEED_OK,
 };
 // LC2013 的 9 个 `LC_*` 常量位于 `src/sim/lane_change.rs`：
 // 它们是「换道子系统」的常量，生产读点 9/9 都在那里。`SEEN_DISTANCE` 位于
