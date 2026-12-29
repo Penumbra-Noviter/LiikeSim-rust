@@ -12,7 +12,7 @@
 - Java 基线：113/113/0、OD `1->3=113`；车道样本 road1 4313/3850/3916、road2 3442/6795/0；渐变 `1:3->2:2=37`；三窗 lane1 份额 0.2472/0.3269/0.4360，road2 均速 27.7036/27.1223/28.6934 m/s。
 - Java 封闭臂：126/126/0、OD `1->3=126`；车道样本 road1 3119/8334/10045、road2 2855/10486/0；渐变 `1:3->2:2=49`；两次 `setLaneOpen` 回复成功；三窗 lane1 份额 0.2556/0.0357/0.3307（封闭窗相对基线降 0.2912、重开恢复），road2 均速 25.8981/22.5387/22.1552 m/s。两引擎均满足加载、守恒、单 OD、3→2 缩减与渐变合流、封闭窗 lane1 份额下降且重开窗恢复；幅度与 Java 随机需求/选路不配对、现有车/连接器过滤语义差异仅作描述，不声称数值等价；本路网无 VSL 控制区，VSL 响应不在本报告范围。
 
-**T-1204 README 当前状态**　`README.md` 当前状态更新为 0.7.0 第一/二/三类合成路网验证并链接第三类报告；`networks/README.md` 增第五份 canonical 路网行与哈希、`wiki/file-tree.md` 与 README 三处四份改五份；`wiki/tools.md` 增工具索引与 §7.7 明细、同步 `multi_io_validation.py` 可选参数说明；`CODE_WIKI.md` 工具计数 48→49；发布号 `VERSION` 仍为 0.4.0 不变。
+**T-1204 README 当前状态**　`README.md` 当前状态更新为 0.7.0 第一/二/三类合成路网验证并链接第三类报告；`networks/README.md` 增第五份 canonical 路网行与哈希并三处四份改五份、`wiki/file-tree.md` 与 README 四处四份改五份；`wiki/tools.md` 增工具索引与 §7.7 明细、同步 `multi_io_validation.py` 可选参数说明；`CODE_WIKI.md` 工具计数 48→49；发布号 `VERSION` 仍为 0.4.0 不变。
 
 **验证**　`python -m pytest -q tests/test_bottleneck_lane_validation.py tests/test_multi_io_validation.py tests/test_consecutive_merge_diverge_validation.py` 23 passed；`python -m unittest discover -s tests -q` 358 passed (skipped=4)；`python tools/bottleneck_lane_validation.py`（Rust only）PASS；`python tools/bottleneck_lane_validation.py --with-java --write-report benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md` 22 项门禁全 PASS；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过；`python tools/gate.py --full --jobs 4` 15/15 PASS。
 
