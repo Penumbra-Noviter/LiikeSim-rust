@@ -257,6 +257,15 @@ const SCENARIO_CATALOG: &str = include_str!("../../benchmarks/vsl/scenarios/cata
 
 /// 场景目录中的全部场景（高M；ADR-26 的同一份 catalog）。
 fn scenario_catalog() -> Vec<Value> {
+    if let Ok(bytes) = std::fs::read(crate::scenario::default_catalog_path()) {
+        if let Ok(catalog) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(scenarios) = catalog.get("scenarios").and_then(Value::as_array) {
+                if !scenarios.is_empty() {
+                    return scenarios.clone();
+                }
+            }
+        }
+    }
     serde_json::from_str::<Value>(SCENARIO_CATALOG)
         .ok()
         .and_then(|catalog| catalog.get("scenarios").and_then(Value::as_array).cloned())
@@ -495,6 +504,7 @@ pub enum ExperimentState {
     Done,
     Failed,
     Cancelled,
+    Paused,
 }
 
 impl ExperimentState {
@@ -508,11 +518,12 @@ impl ExperimentState {
             Self::Done => "完成",
             Self::Failed => "失败",
             Self::Cancelled => "已取消",
+            Self::Paused => "已暂停",
         }
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled | Self::Paused)
     }
 
     pub fn is_active(self) -> bool {
@@ -549,6 +560,8 @@ pub struct ExperimentLaunch {
     pub attempt_dir: PathBuf,
     pub data_dir: PathBuf,
     pub plan_json: String,
+    /// 断点续跑：不重建 attempt 目录，向三阶段传 `--resume`。
+    pub resume: bool,
     pub sweep_program: String,
     pub sweep_args: Vec<String>,
     pub replay_program: String,
@@ -656,6 +669,7 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
         attempt_dir: attempt_dir.clone(),
         data_dir: data_dir.clone(),
         plan_json,
+        resume: false,
         sweep_program: python.clone(),
         sweep_args: vec![
             "-u".into(),
@@ -690,9 +704,35 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
     })
 }
 
+/// 在既有 attempt 上构造断点续跑启动描述：计划必须与 attempt/plan.json 一致，
+/// 三阶段追加 `--resume`（sweep 复用已完成任务，analyze 复用完整回放/跳过完成分析）。
+pub fn build_resume_launch(
+    config: &ExperimentConfig,
+    attempt: u64,
+) -> Result<ExperimentLaunch, String> {
+    let mut launch = build_launch(config, attempt)?;
+    let plan_path = launch.attempt_dir.join("plan.json");
+    let existing_text = fs::read_to_string(&plan_path)
+        .map_err(|err| format!("读取既有计划 {} 失败：{err}", plan_path.display()))?;
+    let existing: Value = serde_json::from_str(&existing_text)
+        .map_err(|err| format!("既有计划 {} 不是合法 JSON：{err}", plan_path.display()))?;
+    let expected = config.plan_json(&format!("gui-attempt-{attempt}"));
+    if existing != expected {
+        return Err("继续实验的当前配置与既有 attempt 计划不一致，拒绝混跑（请恢复原配置或新启动）"
+            .to_string());
+    }
+    launch.plan_json = existing_text;
+    launch.sweep_args.push("--resume".to_string());
+    launch.replay_args.push("--resume".to_string());
+    launch.analyze_args.push("--resume".to_string());
+    launch.resume = true;
+    Ok(launch)
+}
+
 #[derive(Debug, Clone, Copy)]
 enum RunnerCommand {
     Cancel,
+    Pause,
 }
 
 struct RunnerHandle {
@@ -717,6 +757,10 @@ impl RunnerHandle {
 
     fn cancel(&self) {
         let _ = self.cmd_tx.send(RunnerCommand::Cancel);
+    }
+
+    fn pause(&self) {
+        let _ = self.cmd_tx.send(RunnerCommand::Pause);
     }
 
     fn try_recv(&self) -> Result<ExperimentEvent, TryRecvError> {
@@ -783,6 +827,33 @@ fn kill_tree(child: &mut Child) {
 }
 
 fn prepare(launch: &ExperimentLaunch) -> Result<(), String> {
+    if launch.resume {
+        if !launch.attempt_dir.is_dir() {
+            return Err(format!(
+                "断点续跑缺少 attempt 目录：{}",
+                launch.attempt_dir.display()
+            ));
+        }
+        if !launch.attempt_dir.join("plan.json").is_file() {
+            return Err(format!(
+                "断点续跑缺少既有计划：{}",
+                launch.attempt_dir.join("plan.json").display()
+            ));
+        }
+        if !launch.data_dir.is_dir() {
+            return Err(format!(
+                "断点续跑缺少数据目录（无法定位已完成任务）：{}",
+                launch.data_dir.display()
+            ));
+        }
+        if !launch.data_dir.join("manifest.json").is_file() {
+            return Err(format!(
+                "断点续跑缺少 manifest.json（无法核对已完成任务）：{}",
+                launch.data_dir.join("manifest.json").display()
+            ));
+        }
+        return Ok(());
+    }
     if launch.attempt_dir.exists() {
         return Err(format!(
             "attempt 目录已存在，拒绝覆盖：{}",
@@ -871,6 +942,7 @@ fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
 enum PhaseOutcome {
     Exited(i32),
     Cancelled,
+    Paused,
     SpawnFailed(String),
 }
 
@@ -930,6 +1002,10 @@ fn run_phase(
             Ok(RunnerCommand::Cancel) => {
                 kill_tree(&mut child);
                 return PhaseOutcome::Cancelled;
+            }
+            Ok(RunnerCommand::Pause) => {
+                kill_tree(&mut child);
+                return PhaseOutcome::Paused;
             }
             Err(TryRecvError::Disconnected) => {
                 kill_tree(&mut child);
@@ -1040,6 +1116,12 @@ fn runner_main(
                            read_progress(&launch.data_dir, launch.fallback_total), "已取消", &notify);
                 return;
             }
+            PhaseOutcome::Paused => {
+                send_event(&tx, attempt, ExperimentState::Paused,
+                           read_progress(&launch.data_dir, launch.fallback_total),
+                           "已暂停（保留当前 attempt 与已完成任务，可继续）", &notify);
+                return;
+            }
             PhaseOutcome::SpawnFailed(err) => {
                 send_event(&tx, attempt, ExperimentState::Failed,
                            read_progress(&launch.data_dir, launch.fallback_total), err, &notify);
@@ -1071,6 +1153,181 @@ fn runner_main(
     }
 }
 
+/// 一个历史 attempt 的只读摘要（历史列表、失败原因与断点续跑用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttemptSummary {
+    pub attempt: u64,
+    pub path: PathBuf,
+    pub state: ExperimentState,
+    pub progress: ExperimentProgress,
+    pub detail: String,
+    pub failure: Option<String>,
+}
+
+fn pause_marker(attempt_dir: &Path) -> PathBuf {
+    attempt_dir.join("paused.marker")
+}
+
+fn last_run_event(data_dir: &Path) -> Option<(String, String)> {
+    let text = fs::read_to_string(data_dir.join("progress.jsonl")).ok()?;
+    let mut last = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if event.get("event").and_then(Value::as_str) == Some("run") {
+            last = Some((
+                event
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                event
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            ));
+        }
+    }
+    last
+}
+
+fn failed_task_error(data_dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(data_dir).ok()?;
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for folder in paths {
+        let task_path = folder.join("task.json");
+        let Ok(text) = fs::read_to_string(&task_path) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let status = record.get("status").and_then(Value::as_str).unwrap_or("");
+        let validation_ok = record
+            .get("validation")
+            .and_then(|value| value.get("ok"))
+            .and_then(Value::as_bool);
+        if !(status == "failed" || status == "cancelled" || validation_ok == Some(false)) {
+            continue;
+        }
+        let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let error = record
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty());
+        if let Some(error) = error {
+            return Some(format!("{name}: {error}"));
+        }
+        let errors = record
+            .get("validation")
+            .and_then(|value| value.get("errors"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .unwrap_or_default();
+        return Some(if errors.is_empty() {
+            format!("{name}: 任务状态 {status}")
+        } else {
+            format!("{name}: {errors}")
+        });
+    }
+    None
+}
+
+fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
+    let data_dir = path.join("data");
+    let progress = read_progress(&data_dir, 0);
+    let dashboard = data_dir.join("dashboard.html").is_file();
+    let complete = analysis_complete(&data_dir);
+    if complete && dashboard {
+        return AttemptSummary {
+            attempt,
+            path,
+            state: ExperimentState::Done,
+            detail: format!("{} 个任务完成，分析校验通过", progress.done),
+            progress,
+            failure: None,
+        };
+    }
+    let paused = pause_marker(&path).is_file();
+    let last_run = last_run_event(&data_dir);
+    let task_error = failed_task_error(&data_dir);
+    let log_tail = read_log_tail(&path.join("run.log"), 4);
+    let failure = task_error
+        .or_else(|| {
+            last_run
+                .as_ref()
+                .filter(|(status, _)| status == "failed")
+                .map(|(_, detail)| detail.clone())
+                .filter(|detail| !detail.is_empty())
+        })
+        .or_else(|| {
+            if progress.detail.is_empty() {
+                None
+            } else {
+                Some(progress.detail.clone())
+            }
+        })
+        .or_else(|| if log_tail.is_empty() { None } else { Some(log_tail.join(" | ")) })
+        .or_else(|| {
+            if data_dir.join("manifest.json").is_file() {
+                Some("缺少完整分析产物（可能被暂停/取消或中途失败）".to_string())
+            } else if path.join("plan.json").is_file() {
+                Some("仅有计划，尚未运行或已取消".to_string())
+            } else {
+                Some("attempt 目录不完整".to_string())
+            }
+        });
+    let state = if paused {
+        ExperimentState::Paused
+    } else {
+        ExperimentState::Failed
+    };
+    let _ = last_run;
+    AttemptSummary {
+        attempt,
+        path,
+        state,
+        detail: failure.clone().unwrap_or_default(),
+        progress,
+        failure,
+    }
+}
+
+/// 扫描输出目录下全部 `attempt-N`（按 N 升序），只读不修改历史产物。
+pub fn scan_attempts(base: &Path) -> Vec<AttemptSummary> {
+    let Ok(entries) = fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?;
+            let number = name.strip_prefix("attempt-")?.parse::<u64>().ok()?;
+            Some((number, path))
+        })
+        .collect();
+    found.sort_by_key(|(number, _)| *number);
+    found
+        .into_iter()
+        .map(|(number, path)| summarize_attempt(number, path))
+        .collect()
+}
+
 /// 实验任务面板状态（配置、进度、日志尾巴与后台句柄）。
 pub struct ExperimentPanel {
     research: research::Panel,
@@ -1085,6 +1342,8 @@ pub struct ExperimentPanel {
     pub log_tail: Vec<String>,
     runner: Option<RunnerHandle>,
     next_attempt: u64,
+    history: Vec<AttemptSummary>,
+    history_refreshed: Option<Instant>,
     /// 测试注入：下一次 `start_launch` 模拟线程创建失败（真实失败路径由 `RunnerHandle::spawn` 返回）。
     #[cfg(test)]
     spawn_failure: Option<String>,
@@ -1105,6 +1364,8 @@ impl Default for ExperimentPanel {
             log_tail: Vec::new(),
             runner: None,
             next_attempt: 0,
+            history: Vec::new(),
+            history_refreshed: None,
             #[cfg(test)]
             spawn_failure: None,
         }
@@ -1149,6 +1410,7 @@ impl ExperimentPanel {
         self.detail.clear();
         self.log_tail.clear();
         self.last_error = None;
+        let _ = fs::remove_file(pause_marker(&launch.attempt_dir));
         let notify: Option<Arc<dyn Fn() + Send + Sync>> = ctx.map(|ctx| {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint()) as Arc<dyn Fn() + Send + Sync>
@@ -1186,6 +1448,60 @@ impl ExperimentPanel {
         if let Some(runner) = &self.runner {
             runner.cancel();
         }
+    }
+
+    /// 暂停当前阶段：杀进程树但保留 attempt、已完成任务和计划，可随后调用 [`Self::resume`]。
+    pub fn pause(&mut self) {
+        if let Some(dir) = &self.attempt_dir {
+            let _ = fs::write(pause_marker(dir), "用户暂停\n");
+        }
+        if let Some(runner) = &self.runner {
+            runner.pause();
+            self.detail = "正在暂停（等待当前阶段退出，保留 attempt 与已完成任务）".to_string();
+        }
+    }
+
+    /// 是否可对当前 attempt 断点续跑（暂停或失败且已有 plan/data+manifest）。
+    pub fn can_resume(&self) -> bool {
+        if self.state.is_active() || matches!(self.state, ExperimentState::Idle | ExperimentState::Done) {
+            return false;
+        }
+        self.attempt_dir.as_ref().is_some_and(|dir| {
+            dir.join("plan.json").is_file()
+                && dir.join("data").join("manifest.json").is_file()
+        })
+    }
+
+    /// 断点续跑当前 attempt：复用已完成任务、保留旧尝试与失败现场，三阶段传 `--resume`。
+    pub fn resume(&mut self, ctx: Option<&egui::Context>) -> Result<(), String> {
+        if self.state.is_active() {
+            return Err("运行中不能继续，请先暂停或等待结束".into());
+        }
+        if matches!(self.state, ExperimentState::Idle | ExperimentState::Done) {
+            return Err("当前没有可继续的未完成 attempt".into());
+        }
+        let dir = self
+            .attempt_dir
+            .clone()
+            .ok_or_else(|| "没有可继续的 attempt 目录".to_string())?;
+        let attempt = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("attempt-"))
+            .and_then(|digits| digits.parse::<u64>().ok())
+            .ok_or_else(|| format!("attempt 目录命名非法：{}", dir.display()))?;
+        let launch = build_resume_launch(&self.config, attempt)?;
+        self.start_launch(launch, ctx)
+    }
+
+    /// 重新扫描历史 attempt 列表（只读输出目录）。
+    pub fn refresh_history(&mut self) {
+        self.history = scan_attempts(&output_base(&self.config));
+        self.history_refreshed = Some(Instant::now());
+    }
+
+    pub fn history(&self) -> &[AttemptSummary] {
+        &self.history
     }
 
     /// 消费后台事件；旧 attempt 的事件直接丢弃。
@@ -1279,11 +1595,20 @@ impl ExperimentPanel {
         if !self.visible {
             return;
         }
+        if self
+            .history_refreshed
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            self.refresh_history();
+        }
         let mut open = self.visible;
         let mut start_requested = false;
         let mut cancel_requested = false;
+        let mut pause_requested = false;
+        let mut resume_requested = false;
         let mut retry_requested = false;
         let mut open_requested = false;
+        let mut refresh_history_requested = false;
         let defaults = plan_defaults();
         let IntBound { min: seed_min, max: seed_max } = defaults.client_seed;
         let IntBound { min: repeat_min, max: repeat_max } = defaults.repeats;
@@ -1395,8 +1720,17 @@ impl ExperimentPanel {
                     if ui.add_enabled(!active, egui::Button::new("启动")).clicked() {
                         start_requested = true;
                     }
+                    if ui.add_enabled(active, egui::Button::new("暂停")).clicked() {
+                        pause_requested = true;
+                    }
                     if ui.add_enabled(active, egui::Button::new("取消")).clicked() {
                         cancel_requested = true;
+                    }
+                    if ui
+                        .add_enabled(self.can_resume(), egui::Button::new("继续当前 attempt"))
+                        .clicked()
+                    {
+                        resume_requested = true;
                     }
                     let can_retry = !active && self.state != ExperimentState::Idle;
                     if ui.add_enabled(can_retry, egui::Button::new("重试（新 attempt）")).clicked() {
@@ -1409,6 +1743,7 @@ impl ExperimentPanel {
                         open_requested = true;
                     }
                 });
+                ui.small("暂停保留当前 attempt 与已完成任务；继续当前 attempt 复用已完成任务并重跑未完成任务；重试总是新建 attempt");
                 ui.separator();
                 ui.label(format!(
                     "状态：{} · attempt {} · 进度 {}/{}（失败 {}）",
@@ -1439,6 +1774,42 @@ impl ExperimentPanel {
                         }
                     });
                 }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("历史尝试（保留原尝试与失败原因）");
+                    if ui.button("刷新历史").clicked() {
+                        refresh_history_requested = true;
+                    }
+                    ui.small(format!("{} 个", self.history.len()));
+                });
+                if self.history.is_empty() {
+                    ui.small("暂无历史 attempt");
+                } else {
+                    egui::ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
+                        for item in &self.history {
+                            let color = match item.state {
+                                ExperimentState::Done => egui::Color32::from_rgb(130, 210, 140),
+                                ExperimentState::Paused => egui::Color32::from_rgb(255, 200, 90),
+                                ExperimentState::Failed => egui::Color32::from_rgb(255, 110, 110),
+                                _ => egui::Color32::from_gray(180),
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(
+                                    color,
+                                    format!("attempt {} · {}", item.attempt, item.state.label()),
+                                );
+                                ui.label(format!(
+                                    "进度 {}/{}（失败 {}）",
+                                    item.progress.done, item.progress.total, item.progress.failed
+                                ));
+                            });
+                            if let Some(failure) = &item.failure {
+                                ui.small(format!("失败/详情：{failure}"));
+                            }
+                            ui.small(format!("路径：{}", item.path.display()));
+                        }
+                    });
+                }
             });
         self.visible = open;
         if start_requested {
@@ -1446,8 +1817,16 @@ impl ExperimentPanel {
                 self.last_error = Some(err);
             }
         }
+        if pause_requested {
+            self.pause();
+        }
         if cancel_requested {
             self.cancel();
+        }
+        if resume_requested {
+            if let Err(err) = self.resume(Some(ctx)) {
+                self.last_error = Some(err);
+            }
         }
         if retry_requested {
             if let Err(err) = self.retry(Some(ctx)) {
@@ -1458,6 +1837,9 @@ impl ExperimentPanel {
             if let Err(err) = self.open_result() {
                 self.last_error = Some(err);
             }
+        }
+        if refresh_history_requested {
+            self.refresh_history();
         }
     }
 }

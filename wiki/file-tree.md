@@ -277,7 +277,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
       dev_prestudy_v4.json          v4 样本量设计与 λ 对齐预研
 gui/           独立 GUI crate（`liikesim-gui`：camera/render/controller/bench/smoke/inspect/interp/
                signals/events/plot/fonts/net_picker/control/control_panel/results/results_panel/
-               timespace/chart_export/data_list/prefs/road_editor；模块清单与职责见 `README.md` 目录说明）
+               timespace/replay/scenario/compare/chart_export/data_list/prefs/road_editor；模块清单与职责见 `README.md` 目录说明）
   editor_persist.rs 路网编辑器会话持久化（ADR-19，批次 184）：`<config_dir>/editor_session.json`、
                FNV-1a 64 源文件指纹、临时文件+rename 原子写、损坏/版本不符/源文件变化一律丢弃
 ```

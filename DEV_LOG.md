@@ -1,5 +1,111 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 326（2026-12-29）—— 0.6.0 真实窗口体验细化与离线跨引擎核对
+
+基线 `e0ed032`（含工作区未提交的批次 319–325）。按交接文档「细化 0.6.0 的体验与跨引擎核对」执行，用户确认范围为「体验 + 离线跨引擎归档核对」，**不启动原版 Java 进程**。改动只限 `gui/src`（replay/scenario/compare/fonts）、用户说明与文档，不改 `src/`、默认仿真路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock` 或 G1；新增测试 5 项（GUI 450→455）。
+
+**真实窗口走查发现并修复**
+- **缺字形（tofu）**：嵌入字体 `NotoSansSC-subset.ttf` 不含 `✓`/`✗`/`｜`，对比报告复核行与回放元数据/缺帧行显示方框。改为纯文本「通过/未通过」与「；」（`compare.rs`、`replay.rs`）；`fonts.rs` 单测补 0.6.0 面板标签字形覆盖断言（`λ` 不在子集内但由 egui 默认 Ubuntu 字体覆盖，真窗口可见）。
+- **复核详情暴露调试串**：`compare::verification_checks` 曾把 `complete=Some(true)`、`present=Some(1)`、`windows_matched=Some(114)` 等 `Option` 调试格式直接上屏。改为 `opt_u64_label`（缺失写 `—`，有值写数字），详情不再出现 `Some(`（真实数据测试断言）。
+- **导出目录串台**：`ComparePanel` 首次加载后 `export_dir` 固定，切换到另一实验仍指向旧实验 `data/comparison-report`，会把新报告写进旧实验目录。改为默认目录未自定义时随新加载实验跟随（用户改过则保留）；新增单测覆盖跟随与自定义保留。
+- **场景目录默认路径不一致**：`ScenarioPanel::default().path` 原为 CWD 相对 `benchmarks/vsl/scenarios/catalog.json`，而实验任务面板从 `repo_root()` 的 `default_catalog_path()` 读盘；从非仓库根 CWD 启动会静默回落内嵌目录，点保存还会往 CWD 写新文件。改为首次打开解析 `default_catalog_path()`，缺失时回落内嵌并提示「保存并重开核对将写入该路径」，界面补一句「实验任务面板的场景下拉优先读取此磁盘目录」。
+- **回放缺帧导航与元数据**：`ReplaySession::seek_missing(forward)` 支持「上一缺帧/下一缺帧」按钮（到边界无缺帧给提示）；`ReplayRunMeta` 增 `repeat`，元数据显示 `种子` 与 `重复`（Java 归档 `repeat=r1`、`seed=—`；Rust 归档 `seed=default`、`repeat=—`），便于跨引擎核对重复与种子口径。
+- **真实归档测试静默跳过**：`cargo test --manifest-path gui/Cargo.toml` 的测试 CWD 是 `gui/`，原 `runs/...` 相对路径导致 `replay`/`compare` 的 3 个「真实归档」测试一直空跑。改为以 `CARGO_MANIFEST_DIR` 的父目录定位仓库根（`repo_runs()` / manifest 根），现 3 项实测运行通过。
+
+**离线跨引擎核对（无新 Java 运行）**
+- 读取 `runs/v040_formal/runs/java__d_critical__fixed-108__r1/attempt-1` 与 `runs/v040_formal/runs/rust__d_critical__fixed-108__seed-default/attempt-1`：两侧 `net.xml` 字节完全一致（wrapper sha `184421cd…`、decoded sha `2a340e20…`），`record.json` 字段同构；采样间隔 0.1 s、观测范围同为 tick 2..=1801、无缺帧。两侧 `samples.jsonl` 的连接器样本均为上游 edge + 正进度（协议 `vehicle_attrs::placement` 同口径），`ReplayPair` 对两侧全部 1800 帧投影 **unplaced=0**、坐标有限、样本非空；真实窗口「双实验回放」中 Java A / Rust B 并排显示正常（tick 535 各 22 辆）。新增 `cross_engine_java_and_rust_formal_archives_pair_when_present` 测试。
+- 真实 `runs/vsl210/ds17`（4 案例、90 vs 108、重复 1–2）对比报告：6 项复核全通过、配对均值差 −51.0000、n=2、95% CI [−51, −51]；导出到临时目录再核对 `comparison.json`/`comparison.md`。真实窗口已验证加载/导出/切换路径。
+- 口径边界：`runs/dynamic_response_v1` / `runs/dynamic_response_v2` 的 Java 归档是 `run.json` + 聚合指标型 `samples.jsonl`（无逐车位置、无 `net.xml`），不属于回放格式，不可配对回放；回放仅支持 `record.json` + 逐车 `samples.jsonl` + `net.xml` 单运行归档。对比报告是描述性统计与复核，不替代预注册判定；未启动原版 Java、未跑正式矩阵或训练。
+
+**验证**　`cargo test --manifest-path gui/Cargo.toml --locked`：455 passed + 2 main；`--release`：455 passed + 2 main；`cargo check` 无警告；`python tools/gui_smoke_check.py --exe gui/target/debug/liikesim-gui.exe --net runs/highM_decoded.xml --seconds 4 --speed 4` PASS（avg_fps 50.5、WorkingSet peak 119 MB）；`python -m pytest -q tests/test_vsl_sweep.py tests/test_vsl_analysis.py tests/test_vsl_scenarios.py` 37 passed / 62 subtests；`python scripts/doc_sync.py --check`、`doc_standards_check.py --check`、`pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` 通过；`python tools/gate.py --full --jobs 4` **15/15 PASS**（root tests 1167 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、churn +21/−5 = 26 行、api_surface exit 0、test_names/doc_sync 通过）。
+
+## 批次 325（2026-12-29）—— 0.6.0 场景管理、实验断点续跑与对比报告（T-1193–T-1195）
+
+基线 `e0ed032`（含工作区未提交的批次 319–324）。按 `research/roadmap-0.5-to-1.0.md` §0.6.0 优先顺序 3–5 完成 0.6.0 初步完整实现；改动仅限独立 GUI crate 与 highM `sweep.py`/`analyze.py` 的断点续跑支持，不改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`、主库结果记录器或 G1。
+
+**T-1193 场景管理**　新增 `gui/src/scenario.rs` 与顶栏「场景管理」浮窗，读写 `benchmarks/vsl/scenarios/catalog.json` 契约（也可载入内嵌目录）：场景增删、id/split/两种子与主线/匝道三段百分比编辑；两条需求曲线图分别在画布内拖动或数值框修改，按 `(volume×pct+50)//100` 实时显示各段有效流量、λ（`volume/(end-start+1)` 辆/s 与约辆/h）与主线/匝道总量（基准总量 2526 / 800 辆）。保存前严格校验 id 语法、split、正整数百分比、种子语法、重复 id 与重复有效输入（六段流量+两种子完全一致），原子写盘（临时文件+rename）后重新读回核对，显示「保存并重开核对」结果；非法目录不写盘。实验任务面板的场景下拉优先读取磁盘 catalog（缺失时回落内嵌），保存后即可用于实验。单测 8 项覆盖内嵌目录、缩放取整、校验拒绝、保存重开、非法不写盘、图表坐标映射、面板流程与无窗渲染。
+
+**T-1194 实验管理**　GUI 实验面板新增 `Paused` 状态、「暂停」与「继续当前 attempt」：暂停杀当前阶段进程树但保留 attempt/plan/data 与已完成任务，写 `paused.marker`；续跑校验当前配置与 `attempt/plan.json` 一致后复用同一 attempt 并给三阶段传 `--resume`，清除暂停标记；`scan_attempts` 扫描输出目录历史 attempt，按 analysis complete/dashboard/pause marker 标注 Done/Paused/Failed，并从 `progress.jsonl`、`task.json` 收集失败原因，面板显示历史列表。`benchmarks/vsl/sweep.py --resume` 校验既有 manifest/plan/任务/输入指纹/路网一致，跳过已验证 `task.json status=done`，把未完成目录改名保留为 `*.incomplete-N` 后仅重跑剩余任务；`analyze.py --replay --resume` 复用完整 114 窗回放文件，把不完整回放文件改名保留后重放；`analyze.py --resume` 仅在完整分析产物已齐全时跳过，否则把旧分析产物移入 `previous-analysis-N/` 后重算。GUI 新增 3 项测试（暂停保留/扫描历史/续跑 launch 参数与计划不一致拒绝），Python 新增 3 项测试（sweep 续跑跳过与旧目录保留、replay 续跑跳过/备份、analyze 续跑备份/跳过）。
+
+**T-1195 对比分析与报告**　新增 `gui/src/compare.rs` 与顶栏「对比报告」浮窗，读 highM 实验输出（`attempt-*/data` 或 data 目录的 `cases.csv` + `manifest.json` + `analysis.json`）：按 `(scenario_id 或 demand_pct, seed, repeat)` 配对，支持多策略相对参考策略（默认 108）的逐场景与总体配对均值差、双侧 95% t 置信区间与判定；复核栏检查 analysis complete、missing/invalid 空、`cases.csv` 行数=present、逐窗匹配数=present×114、expected=present、manifest 输入指纹非空。可导出 `comparison.json`/`comparison.md`，含 manifest/analysis 原始指纹与归档元数据、所选指标口径（出口数/行程时间/奖励/停车/合流速度等固定定义）与复核结果。单测 6 项覆盖 CSV 引号/BOM、配对差值与区间、低噪声 5 对区间排除 0、报告导出内容、无窗渲染与真实 `runs/vsl211/t975-default/attempt-1` 输出读取（存在时）。
+
+**验证**　`cargo test --manifest-path gui/Cargo.toml --locked`：450 passed + 2 main；`cargo test --manifest-path gui/Cargo.toml --release --locked`：450 passed + 2 main；`cargo check --manifest-path gui/Cargo.toml --locked` 无警告。`python -m pytest -q tests/test_vsl_sweep.py tests/test_vsl_analysis.py tests/test_vsl_scenarios.py`：37 passed / 62 subtests。`python tools/gate.py --full --jobs 4` 15/15 通过（warnings 0、root tests 1167 passed / 1 ignored、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff）；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过。**边界**：0.6.0 为初步完整实现——场景管理仅覆盖 highM catalog 契约与三段曲线；实验管理面向 highM sweep/replay/analyze 流程，跨路网 formal 已有独立 `--resume`；对比报告是描述性配对统计与复核导出，不替代预注册判定，不运行新矩阵或 Java 对拍。
+
+## 批次 324（2026-12-29）—— 0.6.0 双实验同步回放（T-1192）
+
+基线 `e0ed032`（含工作区未提交的批次 319–323）。按 `research/roadmap-0.5-to-1.0.md` §0.6.0 优先顺序 2 接续时空分析；只改独立 GUI crate（新增 `gui/src/replay.rs`，`gui/src/lib.rs` / `gui/src/app.rs` 接线），不改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`、主库结果记录器或 G1。
+
+**数据与校验**　回放读取两个单次运行目录（也可填只含一个运行的归档根）：`record.json` + `samples.jsonl` + `net.xml`。逐行严格解析 `samples.jsonl`（整数 `tick` 递增、`t` 与 `tick × timing.tick_s` 容差 1e-5、`vehicles` 对象、有限 speed/position），畸形行报行号；`tick_s` 两端一致才可同步，`StaticView` 结构不等直接拒绝「路网不匹配」，无共同观测范围也拒绝。缺 `samples.jsonl`/空文件时仍载入元数据、路网与时间范围，明确提示可用分析范围为元数据/路网一致性/采样间隔/共同时间范围，不提供逐车播放。缺帧按 `record.timing.observation_*`（缺省回落已观测首末 tick）在共同范围内逐 tick 计算；面板汇总两侧缺帧数与 tick 预览。样本坐标由协议口径 `edge/lane/position/is_transfer` 只读投影：路段相位沿 `StaticView` 车道中心线插值，连接器相位按上游 `(edge,lane)` 与进度沿连接器折线插值；同一上游车道多出口时协议样本不含 `toEdge`，按 `StaticView` 排序取首个可覆盖进度的连接器并在模块注释标明限制，无法落位车辆计入 `unplaced` 并在界面显示。
+
+**界面**　顶栏「双实验回放」开关打开浮窗：两侧元数据摘要；时间轴图绘制 A/B 在网车辆数曲线，红线/红条标出缺帧，鼠标拖选时段、单击跳转；播放/暂停、跳到时段起点/终点、上一帧/下一帧、1/2/5/10x 倍速，到达选区终点自动暂停；下方两列并排地图按同一仿真时刻绘制两侧静态路网与逐车位置，缺帧帧显示缺帧提示，未落位车辆数单独标注。相机自动适配边界（不提供回放手动画布平移/缩放），纯读取不写盘、不推进仿真。
+
+**验证**　`cargo test --manifest-path gui/Cargo.toml --locked replay`：回放模块 9 项（折线插值与朝向、投影/缺帧统计、路网与采样间隔错配拒绝、缺轨迹元数据范围、畸形行报错、选区夹取/播放推进/终点停止、时间轴刻度映射、真实归档读取、无窗渲染含仅元数据分支）及匹配的既有实验回放测试通过；真实归档 `runs/research1164` 与 `runs/research1166v3`（归档根自动下钻）载入成功：采样 0.1 s、共同范围 tick 2..=2401、无缺帧、tick 300 车辆样本非空且坐标有限。`cargo test --manifest-path gui/Cargo.toml --release --locked`：433 lib + 2 main 全过。`python tools/gate.py --full --jobs 4` 15/15 通过（warnings 0、tests 1167 passed / 1 ignored、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff）；`doc_sync --check` 与 `doc_standards_check.py --check` 通过。**边界**：仅读取含 `samples.jsonl` 的归档；highM `sweep` 的 `windows.jsonl` 不含逐车轨迹，不可逐车回放；未做窗口级指标对照、跨引擎对齐或 Java 归档回放。
+
+## 批次 323（2026-12-29）—— ADR-43 控制区内限定共享上限开发对照
+
+沿用 highM、Rust `ideal` 和默认种子，五臂各自从 0 s 控制；本轮只新增 `zone_bounded_shared_vsl` 开发臂，未运行正式矩阵、Java 对拍或训练，未新增 `LS_*`、协议或环境开关。复跑用 `cargo run --release --locked --example vsl_vehicle -- runs/highM_decoded.xml 600 180`，输出版本 4、`formal_matrix=false`，结果存 `runs/adr43_zone_bounded_dev_600.json`（受 `/runs` 忽略）。
+
+**单因素设计**　新增 `Simulator::enable_research_zone_bounded_shared_vsl`：只接受 Rust `ideal` 且路网有 VSL 控制区，`reset` 清除。共享车型表的写入、出区恢复与整秒首次应用时机与 `shared_vsl` 完全相同；唯一差异是速度链读取上限时，控制区内车辆读 `type_max_speed`，区外车辆回退 `type_base_max_speed`（`chain.rs` 自由流/跟驰车道上限、`lane_change.rs` 预计速度、`demand.rs` 初始速度同一入口 `vehicle_lane_speed_cap`）。因此该臂与 `shared_vsl` 只差空间作用范围一个因素；与粘性臂（只取消出区恢复）分别覆盖范围与持续性两端。默认开关为 false，G1 逐字节不变。
+
+**600 s / 180 s 开发样本**　统计窗口与口径同批次 322：成本、路段 4 出口与覆盖率取 (180, 600]，区内判据含连接器，全程出口另存 `exits_edge4_total`。区内目标上限覆盖按上限表命中 60 km/h 计，跟驰和减速过程仍可超速；下表最后一列是区外实际读取到 60 上限的车步比例（不是车辆实际遵守限速的比例）。
+
+| 臂 | 区内车秒 | 区外车秒 | 入口等待车秒 | 总车秒 | 窗口出口 | 相对恒 108 出口损失 | 区内 60 覆盖 | 区外车型表为 60 | 区外实际上限命中 60 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 恒 108 | 2588.9 | 5680.1 | 26.0 | 8295.0 | 285 | — | — | 0% | 0% |
+| 共享 | 3133.5 | 6353.7 | 27.0 | 9514.2 | 285 | 0% | 51.53% | 49.77% | 49.77% |
+| 逐车 | 3811.8 | 5844.5 | 27.0 | 9683.3 | 284 | 0.351% | 96.09% | 0% | 0.49% |
+| 粘性共享 | 4471.8 | 8580.5 | 40.0 | 13092.3 | 282 | 1.053% | 100% | 100% | 100% |
+| 控制区限定共享 | 3101.6 | 5798.0 | 26.0 | 8925.6 | 286 | −0.351%（+1 辆） | 48.38% | 43.95% | 0% |
+
+**结果**　控制区限定共享相对普通共享总成本 −588.6 车秒（区内 −31.9、区外 −555.7、入口等待 −1.0），窗口出口 +1；区外实际上限命中从 49.77% 降为 0，但区外车型表仍有 43.95% 为 60（表写入未变，只是区外不读取）。逐车相对控制区限定共享 +757.7 车秒（区内 +710.2、区外 +46.5、入口等待 +1.0），窗口出口 −2，区内 60 覆盖 48.38%→96.09%，区内均速 20.4214→16.6790 m/s。普通共享到逐车的总差 +169.1 恰等于这两个对照 −588.6 与 +757.7 的算术和（任何三臂恒等式，不是因果占比）；它掩盖了方向相反的两项：区外泄漏去掉降成本、逐车区内持续覆盖提高成本。逐车区外仍见 0.49% 上限命中，是车辆在步内离开控制区、下一步才清除的步边界残留；逐车区外车型表保持 0%。粘性臂相对普通共享 +3578.1 与批次 322 相同。均为单回合机制诊断，各臂 180 s 在网量已不同，不作收益结论。
+
+**核验**　五臂全程各入网 388 辆、期末待入均为 0，逐步车辆守恒通过；共享与粘性首次写入 60 均为 11.0 s（tick 110），控制区限定臂同为首个 tick 110 且区外实际命中 0。两次复跑输出逐字节一致；新样本前四臂与 `runs/adr43_sticky_dev_600.json` 逐字段一致（仅新增 `outside_effective_60_*` 字段）。新增 2 项单测覆盖区外回退与 seam 守卫；定向测试 4/4（2 vsl + 2 示例）通过。变异：把 `vehicle_lane_speed_cap` 的区外回退条件临时短路为 `false`，`research_zone_bounded_shared_vsl_limits_only_in_zone_vehicles` 在 `outside.speed > 20.0` 断言失败，还原后通过。基线 `e0ed032` 到工作区（含前几批未提交改动），按 Git LF 字节计算 SHA-256 前 12 位：`src/sim.rs` a11c1970b8b3 → 887912dbd9ed，`src/sim/vsl.rs` 1f5f76645195 → b560e4fd553b，`src/sim/demand.rs` dae65be5d153 → 0d5c09767668，`src/halt.rs` c39815bdfb73 不变；另 `src/sim/chain.rs` 6bc63257a644 → ddc33568de5b，`src/sim/lane_change.rs` 160eba226157 → 7dea4cf20a90。`python tools/gate.py --full --jobs 4` 15/15 通过（tests 1167 passed / 1 ignored、warnings 0、test_names/doc_sync/python/self_test OK、G1 逐字节一致、协议 211/211、语料 7/7、bands 7/7、switches 36、deps 零 diff）；变更量与公共接口两段按门禁默认比较已提交版本，工作区另查差异。
+
+## 批次 322（2026-12-29）—— ADR-43 粘性共享 VSL 开发对照
+
+沿用 highM、Rust `ideal` 和默认种子，四臂各自从 0 s 控制。按[ADR-43](reference/adr.md#adr-43)仅在粘性臂跳过出区恢复。复跑用 `cargo run --release --locked --example vsl_vehicle -- runs/highM_decoded.xml 600 180`，输出版本 3，`formal_matrix=false`。未运行正式矩阵、Java 对拍或训练。
+
+**口径更正**　批次 320 的基准没有下发 108，出口数含预热。显式下发 108 后本样本基准成本未变。下表的成本、路段 4 出口和车步覆盖率统一取 (180, 600]，全程出口另存 `exits_edge4_total`。沿用三臂步后控制区判据，含连接器。覆盖率按上限表命中 60 km/h 计算，跟驰和减速过程仍可超速。
+
+| 臂 | 区内车秒 | 区外车秒 | 入口等待车秒 | 总车秒 | 出口 | 相对恒 108 出口损失 | 区内 60 覆盖 | 区外车型表为 60 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 恒 108 | 2588.9 | 5680.1 | 26.0 | 8295.0 | 285 | — | — | 0% |
+| 共享 | 3133.5 | 6353.7 | 27.0 | 9514.2 | 285 | 0% | 51.53% | 49.77% |
+| 逐车 | 3811.8 | 5844.5 | 27.0 | 9683.3 | 284 | 0.351% | 96.09% | 0% |
+| 粘性共享 | 4471.8 | 8580.5 | 40.0 | 13092.3 | 282 | 1.053% | 100% | 100% |
+
+两共享臂均在 11.0 s 首次写入 60。统计期内步末可见的车型上限恢复从 153 次变为 0 次，同步清出后立即重写不计。粘性共享比普通共享多 3578.1 车秒，其中区外增加 2226.8。逐车比普通共享多 169.1 车秒（区内 +678.3、区外 −509.2、入口等待不变），比粘性共享少 3409.0 车秒。出区恢复确实减轻了共享限速的代价，但取消恢复后全网同型车持续受限。各臂在 180 s 已有不同在网量，单回合无法把差异唯一归因于区内控制持续时间。
+
+**核验**　四臂全程各入网 388 辆，期末待入均为 0。逐步核对车辆守恒，复算各臂和差值的成本分项，确定性复跑输出逐字节一致。粘性专项 3 项和示例 2 项通过，反转出区恢复条件后隔离测试失败，还原后通过。
+
+基线 `e0ed032` 到工作区（含前几批未提交改动），按 Git LF 字节计算 SHA-256 前 12 位，`src/sim.rs` a11c1970b8b3 → 887912dbd9ed，`src/sim/vsl.rs` 1f5f76645195 → 903802348dec，`src/sim/demand.rs` dae65be5d153 和 `src/halt.rs` c39815bdfb73 不变。`python tools/gate.py --full --jobs 4` 15/15 通过，G1 逐字节一致、轨迹 7/7、协议 211/211、语料 7/7。变更量和公共接口两段按门禁默认比较已提交版本，工作区另查差异。
+
+## 批次 319（2026-12-29）—— ADR-43 逐车 VSL 研究专用接口与开发样本
+
+基线 `e0ed032`。用户已批准 ADR-43 的限定执行范围：只实现研究专用 typed seam，限定 Rust `ideal`，不新增 `LS_*`、不改既有协议、不进入正式矩阵，不立活跃工单。
+
+**实现**　`VslControl` 新增逐车请求表和生效表。`Simulator::try_set_research_vehicle_vsl_limit` 接受或清除单车临时限速，拒绝非有限/负值、未知车辆、无 VSL 控制区和非 `ideal` 模式；`research_vehicle_vsl_limit` 提供当前生效值。请求按整秒相位应用，车辆离开控制区按步清除，车辆退出后自动清理。逐车上限只进入自由流分支，不写按车型共享的 `type_max_speed`，既有 socket 命令未接入。
+
+**开发样本**　新增 `examples/vsl_vehicle.rs`。使用 `runs/highM_decoded.xml`、60 km/h 目标和 120 s 单回合。输出为 65 辆车辆登记请求、12 辆同时生效峰值、65 次应用、59 次清除、7726 个生效采样、共享车型上限保持不变、17 辆期末在网车辆、0 辆待入车辆。该样本只验证接口和生命周期，不给出收益结论。
+
+**验证**　`cargo test --lib sim::vsl::tests::research_vehicle_vsl -- --nocapture`：2/2 通过；`cargo test --lib --locked`：1134/1134 通过；`cargo run --release --example vsl_vehicle -- runs/highM_decoded.xml 120`：完成并输出上述汇总；`python tools/gate.py --full --jobs 4`：15/15 PASS。未运行正式矩阵、Java 对拍或训练。
+
+## 批次 320（2026-12-29）—— ADR-43 三臂开发样本对照
+
+承接批次 319，未扩展授权范围。`examples/vsl_vehicle.rs` 改为同一路网、同一默认种子下的恒 108、共享 VSL、逐车 VSL 三个独立 `ideal` 单回合臂，默认控制目标 60 km/h，默认预热 180 s。成本沿用 `vehicle_seconds + pending_vehicle_seconds`，出口损失相对恒 108 的 edge 4 出口数，控制响应报告控制区均速和有效限速覆盖率。
+
+**600 s 旧口径（更正见批次 322）**　未下发目标的基准臂 成本 8295.0 车秒、出口 376、控制区均速 24.3614 m/s。共享 VSL 成本 9514.2、出口 375、成本差 +1219.2（+14.698%）、出口损失 0.266%、控制区均速差 −3.9459 m/s。逐车 VSL 成本 9683.3、出口 374、成本差 +1388.3（+16.737%）、出口损失 0.532%、控制区均速差 −7.6824 m/s。逐车相对共享再增加 169.1 车秒、少 1 辆出口、控制区均速再低 3.7365 m/s。三臂均进入 388 辆、期末待入 0 辆。单回合结果只作机制诊断，不作收益结论。
+
+**验证**　`cargo run --release --example vsl_vehicle -- runs/highM_decoded.xml 600 180` 完成，输出 `formal_matrix=false`。本批未运行正式矩阵、Java 对拍或训练。
+
+## 批次 321（2026-12-29）—— 三臂样本逐车 VSL 差异诊断
+
+在同一三臂、同一 600 s 单回合上补充实际有效上限计数，不增加正式矩阵或第四个研究臂。共享 VSL 的 `active_fraction=0.94817`，实际 `effective_fraction=0.51530`，`latched_without_effective_samples=14167`。逐车 VSL 的两个比例均为 `0.96088`，不一致计数为 0。逐车相对共享的实际有效限速覆盖率高 44.558 个百分点，有效样本均速低 3.4205 m/s。共享有效样本中超过 60 km/h 的比例为 67.734%，逐车为 33.918%。
+
+**诊断结论**　共享 VSL 的逐车 latch 会高估车型表仍处于目标值的车步比例。逐车臂在本样本中均速更低、成本更高，单凭覆盖率尚不能确定全部原因。粘性对照见批次 322。
+
+**验证**　`cargo run --release --example vsl_vehicle -- runs/highM_decoded.xml 600 180` 完成，输出 `schema_version=2`、`formal_matrix=false`。`cargo check --examples --locked`、`doc_sync --check` 和 `doc_standards_check --check` 通过。未运行正式矩阵、Java 对拍或训练。
+
 ## 批次 318（2026-12-29）—— 0.6.0 实验平台第一阶段：时空分析（T-1190–T-1191）
 
 基线 `4fd6cdb`。只改独立 GUI crate（新增 `gui/src/timespace.rs`，`controller.rs`/`results.rs`/`results_panel.rs`/`lib.rs` 接线），不改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock` 或训练，G1 `447232A8…AB920EAB` / 89,437,420 B 未变。

@@ -88,6 +88,12 @@ mod tests {
             ctx.fonts_mut(|f| f.has_glyphs(&font_id, common)),
             "GB2312 一级常用字（路网/文件名）必须覆盖"
         );
+        let panels_0_6 =
+            "场景管理 双实验同步回放 对比分析与报告 复核结果 通过 未通过 缺帧 主线需求曲线 匝道需求曲线";
+        assert!(
+            ctx.fonts_mut(|f| f.has_glyphs(&font_id, panels_0_6)),
+            "0.6.0 面板标签字符必须覆盖"
+        );
         assert!(
             ctx.fonts_mut(|f| f.has_glyphs(&font_id, "ABC123 -_./:")),
             "ASCII 可打印字符必须覆盖"

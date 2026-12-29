@@ -23,6 +23,10 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 325 | T-1195 | [0.6.0 对比分析与报告：多策略多种子配对差值、95% CI 与指纹/口径/复核导出](gui/src/compare.rs) | — |
+| 325 | T-1194 | [0.6.0 实验管理断点续跑：暂停/继续、历史失败原因、sweep/analyze --resume](gui/src/experiment.rs) | — |
+| 325 | T-1193 | [0.6.0 场景管理：主线/匝道需求曲线编辑、保存重开与分段流量总量核对](gui/src/scenario.rs) | — |
+| 324 | T-1192 | [0.6.0 双实验同步回放：归档校验、时间轴选区与并排逐车回放](gui/src/replay.rs) | — |
 | 318 | T-1191 | [结果面板时空分析：速度时空热图、排队演化与入口积压对照](gui/src/timespace.rs) | a5edf88 |
 | 318 | T-1190 | [0.6.0 时空分析数据采样：GUI worker 时空速度网格与入口积压序列](gui/src/timespace.rs) | a5edf88/969b093 |
 | 317 | T-1189 | [第二阶段 highM 需求时间结构与干预收益报告与文档归档](benchmarks/vsl/demand_structure/REPORT.md) | — |

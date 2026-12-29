@@ -328,8 +328,36 @@ def _run(out: Path, case: Case, port: int, args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _task_is_done(out: Path, task: dict) -> bool:
+    """Whether a task already has a validated done task.json under ``out``."""
+    path = out / task["dir"] / "task.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return False
+    validation = record.get("validation")
+    return (record.get("status") == "done"
+            and (not isinstance(validation, dict) or validation.get("ok") is True))
+
+
+def _backup_incomplete_dir(out: Path, name: str) -> Path:
+    """Move an incomplete task directory aside so the original attempt is preserved."""
+    for index in range(1, 10_000):
+        candidate = out / f"{name}.incomplete-{index}"
+        if not candidate.exists():
+            (out / name).rename(candidate)
+            return candidate
+    raise FileExistsError(f"无法为未完成任务目录找到备份名: {name}")
+
+
 def main() -> int:
-    """Start an isolated matrix. Refuse to overwrite any previous output."""
+    """Start an isolated matrix; with --resume continue an existing attempt.
+
+    Without ``--resume`` an existing output directory is refused.  With
+    ``--resume`` the existing manifest/plan/network bytes must match; validated
+    done tasks are reused, incomplete task directories are moved aside as
+    ``*.incomplete-N`` (never overwritten) and only the remaining tasks run.
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
     jobs_low, jobs_high = pc.integer_bounds("jobs")
@@ -337,6 +365,8 @@ def main() -> int:
     p.add_argument("--port", type=int, default=7210)
     p.add_argument("--plan", type=Path, default=None,
                    help="JSON plan selecting a subset of tasks (ADR-22)")
+    p.add_argument("--resume", action="store_true",
+                   help="断点续跑已有 attempt/data：复用已完成 task.json，重跑未完成任务")
     for name in ("exe", "python", "trainer", "simulator_dir", "net"):
         p.add_argument("--" + name.replace("_", "-"), type=Path, default=getattr(smoke, "DEFAULT_" + name.upper()))
     args = p.parse_args()
@@ -383,7 +413,6 @@ def main() -> int:
             nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
         else:
             nets = {f"d{d}.xml": _net(source, d) for d in demands}
-    out.mkdir(parents=True)
     for task in tasks:
         task.setdefault("demand_seed", "default")
         task.setdefault("client_seed", 42)
@@ -404,32 +433,67 @@ def main() -> int:
         tasks=manifest_tasks,
         expected=len(tasks), plan=plan,
     )
-    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8")
-    for name, data in nets.items():
-        (out / name).write_bytes(data)
-    _emit(out, dict(event="run", status="running", total=len(tasks), present=0, missing=0))
+    if args.resume:
+        if not out.is_dir():
+            raise ValueError(f"--resume 需要已存在的输出目录: {out}")
+        manifest_path = out / "manifest.json"
+        if not manifest_path.is_file():
+            raise ValueError(f"--resume 缺少既有 manifest.json: {manifest_path}")
+        existing = json.loads(manifest_path.read_text(encoding="utf8"))
+        if existing.get("plan") != plan or existing.get("tasks") != manifest_tasks:
+            raise ValueError("--resume 的既有 manifest 与当前计划/任务不一致，拒绝混跑")
+        if existing.get("hashes") != paths:
+            raise ValueError("--resume 的既有输入指纹与当前可执行/训练/路网文件不一致")
+        for name, data in nets.items():
+            path = out / name
+            if path.is_file():
+                if path.read_bytes() != data:
+                    raise ValueError(f"--resume 的既有网络文件不一致: {name}")
+            else:
+                path.write_bytes(data)
+        manifest = existing
+    else:
+        out.mkdir(parents=True)
+        (out / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8")
+        for name, data in nets.items():
+            (out / name).write_bytes(data)
+
+    pending: list[dict] = []
+    skipped_done = 0
+    if args.resume:
+        for task in tasks:
+            if _task_is_done(out, task):
+                skipped_done += 1
+                continue
+            folder = out / task["dir"]
+            if folder.exists():
+                _backup_incomplete_dir(out, task["dir"])
+            pending.append(task)
+    else:
+        pending = list(tasks)
+    _emit(out, dict(event="run", status="running", total=len(tasks),
+                    present=skipped_done, missing=len(pending)))
 
     build = _build_info(args)
     errors: list[str] = []
     lock = threading.Lock()
 
-    def worker(index: int) -> None:
-        for task in tasks[index::args.jobs]:
-            try:
-                _run_task(out, task, args.port + index, args, experiment_id=experiment_id,
-                          build=build, total=len(tasks))
-            except BaseException as exc:
-                with lock:
-                    errors.append(f"{task['task_id']}: {exc}")
+    if pending:
+        jobs_eff = min(args.jobs, len(pending))
+        def worker(slot: int) -> None:
+            for task in pending[slot::jobs_eff]:
+                try:
+                    _run_task(out, task, args.port + slot, args, experiment_id=experiment_id,
+                              build=build, total=len(tasks))
+                except BaseException as exc:
+                    with lock:
+                        errors.append(f"{task['task_id']}: {exc}")
 
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        list(pool.map(worker, range(args.jobs)))
+        with ThreadPoolExecutor(max_workers=jobs_eff) as pool:
+            list(pool.map(worker, range(jobs_eff)))
 
-    done = sum(
-        1 for t in tasks
-        if (out / t["dir"] / "task.json").is_file()
-        and json.loads((out / t["dir"] / "task.json").read_text(encoding="utf8")).get("status") == "done"
-    )
+    done = sum(1 for t in tasks if _task_is_done(out, t))
     if errors:
         _emit(out, dict(event="run", status="failed", total=len(tasks), present=done,
                         missing=len(tasks) - done, detail="; ".join(errors)))

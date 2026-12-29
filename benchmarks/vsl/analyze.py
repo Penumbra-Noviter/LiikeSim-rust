@@ -105,6 +105,27 @@ def _replay(root: Path, task: dict) -> None:
     print(task["dir"], flush=True)
 
 
+def _valid_replay(path: Path) -> bool:
+    """A completed observer output has exactly 114 parsed window objects for highM."""
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()
+                if line.strip()]
+    except (OSError, ValueError):
+        return False
+    return (len(rows) == 114
+            and all(isinstance(row, dict) and "end" in row and "count" in row for row in rows))
+
+
+def _backup_path(path: Path, suffix: str) -> Path:
+    """Rename an incomplete derived file aside instead of deleting it."""
+    for index in range(1, 10_000):
+        candidate = path.with_name(f"{path.name}.{suffix}-{index}")
+        if not candidate.exists():
+            path.rename(candidate)
+            return candidate
+    raise FileExistsError(f"无法为 {path} 找到备份名")
+
+
 def _join(obs: list[dict], windows: list[dict]) -> dict:
     """Match every 30 s interval, not just the final count."""
     if len(obs) != 114 or len(windows) != 114:
@@ -265,22 +286,39 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("--replay", action="store_true")
+    p.add_argument("--resume", action="store_true",
+                   help="断点续跑：复用完整回放文件，保留并重写不完整/分析产物")
     args = p.parse_args()
     root = args.root.resolve()
     tasks, meta = _tasks(root)
     if args.replay:
         directory = root / "replay"
-        directory.mkdir()
+        if args.resume:
+            directory.mkdir(exist_ok=True)
+        else:
+            directory.mkdir()
         selected = [
             t for t in tasks
             if (root / t["dir"]).is_dir()
             and t.get("engine", "rust") == "rust"
             and t.get("profile", "formal") == "formal"
         ]
-        with ThreadPoolExecutor(max_workers=min(2, max(1, len(selected)))) as pool:
-            list(pool.map(lambda task: _replay(root, task), selected))
+        pending = []
+        skipped_replay = 0
+        for task in selected:
+            target = directory / (task["dir"] + ".jsonl")
+            if args.resume and target.exists():
+                if _valid_replay(target):
+                    skipped_replay += 1
+                    continue
+                _backup_path(target, "incomplete")
+            pending.append(task)
+        if pending:
+            with ThreadPoolExecutor(max_workers=min(2, max(1, len(pending)))) as pool:
+                list(pool.map(lambda task: _replay(root, task), pending))
         (directory / "observer.sha256").write_text(rc.hash_file(OBSERVER), encoding="ascii")
-        print(f"{len(selected)} tasks replayed; {len(tasks) - len(selected)} skipped", flush=True)
+        print(f"{len(pending)} tasks replayed; {skipped_replay} resumed; "
+              f"{len(tasks) - len(selected)} skipped", flush=True)
         return 0
 
     rows: list[dict] = []
@@ -312,7 +350,27 @@ def main() -> int:
     if "scenario" in meta:
         analysis["scenario"] = meta["scenario"]
     outputs = ["cases.csv", "summary.csv", "dashboard.html", "analysis.json"]
-    if any((root / name).exists() for name in outputs):
+    if args.resume:
+        if (root / "analysis.json").is_file():
+            try:
+                previous = json.loads((root / "analysis.json").read_text(encoding="utf8"))
+            except (OSError, ValueError):
+                previous = {}
+            if previous.get("complete") is True and all((root / name).is_file() for name in outputs):
+                print("analysis already complete; resume skipped", flush=True)
+                return 0
+        existing = [name for name in outputs if (root / name).exists()]
+        if existing:
+            for index in range(1, 10_000):
+                backup = root / f"previous-analysis-{index}"
+                if not backup.exists():
+                    backup.mkdir()
+                    for name in existing:
+                        (root / name).rename(backup / name)
+                    break
+            else:
+                raise FileExistsError("no free previous-analysis backup directory")
+    elif any((root / name).exists() for name in outputs):
         raise FileExistsError("analysis output already exists")
     with (root / "analysis.json").open("x", encoding="utf8") as f:
         json.dump(analysis, f, ensure_ascii=False, indent=2)

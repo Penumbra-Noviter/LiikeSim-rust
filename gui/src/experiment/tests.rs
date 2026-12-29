@@ -103,6 +103,7 @@
             attempt_dir: dir.to_path_buf(),
             data_dir: data_dir.clone(),
             plan_json: "{}".to_string(),
+            resume: false,
             sweep_program: exe.display().to_string(),
             sweep_args: args(),
             replay_program: exe.display().to_string(),
@@ -820,5 +821,113 @@
         assert!(panel.detail.contains("拒绝覆盖"), "{}", panel.detail);
         assert_eq!(fs::read_to_string(dir.join("plan.json")).unwrap(), "original");
         assert!(!dir.join("data").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn pause_keeps_attempt_history_and_can_resume_same_attempt() {
+        let tmp = scratch("exp-pause");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sleep", "progress", "done");
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            panel.poll();
+            if panel.state == ExperimentState::Running {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.state, ExperimentState::Running);
+        panel.pause();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Paused);
+        assert!(dir.join("plan.json").is_file());
+        assert!(dir.join("paused.marker").is_file());
+        let history = scan_attempts(&tmp);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].state, ExperimentState::Paused, "{history:?}");
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
+
+        fs::write(dir.join("paused.marker"), "leftover").unwrap();
+        let mut resumed = helper_launch(&dir, 1, "progress", "progress", "done");
+        resumed.resume = true;
+        let mut resume_panel = ExperimentPanel::default();
+        resume_panel.state = ExperimentState::Paused;
+        resume_panel.start_launch(resumed, None).unwrap();
+        assert!(!dir.join("paused.marker").exists(), "续跑开始应清除暂停标记");
+        assert_eq!(wait_terminal(&mut resume_panel, Duration::from_secs(10)), ExperimentState::Done);
+        assert_eq!(resume_panel.attempt, 1);
+        assert!(resume_panel.result_path().is_some());
+        assert!(data_dir.join("analysis.json").is_file());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resume_launch_uses_existing_plan_and_resume_flags() {
+        let tmp = scratch("exp-resume-plan");
+        let dir = tmp.join("attempt-1");
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let mut config = ExperimentConfig::default();
+        config.output_dir = tmp.display().to_string();
+        let plan = config.plan_json("gui-attempt-1").to_string();
+        fs::write(dir.join("plan.json"), &plan).unwrap();
+        fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
+        let launch = build_resume_launch(&config, 1).expect("同配置可续跑");
+        assert!(launch.resume);
+        assert_eq!(launch.attempt, 1);
+        assert_eq!(launch.attempt_dir, dir);
+        assert_eq!(launch.plan_json, plan);
+        assert_eq!(launch.sweep_args.last().map(String::as_str), Some("--resume"));
+        assert_eq!(launch.replay_args.last().map(String::as_str), Some("--resume"));
+        assert_eq!(launch.analyze_args.last().map(String::as_str), Some("--resume"));
+        config.demand_seed = "17".into();
+        let error = build_resume_launch(&config, 1).unwrap_err();
+        assert!(error.contains("不一致"), "{error}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn scan_attempts_reports_history_states_and_failure_reasons() {
+        let tmp = scratch("exp-history");
+        let failed = tmp.join("attempt-1");
+        fs::create_dir_all(failed.join("data").join("t1")).unwrap();
+        fs::write(failed.join("plan.json"), "{}").unwrap();
+        fs::write(failed.join("data").join("manifest.json"), "{\"expected\":2}").unwrap();
+        fs::write(
+            failed.join("data").join("progress.jsonl"),
+            "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"failed\",\"detail\":\"boom\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            failed.join("data").join("t1").join("task.json"),
+            "{\"status\":\"failed\",\"error\":\"训练异常\",\"validation\":{\"ok\":false,\"errors\":[\"校验失败\"]}}",
+        )
+        .unwrap();
+        let done = tmp.join("attempt-2");
+        fs::create_dir_all(done.join("data")).unwrap();
+        fs::write(done.join("plan.json"), "{}").unwrap();
+        fs::write(done.join("data").join("analysis.json"), "{\"complete\":true}").unwrap();
+        fs::write(done.join("data").join("dashboard.html"), "ok").unwrap();
+        fs::write(
+            done.join("data").join("progress.jsonl"),
+            "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n",
+        )
+        .unwrap();
+        let paused = tmp.join("attempt-3");
+        fs::create_dir_all(paused.join("data")).unwrap();
+        fs::write(paused.join("plan.json"), "{}").unwrap();
+        fs::write(paused.join("paused.marker"), "用户暂停").unwrap();
+        let summaries = scan_attempts(&tmp);
+        assert_eq!(summaries.len(), 3);
+        assert_eq!(summaries[0].state, ExperimentState::Failed);
+        assert_eq!(summaries[0].progress.failed, 1);
+        let failure = summaries[0].failure.clone().unwrap_or_default();
+        assert!(failure.contains("训练异常"), "{failure}");
+        assert_eq!(summaries[1].state, ExperimentState::Done);
+        assert!(summaries[1].failure.is_none());
+        assert_eq!(summaries[2].state, ExperimentState::Paused);
         let _ = fs::remove_dir_all(&tmp);
     }

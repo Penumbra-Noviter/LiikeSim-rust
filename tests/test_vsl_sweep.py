@@ -311,3 +311,66 @@ class TestSweep(TestCase):
             status.write_text('{"status":"failed"}', encoding="utf8")
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 sweep._validate(root, 108)
+
+    def test_resume_skips_done_tasks_and_preserves_incomplete_dirs(self) -> None:
+        """--resume reuses validated done tasks, backs up incomplete task dirs and reruns only pending."""
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            net = base / "data.xml"
+            net.write_bytes(_fixture())
+            plan = _plan(demands=[100], seeds=["default"], speeds=[60, 108])
+            plan_path = base / "plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf8")
+            out = base / "out"
+            args = ["sweep", "--out", str(out), "--jobs", "1", "--plan", str(plan_path)]
+            for flag in ("--exe", "--python", "--trainer", "--net"):
+                args.extend([flag, str(net)])
+            args.extend(["--simulator-dir", str(base)])
+
+            def first_run(_out, task, *_args, **_kwargs):
+                folder = _out / task["dir"]
+                folder.mkdir(parents=True, exist_ok=True)
+                if task["speed_kmh"] == 60:
+                    (folder / "task.json").write_text(
+                        json.dumps({"status": "done", "validation": {"ok": True}}), encoding="utf8")
+                else:
+                    (folder / "partial.txt").write_text("old attempt", encoding="utf8")
+                    (folder / "task.json").write_text(
+                        json.dumps({"status": "failed", "validation": {"ok": False}}), encoding="utf8")
+
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task", side_effect=first_run):
+                self.assertEqual(sweep.main(), 0)
+            manifest_before = (out / "manifest.json").read_text(encoding="utf8")
+            second_dir = out / "d100_sdefault_v108_r1"
+            incomplete = out / "d100_sdefault_v108_r1.incomplete-1"
+            self.assertTrue((second_dir / "partial.txt").is_file())
+
+            resumed_calls = []
+
+            def second_run(_out, task, *_args, **_kwargs):
+                resumed_calls.append(task["dir"])
+                folder = _out / task["dir"]
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "task.json").write_text(
+                    json.dumps({"status": "done", "validation": {"ok": True}}), encoding="utf8")
+
+            with patch.object(sys, "argv", args + ["--resume"]), \
+                    patch.object(sweep, "_run_task", side_effect=second_run):
+                self.assertEqual(sweep.main(), 0)
+            self.assertEqual(resumed_calls, ["d100_sdefault_v108_r1"])
+            self.assertTrue((incomplete / "partial.txt").is_file(), "旧未完成目录必须保留")
+            self.assertFalse((second_dir / "partial.txt").exists(), "原目录应重新开始")
+            self.assertEqual((out / "manifest.json").read_text(encoding="utf8"), manifest_before)
+            self.assertEqual(sweep._task_is_done(out, {"dir": "d100_sdefault_v60_r1"}), True)
+            self.assertEqual(sweep._task_is_done(out, {"dir": "d100_sdefault_v108_r1"}), True)
+
+            changed = _plan(demands=[75, 100], seeds=["default"], speeds=[60, 108])
+            plan_path.write_text(json.dumps(changed), encoding="utf8")
+            args2 = ["sweep", "--out", str(out), "--jobs", "1", "--plan", str(plan_path)]
+            for flag in ("--exe", "--python", "--trainer", "--net"):
+                args2.extend([flag, str(net)])
+            args2.extend(["--simulator-dir", str(base), "--resume"])
+            with patch.object(sys, "argv", args2), patch.object(sweep, "_run_task") as run:
+                with self.assertRaisesRegex(ValueError, "不一致"):
+                    sweep.main()
+                self.assertEqual(run.call_count, 0)

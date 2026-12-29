@@ -386,9 +386,25 @@ highM 300 s 跨引擎对拍：Java 3 次合并接受率 0.1299、到达时延 4.
 
 GUI 结果面板新增「时空分析」区块：GUI worker 步进累计速度时空网格（路段相位车辆按 10 s 时间格与 20 m 空间格累计均速；路段行带按 `edge_order` 主链在前、其余按路段号升序）与整秒桶入口积压（`deferred_total`），面板显示速度时空热图（红 0→黄→绿上限按最大均速向上取 5 m/s、灰=无样本）、各路段跨车道最大排队长度折线与入口积压折线。采样只存在于 GUI crate（`ResultSnapshot.space_time` / `pending_series`），不进入主库结果记录器、协议输出或 G1。详见 `gui/src/timespace.rs` 与 `DEV_LOG.md` 批次 318。
 
+### 5.14 0.6.0 实验平台·双实验同步回放（T-1192，批次 324）
+
+GUI 顶栏「双实验回放」浮窗读取两个研究运行目录（`record.json` + `samples.jsonl` + `net.xml`，也支持只含一个运行的归档根）：校验两实验路网结构一致且采样间隔相同，否则拒绝；按共同观测范围汇总缺帧，缺 `samples.jsonl` 时仅显示元数据与可用分析范围。时间轴图按仿真时间显示两侧在网车辆数曲线、缺帧红线/红条，支持拖选时段与单击跳转；并排两侧地图按同一时刻绘制逐车位置（由 `edge/lane/position/is_transfer` 投影到 `StaticView` 几何），支持播放/暂停、起点/终点跳转、单步、上一/下一缺帧跳转、倍速与缺帧/无法落位标注；元数据展示 `seed` 与 `repeat` 两项（Java 运行以 `repeat` 标识、`seed` 为 `—`，Rust 运行以 `seed` 标识、`repeat` 默认 `—`）。实现只在 GUI crate，不改主库、协议、`LS_*` 或 G1；离线跨引擎核对确认 `runs/v040_formal` 的 Java/Rust 同路网归档可直接配对回放（1800 tick 无缺帧、全部样本落位，两个引擎的协议样本同为上游 edge + 正进度）；详见 `gui/src/replay.rs`、`DEV_LOG.md` 批次 324 与 326。
+
+### 5.15 0.6.0 实验平台·场景管理（T-1193，批次 325）
+
+GUI 顶栏「场景管理」浮窗编辑 highM 场景目录（`catalog.json` 契约）：场景增删、id/split/需求与交互种子、主线/匝道三段需求百分比；两条需求曲线图支持画布拖动与数值框修改，实时显示分段有效流量 `(volume×pct+50)//100`、λ 与总量（基准 2526/800 辆）。保存前校验 id/split/正整数百分比/种子语法/重复 id/重复有效输入；原子写盘后重新读回核对并报告分段流量与总量一致；非法目录不写盘。默认路径首次打开时按 `default_catalog_path()`（仓库根，不依赖启动 CWD）解析，缺失时回落内嵌目录并提示保存将写入该路径；实验任务面板优先读取同一磁盘 catalog。详见 `gui/src/scenario.rs` 与 `DEV_LOG.md` 批次 325、326。
+
+### 5.16 0.6.0 实验平台·实验管理与断点续跑（T-1194，批次 325）
+
+GUI 实验任务面板新增 `Paused` 状态、暂停/继续当前 attempt 与历史 attempt 列表（Done/Paused/Failed、进度、失败原因）；暂停保留 attempt/plan/data 与已完成任务。`benchmarks/vsl/sweep.py --resume` 校验既有 manifest/计划/输入指纹/路网后复用已完成任务、把未完成目录改名保留为 `*.incomplete-N` 并重跑剩余任务；`analyze.py --replay --resume` 复用完整 114 窗回放、保留不完整回放后重放；`analyze.py --resume` 完整时跳过、否则把旧分析产物移入 `previous-analysis-N/` 后重算。详见 `gui/src/experiment.rs`、`benchmarks/vsl/sweep.py`、`benchmarks/vsl/analyze.py` 与 `DEV_LOG.md` 批次 325。
+
+### 5.17 0.6.0 实验平台·对比分析与报告（T-1195，批次 325）
+
+GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.json` + `analysis.json`：按场景/种子/重复配对，支持多策略相对参考策略的逐场与总体均值差、双侧 95% t 置信区间与判定；复核栏检查分析完成度、缺项/无效项、行数与逐窗匹配数、manifest 输入指纹（以「通过/未通过」纯文本展示，详情不暴露调试串）；导出目录在用户未自定义时随新加载实验跟随默认（`data/comparison-report`）；可导出 `comparison.json`/`comparison.md`（输入指纹、指标口径、复核结果与配对统计）。只作描述性核对，不替代预注册判定。详见 `gui/src/compare.rs` 与 `DEV_LOG.md` 批次 325、326。
+
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-42（2026-12-29 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-43（2026-12-29 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -418,6 +434,7 @@ GUI 结果面板新增「时空分析」区块：GUI worker 步进累计速度�
 | [ADR-40](reference/adr.md#adr-40) | 实验资产与研究发行边界 |
 | [ADR-41](reference/adr.md#adr-41) | 研究包接入 highM/训练实验链与外部运行依赖（T-1172；包内脚本、canonical 路网与观察器随包，外部训练程序/Python/Java 依赖在包内注明） |
 | [ADR-42](reference/adr.md#adr-42) | 无线 M4 范围收口与 M5 验收范围（T-1176；路由/单播/MAP/编码为原版死路径、OLSR 控制帧上界实测 ≤2% 不建模；M5 拆 M5a/M5b/M5c 三项工单） |
+| [ADR-43](reference/adr.md#adr-43) | 0.5.0 第三阶段候选一——逐车 VSL 研究模式（已批准限定范围；仅研究接口与 Rust `ideal` 开发样本，仍不新增 `LS_*`、不改既有协议、不进正式矩阵） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

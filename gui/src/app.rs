@@ -14,6 +14,7 @@ use eframe::egui::{
 
 use crate::camera::Camera;
 use crate::canvas_interaction::{CanvasFrame, CanvasInput, CanvasInteraction, CanvasReset};
+use crate::compare::ComparePanel;
 use crate::control::RuntimeOp;
 use crate::controller::{SimCommand, WorkerEvent, WorkerHandle, DEFAULT_SPEED};
 use crate::control_panel::{self, ControlContext, ControlPanel};
@@ -28,7 +29,9 @@ use crate::netfile::{self, CipherDialog};
 use crate::prefs::Prefs;
 use crate::plot;
 use crate::render::{self, DrawStats};
+use crate::replay::ReplayPanel;
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
+use crate::scenario::ScenarioPanel;
 use crate::road_editor::{
     self, EditorCloseIntent, EditorCloseOutcome, RoadEditor, RoadEditorAction,
 };
@@ -197,6 +200,12 @@ pub struct GuiApp {
     results: ResultsPanel,
     /// 实验任务面板（浮窗；配置、后台队列、进度与结果打开）。
     experiment: ExperimentPanel,
+    /// 双实验同步回放浮窗（两组运行目录的逐车时间轴对照）。
+    replay: ReplayPanel,
+    /// 场景管理浮窗（highM 主线/匝道需求曲线编辑与流量核对）。
+    scenarios: ScenarioPanel,
+    /// 对比分析与报告浮窗（多策略多种子配对差值与置信区间）。
+    compare: ComparePanel,
     /// 路网编辑面板（左侧停靠；路由/车道/NMV/车辆输入/采集点/信号配时 + 保存/另存为）。
     editor: RoadEditor,
     /// 加密/解密路网文件对话框状态。
@@ -325,6 +334,9 @@ impl GuiApp {
             controls: ControlPanel::default(),
             results: ResultsPanel::default(),
             experiment: ExperimentPanel::default(),
+            replay: ReplayPanel::default(),
+            scenarios: ScenarioPanel::default(),
+            compare: ComparePanel::default(),
             editor,
             cipher: CipherDialog::default(),
             prefs_saved: loaded_prefs,
@@ -673,6 +685,15 @@ impl GuiApp {
             }
             if ui.button("实验任务").clicked() {
                 self.experiment.visible = !self.experiment.visible;
+            }
+            if ui.button("场景管理").clicked() {
+                self.scenarios.visible = !self.scenarios.visible;
+            }
+            if ui.button("双实验回放").clicked() {
+                self.replay.visible = !self.replay.visible;
+            }
+            if ui.button("对比报告").clicked() {
+                self.compare.visible = !self.compare.visible;
             }
             ui.separator();
             ui.menu_button("图层/标注", |ui| {
@@ -1219,6 +1240,9 @@ impl GuiApp {
             frame: self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         };
         self.experiment.window_ui(ui.ctx());
+        self.scenarios.window_ui(ui.ctx());
+        self.replay.window_ui(ui.ctx());
+        self.compare.window_ui(ui.ctx());
         if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {
             self.controls.last_error = None;
             let _ = self.handle.send(SimCommand::Control(op));

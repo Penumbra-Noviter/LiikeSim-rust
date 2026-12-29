@@ -252,3 +252,47 @@ class TestAnalysis(TestCase):
         self.assertEqual(lower["exits_lower"], 2)
         self.assertEqual(lower["exits_higher"], 0)
         self.assertEqual(baseline["exits_delta"], 0)
+
+    def test_replay_resume_skips_complete_and_backs_up_partial(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            observer = root / "observer"
+            observer.write_bytes(b"sample")
+            tasks = [_task(100, "default", 108), _task(100, "7", 108)]
+            _manifest(root, tasks)
+            for task in tasks:
+                (root / task["dir"]).mkdir()
+            replay = root / "replay"
+            replay.mkdir()
+            good = "\n".join(json.dumps({"end": i, "count": 0}) for i in range(114)) + "\n"
+            (replay / (tasks[0]["dir"] + ".jsonl")).write_text(good, encoding="utf8")
+            (replay / (tasks[1]["dir"] + ".jsonl")).write_text('{"end":0}\n', encoding="utf8")
+            with patch.object(analyze, "OBSERVER", observer), \
+                    patch.object(analyze.subprocess, "run") as proc, \
+                    patch.object(sys, "argv", ["analyze", tmp, "--replay", "--resume"]):
+                proc.return_value.stdout = b"{}"
+                self.assertEqual(analyze.main(), 0)
+                self.assertEqual(proc.call_count, 1)
+                self.assertTrue((replay / (tasks[1]["dir"] + ".jsonl.incomplete-1")).is_file())
+                self.assertTrue((replay / (tasks[1]["dir"] + ".jsonl")).is_file())
+
+    def test_analysis_resume_backs_up_previous_outputs_and_skips_when_complete(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tasks = [_task(100, "default", 108)]
+            _manifest(root, tasks)
+            (root / tasks[0]["dir"]).mkdir()
+            (root / "analysis.json").write_text('{"complete":false}', encoding="utf8")
+            (root / "cases.csv").write_text("old", encoding="utf8")
+            (root / "summary.csv").write_text("old", encoding="utf8")
+            (root / "dashboard.html").write_text("old", encoding="utf8")
+            rows = [dict(demand_pct=100, seed="default", speed_kmh=108, repeat=1, exits=40)]
+            with patch.object(sys, "argv", ["analyze", tmp, "--resume"]), \
+                    patch.object(analyze, "_row", side_effect=rows):
+                self.assertEqual(analyze.main(), 0)
+            self.assertTrue((root / "previous-analysis-1" / "analysis.json").is_file())
+            self.assertTrue((root / "previous-analysis-1" / "cases.csv").is_file())
+            self.assertTrue(json.loads((root / "analysis.json").read_text(encoding="utf8"))["complete"])
+            with patch.object(sys, "argv", ["analyze", tmp, "--resume"]), \
+                    patch.object(analyze, "_row", side_effect=AssertionError("must skip")):
+                self.assertEqual(analyze.main(), 0)
