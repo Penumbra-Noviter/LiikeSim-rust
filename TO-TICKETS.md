@@ -12,9 +12,7 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1177 | 无线 M5a：Java vs Rust `ideal`/`phy`/`phy_mac` 上行 BSM 分箱与到达时延对拍（highM 300 s） | 📝 已录入 | ADR-42 / `research/wireless-gap-2026-12-24.md` | 无线/对拍 |
-| T-1178 | 无线 M5b：各模式的观测编码/策略动作/闭环奖励影响验证 | 📝 已录入 | ADR-42 / `research/wireless-gap-2026-12-24.md` | 无线/训练验证 |
-| T-1179 | 无线 M5c：`ideal`/`phy`/`phy_mac` 性能基线（highM 30/300/600/3600 s）与优化边界 | 📝 已录入 | ADR-42 / `benchmarks/wireless/REPORT.md` | 无线/性能 |
+| T-1180 | 无线 `phy_mac` 全回合（3600 s）性能优化评估（M5c 实测 1257 s 墙钟，超 600 s 预注册边界） | 📝 已录入 | T-1179 / ADR-42 / `benchmarks/wireless/REPORT.md` | 无线/性能 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -26,6 +24,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 314 | T-1179 | [无线 M5c 性能基线：ideal/phy/phy_mac highM 30/300/600/3600 s 墙钟、内存与事件量](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
+| 314 | T-1178 | [无线 M5b 观测/策略/奖励影响：fixed/feedback × 三模式 highM 3600 s](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
+| 314 | T-1177 | [无线 M5a 跨引擎对拍：Java vs Rust 三模式 highM 300 s 分箱与到达时延](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
 | 313 | T-1176 | [无线 M4 范围收口与 M5 范围决策（ADR-42；OLSR 控制帧上界实测不建模）](research/wireless-gap-2026-12-24.md) | fb63d45 |
 | 312 | T-1175 | [清理 16 个历史诊断探针与 3 个拟废弃 LS_* 开关（TD-338）](tools/archive/README.md) | b7c8d10/2a6bf3a |
 | 311 | T-1174 | [统一任务执行生命周期深模块并接入 cross_engine（候选 2）](benchmarks/vsl/task_executor.py) | b848308 |

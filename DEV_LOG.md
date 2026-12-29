@@ -1,5 +1,21 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 314（2026-12-29）—— 无线 M5 验证执行（T-1177–T-1179 / ADR-42）
+
+基线 `f1088e1`（工作树干净），全自动档。未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`、既有 fixture；新增 benchmark 工具/测试与 `policy_runner --wireless-mode` 可选参数（默认 `None` 保持旧行为），结果落本机 `runs/wireless_m5/`、报告与结论入 `benchmarks/wireless/REPORT.md`。预注册冻结于 `benchmarks/wireless/M5_PREREGISTRATION.md`。
+
+**工具（`14d24b4`）**　`m5_compare.py`（M5a：Java 独立重复 vs Rust 三模式分箱/时延；合法性检查非空、无缓存截断）；`m5_policy.py`（M5b：逐 (policy, mode) 调 `policy_runner.py --wireless-mode`，汇总观测缺失/动作分歧/奖励/出口）；`m5_perf.py`（M5c：每格新进程跑 `wireless_probe`，墙钟 + `psutil` 峰值内存 + 表汇总 + `phy_mac` stats）；`analysis.aggregate_rows` 共用；`tests/test_wireless_m5.py` 9 项（全量 Python 308→317）。`policy_runner` 配置新增 `wireless_mode` 字段，默认不传时环境与行为不变。
+
+**M5a（T-1177）**　highM 300 s、10 m 箱、Java 3 次独立重复：attempts 157,161、received 20,412、合并接受率 0.129880、平均时延 4111.7 µs（单次运行 0.1292–0.1305，均 `truncated_any=0`、`delay>0.1 s`=0）；Rust `ideal` 0.523826/0 µs、`phy` 0.160310/312.1 µs、`phy_mac` 0.136063/4249.3 µs。`phy_mac` 0–120 m 逐箱差 −2.34…+2.23 pp（多数 ≤1 pp），合并接受率与平均时延最接近 Java；`phy` 在 20–70 m 偏高 4.6–14.8 pp。描述性结论，不宣称逐包等价。
+
+**M5b（T-1178）**　canonical `networks/highM.xml`、3600 s（114 窗）、种子 7/7、client 42，6 单元全部 complete、`config.wireless_mode` 与请求一致。fixed 策略三模式 action 全为 5（0 分歧）、reward_sum 均 −658.488、出口 2903、停车 359；观测 missing_fraction 0 / 0.005848 / 0.019006（缺失仅在 `downstreamMeanSpeedMs` 4/13 窗），receivedBsm 887,674 / 318,705 / 245,916。feedback 策略三模式 action 序列也完全相同（0 分歧，action 0/1/2/3/4/5 = 82/1/1/1/1/28），但 reward_sum ideal −1228.058、phy −1081.251、phy_mac −1029.755，出口 2776 / 2809 / 2834，停车 655 / 579 / 562；missing_fraction 0 / 0.004386 / 0.021930（`downstreamMeanSpeedMs` 3/15 窗），receivedBsm 1,007,635 / 354,148 / 265,262。动作一致的条件下，闭环差异来自 VSL 下行送达/生效时机差异，不归因上行观测或策略动作；fixed 108 不约束故三项状态相同。
+
+**M5c（T-1179）**　`phy_mac` 30/300/600/3600 s 墙钟 0.307/12.262/25.931/**1256.952 s**、峰值内存 6.14/8.73/11.60/62.98 MB；`ideal`/`phy` 3600 s 12.0/11.6 s（34.5/35.2 MB）。3600 s `phy_mac` `rx_sir_fail=32263439`、`nav_updates=56964723`、`defer_nav=578610307` 等；墙钟超预注册 600 s 边界 ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180 优化票（未改仿真语义）；测量期间同机有 M5a/M5b 并发任务，供量级参考。
+
+**文档（`e743a36`）**　`benchmarks/wireless/REPORT.md` 新增 M5a/M5b/M5c 节；ADR-42 追加执行补充；`research/wireless-gap-2026-12-24.md`、已知差异 #7、`research/alignment-roadmap-2026-12-25.md`、`PROJECT_REFERENCE.md` §5.12 同步。
+
+**验证**　全量 Python `python -m unittest discover -s tests -q` **317 tests OK (skipped=4)**；`python tools/gate.py --full --jobs 4`（代码状态 `e743a36`）**15/15 PASS**：Rust 1163 passed/1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 未变、proto 211/211、corpora 7/7、bands 7/7、switches 39、deps 零 diff、churn 109、api_surface OK；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过。**剩余**：T-1180 待立项后执行；TD-338 剩余 3 个次级删除候选未动；暂停票 T-1058 未动。
+
 ## 批次 313（2026-12-29）—— 无线 M4/M5 范围决策（T-1176 / ADR-42）
 
 基线 `299a276`（工作树干净），全自动档。只出范围决策与证据文档，未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`；OLSR 上界原型为临时改动，已还原（`git diff` 为空、已重编基线二进制核对）。
