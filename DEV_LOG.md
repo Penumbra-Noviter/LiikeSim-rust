@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 316（2026-12-29）—— 0.5.0 第一阶段 highM 四状态与形成/消散响应（T-1182–T-1185）
+
+基线 `59b7c85`。沿用默认标定、Rust Ideal 与旧实验原判定；不改仿真内核、标定、默认路径、`Cargo.toml`/`Cargo.lock` 或训练，G1 未变。新增 [`examples/vsl_states.rs`](examples/vsl_states.rs)（30 s 窗：RSU 目标/广播、区/合流速度、逐车道控制区统计、路段 3/4 流量、排队、入口积压、车秒/等待秒）、[`benchmarks/vsl/congestion/states/run.py`](benchmarks/vsl/congestion/states/run.py)（dev/confirm 两阶段与 `--check`）及 [`PREREGISTRATION.md`](benchmarks/vsl/congestion/states/PREREGISTRATION.md)（判据、窗口、脉冲时机与停止条件先于确认种子提交）。
+
+**T-1182（`ba83d49`，预注册与工具）**　90% 需求派生网（`3e6da9ea…`），固定形成/持续/消散判据（14/17 m/s、3 m/s 沿用 T-1168）与形成 1050 s、消散 3150 s 两处 120 s 脉冲（90/60 km/h）。
+
+**T-1183（`3b8d6b2`，开发样本）**　3 对新 dev 种子（61901..61903 / 71901..71903）只跑恒 108：形成与持续 3/3、消散速度回升 2/3、恢复畅通 0/3、积压清零 2/3；用于固定判据，不进入确认样本。
+
+**T-1184（`651d3a6/1909853`，新种子 Rust 矩阵）**　5 对新种子（62001..62005 / 72001..72005）共 25 格全部校验通过：恒 108 对照持续 5/5、形成 4/5（72002 末四窗 16.71/14.01 m/s 未过）、消散速度回升 5/5，但恢复畅通与入口积压清零各 2/5；形成 60 档 D 均值 −3.88 km/h（4/5 ≤ −3、种子 72005 −2.14），消散 60 档 D −7.49 km/h（5/5 ≤ −3），两状态 240 s 成本均上升；预注册仅消散 60 档触发 Java 基准核实。`--check`、逐格守恒/到达/干预前一致性与 20 对 D/E 原始窗口复算均通过。
+
+**T-1185（`7042b8c/1909853`，Java 基准）**　5 个独立 JVM（隐藏桌面、7571..7575 端口、各 3600 s、首启均一次成功，墙钟 2419.9–2896.8 s）全部完成并封存：持续拥堵 2/5（最高窗 14.99/12.74/14.95/18.04/10.10 m/s）、形成 1/5、自由流 5/5、消散速度回升 5/5、恢复畅通 5/5。按预注册持续前提 <4/5 判 `not_comparable`，未运行消散 60 脉冲组，不估计组间差/区间。首轮在 5 格写盘后汇总因 tuple 解包错误失败；修复仅涉及装配与 `--resume`（`java_run.py` `69184e27…`）并按已封存记录复算，未重跑仿真。
+
+**验证**　`python tools/gate.py --full --jobs 4`（HEAD `1909853`）**15/15 PASS**：warnings 0、tests 1160 passed / 1 ignored、test_names OK、doc_sync OK、python OK、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、churn 190、api_surface OK；独立跑 `python -m unittest discover -s tests -p "test_*.py"` 323 tests OK (skipped=4)。
+
 ## 批次 315（2026-12-29）—— `phy_mac` 热路径优化（T-1180）与 TD-338 剩余开关退役（T-1181）
 
 基线 `e7082ea`（本批开始前工作树除外部 `README.md`/`research/roadmap-0.5-to-1.0.md` 改动外无本仓改动）。本批改 `src/sim` 无线热路径与速度链/配置/统计；不改默认标定与 `Cargo.toml`/`Cargo.lock`；G1 `447232A8…AB920EAB` / 89,437,420 B 未变。

@@ -12,10 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1185 | [Java 90% 基准状态核实与条件对拍（消散 60 触发）](benchmarks/vsl/congestion/states/REPORT.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1184 | [新种子 Rust 四状态小矩阵（5 对 × 对照 + 形成/消散 × 90/60）与四状态对照表](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1183 | [开发样本恒 108 四状态核查（3 对 dev 种子）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1182 | [0.5.0 第一阶段预注册四状态判据、观察器与驱动（形成 1050 s / 消散 3150 s 脉冲）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -27,6 +23,10 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 316 | T-1185 | [Java 90% 基准状态核实与条件对拍（持续拥堵 2/5，判定 `not_comparable`）](benchmarks/vsl/congestion/states/REPORT.md) | 7042b8c/1909853 |
+| 316 | T-1184 | [新种子 Rust 四状态小矩阵（5 对 × 对照 + 形成/消散 × 90/60）与四状态对照表](benchmarks/vsl/congestion/states/REPORT.md) | 651d3a6/1909853 |
+| 316 | T-1183 | [开发样本恒 108 四状态核查（3 对 dev 种子）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 3b8d6b2 |
+| 316 | T-1182 | [0.5.0 第一阶段预注册四状态判据、观察器与驱动（形成 1050 s / 消散 3150 s 脉冲）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | ba83d49 |
 | 315 | T-1181 | [退役 TD-338 剩余 3 个候选开关（LS_CONN_GAP / LS_INIT_GAP_CONSISTENT / LS_MAND_STOP），LS_* 39→36](TECH_DEBT.md) | dd34e2f |
 | 315 | T-1180 | [优化 phy_mac 全回合热路径：3600 s 1257→343 s，12 格指标完全一致](benchmarks/wireless/REPORT.md) | 0582b09 |
 | 314 | T-1179 | [无线 M5c 性能基线：ideal/phy/phy_mac highM 30/300/600/3600 s 墙钟、内存与事件量](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
