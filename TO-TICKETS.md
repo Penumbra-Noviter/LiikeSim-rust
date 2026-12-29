@@ -23,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 334 | T-1215 | [五类合成路网矩阵契约与防篡改测试及结果清单归档](benchmarks/model_validation/synthetic/matrix/SMOKE_RUST_REPORT.md) | — |
+| 334 | T-1214 | [五类合成路网正式矩阵执行器与 Rust-only smoke 运行](benchmarks/model_validation/synthetic/matrix/run.py) | — |
+| 334 | T-1213 | [五类合成路网矩阵证据契约、密封校验与离线复核模块](benchmarks/model_validation/synthetic/matrix/evidence.py) | — |
 | 333 | T-1212 | [五类合成路网独立 profile、验收判据与离线冻结检查](benchmarks/model_validation/synthetic/v1/PLAN.md) | — |
 | 332 | T-1211 | [Rust 信号 offset 对齐原版、双路口同口径验证及 highM G1 回归](benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md) | — |
 | 331 | T-1210 | [第五类验证索引与非零偏移差异说明](PROJECT_REFERENCE.md) | — |

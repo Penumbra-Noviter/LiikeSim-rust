@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 334（2026-12-29）—— 五类合成路网正式矩阵执行器与 Rust-only smoke（T-1213–T-1215）
+
+基于 `5e30233` 新增 [矩阵执行器](benchmarks/model_validation/synthetic/matrix/PLAN.md)（`evidence.py`、`run.py`），保持 `benchmarks/model_validation/synthetic/v1/` 与全部 `source_sha256_lf` 文件只读。支持 `--mode smoke`（仅 Rust，标记 `formal_matrix=false`、`not-run-rust-smoke`）、`--mode formal --confirm-formal`（Rust + Java `r1..r3`，端口 7000 预检）及 `--verify` 离线复核；遵守 `reruns=0` 与 `java_start_attempts=2`。
+
+Rust-only smoke 在 35 s 内跑完 5 类 11 会话与 5 组 `traj_diag` 2× 复现，详情见 [SMOKE_RUST_REPORT.md](benchmarks/model_validation/synthetic/matrix/SMOKE_RUST_REPORT.md)。独立复核发现的重复组失败覆盖、独立 `traj_repro` 哈希校验、未注册 OD 拒绝、`lane_events`/`signal_events` 回执交叉核对、`manifest`/`inventory` 一致性与运行后漂移标红均已修复并补防篡改测试，收紧后的 `--verify` 复核通过。未运行 Java 正式矩阵，未改 `src/`、`LS_*`、`Cargo.*` 或 highM G1。
+
 ## 批次 333（2026-12-29）—— 五类合成路网正式化预注册（T-1212）
 
 基于 `418b566` 冻结五类独立 v1 profile。配置包含 canonical 双哈希、拓扑/OD/需求、时序、控制事件、重复矩阵、行为判据和源文件 LF 哈希，资产见 `benchmarks/model_validation/synthetic/v1/PLAN.md`。覆盖多入口多出口、连续合流分流、瓶颈封闭、单信号和双信号协调。
