@@ -172,12 +172,13 @@ def binary_fingerprints(*, mode: str, exe: Path, traj_exe: Path,
     return out
 
 
-def profile_snapshot(name: str, root: Path) -> dict[str, Any]:
-    data = v1_check.load_profile(name, root=root)
-    rel = f"benchmarks/model_validation/synthetic/v1/profiles/{name}.json"
+def profile_snapshot(name: str, root: Path, *, catalog: Any = v1_check) -> dict[str, Any]:
+    data = catalog.load_profile(name, root=root)
+    profile_root = getattr(catalog, "PROFILE_ROOT", "benchmarks/model_validation/synthetic/v1/profiles")
+    rel = f"{profile_root}/{name}.json"
     return {
         "id": name, "status": data["status"], "rel_path": rel,
-        "external_anchor": v1_check.PROFILES[name],
+        "external_anchor": catalog.PROFILES[name],
         "canonical_sha256": canonical_sha256(data),
         "file_sha256": file_sha256(root / rel),
         "network": {k: data["network"][k] for k in ("canonical_path", "bytes", "sha256_wrapper", "sha256_decoded")},
@@ -190,23 +191,28 @@ def profile_snapshot(name: str, root: Path) -> dict[str, Any]:
 
 
 def collect_inputs(profiles: Sequence[str], *, mode: str, root: Path, exe: Path, traj_exe: Path,
-                   jar: Path | None, java: Path | None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    loaded = {name: v1_check.load_profile(name, root=root) for name in profiles}
+                   jar: Path | None, java: Path | None, catalog: Any = v1_check,
+                   profile_version: str | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    loaded = {name: catalog.load_profile(name, root=root) for name in profiles}
     inputs = {
         "schema_version": 1, "mode": mode, "formal_matrix": mode == "formal",
         "git_head": git_head(root),
-        "profiles": {name: profile_snapshot(name, root) for name in profiles},
+        "profiles": {name: profile_snapshot(name, root, catalog=catalog) for name in profiles},
         "binaries": binary_fingerprints(mode=mode, exe=exe, traj_exe=traj_exe, jar=jar, java=java),
         "demand_seed": "default", "rust_seed": "default", "reruns": 0,
     }
+    if profile_version is not None:
+        inputs["profile_version"] = profile_version
     return loaded, inputs
 
 
 def inputs_unchanged(profiles: Sequence[str], expected_inputs: Mapping[str, Any], *, root: Path,
-                     exe: Path, traj_exe: Path, jar: Path | None, java: Path | None) -> tuple[bool, list[str]]:
+                     exe: Path, traj_exe: Path, jar: Path | None, java: Path | None,
+                     catalog: Any = v1_check, profile_version: str | None = None) -> tuple[bool, list[str]]:
     try:
         _, current = collect_inputs(profiles, mode=str(expected_inputs["mode"]), root=root,
-                                    exe=exe, traj_exe=traj_exe, jar=jar, java=java)
+                                    exe=exe, traj_exe=traj_exe, jar=jar, java=java,
+                                    catalog=catalog, profile_version=profile_version)
     except (MatrixError, ValueError, OSError) as exc:
         return False, [str(exc)]
     reasons = [f"{k} 漂移" for k in ("profiles", "binaries") if current[k] != expected_inputs.get(k)]
@@ -499,6 +505,7 @@ def summarize_profile_inventory(
     session_states: Mapping[str, str], session_records: Mapping[str, Mapping[str, Any]],
     traj_record: Mapping[str, Any] | None, integrity: Mapping[str, bool], checks: Mapping[str, bool],
     *, mode: str, verdict: str, repeat_verdict_inputs: Mapping[str, dict[str, bool]] | None = None,
+    catalog: Any = v1_check,
 ) -> dict[str, Any]:
     required = list(profile["acceptance"]["required_checks"])
     sessions_out = []
@@ -518,7 +525,7 @@ def summarize_profile_inventory(
             "wall_seconds": run.get("wall_seconds"), "errors": run.get("errors"),
         })
     return {
-        "id": name, "external_anchor": v1_check.PROFILES[name],
+        "id": name, "external_anchor": catalog.PROFILES[name],
         "network_sha256_wrapper": profile["network"]["sha256_wrapper"],
         "network_sha256_decoded": profile["network"]["sha256_decoded"],
         "traj_repro": {"ok": bool((traj_record or {}).get("ok")),
@@ -535,12 +542,13 @@ def summarize_profile_inventory(
 def render_markdown(manifest: Mapping[str, Any], inventory: Mapping[str, Any]) -> str:
     """生成紧凑 Markdown 结果清单（smoke 显式声明未启动 Java）。"""
     mode = str(manifest["mode"])
+    profile_version = str(manifest.get("profile_version") or "v1")
     title = "0.7.0 五类合成路网 Rust-only smoke 结果清单" if mode == "smoke" else "0.7.0 五类合成路网正式矩阵结果"
     lines = [
         f"# {title}", "",
         f"- 模式：`{mode}`（`formal_matrix: {str(manifest['formal_matrix']).lower()}`）",
         f"- 基线 HEAD：`{manifest.get('git_head') or 'unknown'}`",
-        "- 预注册版本：`benchmarks/model_validation/synthetic/v1/`（只读未改）",
+        f"- 预注册版本：`benchmarks/model_validation/synthetic/{profile_version}/`（v1 保持只读）",
         f"- 运行时间：{manifest['created_at']} → {manifest['updated_at']}",
         f"- 总结：{'PASS' if inventory['all_ok'] else 'FAIL'}；输入前后一致：`{manifest.get('inputs_unchanged')}`；"
         f"总体判定：`{manifest['overall_verdict']}`", "",

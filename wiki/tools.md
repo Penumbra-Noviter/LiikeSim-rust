@@ -23,6 +23,7 @@
 | `tools/consecutive_merge_diverge_validation.py` | 连续合流与分流高速合成路网验证（3 入口/3 出口/9 条 OD、连续合流/分流与 VSL 控制段覆盖、跨引擎结构；`--with-java` 启动原版） | §7.7 |
 | `tools/bottleneck_lane_validation.py` | 瓶颈车道缩减与临时封闭合成路网验证（3→2 缩减、渐变合流、单 OD、`setLaneOpen` 临时封闭与重开响应、跨引擎方向；`--with-java` 启动原版） | §7.7 |
 | `tools/signal_intersection_validation.py` | 单个信号交叉口合成路网验证（相位轮转、红停绿行、`setPhaseState` 控制响应、跨引擎结构；`--with-java` 启动原版） | §7.7 |
+| `tools/signal_intersection_v2_validation.py` | `signalized_intersection` v2 evaluator：合并控制前重复红停绿行窗口，复用冻结 v1 网络检查与控制响应判据 | §7.7 |
 | `tools/signal_corridor_validation.py` | 双路口协调控制、逐车穿越配对与非零 XML 偏移对照 | §7.7 |
 
 | `benchmarks/model_validation/synthetic/v1/check.py` | 0.7.0 五类合成路网预注册离线校验。按独立 profile 检查 canonical 双哈希、拓扑/需求、源文件指纹、偏移派生网和重复键，不启动仿真，不签发正式结果 | 模型验证 |

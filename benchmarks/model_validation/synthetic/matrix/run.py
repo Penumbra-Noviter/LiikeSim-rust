@@ -32,12 +32,14 @@ from benchmarks.experiments.sealed_matrix import freeze_json  # noqa: E402
 from benchmarks.experiments.server import start_server, start_with_retry  # noqa: E402
 from benchmarks.model_validation.synthetic.matrix import evidence as ev  # noqa: E402
 from benchmarks.model_validation.synthetic.v1 import check as v1_check  # noqa: E402
+from benchmarks.model_validation.synthetic.v2 import check as v2_check  # noqa: E402
 from tools import multi_io_validation as mv  # noqa: E402
 
 __all__ = ["DEFAULT_PORT", "DEFAULT_TRAJ_EXE", "execute_matrix", "main", "run_protocol_session", "verify_matrix_dir"]
 
 DEFAULT_TRAJ_EXE = "target/release/traj_diag.exe"
 DEFAULT_PORT = 7000
+CATALOGS = {"v1": v1_check, "v2": v2_check}
 
 
 def _apply_tick_events(
@@ -326,6 +328,7 @@ def _process_profiles(
     profiles: Sequence[str], loaded: Mapping[str, dict[str, Any]], inputs: Mapping[str, Any], out: Path, *,
     mode: str, root: Path, exe: Path, traj_exe: Path, jar: Path | None, java: Path | None, port: int,
     resume: bool, verify_only: bool, inputs_ok: bool, session_runner: Callable[..., Mapping[str, Any]] | None,
+    catalog: Any,
 ) -> dict[str, Any]:
     run_session = session_runner or run_protocol_session
     results: dict[str, Any] = {}
@@ -371,7 +374,7 @@ def _process_profiles(
                                        extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec, inputs_ok=inputs_ok)
             ch = _evaluate_tool(name, profile, static, traj_eval, rust_raw, None)
             results[name] = ev.summarize_profile_inventory(name, profile, plan, states, records, traj_rec, ic, ch,
-                                                           mode=mode, verdict=ev.SMOKE_VERDICT)
+                                                           mode=mode, verdict=ev.SMOKE_VERDICT, catalog=catalog)
         else:
             overall_ic = ev.evaluate_integrity(profile, plan=plan, session_states=states, session_records=records,
                                                extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec,
@@ -389,10 +392,10 @@ def _process_profiles(
                 repeat_records[label] = {**ch_r, **ic_r}
                 for k, v in ch_r.items():
                     all_ch[k] = all_ch.get(k, True) and bool(v)
-            verdict = v1_check.decide(name, repeat_records)
+            verdict = catalog.decide(name, repeat_records)
             results[name] = ev.summarize_profile_inventory(name, profile, plan, states, records, traj_rec,
                                                            overall_ic, all_ch, mode=mode, verdict=verdict,
-                                                           repeat_verdict_inputs=repeat_records)
+                                                           repeat_verdict_inputs=repeat_records, catalog=catalog)
     return results
 
 
@@ -400,7 +403,7 @@ def execute_matrix(
     *, mode: str, out_dir: Path, profiles: Sequence[str] | None = None, confirm_formal: bool = False,
     resume: bool = False, port: int = DEFAULT_PORT, root: Path = _ROOT, exe: Path | None = None,
     traj_exe: Path | None = None, jar: Path | None = None, java: Path | None = None,
-    session_runner: Callable[..., Mapping[str, Any]] | None = None,
+    session_runner: Callable[..., Mapping[str, Any]] | None = None, profile_version: str = "v1",
 ) -> int:
     """运行 Rust-only smoke 或显式授权的 formal 全矩阵，落盘密封记录与清单。"""
     if mode not in ev.MODES:
@@ -412,8 +415,12 @@ def execute_matrix(
     if mode == "formal" and int(port) != DEFAULT_PORT:
         print(f"[matrix] formal 原版 Java jar 固定端口 {DEFAULT_PORT}，拒绝 --port {port}", file=sys.stderr)
         return 2
-    selected = list(profiles) if profiles else list(v1_check.PROFILES)
-    if any(n not in v1_check.PROFILES for n in selected) or len(set(selected)) != len(selected):
+    catalog = CATALOGS.get(profile_version)
+    if catalog is None:
+        print(f"[matrix] 未知预注册版本: {profile_version!r}", file=sys.stderr)
+        return 2
+    selected = list(profiles) if profiles else list(catalog.PROFILES)
+    if any(n not in catalog.PROFILES for n in selected) or len(set(selected)) != len(selected):
         print(f"[matrix] 非法或重复 profile 列表: {selected}", file=sys.stderr)
         return 2
     exe_p = Path(exe) if exe is not None else root / DEFAULT_EXE
@@ -422,7 +429,10 @@ def execute_matrix(
     java_p = Path(java) if java is not None else (Path(default_java_path()) if mode == "formal" else None)
     out = Path(out_dir)
     try:
-        loaded, inputs = ev.collect_inputs(selected, mode=mode, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p)
+        version_token = None if profile_version == "v1" else profile_version
+        loaded, inputs = ev.collect_inputs(selected, mode=mode, root=root, exe=exe_p, traj_exe=traj_p,
+                                           jar=jar_p, java=java_p, catalog=catalog,
+                                           profile_version=version_token)
         manifest_path, inputs_path = out / "manifest.json", out / "inputs.json"
         if resume:
             if not inputs_path.is_file():
@@ -447,8 +457,10 @@ def execute_matrix(
         return 2
     results = _process_profiles(selected, loaded, inputs, out, mode=mode, root=root, exe=exe_p, traj_exe=traj_p,
                                 jar=jar_p, java=java_p, port=port, resume=resume, verify_only=False,
-                                inputs_ok=True, session_runner=session_runner)
-    unchanged, reasons = ev.inputs_unchanged(selected, inputs, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p)
+                                inputs_ok=True, session_runner=session_runner, catalog=catalog)
+    unchanged, reasons = ev.inputs_unchanged(selected, inputs, root=root, exe=exe_p, traj_exe=traj_p,
+                                             jar=jar_p, java=java_p, catalog=catalog,
+                                             profile_version=version_token)
     if not unchanged:
         for item in results.values():
             item["integrity_checks"]["input_fingerprints"] = False
@@ -469,6 +481,8 @@ def execute_matrix(
         "profile_verdicts": {n: r["formal_verdict"] for n, r in results.items()},
         "exit_code": 0 if all_ok else 1,
     }
+    if profile_version != "v1":
+        manifest["profile_version"] = profile_version
     write_json(out / "inventory.json", inventory)
     write_json(manifest_path, manifest)
     (out / "REPORT.md").write_text(ev.render_markdown(manifest, inventory), encoding="utf-8")
@@ -492,13 +506,17 @@ def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[
     if canonical_sha256(inputs) != manifest.get("inputs_sha256"):
         return False, {"error": "inputs_sha256 与 manifest 不一致"}
     mode, profiles = manifest.get("mode"), manifest.get("profiles")
-    if (mode not in ev.MODES or not isinstance(profiles, list) or not profiles
-            or len(set(profiles)) != len(profiles) or any(n not in v1_check.PROFILES for n in profiles)):
+    profile_version = str(manifest.get("profile_version") or inputs.get("profile_version") or "v1")
+    catalog = CATALOGS.get(profile_version)
+    if (catalog is None or mode not in ev.MODES or not isinstance(profiles, list) or not profiles
+            or len(set(profiles)) != len(profiles) or any(n not in catalog.PROFILES for n in profiles)):
         return False, {"error": f"非法 mode 或 profiles: {mode!r} / {profiles!r}"}
     if (inputs.get("mode") != mode or saved_inv.get("mode") != mode
             or manifest.get("formal_matrix") is not (mode == "formal")
             or inputs.get("formal_matrix") is not (mode == "formal") or inputs.get("reruns") != 0):
         return False, {"error": "manifest / inputs / inventory 模式或 reruns 字段不一致"}
+    if profile_version != "v1" and inputs.get("profile_version") != profile_version:
+        return False, {"error": "manifest / inputs 预注册版本不一致"}
     bins = inputs.get("binaries") if isinstance(inputs.get("binaries"), Mapping) else {}
     exe_p, traj_p = Path((bins.get("exe") or {}).get("path", "")), Path((bins.get("traj_exe") or {}).get("path", ""))
     jar_p = Path((bins.get("jar") or {}).get("path", "")) if mode == "formal" else None
@@ -506,14 +524,17 @@ def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[
     loaded: dict[str, dict[str, Any]] = {}
     for name in profiles:
         try:
-            loaded[name] = v1_check.load_profile(name, root=root)
+            loaded[name] = catalog.load_profile(name, root=root)
         except (ValueError, OSError) as exc:
             return False, {"error": f"{name} 预注册校验失败: {exc}"}
-    inputs_ok, reasons = ev.inputs_unchanged(profiles, inputs, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p)
+    inputs_ok, reasons = ev.inputs_unchanged(
+        profiles, inputs, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p,
+        catalog=catalog, profile_version=None if profile_version == "v1" else profile_version,
+    )
     try:
         recomputed = _process_profiles(profiles, loaded, inputs, out, mode=mode, root=root, exe=exe_p, traj_exe=traj_p,
                                        jar=jar_p, java=java_p, port=DEFAULT_PORT, resume=False, verify_only=True,
-                                       inputs_ok=inputs_ok, session_runner=None)
+                                       inputs_ok=inputs_ok, session_runner=None, catalog=catalog)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return False, {"error": f"密封记录重算失败: {exc}"}
     overall = ev.overall_verdict(mode, recomputed)
@@ -537,7 +558,8 @@ def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[
     return ok, {"ok": ok, "mode": mode, "inputs_ok": inputs_ok, "drift_reasons": reasons,
                 "verdicts_match": verdicts_match, "integrity_match": integrity_match,
                 "inventory_match": inv_match, "meta_match": meta_match, "overall_verdict": overall,
-                "profile_verdicts": {n: r["formal_verdict"] for n, r in recomputed.items()}}
+        "profile_verdicts": {n: r["formal_verdict"] for n, r in recomputed.items()},
+        "profile_version": profile_version}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -545,7 +567,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=ev.MODES)
     parser.add_argument("--out", type=Path, help="输出目录（smoke/formal）")
     parser.add_argument("--verify", type=Path, help="离线校验已有输出目录（不启动仿真）")
-    parser.add_argument("--profile", action="append", dest="profiles", choices=list(v1_check.PROFILES))
+    parser.add_argument("--version", choices=sorted(CATALOGS), default="v1", help="预注册版本，默认 v1")
+    parser.add_argument("--profile", action="append", dest="profiles")
     parser.add_argument("--confirm-formal", action="store_true", help="显式确认运行 Java 正式矩阵")
     parser.add_argument("--resume", action="store_true", help="跳过已密封通过的单元（不重跑失败单元）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -564,7 +587,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("须提供 --mode 与 --out，或使用 --verify <dir>")
     return execute_matrix(mode=args.mode, out_dir=args.out, profiles=args.profiles,
                           confirm_formal=args.confirm_formal, resume=args.resume, port=args.port,
-                          exe=args.exe, traj_exe=args.traj_exe, jar=args.jar, java=args.java)
+                          exe=args.exe, traj_exe=args.traj_exe, jar=args.jar, java=args.java,
+                          profile_version=args.version)
 
 
 if __name__ == "__main__":

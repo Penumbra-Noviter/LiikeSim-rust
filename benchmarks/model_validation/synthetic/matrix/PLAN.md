@@ -1,6 +1,6 @@
 # 0.7.0 五类合成路网正式矩阵执行器
 
-本目录在不改动 `benchmarks/model_validation/synthetic/v1/` 的前提下，提供基于五份只读 v1 profile 的统一矩阵执行器 [run.py](run.py)。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md) 与 [formal 正式矩阵](FORMAL_REPORT.md)。
+本目录在不改动 `benchmarks/model_validation/synthetic/v1/` 的前提下，提供统一矩阵执行器 [run.py](run.py)。默认 `--version v1` 使用五份只读 v1 profile，`--version v2` 使用独立的 `signalized_intersection` v2 profile。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md)、[v1 formal 正式矩阵](FORMAL_REPORT.md) 与 [v2 formal](FORMAL_V2_REPORT.md)。
 
 ## 运行模式
 

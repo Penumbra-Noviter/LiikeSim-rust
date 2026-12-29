@@ -23,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 337 | T-1218 | [`signalized_intersection` v2 预注册、Rust-only 预研与 formal 矩阵（supported）](benchmarks/model_validation/synthetic/v2/PLAN.md) | — |
 | 336 | T-1217 | [五类合成路网矩阵中断后无最终 manifest 时支持 `--resume`](benchmarks/model_validation/synthetic/matrix/run.py) | — |
 | 335 | T-1216 | [五类合成路网正式矩阵运行与结果报告（Rust + Java r1..r3，总体 invalid）](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) | — |
 | 334 | T-1215 | [五类合成路网矩阵契约与防篡改测试及结果清单归档](benchmarks/model_validation/synthetic/matrix/SMOKE_RUST_REPORT.md) | — |

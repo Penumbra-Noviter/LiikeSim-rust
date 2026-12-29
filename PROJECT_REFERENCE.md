@@ -436,6 +436,7 @@ GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.js
 | [ADR-42](reference/adr.md#adr-42) | 无线 M4 范围收口与 M5 验收范围（T-1176；路由/单播/MAP/编码为原版死路径、OLSR 控制帧上界实测 ≤2% 不建模；M5 拆 M5a/M5b/M5c 三项工单） |
 | [ADR-43](reference/adr.md#adr-43) | 0.5.0 第三阶段候选一——逐车 VSL 研究模式（已批准限定范围；仅研究接口与 Rust `ideal` 开发样本，仍不新增 `LS_*`、不改既有协议、不进正式矩阵） |
 | [ADR-44](reference/adr.md#adr-44) | 五类合成路网按场景独立预注册（T-1212） |
+| [ADR-45](reference/adr.md#adr-45) | `signalized_intersection` v2 只修复观察时序并增加独立重复（T-1218） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 337（2026-12-30）—— `signalized_intersection` v2 预研与 formal（T-1218）
+
+在保持 v1 profile、网络、工具和报告只读的前提下，新增独立 `benchmarks/model_validation/synthetic/v2/`。v2 只修订观察设计：时长 300→420 s，控制事件 60/150→100/200 s，控制前增加两组红停绿行窗口，Java 独立重复 `r1..r3`→`r1..r5`；路网需求、20 s 信号周期、控制方向阈值和五项完整性不变。矩阵执行器新增 `--version v2`，v1 默认命令与历史清单兼容。
+
+Rust-only 预研通过：静态、`traj_diag` 复现、两臂行为和五项完整性全部通过，60/60 车辆期末清空。经用户明确授权运行 Java 8 formal，完成 12 会话（Rust 2 + Java 10），五次 Java 重复全部通过，所有会话 `present_end=0`，离线 `--verify` 重算一致，v2 判定 `supported`。证据见 [v2 PLAN](benchmarks/model_validation/synthetic/v2/PLAN.md)、[SMOKE_V2_REPORT](benchmarks/model_validation/synthetic/matrix/SMOKE_V2_REPORT.md) 与 [FORMAL_V2_REPORT](benchmarks/model_validation/synthetic/matrix/FORMAL_V2_REPORT.md)。结论只适用于该固定合成路网与 v2 时序，不声称数值等价或 highM 七项验收带。
+
 ## 批次 336（2026-12-30）—— 中断矩阵支持无最终 manifest 续跑（T-1217）
 
 立项消费 TD-344。`benchmarks/model_validation/synthetic/matrix/run.py` 在 `--resume` 时只要求既有且未漂移的 `inputs.json`；最终 `manifest.json` 尚未写出时，执行完成后会正常重建。`evidence.load_or_run_sealed` 对无 `failure.json` 的未密封单元先改名为 `.interrupted`（必要时递增后缀）保留现场，再执行新的密封尝试；已有 `failure.json` 的失败单元仍遵守 `reruns=0`，不会静默重跑。
