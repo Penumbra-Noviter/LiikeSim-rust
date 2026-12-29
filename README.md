@@ -22,7 +22,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 包含内容
 
 - **仿真服务 `liikesim-rs`**：TCP 单行 JSON 协议（默认端口 7000），实现全部 68 条命令（含 11 条 legacy）；支持服务运行、轨迹导出、诊断与无窗使用。
-- **独立 GUI `gui/`**：路网查看与播放、运行期控制、结果分析与图表/CSV 导出、路网编辑与实验任务（基于 `egui` 的独立 crate）。
+- **独立 GUI `gui/`**：路网查看与播放、运行期控制、结果分析与时空分析（速度时空图、排队与入口积压）、图表/CSV 导出、路网编辑与实验任务（基于 `egui` 的独立 crate）。
 - **验证与诊断**：`tools/` 提供协议冒烟、语料对拍、模型验证、性能与诊断工具；`tests/` 为 Python 回归；`benchmarks/` 保存可复现基准与报告。
 - **主路网副本**：`networks/` 只放两份 canonical 主路网（highM、ramp_merging）与索引，不搬动既有 fixture。
 - **技术文档**：协议、模块、约束、开关、数据格式与测试口径见 `CODE_WIKI.md` 与 `wiki/`；验收标准、当前状态与决策见 `PROJECT_REFERENCE.md`。

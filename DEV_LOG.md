@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 318（2026-12-29）—— 0.6.0 实验平台第一阶段：时空分析（T-1190–T-1191）
+
+基线 `4fd6cdb`。只改独立 GUI crate（新增 `gui/src/timespace.rs`，`controller.rs`/`results.rs`/`results_panel.rs`/`lib.rs` 接线），不改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock` 或训练，G1 `447232A8…AB920EAB` / 89,437,420 B 未变。
+
+**范围**　0.5.0 前两阶段（批次 316/317）无候选收益，第三阶段扩展权限按路线图须单独写设计决策并取得明确批准（本批未启动，默认兼容模式不变）；按 `research/roadmap-0.5-to-1.0.md` §0.6.0 优先顺序 1 推进「时空分析」。
+
+**T-1190（`a5edf88`/`969b093`，数据采样）**　GUI worker 每步后从 `Simulator::vehicles()` 采样路段相位车辆（跳过连接器相位与非有限/越界样本），按 `(路段, floor(t/10 s), floor(pos/20 m))` 累计均速与样本数；路段行带按 `Network.edge_order`（主链）在前、其余路段号升序。入口积压按整秒桶记录 `Simulator::deferred_total()`（桶内最后一步）。两者只进入 `ResultSnapshot.space_time` / `pending_series`，不进入主库结果记录器或协议输出；`Reset` 清样本保留行带、`LoadNetwork` 重建行带。采样方法命名 `sample_step` 以避开 `src/sim_round.rs` 对 `gui/src/controller.rs` 生产段 `record_step(` 的源码扫描（`production_step_calls_only_go_through_round_owner`）。
+
+**T-1191（`a5edf88`，结果面板时空分析）**　结果面板新增「时空分析」区块：速度时空热图（x=时间、y=路段/空间格，红 0→黄→绿上限按最大均速向上取 5 m/s、灰=无样本，附路段标签/时间轴/色标）、排队演化（各路段跨车道最大排队长度折线）、入口积压（整秒桶待入车辆数折线）。未新增依赖或 `LS_*`。
+
+**验证**　`cargo test --manifest-path gui/Cargo.toml --release --locked`：424 lib + 2 main 全过（含新增 7 条 timespace 测试与 1 条 worker 快照测试）；`cargo test --manifest-path gui/Cargo.toml --locked timespace` debug 通过；`python tools/gate.py --full --jobs 4`（HEAD `969b093`）**15/15 PASS**：warnings 0、root tests 1160 passed / 1 ignored、test_names OK、doc_sync OK、python OK、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、api_surface OK。本机 highM 1200 s 探针（未入库）：行带 `1/2/3/4/5`（209/113/112/300/150 m，11/6/6/15/8 格）、时间列 121、样本格 5326、均速 2.62–33.33 m/s、入口积压峰值 55 辆。**边界**：只覆盖当前运行快照的时空分析；双实验同步回放、场景管理、实验管理、对比报告与 Java 跨引擎/第二路网时空核对未做。
+
 ## 批次 317（2026-12-29）—— 0.5.0 第二阶段 highM 需求时间结构与干预收益（T-1186–T-1189）
 
 基线 `5f6986d`。只改变 highM `carInput` 时间结构（各入口总需求保持原曲线 2526 / 800 辆），沿用默认标定、Rust Ideal 与旧实验原判定；不改 `src/`、默认路径、`LS_*`、`Cargo.toml`/`Cargo.lock` 或训练，G1 未变。新增 [`benchmarks/vsl/demand_structure/`](benchmarks/vsl/demand_structure/PREREGISTRATION.md)（预注册、构建器 `profiles.py`、驱动 `run.py`、冻结记录与报告）、[`examples/vsl_demand.rs`](examples/vsl_demand.rs)（30 s 窗观察器：固定计划与既有 14/17 反馈规则、逐入口累计入网）与 [`tests/test_demand_structure.py`](tests/test_demand_structure.py)。

@@ -13,8 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1190 | 0.6.0 时空分析数据采样：GUI worker 时空速度网格与入口积压序列 | 🔄 进行中 | `research/roadmap-0.5-to-1.0.md` §0.6.0 | 实验平台 |
-| T-1191 | 0.6.0 时空分析面板：速度时空热图、排队演化与入口积压对照 | 🔄 进行中 | `research/roadmap-0.5-to-1.0.md` §0.6.0 | 实验平台 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -25,6 +23,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 318 | T-1191 | [结果面板时空分析：速度时空热图、排队演化与入口积压对照](gui/src/timespace.rs) | a5edf88 |
+| 318 | T-1190 | [0.6.0 时空分析数据采样：GUI worker 时空速度网格与入口积压序列](gui/src/timespace.rs) | a5edf88/969b093 |
 | 317 | T-1189 | [第二阶段 highM 需求时间结构与干预收益报告与文档归档](benchmarks/vsl/demand_structure/REPORT.md) | — |
 | 317 | T-1188 | [新种子需求时间结构确认矩阵（65/65 有效，无候选收益）与冻结输入指纹](benchmarks/vsl/demand_structure/results.json) | 328ebcd |
 | 317 | T-1187 | [需求时间结构观察器（固定计划 + 14/17 反馈）与单元测试](benchmarks/vsl/demand_structure/REPORT.md) | 38670c8 |

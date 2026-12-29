@@ -382,6 +382,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 highM 300 s 跨引擎对拍：Java 3 次合并接受率 0.1299、到达时延 4.11 ms；Rust `ideal` 0.5238、`phy` 0.1603、`phy_mac` 0.1361 / 4.25 ms（`phy_mac` 0–120 m 分箱差 −2.34…+2.23 pp，最接近 Java）。highM 3600 s 观测/策略验证（fixed/feedback × 三模式，种子 7/7）：fixed 策略三模式动作/奖励相同（观测缺失率 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作逐窗一致，`reward_sum` ideal −1228.058 / phy −1081.251 / phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机）。性能基线：`phy_mac` 3600 s 优化前 1257 s、T-1180 优化后 343 s（约 3.66×，12 格指标一致，峰值 55.5 MB；`ideal`/`phy` ~10–12 s，仍为高成本研究模式）。默认 `ideal`/G1 未改。TD-338 剩余 3 个开关（`LS_CONN_GAP`/`LS_INIT_GAP_CONSISTENT`/`LS_MAND_STOP`）已于 T-1181 退役（`LS_*` 39→36，G1 不变）。详见 [benchmarks/wireless/REPORT.md](benchmarks/wireless/REPORT.md) M5/T-1180 节与 [ADR-42](reference/adr.md#adr-42)。
 
+### 5.13 0.6.0 实验平台·时空分析（T-1190–T-1191）
+
+GUI 结果面板新增「时空分析」区块：GUI worker 步进累计速度时空网格（路段相位车辆按 10 s 时间格与 20 m 空间格累计均速；路段行带按 `edge_order` 主链在前、其余按路段号升序）与整秒桶入口积压（`deferred_total`），面板显示速度时空热图（红 0→黄→绿上限按最大均速向上取 5 m/s、灰=无样本）、各路段跨车道最大排队长度折线与入口积压折线。采样只存在于 GUI crate（`ResultSnapshot.space_time` / `pending_series`），不进入主库结果记录器、协议输出或 G1。详见 `gui/src/timespace.rs` 与 `DEV_LOG.md` 批次 318。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-42（2026-12-29 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
