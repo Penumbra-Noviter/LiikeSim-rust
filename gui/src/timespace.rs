@@ -248,7 +248,7 @@ impl TimeSpaceRecorder {
     }
 
     /// 记录一步：遍历在路段相位、位置与速度有效的车辆，按（边、时间格、空间格）累加。
-    pub fn record_step(&mut self, sim: &Simulator) {
+    pub fn sample_step(&mut self, sim: &Simulator) {
         let time = sim.current_time();
         if !time.is_finite() || time < 0.0 {
             return;
@@ -605,7 +605,7 @@ mod tests {
         sim.insert_external_vehicle("slow", &slow, Landing::on_road(1, 1, 50.0));
         sim.insert_external_vehicle("fast", &fast, Landing::on_road(1, 1, 5.0));
         sim.insert_external_vehicle("ramp", &VehicleParams { norm_speed: 6.0, ..Default::default() }, Landing::on_road(2, 1, 39.0));
-        recorder.record_step(&sim);
+        recorder.sample_step(&sim);
         let grid = recorder.snapshot();
         let edge1 = grid.edges.iter().find(|edge| edge.edge == 1).expect("路段 1");
         assert_eq!(edge1.bins, 4);
@@ -624,7 +624,7 @@ mod tests {
         // 同一格内两辆车：均速 = 算术平均、样本数累加；清空后同一步重采。
         sim.insert_external_vehicle("fast2", &fast, Landing::on_road(1, 1, 8.0));
         recorder.clear();
-        recorder.record_step(&sim);
+        recorder.sample_step(&sim);
         let grid = recorder.snapshot();
         let edge1 = grid.edges.iter().find(|edge| edge.edge == 1).expect("路段 1");
         let bin0 = edge1.cells.iter().find(|cell| cell.space_bin == 0).unwrap();

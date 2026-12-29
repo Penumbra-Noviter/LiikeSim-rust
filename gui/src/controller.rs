@@ -368,7 +368,7 @@ impl WorkerCore {
             let pending = &mut self.pending;
             let ended = self.round.with_sim(|sim| {
                 let time = sim.current_time();
-                space_time.record_step(sim);
+                space_time.sample_step(sim);
                 if time.is_finite() && time >= 0.0 {
                     pending.insert(time.floor() as i64, sim.deferred_total());
                 }
