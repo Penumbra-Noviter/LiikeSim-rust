@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 315（2026-12-29）—— `phy_mac` 热路径优化（T-1180）与 TD-338 剩余开关退役（T-1181）
+
+基线 `e7082ea`（本批开始前工作树除外部 `README.md`/`research/roadmap-0.5-to-1.0.md` 改动外无本仓改动）。本批改 `src/sim` 无线热路径与速度链/配置/统计；不改默认标定与 `Cargo.toml`/`Cargo.lock`；G1 `447232A8…AB920EAB` / 89,437,420 B 未变。
+
+**T-1180（`0582b09`，性能优化）**　优化仅落 `phy_mac` 热路径且保持语义/确定性/RNG 顺序/默认 `ideal` 不变：`ShadowingCache` 节点名内化整数 id + FNV 哈希、`compute_noise_power`/`on_rx_end`/`update_all_nav`/`perform_send_frame` 拆分借用直接遍历活跃传输/有序节点表免除逐事件 `Vec`/`Arc`/`String` 克隆、节点表 FNV 哈希 + 有序 id 向量、事件 `node_id` 改 `Arc<str>`、`MacFrame.payload` 改 `Option<Arc<AppContent>>`、事件队列 `BTreeMap` 改 `BinaryHeap`（同 `(time, order)` 总序）、`active_min_end` 跳过空扫描、热路径内联与 `PL(d0)`/`noise_floor_mw` 缓存。复测 `m5_perf.py`（`runs/wireless_m5/perf_opt/`）：`phy_mac` 30/300/600/3600 s 墙钟 0.307→0.104 / 12.262→3.179 / 25.931→6.856 / **1256.952→343.210 s**（2.94–3.86×；3600 s 峰值 63.0→55.5 MB）；12 格 `attempts/accepted/accept_rate/mean_delay/stats/bins` 与优化前逐项相同；300 s 同机 CPU 8.95→3.07 s；30/300 s `wireless_probe` 标准输出逐行相同。3600 s 已低于预注册 600 s 边界，但仍约 `ideal` 33×，继续定位高成本研究模式。文档：`benchmarks/wireless/REPORT.md` T-1180 节、ADR-42 补充、`research/wireless-gap-2026-12-24.md`、`research/alignment-roadmap-2026-12-25.md`、`PROJECT_REFERENCE.md` §5.12。
+
+**T-1181（`dd34e2f`，TD-338 收口）**　退役 `LS_CONN_GAP`（`conn_entry_clear` 字段/`CONN_ENTRY_CLEAR`/速度链 ⑦ 站 `cap_conn_admission`/`conn_blocked`/`conn_adm_sub_tenth`/`conn_tail_progress` 改测试专用）、`LS_INIT_GAP_CONSISTENT`（`init_gap_consistent` 与 `demand.rs` 分支，保留默认 `gap_extra=0`）、`LS_MAND_STOP`（`enable_mandatory_stop` 与 `lane_change.rs` 硬停车分支）；`SimStats` 字段 35→33，速度链 ⓪–⑥ 七站。`wiki/{switches,constraints,modules,debugging}.md`、`CODE_WIKI.md` §6、`tools/gate.py` `LS_SWITCH_COUNT` 39→36 与 `SELF_CASES`、`tools/test_name_exceptions.json`（3 条删除测试合并声明）、`reference/known-differences-1-20.md`、`PROJECT_REFERENCE.md`、`TECH_DEBT.md`（候选区清空、TD-338 移入复核关闭）同步；`doc_sync --write` 刷新 `src_size`/`test_list`/`env_switch_count` 标记。提交含 `API-SURFACE: conn_entry_clear, enable_mandatory_stop, init_gap_consistent, conn_blocked, conn_adm_sub_tenth, cap_conn_admission`。
+
+**验证**　`cargo test --release --locked`：**1160 passed / 1 ignored / 0 failed**（1132 lib + 7 main + 10/10/1；删 3 条开关专项测试）；`python -m unittest discover -s tests -q` 317 tests OK (skipped=4)；`python tools/gate.py --full --jobs 4`（HEAD `dd34e2f`）**15/15 PASS**：warnings 0、test_names OK（3 merged）、doc_sync OK、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、churn 702、api_surface OK。**剩余**：活跃表仅 T-1058（暂停）；本批未动暂停项；工作区外部 `README.md` 改动与 `research/roadmap-0.5-to-1.0.md` 未纳入本批提交。
+
 ## 批次 314（2026-12-29）—— 无线 M5 验证执行（T-1177–T-1179 / ADR-42）
 
 基线 `f1088e1`（工作树干净），全自动档。未改 `src/`、GUI、默认标定、`LS_*`、`Cargo.*`、既有 fixture；新增 benchmark 工具/测试与 `policy_runner --wireless-mode` 可选参数（默认 `None` 保持旧行为），结果落本机 `runs/wireless_m5/`、报告与结论入 `benchmarks/wireless/REPORT.md`。预注册冻结于 `benchmarks/wireless/M5_PREREGISTRATION.md`。

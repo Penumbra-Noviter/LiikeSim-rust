@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1180 | 无线 `phy_mac` 全回合（3600 s）性能优化评估（M5c 实测 1257 s 墙钟，超 600 s 预注册边界） | 📝 已录入 | T-1179 / ADR-42 / `benchmarks/wireless/REPORT.md` | 无线/性能 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 315 | T-1181 | [退役 TD-338 剩余 3 个候选开关（LS_CONN_GAP / LS_INIT_GAP_CONSISTENT / LS_MAND_STOP），LS_* 39→36](TECH_DEBT.md) | dd34e2f |
+| 315 | T-1180 | [优化 phy_mac 全回合热路径：3600 s 1257→343 s，12 格指标完全一致](benchmarks/wireless/REPORT.md) | 0582b09 |
 | 314 | T-1179 | [无线 M5c 性能基线：ideal/phy/phy_mac highM 30/300/600/3600 s 墙钟、内存与事件量](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
 | 314 | T-1178 | [无线 M5b 观测/策略/奖励影响：fixed/feedback × 三模式 highM 3600 s](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
 | 314 | T-1177 | [无线 M5a 跨引擎对拍：Java vs Rust 三模式 highM 300 s 分箱与到达时延](benchmarks/wireless/REPORT.md) | 14d24b4/e743a36 |
