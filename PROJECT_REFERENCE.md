@@ -374,6 +374,10 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 研究包与 GUI 实验面板现已接入 highM 固定限速/训练客户端实验链（`sweep.py`/`analyze.py`/`preflight.py`）、固定/反馈策略（`policy_runner.py`）、跨引擎工具与实验 CLI，并携带 canonical `highM.xml` 与 `vsl_observe.exe` 观察器；外部 Python 3.12、训练程序目录/venv38、Java jar/JRE 仅在包内使用说明注明并按同级目录或 `LIIKESIM_*` 环境变量解析，不随包分发。详见 [ADR-41](reference/adr.md#adr-41) 与 [使用说明](scripts/research_usage.md)。
 
+### 5.12 无线 M5 验证（T-1177–T-1179）
+
+highM 300 s 跨引擎对拍：Java 3 次合并接受率 0.1299、到达时延 4.11 ms；Rust `ideal` 0.5238、`phy` 0.1603、`phy_mac` 0.1361 / 4.25 ms（`phy_mac` 0–120 m 分箱差 −2.34…+2.23 pp，最接近 Java）。highM 3600 s 观测/策略验证（fixed/feedback × 三模式，种子 7/7）：fixed 策略三模式动作/奖励相同（观测缺失率 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作逐窗一致，`reward_sum` ideal −1228.058 / phy −1081.251 / phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机）。性能基线：`phy_mac` 3600 s 墙钟 1257 s、峰值 63 MB，`ideal`/`phy` ~12 s ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180。默认 `ideal`/G1 未改。详见 [benchmarks/wireless/REPORT.md](benchmarks/wireless/REPORT.md) M5 节与 [ADR-42](reference/adr.md#adr-42)。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-42（2026-12-29 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

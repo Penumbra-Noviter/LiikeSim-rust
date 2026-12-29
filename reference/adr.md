@@ -34,6 +34,11 @@
 
 **证伪面**：① 若发现原版运行期路径实际调用 `sendUnicastMessage`/`MAPMessage`/路由表或 socket/训练读取 OLSR 邻居状态 ⇒ M4 重开；② 若后续高密度/多场景实测发现 OLSR 控制帧或路由变化显著改变收包/观测（超出本票上界幅度与随机涨落）⇒ 重评最小 OLSR 控制帧建模；③ 若 M5a 出现与 MAC/时序解释不符的分箱形状差异 ⇒ 先诊断模型而非调参，必要时另立 ADR；④ 若 M5b 因全回合耗时无法执行 ⇒ 按 M5c 结果限定场景或先优化，不静默改默认模式；⑤ 若本决策改动默认轨迹/G1 或新增 `LS_*` ⇒ 判错。
 
+**执行补充（T-1177–T-1179，2026-12-29 / 批次 314）**：三项已执行，工具与预注册见 [`benchmarks/wireless/M5_PREREGISTRATION.md`](../benchmarks/wireless/M5_PREREGISTRATION.md) 与 `m5_compare.py`/`m5_policy.py`/`m5_perf.py`，完整表见 [`benchmarks/wireless/REPORT.md`](../benchmarks/wireless/REPORT.md) 的 M5a/M5b/M5c 节。
+- M5a：highM 300 s，Java 3 次合并 0.129880 / 4111.7 µs；Rust `phy_mac` 0.136063 / 4249.3 µs，0–120 m 逐箱差 −2.34…+2.23 pp；`phy` 0.160310、`ideal` 0.523826 ⇒ `phy_mac` 逐箱与合并量级最接近 Java（描述性，不宣称逐包等价）。
+- M5b：highM 3600 s、种子 7/7，6 单元全 `complete`；fixed 策略三模式动作/奖励相同（missing_fraction 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作序列也相同（0 分歧），但 `reward_sum` ideal −1228.058、phy −1081.251、phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机，不归因于上行观测或策略动作）。
+- M5c：`phy_mac` 3600 s 墙钟 1256.952 s（600 s 25.931 s）、峰值 62.98 MB；`ideal`/`phy` ~12 s。超过 600 s 边界 ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180 优化票；默认与语义未改。
+
 <a id="adr-41"></a>
 
 ### ADR-41 研究包接入 highM/训练实验链与外部运行依赖（T-1172）

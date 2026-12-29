@@ -172,6 +172,13 @@ M5 的测量从 M1 开始，完整模式验收依赖 M4。若首轮研究只关�
   T-1178 观测/策略/奖励影响（同一观测编码器与固定/反馈策略比较字段缺失、动作分歧与闭环配对奖励）、
   T-1179 性能基线与优化边界（30/300/600/3600 s 墙钟、内存、事件量）。均不改默认 `ideal` 模式与 G1。
 
+## M5 实测结果（T-1177–T-1179，2026-12-29）
+
+- **M5a 跨引擎对拍**（highM 300 s、10 m 箱、Java 3 次独立重复）：Java 合并接受率 0.129880、到达时延 4111.7 µs；Rust `ideal` 0.523826/0 µs、`phy` 0.160310/312.1 µs、`phy_mac` 0.136063/4249.3 µs。`phy_mac` 在 0–120 m 逐箱与 Java 差 −2.34…+2.23 pp，合并接受率与平均时延最接近 Java；无缓存截断、`delay>0.1 s`=0。
+- **M5b 观测/策略/奖励**（highM 3600 s、种子 7/7、6 单元 complete）：fixed 策略三模式动作与奖励完全相同（reward_sum −658.488、出口 2903），但观测缺失率 0 / 0.005848 / 0.019006（均只缺 `downstreamMeanSpeedMs` 窗口）；feedback 策略三模式动作序列也相同（action 分歧 0 窗），reward_sum 依次 −1228.058 / −1081.251 / −1029.755，出口 2776 / 2809 / 2834——同动作下闭环差来自 VSL 下行送达/生效时机，不归因上行观测或策略动作。
+- **M5c 性能基线**：`phy_mac` 30/300/600/3600 s 墙钟 0.307 / 12.262 / 25.931 / 1256.952 s，3600 s 峰值内存 62.98 MB；`ideal`/`phy` 3600 s 约 12 s。1257 s 超过预注册 600 s 边界 ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180（优化票，本批不改语义）；墙钟受同机并发任务影响，非硬性能承诺。
+- 工具/预注册/完整表：`benchmarks/wireless/M5_PREREGISTRATION.md` 与 `benchmarks/wireless/REPORT.md` 的 M5a/M5b/M5c 节；默认 `ideal`/G1 未改。
+
 ## 实测结果（T-998，批次 225，2026-12-24）
 
 - 工具与完整分箱表见 [`benchmarks/wireless/REPORT.md`](../benchmarks/wireless/REPORT.md)（`variants.py` / `java_recorder.py` / `experiment.py`）；highM 300 s、10 m 箱、Java 每臂 3 次独立运行（未播种 `Math.random`，轨迹不可跨臂固定）。
