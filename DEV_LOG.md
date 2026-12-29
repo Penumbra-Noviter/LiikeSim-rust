@@ -1,5 +1,22 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 330（2026-12-29）—— 0.7.0 第四类：单个信号交叉口合成路网与验证（T-1205–T-1207）
+
+基线 `a2116ab`（工作树干净，与 `origin/master` 同步）。按交接文档与 `research/roadmap-0.5-to-1.0.md` §0.7.0 推进第四类「单个信号交叉口」，复用第一/二/三类验证结构；未改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`，highM G1 不受影响。
+
+**T-1205 合成路网**　新增 canonical `networks/signalized_intersection.xml`（base64 包装 9,284 B；wrapper SHA-256 `6c24daca337709bb2e90ef2eec6b2bce859cc43050ef675846e7f640b48039e3`、decoded `13f80e23d2f92166778cac83b78e0a07b676add6315eda7edecab4ad54140895`，6,962 B decoded）：4 路段 / 4 车道 / 2 连接器 / 1 节点 / 2 需求输入 / 2 车辆路径 / 2 静态路径 / 1 RSU。拓扑：十字交叉口——东西向 road1（进口，1 车道，270 m）→ node1 → road2（出口，1 车道，270 m），南北向 road3（进口，1 车道，250 m）→ node1 → road4（出口，1 车道，250 m）；node1 为信号交叉口（`tl="1"`、`type="signal"`）；连接器 `1:1->2:1`（linkIndex 1，东西直行）与 `3:1->4:1`（linkIndex 2，南北直行）；两条 `<signalTiming>`：相位 1 `GR`、相位 2 `RG`，各 20 s、offset 0。需求 0–200 s、road1/road3 各 volume 30（λ=0.15 辆/s），单静态路径 road1→road2、road3→road4 各 100%。路网无加速车道 ⇒ 无 VSL 控制区；RSU 仅按合成路网 schema 保留（未调用 `setRsuSpeedLimit`）。由 `tools/signal_intersection_validation.py::build_network_xml()` 确定性生成（`--write-network` 重建），`networks/README.md` 登记哈希与用途（改为六份 canonical 主路网）。
+
+**T-1206 验证工具与报告**　`tools/multi_io_validation.py` 扩展可选参数与输出（默认值/旧行为不变）：`build_network_xml` 增 `node_overrides`/`signal_defs`；静态检查增 `signal_nodes`/`signal_phases`；`run_protocol` 增 `signal_events`（按时直接 `sim.call` 并记录回复）、`signal_observations`（读取 `currentPhaseId` 并解析）、`run_label`（会话目录名）与分窗 `edge_transitions`/`edge_stopped_samples`（速度 <0.5 的静止样本）。新增 `tools/signal_intersection_validation.py` 与 `tests/test_signal_intersection_validation.py`（8 条）。报告 `benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md`（`--with-java --write-report` 生成，**PASS**，26 项门禁全过）。实测（300 s；控制臂 t=60 s `setPhaseState(1, 1, "RR")` 把相位 1 改为双红、t=150 s 恢复 `GR`；分窗 pre/控制/恢复：ew_red_ns_green(25,40] / pre_ew_green(45,60] / control_ew_red(85,100] / control_ns_green(105,120] / recovery_ew_green(165,180]）：
+- Rust 基线：60/60/0、origins `{1:30, 3:30}`、exits `{2:30, 4:30}`、OD `1->2=30, 3->4=30`；整秒 `currentPhaseId` 轮转 `1–20 相位 1 / 21–40 相位 2 / 41–60 相位 1 / 61–80 相位 2 / 81–100 相位 1`；ew_red_ns_green 窗 `3:1->4:1=6`、`1:1->2:1=0`、东西进口静止样本 81；pre_ew_green 窗 `1:1->2:1=8`、`3:1->4:1=0`、南北进口静止样本 78；控制窗基线 `1:1->2:1=5`、东西进口均速 12.4693 m/s。
+- Rust 控制臂：60/60/0、OD 同基线；两次 `setPhaseState` 回复「设置信号灯相位状态成功」；控制窗（85,100] `1:1->2:1=0`、东西进口均速 0.0319 m/s、静止样本 750；控制前 ew_red_ns_green 与 pre_ew_green 两窗与基线逐项相同；恢复窗（165,180] `1:1->2:1=8`、road2 出口样本 575；control_ns_green 窗 `3:1->4:1=6`；`traj_diag` 两次 SHA-256 `ba4d501c97225898ee1296d2faf3b6778970af0a2c24256dd7eeb36a3b2fda18` / 864,011 B 一致。
+- Java 基线：59/59/0、origins `{1:26, 3:33}`、exits `{2:26, 4:33}`、OD `1->2=26, 3->4=33`；相位轮转与 Rust 一致；ew_red_ns_green 窗 `3:1->4:1=6`、`1:1->2:1=0`、东西进口静止样本 241；pre_ew_green 窗 `1:1->2:1=4`、`3:1->4:1=0`、南北进口静止样本 190；控制窗基线 `1:1->2:1=7`、东西进口均速 24.7407 m/s。
+- Java 控制臂：49/49/0、origins `{1:27, 3:22}`、exits `{2:27, 4:22}`、OD `1->2=27, 3->4=22`；两次事件成功；控制窗 `1:1->2:1=0`、东西进口均速 4.8632 m/s、静止样本 409；恢复窗 `1:1->2:1=9`、road2 出口样本 616；control_ns_green 窗 `3:1->4:1=2`。
+- 边界：两引擎均满足加载/守恒/双入口双出口双 OD/相位 20 s 轮转/红停绿行/控制窗东西穿越归零与均速下降/恢复窗穿越与出口采样恢复；Java 需求与选路随机源未固定、逐车流不配对，幅度差异仅描述，不声称数值等价；本路网无 VSL 控制区，VSL 响应不在报告范围。
+
+**T-1207 README 当前状态**　`README.md` 当前状态更新为 0.7.0 第一/二/三/四类并链接第四类报告，四处「五份」改「六份」；`networks/README.md` 增第六行哈希、「五份/五文件」改「六份/六文件」；`wiki/file-tree.md` 同步；`wiki/tools.md` 增工具索引与 §7.7 明细并同步 `multi_io_validation.py` 可选参数说明；`CODE_WIKI.md` 工具计数 49→50；`DEV_LOG.md` 批次 330；`TO-TICKETS.md` 归档 T-1205–T-1207。发布号 `VERSION` 仍为 `0.4.0` 不变。
+
+**验证**　`python -m pytest -q tests/test_signal_intersection_validation.py tests/test_multi_io_validation.py tests/test_consecutive_merge_diverge_validation.py tests/test_bottleneck_lane_validation.py` 31 passed；`python -m unittest discover -s tests -q` 366 passed (skipped=4)；`python tools/signal_intersection_validation.py`（Rust only）PASS；`python tools/signal_intersection_validation.py --with-java --write-report benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md` 26 项门禁全 PASS；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过。独立 code-review 子智能体复核不阻断，指出并已修复 `evaluate()` 空 `rust_runs` 跳过 Rust 门禁返回 `ok=True` 的边界假绿并补契约测试。
+
 ## 批次 329（2026-12-29）—— 0.7.0 第三类：瓶颈车道缩减与临时封闭高速合成路网与验证（T-1202–T-1204）
 
 基线 `9e5d795`（工作树干净，与 `origin/master` 同步）。按交接文档与 `research/roadmap-0.5-to-1.0.md` §0.7.0 推进第三类「瓶颈车道缩减或临时封闭」，复用第一类/第二类验证结构；未改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`，highM G1 不受影响。
