@@ -1,5 +1,9 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 335（2026-12-30）—— 五类合成路网正式矩阵运行（T-1216）
+
+经用户明确授权运行 `formal` 全矩阵（`c7e2271`；Rust + Java 8 `r1..r3`，44 个协议会话 + 5 组 `traj_diag` 2× 复现），详情见 [FORMAL_REPORT.md](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md)。总体判定 `invalid`：`consecutive_merge_diverge_highway` 与 `bottleneck_lane_highway` 判 `supported`；`multi_entry_exit_highway`（r2 VSL 区控制降速 0.7943 m/s 未过 > 1.0 判据）与 `signal_corridor`（r2 基线恢复窗下游支路穿越为 0）判 `inconclusive`；`signalized_intersection` 判 `invalid`（`java__control__r1` 期末在网 1 辆致 `observation_coverage`/`vehicle_ledger` 完整性失败，`java__baseline__r3` 红停窗东西进口停驶样本为 0）。`--verify` 离线重算各项一致，输入前后无漂移；未改 `src/`、`v1/` 预注册、`LS_*` 或 highM G1。首次运行中途被外部终止，未密封半成品会话目录移出后以 `--resume` 补齐剩余 14 个单元，未重跑任何已密封或带 `failure.json` 的单元；`--resume` 依赖运行结束才写的 `manifest.json` 这一恢复缺口登记为候选 TD-344。
+
 ## 批次 334（2026-12-29）—— 五类合成路网正式矩阵执行器与 Rust-only smoke（T-1213–T-1215）
 
 基于 `5e30233` 新增 [矩阵执行器](benchmarks/model_validation/synthetic/matrix/PLAN.md)（`evidence.py`、`run.py`），保持 `benchmarks/model_validation/synthetic/v1/` 与全部 `source_sha256_lf` 文件只读。支持 `--mode smoke`（仅 Rust，标记 `formal_matrix=false`、`not-run-rust-smoke`）、`--mode formal --confirm-formal`（Rust + Java `r1..r3`，端口 7000 预检）及 `--verify` 离线复核；遵守 `reruns=0` 与 `java_start_attempts=2`。

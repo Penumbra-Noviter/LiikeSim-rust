@@ -261,7 +261,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
                 analysis/report/cli；唯一命令入口 cli.py 提供 smoke/formal）
   model_validation/
     synthetic/v1/        0.7.0 五类合成路网独立 profile、计划与离线校验
-    synthetic/matrix/    0.7.0 基于只读 v1 profile 的正式矩阵执行器与 Rust-only smoke 结果清单
+    synthetic/matrix/    0.7.0 基于只读 v1 profile 的正式矩阵执行器、Rust-only smoke 与 formal 结果清单
     RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
     RAMP_CROSS_ENGINE_REPORT.md     v2 正式报告（T-1145；verdict=invalid）
     RAMP_CROSS_ENGINE_REPORT_V3.md  v3 正式报告（T-1147；verdict=partial）
