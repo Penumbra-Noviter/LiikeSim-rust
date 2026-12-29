@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 333（2026-12-29）—— 五类合成路网正式化预注册（T-1212）
+
+基于 `418b566` 冻结五类独立 v1 profile。配置包含 canonical 双哈希、拓扑/OD/需求、时序、控制事件、重复矩阵、行为判据和源文件 LF 哈希，资产见 `benchmarks/model_validation/synthetic/v1/PLAN.md`。覆盖多入口多出口、连续合流分流、瓶颈封闭、单信号和双信号协调。
+
+离线校验拒绝重复键、网络/代码漂移、需求或拓扑不一致、偏移派生网漂移及证据缺失。Java 三次全过才是 supported，部分为 inconclusive，完整性失败为 invalid。相关测试 2 项、5 个子测试通过。未改 Rust、默认标定、LS_*、Cargo.*、highM G1 或正式矩阵。
+
 ## 批次 332（2026-12-29）—— 信号 offset 初始化对齐（T-1211）
 
 基线 `dfb9d6e`。按本机原版 socket JAR 的 `IntersectionDto.initOther` 字节码核对[初始化规则](reference/known-differences-1-20.md)。用 22 个路口逐秒比对 0–46 s 的 `currentPhaseId` 和 `isCyclePoint`，含两相位、乱序三相位、边界、负偏移、跨周期和各相位偏移不一致。修复前 1,034 组中 253 组不同，修复后全部一致。把右端改为开区间、改用取模或取 XML 首条的三种变异均被测试检出。[走廊工具](tools/signal_corridor_validation.py)撤销 Rust 零偏移特例，双端共用偏移时间表。

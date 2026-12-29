@@ -260,6 +260,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
   experiments/  V0.4.0 通用跨路网实验包（profile/demand/protocol/server/observer/metrics/
                 analysis/report/cli；唯一命令入口 cli.py 提供 smoke/formal）
   model_validation/
+    synthetic/v1/        0.7.0 五类合成路网独立 profile、计划与离线校验
     RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
     RAMP_CROSS_ENGINE_REPORT.md     v2 正式报告（T-1145；verdict=invalid）
     RAMP_CROSS_ENGINE_REPORT_V3.md  v3 正式报告（T-1147；verdict=partial）

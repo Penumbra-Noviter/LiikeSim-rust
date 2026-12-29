@@ -25,6 +25,8 @@
 | `tools/signal_intersection_validation.py` | 单个信号交叉口合成路网验证（相位轮转、红停绿行、`setPhaseState` 控制响应、跨引擎结构；`--with-java` 启动原版） | §7.7 |
 | `tools/signal_corridor_validation.py` | 双路口协调控制、逐车穿越配对与非零 XML 偏移对照 | §7.7 |
 
+| `benchmarks/model_validation/synthetic/v1/check.py` | 0.7.0 五类合成路网预注册离线校验。按独立 profile 检查 canonical 双哈希、拓扑/需求、源文件指纹、偏移派生网和重复键，不启动仿真，不签发正式结果 | 模型验证 |
+
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
 
 - `benchmarks/experiments/cli.py`：跨路网实验唯一命令入口（默认加载 v4 预注册，`--profile v3`/`v2` 指向冻结历史）。`python -m benchmarks.experiments.cli smoke --out <目录>` 运行单 Rust 单元并产出可复现报告（`manifest.json` 标 `formal_matrix: false`，非正式判定）；`formal --confirm-formal` 为全矩阵规划/续跑（**不进 `gate.py --full`**；正式矩阵须用户明确授权；v2 已于 T-1145 运行判 invalid；v3 已于 T-1147 运行判 partial，报告 `RAMP_CROSS_ENGINE_REPORT_V3.md`；v4 已于 T-1149 运行，469/469 有效、G1–G8 全过、判 supported，报告 `RAMP_CROSS_ENGINE_REPORT_V4.md`）。

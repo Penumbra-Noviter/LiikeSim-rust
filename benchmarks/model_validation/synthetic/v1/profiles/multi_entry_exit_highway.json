@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "multi_entry_exit_highway",
+  "status": "preregistered-not-run",
+  "baseline_commit": "418b56681c90bfc6e4aef3d35258806f3f5cde3b",
+  "prior_report": "benchmarks/model_validation/MULTI_IO_REPORT.md",
+  "network": {
+    "canonical_path": "networks/multi_entry_exit_highway.xml",
+    "bytes": 18792,
+    "sha256_wrapper": "4b9714852fa889363a7ce08138445f96ee9a568f20ebb83cb4db4ed2446d48c7",
+    "sha256_decoded": "308cc1ba78720e04f8d9e13b038d4269452f398368e794474d85391b232cddff",
+    "decoded_bytes": 14094,
+    "road_lanes": {"1": 2, "2": 3, "3": 3, "4": 2, "5": 1, "6": 1},
+    "nodes": 3,
+    "connectors": 9,
+    "origins": [1, 5],
+    "exits": [4, 6],
+    "demand_inputs": [
+      {"roadNo": 1, "startTime": 0, "endTime": 300, "volume": 180},
+      {"roadNo": 5, "startTime": 0, "endTime": 300, "volume": 90}
+    ],
+    "route_share_pct": {"1": {"4": 70, "6": 30}, "5": {"4": 30, "6": 70}},
+    "od_pairs": ["1->4", "1->6", "5->4", "5->6"],
+    "signal_nodes": []
+  },
+  "timing": {
+    "tick_s": 0.1,
+    "duration_s": 380,
+    "total_ticks": 3800,
+    "windows_ticks": {"zone": [900, 1200]}
+  },
+  "arms": {
+    "baseline": {"events": []},
+    "control": {
+      "events": [
+        {
+          "tick": 600,
+          "command": "setRsuSpeedLimit",
+          "params": {"rsuId": "RSU_1", "speedLimitKmh": 40}
+        }
+      ]
+    }
+  },
+  "vsl_zone": {
+    "whole_roads": [2],
+    "upstream_tail_m": {"1": 100, "5": 100}
+  },
+  "runs": {
+    "rust_seeds": ["default"],
+    "demand_seed": "default",
+    "java_repeats": ["r1", "r2", "r3"],
+    "protocol_sessions": 8,
+    "baseline_traj_repeats": 2,
+    "java_start_attempts": 2,
+    "reruns": 0
+  },
+  "sampling": {
+    "phase": "post_step",
+    "exclude_transfers": true,
+    "end_policy": "require_empty",
+    "time_tolerance_s": 0.00001
+  },
+  "acceptance": {
+    "every_arm": ["nonempty", "conservation", "valid_exits", "all_registered_od_positive", "od_margins_exact"],
+    "behavior": {
+      "required_zone_samples_per_whole_road_per_arm": 1,
+      "zone_speed_drop_ms": {
+        "formula": "baseline.zone_window_mean_speed - control.zone_window_mean_speed",
+        "op": ">",
+        "value": 1
+      },
+      "required_od_count": 4
+    },
+    "required_checks": [
+      "static",
+      "rust_traj_repro",
+      "rust_baseline_characteristic",
+      "rust_control_characteristic",
+      "rust_control_zone_speed_drops",
+      "java_baseline_characteristic",
+      "java_control_characteristic",
+      "java_control_zone_speed_drops",
+      "cross_engine_structure_ok"
+    ],
+    "decision": {
+      "all_pass": "supported",
+      "mixed_java": "inconclusive",
+      "rust_fails_or_no_java_pass": "not_supported",
+      "invalid_priority": true
+    },
+    "integrity_checks": [
+      "input_fingerprints",
+      "session_matrix",
+      "observation_coverage",
+      "event_receipts",
+      "vehicle_ledger"
+    ]
+  },
+  "tool": "tools/multi_io_validation.py",
+  "source_sha256_lf": {
+    "tools/multi_io_validation.py": "dbd705e833a99690a07342d15974b832d1e554388679be3cab1aaea697e3d573",
+    "tools/orig_socket_traj.py": "247eb54ced61483b320bf00e5abfcee4469c92bb58f74e42da130bd74a7fb39e",
+    "tools/_spawn.py": "3be8e0271c565b10c2da8f76c55b7505761a8049bb2497f0e7f95f5fb0bc2969",
+    "benchmarks/experiments/protocol.py": "4290a819199a87a4b2f5c181e64fa3f16bbd6ae0b333a9b52522dd59d8fd905f",
+    "benchmarks/experiments/server.py": "fac6e53a719ed5d6a5d5be863a38a9db45aec882005a0410014a894483ca0dfc",
+    "benchmarks/experiments/hidden_desktop.py": "0464246d81eee4ee790c21bf55f8bceb8e6af718249617c00a8041a30dcb6139"
+  }
+}

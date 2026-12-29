@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "id": "consecutive_merge_diverge_highway",
+  "status": "preregistered-not-run",
+  "baseline_commit": "418b56681c90bfc6e4aef3d35258806f3f5cde3b",
+  "prior_report": "benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md",
+  "network": {
+    "canonical_path": "networks/consecutive_merge_diverge_highway.xml",
+    "bytes": 28192,
+    "sha256_wrapper": "d195c08d323af06773f8eb29253e7dbf15a4e3aeb74f0a46354b521430fbfa9c",
+    "sha256_decoded": "4b4d42f4cae8a6fdb453cce314312346b6b7a2afd61cba81006dea76f51f56ce",
+    "decoded_bytes": 21142,
+    "road_lanes": {"1": 2, "2": 3, "3": 4, "5": 3, "6": 2, "7": 1, "8": 1, "9": 1, "10": 1},
+    "nodes": 4,
+    "connectors": 14,
+    "origins": [1, 7, 8],
+    "exits": [6, 9, 10],
+    "demand_inputs": [
+      {"roadNo": 1, "startTime": 0, "endTime": 300, "volume": 200},
+      {"roadNo": 7, "startTime": 0, "endTime": 300, "volume": 95},
+      {"roadNo": 8, "startTime": 0, "endTime": 300, "volume": 95}
+    ],
+    "route_share_pct": {
+      "1": {"6": 50, "9": 25, "10": 25},
+      "7": {"6": 30, "9": 35, "10": 35},
+      "8": {"6": 40, "9": 30, "10": 30}
+    },
+    "od_pairs": ["1->6", "1->9", "1->10", "7->6", "7->9", "7->10", "8->6", "8->9", "8->10"],
+    "signal_nodes": []
+  },
+  "timing": {
+    "tick_s": 0.1,
+    "duration_s": 420,
+    "total_ticks": 4200,
+    "windows_ticks": {"zone": [900, 1200]}
+  },
+  "arms": {
+    "baseline": {"events": []},
+    "control": {
+      "events": [
+        {
+          "tick": 600,
+          "command": "setRsuSpeedLimit",
+          "params": {"rsuId": "RSU_1", "speedLimitKmh": 40}
+        }
+      ]
+    }
+  },
+  "vsl_zone": {
+    "whole_roads": [2, 3],
+    "upstream_tail_m": {"1": 100, "7": 100, "8": 100}
+  },
+  "runs": {
+    "rust_seeds": ["default"],
+    "demand_seed": "default",
+    "java_repeats": ["r1", "r2", "r3"],
+    "protocol_sessions": 8,
+    "baseline_traj_repeats": 2,
+    "java_start_attempts": 2,
+    "reruns": 0
+  },
+  "sampling": {
+    "phase": "post_step",
+    "exclude_transfers": true,
+    "end_policy": "require_empty",
+    "time_tolerance_s": 0.00001
+  },
+  "acceptance": {
+    "every_arm": ["nonempty", "conservation", "valid_exits", "all_registered_od_positive", "od_margins_exact"],
+    "behavior": {
+      "required_zone_samples_per_whole_road_per_arm": 1,
+      "zone_speed_drop_ms": {
+        "formula": "baseline.zone_window_mean_speed - control.zone_window_mean_speed",
+        "op": ">",
+        "value": 1
+      },
+      "required_od_count": 9
+    },
+    "required_checks": [
+      "static",
+      "rust_traj_repro",
+      "rust_baseline_characteristic",
+      "rust_control_characteristic",
+      "rust_control_zone_speed_drops",
+      "java_baseline_characteristic",
+      "java_control_characteristic",
+      "java_control_zone_speed_drops",
+      "cross_engine_structure_ok",
+      "rust_zone_spans_both_merge_segments",
+      "java_zone_spans_both_merge_segments"
+    ],
+    "decision": {
+      "all_pass": "supported",
+      "mixed_java": "inconclusive",
+      "rust_fails_or_no_java_pass": "not_supported",
+      "invalid_priority": true
+    },
+    "integrity_checks": [
+      "input_fingerprints",
+      "session_matrix",
+      "observation_coverage",
+      "event_receipts",
+      "vehicle_ledger"
+    ]
+  },
+  "tool": "tools/consecutive_merge_diverge_validation.py",
+  "source_sha256_lf": {
+    "tools/consecutive_merge_diverge_validation.py": "71dcf005e9bb9bfcd651557564faadaf319b3019cf69953322c06be55a96c4e0",
+    "tools/multi_io_validation.py": "dbd705e833a99690a07342d15974b832d1e554388679be3cab1aaea697e3d573",
+    "tools/orig_socket_traj.py": "247eb54ced61483b320bf00e5abfcee4469c92bb58f74e42da130bd74a7fb39e",
+    "tools/_spawn.py": "3be8e0271c565b10c2da8f76c55b7505761a8049bb2497f0e7f95f5fb0bc2969",
+    "benchmarks/experiments/protocol.py": "4290a819199a87a4b2f5c181e64fa3f16bbd6ae0b333a9b52522dd59d8fd905f",
+    "benchmarks/experiments/server.py": "fac6e53a719ed5d6a5d5be863a38a9db45aec882005a0410014a894483ca0dfc",
+    "benchmarks/experiments/hidden_desktop.py": "0464246d81eee4ee790c21bf55f8bceb8e6af718249617c00a8041a30dcb6139"
+  }
+}
