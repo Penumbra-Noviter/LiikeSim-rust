@@ -12,6 +12,7 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
+| T-1185 | [Java 90% 基准状态核实与条件对拍（消散 60 触发）](benchmarks/vsl/congestion/states/REPORT.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1184 | [新种子 Rust 四状态小矩阵（5 对 × 对照 + 形成/消散 × 90/60）与四状态对照表](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1183 | [开发样本恒 108 四状态核查（3 对 dev 种子）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1182 | [0.5.0 第一阶段预注册四状态判据、观察器与驱动（形成 1050 s / 消散 3150 s 脉冲）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
