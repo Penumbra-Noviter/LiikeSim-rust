@@ -299,13 +299,13 @@ def _zone_start(net):
     return _ZONE_CACHE[key]
 
 
-def _matrix(out, check):
+def _matrix(out, check, resume=False):
     rust_results = _read(HERE / "results.json")
     followup = rust_results["decision"]["java_followup"]
     net = out / f"highM{DEMAND}.xml"
     jars = out / "jars"
     manifest = out / "inputs.json"
-    if not check:
+    if not check and not resume:
         out.mkdir(parents=True, exist_ok=False)
         net.write_bytes(_derived_net())
         jars.mkdir()
@@ -325,7 +325,7 @@ def _matrix(out, check):
         return {"hashes": {p.name: file_sha256(p) for p in files},
                 "followup": followup, "jobs": _jobs(followup)}
 
-    if not check:
+    if not check and not resume:
         manifest.write_text(json.dumps(inputs(), indent=1), encoding="utf8")
     frozen = _read(manifest)
     _require(frozen == inputs(), "inputs changed")
@@ -333,8 +333,9 @@ def _matrix(out, check):
 
     def run_group(names):
         with ThreadPoolExecutor(max_workers=5) as pool:
-            return dict((n, r) for n, r in pool.map(
-                lambda name: _cell(out, name, jobs[name], net, jars, check), names))
+            rows = pool.map(lambda name: _cell(out, name, jobs[name], net, jars, check), names)
+            return {name: {"attempt": attempt, **summary}
+                    for name, attempt, summary in rows}
 
     baseline_names = sorted(n for n in jobs if jobs[n]["schedule"] == "baseline")
     base = run_group(baseline_names)
@@ -387,6 +388,8 @@ def _derived_net():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    _matrix(args.out.resolve(), args.check)
+    _matrix(args.out.resolve(), args.check, args.resume)

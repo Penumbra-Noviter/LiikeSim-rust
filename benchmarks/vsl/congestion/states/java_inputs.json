@@ -1,0 +1,93 @@
+{
+ "hashes": {
+  "PREREGISTRATION.md": "8463cebce0138beeb236c874b3eb34a874f0d76d35d5df371917e6eaa62b9936",
+  "results.json": "b281b4ce14df4dcee445ef2594f0ca09797477ccb1100c464676e9de546cfe75",
+  "java_run.py": "69184e272f1e7ecbff8493eefe35f4b03ccfe25544e0a439ee730c8791880fe9",
+  "highM90.xml": "3e6da9eaec0b152d4329ac7c6128d259be1024cbc7130f989b55269168ee3fda",
+  "java.exe": "5744c51a1a26ac76a875e4c1032604aeeab21fc8c38ccf241eda1fc36ac2aef9",
+  "simapp-socket.jar": "5dbf6b7a53356fe65c0fcbe6d445ffe4d4067a2e36e4fa0632946e291d305d5d",
+  "simapp-socket-7571.jar": "53e2115674f3d99b1fbb0d8536be5fce519618c1f1f9cbb16c2d677b44454ca9",
+  "simapp-socket-7572.jar": "0e2fc4147cd7e5821660f8c8089541ecb9c6d5195c1f27095c39514f55010bd5",
+  "simapp-socket-7573.jar": "c7cabb775c6b72cdee13842c0a685487b69572e8f5b6a6fcd040e03ee2803451",
+  "simapp-socket-7574.jar": "3b91d8a6be6f5aea53653c2245befc7a028d1ad98f9b14570791154661d05212",
+  "simapp-socket-7575.jar": "a02e290c1546861ddaf53d8071800af09180802a15b0b93b9930a60ada34b5e9"
+ },
+ "followup": [
+  {
+   "state": "dissipation",
+   "limit": 60
+  }
+ ],
+ "jobs": {
+  "java-base-1": {
+   "port": 7571,
+   "pulse": null,
+   "schedule": "baseline"
+  },
+  "java-base-2": {
+   "port": 7572,
+   "pulse": null,
+   "schedule": "baseline"
+  },
+  "java-base-3": {
+   "port": 7573,
+   "pulse": null,
+   "schedule": "baseline"
+  },
+  "java-base-4": {
+   "port": 7574,
+   "pulse": null,
+   "schedule": "baseline"
+  },
+  "java-base-5": {
+   "port": 7575,
+   "pulse": null,
+   "schedule": "baseline"
+  },
+  "java-dissipation-60-1": {
+   "port": 7571,
+   "schedule": "pulse",
+   "pulse": {
+    "state": "dissipation",
+    "start_s": 3150,
+    "limit": 60
+   }
+  },
+  "java-dissipation-60-2": {
+   "port": 7572,
+   "schedule": "pulse",
+   "pulse": {
+    "state": "dissipation",
+    "start_s": 3150,
+    "limit": 60
+   }
+  },
+  "java-dissipation-60-3": {
+   "port": 7573,
+   "schedule": "pulse",
+   "pulse": {
+    "state": "dissipation",
+    "start_s": 3150,
+    "limit": 60
+   }
+  },
+  "java-dissipation-60-4": {
+   "port": 7574,
+   "schedule": "pulse",
+   "pulse": {
+    "state": "dissipation",
+    "start_s": 3150,
+    "limit": 60
+   }
+  },
+  "java-dissipation-60-5": {
+   "port": 7575,
+   "schedule": "pulse",
+   "pulse": {
+    "state": "dissipation",
+    "start_s": 3150,
+    "limit": 60
+   }
+  }
+ }
+}
