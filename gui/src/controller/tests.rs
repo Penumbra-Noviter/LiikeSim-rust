@@ -1797,3 +1797,40 @@ fn paused_signal_timing_change_refreshes_snapshot_without_recording() {
     assert_eq!(after_fail.cycle_analytics.cycles.get(&1), Some(&50), "失败保留旧表");
     assert_eq!(raw_snapshot(&mut core), raw_before, "失败控制也不记账");
 }
+#[test]
+fn snapshot_carries_space_time_and_pending_series_and_reset_clears_them() {
+    let mut core = minimal_core("timespace");
+    let params = VehicleParams { norm_speed: 10.0, ..Default::default() };
+    core.with_sim_for_test(|sim| {
+        sim.insert_external_vehicle("v1", &params, Landing::on_road(1, 1, 20.0));
+    });
+    assert_eq!(core.advance_steps(15), 15);
+    let WorkerEvent::ResultSnapshot(snapshot) = core.result_snapshot() else {
+        panic!("应为 ResultSnapshot");
+    };
+    assert_eq!(snapshot.epoch, 0);
+    assert_eq!(snapshot.seq, 15);
+    let edge = snapshot
+        .space_time
+        .edges
+        .iter()
+        .find(|edge| edge.edge == 1)
+        .expect("minimal 路网有路段 1");
+    assert!(!edge.cells.is_empty(), "推进 1.5 s 应留下速度样本");
+    assert!(edge.cells.iter().all(|cell| cell.time_bin == 0), "1.5 s 仍属时间格 0");
+    assert!(edge.cells.iter().any(|cell| cell.sample_count >= 1));
+    assert_eq!(
+        snapshot.pending_series,
+        vec![[0.0, 0.0], [1.0, 0.0]],
+        "每整秒桶记录一次入口积压"
+    );
+
+    let (_, _) = core.reset();
+    let WorkerEvent::ResultSnapshot(cleared) = core.result_snapshot() else {
+        panic!("应为 ResultSnapshot");
+    };
+    assert_eq!(cleared.epoch, 1);
+    assert_eq!(cleared.space_time.edges.len(), 1, "Reset 保留网络行带定义");
+    assert!(cleared.space_time.edges.iter().all(|edge| edge.cells.is_empty()));
+    assert!(cleared.pending_series.is_empty(), "Reset 清空入口积压历史");
+}

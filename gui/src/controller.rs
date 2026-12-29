@@ -7,6 +7,7 @@
 //! - `Reset` 语义固定：`seq = 0`、`epoch += 1`、`playing = false`、静态视图重建并重发；
 //!   旧 epoch 的延迟帧由消费者按 `epoch` 丢弃。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use liikesim_rs::sim::{SimConfig, Simulator};
 use liikesim_rs::sim_round::SimRound;
 
 use crate::control::{self, RuntimeOp};
+use crate::timespace::TimeSpaceRecorder;
 
 /// 速度倍率下限。
 pub const MIN_SPEED: f64 = 0.25;
@@ -231,6 +233,10 @@ pub struct WorkerCore {
     round: SimRound,
     /// 构造时的配置（`LoadNetwork` 重建 `Simulator` 时沿用，保证环境变量口径一致）。
     cfg: SimConfig,
+    /// 速度时空网格采样器（GUI 侧累计，不进入主库结果输出；`Reset` 清样本、`LoadNetwork` 重建）。
+    space_time: TimeSpaceRecorder,
+    /// 入口积压历史：整秒桶 → 该秒末待入车辆数（`Simulator::deferred_total`）。
+    pending: BTreeMap<i64, u32>,
     seq: u64,
     epoch: u64,
     playing: bool,
@@ -246,9 +252,12 @@ impl WorkerCore {
 
     /// 显式配置构造（测试用，避免进程环境变量干扰）。
     pub fn new_with_config(net: Network, dt: f64, cfg: &SimConfig) -> Self {
+        let space_time = TimeSpaceRecorder::from_network(&net);
         Self {
             round: SimRound::new(Simulator::new_with_config(net, dt, cfg)),
             cfg: cfg.clone(),
+            space_time,
+            pending: BTreeMap::new(),
             seq: 0,
             epoch: 0,
             playing: false,
@@ -355,10 +364,17 @@ impl WorkerCore {
             self.round.step_and_record();
             self.seq += 1;
             ran += 1;
-            if self
-                .round
-                .with_sim(|sim| reached_end(sim.current_time(), sim.net().end_time))
-            {
+            let space_time = &mut self.space_time;
+            let pending = &mut self.pending;
+            let ended = self.round.with_sim(|sim| {
+                let time = sim.current_time();
+                space_time.record_step(sim);
+                if time.is_finite() && time >= 0.0 {
+                    pending.insert(time.floor() as i64, sim.deferred_total());
+                }
+                reached_end(time, sim.net().end_time)
+            });
+            if ended {
                 self.finished = true;
                 self.playing = false;
                 break;
@@ -384,9 +400,12 @@ impl WorkerCore {
     pub fn load_network(&mut self, path: &std::path::Path) -> Result<(StaticView, FrameEnvelope), String> {
         // 先在局部变量里完成解析与构造：任何一步失败都不触碰 self。
         let net = liikesim_rs::network::load_network(path)?;
+        let space_time = TimeSpaceRecorder::from_network(&net);
         let dt = self.round.with_sim(|sim| sim.dt());
         let new_sim = Simulator::new_with_config(net, dt, &self.cfg);
         self.round.replace_sim(new_sim);
+        self.space_time = space_time;
+        self.pending.clear();
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
@@ -429,6 +448,8 @@ impl WorkerCore {
     /// 清除 finished；返回新的静态视图与 seq=0 的帧（旧 epoch 帧由消费者按 epoch 丢弃）。
     pub fn reset(&mut self) -> (StaticView, FrameEnvelope) {
         self.round.reset();
+        self.space_time.clear();
+        self.pending.clear();
         self.seq = 0;
         self.epoch += 1;
         self.playing = false;
@@ -470,7 +491,13 @@ impl WorkerCore {
     ///
     /// 持 sim 守卫时嵌套取 recorder（锁序 sim → recorder，与 `SimRound` 的 I5 同序）。
     pub fn result_snapshot(&mut self) -> WorkerEvent {
-        let snapshot = self.round.with_sim(|sim| {
+        let space_time = self.space_time.snapshot();
+        let pending_series: Vec<[f64; 2]> = self
+            .pending
+            .iter()
+            .map(|(&sec, &pending)| [sec as f64, f64::from(pending)])
+            .collect();
+        let mut snapshot = self.round.with_sim(|sim| {
             self.round.with_recorder(|rec| {
                 rec.refresh_static_tables(sim);
                 crate::results::build_snapshot(
@@ -483,6 +510,8 @@ impl WorkerCore {
                 )
             })
         });
+        snapshot.space_time = space_time;
+        snapshot.pending_series = pending_series;
         WorkerEvent::ResultSnapshot(snapshot)
     }
 

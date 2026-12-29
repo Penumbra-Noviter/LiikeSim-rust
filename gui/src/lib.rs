@@ -29,6 +29,7 @@ pub mod results_panel;
 pub mod road_editor;
 pub mod signals;
 pub mod smoke;
+pub mod timespace;
 pub mod viewer_session;
 
 #[cfg(test)]

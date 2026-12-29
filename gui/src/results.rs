@@ -100,6 +100,10 @@ pub struct ResultSnapshot {
     pub intersection_delays: Vec<(i32, f32)>,
     /// 周期分析（主库 `ResultStats::cycle_analytics` 产出的分桶/聚合，GUI 只负责画图与导出）。
     pub cycle_analytics: CycleAnalytics,
+    /// 速度时空网格（GUI worker 步进累计，见 [`crate::timespace`]）。
+    pub space_time: crate::timespace::TimeSpaceGrid,
+    /// 入口积压序列（整秒桶内最后一步的待入车辆数 `[time_s, pending]`，GUI worker 步进累计）。
+    pub pending_series: Vec<[f64; 2]>,
 }
 
 /// 图表系列的统一调色板（屏显与 SVG/PNG 导出共用）。
@@ -286,6 +290,8 @@ pub fn build_snapshot(
         phase_delays: stats.phase_delay_rows(),
         intersection_delays: stats.intersection_delay_rows(),
         cycle_analytics: stats.cycle_analytics(sim_time.floor() as i32),
+        space_time: crate::timespace::TimeSpaceGrid::default(),
+        pending_series: Vec::new(),
     }
 }
 

@@ -237,6 +237,7 @@ pub fn results_panel_ui(
                 format!("断面 {} 查询异常：{}", detector.id, detector.error.as_deref().unwrap_or("")),
             );
         }
+        crate::timespace::space_time_ui(ui, snapshot);
         ui.separator();
         let mut export_cycle_clicked = false;
         let edge_label = panel.cycle_road_no().map_or_else(|| "未选".to_string(), |edge| edge.to_string());
