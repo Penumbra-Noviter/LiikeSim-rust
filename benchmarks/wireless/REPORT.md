@@ -214,3 +214,26 @@
 - 三种模式的 `action` 与 `speed_limit_kmh` 逐窗也完全相同（`action_diff_windows=0`、`speed_limit_diff_windows=0`）。因此本回合的奖励/交通差异**不是策略动作分歧造成的**：在上行动作序列一致时，唯一随无线模式改变的交通输入是 RSU 下行 VSL 广播的送达/生效时机（`ideal` 按圆内直接生效，`phy`/`phy_mac` 经传播/灵敏度/SIR 与 MAC 竞争，`OBUAppLayer` 的 apply/clear 时机不同），它改变受控车辆的实际限速，进而改变轨迹与奖励。上行观测差（`mergeMeanSpeedMs` 平均绝对差 0.723 / 0.967 m/s；`receivedBsmCount` 每窗平均差 5732 / 6512）未触发不同的反馈档位切换。
 - 边界：单场景/单种子（7/7）整回合描述；`reward_sum` 差只说明本设定下闭环差异，不归因于某一无线子机制（本批无开环/同动作进一步拆解），不据此调参、不宣称策略收益；`phy_mac` 整回合成本极高（M5c），不是训练吞吐推荐模式。
 
+## T-1180 `phy_mac` 全回合性能优化复测（2026-12-29）
+
+- 范围：只优化 `phy_mac` 热路径，不改变传播/信道/MAC/协议语义、确定性种子输出、默认 `ideal` 路径与 G1；未改 `Cargo.toml`/`Cargo.lock`。
+- 主要改动（`src/sim/wireless.rs`、`src/sim/wireless_mac*.rs`）：
+  1. `ShadowingCache` 节点名内化为整数 id + 固定 FNV 哈希（消除每次传播/噪声计算的字符串键分配）；
+  2. `compute_noise_power`/`on_rx_end`/`update_all_nav`/`perform_send_frame` 拆分借用并直接遍历活跃传输/有序节点表，避免逐事件克隆 `Vec`、重复 `nodes` 查表与重复构造 `Arc`/`String`；
+  3. `MacNode` 节点表改 FNV 哈希 + 有序 id 向量（广播/NAV 迭代顺序不变），事件 `node_id` 改 `Arc<str>`，`MacFrame.payload` 改 `Option<Arc<AppContent>>`；
+  4. 事件队列 `BTreeMap<(time, order)>` 改 `BinaryHeap`（同 `(time, order)` 总序），活跃传输维护 `active_min_end` 跳过无到期清理扫描；
+  5. 热路径小函数内联（gamma/gaussian/path_loss/doppler）、`PL(d0)` 常量缓存、节点同步时缓存 `noise_floor_mw`、载波侦听合并节点查表与 NAV 读取。
+- 复测（`m5_perf.py`，`runs/wireless_m5/perf_opt/summary.json`；优化前后同一输入/默认种子）：
+
+| 模式 | 时长(s) | 优化前墙钟(s) | 优化后墙钟(s) | 加速比 | 优化后峰值(MB) | 指标一致性 |
+|---|---:|---:|---:|---:|---:|---|
+| phy_mac | 30 | 0.307 | 0.104 | 2.94× | 5.6 | 全部相同 |
+| phy_mac | 300 | 12.262 | 3.179 | 3.86× | 8.5 | 全部相同 |
+| phy_mac | 600 | 25.931 | 6.856 | 3.78× | 11.3 | 全部相同 |
+| phy_mac | 3600 | 1256.952 | **343.210** | 3.66× | 55.5 | 全部相同 |
+| ideal | 3600 | 12.002 | 10.289 | 1.17× | 34.5 | 全部相同 |
+| phy | 3600 | 11.608 | 9.641 | 1.20× | 34.9 | 全部相同 |
+
+- 口径与限制：基线与优化后 12 格全部 `attempts/accepted/accept_rate/mean_delay/stats/bins` 完全一致；另在 30/300 s 比对 `wireless_probe` 标准输出逐行相同；300 s 同机 CPU 时间基线 `probe_head.exe` 三次 8.922/8.922/9.109 s、优化后约 3.07 s（≈2.9×）。优化前 M5c 墙钟有 M5b 并发负载（见上节），优化后 `perf_opt` 运行期间无并行构建，墙钟仅作同机量级对照、不作硬承诺。
+- 边界复评：`phy_mac` 3600 s 343.210 s 已低于预注册 600 s 边界，但仍约为 `ideal`（10.3 s）的 33 倍、`phy`（9.6 s）的 36 倍，继续定位为高成本研究模式；T-1180 目标（评估并降低全回合成本）已完成。无进一步优化承诺；如后续需要训练吞吐，应另立票并以行为/确定性护栏验收。
+

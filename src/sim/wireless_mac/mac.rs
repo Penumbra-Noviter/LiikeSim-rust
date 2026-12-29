@@ -18,12 +18,7 @@ impl WirelessMacControl {
     }
 
     /// 信道忙导致的 DIFS/退避推迟：NAV 未到期计 `defer_nav`，其余（载波/收发）计 `defer_busy`。
-    fn note_defer(&mut self, node_id: &str, time: f64) {
-        let nav_until = self
-            .nodes
-            .get(node_id)
-            .and_then(|n| n.nav_table.get(CHANNEL_ID).copied())
-            .unwrap_or(0.0);
+    fn note_defer(&mut self, nav_until: f64, time: f64) {
         if time < nav_until {
             self.channel.counters.defer_nav += 1;
         } else {
@@ -117,7 +112,8 @@ impl WirelessMacControl {
         backoff_counter: u32,
         slot_times_for_difs: f64,
     ) {
-        if self.is_channel_idle(node_id, current_time) {
+        let (idle, nav_until) = self.channel_idle_and_nav(node_id, current_time);
+        if idle {
             if slot_times_for_difs < DIFS_SECS - SLOT_TIME_SECS {
                 let next = current_time + SLOT_TIME_SECS;
                 let event = Event::MacDifs {
@@ -139,7 +135,7 @@ impl WirelessMacControl {
                 self.countdown_backoff(node_id, current_time, backoff_counter);
             }
         } else {
-            self.note_defer(node_id, current_time);
+            self.note_defer(nav_until, current_time);
             let next = current_time + SLOT_TIME_SECS;
             let event = Event::MacDifs { backoff_counter, slot_times_for_difs: 0.0 };
             self.schedule_at(node_id, event, next);
@@ -149,7 +145,8 @@ impl WirelessMacControl {
     /// `MacLayer.countdownBackoff`（`MacLayer.java:241-287`）：空闲才递减；计数为 0 时发帧，
     /// 广播立即出队并清引用，非广播安排超时任务；忙则回 `DIFS_WAIT` 保留计数。
     fn countdown_backoff(&mut self, node_id: &str, current_time: f64, backoff_counter: u32) {
-        if self.is_channel_idle(node_id, current_time) {
+        let (idle, nav_until) = self.channel_idle_and_nav(node_id, current_time);
+        if idle {
             if backoff_counter > 0 {
                 let next = current_time + SLOT_TIME_SECS;
                 self.schedule_at(
@@ -184,7 +181,7 @@ impl WirelessMacControl {
                 }
             }
         } else {
-            self.note_defer(node_id, current_time);
+            self.note_defer(nav_until, current_time);
             let next = current_time + SLOT_TIME_SECS;
             if let Some(node) = self.nodes.get_mut(node_id) {
                 node.mac_state = MacState::DifsWait;
@@ -270,13 +267,27 @@ impl WirelessMacControl {
     }
 
     /// `MacLayer.isChannelIdle`（`MacLayer.java:328-332`）：物理载波空闲 + 不在收发 + `time >= navTable`。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn is_channel_idle(&mut self, node_id: &str, time: f64) -> bool {
-        let Some(node) = self.nodes.get(node_id) else { return false };
-        let receiving = node.receiving.is_some();
-        let transmitting = node.is_transmitting;
-        let nav = node.nav_table.get(CHANNEL_ID).copied().unwrap_or(0.0);
-        let phy_idle = self.is_physical_carrier_idle_at(node_id, time) && !receiving && !transmitting;
-        phy_idle && time >= nav
+        self.channel_idle_and_nav(node_id, time).0
+    }
+
+    /// 同 [`Self::is_channel_idle`]，同时返回节点 NAV 到期时刻（调用方已读节点表，避免重复查表）。
+    fn channel_idle_and_nav(&mut self, node_id: &str, time: f64) -> (bool, f64) {
+        let Some((receiving, transmitting, nav, state)) = self.nodes.get(node_id).map(|n| {
+            (
+                n.receiving.is_some(),
+                n.is_transmitting,
+                n.nav_table.get(CHANNEL_ID).copied().unwrap_or(0.0),
+                n.state,
+            )
+        }) else {
+            return (false, 0.0);
+        };
+        let phy_idle = self.is_physical_carrier_idle_state(node_id, state, time)
+            && !receiving
+            && !transmitting;
+        (phy_idle && time >= nav, nav)
     }
 
     /// `MacLayer.onReceive`（`MacLayer.java:83-104`）：按帧类型分派。

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::channel::{AppContent, FrameType, MacFrame, NodeState, ReceiverSelector};
+use super::channel::{AppContent, FrameType, MacFrame, NodeState, ReceiverSelector, noise_floor_mw};
 use super::super::wireless::{BSM_FRAME_BITS, vsl_frame_bits};
 use super::{AppAction, BsmSnapshot, NodeKind, PhyMacStats, WirelessMacControl};
 use crate::sim::{Bsm, Simulator};
@@ -35,7 +35,7 @@ impl WirelessMacControl {
         let seq = node.sequence_counter;
         node.sequence_counter = node.sequence_counter.wrapping_add(1);
         let mut frame = MacFrame::new(FrameType::Data, node_id, receiver, size_bits, seq);
-        frame.payload = payload;
+        frame.payload = payload.map(std::sync::Arc::new);
         node.pending_data.push_back(frame);
         self.channel.counters.enqueued += 1;
         Some(seq)
@@ -103,9 +103,10 @@ impl WirelessMacControl {
         }
         node.seen_packets.insert(frame.sender_id.clone(), frame.sequence);
         let kind = node.kind;
-        let Some(payload) = frame.payload.clone() else { return };
+        let Some(payload) = frame.payload.as_deref() else { return };
         match (kind, payload) {
-            (NodeKind::Rsu, AppContent::Bsm(mut bsm)) => {
+            (NodeKind::Rsu, AppContent::Bsm(bsm)) => {
+                let mut bsm = bsm.clone();
                 bsm.receive_time = time;
                 self.channel.counters.rx_delivered_rsu_bsm += 1;
                 self.app_actions.push(AppAction::DeliverBsm(bsm));
@@ -114,7 +115,7 @@ impl WirelessMacControl {
                 self.channel.counters.rx_delivered_obu_vsl += 1;
                 self.app_actions.push(AppAction::DeliverVsl {
                     vehicle_id: node_id.to_string(),
-                    limit_kmh,
+                    limit_kmh: *limit_kmh,
                 });
             }
             _ => {}
@@ -147,6 +148,7 @@ impl Simulator {
                     let (x, y) = sample.x_y();
                     let heading = sample.heading_radian();
                     let speed = sample.vehicle.speed;
+                    let obu_radio = sample.vehicle.params.obu_radio;
                     states.push((
                         id.clone(),
                         NodeState {
@@ -154,7 +156,8 @@ impl Simulator {
                             y,
                             vx: speed * heading.cos(),
                             vy: speed * heading.sin(),
-                            radio: sample.vehicle.params.obu_radio,
+                            radio: obu_radio,
+                            noise_floor_mw: noise_floor_mw(obu_radio.noise_floor_dbm),
                         },
                     ));
                 }
@@ -168,6 +171,7 @@ impl Simulator {
                             vx: 0.0,
                             vy: 0.0,
                             radio: rsu.radio,
+                            noise_floor_mw: noise_floor_mw(rsu.radio.noise_floor_dbm),
                         },
                     ));
                 }

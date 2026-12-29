@@ -51,7 +51,8 @@
 //! 接收方是 OBU（车辆退出即丢弃，RSU 停用不撤回已在途消息，同 Java 只检查 receiver 的
 //! `isAlive`）。发送前已移除的车自然不产生事件。
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{Bsm, Simulator};
 use crate::network::RadioConfig;
@@ -171,15 +172,49 @@ struct ShadowEntry {
     shadow_db: f64,
 }
 
+/// 固定种子的 FNV-1a 哈希器（仅用于内部节点/阴影索引；不迭代输出，故对确定性无影响）。
+pub(super) struct FnvHasher(u64);
+
+impl Default for FnvHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+type FnvBuild = BuildHasherDefault<FnvHasher>;
+
+/// 阴影缓存内部键：节点名先内化为整数 id，避免每次命中都分配两段字符串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum ShadowKeyId {
+    Single(u32),
+    Pair(u32, u32),
+}
+
 /// 无线电阴影缓存（`ShadowingModel.doCalculate`）：键由调用方给出（M2 单 RSU 上行按车辆；
 /// M3 按无序节点对），命中且双方位置在 `1e-6` 内复用，否则抽 `N(0, sigma)` 并覆盖。
 #[derive(Default)]
 pub(super) struct ShadowingCache {
-    entries: BTreeMap<ShadowKey, ShadowEntry>,
+    entries: HashMap<ShadowKeyId, ShadowEntry, FnvBuild>,
+    ids: HashMap<String, u32, FnvBuild>,
+    next_id: u32,
 }
 
 impl ShadowingCache {
     /// 无序节点对的规范键（字典序）。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn pair_key(a: &str, b: &str) -> ShadowKey {
         if a <= b {
             ShadowKey::Pair(a.to_string(), b.to_string())
@@ -189,14 +224,21 @@ impl ShadowingCache {
     }
 
     /// M2 单 RSU 上行的特化键：只按发送车 id。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn single_key(id: &str) -> ShadowKey {
         ShadowKey::Single(id.to_string())
     }
 
-    /// 取缓存值或抽新阴影；`rng` 消费顺序与 M2/M3 原有实现一致。
-    pub(super) fn shadow_db(
+    fn intern(&mut self, id: &str) -> u32 {
+        let value = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.ids.insert(id.to_string(), value);
+        value
+    }
+
+    fn sample_current(
         &mut self,
-        key: ShadowKey,
+        key: ShadowKeyId,
         sender: (f64, f64),
         receiver: (f64, f64),
         rng: &mut u64,
@@ -214,6 +256,56 @@ impl ShadowingCache {
         let shadow_db = wireless_gaussian(rng) * SHADOWING_SIGMA_DB;
         self.entries.insert(key, ShadowEntry { sx, sy, rx, ry, shadow_db });
         shadow_db
+    }
+
+    /// 无序节点对的阴影 dB：命中且位置未变不抽 RNG，否则抽 `N(0, sigma)` 覆盖。
+    pub(super) fn shadow_db_pair(
+        &mut self,
+        a: &str,
+        b: &str,
+        sender: (f64, f64),
+        receiver: (f64, f64),
+        rng: &mut u64,
+    ) -> f64 {
+        let key = match (self.ids.get(a).copied(), self.ids.get(b).copied()) {
+            (Some(x), Some(y)) => ShadowKeyId::Pair(x.min(y), x.max(y)),
+            (a_id, b_id) => {
+                let x = a_id.unwrap_or_else(|| self.intern(a));
+                let y = b_id.unwrap_or_else(|| self.intern(b));
+                ShadowKeyId::Pair(x.min(y), x.max(y))
+            }
+        };
+        self.sample_current(key, sender, receiver, rng)
+    }
+
+    /// M2 单 RSU 上行的单节点阴影 dB。
+    pub(super) fn shadow_db_single(
+        &mut self,
+        id: &str,
+        sender: (f64, f64),
+        receiver: (f64, f64),
+        rng: &mut u64,
+    ) -> f64 {
+        let key = match self.ids.get(id).copied() {
+            Some(x) => ShadowKeyId::Single(x),
+            None => ShadowKeyId::Single(self.intern(id)),
+        };
+        self.sample_current(key, sender, receiver, rng)
+    }
+
+    /// 取缓存值或抽新阴影；`rng` 消费顺序与 M2/M3 原有实现一致（测试/兼容入口）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn shadow_db(
+        &mut self,
+        key: ShadowKey,
+        sender: (f64, f64),
+        receiver: (f64, f64),
+        rng: &mut u64,
+    ) -> f64 {
+        match key {
+            ShadowKey::Single(id) => self.shadow_db_single(&id, sender, receiver, rng),
+            ShadowKey::Pair(a, b) => self.shadow_db_pair(&a, &b, sender, receiver, rng),
+        }
     }
 }
 
@@ -266,8 +358,7 @@ impl WirelessControl {
     /// 阴影 dB：命中并位置相同（`1e-6` 容差，同 `ShadowingModel.java:64-70`）⇒ 复用；
     /// 否则抽 `N(0, 4)` 并写缓存。位置键取发送车自身坐标 + RSU 坐标（单 RSU 上行特化）。
     fn shadow_db(&mut self, vehicle_id: &str, pos: (f64, f64), rsu: (f64, f64)) -> f64 {
-        let key = ShadowingCache::single_key(vehicle_id);
-        self.shadow_cache.shadow_db(key, pos, rsu, &mut self.rng)
+        self.shadow_cache.shadow_db_single(vehicle_id, pos, rsu, &mut self.rng)
     }
 
     /// 公共传播/收包判决链（上行 BSM 与下行 VSL 共用）：返回到达时刻；未通过门限返回 `None`。
@@ -489,11 +580,13 @@ pub(super) fn close_enough(a: f64, b: f64) -> bool {
 
 /// 独立无线随机流上的单位均匀数 `(0, 1]`（`1 - lcg`，避免 `ln(0)`）。
 /// M2 的 `WirelessControl` 与 M3 的 `WirelessMacControl` 共用同一抽样原语（各自持独立 `state`）。
+#[inline]
 pub(super) fn wireless_unit(state: &mut u64) -> f64 {
     1.0 - super::lcg(state)
 }
 
 /// 独立无线随机流上的标准正态（Box-Muller，每次消费 2 个均匀数、不缓存）。
+#[inline]
 pub(super) fn wireless_gaussian(state: &mut u64) -> f64 {
     let u1 = wireless_unit(state);
     let u2 = super::lcg(state);
@@ -501,6 +594,7 @@ pub(super) fn wireless_gaussian(state: &mut u64) -> f64 {
 }
 
 /// 独立无线随机流上的 `Gamma(shape, scale)`（照 `NakagamiModel.java:41-72` 的 `sampleGamma` 算法）。
+#[inline]
 pub(super) fn wireless_sample_gamma(state: &mut u64, shape: f64, scale: f64) -> f64 {
     if shape < 1.0 {
         let c = 1.0 / shape;
@@ -549,6 +643,7 @@ pub(super) fn vsl_frame_bits(limit_kmh: f64) -> f64 {
 
 /// 路径损耗（dB）：`PL_d0 + 10n·log10(d/d0)`；`d == 0` 时 `log10(0) = -inf`（与 Java 同：
 /// 功率 `+inf` 过门限；不 panic、不伪造有限值）。
+#[inline]
 pub(super) fn path_loss_db(d: f64, freq_hz: f64, d0: f64, n: f64) -> f64 {
     let pl_d0 = 20.0 * d0.log10() + 20.0 * freq_hz.log10() - 147.55;
     pl_d0 + 10.0 * n * (d / d0).log10()
@@ -576,9 +671,14 @@ pub(super) fn radial_speed_xy(x: f64, y: f64, vx: f64, vy: f64, rsu: (f64, f64))
     (vx * (x - rsu.0) + vy * (y - rsu.1)) / d
 }
 
-/// Doppler 噪声（mW）；照 `PhyLayer.estimateDopplerNoisePower`（`PhyLayer.java:98-113`）：
+/// Doppler 噪声（mW，已知噪声底 mW 版本）；照 `PhyLayer.estimateDopplerNoisePower`（`PhyLayer.java:98-113`）：
 /// `|v_radial| < 1e-9 ⇒ 0`；`noise_dB = 2·log10(1 + 0.02·2·dopplerHz)`；上限 `noiseFloor_mW×100`。
-pub(super) fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm: f64) -> f64 {
+#[inline]
+pub(super) fn doppler_noise_mw_with_floor(
+    radial_speed: f64,
+    freq_hz: f64,
+    floor_mw: f64,
+) -> f64 {
     if radial_speed.abs() < 1.0e-9 {
         return 0.0;
     }
@@ -586,8 +686,15 @@ pub(super) fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm:
     let spread = 2.0 * doppler_hz;
     let noise_db = DOPPLER_NOISE_SLOPE * (1.0 + DOPPLER_NOISE_SCALE * spread).log10();
     let noise_mw = 10f64.powf(noise_db / 10.0);
-    let floor_mw = 10f64.powf(noise_floor_dbm / 10.0);
     noise_mw.min(floor_mw * DOPPLER_NOISE_MAX_FACTOR)
+}
+
+/// Doppler 噪声（mW）；照 `PhyLayer.estimateDopplerNoisePower`（`PhyLayer.java:98-113`）：
+/// `|v_radial| < 1e-9 ⇒ 0`；`noise_dB = 2·log10(1 + 0.02·2·dopplerHz)`；上限 `noiseFloor_mW×100`。
+#[inline]
+pub(super) fn doppler_noise_mw(radial_speed: f64, freq_hz: f64, noise_floor_dbm: f64) -> f64 {
+    let floor_mw = 10f64.powf(noise_floor_dbm / 10.0);
+    doppler_noise_mw_with_floor(radial_speed, freq_hz, floor_mw)
 }
 
 #[cfg(test)]

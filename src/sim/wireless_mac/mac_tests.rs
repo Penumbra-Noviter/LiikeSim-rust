@@ -13,7 +13,7 @@
             if predicate(c) {
                 return true;
             }
-            let Some(next) = c.events.first_key_value().map(|(&(t, _), _)| t.0) else {
+            let Some(next) = c.events.peek().map(|e| e.time.0) else {
                 return predicate(c);
             };
             c.advance_to(next + 1e-12, 0.0);
@@ -111,7 +111,10 @@
     }
 
     fn state(x: f64, y: f64, radio: RadioConfig) -> NodeState {
-        NodeState { x, y, vx: 0.0, vy: 0.0, radio }
+        NodeState {
+            x, y, vx: 0.0, vy: 0.0, radio,
+            noise_floor_mw: super::channel::noise_floor_mw(radio.noise_floor_dbm),
+        }
     }
 
     fn control_with(nodes: &[(&str, NodeKind, NodeState)], seed: u64) -> WirelessMacControl {
@@ -174,7 +177,7 @@
         c.tick_mac("A", 0.0);
         let counter = c
             .events
-            .values()
+            .iter()
             .find_map(|e| match &e.event {
                 Event::MacDifs { backoff_counter, .. } => Some(*backoff_counter),
                 _ => None,
@@ -256,7 +259,7 @@
         c.tick_mac("A", 0.0);
         let counter = c
             .events
-            .values()
+            .iter()
             .find_map(|e| match &e.event {
                 Event::MacDifs { backoff_counter, .. } => Some(*backoff_counter),
                 _ => None,

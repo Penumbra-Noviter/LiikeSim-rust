@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use super::super::wireless::{
     CARRIER_FREQUENCY_HZ, NAKAGAMI_M, NAKAGAMI_OMEGA, PATH_LOSS_D0, PATH_LOSS_EXPONENT,
-    SPEED_OF_LIGHT_MPS, ShadowingCache, doppler_noise_mw, path_loss_db, wireless_sample_gamma,
+    SPEED_OF_LIGHT_MPS, ShadowingCache, doppler_noise_mw_with_floor, wireless_sample_gamma,
 };
 use super::{Event, EventTime, ScheduledEvent, WirelessMacControl};
 use crate::network::RadioConfig;
@@ -62,6 +62,12 @@ pub(super) const ACK_BITS: f64 = 896.0;
 /// `Phy80211p.getCtsSizeBits()`（`Phy80211p.java:33-36`）。
 pub(super) const CTS_BITS: f64 = 896.0;
 
+/// 噪声底 dBm → mW（`dBmToMilliWatt`）：节点同步时算一次。
+#[inline]
+pub(super) fn noise_floor_mw(noise_floor_dbm: f64) -> f64 {
+    10f64.powf(noise_floor_dbm / 10.0)
+}
+
 /// 节点无线电/位置快照（每交通步同步一次；Java `computeRxPower` 读 `Node.getX/getY/getVx/getVy`
 /// 与 `PhyLayer` 的无线电参数）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,11 +82,21 @@ pub(in crate::sim) struct NodeState {
     pub(super) vy: f64,
     /// 本节点无线电配置（OBU：`VehicleType.obu_radio`；RSU：`Rsu.radio`）。
     pub(super) radio: RadioConfig,
+    /// `radio.noise_floor_dbm` 折算的 mW（与 `10f64.powf(noise_floor_dbm/10.0)` 同值，只算一次）。
+    pub(super) noise_floor_mw: f64,
 }
 
 impl Default for NodeState {
     fn default() -> Self {
-        Self { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, radio: RadioConfig::default() }
+        let radio = RadioConfig::default();
+        Self {
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            radio,
+            noise_floor_mw: noise_floor_mw(radio.noise_floor_dbm),
+        }
     }
 }
 
@@ -142,7 +158,8 @@ pub(in crate::sim) struct MacFrame {
     /// `MacFrame.setDuration`（固定 6e6 bps 口径）算出的 NAV 占用时长（秒）。
     pub(super) duration: f64,
     /// 应用层载荷（数据帧 BSM/VSL；控制帧与测试直入队帧为 `None`）。
-    pub(super) payload: Option<AppContent>,
+    /// 共享 `Arc`：事件/在途传输/接收记录只克隆指针，避免每次调度深拷贝 BSM。
+    pub(super) payload: Option<Arc<AppContent>>,
 }
 
 /// 身份比较只比协议字段（类型/发送者/接收者/长度/序号）；`duration` 由前五项派生，
@@ -253,7 +270,6 @@ impl PhyMacCounters {
 }
 
 /// 共享信道状态（`Simulator.wireless_mac.channel`；非 `PhyMac` 恒空）。
-#[derive(Default)]
 pub(super) struct ChannelState {
     /// 活跃传输：`tx_id → ActiveTx`（BTreeMap 按 id 升序 = 加入顺序，确定性）。
     pub(super) active: BTreeMap<u64, Arc<ActiveTx>>,
@@ -263,6 +279,20 @@ pub(super) struct ChannelState {
     shadow_cache: ShadowingCache,
     /// 失败原因 / 成功 / 发送计数。
     pub(super) counters: PhyMacCounters,
+    /// 活跃传输中最小的 `end_time`；`INFINITY` = 空。用于跳过无到期传输的 cleanup 扫描。
+    active_min_end: f64,
+}
+
+impl Default for ChannelState {
+    fn default() -> Self {
+        Self {
+            active: BTreeMap::new(),
+            next_tx_id: 0,
+            shadow_cache: ShadowingCache::default(),
+            counters: PhyMacCounters::default(),
+            active_min_end: f64::INFINITY,
+        }
+    }
 }
 
 /// 一条成功交付给 MAC 的接收记录（观察面；应用交付消费）。
@@ -280,6 +310,45 @@ pub(in crate::sim) struct DeliveredRx {
 /// 节点间距离（`Node.distanceTo`，`Node.java:17-19`）。
 fn distance(a: NodeState, b: NodeState) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// `node_state_or` 的拆分借用版本（不借整个 `WirelessMacControl`）。
+fn node_state_or_split(nodes: &super::NodeMap, id: &str, fallback: NodeState) -> NodeState {
+    nodes.get(id).map(|n| n.state).unwrap_or(fallback)
+}
+
+/// `path_loss_db` 的热路径同式版本：`PL(d0)` 的常量部分只算一次，其余逐位同表达式。
+#[inline]
+fn path_loss_fast(d: f64) -> f64 {
+    use std::sync::OnceLock;
+    static PL_D0_DB: OnceLock<f64> = OnceLock::new();
+    let pl_d0 = *PL_D0_DB.get_or_init(|| {
+        20.0 * PATH_LOSS_D0.log10() + 20.0 * CARRIER_FREQUENCY_HZ.log10() - 147.55
+    });
+    pl_d0 + 10.0 * PATH_LOSS_EXPONENT * (d / PATH_LOSS_D0).log10()
+}
+
+/// 传播/收包判决链（`PropagationManager.computeRxPower`）：LogDistance → Shadowing → Nakagami。
+/// 调用方传入已取到的收发状态，避免在噪声/干扰扫描的每对节点上重复查表。
+/// 消费顺序固定：路径损耗（确定性）→ 阴影（缓存未命中才抽）→ Nakagami（每次抽）。
+#[allow(clippy::too_many_arguments)]
+fn rx_power_from_states(
+    sender: NodeState,
+    receiver: NodeState,
+    sender_id: &str,
+    receiver_id: &str,
+    tx_power_dbm: f64,
+    rng: &mut u64,
+    shadow_cache: &mut ShadowingCache,
+) -> f64 {
+    let d = distance(sender, receiver);
+    let path_loss = path_loss_fast(d);
+    let shadow = shadow_cache.shadow_db_pair(
+        sender_id, receiver_id, (sender.x, sender.y), (receiver.x, receiver.y), rng,
+    );
+    let gain = wireless_sample_gamma(rng, NAKAGAMI_M, NAKAGAMI_OMEGA / NAKAGAMI_M);
+    let fading_db = 10.0 * gain.log10();
+    tx_power_dbm - path_loss + shadow + fading_db
 }
 
 /// `PhyLayer.estimateDopplerNoisePower` 的径向速度：`this.ownerNode.relativeSpeedTo(tx.sender)`
@@ -344,6 +413,9 @@ impl WirelessMacControl {
             sender_state,
         });
         self.channel.active.insert(tx_id, Arc::clone(&tx));
+        if send_end_time < self.channel.active_min_end {
+            self.channel.active_min_end = send_end_time;
+        }
         self.channel.counters.tx_started += 1;
         // `updateAllNAV(tx, sendTime)` 在 `isTransmitting` 置位之前（PhyLayer.java:209）。
         self.update_all_nav(&tx, send_time);
@@ -352,27 +424,50 @@ impl WirelessMacControl {
         }
         self.schedule_at(sender_id, Event::TxEnd { frame: frame.clone() }, send_end_time);
         // 接收者：广播 = 除发送者外全部当前节点；单播 = 目标节点，不在注册表则不发（`PhyLayer.java:169-171`）。
-        let receivers: Vec<String> = match &frame.receiver {
-            ReceiverSelector::Broadcast => self
-                .nodes
-                .keys()
-                .filter(|id| id.as_str() != sender_id)
-                .cloned()
-                .collect(),
-            ReceiverSelector::Unicast(target) => {
-                if self.nodes.contains_key(target) { vec![target.clone()] } else { Vec::new() }
+        {
+            let WirelessMacControl { nodes, node_order, events, next_order, .. } = self;
+            match &frame.receiver {
+                ReceiverSelector::Broadcast => {
+                    for recv_id in node_order.iter() {
+                        if recv_id.as_ref() == sender_id {
+                            continue;
+                        }
+                        let Some(node) = nodes.get(recv_id) else { continue };
+                        let recv_state = node.state;
+                        let generation = node.generation;
+                        let prop_delay = distance(sender_state, recv_state) / SPEED_OF_LIGHT_MPS;
+                        let receive_start = send_time + prop_delay;
+                        let receive_end = receive_start + transmission_delay;
+                        let order = *next_order;
+                        *next_order += 1;
+                        events.push(ScheduledEvent {
+                            time: EventTime(receive_start),
+                            order,
+                            node_id: Arc::clone(recv_id),
+                            generation,
+                            event: Event::RxStart { tx: Arc::clone(&tx), receive_end },
+                        });
+                    }
+                }
+                ReceiverSelector::Unicast(target) => {
+                    if let Some((key, node)) = nodes.get_key_value(target.as_str()) {
+                        let recv_state = node.state;
+                        let generation = node.generation;
+                        let prop_delay = distance(sender_state, recv_state) / SPEED_OF_LIGHT_MPS;
+                        let receive_start = send_time + prop_delay;
+                        let receive_end = receive_start + transmission_delay;
+                        let order = *next_order;
+                        *next_order += 1;
+                        events.push(ScheduledEvent {
+                            time: EventTime(receive_start),
+                            order,
+                            node_id: Arc::clone(key),
+                            generation,
+                            event: Event::RxStart { tx: Arc::clone(&tx), receive_end },
+                        });
+                    }
+                }
             }
-        };
-        for recv_id in receivers {
-            let Some(recv_state) = self.nodes.get(&recv_id).map(|n| n.state) else { continue };
-            let prop_delay = distance(sender_state, recv_state) / SPEED_OF_LIGHT_MPS;
-            let receive_start = send_time + prop_delay;
-            let receive_end = receive_start + transmission_delay;
-            self.schedule_at(
-                &recv_id,
-                Event::RxStart { tx: Arc::clone(&tx), receive_end },
-                receive_start,
-            );
         }
     }
 
@@ -380,50 +475,39 @@ impl WirelessMacControl {
     /// 节点在 `sendTime + propDelay` 写 `navTable[channel] = max(old, receiveTime + frame.duration)`。
     fn update_all_nav(&mut self, tx: &Arc<ActiveTx>, send_time: f64) {
         let sender_state = self.node_state_or(&tx.sender_id, tx.sender_state);
-        let targets: Vec<(String, u64, NodeState)> = self
-            .nodes
-            .iter()
-            .filter(|(id, _)| id.as_str() != tx.sender_id)
-            .map(|(id, node)| (id.clone(), node.generation, node.state))
-            .collect();
-        for (id, generation, state) in targets {
-            let rx_power = self.compute_rx_power(tx.tx_power_snapshot, tx, &id);
+        let WirelessMacControl { nodes, node_order, rng, channel, events, next_order, .. } = self;
+        let ChannelState { shadow_cache, .. } = channel;
+        for id in node_order.iter() {
+            if id.as_ref() == tx.sender_id {
+                continue;
+            }
+            let Some(node) = nodes.get(id) else { continue };
+            let state = node.state;
+            let generation = node.generation;
+            let rx_power = rx_power_from_states(
+                sender_state, state, tx.sender_id.as_str(), id.as_ref(),
+                tx.tx_power_snapshot, rng, shadow_cache,
+            );
             if !(rx_power >= state.radio.sensitivity_dbm) {
                 continue;
             }
             let receive_time = send_time + distance(sender_state, state) / SPEED_OF_LIGHT_MPS;
             let until = receive_time + tx.frame.duration;
-            let order = self.next_order;
-            self.next_order += 1;
-            self.events.insert(
-                (EventTime(receive_time), order),
-                ScheduledEvent {
-                    node_id: id,
-                    generation,
-                    event: Event::NavUpdate { until },
-                },
-            );
+            let order = *next_order;
+            *next_order += 1;
+            events.push(ScheduledEvent {
+                time: EventTime(receive_time),
+                order,
+                node_id: Arc::clone(id),
+                generation,
+                event: Event::NavUpdate { until },
+            });
         }
-    }
-
-    /// 传播/收包判决链（`PropagationManager.computeRxPower`）：LogDistance → Shadowing → Nakagami。
-    /// 消费顺序固定：路径损耗（确定性）→ 阴影（缓存未命中才抽）→ Nakagami（每次抽）。
-    /// 接收者不在注册表 ⇒ 返回 `-inf`（永不通过门限）。
-    fn compute_rx_power(&mut self, tx_power_dbm: f64, tx: &ActiveTx, receiver_id: &str) -> f64 {
-        let Some(receiver) = self.nodes.get(receiver_id).map(|n| n.state) else {
-            return f64::NEG_INFINITY;
-        };
-        let sender = self.node_state_or(&tx.sender_id, tx.sender_state);
-        let d = distance(sender, receiver);
-        let path_loss = path_loss_db(d, CARRIER_FREQUENCY_HZ, PATH_LOSS_D0, PATH_LOSS_EXPONENT);
-        let shadow = self.shadow_db(&tx.sender_id, receiver_id, sender, receiver);
-        let gain = wireless_sample_gamma(&mut self.rng, NAKAGAMI_M, NAKAGAMI_OMEGA / NAKAGAMI_M);
-        let fading_db = 10.0 * gain.log10();
-        tx_power_dbm - path_loss + shadow + fading_db
     }
 
     /// 阴影 dB（`ShadowingModel.doCalculate`，`:29-43`）：无序节点对 key，`samePosition` = 双方坐标
     /// 各差 `<1e-6` 才复用；否则抽 `N(0, sigma)` 并覆盖缓存。
+    #[cfg_attr(not(test), allow(dead_code))]
     fn shadow_db(
         &mut self,
         sender_id: &str,
@@ -431,18 +515,17 @@ impl WirelessMacControl {
         sender: NodeState,
         receiver: NodeState,
     ) -> f64 {
-        let key = ShadowingCache::pair_key(sender_id, receiver_id);
-        self.channel.shadow_cache.shadow_db(
-            key, (sender.x, sender.y), (receiver.x, receiver.y), &mut self.rng,
+        self.channel.shadow_cache.shadow_db_pair(
+            sender_id, receiver_id, (sender.x, sender.y), (receiver.x, receiver.y), &mut self.rng,
         )
     }
 
     /// `PhyLayer.onRxStart`（`:55-68`）：在 `receive_start` 事件（事件时刻）执行。
     pub(super) fn on_rx_start(&mut self, receiver_id: &str, tx: Arc<ActiveTx>, receive_end: f64) {
-        let Some((generation, receiving, state)) = self
+        let Some((receiver_key, generation, receiving, state)) = self
             .nodes
-            .get(receiver_id)
-            .map(|n| (n.generation, n.receiving, n.state))
+            .get_key_value(receiver_id)
+            .map(|(key, n)| (Arc::clone(key), n.generation, n.receiving, n.state))
         else {
             return;
         };
@@ -450,7 +533,14 @@ impl WirelessMacControl {
             self.channel.counters.rx_busy += 1;
             return;
         }
-        let rx_power = self.compute_rx_power(tx.tx_power_snapshot, &tx, receiver_id);
+        let rx_power = {
+            let WirelessMacControl { nodes, rng, channel, .. } = self;
+            let sender = node_state_or_split(nodes, tx.sender_id.as_str(), tx.sender_state);
+            rx_power_from_states(
+                sender, state, tx.sender_id.as_str(), receiver_id, tx.tx_power_snapshot,
+                rng, &mut channel.shadow_cache,
+            )
+        };
         if rx_power < state.radio.sensitivity_dbm {
             self.channel.counters.rx_below_sensitivity += 1;
             return;
@@ -460,14 +550,13 @@ impl WirelessMacControl {
         }
         let order = self.next_order;
         self.next_order += 1;
-        self.events.insert(
-            (EventTime(receive_end), order),
-            ScheduledEvent {
-                node_id: receiver_id.to_string(),
-                generation,
-                event: Event::RxEnd { tx, rx_power },
-            },
-        );
+        self.events.push(ScheduledEvent {
+            time: EventTime(receive_end),
+            order,
+            node_id: receiver_key,
+            generation,
+            event: Event::RxEnd { tx, rx_power },
+        });
     }
 
     /// `PhyLayer.onRxEnd`（`:70-88`）：干扰 = `noiseFloor_mW` + 重叠且 `dist <= interferenceRange` 的
@@ -483,32 +572,40 @@ impl WirelessMacControl {
         let Some(receiver) = self.nodes.get(receiver_id).map(|n| n.state) else { return };
         let sender_state = self.node_state_or(&tx.sender_id, tx.sender_state);
         let radio = receiver.radio;
-        let mut interference_mw = 10f64.powf(radio.noise_floor_dbm / 10.0);
-        let active: Vec<Arc<ActiveTx>> = self.channel.active.values().cloned().collect();
-        for other in active {
-            if other.id == tx.id || other.channel != tx.channel {
-                continue;
+        let mut interference_mw = receiver.noise_floor_mw;
+        {
+            let WirelessMacControl { nodes, rng, channel, .. } = self;
+            let ChannelState { active, shadow_cache, .. } = channel;
+            for other in active.values() {
+                if other.id == tx.id || other.channel != tx.channel {
+                    continue;
+                }
+                let other_sender = node_state_or_split(nodes, other.sender_id.as_str(), other.sender_state);
+                let other_dist = distance(other_sender, receiver);
+                let prop_delay = other_dist / SPEED_OF_LIGHT_MPS;
+                // `Channel.java:59`：transmissionDelay 用**接收者**的 phyRate。
+                let transmission_delay = other.frame_bits / radio.phy_rate_bps;
+                let receive_start = other.start_time + prop_delay;
+                let receive_end = receive_start + transmission_delay;
+                // 与目标**发送窗口** `[tx.start_time, tx.end_time]` 闭区间重叠。
+                if !(receive_start <= tx.end_time && tx.start_time <= receive_end) {
+                    continue;
+                }
+                // `PhyLayer.java:74`：`other.sender.distanceTo(owner) > interferenceRange` 才跳过（相等仍计）。
+                if other_dist > radio.interference_distance_m {
+                    continue;
+                }
+                let other_rx = rx_power_from_states(
+                    other_sender, receiver, other.sender_id.as_str(), receiver_id,
+                    other.tx_power_snapshot, rng, shadow_cache,
+                );
+                interference_mw += 10f64.powf(other_rx / 10.0);
             }
-            let other_sender = self.node_state_or(&other.sender_id, other.sender_state);
-            let other_dist = distance(other_sender, receiver);
-            let prop_delay = other_dist / SPEED_OF_LIGHT_MPS;
-            // `Channel.java:59`：transmissionDelay 用**接收者**的 phyRate。
-            let transmission_delay = other.frame_bits / radio.phy_rate_bps;
-            let receive_start = other.start_time + prop_delay;
-            let receive_end = receive_start + transmission_delay;
-            // 与目标**发送窗口** `[tx.start_time, tx.end_time]` 闭区间重叠。
-            if !(receive_start <= tx.end_time && tx.start_time <= receive_end) {
-                continue;
-            }
-            // `PhyLayer.java:74`：`other.sender.distanceTo(owner) > interferenceRange` 才跳过（相等仍计）。
-            if other_dist > radio.interference_distance_m {
-                continue;
-            }
-            let other_rx = self.compute_rx_power(other.tx_power_snapshot, &other, receiver_id);
-            interference_mw += 10f64.powf(other_rx / 10.0);
         }
         let radial = relative_speed_to(receiver, sender_state);
-        interference_mw += doppler_noise_mw(radial, CARRIER_FREQUENCY_HZ, radio.noise_floor_dbm);
+        interference_mw += doppler_noise_mw_with_floor(
+            radial, CARRIER_FREQUENCY_HZ, receiver.noise_floor_mw,
+        );
         let interference_dbm = 10.0 * interference_mw.log10();
         let sir_db = rx_power - interference_dbm;
         if sir_db >= radio.min_sir_db {
@@ -561,46 +658,78 @@ impl WirelessMacControl {
 
     /// `Channel.cleanup`（`Channel.java:29-31`）：移除 `end_time < now` 的活跃传输。
     pub(super) fn cleanup_channel(&mut self, now: f64) {
+        if !(self.channel.active_min_end < now) {
+            return;
+        }
         self.channel.active.retain(|_, tx| !(tx.end_time < now));
+        self.channel.active_min_end = self
+            .channel
+            .active
+            .values()
+            .map(|tx| tx.end_time)
+            .fold(f64::INFINITY, f64::min);
     }
 
     /// `PhyLayer.computeNoisePower`（`:133-140`）：`noiseFloor_mW` + 干扰距离内（严格 `<`，`:47`）且
     /// 时刻 `[time, time+prop]` 被覆盖的活跃传输的 `computeRxPower`（发送者**当前** txPower）之和，返回 dBm。
+    #[cfg_attr(not(test), allow(dead_code))]
     fn compute_noise_power(&mut self, receiver_id: &str, time: f64) -> f64 {
         let Some(receiver) = self.nodes.get(receiver_id).map(|n| n.state) else {
             return f64::NAN;
         };
+        self.compute_noise_power_state(receiver_id, receiver, time)
+    }
+
+    /// 噪声功率（调用方已取得接收节点状态，避免在逐 slot 载波侦听中重复查表）。
+    fn compute_noise_power_state(&mut self, receiver_id: &str, receiver: NodeState, time: f64) -> f64 {
         let radio = receiver.radio;
-        let mut result_mw = 10f64.powf(radio.noise_floor_dbm / 10.0);
-        let active: Vec<Arc<ActiveTx>> = self.channel.active.values().cloned().collect();
-        for other in active {
-            if other.channel != CHANNEL_ID {
-                continue;
+        let mut result_mw = receiver.noise_floor_mw;
+        {
+            let WirelessMacControl { nodes, rng, channel, .. } = self;
+            let ChannelState { active, shadow_cache, .. } = channel;
+            for other in active.values() {
+                if other.channel != CHANNEL_ID {
+                    continue;
+                }
+                let sender_node = nodes.get(other.sender_id.as_str());
+                let sender = sender_node.map(|n| n.state).unwrap_or(other.sender_state);
+                let dist = distance(sender, receiver);
+                if !(dist < radio.interference_distance_m) {
+                    continue;
+                }
+                let prop_delay = dist / SPEED_OF_LIGHT_MPS;
+                if !(other.start_time + prop_delay <= time && other.end_time >= time + prop_delay) {
+                    continue;
+                }
+                let current_tx_power = sender_node
+                    .map(|n| n.state.radio.tx_power_dbm)
+                    .unwrap_or(other.tx_power_snapshot);
+                let other_rx = rx_power_from_states(
+                    sender, receiver, other.sender_id.as_str(), receiver_id,
+                    current_tx_power, rng, shadow_cache,
+                );
+                result_mw += 10f64.powf(other_rx / 10.0);
             }
-            let sender = self.node_state_or(&other.sender_id, other.sender_state);
-            let dist = distance(sender, receiver);
-            if !(dist < radio.interference_distance_m) {
-                continue;
-            }
-            let prop_delay = dist / SPEED_OF_LIGHT_MPS;
-            if !(other.start_time + prop_delay <= time && other.end_time >= time + prop_delay) {
-                continue;
-            }
-            let current_tx_power = self
-                .nodes
-                .get(&other.sender_id)
-                .map(|n| n.state.radio.tx_power_dbm)
-                .unwrap_or(other.tx_power_snapshot);
-            let other_rx = self.compute_rx_power(current_tx_power, &other, receiver_id);
-            result_mw += 10f64.powf(other_rx / 10.0);
         }
         10.0 * result_mw.log10()
     }
 
     /// `PhyLayer.isPhysicalCarrierIdleAt`（`:119-121`）：`computeNoisePower(...) < energyDetectionThreshold`。
     /// 门限按 LiikeSim 实际构造取 [`ENERGY_DETECTION_THRESHOLD_DBM`]（0.0 dBm，非 config 的 -85）。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn is_physical_carrier_idle_at(&mut self, receiver_id: &str, time: f64) -> bool {
         self.compute_noise_power(receiver_id, time) < ENERGY_DETECTION_THRESHOLD_DBM
+    }
+
+    /// 已持有接收节点状态时的物理载波侦听（与 `is_physical_carrier_idle_at` 同判据）。
+    pub(super) fn is_physical_carrier_idle_state(
+        &mut self,
+        receiver_id: &str,
+        receiver: NodeState,
+        time: f64,
+    ) -> bool {
+        self.compute_noise_power_state(receiver_id, receiver, time)
+            < ENERGY_DETECTION_THRESHOLD_DBM
     }
 
     /// 测试/诊断：当前活跃传输条数。
@@ -635,7 +764,7 @@ mod tests {
     }
 
     fn state(x: f64, y: f64, radio: RadioConfig) -> NodeState {
-        NodeState { x, y, vx: 0.0, vy: 0.0, radio }
+        NodeState { x, y, vx: 0.0, vy: 0.0, radio, noise_floor_mw: noise_floor_mw(radio.noise_floor_dbm) }
     }
 
     fn control_with(nodes: &[(&str, NodeKind, NodeState)], seed: u64) -> WirelessMacControl {

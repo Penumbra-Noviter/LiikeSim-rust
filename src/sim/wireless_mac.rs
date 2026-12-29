@@ -21,16 +21,19 @@
 //! `Vec`，不读 `HashMap` 迭代序；本模块 RNG 与 `Simulator.rng` / `WirelessControl.rng` 完全分离。
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 use self::channel::{ActiveTx, ChannelState, DeliveredRx, FrameType, MacFrame, NodeState};
 use super::Bsm;
-use super::wireless::WirelessMode;
+use super::wireless::{FnvHasher, WirelessMode};
 
 mod channel;
 mod app;
 mod mac;
+
+type NodeMap = HashMap<Arc<str>, MacNode, BuildHasherDefault<FnvHasher>>;
 
 /// `Phy80211p` 物理层/MAC 常量（`Phy80211p.java:13-59`、`ProtocolConfig.java:11`、`MacLayer.java:30-34`）。
 const CW_MIN: u32 = 15;
@@ -291,11 +294,37 @@ pub(super) struct MacNode {
 }
 
 /// 一条已排程事件（节点、注册代次与单一 `Event` 载荷）。
+/// 作为最小堆元素：按 `(time, 插入序)` 取最小（`Ord` 反转成 max-heap 语义）。
 #[derive(Debug, Clone)]
 struct ScheduledEvent {
-    node_id: String,
+    time: EventTime,
+    order: u64,
+    node_id: Arc<str>,
     generation: u64,
     event: Event,
+}
+
+impl PartialEq for ScheduledEvent {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for ScheduledEvent {}
+
+impl PartialOrd for ScheduledEvent {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ScheduledEvent {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .time
+            .cmp(&self.time)
+            .then_with(|| other.order.cmp(&self.order))
+    }
 }
 
 /// 事件时钟时间键：`total_cmp` 总序（`NaN` 排最后、`-0.0 < +0.0`），可直接做 `BTreeMap` 键。
@@ -407,10 +436,12 @@ pub(super) struct WirelessMacControl {
     /// 独立无线随机流（`LS_WIRELESS_SEED`）；不读 `Simulator.rng`，也不与 M2 的 `WirelessControl.rng` 共用。
     rng: u64,
     /// 事件队列：键 `(事件时刻, 插入序)`（确定性 tie）。
-    events: BTreeMap<(EventTime, u64), ScheduledEvent>,
+    events: BinaryHeap<ScheduledEvent>,
     next_order: u64,
-    /// 当前注册节点（按 id 字典序）。
-    nodes: BTreeMap<String, MacNode>,
+    /// 当前注册节点（查询用快速哈希表；遍历顺序见 `node_order`，按 id 字典序）。
+    nodes: NodeMap,
+    /// 节点 id 的字典序排列（维持原 `BTreeMap` 迭代顺序：广播/NAV 顺序与 RNG 消费顺序依赖它）。
+    node_order: Vec<Arc<str>>,
     next_generation: u64,
     /// 累计已派发拍数（两流合计 / BSM 请求 / VSL 周期拍）与 alive 守卫丢弃数。
     mac_tick_events: u64,
@@ -441,9 +472,10 @@ impl WirelessMacControl {
         Self {
             mode,
             rng: seed,
-            events: BTreeMap::new(),
+            events: BinaryHeap::new(),
             next_order: 0,
-            nodes: BTreeMap::new(),
+            nodes: NodeMap::default(),
+            node_order: Vec::new(),
             next_generation: 0,
             mac_tick_events: 0,
             bsm_request_events: 0,
@@ -482,29 +514,40 @@ impl WirelessMacControl {
 
     /// 照 `CommClock.schedulePeriodic:41-52` 排一条周期事件：`start >= end_time` 不排（`:42-44`）；
     /// 触发后由 [`Self::advance_to`] 按 `time + period` 续排。
-    fn schedule_periodic(&mut self, node_id: String, generation: u64, event: Event, start: f64, end_time: f64) {
+    fn schedule_periodic(&mut self, node_id: Arc<str>, generation: u64, event: Event, start: f64, end_time: f64) {
         // 同 Java `if (startTime >= endTime) return;`（用 `!(start < end)` 让 NaN 也拒）。
         if !(start < end_time) {
             return;
         }
         let order = self.next_order;
         self.next_order += 1;
-        self.events.insert((EventTime(start), order), ScheduledEvent { node_id, generation, event });
+        self.events.push(ScheduledEvent {
+            time: EventTime(start),
+            order,
+            node_id,
+            generation,
+            event,
+        });
     }
 
     /// 照 `CommClock.scheduleAt` 排一条一次性事件（`CommClock.java:33-39`）：节点未注册则返回 `false`
     /// （不排程）；事件派发时仍按 alive 守卫（代次）检查。
     #[cfg_attr(not(test), allow(dead_code))]
     fn schedule_at(&mut self, node_id: &str, event: Event, time: f64) -> bool {
-        let Some(generation) = self.nodes.get(node_id).map(|node| node.generation) else {
+        let Some((key, node)) = self.nodes.get_key_value(node_id) else {
             return false;
         };
+        let key = Arc::clone(key);
+        let generation = node.generation;
         let order = self.next_order;
         self.next_order += 1;
-        self.events.insert(
-            (EventTime(time), order),
-            ScheduledEvent { node_id: node_id.to_string(), generation, event },
-        );
+        self.events.push(ScheduledEvent {
+            time: EventTime(time),
+            order,
+            node_id: key,
+            generation,
+            event,
+        });
         true
     }
 
@@ -534,24 +577,29 @@ impl WirelessMacControl {
             processing_frame: None,
             seen_packets: BTreeMap::new(),
         };
-        self.nodes.insert(node_id.clone(), node);
+        let node_key: Arc<str> = Arc::from(node_id.as_str());
+        self.nodes.insert(Arc::clone(&node_key), node);
+        match self.node_order.binary_search(&node_key) {
+            Ok(_) => {}
+            Err(pos) => self.node_order.insert(pos, Arc::clone(&node_key)),
+        }
         match kind {
             NodeKind::Obu => {
                 for stream in 0..2 {
                     let offset = self.next_tick_offset();
                     let event = Event::MacTick { stream };
-                    self.schedule_periodic(node_id.clone(), generation, event, now + offset, end_time);
+                    self.schedule_periodic(Arc::clone(&node_key), generation, event, now + offset, end_time);
                 }
-                self.schedule_periodic(node_id, generation, Event::ObuBsm, now, end_time);
+                self.schedule_periodic(node_key, generation, Event::ObuBsm, now, end_time);
             }
             NodeKind::Rsu => {
                 let offset = self.next_tick_offset();
                 let event = Event::MacTick { stream: 0 };
-                self.schedule_periodic(node_id.clone(), generation, event, now + offset, end_time);
-                self.schedule_periodic(node_id.clone(), generation, Event::RsuVsl, now, end_time);
+                self.schedule_periodic(Arc::clone(&node_key), generation, event, now + offset, end_time);
+                self.schedule_periodic(Arc::clone(&node_key), generation, Event::RsuVsl, now, end_time);
                 let offset = self.next_tick_offset();
                 let event = Event::MacTick { stream: 1 };
-                self.schedule_periodic(node_id, generation, event, now + offset, end_time);
+                self.schedule_periodic(node_key, generation, event, now + offset, end_time);
             }
         }
     }
@@ -562,14 +610,16 @@ impl WirelessMacControl {
     pub(super) fn sync(&mut self, active: &[(String, NodeKind)], now: f64, end_time: f64) {
         // 1) 注销不在活跃集的节点（`NodeV2XRegistry.java:53-69`：`deactivate` 后移出 registry）。
         let active_ids: BTreeSet<&str> = active.iter().map(|(id, _)| id.as_str()).collect();
-        self.nodes.retain(|id, _| active_ids.contains(id.as_str()));
+        self.nodes.retain(|id, _| active_ids.contains(id.as_ref()));
+        self.node_order.retain(|id| active_ids.contains(id.as_ref()));
         // 2) 新节点按 `active` 给定顺序激活（OBU 在前、RSU 落尾，见 `Simulator::sync_wireless_mac_nodes`）；
         //    同 id 类别变化 = 旧节点注销 + 新节点注册（代次递增，旧代次在途事件按 alive 守卫丢弃）。
         for (id, kind) in active {
-            match self.nodes.get(id) {
+            match self.nodes.get(id.as_str()) {
                 Some(existing) if existing.kind == *kind => continue,
                 Some(_) => {
-                    self.nodes.remove(id);
+                    self.nodes.remove(id.as_str());
+                    self.node_order.retain(|key| key.as_ref() != id.as_str());
                 }
                 None => {}
             }
@@ -582,15 +632,15 @@ impl WirelessMacControl {
     /// `time + period`；失败则丢弃且不再续排（`CommClock.java:33-52`）。
     pub(super) fn advance_to(&mut self, deadline: f64, end_time: f64) {
         loop {
-            let Some((&(event_time, _order), _)) = self.events.first_key_value() else {
+            let Some(top) = self.events.peek() else {
                 break;
             };
             // 严格 `<`（`CommClock.runUntil:25`）；等于 deadline 留待下一步；`NaN` 比较皆假 ⇒ 不派发。
-            if !(event_time.0 < deadline) {
+            if !(top.time.0 < deadline) {
                 break;
             }
-            let ((time, _order), event) = self.events.pop_first().expect("checked non-empty");
-            let time = time.0;
+            let event = self.events.pop().expect("checked non-empty");
+            let time = event.time.0;
             // `CommClock.runUntil:28`：先更新事件时钟，再 cleanup/task（alive 失败也更新）。
             self.last_event_time = time;
             // `CommClock.runUntil:28`：每个事件任务前执行 `ChannelManager.cleanupAll(currentTime)`
@@ -599,17 +649,17 @@ impl WirelessMacControl {
             // alive 守卫：节点已注销或同 id 已重新注册为另一代次 ⇒ 丢弃本事件且不再续排。
             let alive = self
                 .nodes
-                .get(&event.node_id)
+                .get(event.node_id.as_ref())
                 .is_some_and(|node| node.generation == event.generation);
             if !alive {
                 self.dropped_events += 1;
                 continue;
             }
-            let ScheduledEvent { node_id, generation, event } = event;
+            let ScheduledEvent { node_id, generation, event, .. } = event;
             let period = event.period_secs();
             let repeat_event = period.map(|_| event.clone());
             #[cfg(test)]
-            self.trace.push((time, node_id.clone(), event.kind()));
+            self.trace.push((time, node_id.to_string(), event.kind()));
             match event {
                 Event::MacTick { stream } => {
                     if let Some(node) = self.nodes.get_mut(&node_id) {

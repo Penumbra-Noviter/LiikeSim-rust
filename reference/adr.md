@@ -37,7 +37,7 @@
 **执行补充（T-1177–T-1179，2026-12-29 / 批次 314）**：三项已执行，工具与预注册见 [`benchmarks/wireless/M5_PREREGISTRATION.md`](../benchmarks/wireless/M5_PREREGISTRATION.md) 与 `m5_compare.py`/`m5_policy.py`/`m5_perf.py`，完整表见 [`benchmarks/wireless/REPORT.md`](../benchmarks/wireless/REPORT.md) 的 M5a/M5b/M5c 节。
 - M5a：highM 300 s，Java 3 次合并 0.129880 / 4111.7 µs；Rust `phy_mac` 0.136063 / 4249.3 µs，0–120 m 逐箱差 −2.34…+2.23 pp；`phy` 0.160310、`ideal` 0.523826 ⇒ `phy_mac` 逐箱与合并量级最接近 Java（描述性，不宣称逐包等价）。
 - M5b：highM 3600 s、种子 7/7，6 单元全 `complete`；fixed 策略三模式动作/奖励相同（missing_fraction 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作序列也相同（0 分歧），但 `reward_sum` ideal −1228.058、phy −1081.251、phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机，不归因于上行观测或策略动作）。
-- M5c：`phy_mac` 3600 s 墙钟 1256.952 s（600 s 25.931 s）、峰值 62.98 MB；`ideal`/`phy` ~12 s。超过 600 s 边界 ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180 优化票；默认与语义未改。
+- M5c：`phy_mac` 3600 s 墙钟 1256.952 s（600 s 25.931 s）、峰值 62.98 MB；`ideal`/`phy` ~12 s。超过 600 s 边界 ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180 优化票；默认与语义未改。**T-1180 优化后（2026-12-29）**：`phy_mac` 3600 s 墙钟 343.210 s（600 s 6.856 s；12 格指标与优化前完全一致，300 s CPU 8.95→3.07 s），已低于 600 s 边界但仍是 `ideal` 的约 33×，继续定位为高成本研究模式；T-1180 关闭。
 
 <a id="adr-41"></a>
 

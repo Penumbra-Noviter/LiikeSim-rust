@@ -52,7 +52,7 @@
             accel: 0.0,
         };
         let mut frame = MacFrame::new(FrameType::Data, sender, ReceiverSelector::Broadcast, 1872, seq);
-        frame.payload = Some(AppContent::Bsm(bsm));
+        frame.payload = Some(std::sync::Arc::new(AppContent::Bsm(bsm)));
         frame
     }
 
@@ -128,7 +128,7 @@
         assert_eq!(frame.frame_type, FrameType::Data);
         assert_eq!(frame.receiver, ReceiverSelector::Broadcast);
         assert_eq!(frame.size_bits, vsl_frame_bits(60.0) as u32, "VSL 帧长 = (20+54+msgBytes)*8");
-        assert!(matches!(frame.payload, Some(AppContent::Vsl { limit_kmh }) if limit_kmh == 60.0));
+        assert!(matches!(frame.payload.as_deref(), Some(AppContent::Vsl { limit_kmh }) if *limit_kmh == 60.0));
         assert_eq!(sim.phy_mac_stats().expect("stats").enqueued, 1);
         sim.advance_wireless_mac_events(); // 排空 outbox（无周期事件）
         assert!(sim.vsl.rsu_has_broadcast);

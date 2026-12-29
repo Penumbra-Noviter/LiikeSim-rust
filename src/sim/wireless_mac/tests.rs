@@ -294,7 +294,7 @@
             DEFAULT_SIM_SEED,
         );
         sim.step();
-        let ids: Vec<&str> = sim.wireless_mac.nodes.keys().map(String::as_str).collect();
+        let ids: Vec<&str> = sim.wireless_mac.node_order.iter().map(|k| k.as_ref()).collect();
         assert_eq!(ids, vec!["RSU_7", "obu_a", "obu_b"], "OBU 车辆 + 启用 RSU；非 OBU 车不注册");
         assert_eq!(sim.wireless_mac.nodes["RSU_7"].kind, NodeKind::Rsu);
         assert_eq!(sim.wireless_mac.nodes["obu_a"].kind, NodeKind::Obu);
@@ -314,15 +314,15 @@
         );
         disabled.step();
         assert_eq!(
-            disabled.wireless_mac.nodes.keys().cloned().collect::<Vec<_>>(),
-            vec!["obu_a".to_string()],
+            disabled.wireless_mac.node_order.iter().map(|k| k.as_ref()).collect::<Vec<_>>(),
+            vec!["obu_a"],
             "RSU 停用不注册节点"
         );
         let mut no_rsu = mac_sim(None, &[("obu_a", true)], DEFAULT_WIRELESS_SEED, DEFAULT_SIM_SEED);
         no_rsu.step();
         assert_eq!(
-            no_rsu.wireless_mac.nodes.keys().cloned().collect::<Vec<_>>(),
-            vec!["obu_a".to_string()]
+            no_rsu.wireless_mac.node_order.iter().map(|k| k.as_ref()).collect::<Vec<_>>(),
+            vec!["obu_a"]
         );
     }
 
