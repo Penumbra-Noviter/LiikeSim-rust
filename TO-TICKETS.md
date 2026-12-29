@@ -12,6 +12,10 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
+| T-1189 | [第二阶段报告、证据边界与文档归档](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
+| T-1188 | [新种子需求时间结构确认矩阵（5 对 × 4 场景 × 三臂 = 65 格）](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
+| T-1187 | [需求时间结构观察器（固定计划 + 14/17 反馈）与单元测试](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
+| T-1186 | [预注册 highM 需求时间结构与驱动（4 派生场景/恒 108、反馈、预定时脉冲）](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
