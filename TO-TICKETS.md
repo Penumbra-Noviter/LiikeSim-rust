@@ -12,10 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1189 | [第二阶段报告、证据边界与文档归档](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1188 | [新种子需求时间结构确认矩阵（5 对 × 4 场景 × 三臂 = 65 格）](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1187 | [需求时间结构观察器（固定计划 + 14/17 反馈）与单元测试](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
-| T-1186 | [预注册 highM 需求时间结构与驱动（4 派生场景/恒 108、反馈、预定时脉冲）](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | 🔄 | `research/roadmap-0.5-to-1.0.md` | 控制研究 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -27,6 +23,10 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 317 | T-1189 | [第二阶段 highM 需求时间结构与干预收益报告与文档归档](benchmarks/vsl/demand_structure/REPORT.md) | — |
+| 317 | T-1188 | [新种子需求时间结构确认矩阵（65/65 有效，无候选收益）与冻结输入指纹](benchmarks/vsl/demand_structure/results.json) | 328ebcd |
+| 317 | T-1187 | [需求时间结构观察器（固定计划 + 14/17 反馈）与单元测试](benchmarks/vsl/demand_structure/REPORT.md) | 38670c8 |
+| 317 | T-1186 | [预注册 highM 需求时间结构与驱动（4 派生场景/恒 108、反馈、预定时脉冲）](benchmarks/vsl/demand_structure/PREREGISTRATION.md) | a11679e |
 | 316 | T-1185 | [Java 90% 基准状态核实与条件对拍（持续拥堵 2/5，判定 `not_comparable`）](benchmarks/vsl/congestion/states/REPORT.md) | 7042b8c/1909853 |
 | 316 | T-1184 | [新种子 Rust 四状态小矩阵（5 对 × 对照 + 形成/消散 × 90/60）与四状态对照表](benchmarks/vsl/congestion/states/REPORT.md) | 651d3a6/1909853 |
 | 316 | T-1183 | [开发样本恒 108 四状态核查（3 对 dev 种子）](benchmarks/vsl/congestion/states/PREREGISTRATION.md) | 3b8d6b2 |

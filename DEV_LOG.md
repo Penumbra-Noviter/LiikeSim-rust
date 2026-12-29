@@ -1,5 +1,19 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 317（2026-12-29）—— 0.5.0 第二阶段 highM 需求时间结构与干预收益（T-1186–T-1189）
+
+基线 `5f6986d`。只改变 highM `carInput` 时间结构（各入口总需求保持原曲线 2526 / 800 辆），沿用默认标定、Rust Ideal 与旧实验原判定；不改 `src/`、默认路径、`LS_*`、`Cargo.toml`/`Cargo.lock` 或训练，G1 未变。新增 [`benchmarks/vsl/demand_structure/`](benchmarks/vsl/demand_structure/PREREGISTRATION.md)（预注册、构建器 `profiles.py`、驱动 `run.py`、冻结记录与报告）、[`examples/vsl_demand.rs`](examples/vsl_demand.rs)（30 s 窗观察器：固定计划与既有 14/17 反馈规则、逐入口累计入网）与 [`tests/test_demand_structure.py`](tests/test_demand_structure.py)。
+
+**T-1186（`a11679e`，预注册与驱动）**　四个派生场景 `stagger` / `ramp_pulse` / `rapid_fall` / `multi_cycle` 与三臂（恒 108、既有 14/17 反馈、预定时 60 km/h 120 s 脉冲），开发种子 63001..63003 / 73001..73003 只用于固定判据；确认种子 63101..63105 / 73101..73105（5 对 × 13 格 = 65 格）。判定阈值沿用路线图（平均改善率 95% 下界 >1%、每种子出口损失 ≤2%）与 `ramp_pulse` 提前/开始时成本差、`rapid_fall` 恢复/清零时刻、`multi_cycle` 周期胜出。
+
+**T-1187（`38670c8`，观察器与单元测试）**　`vsl_demand` 复用 `examples/common` 的 schedule 契约并新增反馈规则按窗重放；9 个测试覆盖构建器（总量/覆盖/车辆属性归一）、到达计划、计划边界、校验守卫、反馈动作重放与判定阈值。
+
+**T-1188（`328ebcd`，确认矩阵）**　65/65 格有效、无重跑；`--check` 与输入指纹通过。既有反馈在四场景全部激活并到达 60 km/h 档，全部 `exit_guard`（出口损失均值 3.09%–4.18%，成本 +8.06%–29.30%）；预定时脉冲全部 `no_gain`（成本 +0.57%–2.04%）；`ramp_pulse` 提前相对脉冲开始成本差 +3351 s（95% 间 [−6724, 13427]，`inconclusive`）；`rapid_fall` 恢复畅通时刻无一致缩短（均值 3156 对 3150 s）、积压清零全未发生；`multi_cycle` 反馈周期胜出 0/15、`pulse-900` 2/15。未触发/未运行 Java 对拍。
+
+**T-1189（本提交，报告与归档）**　报告 [`benchmarks/vsl/demand_structure/REPORT.md`](benchmarks/vsl/demand_structure/REPORT.md)、`TO-TICKETS.md`、`PROJECT_REFERENCE.md` §5.10、`benchmarks/vsl/README.md` 同步。
+
+**验证**　`python tools/gate.py --full --jobs 4`（HEAD `328ebcd`）**15/15 PASS**：warnings 0、tests 1160 passed / 1 ignored、test_names OK、doc_sync OK、python OK、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、churn 4、api_surface OK；独立跑 `python -m unittest discover -s tests -p "test_*.py"` 332 tests OK (skipped=4)；`python benchmarks/vsl/demand_structure/run.py runs/demand_v1 --check` 与 dev `--check` 均通过。
+
 ## 批次 316（2026-12-29）—— 0.5.0 第一阶段 highM 四状态与形成/消散响应（T-1182–T-1185）
 
 基线 `59b7c85`。沿用默认标定、Rust Ideal 与旧实验原判定；不改仿真内核、标定、默认路径、`Cargo.toml`/`Cargo.lock` 或训练，G1 未变。新增 [`examples/vsl_states.rs`](examples/vsl_states.rs)（30 s 窗：RSU 目标/广播、区/合流速度、逐车道控制区统计、路段 3/4 流量、排队、入口积压、车秒/等待秒）、[`benchmarks/vsl/congestion/states/run.py`](benchmarks/vsl/congestion/states/run.py)（dev/confirm 两阶段与 `--check`）及 [`PREREGISTRATION.md`](benchmarks/vsl/congestion/states/PREREGISTRATION.md)（判据、窗口、脉冲时机与停止条件先于确认种子提交）。

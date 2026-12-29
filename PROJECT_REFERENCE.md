@@ -372,6 +372,8 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 [四状态与形成期/消散期 VSL 响应](benchmarks/vsl/congestion/states/REPORT.md)（0.5.0 第一阶段，90% 需求、5 对新种子）中，恒 108 对照 5/5 通过持续拥堵、4/5 通过形成判据、5/5 通过消散速度回升，但恢复畅通与入口积压清零各仅 2/5。形成期 1050 s 脉冲 60 档 D 均值 −3.88 km/h（4/5 ≤ −3）、消散期 3150 s 脉冲 60 档 D 均值 −7.49 km/h（5/5 ≤ −3），两状态 240 s 成本均上升；按预注册仅消散 60 档触发 Java 基准核实；Java 5 个独立 JVM 的 90% 恒 108 基准仅 2/5 通过持续拥堵（形成 1/5），预注册判定 `not_comparable`，未运行 Java 脉冲组，不给出形成/消散期跨引擎方向结论。
 
+[需求时间结构与干预收益](benchmarks/vsl/demand_structure/REPORT.md)（0.5.0 第二阶段，保持各入口原总需求、4 个派生时间结构、5 对新种子）中，65/65 格有效；既有 14/17 反馈在四场景全部 `exit_guard`（出口损失均值 3.09%–4.18%，成本 +8.06%–29.30%），预定时 60 km/h 120 s 脉冲全部 `no_gain`（成本 +0.57%–2.04%）；`ramp_pulse` 提前 180 s 相对脉冲开始成本差 `inconclusive`；`rapid_fall` 恢复畅通无一致缩短、积压清零全未发生；`multi_cycle` 反馈周期胜出 0/15。未运行 Java 对拍，训练仍暂停。
+
 ### 5.11 研究包 highM/训练实验链
 
 研究包与 GUI 实验面板现已接入 highM 固定限速/训练客户端实验链（`sweep.py`/`analyze.py`/`preflight.py`）、固定/反馈策略（`policy_runner.py`）、跨引擎工具与实验 CLI，并携带 canonical `highM.xml` 与 `vsl_observe.exe` 观察器；外部 Python 3.12、训练程序目录/venv38、Java jar/JRE 仅在包内使用说明注明并按同级目录或 `LIIKESIM_*` 环境变量解析，不随包分发。详见 [ADR-41](reference/adr.md#adr-41) 与 [使用说明](scripts/research_usage.md)。
