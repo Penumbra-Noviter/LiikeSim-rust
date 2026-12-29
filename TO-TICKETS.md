@@ -23,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 331 | T-1210 | [第五类验证索引与非零偏移差异说明](PROJECT_REFERENCE.md) | — |
+| 331 | T-1209 | [协议错相与恢复、同车同周期穿越、非零偏移跨引擎对照](benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md) | 721998d |
+| 331 | T-1208 | [双信号路口走廊样本与生成校验](networks/signal_corridor.xml) | 721998d |
 | 330 | T-1207 | [README 当前状态更新（0.7.0 第四类单个信号交叉口与六份 canonical 主路网）](README.md) | — |
 | 330 | T-1206 | [单个信号交叉口合成路网验证工具与报告：加载/守恒/双入口双出口双 OD/相位轮转与红停绿行/setPhaseState 控制响应/跨引擎方向](benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md) | — |
 | 330 | T-1205 | [合成单个信号交叉口 canonical 路网、生成器与网络索引（0.7.0 第四类样本）](networks/signalized_intersection.xml) | — |

@@ -237,7 +237,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 | 5 | 换道执行期「目标车道后车让行」默认关闭 |
 | 6 | 换道增益累积器不重置 + 换道概率用近似式 |
 | 7 | [BSM 收包差异与无线通信研究](research/wireless-gap-2026-12-24.md)（历史计数偏高 4 倍） |
-| 8 | ~~无信号控制~~ → 已实现相位构型 / 时钟 / 门控；本路网全绿 ⇒ 门控恒惰性 |
+| 8 | ~~无信号控制~~ → 已实现相位构型 / 时钟 / 门控；本路网全绿 ⇒ 门控恒惰性。[双路口实测](benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)中，下游 XML `offset=10` 在 Java 产生 10 s 偏移，Rust 仅存储该字段。两端均可用协议调整相位 |
 | 9 | `getSingleEdgeInfo.timeExitVehicleTravelTimeList` 已实现（M3 收尾订正） |
 | 10 | 结果确定性 |
 | 11 | `maxSpeed` 的共享粒度按 `type_id`（原版按「车型实例」） |
