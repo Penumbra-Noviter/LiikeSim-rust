@@ -107,6 +107,7 @@ wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）
 | `CODE_WIKI.md` | 技术权威源：模块、接口、实现约束、开关、工具、数据格式与测试口径（明细在 `wiki/`） |
 | `reference/` | ADR 与已知差异全文 |
 | `benchmarks/` | 基准与模型验证报告（可复现脚本） |
+| [0.5.0–1.0.0 路线图](research/roadmap-0.5-to-1.0.md) | 控制研究、实验平台、多路网验证与稳定交付的复核条件 |
 | `research/` | 外部生态调研与技术设计记录 |
 | `AGENTS.md` | 协作规则、开工预检、出口门与环境坑 |
 | `DEV_LOG.md` / `devlog/` | 重要经验和历史归档，索引见 `devlog/INDEX.md` |
