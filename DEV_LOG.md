@@ -1,5 +1,21 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 329（2026-12-29）—— 0.7.0 第三类：瓶颈车道缩减与临时封闭高速合成路网与验证（T-1202–T-1204）
+
+基线 `9e5d795`（工作树干净，与 `origin/master` 同步）。按交接文档与 `research/roadmap-0.5-to-1.0.md` §0.7.0 推进第三类「瓶颈车道缩减或临时封闭」，复用第一类/第二类验证结构；未改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`，highM G1 不受影响。
+
+**T-1202 合成路网**　新增 canonical `networks/bottleneck_lane_highway.xml`（base64 包装 10,684 B；wrapper SHA-256 `a55f9ddbe6ec6ecb96142b6715c4683d74b1ca469fc20fea3635e2586ac70d3a`、decoded `7a5d86e90eb095847a4c03e6b1e580bc3b30f81b6d3e40c05aace9ca8a79be56`，8,011 B decoded）：3 路段 / 7 车道 / 5 连接器 / 2 节点 / 1 需求输入 / 1 车辆路径 / 1 静态路径 / 1 RSU。拓扑：上游 road1（3 车道，300 m）在 node1 缩减为瓶颈 road2（2 车道，250 m）——lane1→lane1、lane2→lane2，lane3 经渐变连接器 `(1,3)->(2,2)` 并入 lane2；下游 road3（2 车道，300 m）为唯一出口。需求 0–200 s、road1 volume 130（λ=0.65 辆/s），单静态路径 road1→road3（100%）。路网无加速车道 ⇒ 无 VSL 控制区；RSU 仅按合成路网 schema 保留（未调用 `setRsuSpeedLimit`）。由 `tools/bottleneck_lane_validation.py::build_network_xml()` 确定性生成（`--write-network` 重建），`networks/README.md` 登记哈希与用途（改为五份 canonical 主路网）。
+
+**T-1203 验证工具与报告**　`tools/multi_io_validation.py` 扩展可选参数与输出（默认值/旧行为不变）：静态检查增 `road_lanes`/`connector_pairs`；`run_protocol` 增 `lane_events`（按时调用 `setLaneOpen` 并校验回复）与 `window_bands`（按 `(起,止]` 采集分窗 `(edge,lane)` 样本、逐路段均速、全期 `lane_samples` 与跨边 `edge_transitions`）。新增 `tools/bottleneck_lane_validation.py`：静态拓扑/3→2 缩减/渐变连接器/份额、Rust `traj_diag` 两次逐字节复现、协议采样守恒与单入口 road1/单出口 road3/单 OD、road1 三车道与 road2 两车道采样、渐变转移 `1:3->2:2` 命中且无 `1:3->2:1`、基线臂与封闭臂（t=60 s 关闭 road2 lane1、t=150 s 重开）三窗 pre(30,60]/closure(90,120]/post(180,210] 的瓶颈 lane1 份额响应、Rust 封闭前 pre 窗逐项一致、`--with-java` 隐藏桌面原版（端口固定 7000、两臂顺序）、`--write-report` 生成 `benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md`；新增 `tests/test_bottleneck_lane_validation.py` 8 条（canonical 字节/静态拒绝缺渐变/单 OD 与缩减判据/响应与恢复/事件与 pre 窗/协议接线/报告分支）。实测（300 s，22 项门禁全 PASS）：
+- Rust 基线：entered/exited/present_end = 130/130/0、origins `{1:130}`、exits `{3:130}`、OD `1->3=130`；全期非连接器车道样本 road1 lane1/2/3 = 5008/4601/5936、road2 lane1/2 = 3987/8383、road2 lane3 = 0；渐变 `1:3->2:2=45`、`1:3->2:1=0`；三窗 lane1 份额 0.2900/0.2673/0.3147，road2 均速 27.5783/26.9779/24.9896 m/s。
+- Rust 封闭臂：130/130/0、OD `1->3=130`；车道样本 6503/6227/8533、road2 3152/10011/0；渐变 `1:3->2:2=41`；t=60 s/150 s 两次 `setLaneOpen` 回复「设置车道开闭状态成功」；三窗 lane1 份额 0.2900/0.0557/0.3756（封闭窗相对基线降 0.2116、重开恢复），road2 均速 27.5783/23.5028/24.2774 m/s；pre 窗与基线逐项相同；`traj_diag` 两次 SHA-256 `7395eff6ae4a8249580f1f512c9a3dd739371745c1f4c93c2f9e2568ad04be31`（2,247,170 B）一致。
+- Java 基线：113/113/0、OD `1->3=113`；车道样本 road1 4313/3850/3916、road2 3442/6795/0；渐变 `1:3->2:2=37`；三窗 lane1 份额 0.2472/0.3269/0.4360，road2 均速 27.7036/27.1223/28.6934 m/s。
+- Java 封闭臂：126/126/0、OD `1->3=126`；车道样本 road1 3119/8334/10045、road2 2855/10486/0；渐变 `1:3->2:2=49`；两次 `setLaneOpen` 回复成功；三窗 lane1 份额 0.2556/0.0357/0.3307（封闭窗相对基线降 0.2912、重开恢复），road2 均速 25.8981/22.5387/22.1552 m/s。两引擎均满足加载、守恒、单 OD、3→2 缩减与渐变合流、封闭窗 lane1 份额下降且重开窗恢复；幅度与 Java 随机需求/选路不配对、现有车/连接器过滤语义差异仅作描述，不声称数值等价；本路网无 VSL 控制区，VSL 响应不在本报告范围。
+
+**T-1204 README 当前状态**　`README.md` 当前状态更新为 0.7.0 第一/二/三类合成路网验证并链接第三类报告；`networks/README.md` 增第五份 canonical 路网行与哈希、`wiki/file-tree.md` 与 README 三处四份改五份；`wiki/tools.md` 增工具索引与 §7.7 明细、同步 `multi_io_validation.py` 可选参数说明；`CODE_WIKI.md` 工具计数 48→49；发布号 `VERSION` 仍为 0.4.0 不变。
+
+**验证**　`python -m pytest -q tests/test_bottleneck_lane_validation.py tests/test_multi_io_validation.py tests/test_consecutive_merge_diverge_validation.py` 23 passed；`python -m unittest discover -s tests -q` 358 passed (skipped=4)；`python tools/bottleneck_lane_validation.py`（Rust only）PASS；`python tools/bottleneck_lane_validation.py --with-java --write-report benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md` 22 项门禁全 PASS；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过；`python tools/gate.py --full --jobs 4` 15/15 PASS。
+
 ## 批次 328（2026-12-29）—— 0.7.0 第二类：连续合流与分流高速合成路网与验证（T-1199–T-1201）
 
 基线 `c617b0a`（本批开始前已推送 `origin/master`）。按交接文档与 `research/roadmap-0.5-to-1.0.md` §0.7.0 推进第二类「连续合流与分流」，复用第一类验证结构；未改 `src/`、默认路径、标定、`LS_*`、`Cargo.toml`/`Cargo.lock`，highM G1 不受影响。

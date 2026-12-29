@@ -23,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 329 | T-1204 | [README 当前状态更新（0.7.0 第三类瓶颈车道缩减/临时封闭与五份 canonical 主路网）](README.md) | — |
+| 329 | T-1203 | [瓶颈车道缩减与临时封闭高速验证工具与报告：加载/守恒/3→2 缩减与渐变合流/setLaneOpen 封闭与重开响应/跨引擎方向](benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md) | — |
+| 329 | T-1202 | [合成瓶颈车道缩减与临时封闭高速 canonical 路网、生成器与网络索引（0.7.0 第三类样本）](networks/bottleneck_lane_highway.xml) | — |
 | 328 | T-1201 | [README 当前状态更新（0.5.0–0.7.0 进展与四份 canonical 主路网）](README.md) | — |
 | 328 | T-1200 | [连续合流与分流高速验证工具与报告：加载/守恒/3 入口 3 出口 9 条 OD/连续合流分流控制响应/跨引擎结构](benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md) | — |
 | 328 | T-1199 | [合成连续合流与分流高速 canonical 路网、生成器与网络索引（0.7.0 第二类样本）](networks/consecutive_merge_diverge_highway.xml) | — |

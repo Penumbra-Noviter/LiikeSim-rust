@@ -254,7 +254,7 @@ src/
 tools/         诊断/对照工具，见 §7
 scripts/       doc_sync.py（文档机械防漂移）与打包脚本
 VERSION        产品发行号单一来源（打包脚本默认读取；crate 版本见各自 Cargo.toml）
-networks/      四份 canonical 主路网副本（highM / ramp_merging / multi_entry_exit_highway / consecutive_merge_diverge_highway）+ README.md 索引，不替代既有 fixture
+networks/      五份 canonical 主路网副本（highM / ramp_merging / multi_entry_exit_highway / consecutive_merge_diverge_highway / bottleneck_lane_highway）+ README.md 索引，不替代既有 fixture
 runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 benchmarks/    可复现基准实验与模型验证（报告与脚本）
   experiments/  V0.4.0 通用跨路网实验包（profile/demand/protocol/server/observer/metrics/
