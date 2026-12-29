@@ -75,8 +75,7 @@
     ///
     /// 与 `SimConfig::from_lookup` 的源码及 `field_by_name` 映射**双向互锁**
     /// （见 `env_switch_lists_match_from_lookup_and_field_map_bidirectionally`）：三处任一多/少都红。
-    const ENV_SWITCH_DEFAULT_OFF: [&str; 17] = [
-        "LS_MAND_STOP",
+    const ENV_SWITCH_DEFAULT_OFF: [&str; 15] = [
         "LS_LC_YIELD",
         "LS_LC_PROB",
         "LS_LC_RESET_GAIN",
@@ -90,7 +89,6 @@
         "LS_DEMAND_MERGE_CARINPUT",
         "LS_ENTRY_CLEAR_TYPE_LEN",
         "LS_ENTRY_CLEAR_EXCLUDE_TRANSFER",
-        "LS_INIT_GAP_CONSISTENT",
         "LS_FOLLOW_LANE_CAP",
         "LS_SPAWN_HOLD_FREEZE",
     ];
@@ -358,7 +356,6 @@
     /// 写成表能让「开关名拼错」「字段漏接」在编译期或 `unreachable!` 处暴露。
     fn field_by_name(sim: &Simulator, name: &str) -> bool {
         match name {
-            "LS_MAND_STOP" => sim.cfg.enable_mandatory_stop,
             "LS_LC_YIELD" => sim.cfg.enable_lc_yield,
             "LS_LC_PROB" => sim.cfg.lc_prob_source,
             "LS_LC_RESET_GAIN" => sim.cfg.lc_reset_gain,
@@ -377,7 +374,6 @@
             "LS_DEMAND_MERGE_CARINPUT" => sim.cfg.demand_merge_carinput,
             "LS_ENTRY_CLEAR_TYPE_LEN" => sim.cfg.entry_clear_type_len,
             "LS_ENTRY_CLEAR_EXCLUDE_TRANSFER" => sim.cfg.entry_clear_exclude_transfer,
-            "LS_INIT_GAP_CONSISTENT" => sim.cfg.init_gap_consistent,
             "LS_FOLLOW_LANE_CAP" => sim.cfg.follow_lane_cap,
             "LS_SPAWN_HOLD_FREEZE" => sim.cfg.spawn_hold_freeze,
             other => unreachable!("未登记的开关名：{other}"),

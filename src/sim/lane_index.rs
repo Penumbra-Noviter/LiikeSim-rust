@@ -360,6 +360,7 @@ impl Simulator {
     /// 现在的查询实现目前已全部统一一并改走 `LaneIndex` 的连接器占位（`conn_list`：按 `(from_edge, from_lane)`
     /// 分组、按 `(progress, rank)` 升序）—— 不再遍历 `self.vehicles` 全表。比较口径保持旧式
     /// `progress < best`：NaN 进度被跳过（旧实现同样跳过），相等进度取到同一个值（最小进度）。
+    #[cfg(test)]
     pub(super) fn conn_tail_progress(
         &self,
         index: &LaneIndex,

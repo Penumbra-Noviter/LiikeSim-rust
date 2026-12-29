@@ -376,7 +376,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ### 5.12 无线 M5 验证（T-1177–T-1179）
 
-highM 300 s 跨引擎对拍：Java 3 次合并接受率 0.1299、到达时延 4.11 ms；Rust `ideal` 0.5238、`phy` 0.1603、`phy_mac` 0.1361 / 4.25 ms（`phy_mac` 0–120 m 分箱差 −2.34…+2.23 pp，最接近 Java）。highM 3600 s 观测/策略验证（fixed/feedback × 三模式，种子 7/7）：fixed 策略三模式动作/奖励相同（观测缺失率 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作逐窗一致，`reward_sum` ideal −1228.058 / phy −1081.251 / phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机）。性能基线：`phy_mac` 3600 s 墙钟 1257 s、峰值 63 MB，`ideal`/`phy` ~12 s ⇒ 全回合 `phy_mac` 为高成本研究模式，另立 T-1180。默认 `ideal`/G1 未改。详见 [benchmarks/wireless/REPORT.md](benchmarks/wireless/REPORT.md) M5 节与 [ADR-42](reference/adr.md#adr-42)。
+highM 300 s 跨引擎对拍：Java 3 次合并接受率 0.1299、到达时延 4.11 ms；Rust `ideal` 0.5238、`phy` 0.1603、`phy_mac` 0.1361 / 4.25 ms（`phy_mac` 0–120 m 分箱差 −2.34…+2.23 pp，最接近 Java）。highM 3600 s 观测/策略验证（fixed/feedback × 三模式，种子 7/7）：fixed 策略三模式动作/奖励相同（观测缺失率 0 / 0.005848 / 0.019006，均集中在 `downstreamMeanSpeedMs`）；feedback 三模式动作逐窗一致，`reward_sum` ideal −1228.058 / phy −1081.251 / phy_mac −1029.755（同动作下差异来自 VSL 下行送达/生效时机）。性能基线：`phy_mac` 3600 s 优化前 1257 s、T-1180 优化后 343 s（约 3.66×，12 格指标一致，峰值 55.5 MB；`ideal`/`phy` ~10–12 s，仍为高成本研究模式）。默认 `ideal`/G1 未改。TD-338 剩余 3 个开关（`LS_CONN_GAP`/`LS_INIT_GAP_CONSISTENT`/`LS_MAND_STOP`）已于 T-1181 退役（`LS_*` 39→36，G1 不变）。详见 [benchmarks/wireless/REPORT.md](benchmarks/wireless/REPORT.md) M5/T-1180 节与 [ADR-42](reference/adr.md#adr-42)。
 
 ## 6. 决策记录（ADR 摘要）
 

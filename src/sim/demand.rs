@@ -515,16 +515,9 @@ impl Simulator {
                 break;
             }
             let mid = 0.5 * (low + high);
-            // 余量口径：默认 0（对齐原版 `calculateSafeInitSpeed` 只减 XML minGap）；
-            // `LS_INIT_GAP_CONSISTENT` 开则改用**入场跟驰同源**的余量，消除「初速按余量 0
-            // 解出、入场按余量 2.0 约束」的跳变（实测新车出场先减速 5.40→4.65）。
-            // 新车投放位置是 pos = 0，故恒在入口区内（`entry_zone > 0` 时）。
-            let gap_extra = if self.cfg.init_gap_consistent {
-                if self.cfg.entry_zone > 0.0 { self.cfg.entry_gap_extra } else { self.cfg.min_gap_extra }
-            } else {
-                0.0
-            };
-            let next = follow::follow_speed_with_extra(self.dt, mid, gap, pv.speed, pv.params.max_decel, params, gap_extra);
+            let next = follow::follow_speed_with_extra(
+                self.dt, mid, gap, pv.speed, pv.params.max_decel, params, 0.0,
+            );
             if next >= mid {
                 best = mid;
                 low = mid;

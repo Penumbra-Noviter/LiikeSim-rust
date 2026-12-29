@@ -18,7 +18,7 @@
 //! （`SimConfig::seed` 的解析概念不再跨两文件）。
 
 use super::{
-    CONN_ENTRY_CLEAR, DEFAULT_ENTRY_GAP_EXTRA, DEFAULT_ENTRY_ZONE_M,
+    DEFAULT_ENTRY_GAP_EXTRA, DEFAULT_ENTRY_ZONE_M,
     DEFAULT_MIN_GAP_EXTRA, INJECT_SPAWN_HOLD_STEPS, WHOLE_SECOND_EPS, ZIP_APPROACH_ZONE,
     ZIP_EXTRA_GAP, ZIP_ZONE,
 };
@@ -149,11 +149,6 @@ pub struct SimConfig {
     /// 强制换道减速触发距离（`LS_MAND_SLOW_DIST`，默认 1e9 = 等效全路段）。
     /// 触发距离 = 离路段末端多少米内才礼让减速。
     pub mandatory_slow_distance: f64,
-    /// `LS_MAND_STOP`（默认关）：=1 复刻原版距末端硬停车。
-    /// 是否复刻原版距末端 < 40 m 时的硬停车 stop()。原版在「加速车道且距末端 < 80 m
-    /// 且无安全间隙」时硬停车；本实现默认**不开**：实测训练奖励会从 +0.66 掉到 −3.95
-    /// （目标车道本身拥堵时停车后无法再起步，形成死锁式过度拥堵）。
-    pub enable_mandatory_stop: bool,
     /// zipper 额外间距（`LS_ZIP_GAP`，源码 5 m）。
     /// `LS_ZIP_GAP=<m>` 可覆盖，用于标定扫描。
     pub zip_extra_gap: f64,
@@ -165,10 +160,6 @@ pub struct SimConfig {
     pub zip_approach_zone: f64,
     /// 投放初速覆盖（`LS_INIT_SPEED`）；`None` = 按源码公式计算。诊断用。
     pub init_speed_override: Option<f64>,
-    /// 连接器入口准入阈值（`LS_CONN_GAP`，默认 0 = 关闭）。
-    /// 单位米：同一条连接器上最落后的车必须已推进这么多米，才允许下一辆车驶入连接器。
-    /// 默认 0 = 关闭（只保留连接器内跟驰）。见速度循环里「连接器入口准入」一段的机理说明。
-    pub conn_entry_clear: f64,
     /// 入口区长度（`LS_ENTRY_ZONE`，默认 `DEFAULT_ENTRY_ZONE_M`）。
     /// 单位米：车心距路段起点小于该值视为「入口区」。
     pub entry_zone: f64,
@@ -213,23 +204,6 @@ pub struct SimConfig {
     /// 默认关 = 硬编码 5.0（现行为）⇒ 默认路径逐字节不变（G1 背书）；开时先抽车型再判入口。
     /// #64 第 3 子项；默认路网全车型 length=5.0 ⇒ 绑定 0。
     pub entry_clear_type_len: bool,
-    /// **投放初速与入场跟驰的余量一致性**（`LS_INIT_GAP_CONSISTENT`，布尔，**默认关 = 现行为**）。
-    ///
-    /// 背景：`safe_init_speed` 刻意用 `gap_extra = 0.0`（对齐原版 `calculateSafeInitSpeed`
-    /// 只减 XML `minGap`），而新车第一步起就走 `follow_speed_for`，在入口区内用
-    /// `entry_gap_extra = 2.0`。两处余量相差 2 m ⇒ 初速是「余量 0」解出来的，
-    /// 入场却被「余量 2.0」约束 ⇒ **vsafe 低于初速，车一出场就被迫减速**。
-    ///
-    /// **实测（`probe_ramp.py`，edge1 gap 10–15 m 箱）**：本实现初速 5.40 但
-    /// +0.5 s 时 p50 掉到 **4.65**（继续降到 +2.0 s 的 5.65 才追回）；原版同箱
-    /// 5.96 → **6.37**（单调加速）。两侧 `max_accel` 同为 7.0、`normSpeed` 同为 16.67，
-    /// 故该「出场先减速」只能来自余量跳变。入口 dwell 2.20 s vs 原版 1.75 s 的差
-    /// 与这 0.5 s 级减速同量级，且 dwell 跨过 2 s 整秒边界会把放行周期从 2 s 抬到 3 s。
-    ///
-    /// **开 = 投放初速改用与入场一致的余量**（入口区内用 `entry_gap_extra`，其余用
-    /// `min_gap_extra`），即初速与第一步跟驰同源、不再出场即减速。
-    /// 默认关 ⇒ 逐字节不变（G1 由 `gate.py --full` 的 `g1` 段背书）。
-    pub init_gap_consistent: bool,
     /// **跟驰分支的车道限速封顶**（`LS_FOLLOW_LANE_CAP`，布尔，**默认关 = 现行为**）。
     ///
     /// 原版 `CalculateSpeed.calculateSpeed` 的标准跟驰路径把车道限速当 `desSpeed` 传进去：
@@ -459,12 +433,10 @@ impl SimConfig {
             enable_conn_leader: env_flag_default_on(&get, "LS_IGNORE_CONN_LEADER"),
             conn_leader_same_conn: env_flag(&get, "LS_CONN_LEADER_SAME_CONN"),
             mandatory_slow_distance: num("LS_MAND_SLOW_DIST").unwrap_or(1.0e9),
-            enable_mandatory_stop: env_flag(&get, "LS_MAND_STOP"),
             zip_extra_gap: num("LS_ZIP_GAP").unwrap_or(ZIP_EXTRA_GAP),
             zip_zone: num("LS_ZIP_ZONE").unwrap_or(ZIP_ZONE),
             zip_approach_zone: num("LS_ZIP_APPROACH").unwrap_or(ZIP_APPROACH_ZONE),
             init_speed_override: num("LS_INIT_SPEED"),
-            conn_entry_clear: num("LS_CONN_GAP").unwrap_or(CONN_ENTRY_CLEAR),
             entry_zone: num("LS_ENTRY_ZONE").unwrap_or(DEFAULT_ENTRY_ZONE_M),
             entry_gap_extra: num("LS_ENTRY_GAP").unwrap_or(DEFAULT_ENTRY_GAP_EXTRA),
             zip_krauss_extra: num("LS_ZIP_KRAUSS_EXTRA"),
@@ -477,7 +449,6 @@ impl SimConfig {
                 .unwrap_or(0),
             entry_clear_exclude_transfer: env_flag(&get, "LS_ENTRY_CLEAR_EXCLUDE_TRANSFER"),
             entry_clear_type_len: env_flag(&get, "LS_ENTRY_CLEAR_TYPE_LEN"),
-            init_gap_consistent: env_flag(&get, "LS_INIT_GAP_CONSISTENT"),
             follow_lane_cap: env_flag(&get, "LS_FOLLOW_LANE_CAP"),
             // 自然投放车的保持步数（**源码事实，默认 4**；`=0` 是显式关闭）。
             // 未设 / 解析失败 ⇒ 复用外部注入车那侧的既有常量（不写第二份字面量 4）。

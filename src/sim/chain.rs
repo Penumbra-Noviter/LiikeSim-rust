@@ -1,10 +1,10 @@
-//! 单车速度链（`update_vehicles` 第 3 阶段的逐车部分）：⓪–⑦ 八站的固定次序、三类早退、记账与写回。
+//! 单车速度链（`update_vehicles` 第 3 阶段的逐车部分）：⓪–⑥ 七站的固定次序、三类早退、记账与写回。
 //!
 //! 速度链的站方法与逐车求值逻辑当前都统一归本模块持有（`sim.rs::update_vehicles` 只负责编排）：
 //! - **站方法**：`speed_base` / `cap_lookahead` / `cap_lc_target` / `cap_lc_yield` /
-//!   `cap_signal_stop` / `cap_conn_admission`（`impl Simulator`，各自保留文档注释与源码依据）；
+//!   `cap_signal_stop`（`impl Simulator`，各自保留文档注释与源码依据）；
 //! - **逐车部分**：[`Simulator::evaluate_speed_chain`] —— 冻结 / 受控一步 / 启动保持期三类早退、
-//!   hold cap、`lane_speed_cap`、`own_leader` 计算、⓪–⑦ 站按原次序取 min、连接器停驶诊断、
+//!   hold cap、`lane_speed_cap`、`own_leader` 计算、⓪–⑥ 站按原次序取 min、连接器停驶诊断、
 //!   hold cap 应用、`next_pedestrian_stop_hold` / `stop_hold` 覆写、速度链诊断计数、
 //!   `next_speed[idx] = Some(final_speed)`、写回 `spawn_hold.decrement()` / `ped_stopped_frame_count`。
 //!
@@ -157,7 +157,6 @@ impl Simulator {
         //   ④ 合流  zipper merge 虚拟前车（表由 `zipper_constraints` 预建）——**保持最后一手**
         //   ⑤ 让行减速 adjustSpeed（[`Self::mandatory_slow_constraint`]，本次抽出为独立 seam）
         //   ⑥ 信号  信号停线（本路网全绿 ⇒ 恒 `None`）
-        //   ⑦ 准入  连接器入口准入（`LS_CONN_GAP`，默认 0 = 关）
         // ─────────────────────────────────────────────────────────────────────────
         let ctx = SpeedChainCtx {
             id,
@@ -176,7 +175,7 @@ impl Simulator {
             self.speed_base(&ctx, stats_delta)
         };
         let base_speed = speed;
-        // ①→④、⑥→⑦：全部只能进一步降速；次序即语义（见函数头的 ⓪–⑦ 契约）
+        // ①→④、⑥：全部只能进一步降速；次序即语义（见函数头的 ⓪–⑥ 契约）
         {
             let _g = crate::prof::guard(crate::prof::SL_CHAIN);
             if let Some(c) = self.cap_lookahead(&ctx, stats_delta) {
@@ -201,12 +200,9 @@ impl Simulator {
             if let Some(c) = self.cap_signal_stop(&ctx) {
                 speed = speed.min(c);
             }
-            if let Some(c) = self.cap_conn_admission(&ctx, speed, stats_delta) {
-                speed = speed.min(c);
-            }
         }
         // dwell 深度诊断（连接器内跟驰）：真在连接器内且速度链终值低于停驶谓词口径
-        // （f32 收窄，同一判定口径）记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。默认路径下 ⑦ 站关，
+        // （f32 收窄，同一判定口径）记一笔。只数不行为 ⇒ 默认轨迹逐字节不变。
         // 连接器内唯一会作用的速度约束是跟驰（own_leader 经 conn_leader 选缺口）。
         if v.conn.is_some() && crate::halt::is_halted(speed) {
             stats_delta.conn_follow_sub_tenth += 1;
@@ -317,40 +313,6 @@ impl Simulator {
     pub(super) fn cap_signal_stop(&self, ctx: &SpeedChainCtx<'_>) -> Option<f64> {
         let gap = self.signal_stop_gap(ctx.index, ctx.v)?;
         Some(follow::maximum_safe_stop_speed(self.dt, gap, ctx.params.max_decel, self.dt))
-    }
-
-    /// ⑦ **连接器入口准入**（`LS_CONN_GAP`，默认 0 = 关）。
-    ///
-    /// 原版把跨节点建成真实物理空间（`intersectionVehicleNum` 车表），同一条连接器上的车
-    /// 必须按 `transferPos` 物理排队；本实现默认不做额外准入、只保留连接器内跟驰。
-    /// 打开后：「连接器尾部车必须已推进 `<m>` 米才准驶入」。
-    ///
-    /// 与其它站的差别：本站在**够不到连接器**时把速度压到「刚好走到连接器前 0.05 m」，
-    /// 因此它的返回值本身就 ≤ `cur`（仍按 min 施加，语义一致）。
-    pub(super) fn cap_conn_admission(&self, ctx: &SpeedChainCtx<'_>, cur: f64, stats: &mut SimStats) -> Option<f64> {
-        if !(self.cfg.conn_entry_clear > 0.0 && ctx.v.conn.is_none()) {
-            return None;
-        }
-        let (_te, _tl, _conn_len) =
-            self.next_hop(ctx.v.edge, ctx.v.lane, &ctx.v.route, ctx.params.type_id)?;
-        let remaining = ctx.road.length - ctx.v.pos;
-        if remaining > cur * self.dt + 1e-9 {
-            return None;
-        }
-        let tail = self.conn_tail_progress(ctx.index, ctx.v.edge, ctx.v.lane, ctx.id);
-        if tail >= self.cfg.conn_entry_clear {
-            return None;
-        }
-        let capped = ((remaining - 0.05).max(0.0) / self.dt).min(cur);
-        if capped < cur - 1e-9 {
-            stats.conn_blocked += 1;
-            // dwell 深度诊断：准入压到停驶谓词口径（f32 收窄，同一判定口径）记一笔。只数不行为。
-            // 默认路径本站恒不触发（`conn_entry_clear` 默认 0）⇒ 本字段预期恒 0。
-            if crate::halt::is_halted(capped) {
-                stats.conn_adm_sub_tenth += 1;
-            }
-        }
-        Some(capped)
     }
 }
 

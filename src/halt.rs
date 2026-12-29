@@ -34,7 +34,7 @@
 //! # 口径边界：同义域是 `f32` 输入，**不是** `f64` 输入
 //!
 //! 上面「对全部有序 `f32` 输入同义」的论证**不能被读成**「对全部 `f64` 输入同义」。旧诊断写法
-//! （`src/sim.rs` 的 `zip_cap_sub_tenth` / `conn_adm_sub_tenth` / `conn_follow_sub_tenth` 各自
+//! （`src/sim.rs` 的 `zip_cap_sub_tenth` / `conn_follow_sub_tenth` 各自
 //! 内联 `x < 0.1`，字面量在 `f64` 上下文里是 `0.1f64`）与 `is_halted` 的 `(x as f32) < 0.1f32`
 //! 在
 //!

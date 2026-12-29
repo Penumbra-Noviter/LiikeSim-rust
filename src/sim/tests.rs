@@ -1346,55 +1346,52 @@
             lookahead_lead: 4,
             free: 5,
             dual_occupy: 6,
-            conn_blocked: 7,
-            lc_yield: 8,
-            lc_will_left: 9,
-            lc_will_right: 10,
-            lc_left_unsafe: 11,
-            lc_right_unsafe: 12,
-            lc_start_left: 13,
-            lc_start_right: 14,
-            lc_no_target: 15,
-            lc_try_mand: 16,
-            lc_try_gain: 17,
-            lc_nt_mand: 18,
-            lc_nt_gain: 19,
-            lc_nt_both_blocked: 20,
-            lc_nt_dir_not_allowed: 21,
-            lc_line_bound_hit: 22,
-            lc_esc_will: 23,
-            lc_esc_start: 24,
-            lc_esc_unsafe: 25,
-            lc_esc_prob_drop: 26,
-            zip_cap_sub_half: 27,
-            zip_cap_sub_tenth: 28,
-            conn_adm_sub_tenth: 29,
-            conn_follow_sub_tenth: 30,
-            zip_release_hit: 31,
-            chain_steps: 32,
-            chain_base_centi: 33,
-            chain_final_centi: 34,
-            chain_cut_steps: 35,
+            lc_yield: 7,
+            lc_will_left: 8,
+            lc_will_right: 9,
+            lc_left_unsafe: 10,
+            lc_right_unsafe: 11,
+            lc_start_left: 12,
+            lc_start_right: 13,
+            lc_no_target: 14,
+            lc_try_mand: 15,
+            lc_try_gain: 16,
+            lc_nt_mand: 17,
+            lc_nt_gain: 18,
+            lc_nt_both_blocked: 19,
+            lc_nt_dir_not_allowed: 20,
+            lc_line_bound_hit: 21,
+            lc_esc_will: 22,
+            lc_esc_start: 23,
+            lc_esc_unsafe: 24,
+            lc_esc_prob_drop: 25,
+            zip_cap_sub_half: 26,
+            zip_cap_sub_tenth: 27,
+            conn_follow_sub_tenth: 28,
+            zip_release_hit: 29,
+            chain_steps: 30,
+            chain_base_centi: 31,
+            chain_final_centi: 32,
+            chain_cut_steps: 33,
         };
-        // 35 个互异值（1..=35）⇒ `Debug` 串里字段名与值恰好一一对应，顺序错位即失配。
+        // 33 个互异值（1..=33）⇒ `Debug` 串里字段名与值恰好一一对应，顺序错位即失配。
         assert_eq!(
             format!("{a:?}"),
             "SimStats { veh_steps: 1, mandatory_slow: 2, zip_slow: 3, lookahead_lead: 4, \
-free: 5, dual_occupy: 6, conn_blocked: 7, lc_yield: 8, lc_will_left: 9, lc_will_right: 10, \
-lc_left_unsafe: 11, lc_right_unsafe: 12, lc_start_left: 13, lc_start_right: 14, \
-lc_no_target: 15, lc_try_mand: 16, lc_try_gain: 17, lc_nt_mand: 18, lc_nt_gain: 19, \
-lc_nt_both_blocked: 20, lc_nt_dir_not_allowed: 21, lc_line_bound_hit: 22, lc_esc_will: 23, \
-lc_esc_start: 24, lc_esc_unsafe: 25, lc_esc_prob_drop: 26, \
-zip_cap_sub_half: 27, zip_cap_sub_tenth: 28, \
-conn_adm_sub_tenth: 29, conn_follow_sub_tenth: 30, \
-zip_release_hit: 31, chain_steps: 32, chain_base_centi: 33, \
-chain_final_centi: 34, chain_cut_steps: 35 }",
+free: 5, dual_occupy: 6, lc_yield: 7, lc_will_left: 8, lc_will_right: 9, \
+lc_left_unsafe: 10, lc_right_unsafe: 11, lc_start_left: 12, lc_start_right: 13, \
+lc_no_target: 14, lc_try_mand: 15, lc_try_gain: 16, lc_nt_mand: 17, lc_nt_gain: 18, \
+lc_nt_both_blocked: 19, lc_nt_dir_not_allowed: 20, lc_line_bound_hit: 21, lc_esc_will: 22, \
+lc_esc_start: 23, lc_esc_unsafe: 24, lc_esc_prob_drop: 25, \
+zip_cap_sub_half: 26, zip_cap_sub_tenth: 27, conn_follow_sub_tenth: 28, \
+zip_release_hit: 29, chain_steps: 30, chain_base_centi: 31, \
+chain_final_centi: 32, chain_cut_steps: 33 }",
             "字段名/顺序是诊断输出口径：前 26 个字段须与宏化前逐字相同，\
 新字段只能追加在尾部（TD-13）"
         );
     }
 
-    /// `AddAssign` 逐字段累加与旧版手写汇总等价（35 个字段全部走非零值，避免恒 0 掩盖漏加）。
+    /// `AddAssign` 逐字段累加与旧版手写汇总等价（33 个字段全部走非零值，避免恒 0 掩盖漏加）。
     #[test]
     fn add_assign_is_equivalent_to_hand_written_fieldwise_sum() {
         let delta = SimStats {
@@ -1404,87 +1401,82 @@ chain_final_centi: 34, chain_cut_steps: 35 }",
             lookahead_lead: 4,
             free: 5,
             dual_occupy: 6,
-            conn_blocked: 7,
-            lc_yield: 8,
-            lc_will_left: 9,
-            lc_will_right: 10,
-            lc_left_unsafe: 11,
-            lc_right_unsafe: 12,
-            lc_start_left: 13,
-            lc_start_right: 14,
-            lc_no_target: 15,
-            lc_try_mand: 16,
-            lc_try_gain: 17,
-            lc_nt_mand: 18,
-            lc_nt_gain: 19,
-            lc_nt_both_blocked: 20,
-            lc_nt_dir_not_allowed: 21,
-            lc_line_bound_hit: 22,
-            lc_esc_will: 23,
-            lc_esc_start: 24,
-            lc_esc_unsafe: 25,
-            lc_esc_prob_drop: 26,
-            zip_cap_sub_half: 27,
-            zip_cap_sub_tenth: 28,
-            conn_adm_sub_tenth: 29,
-            conn_follow_sub_tenth: 30,
-            zip_release_hit: 31,
-            chain_steps: 32,
-            chain_base_centi: 33,
-            chain_final_centi: 34,
-            chain_cut_steps: 35,
+            lc_yield: 7,
+            lc_will_left: 8,
+            lc_will_right: 9,
+            lc_left_unsafe: 10,
+            lc_right_unsafe: 11,
+            lc_start_left: 12,
+            lc_start_right: 13,
+            lc_no_target: 14,
+            lc_try_mand: 15,
+            lc_try_gain: 16,
+            lc_nt_mand: 17,
+            lc_nt_gain: 18,
+            lc_nt_both_blocked: 19,
+            lc_nt_dir_not_allowed: 20,
+            lc_line_bound_hit: 21,
+            lc_esc_will: 22,
+            lc_esc_start: 23,
+            lc_esc_unsafe: 24,
+            lc_esc_prob_drop: 25,
+            zip_cap_sub_half: 26,
+            zip_cap_sub_tenth: 27,
+            conn_follow_sub_tenth: 28,
+            zip_release_hit: 29,
+            chain_steps: 30,
+            chain_base_centi: 31,
+            chain_final_centi: 32,
+            chain_cut_steps: 33,
         };
         // 起点全 0，累加一次后每个字段应等于 delta 自身——即「旧版 += 一遍」的期望值。
         let mut acc = SimStats::default();
         acc += &delta;
-        // 手算：0 + delta == delta（35 个字段逐个写死期望，不复用累加表达式）
+        // 手算：0 + delta == delta（33 个字段逐个写死期望，不复用累加表达式）
         assert_eq!(acc.veh_steps, 1);
         assert_eq!(acc.mandatory_slow, 2);
         assert_eq!(acc.zip_slow, 3);
         assert_eq!(acc.lookahead_lead, 4);
         assert_eq!(acc.free, 5);
         assert_eq!(acc.dual_occupy, 6);
-        assert_eq!(acc.conn_blocked, 7);
-        assert_eq!(acc.lc_yield, 8);
-        assert_eq!(acc.lc_will_left, 9);
-        assert_eq!(acc.lc_will_right, 10);
-        assert_eq!(acc.lc_left_unsafe, 11);
-        assert_eq!(acc.lc_right_unsafe, 12);
-        assert_eq!(acc.lc_start_left, 13);
-        assert_eq!(acc.lc_start_right, 14);
-        assert_eq!(acc.lc_no_target, 15);
-        assert_eq!(acc.lc_try_mand, 16);
-        assert_eq!(acc.lc_try_gain, 17);
-        assert_eq!(acc.lc_nt_mand, 18);
-        assert_eq!(acc.lc_nt_gain, 19);
-        assert_eq!(acc.lc_nt_both_blocked, 20);
-        assert_eq!(acc.lc_nt_dir_not_allowed, 21);
-        assert_eq!(acc.lc_line_bound_hit, 22);
-        assert_eq!(acc.lc_esc_will, 23);
-        assert_eq!(acc.lc_esc_start, 24);
-        assert_eq!(acc.lc_esc_unsafe, 25);
-        assert_eq!(acc.lc_esc_prob_drop, 26);
-        assert_eq!(acc.zip_cap_sub_half, 27);
-        assert_eq!(acc.zip_cap_sub_tenth, 28);
-        assert_eq!(acc.conn_adm_sub_tenth, 29);
-        assert_eq!(acc.conn_follow_sub_tenth, 30);
-        assert_eq!(acc.zip_release_hit, 31);
+        assert_eq!(acc.lc_yield, 7);
+        assert_eq!(acc.lc_will_left, 8);
+        assert_eq!(acc.lc_will_right, 9);
+        assert_eq!(acc.lc_left_unsafe, 10);
+        assert_eq!(acc.lc_right_unsafe, 11);
+        assert_eq!(acc.lc_start_left, 12);
+        assert_eq!(acc.lc_start_right, 13);
+        assert_eq!(acc.lc_no_target, 14);
+        assert_eq!(acc.lc_try_mand, 15);
+        assert_eq!(acc.lc_try_gain, 16);
+        assert_eq!(acc.lc_nt_mand, 17);
+        assert_eq!(acc.lc_nt_gain, 18);
+        assert_eq!(acc.lc_nt_both_blocked, 19);
+        assert_eq!(acc.lc_nt_dir_not_allowed, 20);
+        assert_eq!(acc.lc_line_bound_hit, 21);
+        assert_eq!(acc.lc_esc_will, 22);
+        assert_eq!(acc.lc_esc_start, 23);
+        assert_eq!(acc.lc_esc_unsafe, 24);
+        assert_eq!(acc.lc_esc_prob_drop, 25);
+        assert_eq!(acc.zip_cap_sub_half, 26);
+        assert_eq!(acc.zip_cap_sub_tenth, 27);
+        assert_eq!(acc.conn_follow_sub_tenth, 28);
+        assert_eq!(acc.zip_release_hit, 29);
 
         // 再来一次：两次累加应为 2 × delta —— 锁住「累加」而非「赋值」语义。
         acc += &delta;
         assert_eq!(acc.veh_steps, 2, "第二次累加必须是加法，不是覆盖");
-        assert_eq!(acc.lc_esc_unsafe, 50);
-        assert_eq!(acc.lc_nt_gain, 38);
-        assert_eq!(acc.lc_esc_prob_drop, 52);
-        assert_eq!(acc.zip_cap_sub_half, 54);
-        assert_eq!(acc.zip_cap_sub_tenth, 56);
-        assert_eq!(acc.conn_adm_sub_tenth, 58);
-        assert_eq!(acc.conn_follow_sub_tenth, 60);
-        assert_eq!(acc.zip_release_hit, 62);
-        assert_eq!(acc.chain_steps, 64);
-        assert_eq!(acc.chain_base_centi, 66);
-        assert_eq!(acc.chain_final_centi, 68);
-        assert_eq!(acc.chain_cut_steps, 70);
+        assert_eq!(acc.lc_esc_unsafe, 48);
+        assert_eq!(acc.lc_nt_gain, 36);
+        assert_eq!(acc.lc_esc_prob_drop, 50);
+        assert_eq!(acc.zip_cap_sub_half, 52);
+        assert_eq!(acc.zip_cap_sub_tenth, 54);
+        assert_eq!(acc.conn_follow_sub_tenth, 56);
+        assert_eq!(acc.zip_release_hit, 58);
+        assert_eq!(acc.chain_steps, 60);
+        assert_eq!(acc.chain_base_centi, 62);
+        assert_eq!(acc.chain_final_centi, 64);
+        assert_eq!(acc.chain_cut_steps, 66);
     }
 
     /// `merge_stats` 与 `AddAssign` 同义：`step()` 的汇总口径没在这一层被改写。

@@ -128,18 +128,6 @@ const ZIP_ZONE: f64 = 30.0;
 /// 因此默认保留旧的 30 m 进口区间作为标定补偿，源码字面行为由 `LS_ZIP_APPROACH=0` 打开。
 const ZIP_APPROACH_ZONE: f64 = 30.0;
 
-/// **连接器入口准入阈值（米）**，`LS_CONN_GAP` 可覆盖。
-///
-/// 由来：原版 3→4 合流点的排队全部发生在**连接器入口**（实测停驶起点
-/// `transferPos = 3.2–5.5 m`、停驶时长恒为 1.00 s、位置集中在 x 3083.7–3086.1）。
-/// 原版把跨节点建成真实空间（节点车表 + `transferPos` 推进 + transfer 分支只跟同一
-/// `nextConnection` 的车），因此一条 30 m 的单车宽连接器同时承接 3-2 与 3-3 两股车，
-/// 入口就是瓶颈；本实现把整段压缩成一次跳跃，没有这个瓶颈，连接器里是自由流
-/// （实测平均车速 21.6 m/s vs 原版 13.2 m/s、带内停车样本 229 vs 4767）。
-/// 该阈值让「同一连接器最落后的车推进 <阈值> 米」之前不许下一辆驶入，
-/// 在路段末端把车压住，形成合流点排队。
-const CONN_ENTRY_CLEAR: f64 = 0.0;
-
 /// **入口区长度（米）**：车心距路段起点小于该值即「刚投放还没让开入口」。
 ///
 /// 原版入口准入 `LaneDto.isAvailableDepartureForVehicle` 的门槛是
@@ -403,10 +391,10 @@ const DEFAULT_MIN_GAP_EXTRA: f64 = 3.5;
 /// 把「本车这一步的全部输入」收成**只读快照**，于是链上每一站都能写成
 /// `fn(&self, &SpeedChainCtx, …) -> Option<f64>`（只回答「要不要限速、限到多少」），
 /// 而**次序**由 `src/sim/chain.rs` 的 `evaluate_speed_chain` 里的调用顺序显式表达
-/// （那儿的 ⓪–⑦ 契约）。
+/// （那儿的 ⓪–⑥ 契约）。
 ///
 /// 为什么不直接把 `&mut SimStats` 也放进来：每一站的记账只增自己的字段（`free` /
-/// `lookahead_lead` / `lc_yield` / `zip_slow` / `mandatory_slow` / `conn_blocked`），
+/// `lookahead_lead` / `lc_yield` / `zip_slow` / `mandatory_slow`），
 /// 留在签名里能让「这一站记了哪笔账」在类型层面可见（本仓〈诊断计数器口径未拆分会让度量
 /// 冒充瓶颈〉的教训：记账点必须可枚举）。
 struct SpeedChainCtx<'a> {
@@ -1043,8 +1031,8 @@ impl Simulator {
         {
         let _g = crate::prof::guard(crate::prof::UV_SPEED_LOOP);
         for (idx, id) in ids.iter().enumerate() {
-            // 逐车一次链求值：三类早退 / hold cap / ⓪–⑦ 站取 min / 诊断记账 / `next_speed[idx]`
-            // 写回全部在 `evaluate_speed_chain` 内（次序即语义，见 `sim/chain.rs` 的 ⓪–⑦ 契约）。
+            // 逐车一次链求值：三类早退 / hold cap / ⓪–⑥ 站取 min / 诊断记账 / `next_speed[idx]`
+            // 写回全部在 `evaluate_speed_chain` 内（次序即语义，见 `sim/chain.rs` 的 ⓪–⑥ 契约）。
             self.evaluate_speed_chain(id, idx, &index, &zip, &lc_yield, &mut stats_delta, &mut next_speed);
         }
         self.merge_stats(&stats_delta);

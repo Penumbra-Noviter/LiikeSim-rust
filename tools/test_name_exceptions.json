@@ -2,5 +2,9 @@
   "schema": 1,
   "note": "T-1109 显式例外：renames 映射 旧键 -> 新键（新键必须在当前源码中存在）；merged 映射 旧键 -> 合并/删除理由。键形如 src/foo.rs::test_name。",
   "renames": {},
-  "merged": {}
+  "merged": {
+    "src/sim/tests/chain.rs::chain_cap_conn_admission_gates_on_entry_clear_reach_and_connector_tail": "LS_CONN_GAP 随 TD-338 / T-1181 退役（批次 30 实测零效果），cap_conn_admission 及其单测删除",
+    "src/sim/tests/chain.rs::chain_call_from_update_vehicles_applies_conn_admission_cap": "LS_CONN_GAP 随 TD-338 / T-1181 退役（批次 30 实测零效果），速度链 ⑦ 站及其调用点锁定测试删除",
+    "src/sim/tests/demand.rs::init_gap_consistent_switch_is_wired": "LS_INIT_GAP_CONSISTENT 随 TD-338 / T-1181 退役（实测整跑逐字节相同），开关接线测试删除"
+  }
 }

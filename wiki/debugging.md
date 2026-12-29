@@ -25,12 +25,12 @@
 | `Simulator::route_between(from, to)` / `refresh_route(id)` | 确定性 BFS（最少跳、同层边号最小）/ 按 `route_map` 重算路径 | `setSingleVehicleRoute` 的落地点；跨边时命中新边才重算 |
 
 - `SimStats` 全部字段（`veh_steps`、`mandatory_slow`、`zip_slow`、`lookahead_lead`、`free`、
-  `dual_occupy`、`conn_blocked`、`lc_yield`、`lc_will_left/right`、`lc_left/right_unsafe`、
+  `dual_occupy`、`lc_yield`、`lc_will_left/right`、`lc_left/right_unsafe`、
   `lc_start_left/right`、`lc_no_target`、`lc_try_mand/gain`、`lc_nt_mand/gain`、
   `lc_nt_both_blocked`、`lc_nt_dir_not_allowed`、`lc_line_bound_hit`、
   `lc_esc_will/start/unsafe`、`lc_esc_prob_drop`、
-  `zip_cap_sub_half`、`zip_cap_sub_tenth`、`chain_steps`、`chain_base_centi`、`chain_final_centi`、
-  `chain_cut_steps`）
+  `zip_cap_sub_half`、`zip_cap_sub_tenth`、`conn_follow_sub_tenth`、`zip_release_hit`、
+  `chain_steps`、`chain_base_centi`、`chain_final_centi`、`chain_cut_steps`）
   都是**每步计数累计**，用于定位瓶颈而非语义。其中
   `zip_cap_sub_half` / `zip_cap_sub_tenth` 是 dwell 深度诊断（2026-12-09）：
   在 `cap_zip` 站内，当 zipper 触发且确实压低速度时，按压后速度分别记 `< 0.5 m/s`（明显减速）
@@ -42,10 +42,10 @@
   **只在 `lane_change_decisions` 这一处计数**（`preferred_change_lane` / `has_safe_change_target`
   两处虽同样接上界，但不计数，避免同一车辆步被记多次）。只有 `LS_LC_LINE_BOUND=1` 时才可能
   非零；开关关闭（默认）时恒为 0。
-- `chain_*` 的口径（批次 57，速度链落差归因）：在速度链终点（⑧ 之后、停稳覆写处）累计
+- `chain_*` 的口径（批次 57，速度链落差归因）：在速度链终点（⑥ 之后、停稳覆写处）累计
   `chain_steps` = 车辆步分母、`chain_base_centi` = **⓪ 基准**速度之和 ×100、`chain_final_centi` = 终值之和 ×100、
   `chain_cut_steps` = 终值严格小于基准的车辆步数。判读：`base_sum/steps` 与 `final_sum/steps` 之差
-  就是**整条链（①–⑧ + 停稳覆写）**贡献的压低量。实测该差只有 **0.103 m/s**（14.7% 的步），
+  就是**整条链（①–⑥ + 停稳覆写）**贡献的压低量。实测该差只有 **0.103 m/s**（14.7% 的步），
   ⇒ 跟驰落差主要来自 **⓪ 基准里的 `min_gap_extra = 5.0`**（标定项），不在链上任何一站。
   **纯计数、不改行为**（G1 逐字节背书），非开关。
 - `lc_esc_*` 的口径（逃逸被占用加速车道，`LS_LC_ACCEL_ESCAPE=1` 才可能非零，默认恒 0）：  `lc_esc_will` = 逃逸规则把「增益未达阈值、本不愿换道」的车抬成愿意换道的车辆步数

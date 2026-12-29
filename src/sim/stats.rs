@@ -57,8 +57,6 @@ sim_stats_fields! {
     free: u64,
     /// 换道执行中（双车道占位）的车辆步数
     dual_occupy: u64,
-    /// 因连接器入口准入（尾部车未拉开足够距离）被压在路段末端的车辆步数
-    conn_blocked: u64,
     /// 因「换道执行期目标车道后车让行」（`calculateFollowerSpeedWhenChangingLane`）
     /// 被压低速度的车辆步数
     lc_yield: u64,
@@ -147,17 +145,11 @@ sim_stats_fields! {
     /// **判据口径**：停驶谓词（f32 收窄 + 严格小于，唯一实现在 `crate::halt`），
     /// 不再是旧的内联 f64 `< 0.1`；两者在 `(0.09999999776, 0.1)` 窗内不同义（见 `halt.rs` 文档）。
     zip_cap_sub_tenth: u64,
-    /// 纯诊断计数：连接器入口准入（⑦ `cap_conn_admission`）触发**且**压后速度低于停驶阈值的车辆步数。
-    ///
-    /// `LS_CONN_GAP` 默认 0 ⇒ 默认路径本站恒不触发 ⇒ 本字段**预期恒 0**；非 0 说明有配置泄漏。
-    /// 用途：证伪「连接器准入是否在默认下产生 halting dwell」。
-    /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄）。
-    conn_adm_sub_tenth: u64,
     /// 纯诊断计数：**真在连接器内**（`v.conn.is_some()`）且本步速度链终值低于停驶阈值的车辆步数。
     ///
-    /// 这是「连接器内 dwell 累计」的主诊断落点——默认路径下 ⑦ 站关，
-    /// 连接器内唯一会作用的速度约束是跟驰（`own_leader` 经 `conn_leader` / `conn_tail_progress`
-    /// 选出的缺口）。halting 判据 `speed < 0.1`（`tools/flow_compare.py:161`）。
+    /// 这是「连接器内 dwell 累计」的主诊断落点——连接器内唯一会作用的速度约束是跟驰
+    /// （`own_leader` 经 `conn_leader` 选出的缺口）。
+    /// halting 判据 `speed < 0.1`（`tools/flow_compare.py:161`）。
     /// 判据口径同 `zip_cap_sub_tenth`：停驶谓词（f32 收窄）。
     conn_follow_sub_tenth: u64,
     /// 纯诊断计数：合流站放行规则（④ `cap_zip` 的 `LS_ZIP_RELEASE_FRAMES`）命中的车辆步数。
@@ -175,7 +167,7 @@ sim_stats_fields! {
     /// 与 `chain_base_centi`、`chain_final_centi`、`chain_cut_steps` 一起回答一个问题：
     /// **「终值比跟驰公式低约 0.67 m/s」是链上某站压的，还是 ⓪ 基准本身就不是那条公式**。
     /// 判读：`chain_base_centi / chain_steps / 100` = 基准均速、`chain_final_centi / chain_steps / 100` = 终值均速；
-    /// 两者之差就是整条链（①–⑦ + 停稳覆写）贡献的压低量。**纯计数、不参与任何分支**，
+    /// 两者之差就是整条链（①–⑥ + 停稳覆写）贡献的压低量。**纯计数、不参与任何分支**，
     /// 默认轨迹逐字节不变（G1 背书），不是开关、不计入 `LS_*`。
     chain_steps: u64,
     /// 速度链诊断：⓪ 基准速度之和 ×100（m/s 的百分之一，取整累加）

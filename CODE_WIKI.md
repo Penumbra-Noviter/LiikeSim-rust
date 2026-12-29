@@ -72,50 +72,50 @@
 | `src/server_state.rs` | 190 |
 | `src/signal.rs` | 2517 |
 | `src/signal_api.rs` | 1780 |
-| `src/sim/chain.rs` | 366 |
-| `src/sim/config.rs` | 637 |
-| `src/sim/demand.rs` | 691 |
+| `src/sim/chain.rs` | 328 |
+| `src/sim/config.rs` | 608 |
+| `src/sim/demand.rs` | 684 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
-| `src/sim/lane_change.rs` | 2026 |
-| `src/sim/lane_index.rs` | 414 |
+| `src/sim/lane_change.rs` | 2018 |
+| `src/sim/lane_index.rs` | 415 |
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
 | `src/sim/protocol.rs` | 364 |
 | `src/sim/routing.rs` | 265 |
-| `src/sim/stats.rs` | 354 |
+| `src/sim/stats.rs` | 346 |
 | `src/sim/test_support.rs` | 180 |
 | `src/sim/tests/capture_points.rs` | 433 |
-| `src/sim/tests/chain.rs` | 272 |
-| `src/sim/tests/config.rs` | 666 |
-| `src/sim/tests/demand.rs` | 151 |
+| `src/sim/tests/chain.rs` | 121 |
+| `src/sim/tests/config.rs` | 662 |
+| `src/sim/tests/demand.rs` | 115 |
 | `src/sim/tests/fixtures.rs` | 333 |
-| `src/sim/tests/halt_counter.rs` | 187 |
+| `src/sim/tests/halt_counter.rs` | 100 |
 | `src/sim/tests/history.rs` | 39 |
 | `src/sim/tests/lane_change.rs` | 275 |
 | `src/sim/tests/motion.rs` | 143 |
 | `src/sim/tests/routing.rs` | 269 |
 | `src/sim/tests/vehicle.rs` | 244 |
 | `src/sim/tests/zipper.rs` | 622 |
-| `src/sim/tests.rs` | 4681 |
+| `src/sim/tests.rs` | 4673 |
 | `src/sim/vehicle.rs` | 563 |
 | `src/sim/view/tests.rs` | 2052 |
 | `src/sim/view.rs` | 1245 |
 | `src/sim/vsl.rs` | 1757 |
-| `src/sim/wireless.rs` | 1251 |
-| `src/sim/wireless_mac/app.rs` | 245 |
+| `src/sim/wireless.rs` | 1358 |
+| `src/sim/wireless_mac/app.rs` | 249 |
 | `src/sim/wireless_mac/app_tests.rs` | 341 |
-| `src/sim/wireless_mac/channel.rs` | 957 |
-| `src/sim/wireless_mac/mac.rs` | 442 |
-| `src/sim/wireless_mac/mac_tests.rs` | 415 |
+| `src/sim/wireless_mac/channel.rs` | 1086 |
+| `src/sim/wireless_mac/mac.rs` | 453 |
+| `src/sim/wireless_mac/mac_tests.rs` | 418 |
 | `src/sim/wireless_mac/tests.rs` | 539 |
-| `src/sim/wireless_mac.rs` | 666 |
+| `src/sim/wireless_mac.rs` | 716 |
 | `src/sim/zipper.rs` | 312 |
-| `src/sim.rs` | 1174 |
+| `src/sim.rs` | 1162 |
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3384 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **77309** |
+| **合计** | **77226** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -160,7 +160,7 @@
 
 ### 6.2 源码字面口径（保持默认即当前行为，`=0`/开关可切到别处）
 
-明细见 `wiki/switches.md` §6.2：`LS_ZIP_GAP` · `LS_ZIP_ZONE` · `LS_CONN_GAP` · `LS_CONN_LEADER_SAME_CONN` · `LS_ENTRY_CLEAR_EXCLUDE_TRANSFER` · `LS_DEMAND_MERGE_CARINPUT` · `LS_ENTRY_CLEAR_TYPE_LEN` · `LS_INIT_GAP_CONSISTENT` · `LS_FOLLOW_LANE_CAP` · `LS_SPAWN_HOLD_STEPS` · `LS_SPAWN_HOLD_FREEZE`
+明细见 `wiki/switches.md` §6.2：`LS_ZIP_GAP` · `LS_ZIP_ZONE` · `LS_CONN_LEADER_SAME_CONN` · `LS_ENTRY_CLEAR_EXCLUDE_TRANSFER` · `LS_DEMAND_MERGE_CARINPUT` · `LS_ENTRY_CLEAR_TYPE_LEN` · `LS_FOLLOW_LANE_CAP` · `LS_SPAWN_HOLD_STEPS` · `LS_SPAWN_HOLD_FREEZE`
 
 ### 6.3 源码缺口补全（已实现但**默认关**，见 PROJECT_REFERENCE「已知差异」）
 
@@ -168,10 +168,10 @@
 
 ### 6.4 实验/对照开关
 
-明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_MAND_STOP` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER` · `LS_WIRELESS_MODE` · `LS_WIRELESS_SEED`
+明细见 `wiki/switches.md` §6.4：`LS_INIT_SPEED` · `LS_SEED` · `LS_DEMAND_SEED` · `LS_NO_LC` · `LS_NO_ZIP` · `LS_NO_LOOKAHEAD` · `LS_IGNORE_CONN_LEADER` · `LS_WIRELESS_MODE` · `LS_WIRELESS_SEED`
 
 <!-- doc_sync:begin env_switch_count -->
-源码中出现的 `LS_*` 开关名去重后共 **39** 个，本文件登记 **39** 个。
+源码中出现的 `LS_*` 开关名去重后共 **36** 个，本文件登记 **36** 个。
 
 登记完整：源码与文档的开关集合一致。
 <!-- doc_sync:end -->

@@ -44,42 +44,6 @@
         }
     }
 
-    /// **`LS_INIT_GAP_CONSISTENT` 接线（行为断言）**。
-    ///
-    /// 初速二分默认用 `gap_extra = 0`（对齐原版只减 XML `minGap`），而新车入场后
-    /// 立刻走 `follow_speed_for`（入口区余量 `entry_gap_extra = 2.0`）⇒ 余量跳变。
-    /// 开关开 = 初速改用入场同源余量。本测试锁**接线本身**：开关必须改变 `safe_init_speed`
-    /// 的返回值（否则是死开关），且方向必须是**不高于**默认（余量更大 ⇒ 安全速度更低）。
-    ///
-    /// **实测背景（同一开关的整跑 A/B 见 `DEV_LOG.md`）**：整跑轨迹逐字节相同
-    /// （`AD3EBCD6…`），说明该跳变在本路网真实投放序列里**不改变二分收敛点**——
-    /// 本测试只锁接线，不主张它改善验收。
-    #[test]
-    fn init_gap_consistent_switch_is_wired() {
-        let mut net = Network::default();
-        net.roads.insert(1, straight_road_t102(1, 300.0, 1));
-        net.edge_order = vec![1];
-        let params = VehicleParams::default();
-        let probe = |consistent: bool, pos: f64| {
-            let mut sim = Simulator::new(net.clone(), 0.1);
-            sim.cfg.init_gap_consistent = consistent;
-            put_car(&mut sim, "lead", 1, 1, pos);
-            sim.vehicles.get_mut("lead").unwrap().speed = 8.0;
-            sim.safe_init_speed(1, 1, &params)
-        };
-        let mut differ = 0;
-        for pos in [15.0, 16.0, 18.0, 20.0, 22.0] {
-            let off = probe(false, pos);
-            let on = probe(true, pos);
-            assert!(on <= off + 1e-9,
-                    "前车距 {pos}：开余量一致性后初速 {on} 不应高于默认 {off}");
-            if (on - off).abs() > 1e-9 {
-                differ += 1;
-            }
-        }
-        assert!(differ > 0, "开关未接线：5 个前车距下初速与默认全部相同");
-    }
-
     /// 基线锁的**方向性守卫**：初速必须随前车距单调增、随前车速单调增。
     ///
     /// 上一条只验「数值相等」，若两侧移植抄了同一个符号错误仍会一起绿；

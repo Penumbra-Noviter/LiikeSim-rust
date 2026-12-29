@@ -1477,14 +1477,6 @@ impl Simulator {
         {
             return None;
         }
-        if self.cfg.enable_mandatory_stop {
-            // 源码字面版：加速车道内距末端 < 80 m 直接 stop()
-            return Some(Some(if (road.length - v.pos - 0.5 * params.length) < 80.0 {
-                (v.speed - params.max_decel * self.dt).max(0.0)
-            } else {
-                Self::slow_down_cap(v.speed, params, self.dt)
-            }));
-        }
         let Some(target) = self.preferred_change_lane(v, road) else {
             return Some(None);
         };

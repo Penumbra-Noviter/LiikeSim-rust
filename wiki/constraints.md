@@ -161,11 +161,11 @@
     另：`reset()` 必须**同时**清表与三队列，否则重启后残留行人会在下一回合凭空出现
     （实现是 `*self = Self::new_with_config(...)` 整对象重建；T-125D 起 `clear()` 已删，
     契约由 `reset()` 层的复位断言 + `pending_counts()` 的可观测性共同承担）。
-20. **三个语义早退分支在速度约束链（⓪–⑦）**之前**，其中「启动保持期」对自然车默认生效**（TD-45 之后必须记住的一条）。
+20. **三个语义早退分支在速度约束链（⓪–⑥）**之前**，其中「启动保持期」对自然车默认生效**（TD-45 之后必须记住的一条）。
     `src/sim/chain.rs::evaluate_speed_chain`（原 `update_vehicles` 每车循环，批次 128 / T-128A 搬入）
     里共 **5 处** `return`：2 处**防御性跳过**（车已不在表 / 路网无此边，
     都是 `let … else { return }` 形态）+ **3 处语义早退分支**；那 3 处全在组装
-    `SpeedChainCtx` 并走 ⓪–⑦ 八站**之前**：
+    `SpeedChainCtx` 并走 ⓪–⑥ 七站**之前**：
 
     | 早退分支 | 判据字段（锚名） | 默认路径是否进入 |
     |---|---|---|
@@ -173,10 +173,10 @@
     | **受控一步** | `v.inject_next_speed`（四个命令同走唯一写入口 `Vehicle::set_inject_speed`：`setSingleVehicleSpeed` / `setSingleVehicleAcceleration` / `setMultipleVehiclesSpeed` / `setMultipleVehiclesAcceleration`） | ❌ 不进 |
     | **启动保持期** | `v.spawn_hold.steps() > 0`（TD-120：`SpawnHold::{NaturalSpawn,Injected}(u8)` 枚举承载「剩余步数 + 来源判别」，读点据此可判别来源） | ✅ **自然投放车默认进入 4 步**（`SimConfig::spawn_hold_steps` 默认 = `INJECT_SPAWN_HOLD_STEPS`）；仍执行原版行人 advisor 等价计时器 |
 
-    ⇒ 契约：**自然投放车出生后的前 4 步不经过 ⓪–⑦ 任何一站**（不跟驰、不换道约束、不合流、不信号、
-    不入口准入），只按投放初速推进 + 计数器自减；但原版 advisor 的停稳计时器仍在此分支之后执行：旧速度 ≤1e-6 时更新
-    `ped_stopped_frame_count`，1..9 帧把 next speed 覆写为 0。该覆盖位于本早退内部，不等价于经过 ⓪–⑦。
-    这是**静默例外**：按 8 站契约给链加站的人会默认以为「所有车每一步都过站」，
+    ⇒ 契约：**自然投放车出生后的前 4 步不经过 ⓪–⑥ 任何一站**（不跟驰、不换道约束、不合流、不信号），
+    只按投放初速推进 + 计数器自减；但原版 advisor 的停稳计时器仍在此分支之后执行：旧速度 ≤1e-6 时更新
+    `ped_stopped_frame_count`，1..9 帧把 next speed 覆写为 0。该覆盖位于本早退内部，不等价于经过 ⓪–⑥。
+    这是**静默例外**：按 7 站契约给链加站的人会默认以为「所有车每一步都过站」，
     而该例外让同一条链对这 4 步完全失效。**改动纪律**：① 新增/移动早退分支都必须放在 `SpeedChainCtx` 组装**之前**；
     ② 若要让保持期受某个约束站限制，必须改本例外本身；那是机理改动，须按 `AGENTS.md` §4 重跑 7 项验收（G1 会变）。
 

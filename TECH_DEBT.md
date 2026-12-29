@@ -10,7 +10,6 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-338 | S9 收尾：27 探针（11 保留 / 16 归档）与 3 个拟废弃开关已由 T-1175 处置；剩 3 个次级删除候选开关 `LS_CONN_GAP` / `LS_INIT_GAP_CONSISTENT` / `LS_MAND_STOP` 待确认 | 审计 S9 | 低 | 📝 待立项 | 工具/开关 |
 
 
 ## 复核关闭
@@ -19,6 +18,7 @@
 
 | 编号 | 条目 | 关闭理由（可由源码/文档事实复核） | 日期 |
 |---|---|---|---|
+| TD-338 | S9 收尾：探针与拟废弃开关 | ✅ 已消费（T-1175 / T-1181）：16 个零引用探针归档 `tools/archive/`；`LS_ENTRY_FREE_S`/`LS_CONN_HOLD`/`LS_CONN_HOLD_GAP`（T-1175）与 `LS_CONN_GAP`/`LS_INIT_GAP_CONSISTENT`/`LS_MAND_STOP`（T-1181）退役，`LS_*` 42→36，默认 G1 不变 | 2026-12-29 |
 | TD-343 | V0.4.0 预注册锚点与通用化残余 | ✅ 已消费（T-1152 / `a521c2e`）：`preregistration.PREREG_ANCHORS` 记录 v1–v4 canonical SHA-256 外部冻结锚点，`load_preregistration`/`prereg_snapshot`/`resolve_prereg_snapshot`/G8 均校验（改 `revision_log` 也触发 G8 失败）；`load_profile` 默认 v4（历史版本显式 `preregistration_path`）；`sample_dt` 必须等于 `tick_s`（不等报 `ProfileError`）；jar/java 默认路径支持 `LIIKESIM_JAR`/`LIIKESIM_JAVA`/`JAVA_HOME`；`dev_prestudy_v2` 的 0.1 s zone 口径差异已在 `metrics.py`/`report.py` 注释与公式串注明（历史预研文件不改） | 2026-12-28 |
 | TD-342 | V0.4.0 实验跨模块契约 | ✅ 已消费（T-1151 / `5339a3d`/`49eb7f3`/`d37ccef`）：`metrics.py` 新增 `LedgerData`/`GateInputsData`/`RunMetricsResult` TypedDict 契约；`profile.demand_end_policy` 收敛 end_policy 解析（`analysis._check_g4` 调用）；`cli.py` 职责拆为 `preregistration.py`（加载/快照）、`execution.py`（指纹/记录/attempt/输出守卫）、`formal.py`、`smoke.py`，`cli.py` 仅保留参数解析与分派（583→156 行） | 2026-12-28 |
 | TD-341 | V0.4.0 实验代码可读性与工具重复 | ✅ 已消费（T-1150 / `74275ca`/`a067b2b`/`737dcb6`/`eb87dfb`）：`canonical_sha256`/`file_sha256`/`profile_payload`/`timing_payload` 单一 owner 归 `profile.py`（`server`/`observer`/`cli`/`report`/`analysis` 复用）；`metrics.py`/`analysis.py`/`report.py` ruff 分段重排且 AST 等价，`>1600` 字符单行归零（残余最长 746 字符为既有 docstring） | 2026-12-28 |
