@@ -121,12 +121,25 @@ def _lane_endpoints(road: tuple, lane_no: int) -> tuple[tuple[float, float], ...
     )
 
 
-def build_network_xml() -> str:
-    """生成确定性明文 XML（规范来源；`--write-network` 再 base64 包装写盘）。"""
-    roads = {r[0]: r for r in ROAD_DEFS}
+def build_network_xml(
+    road_defs: tuple = ROAD_DEFS,
+    connector_defs: tuple = CONNECTOR_DEFS,
+    car_input_defs: tuple = CAR_INPUT_DEFS,
+    car_route_defs: tuple = CAR_ROUTE_DEFS,
+    *,
+    rsu_def: tuple[int, int, str, str] = (2, 1, "RSU_1", "[2950.0,1975.0]"),
+    node_ids: tuple[int, ...] = (1, 2, 3),
+) -> str:
+    """生成确定性明文 XML（规范来源；`--write-network` 再 base64 包装写盘）。
+
+    默认参数生成第一类多入口多出口路网；其它合成路网可传入自己的 `road_defs` 等定义复用本构建器。
+    节点相位字符串按该节点连接器的最大 `linkIndex` 生成（Java `IntersectionDto.initOther` 按
+    `linkIndex-1` 取字符，长度不足会「路口初始化失败」）。
+    """
+    roads = {r[0]: r for r in road_defs}
     parts: list[str] = ['<?xml version="1.0" encoding="UTF-8"?><root>']
     route_tags = []
-    for road_no, lane_num, points, up, down, type_id, _ in ROAD_DEFS:
+    for road_no, lane_num, points, up, down, type_id, _ in road_defs:
         length = _polyline_len(list(points))
         geom = ";".join(f"{x:.2f},{y:.2f},0" for x, y in points)
         route_tags.append(
@@ -138,7 +151,7 @@ def build_network_xml() -> str:
         )
     parts.append("  <routes>\n" + "\n".join(route_tags) + "\n  </routes>")
     lane_tags = []
-    for road_no, lane_num, _, _, down, _, overrides in ROAD_DEFS:
+    for road_no, lane_num, _, _, down, _, overrides in road_defs:
         for lane_no in range(1, lane_num + 1):
             attrs = {
                 "roadsegId": str(road_no), "laneNo": str(lane_no), "adjacentNodeId": "0",
@@ -153,7 +166,7 @@ def build_network_xml() -> str:
             lane_tags.append(f"    <lane {attr_str}/>")
     parts.append("  <lanes>\n" + "\n".join(lane_tags) + "\n  </lanes>")
     conn_tags = []
-    for node, fe, fl, te, tl, link in CONNECTOR_DEFS:
+    for node, fe, fl, te, tl, link in connector_defs:
         ep_from = _lane_endpoints(roads[fe], fl)
         ep_to = _lane_endpoints(roads[te], tl)
         from_b_l, from_b_r, to_a_l, to_a_r = ep_from[2], ep_from[3], ep_to[0], ep_to[1]
@@ -167,7 +180,7 @@ def build_network_xml() -> str:
         )
     parts.append("  <connectors>\n" + "\n".join(conn_tags) + "\n  </connectors>")
     node_tags = []
-    for num in (1, 2, 3):
+    for num in node_ids:
         node_tags.append(
             f'    <node num="{num}" directionNum="4" latitude="0.0" longitude="0.0" keepClear="true" '
             f'radius="0.0" tl="0" x="0.0" y="0.0" z="0.0" createTime="0000-00-00" updateTime="0000-00-00" '
@@ -175,7 +188,7 @@ def build_network_xml() -> str:
         )
     parts.append("  <nodes>\n" + "\n".join(node_tags) + "\n  </nodes>")
     car_input_tags = []
-    for i, (road_no, start, end, volume, cino, node_id) in enumerate(CAR_INPUT_DEFS, start=1):
+    for i, (road_no, start, end, volume, cino, node_id) in enumerate(car_input_defs, start=1):
         prop = VEHICLE_PROPERTY.format(i=i)
         car_input_tags.append(
             f'    <carInput startTime="{start}" endTime="{end}" roadNo="{road_no}" cino="{cino}" '
@@ -185,7 +198,7 @@ def build_network_xml() -> str:
         )
     parts.append("  <carInputs>\n" + "\n".join(car_input_tags) + "\n  </carInputs>")
     car_route_tags = []
-    for cr_no, road_no, node_id, static_defs in CAR_ROUTE_DEFS:
+    for cr_no, road_no, node_id, static_defs in car_route_defs:
         static_tags = []
         for idx, (des, vol, loc, snode) in enumerate(static_defs, start=1):
             static_tags.append(
@@ -198,20 +211,25 @@ def build_network_xml() -> str:
             + "\n".join(static_tags) + "\n    </carRoute>"
         )
     parts.append("  <carRoutes>\n" + "\n".join(car_route_tags) + "\n  </carRoutes>")
+    rsu_road, rsu_no, rsu_name, rsu_loc = rsu_def
     parts.append(
         '  <rsus>\n'
-        '    <rsu roadNo="2" rsuNo="1" rsuName="RSU_1" location="[2950.0,1975.0]" radius="500" '
+        f'    <rsu roadNo="{rsu_road}" rsuNo="{rsu_no}" rsuName="{rsu_name}" location="{rsu_loc}" radius="500" '
         'status="true" height="10.0" phyRate="6000000.0" txPower="23.0" sensitivityr="-92.0" '
         'minSIR="10.0" noiseFloor="-100.0" interferenceDistance="200.0"/>\n'
         "  </rsus>"
     )
+    max_link: dict[int, int] = {}
+    for node, _, _, _, _, link in connector_defs:
+        max_link[node] = max(max_link.get(node, 0), link)
     signal_tags = []
-    for node_id in (1, 2, 3):
+    for node_id in node_ids:
+        state = "G" * max_link.get(node_id, 1)
         for phase in (1, 2):
             nxt = 2 if phase == 1 else 1
             signal_tags.append(
                 f'    <signalTiming nodeId="{node_id}" phaseNo="{phase}" phaseName="东西" '
-                f'phaseState="GGG" pedPhaseState="" nxtPhaseState="{nxt}" phaseDuration="20" offset="0"/>'
+                f'phaseState="{state}" pedPhaseState="" nxtPhaseState="{nxt}" phaseDuration="20" offset="0"/>'
             )
     parts.append("  <signalTimings>\n" + "\n".join(signal_tags) + "\n  </signalTimings>")
     parts.append(
@@ -229,8 +247,31 @@ def _decode_xml(path: Path) -> str:
     return base64.b64decode(raw, validate=True).decode("utf-8")
 
 
-def network_static_checks(net_path: Path) -> dict[str, Any]:
-    """静态解析并核对拓扑、需求、静态路径、RSU；返回事实与检查结果。"""
+STATIC_EXPECTED: dict[str, Any] = {
+    "routes": 6,
+    "lanes": 12,
+    "connectors": 9,
+    "nodes": 3,
+    "car_inputs": 2,
+    "car_routes": 2,
+    "static_routes": 4,
+    "rsu": 1,
+    "origins": [1, 5],
+    "exits": [4, 6],
+    "acceleration_zone": [{"edge": 2, "lane": 3}],
+    "route_share": {"1": {"4": 70, "6": 30}, "5": {"4": 30, "6": 70}},
+}
+
+
+def network_static_checks(
+    net_path: Path, expected: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """静态解析并核对拓扑、需求、静态路径、RSU；返回事实与检查结果。
+
+    `expected` 缺省为第一类多入口多出口路网的拓扑与份额期望；其它合成路网传入自己的期望字典
+    （键集合同 [`STATIC_EXPECTED`]）。
+    """
+    want = STATIC_EXPECTED if expected is None else expected
     xml_text = _decode_xml(net_path)
     root = ET.fromstring(xml_text)
     roads = {int(r.attrib["roadNo"]): r for r in root.findall("./routes/route")}
@@ -257,20 +298,21 @@ def network_static_checks(net_path: Path) -> dict[str, Any]:
     for cr_no, by_des in rates.items():
         road = root_road_by_cr.get(cr_no, 0)
         route_share[str(road)] = by_des
-    checks = {
-        "routes": len(roads) == 6,
-        "lanes": len(lanes) == 12,
-        "connectors": len(connectors) == 9,
-        "nodes": len(nodes) == 3,
-        "car_inputs": len(car_inputs) == 2,
-        "car_routes": len(car_routes) == 2,
-        "static_routes": len(static_routes) == 4,
-        "rsu": len(rsus) == 1,
-        "origins": origins == [1, 5],
-        "exits": exits == [4, 6],
-        "acceleration_zone": acceleration_lanes == [{"edge": 2, "lane": 3}],
-        "route_share": route_share == {"1": {"4": 70, "6": 30}, "5": {"4": 30, "6": 70}},
+    actual: dict[str, Any] = {
+        "routes": len(roads),
+        "lanes": len(lanes),
+        "connectors": len(connectors),
+        "nodes": len(nodes),
+        "car_inputs": len(car_inputs),
+        "car_routes": len(car_routes),
+        "static_routes": len(static_routes),
+        "rsu": len(rsus),
+        "origins": origins,
+        "exits": exits,
+        "acceleration_zone": acceleration_lanes,
+        "route_share": route_share,
     }
+    checks = {key: actual.get(key) == value for key, value in want.items()}
     wrapper_bytes = net_path.read_bytes()
     decoded_bytes = xml_text.encode("utf-8")
     return {
@@ -281,7 +323,8 @@ def network_static_checks(net_path: Path) -> dict[str, Any]:
         "decoded_bytes": len(decoded_bytes),
         "topology": {
             "routes": len(roads), "lanes": len(lanes), "connectors": len(connectors),
-            "nodes": len(nodes), "car_inputs": len(car_inputs), "static_routes": len(static_routes),
+            "nodes": len(nodes), "car_inputs": len(car_inputs), "car_routes": len(car_routes),
+            "static_routes": len(static_routes),
             "rsu": len(rsus), "origins": origins, "exits": exits,
             "acceleration_lanes": acceleration_lanes, "route_share": route_share,
         },
@@ -334,14 +377,24 @@ def _num(value: Any) -> float:
     return float(value)
 
 
-def _in_zone(edge: int, pos: float, road_lengths: dict[int, float]) -> bool:
-    if edge == 2:
+DEFAULT_ZONE_EDGES = frozenset({2})
+DEFAULT_ZONE_UPSTREAM = {1: 100.0, 5: 100.0}
+
+
+def zone_contains(
+    edge: int, pos: float, road_lengths: dict[int, float],
+    zone_edges: frozenset[int] | set[int] = DEFAULT_ZONE_EDGES,
+    zone_upstream: dict[int, float] = DEFAULT_ZONE_UPSTREAM,
+) -> bool:
+    """VSL 控制区判据：整幅控制路段，或上游路段末 `tail` 米内。"""
+    if edge in zone_edges:
         return True
-    if edge == 1:
-        return pos >= road_lengths.get(1, 0.0) - 100.0
-    if edge == 5:
-        return pos >= road_lengths.get(5, 0.0) - 100.0
-    return False
+    tail = zone_upstream.get(edge)
+    return tail is not None and pos >= road_lengths.get(edge, 0.0) - tail
+
+
+def _in_zone(edge: int, pos: float, road_lengths: dict[int, float]) -> bool:
+    return zone_contains(edge, pos, road_lengths)
 
 
 def run_protocol(
@@ -349,6 +402,9 @@ def run_protocol(
     apply_t: float, work_dir: Path, port: int, exe: Path | None = None,
     jar: Path | None = None, java: Path | None = None,
     road_lengths: dict[int, float] | None = None, seed: str | None = None,
+    zone_edges: frozenset[int] | set[int] | None = None,
+    zone_upstream: dict[int, float] | None = None,
+    exit_edges: tuple[int, ...] = (4, 6),
 ) -> dict[str, Any]:
     """启动一个引擎，经 socket 采样逐车进入/离开、OD、期末在网与窗口内 VSL 区均速。"""
     from benchmarks.experiments.protocol import (
@@ -362,6 +418,9 @@ def run_protocol(
     log_path = work_dir / f"{engine}_{'control' if limit_kmh is not None else 'baseline'}.log"
     net_path = Path(net_path).resolve()
     lengths = road_lengths or {}
+    z_edges = DEFAULT_ZONE_EDGES if zone_edges is None else zone_edges
+    z_upstream = DEFAULT_ZONE_UPSTREAM if zone_upstream is None else zone_upstream
+    exit_set = set(exit_edges)
     total_ticks = int(round(duration_s / TICK_S))
     apply_tick = int(round(apply_t / TICK_S)) if limit_kmh is not None else None
     window_lo = int(round(WINDOW_START_T / TICK_S))
@@ -382,6 +441,7 @@ def run_protocol(
     entered = exited = 0
     zone_sum = zone_n = zone_over = 0
     zone_sum_before = zone_n_before = 0
+    zone_edge_samples: Counter[int] = Counter()
     t0 = time.perf_counter()
     try:
         kwargs: dict[str, Any] = {
@@ -436,23 +496,24 @@ def run_protocol(
                             seen[vid].update({"edge": edge, "lane": lane, "pos": pos,
                                               "speed": speed, "transfer": transfer, "tick": tick})
                         last_edge[vid] = edge
-                        if not transfer and _in_zone(edge, pos, lengths):
+                        if not transfer and zone_contains(edge, pos, lengths, z_edges, z_upstream):
                             if tick <= int(round(apply_t / TICK_S)):
                                 zone_sum_before += speed
                                 zone_n_before += 1
                             if window_lo <= tick <= window_hi:
                                 zone_sum += speed
                                 zone_n += 1
+                                zone_edge_samples[edge] += 1
                                 if limit_ms is not None and speed > limit_ms + 0.5:
                                     zone_over += 1
-                    # 消失车辆记为驶出；其最后观察边应为出口（4/6）
+                    # 消失车辆记为驶出；其最后观察边应为出口
                     for vid in active_prev - current_active:
                         exited += 1
                         last = last_edge.get(vid, seen.get(vid, {}).get("edge", -1))
                         last_edge[vid] = last
                         exit_counts[last] += 1
                         od_counts[(first_edge.get(vid, -1), last)] += 1
-                        if last not in (4, 6):
+                        if last not in exit_set:
                             invalid_last_edges[last] += 1
                     active_prev = current_active
                 present_end = len(active_prev)
@@ -484,6 +545,7 @@ def run_protocol(
         "invalid_last_edges": {str(k): v for k, v in sorted(invalid_last_edges.items())},
         "zone_window_mean_speed": (zone_sum / zone_n) if zone_n else None,
         "zone_window_samples": zone_n,
+        "zone_edge_samples": {str(k): v for k, v in sorted(zone_edge_samples.items())},
         "zone_window_over_limit_ratio": (zone_over / zone_n) if zone_n else None,
         "zone_before_limit_mean_speed": (zone_sum_before / zone_n_before) if zone_n_before else None,
         "zone_before_limit_samples": zone_n_before,
@@ -496,25 +558,34 @@ def run_protocol(
     }
 
 
-def summarize_run(run: dict[str, Any]) -> dict[str, Any]:
-    """对单次运行补充行为判据（双入口、双出口、四条 OD、守恒闭合、区间均速）。"""
-    origins = {int(k): v for k, v in run["origins"].items()}
-    exits = {int(k): v for k, v in run["exits"].items()}
+def summarize_run(
+    run: dict[str, Any], *, origins: tuple[int, ...] = (1, 5),
+    exits: tuple[int, ...] = (4, 6),
+    od_pairs: list[tuple[int, int]] | None = None,
+) -> dict[str, Any]:
+    """对单次运行补充行为判据（入口/出口集合、各 OD 对均命中、守恒闭合）。
+
+    `origins`/`exits`/`od_pairs` 缺省为第一类多入口多出口路网的 2 入口 × 2 出口；
+    其它合成路网传入各自的入口、出口与 OD 对。
+    """
+    origins_got = {int(k): v for k, v in run["origins"].items()}
+    exits_got = {int(k): v for k, v in run["exits"].items()}
     od = {k: v for k, v in run["od"].items()}
-    exits_total = sum(exits.values())
+    exits_total = sum(exits_got.values())
+    pairs = [(a, b) for a in origins for b in exits] if od_pairs is None else list(od_pairs)
     out = dict(run)
     out["characteristic_ok"] = (
         run["valid"]
         and run["conservation_ok"]
         and run["entered"] == run["exited"] + run["present_end"]
         and run["present_end"] == 0
-        and set(origins) == {1, 5}
-        and set(exits) == {4, 6}
-        and len([k for k, v in od.items() if v > 0]) == 4
+        and set(origins_got) == set(origins)
+        and set(exits_got) == set(exits)
+        and all(od.get(f"{a}->{b}", 0) > 0 for a, b in pairs)
         and not run["invalid_last_edges"]
     )
     out["exit_share"] = {
-        str(k): round(v / exits_total, 4) for k, v in sorted(exits.items())
+        str(k): round(v / exits_total, 4) for k, v in sorted(exits_got.items())
     } if exits_total else {}
     return out
 
