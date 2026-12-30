@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "id": "signalized_intersection",
+  "status": "preregistered-not-run",
+  "baseline_commit": "5886cae63874245861c94a105862ed297515cc69",
+  "prior_report": "benchmarks/model_validation/synthetic/v4/PLAN.md",
+  "network": {
+    "canonical_path": "networks/signalized_intersection_asymmetric.xml",
+    "bytes": 9284,
+    "sha256_wrapper": "06ce1e3fc527b1e9a01cd51c7970e0d8118fe9d9a696a11dd230492090a45290",
+    "sha256_decoded": "e58515211eac076764da520c0ad878723822d6fac97ffc67a2640edf43c02280",
+    "decoded_bytes": 6962,
+    "road_lanes": {
+      "1": 1,
+      "2": 1,
+      "3": 1,
+      "4": 1
+    },
+    "nodes": 1,
+    "connectors": 2,
+    "origins": [
+      1,
+      3
+    ],
+    "exits": [
+      2,
+      4
+    ],
+    "demand_inputs": [
+      {
+        "roadNo": 1,
+        "startTime": 0,
+        "endTime": 200,
+        "volume": 60
+      },
+      {
+        "roadNo": 3,
+        "startTime": 0,
+        "endTime": 200,
+        "volume": 30
+      }
+    ],
+    "route_share_pct": {
+      "1": {
+        "2": 100
+      },
+      "3": {
+        "4": 100
+      }
+    },
+    "od_pairs": [
+      "1->2",
+      "3->4"
+    ],
+    "signal_nodes": [
+      1
+    ],
+    "signal_phases": [
+      [
+        1,
+        1,
+        "GR",
+        2,
+        20,
+        0
+      ],
+      [
+        1,
+        2,
+        "RG",
+        1,
+        20,
+        0
+      ]
+    ]
+  },
+  "timing": {
+    "tick_s": 0.1,
+    "duration_s": 420,
+    "total_ticks": 4200,
+    "windows_ticks": {
+      "ew_red_ns_green_1": [
+        251,
+        400
+      ],
+      "ew_red_ns_green_2": [
+        651,
+        800
+      ],
+      "pre_ew_green_1": [
+        451,
+        600
+      ],
+      "pre_ew_green_2": [
+        851,
+        1000
+      ],
+      "control_ew_red": [
+        1251,
+        1400
+      ],
+      "control_ns_green": [
+        1451,
+        1600
+      ],
+      "recovery_ew_green": [
+        2051,
+        2200
+      ]
+    },
+    "phase_observations": {
+      "first_tick": 10,
+      "last_tick": 1000,
+      "step_ticks": 10
+    }
+  },
+  "arms": {
+    "baseline": {
+      "events": []
+    },
+    "control": {
+      "events": [
+        {
+          "tick": 1000,
+          "command": "setPhaseState",
+          "params": {
+            "trafficLightId": 1,
+            "phaseId": 1,
+            "state": "RR"
+          }
+        },
+        {
+          "tick": 2000,
+          "command": "setPhaseState",
+          "params": {
+            "trafficLightId": 1,
+            "phaseId": 1,
+            "state": "GR"
+          }
+        }
+      ]
+    }
+  },
+  "runs": {
+    "rust_seeds": [
+      "default"
+    ],
+    "demand_seed": "default",
+    "java_repeats": [
+      "r1",
+      "r2",
+      "r3",
+      "r4",
+      "r5"
+    ],
+    "protocol_sessions": 12,
+    "baseline_traj_repeats": 2,
+    "java_start_attempts": 2,
+    "reruns": 0
+  },
+  "sampling": {
+    "phase": "post_step",
+    "exclude_transfers": true,
+    "end_policy": "require_empty",
+    "time_tolerance_s": 1e-05
+  },
+  "acceptance": {
+    "every_arm": [
+      "nonempty",
+      "conservation",
+      "valid_exits",
+      "all_registered_od_positive",
+      "od_margins_exact"
+    ],
+    "behavior": {
+      "phase_ids": [
+        1,
+        2
+      ],
+      "phase_duration_s": 20,
+      "stopped_speed_lt_ms": 0.5,
+      "red_green_windows": {
+        "ew_red_ns_green": {
+          "red": "1:1->2:1",
+          "green": "3:1->4:1",
+          "stopped_edge": 1
+        },
+        "pre_ew_green": {
+          "red": "3:1->4:1",
+          "green": "1:1->2:1",
+          "stopped_edge": 3
+        }
+      },
+      "control_ew_red": {
+        "crossing": "1:1->2:1",
+        "baseline_min": 1,
+        "control_max": 0,
+        "speed_edge": 1,
+        "min_mean_speed_drop_ms": 2,
+        "min_stopped_samples": 1
+      },
+      "control_ns_green": {
+        "positive_both": "3:1->4:1"
+      },
+      "recovery_ew_green": {
+        "positive_control": "1:1->2:1",
+        "positive_exit_lane": "2:1"
+      },
+      "rust_identical_windows": [
+        "ew_red_ns_green_1",
+        "ew_red_ns_green_2",
+        "pre_ew_green_1",
+        "pre_ew_green_2"
+      ]
+    },
+    "required_checks": [
+      "static",
+      "rust_traj_repro",
+      "rust_baseline_characteristic",
+      "rust_baseline_phase_schedule",
+      "rust_baseline_red_stop",
+      "rust_control_characteristic",
+      "rust_control_phase_schedule",
+      "rust_control_red_stop",
+      "rust_control_events",
+      "rust_control_ew_crossing_zero",
+      "rust_control_ew_speed_drops",
+      "rust_recovery_ew_green",
+      "rust_control_ns_served",
+      "rust_pre_window_unchanged",
+      "java_baseline_characteristic",
+      "java_baseline_phase_schedule",
+      "java_baseline_red_stop",
+      "java_control_characteristic",
+      "java_control_phase_schedule",
+      "java_control_red_stop",
+      "java_control_events",
+      "java_control_ew_crossing_zero",
+      "java_control_ew_speed_drops",
+      "java_recovery_ew_green",
+      "java_control_ns_served",
+      "cross_engine_structure_ok"
+    ],
+    "decision": {
+      "all_pass": "supported",
+      "mixed_java": "inconclusive",
+      "rust_fails_or_no_java_pass": "not_supported",
+      "invalid_priority": true
+    },
+    "integrity_checks": [
+      "input_fingerprints",
+      "session_matrix",
+      "observation_coverage",
+      "event_receipts",
+      "vehicle_ledger"
+    ]
+  },
+  "tool": "tools/signal_intersection_v5_validation.py",
+  "source_sha256_lf": {
+    "tools/multi_io_validation.py": "dbd705e833a99690a07342d15974b832d1e554388679be3cab1aaea697e3d573",
+    "tools/orig_socket_traj.py": "247eb54ced61483b320bf00e5abfcee4469c92bb58f74e42da130bd74a7fb39e",
+    "tools/_spawn.py": "3be8e0271c565b10c2da8f76c55b7505761a8049bb2497f0e7f95f5fb0bc2969",
+    "benchmarks/experiments/protocol.py": "4290a819199a87a4b2f5c181e64fa3f16bbd6ae0b333a9b52522dd59d8fd905f",
+    "benchmarks/experiments/server.py": "fac6e53a719ed5d6a5d5be863a38a9db45aec882005a0410014a894483ca0dfc",
+    "benchmarks/experiments/hidden_desktop.py": "0464246d81eee4ee790c21bf55f8bceb8e6af718249617c00a8041a30dcb6139",
+    "tools/signal_intersection_validation.py": "cdb5f7557090ded4c6a239a2f1fede5038167c50dad85ec5dcdf8c25f15853d8",
+    "tools/signal_intersection_v2_validation.py": "5bfe175becbc5e35a921b3f100fb614ebf1b8a5e44d832e92cb64bad1195ce66",
+    "tools/signal_intersection_v3_validation.py": "2d7515e37e6b45468547b5e74326b868b1aecf586e995139260f6cbd9360ce19",
+    "tools/signal_intersection_v4_validation.py": "52fba456cb4758c98b28bf12e52adfa7d5a4325776e23858f81e1cc49afd835b",
+    "tools/signal_intersection_v5_validation.py": "13bcb0e2050520350ae12d6616017a03d15288c12d3325deb323f0f90fbc53ae"
+  }
+}

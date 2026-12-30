@@ -26,13 +26,15 @@
 | `tools/signal_intersection_v2_validation.py` | `signalized_intersection` v2 evaluator：合并控制前重复红停绿行窗口，复用冻结 v1 网络检查与控制响应判据 | §7.7 |
 | `tools/signal_intersection_v3_validation.py` | `signalized_intersection` v3 evaluator：在独立高需求网络上复用 v2 结构与控制响应判据 | §7.7 |
 | `tools/signal_intersection_v4_validation.py` | `signalized_intersection` v4 evaluator：在总量不变的非对称需求网络上复用 v3 结构与控制响应判据 | §7.7 |
+| `tools/signal_intersection_v5_validation.py` | `signalized_intersection` v5 evaluator：在恢复窗对齐到首个东西向绿灯相位的非对称需求网络上复用 v4 判据 | §7.7 |
 | `tools/signal_corridor_validation.py` | 双路口协调控制、逐车穿越配对与非零 XML 偏移对照 | §7.7 |
 
 | `benchmarks/model_validation/synthetic/v1/check.py` | 0.7.0 五类合成路网预注册离线校验。按独立 profile 检查 canonical 双哈希、拓扑/需求、源文件指纹、偏移派生网和重复键，不启动仿真，不签发正式结果 | 模型验证 |
 | `benchmarks/model_validation/synthetic/v2/check.py` | 0.7.0 `signalized_intersection` v2 独立 profile 离线校验与重复判定 | 模型验证 |
 | `benchmarks/model_validation/synthetic/v3/check.py` | 0.7.0 `signalized_intersection` v3 高需求独立 profile 离线校验与重复判定 | 模型验证 |
 | `benchmarks/model_validation/synthetic/v4/check.py` | 0.7.0 `signalized_intersection` v4 非对称需求独立 profile 离线校验与重复判定 | 模型验证 |
-| `benchmarks/model_validation/synthetic/matrix/run.py` | [合成路网矩阵](../benchmarks/model_validation/synthetic/matrix/PLAN.md)支持 `--version v1` 至 `v4`。`--mode smoke` 仅运行 Rust，`--mode formal --confirm-formal` 经授权后按所选版本运行 Rust 与 Java，`--verify` 离线校验封签并重算判定。 | 模型验证 |
+| `benchmarks/model_validation/synthetic/v5/check.py` | 0.7.0 `signalized_intersection` v5 恢复窗对齐独立 profile 离线校验与重复判定 | 模型验证 |
+| `benchmarks/model_validation/synthetic/matrix/run.py` | [合成路网矩阵](../benchmarks/model_validation/synthetic/matrix/PLAN.md)支持 `--version v1` 至 `v5`。`--mode smoke` 仅运行 Rust，`--mode formal --confirm-formal` 经授权后按所选版本运行 Rust 与 Java，`--verify` 离线校验封签并重算判定。 | 模型验证 |
 
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）
 

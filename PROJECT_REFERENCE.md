@@ -412,7 +412,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-47 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-48 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -447,6 +447,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-45](reference/adr.md#adr-45) | `signalized_intersection` v2 只修复观察时序并增加独立重复（T-1218） |
 | [ADR-46](reference/adr.md#adr-46) | `signalized_intersection` v3 提高双向需求强度（T-1219） |
 | [ADR-47](reference/adr.md#adr-47) | `signalized_intersection` v4 固定总量下改变需求分配（T-1220） |
+| [ADR-48](reference/adr.md#adr-48) | `signalized_intersection` v5 将恢复窗对齐到恢复后首个东西向绿灯相位（T-1221） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | [ADR-33](reference/adr.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
