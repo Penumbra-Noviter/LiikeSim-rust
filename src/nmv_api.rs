@@ -108,14 +108,10 @@ fn java_value_text(value: &Value) -> String {
 fn render_info(names: &[String], info: &NmvInfo) -> String {
     let mut result = serde_json::Map::new();
     for name in names {
-        let value = match name.as_str() {
-            "xCoordinate" => info.x,
-            "yCoordinate" => info.y,
-            "zCoordinate" => info.z,
-            "angle" => info.angle,
-            _ => continue,
-        };
-        result.insert(name.clone(), Value::from(value));
+        // 投影口径归 `NmvInfo::project`（与运行时白名单同一张表）；未知键已在运行时被拒。
+        if let Some(value) = info.project(name) {
+            result.insert(name.clone(), Value::from(value));
+        }
     }
     Value::Object(result).to_string()
 }

@@ -64,6 +64,28 @@ pub struct NmvInfo {
     pub angle: f64,
 }
 
+/// 四属性的「名字 ↔ 取值」单一声明（白名单校验与协议层投影共用）。
+///
+/// 此前运行时按 `match` 校验四属性、协议层 `render_info` 又各写一份 `match`
+/// （未知键 `_ => continue` 静默丢键）：新增/改名一个属性时校验放过、响应少一列，
+/// 仍是成功串。现在两处都只读这张表，表外的键在运行时就被拒绝。
+pub const NMV_INFO_ATTRS: [(&str, fn(&NmvInfo) -> f64); 4] = [
+    ("xCoordinate", |info| info.x),
+    ("yCoordinate", |info| info.y),
+    ("zCoordinate", |info| info.z),
+    ("angle", |info| info.angle),
+];
+
+impl NmvInfo {
+    /// 按属性名投影（未知属性返回 `None`，由调用方决定报错）。
+    pub fn project(&self, name: &str) -> Option<f64> {
+        NMV_INFO_ATTRS
+            .iter()
+            .find(|(attr, _)| *attr == name)
+            .map(|(_, project)| project(self))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Flow {
     fino: i32,
@@ -426,19 +448,16 @@ impl NmvRuntime {
         } else {
             velocity.y.atan2(velocity.x).to_degrees()
         };
-        let mut info = NmvInfo {
+        let info = NmvInfo {
             x: round4(entry.agent.physics.position.x),
             y: round4(entry.agent.physics.position.y),
             z: 0.0,
             angle: round4(angle),
         };
+        // 白名单与取值共用 `NMV_INFO_ATTRS`：表外的键在这里就报错（协议层不再各写一份 match）。
         for attr in attributes {
-            match attr.as_str() {
-                "xCoordinate" => info.x = round4(entry.agent.physics.position.x),
-                "yCoordinate" => info.y = round4(entry.agent.physics.position.y),
-                "zCoordinate" => info.z = 0.0,
-                "angle" => info.angle = round4(angle),
-                other => return Err(format!("未知非机动车参数请求: {other}")),
+            if info.project(attr).is_none() {
+                return Err(format!("未知非机动车参数请求: {attr}"));
             }
         }
         Ok(info)
@@ -645,6 +664,26 @@ mod tests {
         assert!(saw_y_motion, "应进入连接器曲线向北转");
         assert!(saw_last_straight, "应驶入下一路段直段");
         assert_eq!(rt.agent_count(), 0, "到达终点后移除");
+    }
+
+    /// 四属性投影表逐项映射（值互不相同，防止两个键对调或落回默认分支）。
+    ///
+    /// 可失败性：把 `NMV_INFO_ATTRS` 里任意两项的闭包对调，或把 `project` 改成固定返回
+    /// 某个字段 ⇒ 期望值不匹配 ⇒ 红。
+    #[test]
+    fn info_projection_table_covers_every_attribute() {
+        let info = NmvInfo { x: 1.0, y: 2.0, z: 0.5, angle: 4.0 };
+        assert_eq!(info.project("xCoordinate"), Some(1.0));
+        assert_eq!(info.project("yCoordinate"), Some(2.0));
+        assert_eq!(info.project("zCoordinate"), Some(0.5));
+        assert_eq!(info.project("angle"), Some(4.0));
+        assert_eq!(info.project("bad"), None);
+        let mut names: Vec<&str> = NMV_INFO_ATTRS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        let unique = names.len();
+        names.dedup();
+        assert_eq!(names.len(), unique, "属性名不得重复");
+        assert_eq!(unique, 4, "白名单恰为四属性");
     }
 
     #[test]
