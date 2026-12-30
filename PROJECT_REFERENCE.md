@@ -416,7 +416,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 ### 5.21 TD-346/347 独立新版 v6/v7 预注册与 Rust-only smoke
 
-[剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)给出 TD-346/347 的新版设计：`synthetic/v6`（多入口高速）补充 `pre/zone` 窗内逐 edge/lane/origin/OD 分组观测、全臂统一 40 km/h 参考超限比、车辆 zone/停止摘要，并把 Java `r1..r5` 改为独立进程组级判定（中位差、精确 5 vs 5 置换、构成标准化等）；`synthetic/v7`（双路口走廊）把相位观测延到 360 s，逐周期记录可放行/晚到/未放行分类与穿越归属，恢复判定改为 Cycle 5–7 并纳入 `offset10`。v1–v5 资产保持只读；两个新 profile 已通过 Rust-only smoke 与离线 `--verify`（完整性 5/5、静态/Rust 行为全过），正式 Java 矩阵另行授权。命令与判定见 [v6 计划](benchmarks/model_validation/synthetic/v6/PLAN.md)、[v7 计划](benchmarks/model_validation/synthetic/v7/PLAN.md) 与 [ADR-49](reference/adr.md#adr-49)。
+[剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)给出 TD-346/347 的新版设计：`synthetic/v6`（多入口高速）补充 `pre/zone` 窗内逐 edge/lane/origin/OD 分组观测、全臂统一 40 km/h 参考超限比、车辆 zone/停止摘要，并把 Java `r1..r5` 改为独立进程组级判定（中位差、精确 5 vs 5 置换、构成标准化等）；`synthetic/v7`（双路口走廊）把相位观测延到 360 s，逐周期记录可放行/晚到/未放行分类与穿越归属，恢复判定改为 Cycle 5–7 并纳入 `offset10`。v1–v5 资产保持只读；两个新 profile 已通过 Rust-only smoke 与正式 Java 矩阵：v6 12 会话全部清空（Java 控制臂臂内降幅 1.37–6.63 m/s，组中位差 1.284 m/s、精确置换 p=0.0278；[v6 报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)），v7 18 会话全部清空（15 个 Java 会话 360 s 相位与 Cycle 5–7 恢复服务全过；[v7 报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md)），均判定 `supported` 且离线 `--verify` 通过。命令与判定见 [v6 计划](benchmarks/model_validation/synthetic/v6/PLAN.md)、[v7 计划](benchmarks/model_validation/synthetic/v7/PLAN.md) 与 [ADR-49](reference/adr.md#adr-49)。
 
 ## 6. 决策记录（ADR 摘要）
 

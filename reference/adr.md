@@ -4,7 +4,7 @@
 
 ### ADR-49：TD-346/347 独立新版 v6/v7 预注册——补分组观测与逐周期恢复判定（2026-12-30）
 
-> **状态**　冻结研究方案（Rust-only smoke 已通过，正式 Java 矩阵另行授权）。承接 [ADR-44](#adr-44) 与[剩余技术债研究方案](../research/remaining-tech-debt-plans-2026-12-30.md)。运行进度见 [v6 计划](../benchmarks/model_validation/synthetic/v6/PLAN.md) 与 [v7 计划](../benchmarks/model_validation/synthetic/v7/PLAN.md)。
+> **状态**　冻结研究方案。[Rust-only smoke](../benchmarks/model_validation/synthetic/matrix/SMOKE_V6_REPORT.md) 与正式矩阵（[v6](../benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md) 12 会话、[v7](../benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md) 18 会话）均已通过，判定 `supported`。承接 [ADR-44](#adr-44) 与[剩余技术债研究方案](../research/remaining-tech-debt-plans-2026-12-30.md)。运行进度见 [v6 计划](../benchmarks/model_validation/synthetic/v6/PLAN.md) 与 [v7 计划](../benchmarks/model_validation/synthetic/v7/PLAN.md)。
 
 **背景**　v1 合成矩阵中 TD-346（多入口高速 Java r2 降幅 0.7943 m/s 未过 1 m/s）与 TD-347（双路口基线 r2 恢复窗下游穿越为 0）的诊断表明：不是控制/信号机理失效，而是 v1 缺少窗内分组观测与逐周期分类，且 Java 同编号被当作配对。v1–v5 已冻结，任何观测/判定修订须另立版本。
 

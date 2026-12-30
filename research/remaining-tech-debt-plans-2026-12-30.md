@@ -2,7 +2,7 @@
 
 日期：2026-12-30。基线：`0d96b26`（本轮另含 CI 修复 `41166a3`）。本文只做方案、证据路径评估与预注册草案，不启动新仿真、不运行 Java、不改默认仿真路径；正式 Java 矩阵、新版预注册冻结与扩展控制权限均需用户另行授权。
 
-> 2026-12-30 实现进展：用户确认 D1/D2/D4 后，已实现 [v6 计划](../benchmarks/model_validation/synthetic/v6/PLAN.md)与 [v7 计划](../benchmarks/model_validation/synthetic/v7/PLAN.md)并完成 Rust-only smoke（[v6 报告](../benchmarks/model_validation/synthetic/matrix/SMOKE_V6_REPORT.md)、[v7 报告](../benchmarks/model_validation/synthetic/matrix/SMOKE_V7_REPORT.md)，均 `--verify` 通过）；正式 Java 矩阵（D5）仍待单独授权，TD-356/357/358 未启动。
+> 2026-12-30 实现进展：用户确认 D1/D2/D4 后，已实现 [v6 计划](../benchmarks/model_validation/synthetic/v6/PLAN.md)与 [v7 计划](../benchmarks/model_validation/synthetic/v7/PLAN.md)并完成 Rust-only smoke 与正式 Java 矩阵（[v6 正式报告](../benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)、[v7 正式报告](../benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md)，均判定 `supported` 且 `--verify` 通过）；TD-346/347 已消费关闭，TD-356/357/358 未启动。
 
 ## 结论速览
 

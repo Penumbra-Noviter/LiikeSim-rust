@@ -1,6 +1,6 @@
 # 0.7.0 五类合成路网正式矩阵执行器
 
-本目录在不改动 `benchmarks/model_validation/synthetic/v1`–`v5` 资产的前提下，提供统一矩阵执行器 [run.py](run.py)。默认 `--version v1` 使用五份只读 v1 profile，`--version v2`/`v3`/`v4`/`v5` 使用冻结的独立 profile，`--version v6`（多入口高速分组观测与组级判定）与 `--version v7`（双路口逐周期恢复判定）使用新版独立 profile。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md)、[v1 formal 正式矩阵](FORMAL_REPORT.md)、[v2 formal](FORMAL_V2_REPORT.md)、[v3 formal](FORMAL_V3_REPORT.md)、[v4 Rust 预研](SMOKE_V4_REPORT.md)与 [v4 formal](FORMAL_V4_REPORT.md)、[v5 Rust 预研](SMOKE_V5_REPORT.md)与 [v5 formal](FORMAL_V5_REPORT.md)、[v6 Rust 预研](SMOKE_V6_REPORT.md)与 [v7 Rust 预研](SMOKE_V7_REPORT.md)。
+本目录在不改动 `benchmarks/model_validation/synthetic/v1`–`v5` 资产的前提下，提供统一矩阵执行器 [run.py](run.py)。默认 `--version v1` 使用五份只读 v1 profile，`--version v2`/`v3`/`v4`/`v5` 使用冻结的独立 profile，`--version v6`（多入口高速分组观测与组级判定）与 `--version v7`（双路口逐周期恢复判定）使用新版独立 profile。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md)、[v1 formal 正式矩阵](FORMAL_REPORT.md)、[v2 formal](FORMAL_V2_REPORT.md)、[v3 formal](FORMAL_V3_REPORT.md)、[v4 Rust 预研](SMOKE_V4_REPORT.md)与 [v4 formal](FORMAL_V4_REPORT.md)、[v5 Rust 预研](SMOKE_V5_REPORT.md)与 [v5 formal](FORMAL_V5_REPORT.md)、[v6 Rust 预研](SMOKE_V6_REPORT.md)与 [v7 Rust 预研](SMOKE_V7_REPORT.md)、[v6 正式矩阵](FORMAL_V6_REPORT.md)与 [v7 正式矩阵](FORMAL_V7_REPORT.md)。
 
 ## 运行模式
 

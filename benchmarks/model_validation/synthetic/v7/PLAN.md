@@ -1,7 +1,7 @@
 # `signal_corridor` 合成路网预注册 v7
 
 - 机器校验：`python benchmarks/model_validation/synthetic/v7/check.py --check`
-- 状态：preregistered-not-run（Rust-only smoke 通过后仍需另行授权正式 Java 矩阵）
+- [Rust-only smoke](../matrix/SMOKE_V7_REPORT.md) 已通过；[正式矩阵](../matrix/FORMAL_V7_REPORT.md) 的 18 个会话全部清空，判定为 **`supported`**。
 - 设计依据：[剩余技术债研究方案](../../../../research/remaining-tech-debt-plans-2026-12-30.md)（TD-347）
 - 关联：v1 保持只读，不改网络/需求/三臂/控制时刻；新版只扩展相位观测与逐周期判定
 

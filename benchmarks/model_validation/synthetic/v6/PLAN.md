@@ -1,7 +1,7 @@
 # `multi_entry_exit_highway` 合成路网预注册 v6
 
 - 机器校验：`python benchmarks/model_validation/synthetic/v6/check.py --check`
-- 状态：preregistered-not-run（Rust-only smoke 通过后仍需另行授权正式 Java 矩阵）
+- [Rust-only smoke](../matrix/SMOKE_V6_REPORT.md) 已通过；[正式矩阵](../matrix/FORMAL_V6_REPORT.md) 的 12 个会话全部清空，判定为 **`supported`**。
 - 设计依据：[剩余技术债研究方案](../../../../research/remaining-tech-debt-plans-2026-12-30.md)（TD-346）
 - 关联：v1 保持只读，不改网络/需求/控制事件；新版只补观测与组级判定
 

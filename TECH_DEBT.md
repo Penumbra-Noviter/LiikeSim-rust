@@ -8,31 +8,13 @@
 
 ## 技术债候选区
 
-优先级按处理顺序排列。**P1** 补齐 0.7.0 验证与稳定交付证据，**P2** 在扩大研究结论或控制权限前复核。强度表示证据和影响，独立于优先级。下文给出各项的复核方法与完成条件。
+当前候选均为 **P2**：在扩大研究结论或控制权限前复核。强度表示证据和影响，独立于优先级。下文给出各项的复核方法与完成条件。
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
-| TD-346 | **P1** 多入口多出口高速的限速响应不稳定 | [v1 正式矩阵](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) Java r2 | 强 | 📝 待立项 | 跨引擎验证 |
-| TD-347 | **P1** 双路口基线恢复窗缺少下游支路穿越 | [v1 正式矩阵](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) Java r2、[采样口径](tools/signal_corridor_validation.py) | 强 | 📝 待立项 | 跨引擎验证 |
 | TD-356 | **P2** 跨路网的方向证据不能证明数值等价 | [第二路网 v4](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)、[单路口 v4](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 中 | 📝 待立项 | 模型精度 |
 | TD-357 | **P2** highM 已知偏差对策略迁移的影响未量化 | [验收 §2.2](PROJECT_REFERENCE.md)、[ADR-11](reference/adr-1-12.md#adr-11) | 中 | 📝 待立项 | 策略迁移 |
 | TD-358 | **P2** 现有控制权限下未识别稳定收益机会 | [四状态](benchmarks/vsl/congestion/states/REPORT.md)、[需求时间结构](benchmarks/vsl/demand_structure/REPORT.md) | 强 | 📝 待立项 | 控制研究 |
-
-### P1 · 两类路网的补证
-
-以下诊断来自 `runs/synthetic_v1_formal/` 下各路网的 `sessions/java__{baseline,control}__r2/data.json`。原始记录仅本机保存。v1 五类总体仍为 `invalid`，下列两类各为 `inconclusive`。单路口 v2–v4 的独立结论不覆盖它们。沿用[预注册原则](benchmarks/model_validation/synthetic/v1/PLAN.md)，分别建立新版研究，保留旧输入、阈值和结论。先用开发样本诊断，再冻结观测窗、重复数和停止条件。正式 Java 矩阵另行授权。验收以独立样本、完整性、逐项判定和离线重算一致为准，允许结果仍然证据不足。
-
-2026-12-30 已用既有密封记录完成两类开发样本诊断（未重跑、未改阈值）：见 [合成矩阵 v1 失败项开发样本诊断](research/synthetic-v1-failure-diagnosis-2026-12-30.md)。同日方案评估见 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)：TD-346 新立 `synthetic/v6`（补充窗内逐路段/车道/OD 观测与组级判定）、TD-347 新立 `synthetic/v7`（逐周期可放行/晚到/相位/穿越分类）；用户确认后已实现两版预注册、采样器与评估器并通过 Rust-only smoke 与离线 `--verify`（见 [ADR-49](reference/adr.md#adr-49)、[v6 报告](benchmarks/model_validation/synthetic/matrix/SMOKE_V6_REPORT.md)、[v7 报告](benchmarks/model_validation/synthetic/matrix/SMOKE_V7_REPORT.md)）。正式 Java 矩阵（v6 10 会话/v7 18 会话）需另行授权。
-
-**TD-346**　限速回执成功。[采样器](tools/multi_io_validation.py)记录的限速前区域均速在基线和控制组分别为 18.73、24.34 m/s。90–120 s 窗内为 14.9278、14.1335 m/s，降幅 0.7943 m/s，未超过 1 m/s。两组干预前已有差异，单次差值无法区分交通状态波动和控制作用。
-
-- 分组核对到达量、OD、限速前速度、各路段样本占比和超限比例。Java 独立进程按组报告分布，不能把同编号当作同种子配对。保留 Rust 可复现对照。
-- 报告每次降幅与门槛、控制回执、覆盖和守恒。区分基线已低速、控制区样本构成改变和响应不足，无法区分时列明缺少的观测。
-
-**TD-347**　基线恢复窗 `(225,240] s` 穿越数为 `[0,0,7,0]`。按 `run.crossings` 中 6→7 的首个非连接器样本，下游支路在 224.0 s 和 265.2 s 有穿越。前者落在换相后剔除的 5 s 内。仅凭窗内零穿越无法认定信号没有恢复。
-
-- 将支路来车、排队、实际相位和穿越时刻按周期对齐，分别检查基线、错相恢复和非零偏移。开发样本上检查多个完整周期能否覆盖有车可放的窗口，禁止事后把 224.0 s 算入旧窗。
-- 新版逐周期列出可放行车辆、相位及四方向穿越，能区分无车、观测不足和有车未放行。保留同车有序路径、同周期接续与偏移时刻核对。
 
 ### P2 · 模型和策略结论的适用范围
 
@@ -49,6 +31,8 @@
 
 | 编号 | 条目 | 关闭理由（可由源码/文档事实复核） | 日期 |
 |---|---|---|---|
+| TD-346 | P1 多入口多出口高速的限速响应不稳定 | ✅ 已消费：新增 v6 预注册/采样/组级评估，正式矩阵 12 会话清空、判定 supported（[报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)、[ADR-49](reference/adr.md#adr-49)） | 2026-12-30 |
+| TD-347 | P1 双路口基线恢复窗缺少下游支路穿越 | ✅ 已消费：新增 v7 预注册/逐周期恢复评估，正式矩阵 18 会话清空、判定 supported（[报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md)、[ADR-49](reference/adr.md#adr-49)） | 2026-12-30 |
 | TD-355 | 稳定交付检查表缺少同一候选版本的综合证据 | ✅ 已消费（T-1232）：[路线图 1.0.0 检查表](research/roadmap-0.5-to-1.0.md)按候选 `d0803d3` 与对应发行包逐项回填并链接证据；完整验收见 [交付验收记录](research/delivery-acceptance-2026-12-30.md)，注明人工交互走查未验证等边界 | 2026-12-30 |
 | TD-354 | 合成矩阵复核依赖原程序路径，跨机构建后难以复算 | ✅ 已消费（T-1231）：`verify_matrix_dir` 增加程序路径覆盖、缺失/漂移/迁移分项与 `archive_only_ok`/`unverified`；`test_verify_is_portable_across_archive_and_program_paths` 覆盖仅搬移归档、同字节程序换路径、替换构建、缺程序、篡改单元 | 2026-12-30 |
 | TD-353 | 新版 GUI 与研究包缺少脱离开发目录的联合验收 | ✅ 已消费（T-1230）：`preflight.py` 按 `--feature highm/cross-engine/ramp/all` 分项检查并给出 `LIIKESIM_*`/命令行配置方式；包外 `D:/tmp` 解压实测 run/check/recompute、GUI `--bench`/真窗口冒烟、缺 Python/JRE/JAR/训练程序/观察器模拟见 [验收记录](research/delivery-acceptance-2026-12-30.md) | 2026-12-30 |
