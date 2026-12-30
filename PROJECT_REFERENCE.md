@@ -396,7 +396,7 @@ GUI 顶栏「场景管理」浮窗编辑 highM 场景目录（`catalog.json` 契
 
 ### 5.16 0.6.0 实验平台·实验管理与断点续跑（T-1194，批次 325）
 
-GUI 实验任务面板新增 `Paused` 状态、暂停/继续当前 attempt 与历史 attempt 列表（Done/Paused/Failed、进度、失败原因）；暂停保留 attempt/plan/data 与已完成任务。`benchmarks/vsl/sweep.py --resume` 校验既有 manifest/计划/输入指纹/路网后复用已完成任务、把未完成目录改名保留为 `*.incomplete-N` 并重跑剩余任务；`analyze.py --replay --resume` 复用完整 114 窗回放、保留不完整回放后重放；`analyze.py --resume` 完整时跳过、否则把旧分析产物移入 `previous-analysis-N/` 后重算。详见 `gui/src/experiment.rs`、`benchmarks/vsl/sweep.py`、`benchmarks/vsl/analyze.py` 与 `DEV_LOG.md` 批次 325。
+GUI 实验任务面板新增 `Paused` 状态、暂停/继续当前 attempt 与历史 attempt 列表（Done/Paused/Failed、进度、失败原因）；暂停保留 attempt/plan/data 与已完成任务。取消时落 `cancelled.marker`（与 `paused.marker` 同构），历史重扫据此把该 attempt 显示为「已取消」而不是从 `progress.jsonl` 末尾推断成「运行中」；续跑/重试启动时清除该标记。`benchmarks/vsl/sweep.py --resume` 校验既有 manifest/计划/输入指纹/路网后复用已完成任务、把未完成目录改名保留为 `*.incomplete-N` 并重跑剩余任务；`analyze.py --replay --resume` 复用完整 114 窗回放、保留不完整回放后重放；`analyze.py --resume` 完整时跳过、否则把旧分析产物移入 `previous-analysis-N/` 后重算。详见 `gui/src/experiment.rs`、`benchmarks/vsl/sweep.py`、`benchmarks/vsl/analyze.py` 与 `DEV_LOG.md` 批次 325。
 
 ### 5.17 0.6.0 实验平台·对比分析与报告（T-1195，批次 325）
 

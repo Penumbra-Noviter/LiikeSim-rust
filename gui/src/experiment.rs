@@ -926,17 +926,31 @@ fn prepare(launch: &ExperimentLaunch) -> Result<(), String> {
 }
 
 fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
-    read_progress_and_statuses(data_dir, fallback_total).0
+    scan_progress(data_dir, fallback_total).progress
 }
 
-/// [`read_progress`] 的完整实现：同时返回每个任务最近一次状态（按首次出现顺序）。
-fn read_progress_and_statuses(
-    data_dir: &Path,
-    fallback_total: usize,
-) -> (ExperimentProgress, Vec<(String, String)>) {
+/// 一次 `progress.jsonl` 解析的全部产物（任务状态 + 最近一次 run 事件）。
+///
+/// 历史状态推断（[`summarize_attempt`]）与运行期进度（[`read_progress`]）此前各自把
+/// 同一份 `progress.jsonl` 解析一遍、过滤规则还不一致；本结构是唯一读取口，
+/// 新增/改名一个事件或状态只需改这里。
+struct ProgressScan {
+    progress: ExperimentProgress,
+    /// 每个任务最近一次状态（按首次出现顺序）。
+    task_statuses: Vec<(String, String)>,
+    /// 最近一次 `event=run` 的 `(status, detail)`。
+    last_run: Option<(String, String)>,
+}
+
+fn scan_progress(data_dir: &Path, fallback_total: usize) -> ProgressScan {
     let mut progress = ExperimentProgress {
         total: fallback_total,
         ..ExperimentProgress::default()
+    };
+    let mut scan = ProgressScan {
+        progress: ExperimentProgress::default(),
+        task_statuses: Vec::new(),
+        last_run: None,
     };
     if let Ok(text) = fs::read_to_string(data_dir.join("manifest.json")) {
         if let Ok(manifest) = serde_json::from_str::<Value>(&text) {
@@ -946,7 +960,8 @@ fn read_progress_and_statuses(
         }
     }
     let Ok(text) = fs::read_to_string(data_dir.join("progress.jsonl")) else {
-        return (progress, Vec::new());
+        scan.progress = progress;
+        return scan;
     };
     let mut statuses: HashMap<String, String> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -955,6 +970,11 @@ fn read_progress_and_statuses(
             continue;
         };
         let kind = event.get("event").and_then(Value::as_str).unwrap_or("");
+        let detail = event
+            .get("detail")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if kind == "task" {
             let task_id = event
                 .get("task_id")
@@ -972,15 +992,17 @@ fn read_progress_and_statuses(
                 }
                 statuses.insert(task_id, status);
             }
-            if let Some(detail) = event.get("detail").and_then(Value::as_str) {
-                if !detail.is_empty() {
-                    progress.detail = detail.to_string();
-                }
+            if !detail.is_empty() {
+                progress.detail = detail;
             }
         } else if kind == "run" {
-            if let Some(detail) = event.get("detail").and_then(Value::as_str) {
-                progress.detail = detail.to_string();
-            }
+            progress.detail = detail.clone();
+            let status = event
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            scan.last_run = Some((status, detail));
         }
     }
     progress.done = statuses.values().filter(|s| s.as_str() == "done").count();
@@ -992,14 +1014,15 @@ fn read_progress_and_statuses(
         let status = statuses.get(last).map(String::as_str).unwrap_or("");
         progress.current = format!("{last}（{status}）");
     }
-    let task_statuses = order
+    scan.task_statuses = order
         .into_iter()
         .map(|task_id| {
             let status = statuses.get(&task_id).cloned().unwrap_or_default();
             (task_id, status)
         })
         .collect();
-    (progress, task_statuses)
+    scan.progress = progress;
+    scan
 }
 
 enum PhaseOutcome {
@@ -1231,29 +1254,13 @@ fn pause_marker(attempt_dir: &Path) -> PathBuf {
     attempt_dir.join("paused.marker")
 }
 
-fn last_run_event(data_dir: &Path) -> Option<(String, String)> {
-    let text = fs::read_to_string(data_dir.join("progress.jsonl")).ok()?;
-    let mut last = None;
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if event.get("event").and_then(Value::as_str) == Some("run") {
-            last = Some((
-                event
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                event
-                    .get("detail")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            ));
-        }
-    }
-    last
+/// 「用户取消」终态标记（与 `paused.marker` 同构）：`cancel()` 写入，续跑/重试启动时清除。
+///
+/// 为什么需要落盘：运行期取消只停 runner，`progress.jsonl` 的最后一个事件可能仍是
+/// `running`；不落标记的话，历史重扫只能把它推断成「运行中」——live 状态与历史列表
+/// 会对同一 attempt 给出相反结论。
+fn cancel_marker(attempt_dir: &Path) -> PathBuf {
+    attempt_dir.join("cancelled.marker")
 }
 
 fn failed_task_error(data_dir: &Path) -> Option<String> {
@@ -1312,7 +1319,10 @@ fn failed_task_error(data_dir: &Path) -> Option<String> {
 
 fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
     let data_dir = path.join("data");
-    let (progress, task_statuses) = read_progress_and_statuses(&data_dir, 0);
+    let scan = scan_progress(&data_dir, 0);
+    let progress = scan.progress.clone();
+    let last_run = scan.last_run.clone();
+    let task_statuses = scan.task_statuses;
     let dashboard = data_dir.join("dashboard.html").is_file();
     let complete = analysis_complete(&data_dir);
     if complete && dashboard {
@@ -1335,9 +1345,18 @@ fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
             failure: None,
         };
     }
-    let last_run = last_run_event(&data_dir);
+    if cancel_marker(&path).is_file() {
+        return AttemptSummary {
+            attempt,
+            path,
+            state: ExperimentState::Cancelled,
+            detail: "已取消（保留现场；可继续或重试）".to_string(),
+            progress,
+            failure: None,
+        };
+    }
+    let last_run = last_run.as_ref();
     let last_run_status = last_run
-        .as_ref()
         .map(|(status, _)| status.as_str())
         .unwrap_or("");
     let task_error = failed_task_error(&data_dir);
@@ -1395,7 +1414,6 @@ fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
     let failure = task_error
         .or_else(|| {
             last_run
-                .as_ref()
                 .filter(|(status, _)| status == "failed")
                 .map(|(_, detail)| detail.clone())
                 .filter(|detail| !detail.is_empty())
@@ -1534,6 +1552,7 @@ impl ExperimentPanel {
         self.log_tail.clear();
         self.last_error = None;
         let _ = fs::remove_file(pause_marker(&launch.attempt_dir));
+        let _ = fs::remove_file(cancel_marker(&launch.attempt_dir));
         let notify: Option<Arc<dyn Fn() + Send + Sync>> = ctx.map(|ctx| {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint()) as Arc<dyn Fn() + Send + Sync>
@@ -1568,6 +1587,11 @@ impl ExperimentPanel {
     }
 
     pub fn cancel(&mut self) {
+        // 先落终态标记：runner 被杀后 `progress.jsonl` 可能停在 running，
+        // 历史重扫只有靠标记才能与 live 状态一致（重试/续跑启动时清除）。
+        if let Some(dir) = &self.attempt_dir {
+            let _ = fs::write(cancel_marker(dir), "用户取消\n");
+        }
         if let Some(runner) = &self.runner {
             runner.cancel();
         }

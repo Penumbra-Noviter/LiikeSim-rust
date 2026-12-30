@@ -842,6 +842,59 @@
     }
 
     #[test]
+    fn cancel_marks_terminal_state_so_history_matches_live_state() {
+        let tmp = scratch("exp-cancel-marker");
+        let dir = tmp.join("attempt-1");
+        let launch = helper_launch(&dir, 1, "sleep", "progress", "done");
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            panel.poll();
+            if panel.state == ExperimentState::Running {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.state, ExperimentState::Running);
+        panel.cancel();
+        assert_eq!(
+            wait_terminal(&mut panel, Duration::from_secs(10)),
+            ExperimentState::Cancelled
+        );
+        assert!(
+            dir.join("cancelled.marker").is_file(),
+            "取消必须落终态标记，历史重扫才能与 live 状态一致"
+        );
+        // 历史重扫（worktree 外的只读路径）看到的是 Cancelled，而不是 progress.jsonl
+        // 最后一条 running 推断出的「运行中」。
+        let history = scan_attempts(&tmp);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].state, ExperimentState::Cancelled, "{history:?}");
+        assert_eq!(history[0].detail, "已取消（保留现场；可继续或重试）");
+
+        // 续跑开始清除取消标记：完成后历史不得再显示 Cancelled。
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
+        let mut resumed = helper_launch(&dir, 1, "progress", "progress", "done");
+        resumed.resume = true;
+        let mut resume_panel = ExperimentPanel::default();
+        resume_panel.state = ExperimentState::Cancelled;
+        resume_panel.start_launch(resumed, None).unwrap();
+        assert!(
+            !dir.join("cancelled.marker").exists(),
+            "续跑开始应清除取消标记"
+        );
+        assert_eq!(
+            wait_terminal(&mut resume_panel, Duration::from_secs(10)),
+            ExperimentState::Done
+        );
+        let history = scan_attempts(&tmp);
+        assert_eq!(history[0].state, ExperimentState::Done, "{history:?}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn pause_keeps_attempt_history_and_can_resume_same_attempt() {
         let tmp = scratch("exp-pause");
         let dir = tmp.join("attempt-1");
