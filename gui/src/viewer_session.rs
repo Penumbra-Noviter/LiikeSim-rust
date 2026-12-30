@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use liikesim_rs::sim::view::{FrameView, StaticView};
 
-use crate::controller::{FrameEnvelope, WorkerEvent, WorkerState};
+use crate::controller::{FrameEnvelope, StaticOrigin, WorkerEvent, WorkerState};
 use crate::events::EventLog;
 use crate::inspect::{Selection, Target};
 use crate::interp::FrameInterpolator;
@@ -41,7 +41,8 @@ pub struct ViewState {
     pub epoch: u64,
     /// 当前 epoch 最后接受的 seq。
     pub last_seq: Option<u64>,
-    static_changed: bool,
+    /// 最近一次被接受的 `Static` 的来源（取走即清空）。
+    static_change: Option<StaticOrigin>,
 }
 
 impl ViewState {
@@ -49,7 +50,7 @@ impl ViewState {
     /// 帧间平滑按接受序消费——高倍速下一轮 drain 可收到多帧，不能只看最后一个）。
     pub fn apply_event(&mut self, event: WorkerEvent) -> Option<FrameEnvelope> {
         match event {
-            WorkerEvent::Static { epoch, view } => {
+            WorkerEvent::Static { epoch, view, origin } => {
                 if epoch < self.epoch {
                     return None;
                 }
@@ -58,7 +59,7 @@ impl ViewState {
                     self.last_seq = None;
                 }
                 self.static_view = Some(view);
-                self.static_changed = true;
+                self.static_change = Some(origin);
                 None
             }
             WorkerEvent::Frame(frame) => {
@@ -90,6 +91,10 @@ impl ViewState {
                 self.error = Some(message);
                 None
             }
+            WorkerEvent::LoadFailed { message, .. } => {
+                self.error = Some(message);
+                None
+            }
             WorkerEvent::ControlResult {
                 epoch,
                 seq,
@@ -114,11 +119,12 @@ impl ViewState {
         }
     }
 
-    /// 取走「静态视图已更新、需要重新适配相机」标记。
-    pub fn take_static_changed(&mut self) -> bool {
-        let changed = self.static_changed;
-        self.static_changed = false;
-        changed
+    /// 取走「静态视图已更新」标记，返回该视图的来源；无更新返回 `None`。
+    ///
+    /// 调用方每接受一个 `Static` 就该取一次：同一轮 drain 可能有多条（连续加载），
+    /// 用来源区分「哪次加载成功」而不是只看最后一条。
+    pub fn take_static_change(&mut self) -> Option<StaticOrigin> {
+        self.static_change.take()
     }
 }
 
@@ -175,9 +181,9 @@ impl ViewerSession {
         &self.view
     }
 
-    /// 取走「静态视图已更新、需要重新适配相机」标记。
-    pub fn take_static_changed(&mut self) -> bool {
-        self.view.take_static_changed()
+    /// 取走「静态视图已更新」标记并返回来源（无更新返回 `None`）。
+    pub fn take_static_change(&mut self) -> Option<StaticOrigin> {
+        self.view.take_static_change()
     }
 
     /// 事件日志。
@@ -271,7 +277,11 @@ mod tests {
     }
 
     fn static_event(epoch: u64, core: &WorkerCore) -> WorkerEvent {
-        WorkerEvent::Static { epoch, view: Arc::new(core.static_view()) }
+        WorkerEvent::Static {
+            epoch,
+            view: Arc::new(core.static_view()),
+            origin: crate::controller::StaticOrigin::Reset,
+        }
     }
 
     fn vehicle(id: &str, speed: f64) -> VehicleFrame {
@@ -321,7 +331,7 @@ mod tests {
         let core = minimal_core();
         let mut session = ViewerSession::default();
         assert!(session.apply_event(static_event(0, &core)).is_none());
-        assert!(session.take_static_changed(), "Static 要求重适配相机");
+        assert!(session.take_static_change().is_some(), "Static 要求重适配相机");
         assert_eq!(session.epoch(), 0);
 
         let first = frame_event(0, 0, frame(
@@ -399,7 +409,7 @@ mod tests {
         let core = minimal_core();
         let mut session = ViewerSession::default();
         assert!(session.apply_event(static_event(0, &core)).is_none());
-        assert!(session.take_static_changed());
+        assert!(session.take_static_change().is_some());
         let first = frame_event(0, 0, frame(
             0, 1.0, vec![vehicle("v1", 1.0)], &["gone"], &[], vec![nmv(3, 4.0, 5.0)],
         ));
@@ -418,7 +428,7 @@ mod tests {
         // 只到 Static（尚无帧）：epoch 前进即清空全部派生状态。
         assert!(session.apply_event(static_event(1, &core)).is_none());
         assert_eq!(session.epoch(), 1);
-        assert!(session.take_static_changed(), "新 epoch Static 要求重适配");
+        assert!(session.take_static_change().is_some(), "新 epoch Static 要求重适配");
         assert!(!session.accepts_epoch(0) && session.accepts_epoch(1));
         assert!(session.events().is_empty());
         assert!(session.history().is_empty());
@@ -491,7 +501,7 @@ mod tests {
         let core = minimal_core();
         let mut session = ViewerSession::default();
         assert!(session.apply_event(static_event(0, &core)).is_none());
-        assert!(session.take_static_changed());
+        assert!(session.take_static_change().is_some());
         let first = frame_event(0, 0, frame(
             0, 1.0, vec![vehicle("v1", 2.0)], &["a"], &["b"], vec![nmv(2, 1.0, 2.0)],
         ));
@@ -500,7 +510,7 @@ mod tests {
 
         // 同 epoch 重复 Static：不清派生状态，但置静态更新标记。
         assert!(session.apply_event(static_event(0, &core)).is_none());
-        assert!(session.take_static_changed());
+        assert!(session.take_static_change().is_some());
         assert_eq!(session.epoch(), 0);
         assert_eq!(session.events().len(), 2);
         assert_eq!(session.history().len(), 1);
@@ -550,11 +560,11 @@ mod tests {
         let core = minimal_core();
         let mut session = ViewerSession::default();
         assert!(session.apply_event(static_event(0, &core)).is_none());
-        assert!(session.take_static_changed());
+        assert!(session.take_static_change().is_some());
         // epoch 跳号（0 → 3）：抬到 3 并复位。
         assert!(session.apply_event(static_event(3, &core)).is_none());
         assert_eq!(session.epoch(), 3);
-        assert!(session.take_static_changed());
+        assert!(session.take_static_change().is_some());
         let current = frame_event(3, 0, frame(
             0, 1.0, vec![vehicle("v1", 1.0)], &["keep"], &[], vec![nmv(5, 1.0, 1.0)],
         ));
@@ -569,7 +579,7 @@ mod tests {
         assert!(session.apply_event(stale).is_none());
         // 落后 epoch 的 Static：丢弃，不置 static_changed。
         assert!(session.apply_event(static_event(2, &core)).is_none());
-        assert!(!session.take_static_changed(), "落后 Static 被忽略");
+        assert!(session.take_static_change().is_none(), "落后 Static 被忽略");
         // 旧 epoch 的 Status：不改当前 status。
         let stale_status = WorkerState {
             epoch: 2, seq: 50, playing: false, speed: 1.0, sim_time: 5.0,

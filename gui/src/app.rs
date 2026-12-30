@@ -3,6 +3,7 @@
 //! 应用层只持有 [`WorkerHandle`] 与只读视图（`Arc<StaticView>` / `FrameEnvelope`），
 //! **没有任何 `Simulator` 引用或锁**；worker 线程独占仿真，通过 `std::sync::mpsc` 通信。
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +17,7 @@ use crate::camera::Camera;
 use crate::canvas_interaction::{CanvasFrame, CanvasInput, CanvasInteraction, CanvasReset};
 use crate::compare::ComparePanel;
 use crate::control::RuntimeOp;
-use crate::controller::{SimCommand, WorkerEvent, WorkerHandle, DEFAULT_SPEED};
+use crate::controller::{SimCommand, StaticOrigin, WorkerEvent, WorkerHandle, DEFAULT_SPEED};
 use crate::control_panel::{self, ControlContext, ControlPanel};
 use crate::events;
 use crate::experiment::ExperimentPanel;
@@ -127,38 +128,74 @@ pub fn install_system_cjk_font(ctx: &Context) -> bool {
     true
 }
 
-/// 单次 `LoadNetwork` 的 UI 侧握手状态：发出请求时登记目标路径，新 `Static` 到达确认成功，
-/// `Error` / 取消 / 复位负责清理。`GuiApp` 不直接改写待定路径。
+/// 一次已发出、尚未收到终态（`Static` 或 `LoadFailed`）的 `LoadNetwork`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IssuedLoad {
+    /// 发起时登记的目标路径。
+    path: PathBuf,
+    /// 用户是否已关闭对话框/取消等待（只影响错误是否再报告，不影响已发出的命令）。
+    dismissed: bool,
+}
+
+/// `LoadNetwork` 的 UI 侧握手状态：每次请求分配唯一标识，worker 在
+/// `WorkerEvent::Static { origin: Load(id) }` / `LoadFailed { request: id }` 里回带该标识，
+/// 因此一次 `Static` 只能确认**它自己那次**加载（`Reset` 的 Static 不会被误认成加载成功，
+/// 连续加载 A→B 时 A 的结果也不会确认 B）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct LoadTransaction {
-    pending: Option<PathBuf>,
+    next_request: u64,
+    /// 已发出、尚未收到终态的请求（按 id 升序；worker 串行处理，终态也按此序到达）。
+    issued: BTreeMap<u64, IssuedLoad>,
 }
 
 impl LoadTransaction {
-    /// 发起一次加载：登记等待 `Static` 确认的路径（覆盖尚未确认的旧请求）。
-    fn begin(&mut self, path: PathBuf) {
-        self.pending = Some(path);
+    /// 发起一次加载：分配请求标识并登记路径。
+    fn begin(&mut self, path: PathBuf) -> u64 {
+        let request = self.next_request;
+        self.next_request += 1;
+        self.issued.insert(request, IssuedLoad { path, dismissed: false });
+        request
     }
 
-    /// 当前等待确认的路径（测试用）。
+    /// 加载成功的终态：取走该请求并返回目标路径（无论用户是否已取消等待——worker 确实换了网）。
+    fn confirm(&mut self, request: u64) -> Option<PathBuf> {
+        self.issued.remove(&request).map(|load| load.path)
+    }
+
+    /// 加载失败的终态：取走该请求；返回 `(路径, 是否已取消等待)`。
+    fn fail(&mut self, request: u64) -> Option<(PathBuf, bool)> {
+        self.issued
+            .remove(&request)
+            .map(|load| (load.path, load.dismissed))
+    }
+
+    /// 用户关闭对话框/取消等待：只把该请求标成「不再报告错误」。
+    ///
+    /// **不回滚已发出的命令**：命令可能已在 worker 侧生效，UI 会在其 `Static` 到达时如实
+    /// 更新当前路网（避免出现「视图已是新路网、`net_path` 仍是旧路网」的脱节）。
+    fn dismiss(&mut self, request: Option<u64>) {
+        if let Some(request) = request {
+            if let Some(load) = self.issued.get_mut(&request) {
+                load.dismissed = true;
+            }
+        }
+    }
+
+    /// 最近一次未终结请求的标识（取消/关闭对话框时用）。
+    fn latest(&self) -> Option<u64> {
+        self.issued.keys().next_back().copied()
+    }
+
+    /// 当前等待终态的路径（测试用）。
     #[cfg(test)]
     fn pending_path(&self) -> Option<&std::path::Path> {
-        self.pending.as_deref()
+        self.issued.values().next_back().map(|load| load.path.as_path())
     }
 
-    /// 新 `Static` 到达：取走待确认路径；无待定请求时返回 `None`。
-    fn confirm_on_static(&mut self) -> Option<PathBuf> {
-        self.pending.take()
-    }
-
-    /// worker 报错：失败请求不再等待确认。
-    fn fail(&mut self) {
-        self.pending = None;
-    }
-
-    /// 用户取消/复位：放弃等待确认（不改变 worker 已收到的命令）。
-    fn cancel(&mut self) {
-        self.pending = None;
+    /// 当前仍等待终态的请求数（测试用）。
+    #[cfg(test)]
+    fn pending_len(&self) -> usize {
+        self.issued.len()
     }
 }
 
@@ -412,20 +449,27 @@ impl GuiApp {
     }
 
     /// 发起一次路网加载请求并登记事务（外部统一入口：编辑器/关闭保存/picker 都走这里）。
-    fn request_load(&mut self, path: PathBuf) {
-        self.load_tx.begin(path.clone());
-        let _ = self.handle.send(SimCommand::LoadNetwork(path));
+    fn request_load(&mut self, path: PathBuf) -> u64 {
+        let request = self.load_tx.begin(path.clone());
+        if !self.handle.send(SimCommand::LoadNetwork { request, path }) {
+            // worker 已退出：没有终态会回来，立刻收敛这次请求。
+            let _ = self.load_tx.fail(request);
+        }
+        request
     }
 
     /// 文件选择器确认加载：清旧错误后发起加载。
-    fn request_picker_load(&mut self, path: PathBuf) {
+    fn request_picker_load(&mut self, path: PathBuf) -> u64 {
         self.picker.last_error = None;
-        self.request_load(path);
+        self.request_load(path)
     }
 
-    /// 新 `Static` 到达时定案：若有待确认加载则切换当前路径并关闭选择器。
-    fn complete_pending_load(&mut self) -> bool {
-        let Some(path) = self.load_tx.confirm_on_static() else {
+    /// 收到某次加载成功的 `Static`：切换当前路径、记最近、关闭选择器。
+    ///
+    /// `request` 来自 `StaticOrigin::Load(id)`，所以 `Reset` 的 Static 与别的请求的 Static
+    /// 都不会命中这里。
+    fn complete_load(&mut self, request: u64) -> bool {
+        let Some(path) = self.load_tx.confirm(request) else {
             return false;
         };
         self.net_path = path.clone();
@@ -435,20 +479,26 @@ impl GuiApp {
         true
     }
 
-    /// 加载失败：错误进选择器对话框，并取消待确认切换。
-    fn fail_pending_load(&mut self, message: String) {
-        self.load_tx.fail();
-        self.picker.report_error(message);
+    /// 某次加载失败：错误进选择器对话框（用户已取消等待时不打扰），并取走该请求。
+    fn fail_load(&mut self, request: u64, message: String) {
+        let Some((_path, dismissed)) = self.load_tx.fail(request) else {
+            return;
+        };
+        if !dismissed {
+            self.picker.report_error(message);
+        }
     }
 
-    /// 用户取消：只清理 UI 侧待确认状态（不向 worker 回滚已发出的命令）。
+    /// 用户取消/关闭对话框：只标记该请求不再报告错误；已发出的命令不回滚，
+    /// 其 `Static` 仍会如实更新当前路网。
     fn abort_pending_load(&mut self) {
-        self.load_tx.cancel();
+        let latest = self.load_tx.latest();
+        self.load_tx.dismiss(latest);
     }
 
-    /// 复位仿真：放弃待确认加载，再向 worker 发 `Reset`。
+    /// 复位仿真：向 worker 发 `Reset`（已发出的加载请求仍是 worker 队列里的真实命令，
+    /// 其结果照常按 id 结算，不因复位丢失）。
     fn reset_simulation(&mut self) {
-        self.load_tx.cancel();
         let _ = self.handle.send(SimCommand::Reset);
     }
 
@@ -543,9 +593,14 @@ impl GuiApp {
         let was_epoch = self.session.epoch();
         let mut accepted_count = 0_u64;
         while let Some(event) = self.next_worker_event() {
-            if let WorkerEvent::Error(message) = &event {
-                // 加载失败（含 LoadNetwork 原子回滚）：错误进对话框，取消待确认的切换。
-                self.fail_pending_load(message.clone());
+            match &event {
+                // worker 启动期错误（初始路网加载失败/线程异常）没有加载请求可配对。
+                WorkerEvent::Error(message) => self.picker.report_error(message.clone()),
+                // 某次加载失败：只结算该请求（旧仿真原样保留）。
+                WorkerEvent::LoadFailed { request, message } => {
+                    self.fail_load(*request, message.clone())
+                }
+                _ => {}
             }
             // 过时 epoch 面板载荷在进入面板前丢弃；epoch 前进就地复位面板与画布，
             // 同一次 drain 后续的新 epoch 载荷不被旧状态污染、也不会被末尾误清。
@@ -561,6 +616,16 @@ impl GuiApp {
             }
             if self.session.epoch() != before_epoch {
                 self.reset_after_epoch_change();
+            }
+            // 每条被接受的 Static 立即结算（同一轮 drain 可能有多条：连续加载）。
+            if let Some(origin) = self.session.take_static_change() {
+                self.auto_fit = true;
+                if let StaticOrigin::Load(request) = origin {
+                    if self.complete_load(request) {
+                        self.results.cycle_road.clear();
+                        self.results.cycle_lane.clear();
+                    }
+                }
             }
         }
         self.smoke_accepted_frames = self
@@ -582,14 +647,6 @@ impl GuiApp {
             was_epoch == self.session.epoch(),
         ) {
             let _ = self.handle.send(SimCommand::RefreshResults);
-        }
-        if self.session.take_static_changed() {
-            self.auto_fit = true;
-            // 新 epoch 的 Static 到达 = LoadNetwork 成功：更新当前路径、记最近、关闭对话框。
-            if self.complete_pending_load() {
-                self.results.cycle_road.clear();
-                self.results.cycle_lane.clear();
-            }
         }
     }
 
@@ -1369,9 +1426,10 @@ mod tests {
         state.apply_event(WorkerEvent::Static {
             epoch: core.epoch(),
             view: Arc::new(core.static_view()),
+            origin: StaticOrigin::Initial,
         });
         state.apply_event(WorkerEvent::Frame(core.build_frame()));
-        assert!(state.take_static_changed());
+        assert!(state.take_static_change().is_some());
         assert_eq!(state.epoch, 0);
         assert_eq!(state.status.unwrap().seq, 0);
 
@@ -1384,7 +1442,7 @@ mod tests {
 
         // Reset：Static(epoch=1) 后 Frame(seq=0) 被接受，并触发重新 fit。
         feed(&mut core, &mut state, SimCommand::Reset);
-        assert!(state.take_static_changed());
+        assert!(state.take_static_change().is_some());
         assert_eq!(state.epoch, 1);
         assert_eq!(state.status.unwrap().seq, 0);
         assert!(!state.status.unwrap().playing);
@@ -1401,9 +1459,10 @@ mod tests {
         state.apply_event(WorkerEvent::Static {
             epoch: 0,
             view: Arc::new(stale_static),
+            origin: StaticOrigin::Reset,
         });
         assert_eq!(state.epoch, 1);
-        assert!(!state.take_static_changed());
+        assert!(state.take_static_change().is_none());
 
         feed(&mut core, &mut state, SimCommand::Step);
         assert_eq!(state.epoch, 1);
@@ -1425,6 +1484,7 @@ mod tests {
             .apply_event(WorkerEvent::Static {
                 epoch: core.epoch(),
                 view: Arc::new(core.static_view()),
+                origin: StaticOrigin::Initial,
             })
             .is_none());
         // 首帧 seq=0 被接受并返回。
@@ -1518,9 +1578,10 @@ mod tests {
         state.apply_event(WorkerEvent::Static {
             epoch: 0,
             view: Arc::new(core.static_view()),
+            origin: StaticOrigin::Initial,
         });
         state.apply_event(WorkerEvent::Frame(core.build_frame()));
-        assert!(state.take_static_changed());
+        assert!(state.take_static_change().is_some());
         assert_eq!(state.last_seq, Some(0));
 
         let mut refresh = core.build_frame();
@@ -1636,27 +1697,122 @@ mod tests {
     }
 
     #[test]
-    fn load_transaction_state_machine_handles_confirm_fail_and_cancel() {
+    fn load_transaction_matches_terminal_events_by_request_identity() {
         let a = PathBuf::from("a.xml");
         let b = PathBuf::from("b.xml");
         let mut tx = LoadTransaction::default();
         assert_eq!(tx.pending_path(), None);
-        assert_eq!(tx.confirm_on_static(), None);
+        assert_eq!(tx.confirm(0), None);
 
-        tx.begin(a.clone());
-        assert_eq!(tx.pending_path(), Some(a.as_path()));
-        tx.begin(b.clone());
-        assert_eq!(tx.pending_path(), Some(b.as_path()), "新请求覆盖未确认旧请求");
-        assert_eq!(tx.confirm_on_static(), Some(b));
-        assert_eq!(tx.pending_path(), None);
-        assert_eq!(tx.confirm_on_static(), None, "一次 Static 只确认一次");
+        let ra = tx.begin(a.clone());
+        let rb = tx.begin(b.clone());
+        assert_eq!(tx.pending_path(), Some(b.as_path()));
+        assert_eq!(tx.pending_len(), 2, "连续加载各自登记，不互相覆盖");
+        // A 的终态只确认 A（旧实现会让任意 Static 确认 B）。
+        assert_eq!(tx.confirm(ra), Some(a));
+        assert_eq!(tx.pending_len(), 1);
+        assert_eq!(tx.confirm(ra), None, "一次 Static 只确认一次");
+        assert_eq!(tx.confirm(rb), Some(b.clone()));
+        assert_eq!(tx.pending_len(), 0);
 
-        tx.begin(a.clone());
-        tx.fail();
-        assert_eq!(tx.pending_path(), None);
-        tx.begin(a.clone());
-        tx.cancel();
-        assert_eq!(tx.pending_path(), None);
+        let ra = tx.begin(PathBuf::from("a.xml"));
+        assert_eq!(tx.fail(ra), Some((PathBuf::from("a.xml"), false)));
+        assert_eq!(tx.fail(ra), None, "同一请求只结算一次");
+
+        // 取消等待只标记「不再报告错误」，请求仍等待终态（其 Static 仍会如实切换）。
+        let rb = tx.begin(b.clone());
+        tx.dismiss(Some(rb));
+        assert_eq!(tx.pending_len(), 1);
+        assert_eq!(tx.fail(rb), Some((b, true)));
+        assert_eq!(tx.latest(), None);
+    }
+
+    #[test]
+    fn app_load_transaction_settles_only_the_matching_static() {
+        let path_a = temp_network("id_a", MINIMAL_XML);
+        let path_b = temp_network("id_b", TWO_ROAD_XML);
+        let ctx = Context::default();
+        let mut app = GuiApp::new_headless(&ctx, path_a.clone(), 0.1);
+        assert!(
+            wait_until(&mut app, Duration::from_secs(5), |a| a
+                .session
+                .view()
+                .static_view
+                .is_some()),
+            "初始路网加载超时"
+        );
+        let view = app.session.view().static_view.clone().expect("静态视图");
+        let epoch = app.session.epoch();
+
+        // Reset 的 Static 不确认任何加载请求。
+        let ra = app.load_tx.begin(path_b.clone());
+        app.injected_events = Some(
+            vec![WorkerEvent::Static {
+                epoch,
+                view: view.clone(),
+                origin: StaticOrigin::Reset,
+            }]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.net_path(), path_a.as_path(), "Reset 不改变当前路网");
+        assert_eq!(app.load_tx.pending_len(), 1);
+
+        // A 的 Static 只确认 A；B 的终态随后单独到达。
+        let rb = app.load_tx.begin(path_a.clone());
+        app.injected_events = Some(
+            vec![
+                WorkerEvent::Static {
+                    epoch,
+                    view: view.clone(),
+                    origin: StaticOrigin::Load(ra),
+                },
+                WorkerEvent::Static {
+                    epoch,
+                    view: view.clone(),
+                    origin: StaticOrigin::Load(rb),
+                },
+            ]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.net_path(), path_a.as_path());
+        assert_eq!(app.load_tx.pending_len(), 0, "两条 Static 各结算自己的请求");
+
+        // 取消等待后加载仍会生效（不回滚已发出的命令），但错误不再弹到对话框。
+        let rc = app.load_tx.begin(path_b.clone());
+        app.abort_pending_load();
+        app.injected_events = Some(
+            vec![
+                WorkerEvent::Static {
+                    epoch,
+                    view: view.clone(),
+                    origin: StaticOrigin::Load(rc),
+                },
+                WorkerEvent::LoadFailed {
+                    request: rc,
+                    message: "迟到的失败".to_string(),
+                },
+            ]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.net_path(), path_b.as_path(), "取消等待不回滚已生效的加载");
+        assert_eq!(app.load_tx.pending_len(), 0);
+        assert!(app.picker.last_error.is_none(), "已取消的请求不报告错误");
+
+        // 未取消的失败进入对话框并结算该请求。
+        let rd = app.load_tx.begin(path_a.clone());
+        app.injected_events = Some(
+            vec![WorkerEvent::LoadFailed {
+                request: rd,
+                message: "读取路网失败".to_string(),
+            }]
+            .into(),
+        );
+        app.drain_events();
+        assert_eq!(app.picker.last_error.as_deref(), Some("读取路网失败"));
+        assert_eq!(app.load_tx.pending_len(), 0);
     }
 
     #[test]
@@ -1714,14 +1870,17 @@ mod tests {
         assert_eq!(app.session.view().static_view.as_ref().unwrap().roads.len(), 2);
         assert!(app.picker.open, "失败后选择器保持打开展示错误");
 
-        // 取消/复位只清理事务；Reset 仍向 worker 发命令并抬 epoch。
-        app.load_tx.begin(path_a.clone());
+        // 取消等待只标记「不再报告错误」；请求仍等待自己的终态（不回滚已发出的命令）。
+        let cancelled = app.load_tx.begin(path_a.clone());
         app.abort_pending_load();
-        assert_eq!(app.load_tx.pending_path(), None);
-        app.load_tx.begin(path_a.clone());
+        assert_eq!(app.load_tx.pending_len(), 1, "取消等待不丢弃已发出的命令");
+        let _ = app.load_tx.fail(cancelled);
+
+        // Reset 不结算任何加载请求（它自己的 Static 带 `origin: Reset`），仍抬 epoch。
+        let pending = app.load_tx.begin(path_a.clone());
         let before_epoch = app.session.epoch();
         app.reset_simulation();
-        assert_eq!(app.load_tx.pending_path(), None);
+        assert_eq!(app.load_tx.pending_len(), 1, "Reset 不吞掉未终结的加载请求");
         assert!(
             wait_until(&mut app, Duration::from_secs(5), |a| {
                 a.session.epoch() > before_epoch
@@ -1730,6 +1889,8 @@ mod tests {
         );
         assert_eq!(app.net_path(), path_b.as_path());
         assert_eq!(app.session.view().static_view.as_ref().unwrap().roads.len(), 2);
+        assert_eq!(app.load_tx.pending_path(), Some(path_a.as_path()));
+        let _ = app.load_tx.fail(pending);
         let _ = std::fs::remove_file(path_a);
         let _ = std::fs::remove_file(path_b);
         let _ = std::fs::remove_file(bad);
@@ -2784,6 +2945,7 @@ mod tests {
                 WorkerEvent::Static {
                     epoch: epoch + 1,
                     view: static_view.clone(),
+                    origin: StaticOrigin::Reset,
                 },
                 WorkerEvent::ControlResult {
                     epoch: epoch + 1,
@@ -2824,6 +2986,7 @@ mod tests {
                 WorkerEvent::Static {
                     epoch: current + 1,
                     view: static_view.clone(),
+                    origin: StaticOrigin::Reset,
                 },
             ]
             .into(),
@@ -2843,6 +3006,7 @@ mod tests {
                 WorkerEvent::Static {
                     epoch: current + 1,
                     view: static_view,
+                    origin: StaticOrigin::Reset,
                 },
                 WorkerEvent::ControlResult {
                     epoch: current,

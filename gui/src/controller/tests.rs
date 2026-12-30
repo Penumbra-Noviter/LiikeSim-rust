@@ -283,9 +283,10 @@ fn reset_event_order_is_static_then_frame_with_new_epoch() {
     assert!(!shutdown);
     assert_eq!(events.len(), 2);
     match &events[0] {
-        WorkerEvent::Static { epoch, view } => {
+        WorkerEvent::Static { epoch, view, origin } => {
             assert_eq!(*epoch, 1);
             assert_eq!(view.schema_version, 7);
+            assert_eq!(*origin, StaticOrigin::Reset);
         }
         other => panic!("第一事件应为 Static，实际 {other:?}"),
     }
@@ -401,9 +402,10 @@ fn worker_thread_emits_initial_events_and_handles_step_and_reset() {
         Duration::from_secs(5),
     );
     match ev {
-        WorkerEvent::Static { epoch, view } => {
+        WorkerEvent::Static { epoch, view, origin } => {
             assert_eq!(epoch, 0);
             assert_eq!(view.schema_version, 7);
+            assert_eq!(origin, StaticOrigin::Initial);
         }
         _ => unreachable!(),
     }
@@ -535,15 +537,16 @@ fn load_network_swaps_sim_and_bumps_epoch_atomically() {
     core.set_speed(2.0);
 
     let alt = temp_network_with("alt", ALT_XML);
-    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork(alt.clone()));
+    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork { request: 7, path: alt.clone() });
     assert!(!shutdown);
     assert_eq!(events.len(), 2, "成功 = Static + Frame 事件序列");
     match &events[0] {
-        WorkerEvent::Static { epoch, view } => {
+        WorkerEvent::Static { epoch, view, origin } => {
             assert_eq!(*epoch, 1, "新 epoch");
             assert_eq!(view.roads.len(), 1);
             assert_eq!(view.roads[0].edge, 7, "静态视图来自新路网");
             assert!((view.roads[0].length - 250.0).abs() < 1e-9);
+            assert_eq!(*origin, StaticOrigin::Load(7), "事件携带加载请求身份");
         }
         other => panic!("首事件应为 Static，实际 {other:?}"),
     }
@@ -585,12 +588,15 @@ fn load_network_failure_keeps_sim_epoch_seq_and_still_steppable() {
         NEXT_ID.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = std::fs::remove_file(&missing);
-    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork(missing));
+    let (events, shutdown) = apply_command(&mut core, SimCommand::LoadNetwork { request: 9, path: missing });
     assert!(!shutdown);
-    assert_eq!(events.len(), 1, "失败只回一个 Error，无 Static/Frame");
+    assert_eq!(events.len(), 1, "失败只回一个 LoadFailed，无 Static/Frame");
     match &events[0] {
-        WorkerEvent::Error(message) => assert!(!message.is_empty()),
-        other => panic!("失败应回 Error，实际 {other:?}"),
+        WorkerEvent::LoadFailed { request, message } => {
+            assert_eq!(*request, 9);
+            assert!(!message.is_empty());
+        }
+        other => panic!("失败应回 LoadFailed，实际 {other:?}"),
     }
     let after = core.state();
     assert_eq!(before, after, "失败必须保持仿真/epoch/seq/播放态全部不变");
@@ -612,16 +618,17 @@ fn worker_thread_load_network_emits_new_epoch_or_error_and_stays_usable() {
         Duration::from_secs(5),
     );
 
-    assert!(handle.send(SimCommand::LoadNetwork(alt.clone())));
+    assert!(handle.send(SimCommand::LoadNetwork { request: 1, path: alt.clone() }));
     let ev = recv_until(
         &handle,
         |e| matches!(e, WorkerEvent::Static { epoch, .. } if *epoch == 1),
         Duration::from_secs(5),
     );
     match ev {
-        WorkerEvent::Static { epoch, view } => {
+        WorkerEvent::Static { epoch, view, origin } => {
             assert_eq!(epoch, 1);
             assert_eq!(view.roads[0].edge, 7);
+            assert_eq!(origin, StaticOrigin::Load(1));
         }
         other => panic!("应为新 epoch 的 Static，实际 {other:?}"),
     }
@@ -644,13 +651,13 @@ fn worker_thread_load_network_emits_new_epoch_or_error_and_stays_usable() {
         NEXT_ID.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = std::fs::remove_file(&missing);
-    assert!(handle.send(SimCommand::LoadNetwork(missing)));
+    assert!(handle.send(SimCommand::LoadNetwork { request: 2, path: missing }));
     let ev = recv_until(
         &handle,
-        |e| matches!(e, WorkerEvent::Error(_)),
+        |e| matches!(e, WorkerEvent::LoadFailed { .. }),
         Duration::from_secs(5),
     );
-    assert!(matches!(ev, WorkerEvent::Error(_)));
+    assert!(matches!(ev, WorkerEvent::LoadFailed { request: 2, .. }));
 
     // 失败后 worker 仍可用：Step 在新 epoch=1 上继续，seq=1。
     assert!(handle.send(SimCommand::Step));

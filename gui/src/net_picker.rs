@@ -1,8 +1,10 @@
 //! 路网文件选择器模型 + 界面内对话框（TD-227）。
 //!
 //! 不引入 `rfd` 原生对话框：界面内 egui 窗口（路径输入 + 加载/取消 + 最近文件列表 + 错误提示）
-//! 可 headless 单测、零平台依赖。加载动作 = 一条 `SimCommand::LoadNetwork(path)`，由 worker 侧
-//! 原子切换（成功才抬 epoch / 清 seq / 暂停；失败保留旧仿真并回 `WorkerEvent::Error`）。
+//! 可 headless 单测、零平台依赖。加载动作 = 一条 `SimCommand::LoadNetwork { request, path }`，
+//! 由 worker 侧原子切换（成功才抬 epoch / 清 seq / 暂停；失败保留旧仿真并回
+//! `WorkerEvent::LoadFailed { request, message }`）。`request` 由 GUI 分配并随终态回带，
+//! 用于把结果配对到具体那次加载（Reset 的 `Static` 不会被误认成加载成功）。
 
 use std::path::{Path, PathBuf};
 
@@ -87,7 +89,7 @@ impl NetworkPicker {
 /// 对话框动作（界面 → 调用方）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum PickerAction {
-    /// 请求加载该路径（调用方发 `SimCommand::LoadNetwork`）。
+    /// 请求加载该路径（调用方发 `SimCommand::LoadNetwork { request, path }`）。
     Load(PathBuf),
     /// 取消 / 关闭（含点窗口右上角 ×）。
     Cancel,

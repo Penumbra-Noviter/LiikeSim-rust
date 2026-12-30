@@ -52,9 +52,15 @@ pub enum SimCommand {
     /// 设置速度倍率（自动 clamp 到 `[MIN_SPEED, MAX_SPEED]`）。
     SetSpeed(f64),
     /// 原子切换路网：加载成功才替换回合内核并清账（`SimRound::replace_sim`，沿用当前 dt 与
-    /// 构造时的 `SimConfig`），`seq = 0`、`epoch += 1`、暂停、清 finished，重发 `Static` + `Frame`；
-    /// 加载失败保持当前仿真与 epoch/seq 不变，仅回 `Error`。
-    LoadNetwork(PathBuf),
+    /// 构造时的 `SimConfig`），`seq = 0`、`epoch += 1`、暂停、清 finished，重发
+    /// `Static { origin: Load(request) }` + `Frame`；加载失败保持当前仿真与 epoch/seq 不变，
+    /// 回 `LoadFailed { request, message }`（`request` 由调用方分配，用于把结果配对到该次请求）。
+    LoadNetwork {
+        /// 调用方分配的加载请求标识（只需在单个 `GuiApp` 生命周期内唯一）。
+        request: u64,
+        /// 待加载的路网文件路径。
+        path: PathBuf,
+    },
     /// 请求 worker 线程退出。
     Shutdown,
     /// 运行期控制操作（信号/车道/RSU/障碍物/行人）：由 worker 在独占的 `Simulator` 上执行，
@@ -109,15 +115,32 @@ pub struct FrameEnvelope {
     pub state: WorkerState,
 }
 
+/// 静态视图的来源。
+///
+/// GUI 用它把「哪一次加载成功了」与「Reset / 启动重发的同一视图」分开：
+/// `Static` 事件本身只带 epoch，而 `Reset` 与 `LoadNetwork` **都会**抬 epoch，
+/// 只凭 epoch 无法确认是哪条命令的产物（连续加载 A→B 时 A 的 Static 会误确认 B）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticOrigin {
+    /// worker 启动时对 `--net` 的首次加载。
+    Initial,
+    /// `SimCommand::Reset` 后的重发（路网未换）。
+    Reset,
+    /// `SimCommand::LoadNetwork { request, .. }` 成功后的新视图。
+    Load(u64),
+}
+
 /// worker 发往 GUI 的事件。
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorkerEvent {
-    /// 静态视图（初始加载或 Reset 后重发）。
+    /// 静态视图（初始加载、Reset 后重发，或一次成功的 LoadNetwork）。
     Static {
         /// 所属复位代数。
         epoch: u64,
         /// 只读静态视图。
         view: Arc<StaticView>,
+        /// 本视图的来源（区分启动 / Reset / 某次加载请求）。
+        origin: StaticOrigin,
     },
     /// 一帧运行期状态。
     Frame(FrameEnvelope),
@@ -125,6 +148,14 @@ pub enum WorkerEvent {
     Status(WorkerState),
     /// 加载路网或运行期错误（GUI 显示，不退出）。
     Error(String),
+    /// 一次 `LoadNetwork` 请求失败：携带原请求标识，调用方可只处理该次请求的错误
+    /// （旧仿真是原样保留的）。
+    LoadFailed {
+        /// 失败的那次加载请求标识。
+        request: u64,
+        /// worker 侧加载错误文本。
+        message: String,
+    },
     /// 运行期控制结果：`ok` 为协议成功判据；成功时 `refresh` 为**同 epoch / 同 seq** 的
     /// 重投影帧（不推进仿真、不递增 seq），供暂停态立即显示控制效果；失败时为 `None`。
     ControlResult {
@@ -566,6 +597,7 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
                     WorkerEvent::Static {
                         epoch,
                         view: Arc::new(static_view),
+                        origin: StaticOrigin::Reset,
                     },
                     WorkerEvent::Frame(frame),
                 ],
@@ -576,7 +608,7 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
             core.set_speed(speed);
             (vec![WorkerEvent::Status(core.state())], false)
         }
-        SimCommand::LoadNetwork(path) => match core.load_network(&path) {
+        SimCommand::LoadNetwork { request, path } => match core.load_network(&path) {
             Ok((static_view, frame)) => {
                 let epoch = frame.epoch;
                 (
@@ -584,13 +616,14 @@ pub fn apply_command(core: &mut WorkerCore, cmd: SimCommand) -> (Vec<WorkerEvent
                         WorkerEvent::Static {
                             epoch,
                             view: Arc::new(static_view),
+                            origin: StaticOrigin::Load(request),
                         },
                         WorkerEvent::Frame(frame),
                     ],
                     false,
                 )
             }
-            Err(message) => (vec![WorkerEvent::Error(message)], false),
+            Err(message) => (vec![WorkerEvent::LoadFailed { request, message }], false),
         },
         SimCommand::Shutdown => (Vec::new(), true),
         SimCommand::Control(op) => (vec![core.apply_control(op)], false),
@@ -676,6 +709,7 @@ fn worker_main(
     if !emit(WorkerEvent::Static {
         epoch,
         view: Arc::new(core.static_view()),
+        origin: StaticOrigin::Initial,
     }) {
         return;
     }
