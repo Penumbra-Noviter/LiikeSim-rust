@@ -86,6 +86,29 @@ class TestLoadProfile(TestCase):
                     path.write_text("{not json", encoding="utf-8")
                 with self.assertRaises(pf.ProfileError):
                     pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=path)
+    def test_load_profile_rejects_tampered_registered_preregistration(self) -> None:
+        """`load_profile` 与 `--profile` 入口同一完整性口径：已登记 id 必须对得上冻结锚点。
+
+        可失败性：去掉 `verify_prereg_anchor` 调用 ⇒ 篡改文件被 schema 正常接受 ⇒ 红。
+        """
+        data = _prereg()
+        self.assertEqual(data["id"], "ramp-merging-cross-engine-v1")
+        data["demands"][0]["id"] = "tampered"
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prereg.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(pf.ProfileError, "冻结锚点"):
+                pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=path)
+        # 未登记 id 的自定义预注册仍按原有内容哈希规则校验（不误伤）。
+        custom = _prereg()
+        custom["id"] = "custom-unregistered"
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prereg.json"
+            path.write_text(json.dumps(custom), encoding="utf-8")
+            self.assertEqual(
+                pf.load_profile("ramp_merging", repo_root=ROOT, preregistration_path=path).runs.cells, 9
+            )
+
     def test_profile_from_prereg_fallbacks_and_observation_overrides(self) -> None:
         data = _prereg()
         self.assertEqual(pf.profile_from_preregistration(data, repo_root=ROOT).network.network_id, data["id"])

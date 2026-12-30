@@ -16,7 +16,6 @@ METRIC_CATEGORIES = ("primary", "proxy", "rust_only")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _DEFAULT_STOP_THRESHOLD_MS = 0.1
 _DEFAULT_CONNECTOR_FILTER = "isTransfer == true"
-_DEFAULT_PREREG = "benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json"
 class ProfileError(ValueError):
     """实验 profile 缺失必需维度、字段非法或网络指纹不一致。"""
 def _metric(mid: str, category: str, direction: str | None, formula: str, source: str) -> dict[str, Any]:
@@ -406,6 +405,10 @@ def load_profile(
     """按 network_id 加载预注册 profile（默认当前 v4；历史冻结版本用显式 preregistration_path）。
 
     仅 ramp_merging；highM 旧链不迁移，未知路网须先扩 schema。
+
+    与 `--profile` 入口（`preregistration.load_preregistration`）同一条完整性口径：
+    已登记预注册 id 先比对**外部冻结锚点**，篡改的文件在这条路径上同样被拒绝；
+    默认路径也取自 `preregistration.PREREGISTRATION_REL`，不另写一份。
     """
     if not isinstance(network_id, str) or not network_id.strip():
         raise ProfileError("network_id 必须为非空字符串")
@@ -414,11 +417,17 @@ def load_profile(
             raise ProfileError("highM 旧链（benchmarks/vsl）保持冻结，不迁移到新 profile；仅支持 ramp_merging")
         raise ProfileError(f"未知路网 {network_id!r}：须先扩展 profile schema 并登记预注册（当前仅支持"
                            " ramp_merging；highM 旧链不迁移到新 profile）")
+    # 延迟导入：preregistration 在模块级依赖本模块（循环），调用期两边都已加载。
+    from benchmarks.experiments.preregistration import PREREGISTRATION_REL, verify_prereg_anchor
+
     root = _repo_root(repo_root)
-    path = Path(preregistration_path) if preregistration_path is not None else root / _DEFAULT_PREREG
+    path = Path(preregistration_path) if preregistration_path is not None else root / PREREGISTRATION_REL
     if not path.is_absolute(): path = root / path
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ProfileError(f"无法读取预注册 JSON {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ProfileError("预注册 JSON 必须为对象")
+    verify_prereg_anchor(data)
     return profile_from_preregistration(data, repo_root=root, verify_network=True, network_id=network_id)
