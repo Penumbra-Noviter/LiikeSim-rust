@@ -18,6 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 import e2e_restart_smoke as smoke
 import make_port_variants
 
@@ -26,23 +28,16 @@ import run_contract as rc
 import sweep
 import task_executor as te
 import task_record as tr
+from benchmarks.experiments.execution import jar_path, java_path
 
 __all__ = ["load_plan", "plan_tasks", "run_task", "record_existing", "ensure_jar", "main"]
 PLAN_SCHEMA_VERSION = pc.PLAN_SCHEMA_VERSION
 
+# 兼容别名：`vsl_coverage.py` 被 `runs/dynamic_response_v2/inputs.json` 冻结，仍按模块属性
+# 读取这两个常量；新代码一律用 `java_path()` / `jar_path()`（调用时读 env）。
+JAVA = Path(java_path())
+JAR = Path(jar_path())
 
-def _resolve_external(env_name: str, sibling: Path, legacy: Path) -> Path:
-    override = os.environ.get(env_name)
-    if override:
-        return Path(override)
-    candidate = ROOT.parent / sibling
-    return candidate if candidate.exists() else legacy
-
-
-JAVA = _resolve_external("LIIKESIM_JAVA", Path("jre") / "bin" / "java.exe",
-                         Path(r"D:\Desktop\ai-course\jre\bin\java.exe"))
-JAR = _resolve_external("LIIKESIM_JAR", Path("simapp-socket.jar"),
-                        Path(r"D:\Desktop\ai-course\simapp-socket.jar"))
 DEFAULT_TIMEOUT = {"java": 5400, "rust": 600}
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -107,7 +102,7 @@ def _build_record_config(task: dict, out: Path, port: int, args: argparse.Namesp
 
 def _build_info(engine: str, args: argparse.Namespace, jar: Path | None) -> dict:
     if engine == "java":
-        source = Path(getattr(args, "jar", JAR))
+        source = Path(getattr(args, "jar", jar_path()))
         return {
             "git_head": _git_head(),
             "engine_path": str(jar),
@@ -115,7 +110,7 @@ def _build_info(engine: str, args: argparse.Namespace, jar: Path | None) -> dict
             "engine_bytes": jar.stat().st_size,
             "source_jar_path": str(source),
             "source_jar_sha256": _hash(source) if source.is_file() else "",
-            "java_path": str(getattr(args, "java", JAVA)),
+            "java_path": str(getattr(args, "java", java_path())),
             "trainer_main_sha256": _hash(Path(args.trainer)),
         }
     exe = Path(args.exe)
@@ -149,7 +144,7 @@ def run_task(
         request("running", task, folder, 0, None)
     java_jar = None
     if engine == "java":
-        source = Path(getattr(args, "jar", JAR))
+        source = Path(getattr(args, "jar", jar_path()))
         java_jar = source if getattr(args, "use_exact_jar", False) else ensure_jar(
             source, out / "_jars", port
         )
@@ -164,7 +159,7 @@ def run_task(
     timing = pc.default_timing()
     if engine == "java":
         jar = java_jar
-        server_cmd = [str(getattr(args, "java", JAVA)),
+        server_cmd = [str(getattr(args, "java", java_path())),
                       "-Dfile.encoding=UTF-8", "-Djava.awt.headless=false",
                       "-jar", str(jar)]
         server_env: dict[str, str] = {}
@@ -224,14 +219,14 @@ def record_existing(folder: Path, engine: str, demand: int, *, port: int | None 
         "dir": folder.name, "demand_pct": demand, "seed": seed,
         "speed_kmh": speed, "repeat": repeat,
     }
-    jar = Path(launch.get("jar", JAR))
+    jar = Path(launch.get("jar", jar_path()))
     trainer = Path(smoke.DEFAULT_TRAINER)
     build = {
         "git_head": _git_head(),
         "engine_path": str(jar if engine == "java" else smoke.DEFAULT_EXE),
         "engine_sha256": _hash(jar) if jar.is_file() else "",
-        "source_jar_path": str(JAR),
-        "source_jar_sha256": _hash(JAR) if JAR.is_file() else "",
+        "source_jar_path": jar_path(),
+        "source_jar_sha256": _hash(jar_path()) if Path(jar_path()).is_file() else "",
         "trainer_main_sha256": _hash(trainer) if trainer.is_file() else "",
     }
     cfg = _build_record_config(task, folder.parent, launch.get("port", client_config.get("socket_port", 7000)),
@@ -320,8 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--port", type=int, default=7000)
     m.add_argument("--engine", default=None, help="must match plan.engine (validated)")
     m.add_argument("--exe", type=Path, default=smoke.DEFAULT_EXE)
-    m.add_argument("--java", type=Path, default=JAVA)
-    m.add_argument("--jar", type=Path, default=JAR)
+    m.add_argument("--java", type=Path, default=Path(java_path()))
+    m.add_argument("--jar", type=Path, default=Path(jar_path()))
     m.add_argument("--python", type=Path, default=smoke.DEFAULT_PYTHON)
     m.add_argument("--trainer", type=Path, default=smoke.DEFAULT_TRAINER)
     m.add_argument("--simulator-dir", type=Path, default=smoke.DEFAULT_SIMULATOR_DIR)

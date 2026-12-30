@@ -164,19 +164,61 @@ class ResearchKitTest(unittest.TestCase):
                 self.assertEqual(
                     smoke._resolve_default((base / "missing", second), "LIIKESIM_TEST_TRAINER"), first)
 
-    def test_cross_engine_external_paths_prefer_sibling_then_env(self) -> None:
+    def test_java_and_jar_paths_share_one_resolver_across_modules(self) -> None:
+        """`execution` 是 Java/JAR 解析的唯一 owner；preflight 与 cross_engine 只引用它。"""
+        from benchmarks.experiments import execution as ex
+        import preflight as pf
+
+        self.assertIs(xe.java_path, ex.java_path)
+        self.assertIs(pf.java_path, ex.java_path)
+        self.assertIs(xe.jar_path, ex.jar_path)
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             kit = base / "kit"
             sibling = base / "jre" / "bin" / "java.exe"
             sibling.parent.mkdir(parents=True)
             sibling.write_bytes(b"j")
-            with patch.object(xe, "ROOT", kit):
-                self.assertEqual(
-                    xe._resolve_external("LIIKESIM_TEST_UNSET", Path("jre/bin/java.exe"), Path("legacy")),
-                    sibling)
+            # 研究包同级布局。
+            self.assertEqual(Path(ex.java_path({}, kit)), sibling)
+            # 环境变量优先于同级布局。
             custom = base / "custom.exe"
-            with patch.dict(os.environ, {"LIIKESIM_TEST_JAVA": str(custom)}):
-                self.assertEqual(
-                    xe._resolve_external("LIIKESIM_TEST_JAVA", Path("jre/bin/java.exe"), Path("legacy")),
-                    custom)
+            self.assertEqual(Path(ex.java_path({"LIIKESIM_JAVA": str(custom)}, kit)), custom)
+            # JAVA_HOME 优先于同级布局（旧 preflight 不认 JAVA_HOME，与 cli.py 给出不同 JVM）。
+            home = base / "home"
+            (home / "bin").mkdir(parents=True)
+            (home / "bin" / "java.exe").write_bytes(b"h")
+            self.assertEqual(Path(ex.java_path({"JAVA_HOME": str(home)}, kit)), home / "bin" / "java.exe")
+            jar_sibling = base / "simapp-socket.jar"
+            jar_sibling.write_bytes(b"jar")
+            self.assertEqual(Path(ex.jar_path({}, kit)), jar_sibling)
+
+    def test_preflight_java_check_uses_the_shared_resolver(self) -> None:
+        """preflight 的 Java 判据与正式运行同一解析：只设 JAVA_HOME 时不得再报缺失。"""
+        import types
+
+        from benchmarks.experiments import execution as ex
+        import preflight as pf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "kit"
+            root.mkdir()
+            home = base / "home"
+            (home / "bin").mkdir(parents=True)
+            (home / "bin" / "java.exe").write_bytes(b"j")
+            jar = base / "simapp-socket.jar"
+            jar.write_bytes(b"jar")
+            env = {"JAVA_HOME": str(home), "LIIKESIM_JAR": str(jar)}
+            defaults = types.SimpleNamespace(
+                DEFAULT_EXE=str(base / "missing.exe"),
+                DEFAULT_NET=str(base / "missing.xml"),
+                DEFAULT_TRAINER=str(base / "missing.py"),
+                DEFAULT_PYTHON=str(base / "missing-python.exe"),
+                DEFAULT_SIMULATOR_DIR=str(base / "missing-sim"),
+            )
+            missing, _optional = pf.dependency_report(
+                "cross-engine", defaults=defaults, root=root, env=env
+            )
+            self.assertFalse(any("Java 运行时" in item for item in missing), missing)
+            self.assertFalse(any("原版仿真 JAR" in item for item in missing), missing)
+            self.assertEqual(Path(ex.java_path(env, root)), home / "bin" / "java.exe")

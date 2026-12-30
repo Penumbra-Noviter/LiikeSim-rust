@@ -32,6 +32,8 @@ __all__ = [
     "check_out",
     "default_jar_path",
     "default_java_path",
+    "jar_path",
+    "java_path",
     "effective_status",
     "entry_for_record",
     "failure_record",
@@ -59,23 +61,53 @@ SMOKE_DEMAND, SMOKE_ARM, SMOKE_SEED = "d_low", "fixed-108", "default"
 Runner = Callable[..., RunRecord]
 
 
-def default_jar_path() -> str:
-    """原版 jar 默认路径：优先环境变量 LIIKESIM_JAR，其次本机默认。"""
-    return os.environ.get("LIIKESIM_JAR") or DEFAULT_JAR
+def _runtime_root(root: Path | str | None) -> Path:
+    return Path(root) if root is not None else Path(__file__).resolve().parents[2]
 
 
-def default_java_path() -> str:
-    """java 默认路径：优先 LIIKESIM_JAVA，其次 JAVA_HOME/bin/java(.exe)，最后本机默认。"""
-    override = os.environ.get("LIIKESIM_JAVA")
+def java_path(env: Mapping[str, str] | None = None, root: Path | str | None = None) -> str:
+    """Java 可执行文件路径的唯一解析（调用时读 env，不缓存模块级结果）。
+
+    优先级：`LIIKESIM_JAVA` → `JAVA_HOME/bin/java(.exe)`（存在才算）→
+    `<root>.parent/jre/bin/java.exe`（研究包同级布局）→ 本机默认。
+    `root` 缺省为仓库根（`__file__` 上两级）。
+    """
+    env = os.environ if env is None else env
+    override = env.get("LIIKESIM_JAVA")
     if override:
         return override
-    java_home = os.environ.get("JAVA_HOME")
+    java_home = env.get("JAVA_HOME")
     if java_home:
         for name in ("java.exe", "java"):
             candidate = Path(java_home) / "bin" / name
             if candidate.is_file():
                 return str(candidate)
+    sibling = _runtime_root(root).parent / "jre" / "bin" / "java.exe"
+    if sibling.exists():
+        return str(sibling)
     return DEFAULT_JAVA
+
+
+def jar_path(env: Mapping[str, str] | None = None, root: Path | str | None = None) -> str:
+    """原版 jar 路径的唯一解析：`LIIKESIM_JAR` → `<root>.parent/simapp-socket.jar` → 本机默认。"""
+    env = os.environ if env is None else env
+    override = env.get("LIIKESIM_JAR")
+    if override:
+        return override
+    sibling = _runtime_root(root).parent / "simapp-socket.jar"
+    if sibling.exists():
+        return str(sibling)
+    return DEFAULT_JAR
+
+
+def default_jar_path() -> str:
+    """原版 jar 默认路径（兼容入口，委托 [`jar_path`]）。"""
+    return jar_path()
+
+
+def default_java_path() -> str:
+    """java 默认路径（兼容入口，委托 [`java_path`]）。"""
+    return java_path()
 
 
 def valid_hash(value: Any) -> bool:

@@ -14,19 +14,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 import sweep
+from benchmarks.experiments.execution import jar_path, java_path
 
 __all__ = ["dependency_report", "main"]
 
 _FEATURES = ("highm", "cross-engine", "ramp", "all")
-
-
-def _external(env: Mapping[str, str], key: str, sibling: Path, legacy: Path, root: Path) -> Path:
-    override = env.get(key)
-    if override:
-        return Path(override)
-    candidate = root.parent / sibling
-    return candidate if candidate.exists() else legacy
 
 
 def dependency_report(
@@ -63,10 +60,8 @@ def dependency_report(
                 "（配置方式：设置环境变量 LIIKESIM_SIMULATOR_DIR 或命令行 --simulator-dir <目录>）"
             )
     if feature in ("cross-engine", "all"):
-        java = _external(env, "LIIKESIM_JAVA", Path("jre") / "bin" / "java.exe",
-                         Path(r"D:\Desktop\ai-course\jre\bin\java.exe"), root)
-        jar = _external(env, "LIIKESIM_JAR", Path("simapp-socket.jar"),
-                        Path(r"D:\Desktop\ai-course\simapp-socket.jar"), root)
+        java = Path(java_path(env, root))
+        jar = Path(jar_path(env, root))
         check("Java 运行时", java,
               "设置环境变量 LIIKESIM_JAVA、JAVA_HOME/bin/java.exe 或命令行 --java <java.exe>")
         check("原版仿真 JAR", jar,
@@ -77,10 +72,8 @@ def dependency_report(
         check("ramp_merging 路网", root / "networks" / "ramp_merging_into_the_road_network.xml",
               "保持随包 networks/ 目录完整，或使用命令行 --net")
     if feature == "highm":
-        java = _external(env, "LIIKESIM_JAVA", Path("jre") / "bin" / "java.exe",
-                         Path(r"D:\Desktop\ai-course\jre\bin\java.exe"), root)
-        jar = _external(env, "LIIKESIM_JAR", Path("simapp-socket.jar"),
-                        Path(r"D:\Desktop\ai-course\simapp-socket.jar"), root)
+        java = Path(java_path(env, root))
+        jar = Path(jar_path(env, root))
         if not java.is_file() or not jar.is_file():
             optional.append(
                 "跨引擎对照可选依赖缺失（不影响 Rust highM 实验）："
