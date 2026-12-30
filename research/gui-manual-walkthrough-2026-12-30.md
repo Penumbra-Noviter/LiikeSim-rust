@@ -23,13 +23,13 @@
 | 8 对比分析与报告 | 对比面板加载 `exp_out/attempt-1/data` | 识别为 `highM 实验 cases.csv`（2 行 25 列）；复核 8 项全通过（analysis 完成、missing=0、invalid=0、行数=present、逐窗 228、expected=present、manifest 指纹、配对键唯一）；指标 `exits`、参考策略 108、目标 90 得均值差 `-53.0000`，`n=1` 时判 `配对样本不足（n<2，不计算区间）`；导出到 `compare_out` 生成 `comparison.json`（6,222 B）与 `comparison.md`（5,241 B），含指标口径、输入指纹、复核结果 |
 | 9 双实验回放 | 回放面板填 `runs/v040_formal/runs/rust__d_critical__fixed-108__seed-default/attempt-1` 与 `...fixed-60__seed-default/attempt-1` | 显示 `路网一致 · 采样间隔 0.1 s · 共同范围 tick 2..=1801（0.2–180.1 s）`，缺帧 `A 0 帧；B 0 帧`；A/B 元数据与限速 108/60 正确；播放/暂停、跳到时段终点（tick 1801：A 0 辆、B 5 辆）、时间轴单击跳转（tick 651：A 36 辆、B 42 辆）与双侧地图同步均正常。样本 `samples.jsonl` 仅记到 180.1 s，面板按实际范围标注 |
 
-## 发现与已立项工单（未执行）
+## 发现与已立项工单（同日批次 349 已修复）
 
-以下 3 条已按用户 2026-12-30 指示立项（仅录入任务池，未执行）：W1→T-1239、W2→T-1240、W3→T-1241（先定口径）。
+以下 3 条已按用户 2026-12-30 指示立项：W1→T-1239、W2→T-1240、W3→T-1241（先定口径）。同日晚间批次 349 已实现并归档：T-1239（`465994a`）、T-1240（`5e4535a`）、T-1241（`1bb69fa`，用户定口径 (a) 接受规范 XML 全量重写并在面板与保存预览明示）。
 
 ### W1 运行中的 attempt 在历史列表显示为「失败」
 
-工单：T-1239（未执行）。
+工单：T-1239（已修复）。
 
 - 现象：启动批量实验后，主状态为 `运行 · attempt 1 · 进度 0/2（失败 0）`，下方「历史尝试」立即显示 `attempt 1 · 失败 · 进度 0/2（失败 0）`，重试详情为 `sctrain-base-d7-i7_s7_v90_r1: 任务状态 running`；暂停后显示 `已暂停`，完成后恢复正确状态。
 - 证据：`gui/src/experiment.rs::summarize_attempt` 只在 `analysis_complete + dashboard.html` 齐全时返回 `Done`、`paused.marker` 存在时返回 `Paused`，其余一律 `Failed`；`failed_task_error` 把 `validation.ok == false`（运行期任务的初始 `validation.ok=false`，`status=running`）也当失败。实测 `task.json` 运行期 `status="running", validation={"ok":false}`。
@@ -38,7 +38,7 @@
 
 ### W2 场景模式下被忽略的配置仍可操作可编辑
 
-工单：T-1240（未执行）。
+工单：T-1240（已修复）。
 
 - 现象：选择场景 `train-base-d7-i7` 后，需求倍率（75/100/125）、交互种子（default/7/17）仍高亮可点，当前地图输入框仍可编辑；但任务数预览随场景模式变为 `限速档位数 × 重复数`（6 档时 54→6，保留 90/108 时 2），计划 JSON 只带 `scenario`、不带 `demands`/`seeds`/`net_path`；若同时填当前地图，只有点「启动」校验时才报 `多场景模式与当前地图 net_path 不能同时设置`。
 - 证据：`gui/src/experiment.rs::ExperimentConfig::task_count/plan_json_in`；UI 的 `demand/seeds` 控件无条件渲染，未按 `scenario_mode` 禁用。实测选择场景后需求倍率/交互种子仍为选中态，任务数 54→6→2 仅随限速变化。
@@ -47,7 +47,7 @@
 
 ### W3 保存前差异预览只列字段语义差异，落盘会重排并归一化全文件
 
-工单：T-1241（先定口径，未执行）。
+工单：T-1241（已修复，口径 (a)）。
 
 - 现象：仅修改路段 1 描述后，差异预览只列 `路段 1 描述: "" → "main1"`；确认保存后 `highM_walk.xml` 由 15,646 B 单行变为 16,295 B、107 行。逐属性核对（`xml.etree` 对比副本与原文件）：数值语义未变，但未编辑内容文本被归一化/补齐：
   - `route` `width` `7.0` → `7`（路段 1 与路段 4 均改）；节点 `x/y/z` `0.0` → `0`；

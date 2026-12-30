@@ -13,27 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1239 | GUI 实验历史把运行中 attempt 显示为「失败」（W1） | 📝 已录入 | [人工走查 W1](research/gui-manual-walkthrough-2026-12-30.md#w1-运行中的-attempt-在历史列表显示为失败) | GUI/实验平台 |
-| T-1240 | GUI 场景模式禁用被忽略的需求倍率、交互种子与当前地图（W2） | 📝 已录入 | [人工走查 W2](research/gui-manual-walkthrough-2026-12-30.md#w2-场景模式下被忽略的配置仍可操作可编辑) | GUI/实验平台 |
-| T-1241 | GUI 路网编辑保存差异预览与落盘归一化口径（W3，先定口径再实现） | 📝 已录入 | [人工走查 W3](research/gui-manual-walkthrough-2026-12-30.md#w3-保存前差异预览只列字段语义差异落盘会重排并归一化全文件) | GUI/路网编辑 |
-
-**T-1239（W1）活跃说明（未执行）**
-
-- 范围与边界：只改 GUI 实验历史摘要（`gui/src/experiment.rs` 的 `summarize_attempt`/`failed_task_error` 及必要单测）；不改任务执行器、`plan.json` 格式、`sweep.py`/`analyze.py`、`src/`、默认仿真路径、G1、协议、`LS_*` 或 `Cargo.*`；不重跑实验或 Java。
-- 引用与证据：[走查 W1](research/gui-manual-walkthrough-2026-12-30.md#w1-运行中的-attempt-在历史列表显示为失败)；实测启动后主状态 `运行 · attempt 1 · 进度 0/2`，历史行 `attempt 1 · 失败` 且详情 `任务状态 running`；运行期 `task.json` 为 `status="running", validation={"ok":false}`。
-- 交付与验收：运行/排队中的 attempt 在历史列表不显示「失败」（显示运行/排队与真实进度），暂停显示「已暂停」，完成显示「完成」；真实失败仍保留失败原因；补 GUI 单测/无窗渲染覆盖运行期历史摘要；按 `AGENTS.md` §4 跑受影响 GUI 测试与文档门禁。
-
-**T-1240（W2）活跃说明（未执行）**
-
-- 范围与边界：只改 GUI 实验任务面板（`gui/src/experiment.rs`）的场景模式交互与提示；不改变 `plan.json` schema、场景目录文件、校验规则语义、执行脚本、`src/`、默认路径、G1、协议或 `LS_*`。
-- 引用与证据：[走查 W2](research/gui-manual-walkthrough-2026-12-30.md#w2-场景模式下被忽略的配置仍可操作可编辑)；选定场景后需求倍率/交互种子仍可选、当前地图仍可填，任务数预览 54→6→2 仅随限速变化；同填当前地图仅在点「启动」时由校验报冲突。
-- 交付与验收：场景模式下禁用或隐藏需求倍率、交互种子与当前地图（或在切换场景时清空并明示），并在面板标注场景模式由 catalog 决定需求与种子；切回 `无（demands 模式）` 后控件恢复可用；既有校验仍兜底；补 GUI 单测覆盖两种模式切换与控件禁用状态。
-
-**T-1241（W3）活跃说明（先定口径，未执行）**
-
-- 范围与边界：先由用户决定口径，再决定是否实现及是否写 ADR；不预先改代码。口径二选一：(a) 接受保存按规范 XML 全量重写，在保存前差异预览与面板文案中明示未编辑字段数值文本可能归一化并补空默认属性；(b) 只提交真正变更的字段/行，保持未编辑属性原文本。无论哪一种都不得改 `src/network.rs` 仿真解析、默认路网/G1、基准资产或 `LS_*`；不改仿真语义。
-- 引用与证据：[走查 W3](research/gui-manual-walkthrough-2026-12-30.md#w3-保存前差异预览只列字段语义差异落盘会重排并归一化全文件)；只改路段 1 描述，预览仅列该字段；落盘 15,646 B 单行 → 16,295 B/107 行，`width 7.0→7`、`speed 30.0→30`、节点 `0.0→0`，全部 lane 补空 `allow/disallow/changeLeft/changeRight`、两条补 `laFunction=""`；语义值与 `load_network` 校验/重载正常；根因 `road_editor.rs::save` → `apply_drafts_to` 全量 `update_*` 写回。
-- 交付与验收（口径确定后）：口径 (a) 需更新差异预览/文案并加测试验证提示出现；(b) 需让单字段编辑落盘仅变该字段（未编辑行保持原文本），并通过 `network_edit`/GUI 回归与 `save_and_validate` 校验；两者均需保持未知字段/顺序保留，并按 `AGENTS.md` §4 验证。
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -44,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 349 | T-1241 | [GUI 保存预览与面板明示规范 XML 全量重写口径（W3，用户定口径 a）](research/gui-manual-walkthrough-2026-12-30.md#w3-保存前差异预览只列字段语义差异落盘会重排并归一化全文件) | 1bb69fa |
+| 349 | T-1240 | [GUI 场景模式禁用被忽略的需求倍率、交互种子与当前地图（W2）](research/gui-manual-walkthrough-2026-12-30.md#w2-场景模式下被忽略的配置仍可操作可编辑) | 5e4535a |
+| 349 | T-1239 | [GUI 实验历史按进度与任务状态显示运行/排队/暂停（W1）](research/gui-manual-walkthrough-2026-12-30.md#w1-运行中的-attempt-在历史列表显示为失败) | 465994a |
 | 348 | T-1238 | [0.5.0 控制研究收尾结论与第三阶段协同控制关闭（零仿真）](research/control-research-0.5.0-conclusion-2026-12-30.md) | — |
 | 347 | T-1237 | [匝道流量控制确认矩阵（ADR-51，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/ramp_control/REPORT.md) | — |
 | 346 | T-1236 | [分路段差异化限速确认矩阵（ADR-50，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/segment_vsl/REPORT.md) | — |

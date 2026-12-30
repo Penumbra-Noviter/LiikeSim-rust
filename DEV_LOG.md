@@ -1,5 +1,14 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 349（2026-12-30）—— GUI 人工走查发现修复（T-1239–T-1241）
+
+按 2026-12-30 GUI 人工走查记录与用户指示修复 W1/W2/W3；仅改 GUI crate（`gui/src/experiment.rs`、`gui/src/experiment/tests.rs`、`gui/src/road_editor.rs`、`gui/src/road_editor/ui.rs`），未改 `src/`、默认仿真路径、G1、协议、`LS_*`、场景目录或基准资产。
+
+- **T-1239（W1，`465994a`）**：`summarize_attempt` 依据 `progress.jsonl` 最近 `run`/`task` 状态区分运行/排队/暂停/回放/校验/失败，`failed_task_error` 不再把运行期任务初始 `validation.ok=false` 当失败；真实失败保留原因。新增 2 项单测（六种历史状态夹具 + 无窗渲染历史行显示「运行」）。
+- **T-1240（W2，`5e4535a`）**：场景模式禁用需求倍率、交互种子、需求种子与当前地图控件，切换进入场景模式清空当前地图并显示由 catalog 决定需求/种子的说明，切回 demands 模式恢复；既有互斥校验继续兜底。新增 2 项单测（模式切换与控件状态、无窗渲染说明与恢复）。
+- **T-1241（W3，`1bb69fa`，用户定口径 a）**：接受保存经 `NetworkDoc` 规范 XML 全量重写；新增 `SAVE_CANONICAL_REWRITE_NOTICE` 在编辑面板常驻与保存前差异预览中明示未编辑字段数值文本可能归一化并补空默认属性。新增 1 项单测并验证面板与预览无窗渲染出现该提示。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --release --locked` 469 passed + 2 main；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 通过；未运行 root 构建/仿真/Java（无 `src/` 与默认路径改动）。
+
 ## 批次 348（2026-12-30）—— 0.5.0 控制研究收尾结论（T-1238，零仿真）
 
 用户指示做 0.5.0 收尾结论（零仿真，确认是否关闭第三阶段剩余协同控制并记录约束）。本轮只汇总既有归档与审计，不启动新仿真/Java/训练，不改 `src/`、默认标定、`LS_*`、协议或默认路径；新增 [0.5.0 收尾结论](research/control-research-0.5.0-conclusion-2026-12-30.md) 并同步路线图、README、`PROJECT_REFERENCE.md` §5.26、工单与日志。
