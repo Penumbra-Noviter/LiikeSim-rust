@@ -1049,6 +1049,69 @@
     }
 
     #[test]
+    fn scenario_mode_disables_ignored_controls_and_switch_clears_current_map() {
+        let mut config = ExperimentConfig::default();
+        assert!(!config.scenario_mode());
+        assert_eq!(
+            config.mode_controls(),
+            ModeControls { demands: true, seeds: true, demand_seed: true, current_map: true }
+        );
+        config.net_path = "maps/custom.xml".into();
+        assert!(config.plan_json("exp").get("net_path").is_some());
+
+        config.switch_scenario("train-base-d7-i7".into());
+        assert!(config.scenario_mode());
+        assert_eq!(
+            config.mode_controls(),
+            ModeControls { demands: false, seeds: false, demand_seed: false, current_map: false }
+        );
+        assert!(config.net_path.is_empty(), "进入场景模式应清空当前地图");
+        config.validate_in(Path::new(".")).expect("场景配置有效");
+        let plan = config.plan_json("exp");
+        assert!(plan.get("scenario").is_some());
+        assert!(plan.get("net_path").is_none() && plan.get("demand_seed").is_none());
+
+        // 场景模式下若仍有残留当前地图，既有校验继续兜底拒绝。
+        config.net_path = "maps/custom.xml".into();
+        let err = config.validate_in(Path::new(".")).unwrap_err();
+        assert!(err.contains("不能同时设置"), "{err}");
+        config.net_path.clear();
+
+        config.switch_scenario(String::new());
+        assert!(!config.scenario_mode());
+        assert_eq!(
+            config.mode_controls(),
+            ModeControls { demands: true, seeds: true, demand_seed: true, current_map: true }
+        );
+        config.validate_in(Path::new(".")).expect("切回 demands 模式后配置有效");
+        assert!(config.plan_json("exp").get("demands").is_some());
+    }
+
+    #[test]
+    fn panel_renders_scenario_mode_notice_and_restores_controls() {
+        let mut panel = ExperimentPanel::default();
+        panel.visible = true;
+        panel.config.net_path = "maps/custom.xml".into();
+        panel.config.switch_scenario("train-base-d7-i7".into());
+        assert!(panel.config.net_path.is_empty());
+        let scenario_text = render_panel_text(&mut panel);
+        assert!(
+            scenario_text.contains("场景模式：需求倍率、交互种子与当前地图已禁用"),
+            "场景模式应显示禁用说明：{scenario_text}"
+        );
+        assert!(scenario_text.contains("需求倍率") && scenario_text.contains("当前地图"));
+
+        panel.config.switch_scenario(String::new());
+        assert_eq!(
+            panel.config.mode_controls(),
+            ModeControls { demands: true, seeds: true, demand_seed: true, current_map: true }
+        );
+        let demands_text = render_panel_text(&mut panel);
+        assert!(demands_text.contains("多场景模式与当前地图不能同时设置"));
+        assert!(!demands_text.contains("场景模式：需求倍率、交互种子与当前地图已禁用"));
+    }
+
+    #[test]
     fn scan_attempts_reports_history_states_and_failure_reasons() {
         let tmp = scratch("exp-history");
         let failed = tmp.join("attempt-1");

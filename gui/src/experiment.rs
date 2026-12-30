@@ -340,10 +340,44 @@ impl Default for ExperimentConfig {
     }
 }
 
+/// 场景模式下被 catalog 接管的表单控件可用性（禁用但保留原值；计划不读取这些字段）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModeControls {
+    demands: bool,
+    seeds: bool,
+    demand_seed: bool,
+    current_map: bool,
+}
+
 impl ExperimentConfig {
+    /// 是否处于多场景模式（`scenario_id` 非空）。
+    pub fn scenario_mode(&self) -> bool {
+        !self.scenario_id.trim().is_empty()
+    }
+
+    /// 场景模式下需求倍率、交互种子与当前地图不进入计划，对应控件禁用。
+    fn mode_controls(&self) -> ModeControls {
+        let demands_mode = !self.scenario_mode();
+        ModeControls {
+            demands: demands_mode,
+            seeds: demands_mode,
+            demand_seed: demands_mode,
+            current_map: demands_mode,
+        }
+    }
+
+    /// 切换场景选择：进入场景模式时清空当前地图，避免互斥校验把已禁用控件锁死。
+    pub fn switch_scenario(&mut self, id: String) {
+        let entering_scenario = !id.trim().is_empty() && self.scenario_id.trim().is_empty();
+        self.scenario_id = id;
+        if entering_scenario {
+            self.net_path.clear();
+        }
+    }
+
     /// 预计任务数：场景模式 = 限速 × 重复；否则需求 × 限速 × 种子 × 重复。
     pub fn task_count(&self) -> usize {
-        if !self.scenario_id.trim().is_empty() {
+        if self.scenario_mode() {
             return self.speeds.len() * self.repeats.max(1) as usize;
         }
         self.demands.len() * self.speeds.len() * self.seeds.len() * self.repeats.max(1) as usize
@@ -374,7 +408,7 @@ impl ExperimentConfig {
     /// [`Self::validate`] 的实现：相对路网路径以 `base_dir` 为基准解析与校验。
     fn validate_in(&self, base_dir: &Path) -> Result<(), String> {
         let defaults = plan_defaults();
-        let scenario_mode = !self.scenario_id.trim().is_empty();
+        let scenario_mode = self.scenario_mode();
         let raw_net_path = self.net_path.trim();
         if scenario_mode && !raw_net_path.is_empty() {
             return Err("多场景模式与当前地图 net_path 不能同时设置".into());
@@ -1689,7 +1723,8 @@ impl ExperimentPanel {
         let IntBound { min: repeat_min, max: repeat_max } = defaults.repeats;
         let IntBound { min: jobs_min, max: jobs_max } = defaults.jobs;
         let port_min = defaults.port_min;
-        let scenario_mode = !self.config.scenario_id.trim().is_empty();
+        let scenario_mode = self.config.scenario_mode();
+        let controls = self.config.mode_controls();
         egui::Window::new("实验任务")
             .open(&mut open)
             .collapsible(false)
@@ -1707,34 +1742,49 @@ impl ExperimentPanel {
                     } else {
                         self.config.scenario_id.clone()
                     };
+                    let mut chosen = self.config.scenario_id.clone();
                     egui::ComboBox::from_id_salt("experiment_scenario")
                         .selected_text(selected)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.config.scenario_id, String::new(), "无（demands 模式）");
+                            ui.selectable_value(&mut chosen, String::new(), "无（demands 模式）");
                             for scene in scenario_catalog() {
                                 let Some(id) = scene.get("id").and_then(Value::as_str) else { continue };
-                                ui.selectable_value(&mut self.config.scenario_id, id.to_string(), id);
+                                ui.selectable_value(&mut chosen, id.to_string(), id);
                             }
                         });
+                    if chosen != self.config.scenario_id {
+                        self.config.switch_scenario(chosen);
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("当前地图");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.config.net_path)
-                            .desired_width(420.0)
-                            .hint_text("空 = 既有 highM；当前地图仅支持需求倍率 100%"),
-                    );
+                    ui.add_enabled_ui(controls.current_map, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.config.net_path)
+                                .desired_width(420.0)
+                                .hint_text("空 = 既有 highM；当前地图仅支持需求倍率 100%"),
+                        );
+                    });
                 });
-                ui.small("多场景模式与当前地图不能同时设置；当前地图只允许需求 100%（任意路网通用缩放留待后续 ADR）");
+                if scenario_mode {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 200, 90),
+                        "场景模式：需求倍率、交互种子与当前地图已禁用；需求与种子由 catalog 场景决定（进入场景模式已自动清空当前地图）",
+                    );
+                } else {
+                    ui.small("多场景模式与当前地图不能同时设置；当前地图只允许需求 100%（任意路网通用缩放留待后续 ADR）");
+                }
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("需求倍率");
-                    for value in &defaults.demands {
-                        let selected = self.config.demands.contains(value);
-                        if ui.selectable_label(selected, format!("{value}%")).clicked() {
-                            toggle_i32(&mut self.config.demands, *value);
+                ui.add_enabled_ui(controls.demands, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("需求倍率");
+                        for value in &defaults.demands {
+                            let selected = self.config.demands.contains(value);
+                            if ui.selectable_label(selected, format!("{value}%")).clicked() {
+                                toggle_i32(&mut self.config.demands, *value);
+                            }
                         }
-                    }
+                    });
                 });
                 ui.horizontal(|ui| {
                     ui.label("限速档位");
@@ -1745,14 +1795,16 @@ impl ExperimentPanel {
                         }
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("交互种子");
-                    for value in &defaults.seeds {
-                        let selected = self.config.seeds.iter().any(|s| s == value);
-                        if ui.selectable_label(selected, value.as_str()).clicked() {
-                            toggle_seed(&mut self.config.seeds, value);
+                ui.add_enabled_ui(controls.seeds, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("交互种子");
+                        for value in &defaults.seeds {
+                            let selected = self.config.seeds.iter().any(|s| s == value);
+                            if ui.selectable_label(selected, value.as_str()).clicked() {
+                                toggle_seed(&mut self.config.seeds, value);
+                            }
                         }
-                    }
+                    });
                 });
                 egui::Grid::new("experiment_config_grid")
                     .num_columns(2)
@@ -1762,7 +1814,7 @@ impl ExperimentPanel {
                         ui.end_row();
                         ui.label("需求种子");
                         ui.add_enabled(
-                            !scenario_mode,
+                            controls.demand_seed,
                             egui::TextEdit::singleline(&mut self.config.demand_seed)
                                 .desired_width(200.0),
                         );
