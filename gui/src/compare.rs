@@ -666,37 +666,7 @@ fn sample_mean(values: &[f64]) -> Option<f64> {
 }
 
 fn t_critical_95(df: f64) -> f64 {
-    const TABLE: [(f64, f64); 15] = [
-        (1.0, 12.706),
-        (2.0, 4.303),
-        (3.0, 3.182),
-        (4.0, 2.776),
-        (5.0, 2.571),
-        (6.0, 2.447),
-        (7.0, 2.365),
-        (8.0, 2.306),
-        (9.0, 2.262),
-        (10.0, 2.228),
-        (12.0, 2.179),
-        (15.0, 2.131),
-        (20.0, 2.086),
-        (30.0, 2.042),
-        (120.0, 1.980),
-    ];
-    if !df.is_finite() || df <= 1.0 {
-        return TABLE[0].1;
-    }
-    if df >= 120.0 {
-        return 1.960;
-    }
-    for pair in TABLE.windows(2) {
-        let (low, high) = (pair[0], pair[1]);
-        if df >= low.0 && df <= high.0 {
-            let frac = (df - low.0) / (high.0 - low.0);
-            return low.1 + frac * (high.1 - low.1);
-        }
-    }
-    1.960
+    crate::stats::t_critical_95(df)
 }
 
 fn paired_stats(diffs: &[f64], targets: &[f64], references: &[f64]) -> DiffStats {
