@@ -28,7 +28,7 @@ use crate::proto_util::java_double_text;
 use crate::attr_query::{attr_names, UnknownPolicy};
 use crate::proto_util::{fail_with, int_param, string_list};
 use crate::proto_util::java_string_list as java_list;
-use crate::sim::{Landing, Simulator, VehicleParams};
+use crate::sim::{EdgeStat, Landing, Simulator, VehicleParams};
 use crate::vehicle_attrs::num;
 
 // 属性投影已抽成独立 module：`vehicle_attrs` 与 `AttrMode` 的
@@ -835,14 +835,18 @@ fn remove_vehicle(params: &Value, sim: &mut Simulator) -> String {
 // `getSingleVehicleForwardPathPoints`。返回形态分四类（**不可混用**）：
 // JSON（多车属性 / 统计）、Java `List` 文本（出发 / 驶离 / 前推点）、Float 文本（三个距离）。
 
-/// 4 个统计属性名（`VehicleValueRetrieval.getAllVehiclesStatistics` 的 switch case 全集）。
+/// 4 个统计属性（`VehicleValueRetrieval.getAllVehiclesStatistics` 的 switch case 全集）：
+/// 名字与「从边统计投影成值」的闭包在**同一张表**里声明。
 ///
-/// 顺序即装配顺序；键序不影响 JSON 输出（`serde_json::Map` 默认按字母序）。
-const VEHICLE_STAT_ATTRS: [&str; 4] = [
-    "edgeTravelTime",
-    "edgeEntranceTime",
-    "edgeAverageSpeed",
-    "edgeAverageAcceleration",
+/// 名单与投影分离曾允许「名单新增一个键、投影漏写分支」静默落进 `_ => acceleration`：
+/// 白名单放行、客户端却把加速度当新指标读。现在表里没有的键不可能通过白名单，
+/// 表里有的键必然有投影分支；测试 `vehicle_stat_projection_covers_every_declared_attr`
+/// 用四个互不相同的值锁住逐项映射。
+const VEHICLE_STAT_ATTRS: [(&str, fn(&EdgeStat) -> Option<f64>); 4] = [
+    ("edgeTravelTime", |e| e.travel_t),
+    ("edgeEntranceTime", |e| e.entrance_t),
+    ("edgeAverageSpeed", |e| e.average_speed()),
+    ("edgeAverageAcceleration", |e| e.average_acceleration()),
 ];
 
 /// `getDepartedVehicleIdList`（#12）：**本步**出发的增量（`step()` 开头清表）。
@@ -872,10 +876,11 @@ fn get_arrived_vehicle_id_list(_params: &Value, sim: &Simulator) -> String {
 ///    `edgeAverageSpeed: {"4": …}`，`spike §Q1(b)`）；「边条目存在但值是 `None`」与
 ///    「压根没有这条边的条目」在输出上等价（都是缺键），因此序列化按 `Option` 过滤。
 fn get_all_vehicles_statistics(params: &Value, sim: &Simulator) -> String {
+    let allowed: Vec<&str> = VEHICLE_STAT_ATTRS.iter().map(|(name, _)| *name).collect();
     let names = match attr_names(
         params,
         UnknownPolicy::Eager {
-            allowed: &VEHICLE_STAT_ATTRS,
+            allowed: &allowed,
             entity: "车辆统计",
         },
     ) {
@@ -885,19 +890,13 @@ fn get_all_vehicles_statistics(params: &Value, sim: &Simulator) -> String {
     let mut out = Map::new();
     for (id, stats) in sim.protocol_veh_stats_iter() {
         let mut per_car = Map::new();
-        for key in VEHICLE_STAT_ATTRS {
+        for (key, project) in VEHICLE_STAT_ATTRS {
             if !names.iter().any(|n| n == key) {
                 continue;
             }
             let mut per_edge = Map::new();
             for (edge, e) in &stats.edges {
-                let value = match key {
-                    "edgeTravelTime" => e.travel_t,
-                    "edgeEntranceTime" => e.entrance_t,
-                    "edgeAverageSpeed" => e.average_speed(),
-                    _ => e.average_acceleration(),
-                };
-                if let Some(value) = value {
+                if let Some(value) = project(e) {
                     per_edge.insert(edge.to_string(), num(value));
                 }
             }
@@ -2848,6 +2847,39 @@ mod tests {
         sim.step();
         let arrived = dispatch("getArrivedVehicleIdList", &serde_json::json!({}), &mut sim).expect("认领");
         assert_eq!(arrived, "[]", "移除不是驶离");
+    }
+
+    /// 4 个统计属性的「名字 ↔ 投影」逐项映射：四个互不相同的值必须按表落到各自的键。
+    ///
+    /// 可失败性：把两个键的投影对调、或让某个键落回默认分支 ⇒ 期望值不匹配 ⇒ 红。
+    #[test]
+    fn vehicle_stat_projection_covers_every_declared_attr() {
+        let stat = EdgeStat {
+            entrance_t: Some(1.0),
+            travel_t: Some(2.0),
+            speed_sum: 3.0,
+            speed_n: 1,
+            accel_sum: 4.0,
+            accel_n: 1,
+        };
+        let projected: Vec<(&str, Option<f64>)> = VEHICLE_STAT_ATTRS
+            .iter()
+            .map(|(name, project)| (*name, project(&stat)))
+            .collect();
+        assert_eq!(
+            projected,
+            vec![
+                ("edgeTravelTime", Some(2.0)),
+                ("edgeEntranceTime", Some(1.0)),
+                ("edgeAverageSpeed", Some(3.0)),
+                ("edgeAverageAcceleration", Some(4.0)),
+            ]
+        );
+        let mut names: Vec<&str> = projected.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        let unique = names.len();
+        names.dedup();
+        assert_eq!(names.len(), unique, "属性名不得重复");
     }
 
     /// 验收 4 + CO4：统计结构 `{id: {attr: {edge: v}}}`；外部车 `edgeEntranceTime` **缺键**

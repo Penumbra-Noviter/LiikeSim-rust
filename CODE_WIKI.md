@@ -113,9 +113,9 @@
 | `src/sim/zipper.rs` | 312 |
 | `src/sim.rs` | 1164 |
 | `src/sim_round.rs` | 653 |
-| `src/vehicle_api.rs` | 3384 |
+| `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78164** |
+| **合计** | **78196** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
