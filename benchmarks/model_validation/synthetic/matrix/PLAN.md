@@ -1,18 +1,18 @@
 # 0.7.0 五类合成路网正式矩阵执行器
 
-本目录在不改动 `benchmarks/model_validation/synthetic/v1`、v2 与 v3 资产的前提下，提供统一矩阵执行器 [run.py](run.py)。默认 `--version v1` 使用五份只读 v1 profile，`--version v2`/`v3` 使用冻结的独立 profile，`--version v4` 使用非对称需求 profile。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md)、[v1 formal 正式矩阵](FORMAL_REPORT.md)、[v2 formal](FORMAL_V2_REPORT.md) 与 [v3 formal](FORMAL_V3_REPORT.md)。
+本目录在不改动 `benchmarks/model_validation/synthetic/v1`、v2 与 v3 资产的前提下，提供统一矩阵执行器 [run.py](run.py)。默认 `--version v1` 使用五份只读 v1 profile，`--version v2`/`v3` 使用冻结的独立 profile，`--version v4` 使用非对称需求 profile。结果清单见 [Rust-only smoke](SMOKE_RUST_REPORT.md)、[v1 formal 正式矩阵](FORMAL_REPORT.md)、[v2 formal](FORMAL_V2_REPORT.md)、[v3 formal](FORMAL_V3_REPORT.md)、[v4 Rust 预研](SMOKE_V4_REPORT.md)与 [v4 formal](FORMAL_V4_REPORT.md)。
 
 ## 运行模式
 
 | 模式 | 命令 | 引擎 | 授权门 | 判定 |
 |---|---|---|---|---|
 | `smoke` | `python -m benchmarks.model_validation.synthetic.matrix.run --mode smoke --out runs/synthetic_v1_rust_smoke` | 仅 Rust（每 profile 含 `traj_diag` 2× 复现与全部 Rust 臂） | 无需 Java | `formal_matrix=false`，`formal_verdict=not-run-rust-smoke` |
-| `formal` | `python -m benchmarks.model_validation.synthetic.matrix.run --mode formal --confirm-formal --out <目录>` | Rust + Java `r1..r3`（`hidden_desktop=True`、端口 7000 预检并顺序运行） | 必须显式 `--confirm-formal` 且端口为 7000，否则 exit 2 | 逐重复组调用 `v1.check.decide` 产出 `supported / inconclusive / not_supported / invalid` |
+| `formal` | `python -m benchmarks.model_validation.synthetic.matrix.run --mode formal --confirm-formal --out <目录>` | Rust + Java（v1 为 `r1..r3`，v2–v4 为 `r1..r5`）。Java 使用隐藏桌面，在端口 7000 顺序运行 | 必须显式 `--confirm-formal` 且端口为 7000，否则 exit 2 | 逐重复组调用对应版本的 `check.decide` 产出 `supported / inconclusive / not_supported / invalid` |
 | `verify` | `python -m benchmarks.model_validation.synthetic.matrix.run --verify <目录>` | 无（纯离线复核） | 无需 | 重验封签、输入指纹、五项完整性与判定 |
 
 ## 密封目录布局
 
-- `inputs.json`：冻结的运行前快照（git HEAD、五份 profile 外部锚点与双哈希、源文件 LF 哈希、`offset10` 派生网哈希、二进制 SHA-256）。
+- `inputs.json`：冻结的运行前快照（git HEAD、所选 profile 外部锚点与双哈希、源文件 LF 哈希、适用时记录 `offset10` 派生网哈希、二进制 SHA-256）。
 - `manifest.json`：模式、`inputs_sha256`、前后漂移检查、逐 profile 判定与退出码。
 - `inventory.json` / `REPORT.md`：紧凑结果清单与 Markdown 报告。
 - `<profile>/traj_repro/{data.json,sha256.txt}`：`traj_diag` 两次复现密封记录。
@@ -21,7 +21,7 @@
 ## 完整性与失败语义
 
 - 五项 `integrity_checks` 全部从原始密封记录重算，禁止硬编码：
-  1. `input_fingerprints`：运行前后重跑 `v1.check.load_profile` 与二进制 SHA-256 比对。
+  1. `input_fingerprints`：运行前后重跑对应版本的 `check.load_profile` 与二进制 SHA-256 比对。
   2. `session_matrix`：精确匹配计划会话集合、无多余目录、封签与 `identity` 完好、`start_attempts` 在政策内（Rust = 1，Java ∈ [1, 2]）。
   3. `observation_coverage`：非空、哨兵正常、时间单调且误差 ≤ `time_tolerance_s`、期末在网为 0、VSL 区整段有样本、分窗完整、`signal_observations` 覆盖精确 `(tick, traffic_light_id)` 网格。
   4. `event_receipts`：每条事件与 `arms.<arm>.events` 逐项一致且回复成功；无事件臂不得出现控制回执。

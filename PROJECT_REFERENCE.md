@@ -406,6 +406,10 @@ GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.js
 
 v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进口的 `carInput.volume` 从 30 提高到 45，保持 v2 的 420 s 时长、t=100/200 s 信号控制、双组控制前窗口、`r1..r5` 独立重复和全部结构/控制方向门禁。Rust-only smoke 与 12 会话 formal 均通过，所有会话期末清空，Java 五次重复全部通过，判定为 `supported`。v1/v2 资产保持只读。详见 [v3 计划](benchmarks/model_validation/synthetic/v3/PLAN.md)、[v3 研究发现](research/signalized-intersection-v3-findings.md)、[SMOKE_V3_REPORT](benchmarks/model_validation/synthetic/matrix/SMOKE_V3_REPORT.md)、[FORMAL_V3_REPORT](benchmarks/model_validation/synthetic/matrix/FORMAL_V3_REPORT.md) 与 [ADR-46](reference/adr.md#adr-46)。
 
+### 5.19 单信号交叉口 v4 非对称需求（T-1220）
+
+[v4 预注册](benchmarks/model_validation/synthetic/v4/PLAN.md)保持 v3 的名义总量 90，把东西向和南北向输入量调整为 60/30。Rust 和 Java 的 12 个会话全部在 420 s 内清空，五组均支持预注册的控制响应方向。Rust 控制臂清空余量缩至 41.5 s。逐组数据、恢复窗含义与续跑记录见[正式报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md)。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-47 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

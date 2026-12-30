@@ -1,6 +1,6 @@
 # networks —— canonical 主路网
 
-本目录只保存七份 canonical 主路网原文件（base64 包装的原始 `.xml`）与本索引；**不搬动、不替代既有 fixture**：`tools/golden/model_validation/`、`tools/golden/m4_datacapture/`、`src/network_edit/testdata/` 下的文件保持原路径与字节，现有测试和工具仍按原路径读取。
+本目录保存七份 canonical 主路网、两份信号交叉口需求变体和本索引。路网文件均为 base64 包装的 `.xml`。**不搬动、不替代既有 fixture**：`tools/golden/model_validation/`、`tools/golden/m4_datacapture/`、`src/network_edit/testdata/` 下的文件保持原路径与字节，现有测试和工具仍按原路径读取。
 
 | 名称 | 文件 | 大小 | SHA256（文件字节） | 解码 XML SHA256 | 拓扑 | 来源/用途 |
 |---|---|---|---|---|---|---|
@@ -14,4 +14,13 @@
 
 - 七份文件都是 base64 包装的原始格式，`src/network.rs` / `network_doc` 自动识别；`highM.xml` 解码后与本机 `runs/highM_decoded.xml`（15646 B）字节相同。
 - 验证：highM 的 7 项验收带与 G1 以 `PROJECT_REFERENCE.md` §2.2–§2.3 为准；`ramp_merging` 的 120 s 可复现记录见 `benchmarks/model_validation/REPORT.md`（无 7 项带，不声称准确度）；其跨引擎验证的[方案与预注册](../benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md)已冻结（ADR-35，v4 正式报告见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md`）。`multi_entry_exit_highway` 的加载/守恒/特有行为/控制响应/跨引擎核对见 `benchmarks/model_validation/MULTI_IO_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`consecutive_merge_diverge_highway` 的对应核对见 `benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`bottleneck_lane_highway` 的对应核对见 `benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`signalized_intersection` 的对应核对见 `benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。
-- 同族 highM 变体与其它测试路网仍留在既有 fixture 目录；本目录只保留上述七份 canonical 主路网与索引，不扩展、不搬移。
+- 同族 highM 变体与其它测试路网仍留在既有 fixture 目录。
+
+## 单信号交叉口需求变体
+
+两份变体沿用 `signalized_intersection.xml` 的拓扑与信号配置，仅调整 road1 / road3 在 0–200 s 的输入量。文件及解码 XML 的指纹见各自预注册。
+
+| 文件 | 输入量 | 预注册 |
+|---|---|---|
+| `signalized_intersection_high_demand.xml` | 45 / 45 | [v3](../benchmarks/model_validation/synthetic/v3/profiles/signalized_intersection.json) |
+| `signalized_intersection_asymmetric.xml` | 60 / 30 | [v4](../benchmarks/model_validation/synthetic/v4/profiles/signalized_intersection.json) |

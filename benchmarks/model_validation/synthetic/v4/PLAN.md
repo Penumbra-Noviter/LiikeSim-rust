@@ -1,8 +1,8 @@
 # `signalized_intersection` 合成路网预注册 v4
 
-- 状态：**Rust-only smoke 待运行**
+- [Rust-only smoke](../matrix/SMOKE_V4_REPORT.md) 已通过，[正式矩阵](../matrix/FORMAL_V4_REPORT.md) 的 12 个会话全部清空，判定为 **`supported`**。
 - 机器校验：`python benchmarks/model_validation/synthetic/v4/check.py --check`
-- 版本基线：当前 HEAD（v1/v2/v3 保持只读）
+- 设计基线为 `23c90b9`，运行使用预注册提交 `57f2f16`。已查看 [v3 正式报告](../matrix/FORMAL_V3_REPORT.md)和 [Rust 预研](../../../../research/signalized-intersection-v4-findings.md)。
 - 关联决策：ADR-47 / T-1220
 
 ## 研究问题
@@ -28,9 +28,11 @@ road1=`60`、road3=`30`，检验高流量集中在受控东西向时，车辆守
 - Java 每次实际进入量不要求等于 94，仍按车辆账本、两条 OD、期末清空、控制方向和输入指纹判定。
 - 若高流量入口导致观测窗不足，另立 timing revision，不事后延长时长或放宽门禁。
 
+完整性、事件回执或重复集合失效，优先判 `invalid`。完整性通过后，五组行为检查全过判 `supported`，部分通过判 `inconclusive`，全部未过判 `not_supported`。Java 各臂独立启动，重复编号不表示同一车流。
+
 ## 运行契约
 
-先运行 Rust-only smoke：
+以下命令记录首次运行方式。复算本机结果只执行 `--verify` 行。重新采样须另选空目录，并先通过 Rust-only smoke。
 
 ```text
 python -m benchmarks.model_validation.synthetic.matrix.run --mode smoke --version v4 --profile signalized_intersection --out runs/synthetic_v4_rust_smoke
@@ -40,7 +42,7 @@ python -m benchmarks.model_validation.synthetic.matrix.run --verify runs/synthet
 只有 smoke 的静态、`traj_diag`、两臂行为和完整性全部通过，才运行显式确认的 Java formal：
 
 ```text
-python -m benchmarks.model_validation.synthetic.matrix.run --mode formal --version v4 --profile signalized_intersection --confirm-formal --out runs/synthetic_v4_formal --java "D:\\Desktop\\ai-course\\jre\\bin\\java.exe"
+python -m benchmarks.model_validation.synthetic.matrix.run --mode formal --version v4 --profile signalized_intersection --confirm-formal --out runs/synthetic_v4_formal --java "D:\Desktop\ai-course\jre\bin\java.exe"
 python -m benchmarks.model_validation.synthetic.matrix.run --verify runs/synthetic_v4_formal
 ```
 

@@ -10,6 +10,7 @@
 
 | 编号 | 条目 | 来源 | 强度 | 状态 | 归属方向 |
 |---|---|---|---|---|---|
+| TD-345 | 矩阵续跑把未密封目录备份到 `sessions/` 下，随后 `--verify` 会把 `.interrupted` 计作额外会话。建议分离备份与会话目录，保留对多余会话的拒绝。 | T-1220 在 v4 smoke 副本仅新增空的 `rust__control__default.interrupted` 目录即复现，`integrity_match` 和 `inventory_match` 由真变假。T-1217 用例只查续跑清单。 | 强 | 📝 待立项 | 矩阵复核 |
 
 
 ## 复核关闭
