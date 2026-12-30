@@ -3,7 +3,9 @@
 //! 读取两个单次运行归档目录（`record.json` + `samples.jsonl` + `net.xml`），校验两实验
 //! 路网结构一致且采样间隔相同；按共享仿真时间轴并排绘制两侧地图，支持在时间轴上拖选时段、
 //! 播放/暂停、单步与跳转，并在时间轴与地图上标注缺帧。缺少 `samples.jsonl` 时仍可载入
-//! 元数据并明确提示可用分析范围，但不提供逐车播放。
+//! 元数据并明确提示可用分析范围，但不提供逐车播放。highM 批量实验的逐窗归档
+//! （`cases.csv`/`windows.jsonl`/`analysis.json`，无逐车位置）会被识别并提示仅可作逐窗指标
+//! 分析；复跑或重采集记录以 `origin` 标明来源，不冒充原始记录。
 //!
 //! 纯读取与显示：不改主库、不写盘、不推进仿真，也不进入 G1。
 //! 归档样本只有协议口径的 `edge/lane/position/is_transfer`：路段相位沿 `StaticView` 车道
@@ -62,6 +64,8 @@ pub struct ReplayRunMeta {
     pub repeat: String,
     pub limit_kmh: Option<String>,
     pub status: String,
+    /// 记录来源标注：原始记录或复跑/重采集（含来源标识），不掩盖复跑数据。
+    pub origin: String,
 }
 
 /// 一帧回放数据：已经还原为世界坐标的车辆。
@@ -185,6 +189,40 @@ fn text_field(record: &Value, key: &str) -> String {
         .to_string()
 }
 
+/// 汇总型归档（无逐车位置）的检测与可用分析范围提示。
+fn summary_scope_hint(direct: &Path) -> Option<String> {
+    let data = direct.join("data");
+    let roots = [direct.to_path_buf(), data];
+    let has_batch = roots.iter().any(|root| {
+        root.join("cases.csv").is_file()
+            || root.join("analysis.json").is_file()
+            || root.join("replay").is_dir()
+            || root.join("progress.jsonl").is_file()
+    })
+        || roots.iter().any(|root| {
+            root.join("windows.jsonl").is_file()
+                || fs::read_dir(root)
+                    .ok()
+                    .is_some_and(|entries| {
+                        entries.flatten().any(|entry| {
+                            entry.path().join("windows.jsonl").is_file()
+                        })
+                    })
+        });
+    let has_task = direct.join("task.json").is_file() || direct.join("case.json").is_file();
+    if !has_batch && !has_task {
+        return None;
+    }
+    let detail = if has_batch {
+        "仅含逐窗/汇总统计（cases.csv、windows.jsonl 或 replay 摘要）"
+    } else {
+        "任务目录仅含 task.json/case.json 与日志"
+    };
+    Some(format!(
+        "{detail}，缺少逐车 samples.jsonl 与 record.json：可用分析范围为逐窗指标、任务配置与原始文本日志，不支持逐车回放；如需逐车回放，须按 task.json 配置另行复跑并归档 record.json + net.xml + samples.jsonl（复跑记录会标明来源，不冒充原始记录）"
+    ))
+}
+
 /// 解析用户给的目录：单次运行目录直接使用；归档根若仅含一个运行则自动下钻。
 fn resolve_run_dir(input: &Path) -> Result<PathBuf, String> {
     let direct = if input.is_file()
@@ -215,6 +253,9 @@ fn resolve_run_dir(input: &Path) -> Result<PathBuf, String> {
                 dirs.len()
             ));
         }
+    }
+    if let Some(hint) = summary_scope_hint(&direct) {
+        return Err(format!("{}：{}", direct.display(), hint));
     }
     Err(format!(
         "{} 缺少 record.json（请选择单次运行目录，或只含一个运行的归档根）",
@@ -394,6 +435,41 @@ fn parse_vehicle(
     }))
 }
 
+/// 复跑/重采集来源标注：读取 record 显式字段、相邻 task.json 或 `-repro` 命名，不冒充原始记录。
+fn record_origin(dir: &Path, record: &Value, run_id: &str) -> String {
+    let mut rerun = record.get("rerun").and_then(boolish)
+        .or_else(|| record.get("is_rerun").and_then(boolish))
+        .unwrap_or(false)
+        || run_id.ends_with("-repro");
+    let mut source = record
+        .get("source")
+        .or_else(|| record.get("origin"))
+        .or_else(|| record.get("source_policy_log"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Ok(text) = fs::read_to_string(dir.join("task.json")) {
+        if let Ok(task) = serde_json::from_str::<Value>(&text) {
+            if task.get("rerun").and_then(boolish) == Some(true)
+                || task.get("is_rerun").and_then(boolish) == Some(true)
+            {
+                rerun = true;
+                if source.is_none() {
+                    source = task
+                        .get("task_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                }
+            }
+        }
+    }
+    match (rerun, source) {
+        (true, Some(source)) => format!("复跑/重采集（来源：{source}）"),
+        (true, None) => "复跑/重采集（非原始记录）".to_string(),
+        (false, Some(source)) => format!("原始记录（来源：{source}）"),
+        (false, None) => "原始记录".to_string(),
+    }
+}
+
 /// 读取一个单次运行归档目录（或只含一个运行的归档根）。
 pub fn load_replay_run(input: &Path) -> Result<ReplayRun, String> {
     let dir = resolve_run_dir(input)?;
@@ -412,6 +488,7 @@ pub fn load_replay_run(input: &Path) -> Result<ReplayRun, String> {
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v > 0.0)
         .ok_or_else(|| format!("{} 缺少有效的 timing.tick_s", record_path.display()))?;
+    let origin = record_origin(&dir, &record, &run_id);
     let meta = ReplayRunMeta {
         run_id,
         engine: text_field(&record, "engine"),
@@ -426,6 +503,7 @@ pub fn load_replay_run(input: &Path) -> Result<ReplayRun, String> {
             .filter(|v| v.is_finite())
             .map(|v| format!("{v:.0} km/h")),
         status: text_field(&record, "status"),
+        origin,
     };
 
     let net_path = dir.join("net.xml");
@@ -909,7 +987,7 @@ fn metadata_ui(ui: &mut egui::Ui, session: &ReplaySession) {
     for side in [Side::A, Side::B] {
         let run = pair.run(side);
         ui.label(format!(
-            "实验 {}：{} · 引擎 {} · 需求 {} · 策略 {} · 限速 {} · 种子 {} · 重复 {} · 状态 {}",
+            "实验 {}：{} · 引擎 {} · 需求 {} · 策略 {} · 限速 {} · 种子 {} · 重复 {} · 状态 {} · {}",
             side.label(),
             run.meta.run_id,
             run.meta.engine,
@@ -918,7 +996,8 @@ fn metadata_ui(ui: &mut egui::Ui, session: &ReplaySession) {
             run.meta.limit_kmh.as_deref().unwrap_or("—"),
             run.meta.seed,
             run.meta.repeat,
-            run.meta.status
+            run.meta.status,
+            run.meta.origin
         ));
         if let Some(note) = &run.trajectory_note {
             ui.colored_label(Color32::from_rgb(255, 170, 80), note);
@@ -1178,11 +1257,12 @@ fn draw_side(ui: &mut egui::Ui, session: &ReplaySession, side: Side) {
         run.meta.arm_id
     ));
     ui.label(format!(
-        "{} · 引擎 {} · 限速 {} · 种子 {}",
+        "{} · 引擎 {} · 限速 {} · 种子 {} · {}",
         run.meta.run_id,
         run.meta.engine,
         run.meta.limit_kmh.as_deref().unwrap_or("—"),
-        run.meta.seed
+        run.meta.seed,
+        run.meta.origin
     ));
     let tick = session.playhead;
     let t = tick as f64 * run.tick_s;
@@ -1473,6 +1553,52 @@ mod tests {
     }
 
     #[test]
+    fn summary_only_highm_archive_reports_scope_instead_of_record_missing() {
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_gui_replay_summary_{}_{}",
+            std::process::id(),
+            id
+        ));
+        fs::create_dir_all(dir.join("data")).expect("创建汇总归档目录");
+        fs::write(dir.join("data").join("cases.csv"), "scenario_id,speed_kmh\n").unwrap();
+        fs::write(dir.join("data").join("analysis.json"), "{}").unwrap();
+        let error = load_replay_run(&dir).unwrap_err();
+        assert!(error.contains("逐窗"), "{error}");
+        assert!(error.contains("可用分析范围"), "{error}");
+        assert!(error.contains("不支持逐车回放"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rerun_records_are_labeled_and_do_not_impersonate_original_archives() {
+        let mut rerun = record("fixed-108", 0.1, 2, 4);
+        rerun["rerun"] = serde_json::json!(true);
+        rerun["source"] = serde_json::json!("manual-rerun");
+        let a = temp_run("rerun", TWO_ROAD_XML, &rerun, None);
+        let loaded = load_replay_run(&a.dir).expect("复跑记录可加载");
+        assert!(loaded.meta.origin.contains("复跑"), "{}", loaded.meta.origin);
+        assert!(loaded.meta.origin.contains("manual-rerun"), "{}", loaded.meta.origin);
+        let mut repro = record("dynamic", 0.1, 2, 4);
+        repro["run_id"] = serde_json::json!("run-dynamic-repro");
+        let b = temp_run("repro", TWO_ROAD_XML, &repro, None);
+        let loaded_b = load_replay_run(&b.dir).expect("repro 命名记录可加载");
+        assert!(loaded_b.meta.origin.contains("复跑"), "{}", loaded_b.meta.origin);
+        let c = temp_run("orig", TWO_ROAD_XML, &record("fixed-108", 0.1, 2, 4), None);
+        assert_eq!(load_replay_run(&c.dir).unwrap().meta.origin, "原始记录");
+    }
+
+    #[test]
+    fn real_highm_batch_archive_reports_summary_only_scope_when_present() {
+        let attempt = repo_runs().join("vsl211/t975-default/attempt-1");
+        if !attempt.join("data").join("cases.csv").is_file() {
+            return;
+        }
+        let error = load_replay_run(&attempt).unwrap_err();
+        assert!(error.contains("逐窗") && error.contains("不支持逐车回放"), "{error}");
+    }
+
+    #[test]
     fn real_research_archives_load_when_present() {
         let runs = repo_runs();
         let root_a = runs.join("research1164");
@@ -1482,10 +1608,15 @@ mod tests {
         }
         let pair = load_replay_pair(&root_a, &root_b).expect("真实研究归档应可双实验回放");
         assert!(pair.trajectory_ready());
+        assert_eq!(pair.a.meta.origin, "原始记录");
         assert_eq!(pair.tick_s(), 0.1);
         assert_eq!((pair.range_start, pair.range_end), (2, 2401));
         assert!(pair.missing_ticks(Side::A, pair.range_start, pair.range_end).is_empty());
-        let frame = pair.frame(Side::A, 300).expect("真实归档含 tick 300");
+        let mut session = ReplaySession::new(pair);
+        session.seek(500);
+        assert_eq!(session.playhead, 500);
+        assert_eq!(session.seek_missing(true), None, "真实归档无缺帧");
+        let frame = session.pair.frame(Side::A, 300).expect("真实归档含 tick 300");
         assert!(!frame.vehicles.is_empty(), "真实归档样本非空");
         assert!(frame.vehicles.iter().all(|v| v.x.is_finite() && v.y.is_finite()));
     }
