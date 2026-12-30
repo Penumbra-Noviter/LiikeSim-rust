@@ -890,6 +890,7 @@ pub struct NetworkDemandModel {
     pub source_path: PathBuf,
     pub source_sha256: String,
     model: NetworkEditModel,
+    invalid_uniform_input: Option<usize>,
     pub inputs: Vec<NetworkDemandInput>,
 }
 
@@ -1008,8 +1009,13 @@ fn validate_demand_topology(model: &NetworkEditModel) -> Result<(), String> {
 pub fn load_network_demand(path: &Path) -> Result<NetworkDemandModel, String> {
     let bytes = fs::read(path).map_err(|error| format!("读取路网 {} 失败：{error}", path.display()))?;
     let source_sha256 = sha256_hex(&bytes);
-    let model = NetworkEditModel::from_file(path)?;
+    let text = std::str::from_utf8(&bytes).map_err(|err| format!("路网不是 UTF-8：{err}"))?;
+    let model = NetworkEditModel::from_text(text)?;
     validate_demand_topology(&model)?;
+    // 普通编辑允许小数，并把缺失流量读作零。统一缩放须保留载入时的属性校验结果。
+    let invalid_uniform_input = model.doc().root().find_all("carInput").iter().position(|row| {
+        !row.attr("volume").is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    });
     let inputs = model
         .car_inputs()
         .iter()
@@ -1029,6 +1035,7 @@ pub fn load_network_demand(path: &Path) -> Result<NetworkDemandModel, String> {
         source_path: path.to_path_buf(),
         source_sha256,
         model,
+        invalid_uniform_input,
         inputs,
     })
 }
@@ -1079,6 +1086,32 @@ impl NetworkDemandModel {
             .ok_or_else(|| format!("carInput 索引越界：{index}"))?;
         let volume = ((base * pct + 50.0) / 100.0).floor().max(0.0);
         self.set_volume(index, volume)
+    }
+
+    /// 从载入时的整数流量逐条四舍五入。任一条失败时保留全部编辑。
+    pub fn set_uniform_percent(&mut self, pct: i32) -> Result<(), String> {
+        if !crate::experiment::demand_percentages().contains(&pct) {
+            return Err(format!("不支持的需求倍率 {pct}%"));
+        }
+        if let Some(index) = self.invalid_uniform_input {
+            return Err(format!("第 {} 条 carInput 缺少非负整数 volume", index + 1));
+        }
+        let mut candidate = self.clone();
+        // 编辑器用 f64 存储流量，超过此界限无法逐辆精确表示。
+        const MAX_EXACT: i64 = (1 << f64::MANTISSA_DIGITS) - 1;
+        for (index, row) in self.inputs.iter().enumerate() {
+            let base = row.base_volume;
+            if !(0.0..=MAX_EXACT as f64).contains(&base) || base.fract() != 0.0 {
+                return Err(format!("第 {} 条 carInput 基准流量须为可精确表示的非负整数", index + 1));
+            }
+            let volume = scaled_volume(base as i64, i64::from(pct));
+            if volume > i128::from(MAX_EXACT) {
+                return Err(format!("第 {} 条 carInput 缩放后流量超出精确整数范围", index + 1));
+            }
+            candidate.set_volume(index, volume as f64)?;
+        }
+        *self = candidate;
+        Ok(())
     }
 
     fn sync_model(&mut self) -> Result<(), String> {
@@ -1221,7 +1254,7 @@ impl NetworkDemandPanel {
         match model.save_derived(Path::new(path)) {
             Ok(saved) => {
                 self.message = Some(format!(
-                    "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}（实验任务「当前地图」填写此路径且需求保持 100%）",
+                    "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}（实验任务会按需求倍率统一缩放每条 carInput）",
                     saved.inputs.len(), saved.total_volume, saved.sha256
                 ));
                 if self.apply_to_experiment {
@@ -1305,12 +1338,20 @@ impl NetworkDemandPanel {
             ui.colored_label(Color32::from_rgb(130, 210, 140), message);
         }
         ui.small("按实际 <carInput> 逐段编辑（多入口高速 2 条、非对称信号路口 2 条、highM 6 条均可）；highM 场景目录与三段曲线语义仍由「场景管理」保留");
-        ui.small("派生副本写入实际 carInput volume；实验任务面板「当前地图」填写派生副本路径，需求倍率保持 100%");
+        ui.small("保存后，实验以副本流量为新基准。若要直接使用副本中的流量，实验倍率只选 100%。");
         let Some(model) = self.model.as_mut() else {
             ui.label("请加载路网 XML（或 base64 包装 XML）。不支持的拓扑会显示明确错误。");
             return;
         };
         ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("按载入时的基准流量统一重算全部时段");
+            for &pct in crate::experiment::demand_percentages() {
+                if ui.button(format!("{pct}%")).clicked() {
+                    self.error = model.set_uniform_percent(pct).err();
+                }
+            }
+        });
         let mut edits: Vec<(usize, f64)> = Vec::new();
         let mut percent_edits: Vec<(usize, f64)> = Vec::new();
         egui::Grid::new("network_demand_grid")
@@ -1329,14 +1370,21 @@ impl NetworkDemandPanel {
                     ui.label(format!("{:.0}", row.base_volume));
                     let mut volume = row.volume;
                     if ui
-                        .add(egui::DragValue::new(&mut volume).range(0.0..=1_000_000.0).speed(1.0))
+                        .add(egui::DragValue::new(&mut volume)
+                            .range(0.0..=1_000_000.0)
+                            .clamp_existing_to_range(false)
+                            .speed(1.0))
                         .changed()
                     {
                         edits.push((row.index, volume));
                     }
                     let mut pct = model.percent(row.index).unwrap_or(100.0);
                     if ui
-                        .add(egui::DragValue::new(&mut pct).range(1.0..=1_000_000.0).speed(1.0).suffix("%"))
+                        .add(egui::DragValue::new(&mut pct)
+                            .range(1.0..=1_000_000.0)
+                            .clamp_existing_to_range(false)
+                            .speed(1.0)
+                            .suffix("%"))
                         .changed()
                     {
                         percent_edits.push((row.index, pct));
@@ -1680,6 +1728,87 @@ mod tests {
         assert_eq!(saved2.total_volume, 60.0);
         let _ = fs::remove_file(&tmp);
         let _ = fs::remove_file(&out2);
+    }
+
+    #[test]
+    fn uniform_percent_scales_each_carinput_and_preserves_total_conservation() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let multi = root.join("networks/multi_entry_exit_highway.xml");
+        let mut model = load_network_demand(&multi).expect("读取多入口高速 carInput");
+        let original = model.inputs.clone();
+        model.set_volume(0, 1.0).unwrap();
+        model.set_uniform_percent(125).unwrap();
+        assert_eq!(model.total_volume(), 338.0);
+        let tmp = std::env::temp_dir().join(format!(
+            "liikesim_gui_uniform_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        let saved = model.save_derived(&tmp).unwrap();
+        assert_eq!(saved.total_volume, 338.0);
+        assert_eq!(saved.inputs[0].volume, 225.0);
+        assert_eq!(saved.inputs[1].volume, 113.0);
+        fs::remove_file(tmp).unwrap();
+        model.set_uniform_percent(100).unwrap();
+        assert_eq!(model.inputs, original);
+        assert_eq!(model.total_volume(), 270.0);
+
+        let mut highm = load_network_demand(&root.join("networks/highM.xml")).unwrap();
+        highm.set_uniform_percent(75).unwrap();
+        assert_eq!(
+            highm.inputs.iter().map(|row| row.volume).collect::<Vec<_>>(),
+            [329.0, 1238.0, 329.0, 113.0, 375.0, 113.0]
+        );
+        assert_eq!(highm.total_volume(), 2497.0, "先加总再舍入会得到 2495");
+    }
+
+    #[test]
+    fn uniform_percent_rejects_invalid_inputs_without_partial_updates() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut model = load_network_demand(&root.join("networks/multi_entry_exit_highway.xml")).unwrap();
+        model.set_volume(0, 7.0).unwrap();
+        assert!(model.set_uniform_percent(0).is_err());
+        assert!(model.set_uniform_percent(101).is_err());
+        model.inputs[1].base_volume = 1.5;
+        let before = model.inputs.clone();
+        assert!(model.set_uniform_percent(75).is_err());
+        assert_eq!(model.inputs, before);
+    }
+
+    #[test]
+    fn uniform_percent_requires_explicit_integer_volume_in_source() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let net = root.join("networks/multi_entry_exit_highway.xml");
+        let xml = NetworkEditModel::from_file(&net).unwrap().doc().to_xml();
+        let tmp = std::env::temp_dir().join(format!(
+            "liikesim_volume_{}_{}.xml", std::process::id(), NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        for replacement in ["", "volume=\"90.5\"", "volume=\"9e1\""] {
+            let bad = xml.replace("volume=\"90\"", replacement);
+            assert_ne!(bad, xml);
+            fs::write(&tmp, bad).unwrap();
+            let mut model = load_network_demand(&tmp).unwrap();
+            model.set_volume(0, 7.0).unwrap();
+            let before = model.inputs.clone();
+            assert!(model.set_uniform_percent(125).is_err(), "{replacement}");
+            assert_eq!(model.inputs, before);
+        }
+        fs::remove_file(tmp).unwrap();
+    }
+
+    #[test]
+    fn rendering_preserves_large_uniform_volumes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut panel = NetworkDemandPanel::default();
+        assert!(panel.load_path(&root.join("networks/multi_entry_exit_highway.xml")));
+        let model = panel.model.as_mut().unwrap();
+        model.inputs[0].base_volume = 900_000.0;
+        model.set_uniform_percent(125).unwrap();
+        assert_eq!(model.inputs[0].volume, 1_125_000.0);
+        let _ = crate::run_ui_headless(&egui::Context::default(), egui::RawInput::default(), |ui| {
+            panel.ui(ui);
+        });
+        assert_eq!(panel.model.unwrap().inputs[0].volume, 1_125_000.0);
     }
 
     #[test]

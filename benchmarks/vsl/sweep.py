@@ -1,4 +1,4 @@
-"""Run the highM fixed-speed experiment with the unmodified training client.
+"""Run fixed-speed experiments on highM or a plan-supplied network.
 
 Without ``--plan`` the default 54-case matrix keeps the original directory
 layout.  With ``--plan`` only the selected tasks run, every task carries a
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import codecs
 import json
 import re
 import subprocess
@@ -17,8 +18,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from itertools import product
 from pathlib import Path
+from xml.parsers import expat
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 import e2e_restart_smoke as smoke
 from _proof_harness import clean_env
@@ -27,9 +31,10 @@ from _spawn import no_window
 import plan_contract as pc
 import run_contract as rc
 import task_record as tr
+from benchmarks.experiments.demand import decode_network_bytes, scaled_volume, sha256_hex
 
 __all__ = ["main", "SPEEDS", "CASES", "load_plan", "plan_tasks", "seed_env", "scenario_seed",
-           "client_seed", "scaled_net", "scenario_net", "demand_net", "normalize_scenario",
+           "client_seed", "scaled_net", "uniform_demand_net", "scenario_net", "demand_net", "normalize_scenario",
            "scenario_volumes", "HIGHM_VOLUMES", "SCENARIO_SPLITS"]
 SPEEDS = pc.SPEEDS
 CASES = tuple(product((100, 75, 125), ("default", "7", "17"), SPEEDS))
@@ -89,6 +94,60 @@ def _net(source: bytes, demand: int) -> bytes:
     if not _is_int(demand) or demand <= 0:
         raise ValueError("demand must be a positive integer")
     return scaled_net(source, [demand] * len(HIGHM_VOLUMES))
+
+
+_ATTRIBUTE = re.compile(rb"""\s+([^\s=/>]+)\s*=\s*(["'])(.*?)\2""", re.DOTALL)
+_MAX_EXACT = (1 << 53) - 1  # Rust stores carInput volumes as f64.
+
+
+def uniform_demand_net(source: bytes, demand: int) -> bytes:
+    """Validate all inputs and replace only their volume digits, preserving 100% verbatim."""
+    if not _is_int(demand) or demand <= 0:
+        raise ValueError("demand must be a positive integer")
+    raw = source.removeprefix(codecs.BOM_UTF8)
+    wrapped = not raw.lstrip().startswith(b"<")
+    xml = decode_network_bytes(raw).encode("utf-8")
+    parser = expat.ParserCreate("utf-8")
+    changed = bytearray()
+    cursor = 0
+
+    def reject_doctype(*_: object) -> None:
+        raise ValueError("当前地图不支持 XML DOCTYPE")
+
+    def visit(name: str, attrs: dict[str, str]) -> None:
+        nonlocal cursor
+        if name != "carInput":
+            return
+        # Expat locates real elements. Walk quoted attributes to preserve every other byte.
+        offset = parser.CurrentByteIndex + len(b"<carInput")
+        while attr := _ATTRIBUTE.match(xml, offset):
+            if attr[1] == b"volume":
+                if not attr[3].isdigit():
+                    break
+                base = int(attr[3])
+                scaled = scaled_volume(base, demand)
+                if max(base, scaled) > _MAX_EXACT:
+                    raise ValueError("carInput.volume 超出精确整数范围")
+                changed.extend(xml[cursor:attr.start(3)])
+                changed.extend(str(scaled).encode("ascii"))
+                cursor = attr.end(3)
+                return
+            offset = attr.end()
+        raise ValueError(f"carInput cino={attrs.get('cino', '?')} 的 volume 须为非负整数")
+
+    parser.StartDoctypeDeclHandler = reject_doctype
+    parser.StartElementHandler = visit
+    try:
+        parser.Parse(xml, True)
+    except expat.ExpatError as exc:
+        raise ValueError(f"当前地图 XML 无效：{exc}") from exc
+    if not cursor:
+        raise ValueError("当前地图缺少 carInput")
+    if demand == 100:
+        return source
+    changed.extend(xml[cursor:])
+    bom = codecs.BOM_UTF8 if source.startswith(codecs.BOM_UTF8) else b""
+    return bom + (base64.b64encode(changed) if wrapped else bytes(changed))
 
 
 def demand_net(source: bytes, demand: int) -> bytes:
@@ -156,7 +215,14 @@ def seed_env(task: dict) -> dict[str, str]:
 
 def plan_tasks(plan: dict) -> list[dict]:
     """Expand a sweep plan into its legacy directory layout."""
-    return pc.plan_tasks(plan, dir_style="sweep")
+    tasks = pc.plan_tasks(plan, dir_style="sweep")
+    if plan.get("net_path"):
+        # Keep the original filename for resumable single-demand attempts.
+        for task in tasks:
+            task["net_file"] = (
+                "current.xml" if plan["demands"] == [100] else f"d{task['demand_pct']}.xml"
+            )
+    return tasks
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +438,7 @@ def main() -> int:
     args = p.parse_args()
     out = args.out.resolve()
     paths = {}
-    for name in ("exe", "python", "trainer", "simulator_dir", "net"):
+    for name in ("exe", "python", "trainer", "simulator_dir"):
         path = getattr(args, name).resolve(strict=True)
         setattr(args, name, path)
         if name != "simulator_dir":
@@ -400,19 +466,15 @@ def main() -> int:
     cases = [((t["demand_pct"], t["seed"], t["speed_kmh"]), t) for t in tasks]
 
     plan_net = plan.get("net_path") if plan is not None else None
+    source = Path(plan_net or args.net).resolve(strict=True).read_bytes()
+    paths["net"] = sha256_hex(source)
     if plan_net:
-        if scenario is not None or demands != [100]:
-            raise ValueError("plan.net_path 只允许 demands == [100]，且不能与 scenario 同时使用")
-        source = Path(plan_net).resolve(strict=True).read_bytes()
-        nets = {"current.xml": source}
-        for task in tasks:
-            task["net_file"] = "current.xml"
+        files = {task["demand_pct"]: task["net_file"] for task in tasks}
+        nets = {name: uniform_demand_net(source, pct) for pct, name in files.items()}
+    elif scenario is not None:
+        nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
     else:
-        source = args.net.read_bytes()
-        if scenario is not None:
-            nets = {f"sc{scenario['id']}.xml": scenario_net(source, scenario)}
-        else:
-            nets = {f"d{d}.xml": _net(source, d) for d in demands}
+        nets = {f"d{d}.xml": _net(source, d) for d in demands}
     for task in tasks:
         task.setdefault("demand_seed", "default")
         task.setdefault("client_seed", 42)
@@ -443,7 +505,12 @@ def main() -> int:
         if existing.get("plan") != plan or existing.get("tasks") != manifest_tasks:
             raise ValueError("--resume 的既有 manifest 与当前计划/任务不一致，拒绝混跑")
         if existing.get("hashes") != paths:
-            raise ValueError("--resume 的既有输入指纹与当前可执行/训练/路网文件不一致")
+            # Old current.xml manifests hashed --net. Require the archived input as proof.
+            current = out / "current.xml"
+            if not (plan_net and demands == [100] and current.is_file()
+                    and current.read_bytes() == source and args.net.is_file()
+                    and existing.get("hashes") == dict(paths, net=_hash(args.net))):
+                raise ValueError("--resume 的既有输入指纹与当前可执行/训练/路网文件不一致")
         for name, data in nets.items():
             path = out / name
             if path.is_file():

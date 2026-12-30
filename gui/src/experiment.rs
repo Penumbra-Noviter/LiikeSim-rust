@@ -275,6 +275,11 @@ fn plan_defaults() -> &'static PlanDefaults {
     }
 }
 
+/// 与实验计划共用的需求档位，按表单顺序显示。
+pub(crate) fn demand_percentages() -> &'static [i32] {
+    &plan_defaults().demands
+}
+
 fn timing_label() -> String {
     let timing = &plan_defaults().timing;
     format!(
@@ -300,7 +305,7 @@ pub struct ExperimentConfig {
     pub output_dir: String,
     pub jobs: u32,
     pub port: u16,
-    /// 当前地图路径；空 = 既有 highM。仅允许 demands == [100]（不猜测任意路网 carInput 容量）。
+    /// 留空使用 highM，否则以文件中的各条 carInput 为基准。
     pub net_path: String,
     /// 多场景 id（`benchmarks/vsl/scenarios/catalog.json`）；空 = 既有 demands 模式。
     pub scenario_id: String,
@@ -408,9 +413,6 @@ impl ExperimentConfig {
         if let Some(path) = self.net_path_in(base_dir) {
             if !path.is_file() {
                 return Err(format!("当前地图不存在：{raw_net_path}"));
-            }
-            if self.demands != vec![100] {
-                return Err("当前地图实验只允许需求倍率 100%（不猜测 carInput 容量）".into());
             }
         }
         if !scenario_mode && self.demands.is_empty() {
@@ -1806,7 +1808,7 @@ impl ExperimentPanel {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.config.net_path)
                                 .desired_width(420.0)
-                                .hint_text("空 = 既有 highM；当前地图仅支持需求倍率 100%"),
+                                .hint_text("空 = 既有 highM；当前地图按每条 carInput 统一缩放"),
                         );
                     });
                 });
@@ -1819,7 +1821,10 @@ impl ExperimentPanel {
                     if ui.button("打开任意路网需求编辑").clicked() {
                         network_demand_requested = true;
                     }
-                    ui.small("多场景模式与当前地图不能同时设置；当前地图只允许需求 100%（任意路网通用缩放留待后续 ADR）");
+                    ui.small("多场景模式与当前地图不能同时设置。当前地图以文件中的整数流量为基准，逐条四舍五入。");
+                    if !self.config.net_path.trim().is_empty() {
+                        ui.small("固定限速回放仍要求 RSU_1、可统计排队的车道和路段 4 单出口。");
+                    }
                 }
                 ui.separator();
                 ui.add_enabled_ui(controls.demands, |ui| {
@@ -2024,9 +2029,8 @@ impl ExperimentPanel {
             return;
         }
         self.config.net_path = path.display().to_string();
-        self.config.demands = vec![100];
         self.last_error = None;
-        self.detail = format!("已接入任意路网派生副本：{}（需求 100%）", path.display());
+        self.detail = format!("已将 {} 设为需求基准，保留已选倍率", path.display());
     }
 }
 

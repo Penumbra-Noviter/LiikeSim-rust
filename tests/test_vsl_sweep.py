@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import sys
+import xml.etree.ElementTree as ET
 from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -108,7 +110,7 @@ class TestSweep(TestCase):
             gui_dir.mkdir()
             other_dir.mkdir()
             gui_net = gui_dir / "same.xml"
-            gui_net.write_bytes(_fixture())
+            gui_net.write_bytes((sweep.ROOT / "networks/multi_entry_exit_highway.xml").read_bytes())
             other_net = other_dir / "same.xml"
             other_net.write_bytes(base64.b64encode(b'<root><route volume="999"/></root>'))
             plan = _plan(net_path=str(gui_net.resolve()))
@@ -126,6 +128,58 @@ class TestSweep(TestCase):
             self.assertNotEqual((out / "current.xml").read_bytes(), other_net.read_bytes())
             manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
             self.assertEqual(manifest["plan"]["net_path"], str(gui_net.resolve()))
+            self.assertEqual(manifest["hashes"]["net"], hashlib.sha256(gui_net.read_bytes()).hexdigest())
+            self.assertEqual(manifest["tasks"][0]["net_file"], "current.xml")
+
+            # Earlier current.xml runs hashed --net instead of the selected file.
+            manifest["hashes"]["net"] = hashlib.sha256(other_net.read_bytes()).hexdigest()
+            (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+            with patch.object(sys, "argv", args + ["--resume"]), patch.object(sweep, "_run_task"):
+                self.assertEqual(sweep.main(), 0)
+                gui_net.write_bytes(gui_net.read_bytes() + b"\n")
+                with self.assertRaisesRegex(ValueError, "指纹"):
+                    sweep.main()
+
+    def test_current_map_tasks_use_their_own_scaled_network(self) -> None:
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            net = base / "多入口.xml"
+            source = (sweep.ROOT / "networks/multi_entry_exit_highway.xml").read_bytes()
+            net.write_bytes(source)
+            plan_path = base / "plan.json"
+            plan = _plan(net_path=str(net), demands=[125, 75, 100], seeds=["7", "17"])
+            plan_path.write_text(json.dumps(plan), encoding="utf8")
+            out = base / "out"
+            args = ["sweep", "--out", str(out), "--plan", str(plan_path),
+                    "--net", str(base / "unused.xml"), "--simulator-dir", tmp]
+            for flag in ("--exe", "--python", "--trainer"):
+                args.extend([flag, sys.executable])
+            with patch.object(sys, "argv", args), patch.object(sweep, "_run_task") as run:
+                self.assertEqual(sweep.main(), 0)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+            self.assertEqual(manifest["expected"], 6)
+            expected = {75: ([135, 68], 203), 100: ([180, 90], 270), 125: ([225, 113], 338)}
+            self.assertEqual((out / "d100.xml").read_bytes(), source)
+            self.assertEqual(net.read_bytes(), source)
+            self.assertEqual({t["demand_pct"] for t in manifest["tasks"]}, set(expected))
+            self.assertCountEqual([call.args[1] for call in run.call_args_list], manifest["tasks"])
+            for task in manifest["tasks"]:
+                pct = task["demand_pct"]
+                self.assertEqual(task["net_file"], f"d{pct}.xml")
+                data = (out / task["net_file"]).read_bytes()
+                rows = list(ET.fromstring(base64.b64decode(data)).iter("carInput"))
+                self.assertEqual([row.attrib["roadNo"] for row in rows], ["1", "5"])
+                volumes = [int(row.attrib["volume"]) for row in rows]
+                self.assertEqual((volumes, sum(volumes)), expected[pct])
+
+            with patch.object(sys, "argv", args + ["--resume"]), patch.object(sweep, "_run_task") as run:
+                (out / "d75.xml").write_bytes(source)
+                with self.assertRaisesRegex(ValueError, "d75.xml"):
+                    sweep.main()
+                net.write_bytes(source + b"\n")
+                with self.assertRaisesRegex(ValueError, "指纹"):
+                    sweep.main()
+                run.assert_not_called()
 
     def test_attempt_root_plan_with_fresh_data_subdir(self) -> None:
         """GUI keeps plan.json in the attempt root and gives sweep an uncreated data/ dir."""
@@ -216,6 +270,7 @@ class TestSweep(TestCase):
                 _plan(template="other"),
                 _plan(demands=[]),
                 _plan(demands=[100, 100]),
+                  _plan(net_path="custom.xml", demands=[101]),
                 _plan(seeds=["bad seed"]),
                 _plan(seeds=["default", "default"]),
                 _plan(speeds=[61]),

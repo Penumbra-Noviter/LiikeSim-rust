@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import sys
+import xml.etree.ElementTree as ET
 from argparse import Namespace
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -175,6 +176,56 @@ class TestScenarioCatalog(TestCase):
 class TestScenarioPlan(TestCase):
     """Scenario plans validate, expand, write scenario XML and carry both seeds."""
 
+    def test_uniform_demand_net_scales_each_carinput_and_preserves_total(self) -> None:
+        xml = (
+            '<root><carInput roadNo="1" startTime="0" endTime="10" volume="3"/>'
+            '<carInput roadNo="1" startTime="11" endTime="20" volume="4"/>'
+            '<carInput roadNo="7" startTime="0" endTime="20" volume="5"/></root>'
+        ).encode()
+        wrapped = base64.b64encode(xml)
+        scaled = base64.b64decode(sweep.uniform_demand_net(wrapped, 125))
+        self.assertIn(b'roadNo="1" startTime="0" endTime="10" volume="4"', scaled)
+        self.assertIn(b'roadNo="1" startTime="11" endTime="20" volume="5"', scaled)
+        self.assertIn(b'roadNo="7" startTime="0" endTime="20" volume="6"', scaled)
+        self.assertEqual(sum(int(row.attrib["volume"]) for row in ET.fromstring(scaled)), 15)
+        self.assertEqual(sweep.uniform_demand_net(xml, 100), xml)
+
+    def test_uniform_demand_preserves_everything_except_real_input_volumes(self) -> None:
+        xml = (
+            b'\xef\xbb\xbf<root><!-- <carInput volume="9"/> -->\r\n'
+            b'<![CDATA[<carInput volume="8"/>]]><route volume="10"/>'
+            b'<carInput ciName="a > b" data-volume="3" volume = \'2\'>'
+            b'<vehicleProperty volume="11"/></carInput>'
+            b'<carInput volume="2" /><carInput volume="0"/></root>'
+        )
+        # At 75%, two inputs of 2 round to 2 each. Rounding the combined demand gives 3.
+        self.assertEqual(sweep.uniform_demand_net(xml, 75), xml)
+        up = xml.replace(b"'2'", b"'3'").replace(b'volume="2"', b'volume="3"')
+        self.assertEqual(sweep.uniform_demand_net(xml, 125), up)
+        wrapped = b"\n" + base64.encodebytes(xml[3:])
+        self.assertEqual(sweep.uniform_demand_net(wrapped, 100), wrapped)
+        self.assertEqual(base64.b64decode(sweep.uniform_demand_net(wrapped, 125)), up[3:])
+
+    def test_uniform_demand_validates_even_at_100_percent(self) -> None:
+        for bad in (
+            b'<root><carInput volume="1.5"/></root>',
+            b'<root><carInput volume="9007199254740992"/></root>',
+            b'<!DOCTYPE root><root><carInput volume="4"/></root>',
+            b'<root><carInput volume="1"/><carInput volume="-1"/></root>',
+            b'<root><carInput/></root>',
+            b'<root><carInput data-volume="1"/></root>',
+            b'<root><carInput volume="1" volume="2"/></root>',
+            b'<root><!-- <carInput volume="2"/> --></root>',
+            b'<root><carInput volume="2"/>',
+            b'<root/>',
+        ):
+            for pct in (100, 125):
+                with self.subTest(bad=bad, pct=pct), self.assertRaises(ValueError):
+                    sweep.uniform_demand_net(bad, pct)
+        for pct in (True, 0, -1, 75.5):
+            with self.subTest(pct=pct), self.assertRaises(ValueError):
+                sweep.uniform_demand_net(b'<root><carInput volume="1"/></root>', pct)
+
     def test_scaled_net_and_scenario_net(self) -> None:
         data = _fixture()
         self.assertEqual(sweep.scaled_net(data, [100] * 6), data)
@@ -231,7 +282,8 @@ class TestScenarioPlan(TestCase):
         self.assertEqual(sweep.seed_env(task), {})
 
     def test_scenario_plan_rejects_conflicts_and_bad_scenario(self) -> None:
-        bad = [_scenario_plan(demands=[100]), _scenario_plan(seeds=["default"]),
+        bad = [_scenario_plan(net_path="custom.xml"), _scenario_plan(demands=[100]),
+               _scenario_plan(seeds=["default"]),
                _scenario_plan(demand_seed="7"), _scenario_plan(scenario=[]),
                _scenario_plan(scenario=_scenario(split="dev")),
                _scenario_plan(scenario=_scenario(id="bad/id")),
@@ -421,6 +473,13 @@ class TestScenarioAnalysis(TestCase):
             path.write_text(json.dumps(_scenario_plan()), encoding="utf8")
             with self.assertRaisesRegex(ValueError, "scenario"):
                 cross_engine.load_plan(path)
+            for demands in ([100], [75, 125]):
+                custom = dict(schema_version=1, experiment_id="custom", template="highM",
+                              engine="rust", net_path="custom.xml", demands=demands,
+                              seeds=["default"], speeds=[108])
+                path.write_text(json.dumps(custom), encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "net_path"):
+                    cross_engine.load_plan(path)
             config = {"net": "n.xml", "net_sha256": "x", "demand_pct": 100, "speed_kmh": 108,
                       "demand_seed": "7", "client_seed": 42, "sim_seed": "7",
                       "sim_seed_controlled": True, "repeat": 1, "port": 7100,

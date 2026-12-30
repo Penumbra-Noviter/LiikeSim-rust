@@ -27,7 +27,7 @@
 **分卷产物 / 二级文档（不入登记集合，只做引用存在性校验）**：
 
 - `devlog/` —— 历史归档卷 + `devlog/INDEX.md`（归档索引：按批次/轮次列出所在归档）。来源 = `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md` 的历史迁出段（正文逐字搬移、编号不变）；**当前卷清单、批次归档与最新迁移状态只查 `devlog/INDEX.md`**，本文件不抄固定卷数或最新批次号。`devlog/*.md` 由 `scripts/doc_sync.py` 的 `DocSync.docs()` 目录扫描自动纳入校验（新卷只落 `devlog/`，无需登记 `DOCS`）。
-- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-40–ADR-51 全文）+ `reference/adr-25-39.md`（ADR-25–ADR-39 全文）+ `reference/adr-13-24.md`（ADR-13–ADR-24 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
+- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-40 起 全文）+ `reference/adr-25-39.md`（ADR-25–ADR-39 全文）+ `reference/adr-13-24.md`（ADR-13–ADR-24 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
 - `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、`wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、`wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、`wiki/debugging.md`（§10 调试字段）、`wiki/constraints.md`（§3 关键实现约束 1–20 全文）、`wiki/switches.md`（§6 开关全表全文，`CODE_WIKI.md` §6 只留开关名索引与标记）、`wiki/tools.md`（§7 工具全表）。各分册对应 `CODE_WIKI.md` 同号章节。
 - `research/*.md` —— 外部生态调研（对标物能力/许可/可借鉴项、一次性研究产物），不写进核心文档。
 - `benchmarks/` —— 一次性实验报告与可复现脚本（`benchmarks/2026-12-17-paired/REPORT.md` 为 Java-vs-Rust 受控配对基准）；原始 CSV/日志留本机 runs/，不入库；结论摘要归 `PROJECT_REFERENCE.md` §5.6–§5.7（按基准分节）。
@@ -70,7 +70,7 @@
 
 - §2 验收状态是唯一权威（`AGENTS.md` 只留计数与指针，不抄逐项数值）。
 - §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
-- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）、`reference/adr-13-24.md`（ADR-13–ADR-24）、`reference/adr-25-39.md`（ADR-25–ADR-39）与 `reference/adr.md`（ADR-40–ADR-51），编号与标题不变。
+- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）、`reference/adr-13-24.md`（ADR-13–ADR-24）、`reference/adr-25-39.md`（ADR-25–ADR-39）与 `reference/adr.md`（ADR-40 起），编号与标题不变。
 - `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`，编号不变，`doc_sync` 的开关计数由索引名满足。
 
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`

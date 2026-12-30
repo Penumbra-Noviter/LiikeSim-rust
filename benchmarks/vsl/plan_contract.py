@@ -219,7 +219,7 @@ def normalize_plan(payload: object) -> dict:
         conflicts = [key for key in ("demands", "seeds", "demand_seed", "net_path") if key in payload]
         if conflicts:
             raise ValueError(
-                "plan with scenario must not set demands, seeds, or demand_seed"
+                "plan with scenario must not set demands, seeds, demand_seed, or net_path"
             )
         if engine != "rust":
             raise ValueError("plan.scenario requires the rust engine")
@@ -236,6 +236,8 @@ def normalize_plan(payload: object) -> dict:
             raise ValueError("plan.demands must be a non-empty list of positive integers")
         if len(set(demands)) != len(demands):
             raise ValueError("plan.demands must not repeat")
+        if net_path and any(pct not in _DEFAULTS["demands"] for pct in demands):
+            raise ValueError(f"plan.net_path requires demands from {_DEFAULTS['demands']}")
         seeds = payload.get("seeds")
         if engine == "java":
             if seeds != ["uncontrolled"]:

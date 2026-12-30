@@ -47,6 +47,8 @@ def load_plan(path: Path) -> dict:
     plan = pc.load_plan(path)
     if "scenario" in plan:
         raise ValueError("use sweep.py for highM scenario library plans")
+    if "net_path" in plan:
+        raise ValueError("net_path requires a Rust sweep.py plan")
     if plan.get("demand_seed", "default") != "default":
         raise ValueError("use sweep.py for Rust demand_seed scenarios")
     return plan

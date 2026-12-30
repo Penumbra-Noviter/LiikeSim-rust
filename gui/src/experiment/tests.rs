@@ -165,23 +165,25 @@
     assert!(plan.get("demands").is_none() && plan.get("seeds").is_none());
     assert_eq!(scenario.task_count(), scenario.speeds.len());
 
-    let path = std::env::temp_dir().join(format!("liikesim_t1051_{}.xml", std::process::id()));
-    std::fs::write(&path, "<root/>").unwrap();
+    let path = repo_root().join("networks/multi_entry_exit_highway.xml");
     let mut current = ExperimentConfig::default();
     current.net_path = path.to_string_lossy().into_owned();
-    current.demands = vec![100];
+    current.demands = vec![75, 100, 125];
     assert!(current.validate().is_ok());
     let plan = current.plan_json("e").unwrap();
     assert_eq!(plan["net_path"], current.net_path);
+    assert_eq!(plan["demands"], json!([75, 100, 125]));
+    assert_eq!(current.task_count(), 3 * current.speeds.len() * current.seeds.len());
     assert!(plan.get("scenario").is_none());
 
-    let mut bad = current.clone();
-    bad.demands = vec![75, 100];
-    assert!(bad.validate().is_err(), "当前地图只允许需求 100%");
+    let mut duplicate = current.clone();
+    duplicate.demands = vec![75, 75];
+    assert!(duplicate.validate().is_err(), "需求倍率不得重复");
+    duplicate.demands = vec![101];
+    assert!(duplicate.validate().is_err(), "只能使用计划中的需求档位");
     let mut conflict = current.clone();
     conflict.scenario_id = "train-base-d7-i7".into();
     assert!(conflict.validate().is_err(), "场景与当前地图不能同时设置");
-    let _ = std::fs::remove_file(path);
 }
 
     /// 相对 `net_path` 必须在 GUI 当前目录解析成绝对路径写入计划：子进程切到仓库根后
@@ -655,14 +657,17 @@
     }
 
     #[test]
-    fn attaching_network_demand_copy_sets_current_map_and_100_percent() {
+    fn attaching_network_demand_copy_preserves_selected_demand_multipliers() {
         let mut panel = ExperimentPanel::default();
         panel.config.demands = vec![75, 100];
-        let path = PathBuf::from("maps/derived.xml");
+        let path = repo_root().join("networks/multi_entry_exit_highway.xml");
         panel.attach_network_path(path.clone());
         assert_eq!(panel.config.net_path, path.display().to_string());
-        assert_eq!(panel.config.demands, vec![100]);
-        assert!(panel.detail.contains("需求 100%"));
+        assert_eq!(panel.config.demands, vec![75, 100]);
+        let launch = build_launch(&panel.config, 1).unwrap();
+        let plan: Value = serde_json::from_str(&launch.plan_json).unwrap();
+        assert_eq!(plan["demands"], json!([75, 100]));
+        assert_eq!(plan["net_path"], path.display().to_string());
 
         panel.config.switch_scenario("train-base-d7-i7".into());
         let before = panel.config.clone();
