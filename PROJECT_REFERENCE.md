@@ -129,7 +129,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 > 口径与带自洽由 `tools/band_selfcheck.py`（`gate --full` 的 `bands` 段）守护；两套计数（轨迹与 e2e）不可混用（`wiki/data-formats.md` §8.7）。
 >
-> **唯一 ✗ 是 `mean_vehicle_count`**（当前 44.603，带 45.7–51.7）：上游速度/管线深度造成的结构性容量差（取证与排除项见 `devlog/2026-12-project-reference-history.md`）。**ADR-11 用户拍板（2026-12-14）：维持 6/8 为终态**——`veh` 与 e2e 两项标为「ADR 级待决（已拍板维持）」，不再开票追；不重锚带、不换标定哲学（全文见 `reference/adr.md` ADR-11）。
+> **唯一 ✗ 是 `mean_vehicle_count`**（当前 44.603，带 45.7–51.7）：上游速度/管线深度造成的结构性容量差（取证与排除项见 `devlog/2026-12-project-reference-history.md`）。**ADR-11 用户拍板（2026-12-14）：维持 6/8 为终态**——`veh` 与 e2e 两项标为「ADR 级待决（已拍板维持）」，不再开票追；不重锚带、不换标定哲学（全文见 [ADR-11](reference/adr-1-12.md#adr-11)）。
 >
 > **✓ 项的余量都极薄**——具体余量以上表为准，任何机理改动都必须重跑全套 7 项轨迹验收，不能只看单项。
 
@@ -412,24 +412,24 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 | ADR | 标题 |
 |---|---|
-| ADR-1 | 为什么 `min_gap_extra` 是标定项而非源码常量 |
-| ADR-2 | 为什么保留已被证伪的 `adjustSpeed` 复刻 |
-| ADR-3 | 为什么诊断计数器优先于继续调参 |
-| ADR-4 | 为什么文档采用完整档（CODE_WIKI + doc_sync） |
-| ADR-5 | 为什么 `LS_SEED` 只接管 `Simulator.rng`（不动 `obstacle_rng` / demand-seed）（T-003，2026-12-09） |
-| ADR-6 | 标定哲学——把「压密度」的职责从跟驰空间余量移出去（2026-12-13，**用户已批准两段式 + 预授权 1 个 `LS_*`**） |
-| ADR-7 | TD-139 的仪器顺序——先「轨迹侧缺口持续性」，再「原版在线探针」（2026-12-14，**用户已批准开 ADR 并跑在线探针**） |
-| ADR-8 | 连接器相「同车道前车」是否只认同一条连接器的车（2026-12-14，**用户批准新增 1 个 `LS_*` 做 A/B**） |
-| ADR-9 | 换标定哲学——把「源码字面成员集」当新基线搜合流标定（2026-12-14，**用户裁决走「换标定哲学」**） |
-| ADR-10 | `adjustSpeed` 复刻是原版**零调用点死代码** ⇒ 默认关闭 + `min_gap_extra` 重标定（2026-12-14，批次 75） |
-| ADR-11 | 余下两项（`veh` / e2e）**维持 6/8 为终态，不重锚带、不换标定哲学**（2026-12-14，**用户拍板「A. 维持」**） |
-| ADR-12 | 取消「不做 GUI」项目定位，GUI/编辑器改为按需演进（2026-12-19，**用户拍板**） |
-| ADR-13 | 连接器相位改由**身份**表达（`VehicleFrame.conn: Option<ConnRef>`），删除派生布尔 `on_connector`；`VIEW_SCHEMA_VERSION` 1→2（2026-12-20，批次 145 / TD-219，**用户确认三问**） |
-| ADR-14 | `FrameView.obstacles` 走「追加列表」面而非「按 id 的视图」面（`id` 恒 `Rock_0` ⇒ 非键、不能去重；折叠会丢 N−1 块几何）（2026-12-20，批次 146 / TD-220，**用户拍板**） |
-| ADR-15 | `SignalStateView` 补运行期相位时钟字段 `phase_duration` / `next_phase` / `cycle_time`（`setPhaseDuration` 改写后帧侧可读，静态侧保持 `&Network` 纯函数值）；`VIEW_SCHEMA_VERSION` 2→3（2026-12-20，批次 147 / TD-223） |
-| ADR-16 | `FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，按 id 升序，`angle` 为度口径）；`VIEW_SCHEMA_VERSION` 3→4（2026-12-22，批次 166 / P1-5，全自动档按推荐假设） |
-| ADR-17 | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
-| ADR-18 | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
+| [ADR-1](reference/adr-1-12.md#adr-1) | 为什么 `min_gap_extra` 是标定项而非源码常量 |
+| [ADR-2](reference/adr-1-12.md#adr-2) | 为什么保留已被证伪的 `adjustSpeed` 复刻 |
+| [ADR-3](reference/adr-1-12.md#adr-3) | 为什么诊断计数器优先于继续调参 |
+| [ADR-4](reference/adr-1-12.md#adr-4) | 为什么文档采用完整档（CODE_WIKI + doc_sync） |
+| [ADR-5](reference/adr-1-12.md#adr-5) | 为什么 `LS_SEED` 只接管 `Simulator.rng`（不动 `obstacle_rng` / demand-seed）（T-003，2026-12-09） |
+| [ADR-6](reference/adr-1-12.md#adr-6) | 标定哲学——把「压密度」的职责从跟驰空间余量移出去（2026-12-13，**用户已批准两段式 + 预授权 1 个 `LS_*`**） |
+| [ADR-7](reference/adr-1-12.md#adr-7) | TD-139 的仪器顺序——先「轨迹侧缺口持续性」，再「原版在线探针」（2026-12-14，**用户已批准开 ADR 并跑在线探针**） |
+| [ADR-8](reference/adr-1-12.md#adr-8) | 连接器相「同车道前车」是否只认同一条连接器的车（2026-12-14，**用户批准新增 1 个 `LS_*` 做 A/B**） |
+| [ADR-9](reference/adr-1-12.md#adr-9) | 换标定哲学——把「源码字面成员集」当新基线搜合流标定（2026-12-14，**用户裁决走「换标定哲学」**） |
+| [ADR-10](reference/adr-1-12.md#adr-10) | `adjustSpeed` 复刻是原版**零调用点死代码** ⇒ 默认关闭 + `min_gap_extra` 重标定（2026-12-14，批次 75） |
+| [ADR-11](reference/adr-1-12.md#adr-11) | 余下两项（`veh` / e2e）**维持 6/8 为终态，不重锚带、不换标定哲学**（2026-12-14，**用户拍板「A. 维持」**） |
+| [ADR-12](reference/adr-1-12.md#adr-12) | 取消「不做 GUI」项目定位，GUI/编辑器改为按需演进（2026-12-19，**用户拍板**） |
+| [ADR-13](reference/adr-13-24.md#adr-13) | 连接器相位改由**身份**表达（`VehicleFrame.conn: Option<ConnRef>`），删除派生布尔 `on_connector`；`VIEW_SCHEMA_VERSION` 1→2（2026-12-20，批次 145 / TD-219，**用户确认三问**） |
+| [ADR-14](reference/adr-13-24.md#adr-14) | `FrameView.obstacles` 走「追加列表」面而非「按 id 的视图」面（`id` 恒 `Rock_0` ⇒ 非键、不能去重；折叠会丢 N−1 块几何）（2026-12-20，批次 146 / TD-220，**用户拍板**） |
+| [ADR-15](reference/adr-13-24.md#adr-15) | `SignalStateView` 补运行期相位时钟字段 `phase_duration` / `next_phase` / `cycle_time`（`setPhaseDuration` 改写后帧侧可读，静态侧保持 `&Network` 纯函数值）；`VIEW_SCHEMA_VERSION` 2→3（2026-12-20，批次 147 / TD-223） |
+| [ADR-16](reference/adr-13-24.md#adr-16) | `FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，按 id 升序，`angle` 为度口径）；`VIEW_SCHEMA_VERSION` 3→4（2026-12-22，批次 166 / P1-5，全自动档按推荐假设） |
+| [ADR-17](reference/adr-13-24.md#adr-17) | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
+| [ADR-18](reference/adr-13-24.md#adr-18) | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
 | [ADR-34](reference/adr.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
 | [ADR-35](reference/adr.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`；v2 正式矩阵 T-1145 已运行 verdict=invalid，v3 修订见 ADR-38） |
 | [ADR-36](reference/adr.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`） |
@@ -444,10 +444,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-46](reference/adr.md#adr-46) | `signalized_intersection` v3 提高双向需求强度（T-1219） |
 | [ADR-47](reference/adr.md#adr-47) | `signalized_intersection` v4 固定总量下改变需求分配（T-1220） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
-| ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
-| ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
-| ADR-20 | 表族 module（C1）分期实施：一族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有；阶段 1–5 各期验收与例外上限（2026-12-22，本批 T-947 / TD-246） |
-| ADR-21 | 路网保存前拒绝 XML 1.0 非法字符：读侧宽容 / 写侧拒绝（点名元素与属性）、判据单源 `is_legal_xml_char`、渲染层保持无错（2026-12-23，批次 189 / T-950A / TD-250） |
+| [ADR-33](reference/adr.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
+| [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
+| [ADR-20](reference/adr-13-24.md#adr-20) | 表族 module（C1）分期实施：一族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有；阶段 1–5 各期验收与例外上限（2026-12-22，本批 T-947 / TD-246） |
+| [ADR-21](reference/adr-13-24.md#adr-21) | 路网保存前拒绝 XML 1.0 非法字符：读侧宽容 / 写侧拒绝（点名元素与属性）、判据单源 `is_legal_xml_char`、渲染层保持无错（2026-12-23，批次 189 / T-950A / TD-250） |
 | [ADR-30](reference/adr.md#adr-30) | 无线通信复刻分阶段与第一切片（默认 Ideal、`LS_WIRELESS_MODE=phy`、独立随机流；T-995～T-998，批次 224，2026-12-24） |
 | [ADR-31](reference/adr.md#adr-31) | M3 无线通信 `phy_mac`：全节点共享信道、MAC 状态机与应用交付（T-1010–T-1014，批次 229，2026-12-25） |
 | [ADR-32](reference/adr.md#adr-32) | 对齐原版能力与训练吞吐路线图（ADR-11 维持 6/8、`Cargo.*` 零 diff、核心优先、固定基准；T-1042–T-1054，2026-12-25） |
@@ -456,9 +456,9 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-27](reference/adr.md#adr-27) | VSL 逐车诊断读面与多段限速追踪（T-977，批次 220，2026-12-24） |
 | [ADR-26](reference/adr.md#adr-26) | highM 需求场景目录与场景计划扩展（T-976，批次 219，2026-12-24） |
 | [ADR-25](reference/adr.md#adr-25) | 动态交通控制实验的首批立项范围与验收口径（T-975～T-979，2026-12-24） |
-| ADR-24 | 观察、编辑和分析共用地图（T-974，2026-12-24） |
-| ADR-23 | 独立控制 Rust 需求场景（T-972，2026-12-24） |
-| ADR-22 | 实验任务记录与跨引擎/GUI 共用契约：每任务 `task.json`（planned/effective、formal/smoke、Java 不可控种子断言）、`sweep/analyze` 单一修改人、部分矩阵缺项明示、GUI 后台任务与结果时刻/单位守卫（2026-12-24，批次 209 / T-971 & T-973） |
+| [ADR-24](reference/adr-13-24.md#adr-24) | 观察、编辑和分析共用地图（T-974，2026-12-24） |
+| [ADR-23](reference/adr-13-24.md#adr-23) | 独立控制 Rust 需求场景（T-972，2026-12-24） |
+| [ADR-22](reference/adr-13-24.md#adr-22) | 实验任务记录与跨引擎/GUI 共用契约：每任务 `task.json`（planned/effective、formal/smoke、Java 不可控种子断言）、`sweep/analyze` 单一修改人、部分矩阵缺项明示、GUI 后台任务与结果时刻/单位守卫（2026-12-24，批次 209 / T-971 & T-973） |
 
 ---
 
