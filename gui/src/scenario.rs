@@ -388,37 +388,13 @@ pub fn load_catalog_or_embedded() -> Result<ScenarioCatalog, String> {
     }
 }
 
-/// 保存场景目录文件（临时文件 + rename；校验失败或写盘失败不覆盖原文件）。
+/// 保存场景目录文件（原子写；校验失败或写盘失败不覆盖原文件）。
 pub fn save_catalog_file(path: &Path, catalog: &ScenarioCatalog) -> Result<(), String> {
     validate_catalog(catalog)?;
     let text = catalog_to_json(catalog);
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_path_buf);
-    if let Some(parent) = &parent {
-        if !parent.exists() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("创建目录 {} 失败：{error}", parent.display()))?;
-        }
-    }
-    let file_name = path
-        .file_name()
+    path.file_name()
         .ok_or_else(|| format!("场景目录路径缺少文件名：{}", path.display()))?;
-    let mut tmp_name = file_name.to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = parent
-        .map(|parent| parent.join(&tmp_name))
-        .unwrap_or_else(|| PathBuf::from(&tmp_name));
-    if let Err(error) = fs::write(&tmp, text.as_bytes()) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("写入临时文件 {} 失败：{error}", tmp.display()));
-    }
-    if let Err(error) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("替换场景目录 {} 失败：{error}", path.display()));
-    }
-    Ok(())
+    crate::editor_persist::write_atomic(path, &text)
 }
 
 /// 工作区 canonical 场景目录路径（磁盘存在时实验面板优先读取它，便于场景管理保存后生效）。

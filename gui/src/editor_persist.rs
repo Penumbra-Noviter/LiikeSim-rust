@@ -73,23 +73,33 @@ pub fn read_session(path: &Path) -> Result<Option<serde_json::Value>, String> {
     }
 }
 
-/// 原子写入会话 JSON：建父目录 → 写 `<path>.tmp` → 改名替换；任一失败清理临时文件。
-pub fn write_session(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+/// 原子写入文本文件：建父目录 → 写同目录 `<文件名>.tmp` → 改名替换；任一失败清理临时文件。
+///
+/// GUI 的三处持久化（偏好 `prefs`、编辑会话 `editor_persist`、场景目录 `scenario`）此前
+/// 各写一份 tmp+rename；失败清理、临时命名与错误文案已经分叉（例如偏好写失败会留下 `.tmp`，
+/// 另两处会清理）。本函数是唯一实现，调用方只负责序列化与业务提示。
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|err| format!("创建配置目录失败 {dir:?}：{err}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|err| format!("创建目录 {dir:?} 失败：{err}"))?;
     }
-    let text = serde_json::to_string_pretty(value)
-        .map_err(|err| format!("序列化会话 JSON 失败：{err}"))?;
     let tmp = tmp_path(path);
     if let Err(err) = std::fs::write(&tmp, text.as_bytes()) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入会话临时文件失败 {tmp:?}：{err}"));
+        return Err(format!("写入临时文件 {tmp:?} 失败：{err}"));
     }
     if let Err(err) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("替换会话文件失败 {path:?}：{err}"));
+        return Err(format!("替换 {path:?} 失败：{err}"));
     }
     Ok(())
+}
+
+/// 原子写入会话 JSON（序列化后委托 [`write_atomic`]）。
+pub fn write_session(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|err| format!("序列化会话 JSON 失败：{err}"))?;
+    write_atomic(path, &text)
 }
 
 /// 删除会话文件；不存在视为成功（幂等）。
@@ -185,6 +195,26 @@ mod tests {
         assert_eq!(read_session(&path).unwrap(), None);
         remove_session(&path).unwrap();
         assert!(file_fingerprint(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `write_atomic` 是 GUI 三处持久化的唯一实现：成功不留 `.tmp`，失败也清理临时文件
+    /// （旧 `prefs` 实现在写失败后会留下 `.tmp`——本测试锁住统一口径）。
+    #[test]
+    fn write_atomic_leaves_no_tmp_file_on_success_or_failure() {
+        let dir = temp_dir("atomic");
+        let path = dir.join("nested").join("data.json");
+        write_atomic(&path, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        assert!(!dir.join("nested").join("data.json.tmp").exists(), "成功不留 .tmp");
+
+        // 目标路径的父级是文件 ⇒ 建目录失败，且不得留下临时文件。
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let bad = blocker.join("data.json");
+        let err = write_atomic(&bad, "{}").unwrap_err();
+        assert!(err.contains("创建目录"), "{err}");
+        assert!(!blocker.join("data.json.tmp").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

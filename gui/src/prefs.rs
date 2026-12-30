@@ -133,18 +133,13 @@ impl Prefs {
         let Some(path) = path else {
             return Err("无法确定配置目录".into());
         };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|err| format!("创建配置目录失败：{err}"))?;
-        }
         let payload = serde_json::json!({
             "version": 1,
             "recent_networks": normalize_recent(&self.recent_networks),
             "recent_editor": normalize_recent(&self.recent_editor),
         });
         let text = serde_json::to_string_pretty(&payload).map_err(|err| format!("序列化偏好失败：{err}"))?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|err| format!("写入偏好临时文件失败：{err}"))?;
-        std::fs::rename(&tmp, path).map_err(|err| format!("替换偏好文件失败：{err}"))
+        crate::editor_persist::write_atomic(path, &text)
     }
 
     /// 规范化两份列表（解码/写盘前调用）。
