@@ -589,6 +589,60 @@ class TestSyntheticMatrix(TestCase):
             self.assertFalse(detail["integrity_match"])
 
 
+    def test_verify_is_portable_across_archive_and_program_paths(self) -> None:
+        import shutil
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe, traj, _, _ = self._fake_bins(base)
+            out = base / "smoke"
+            with unittest_patch_traj():
+                self.assertEqual(matrix.execute_matrix(
+                    mode="smoke", out_dir=out, exe=exe, traj_exe=traj,
+                    session_runner=_fake_session_factory(),
+                ), 0)
+            moved = base / "moved_archive"
+            shutil.copytree(out, moved)
+            ok, detail = matrix.verify_matrix_dir(moved)
+            self.assertTrue(ok, detail)
+            self.assertTrue(detail["archive_only_ok"])
+            self.assertEqual(detail["program_status"]["status"], "verified")
+
+            relocated_dir = base / "relocated"
+            relocated_dir.mkdir()
+            moved_exe, moved_traj = relocated_dir / "rs.exe", relocated_dir / "traj.exe"
+            shutil.copy2(exe, moved_exe)
+            shutil.copy2(traj, moved_traj)
+            exe.unlink()
+            traj.unlink()
+            ok_missing, missing = matrix.verify_matrix_dir(moved)
+            self.assertFalse(ok_missing)
+            self.assertTrue(missing["archive_only_ok"])
+            self.assertFalse(missing["binary_ok"])
+            self.assertEqual(missing["program_status"]["status"], "missing")
+            self.assertEqual(set(missing["unverified"]), {"binaries.exe", "binaries.traj_exe"})
+            ok_relocated, relocated = matrix.verify_matrix_dir(moved, exe=moved_exe, traj_exe=moved_traj)
+            self.assertTrue(ok_relocated, relocated)
+            self.assertEqual(relocated["program_status"]["status"], "relocated")
+            self.assertTrue(relocated["inputs_ok"])
+
+            replaced = relocated_dir / "replacement.exe"
+            replaced.write_bytes(b"rebuilt-binary")
+            ok_drift, drift = matrix.verify_matrix_dir(moved, exe=replaced, traj_exe=moved_traj)
+            self.assertFalse(ok_drift)
+            self.assertTrue(drift["archive_only_ok"])
+            self.assertEqual(drift["program_status"]["status"], "drift")
+            self.assertEqual(drift["unverified"], ["binaries.exe"])
+            self.assertTrue(any("binaries.exe 漂移" in reason for reason in drift["drift_reasons"]))
+
+            tampered = moved / "multi_entry_exit_highway" / "sessions" / "rust__baseline__default" / "data.json"
+            tampered.write_text(tampered.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            ok_tampered, bad = matrix.verify_matrix_dir(moved, exe=moved_exe, traj_exe=moved_traj)
+            self.assertFalse(ok_tampered)
+            self.assertFalse(bad["archive_only_ok"])
+            self.assertFalse(bad["integrity_match"])
+
+
 def unittest_patch_traj() -> Any:
     """替换 traj_repro 为快速确定性桩，避免测试拉起真实 Rust 进程。"""
     from unittest.mock import patch

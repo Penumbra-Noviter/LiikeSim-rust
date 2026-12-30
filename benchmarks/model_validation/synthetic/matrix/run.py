@@ -24,7 +24,7 @@ if str(_ROOT) not in sys.path:
 from benchmarks.experiments.execution import (  # noqa: E402
     DEFAULT_EXE, default_jar_path, default_java_path, now_utc, write_json,
 )
-from benchmarks.experiments.profile import canonical_sha256  # noqa: E402
+from benchmarks.experiments.profile import canonical_sha256, file_sha256  # noqa: E402
 from benchmarks.experiments.protocol import (  # noqa: E402
     ProtocolError, connect, get_all_vehicles, get_edge_ids, get_simulation_time, set_rsu_speed_limit, step,
 )
@@ -494,8 +494,61 @@ def execute_matrix(
     return 0 if all_ok else 1
 
 
-def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[str, Any]]:
-    """离线校验密封目录的指纹、封签、五项完整性与重算判定；绝不启动仿真。"""
+def _verify_binaries(
+    recorded: Mapping[str, Any], overrides: Mapping[str, Path | None],
+) -> tuple[dict[str, Any], list[str]]:
+    """比对归档记录的程序指纹与当前可执行文件；不改写归档、不执行程序。"""
+    groups: dict[str, list[str]] = {"verified": [], "relocated": [], "missing": [], "drift": []}
+    reasons: list[str] = []
+    details: dict[str, Any] = {}
+    for key in sorted(recorded):
+        rec = recorded[key]
+        if not isinstance(rec, Mapping) or not isinstance(rec.get("path"), str) or not rec["path"]:
+            groups["missing"].append(key)
+            reasons.append(f"binaries.{key} 记录非法")
+            continue
+        override = overrides.get(key)
+        path = Path(override) if override is not None else Path(rec["path"])
+        label = str(path)
+        if not path.is_file():
+            groups["missing"].append(key)
+            reasons.append(f"binaries.{key} 缺失: {label}")
+            details[key] = {"recorded_path": rec["path"], "checked_path": label, "status": "missing"}
+            continue
+        actual_sha = file_sha256(path)
+        actual_bytes = path.stat().st_size
+        same_bytes = actual_sha is not None and actual_sha == rec.get("sha256") and actual_bytes == rec.get("bytes")
+        same_path = (os.path.normcase(os.path.abspath(str(path)))
+                     == os.path.normcase(os.path.abspath(rec["path"])))
+        status = ("verified" if same_path else "relocated") if same_bytes else "drift"
+        groups[status].append(key)
+        details[key] = {
+            "recorded_path": rec["path"], "checked_path": label, "status": status,
+            "recorded_sha256": rec.get("sha256"), "actual_sha256": actual_sha,
+            "recorded_bytes": rec.get("bytes"), "actual_bytes": actual_bytes,
+        }
+        if status == "drift":
+            reasons.append(f"binaries.{key} 漂移: 当前 {actual_sha}/{actual_bytes} B 与记录不一致")
+    if groups["missing"] or groups["drift"]:
+        status = "+".join(name for name in ("missing", "drift") if groups[name])
+    elif groups["relocated"]:
+        status = "relocated"
+    else:
+        status = "verified"
+    summary = {"status": status, **groups, "details": details}
+    return summary, reasons
+
+
+def verify_matrix_dir(
+    out_dir: Path, *, root: Path = _ROOT, exe: Path | None = None,
+    traj_exe: Path | None = None, jar: Path | None = None, java: Path | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """离线校验密封目录的指纹、封签、五项完整性与重算判定；绝不启动仿真。
+
+    ``archive_only_ok`` 只依赖归档内容（封签、会话矩阵、完整性、判定与清单）；
+    所有已记录程序必须存在且字节/摘要一致（可用 ``--exe`` 等指向同字节新路径），
+    ``ok`` 才为真。程序缺失或漂移会列入 ``program_status`` 与 ``unverified``。
+    """
     out = Path(out_dir)
     mp, ip, vp = out / "manifest.json", out / "inputs.json", out / "inventory.json"
     if not (mp.is_file() and ip.is_file() and vp.is_file()):
@@ -520,24 +573,34 @@ def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[
         return False, {"error": "manifest / inputs / inventory 模式或 reruns 字段不一致"}
     if profile_version != "v1" and inputs.get("profile_version") != profile_version:
         return False, {"error": "manifest / inputs 预注册版本不一致"}
-    bins = inputs.get("binaries") if isinstance(inputs.get("binaries"), Mapping) else {}
-    exe_p, traj_p = Path((bins.get("exe") or {}).get("path", "")), Path((bins.get("traj_exe") or {}).get("path", ""))
-    jar_p = Path((bins.get("jar") or {}).get("path", "")) if mode == "formal" else None
-    java_p = Path((bins.get("java") or {}).get("path", "")) if mode == "formal" else None
     loaded: dict[str, dict[str, Any]] = {}
     for name in profiles:
         try:
             loaded[name] = catalog.load_profile(name, root=root)
         except (ValueError, OSError) as exc:
             return False, {"error": f"{name} 预注册校验失败: {exc}"}
-    inputs_ok, reasons = ev.inputs_unchanged(
-        profiles, inputs, root=root, exe=exe_p, traj_exe=traj_p, jar=jar_p, java=java_p,
-        catalog=catalog, profile_version=None if profile_version == "v1" else profile_version,
-    )
     try:
-        recomputed = _process_profiles(profiles, loaded, inputs, out, mode=mode, root=root, exe=exe_p, traj_exe=traj_p,
-                                       jar=jar_p, java=java_p, port=DEFAULT_PORT, resume=False, verify_only=True,
-                                       inputs_ok=inputs_ok, session_runner=None, catalog=catalog)
+        current_profiles = {name: ev.profile_snapshot(name, root, catalog=catalog) for name in profiles}
+    except (OSError, ValueError) as exc:
+        return False, {"error": f"预注册快照重算失败: {exc}"}
+    profiles_ok = isinstance(inputs.get("profiles"), Mapping) and current_profiles == inputs["profiles"]
+    reasons = [] if profiles_ok else ["profiles 漂移"]
+    recorded_bins = inputs.get("binaries") if isinstance(inputs.get("binaries"), Mapping) else {}
+    overrides = {"exe": exe, "traj_exe": traj_exe, "jar": jar, "java": java}
+    program_status, binary_reasons = _verify_binaries(recorded_bins, overrides)
+    reasons.extend(binary_reasons)
+    binary_ok = not program_status["missing"] and not program_status["drift"]
+    inputs_ok = profiles_ok and binary_ok
+    recorded = {key: Path(str((recorded_bins.get(key) or {}).get("path") or "")) for key in ("exe", "traj_exe")}
+    jar_p = Path(overrides["jar"]) if jar is not None else Path(str((recorded_bins.get("jar") or {}).get("path") or ""))
+    java_p = Path(overrides["java"]) if java is not None else Path(str((recorded_bins.get("java") or {}).get("path") or ""))
+    exe_p = Path(overrides["exe"]) if exe is not None else recorded["exe"]
+    traj_p = Path(overrides["traj_exe"]) if traj_exe is not None else recorded["traj_exe"]
+    try:
+        recomputed = _process_profiles(profiles, loaded, inputs, out, mode=mode, root=root, exe=exe_p,
+                                       traj_exe=traj_p, jar=jar_p, java=java_p, port=DEFAULT_PORT,
+                                       resume=False, verify_only=True, inputs_ok=profiles_ok,
+                                       session_runner=None, catalog=catalog)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return False, {"error": f"密封记录重算失败: {exc}"}
     overall = ev.overall_verdict(mode, recomputed)
@@ -553,16 +616,24 @@ def verify_matrix_dir(out_dir: Path, *, root: Path = _ROOT) -> tuple[bool, dict[
          and (mode != "formal" or saved_profiles[n].get("repeat_checks") == recomputed[n].get("repeat_checks")))
         for n in profiles if isinstance(saved_profiles.get(n), Mapping)
     )
-    all_ok = inputs_ok and all(r["ok"] for r in recomputed.values())
-    meta_match = (manifest.get("all_ok") is all_ok and saved_inv.get("all_ok") is all_ok
-                  and manifest.get("exit_code") == (0 if all_ok else 1)
-                  and manifest.get("inputs_unchanged") is inputs_ok)
-    ok = all_ok and verdicts_match and integrity_match and inv_match and meta_match and overall == manifest.get("overall_verdict")
-    return ok, {"ok": ok, "mode": mode, "inputs_ok": inputs_ok, "drift_reasons": reasons,
-                "verdicts_match": verdicts_match, "integrity_match": integrity_match,
-                "inventory_match": inv_match, "meta_match": meta_match, "overall_verdict": overall,
+    archive_all_ok = profiles_ok and all(r["ok"] for r in recomputed.values())
+    meta_match = (manifest.get("all_ok") is archive_all_ok and saved_inv.get("all_ok") is archive_all_ok
+                  and manifest.get("exit_code") == (0 if archive_all_ok else 1)
+                  and manifest.get("inputs_unchanged") is True
+                  and overall == manifest.get("overall_verdict"))
+    archive_only_ok = verdicts_match and integrity_match and inv_match and meta_match
+    ok = archive_only_ok and binary_ok and archive_all_ok
+    unverified = [f"binaries.{key}" for key in program_status["missing"] + program_status["drift"]]
+    return ok, {
+        "ok": ok, "mode": mode, "inputs_ok": inputs_ok, "profiles_ok": profiles_ok,
+        "archive_only_ok": archive_only_ok, "matrix_all_ok": archive_all_ok, "binary_ok": binary_ok,
+        "program_status": program_status, "unverified": unverified,
+        "drift_reasons": reasons, "verdicts_match": verdicts_match,
+        "integrity_match": integrity_match, "inventory_match": inv_match,
+        "meta_match": meta_match, "overall_verdict": overall,
         "profile_verdicts": {n: r["formal_verdict"] for n, r in recomputed.items()},
-        "profile_version": profile_version}
+        "profile_version": profile_version,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -583,7 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         if args.mode or args.out:
             parser.error("--verify 不能与 --mode / --out 同时使用")
-        ok, detail = verify_matrix_dir(args.verify)
+        ok, detail = verify_matrix_dir(args.verify, exe=args.exe, traj_exe=args.traj_exe,
+                                       jar=args.jar, java=args.java)
         print(json.dumps(detail, ensure_ascii=False, indent=2))
         return 0 if ok else 1
     if not args.mode or not args.out:
