@@ -931,3 +931,235 @@
         assert_eq!(summaries[2].state, ExperimentState::Paused);
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn continuous_acceptance_edit_config_run_compare_replay_export() {
+        use crate::compare::{load_experiment, verification_checks, ComparePanel};
+        use crate::replay::{load_replay_pair, load_replay_run, ReplayPanel};
+        use crate::scenario::{
+            catalog_to_json, load_catalog_file, load_network_demand, parse_catalog,
+            save_catalog_file, ScenarioPanel,
+        };
+        use liikesim_rs::network_edit::NetworkEditModel;
+
+        let tmp = scratch("exp-acceptance");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        // 1. 同一份可写副本：编辑 -> 保存重开 -> 改值保留；原 canonical 文件不动。
+        let editable = tmp.join("editable_highM.xml");
+        let canonical = root.join("networks/highM.xml");
+        let canonical_bytes = fs::read(&canonical).unwrap();
+        fs::copy(&canonical, &editable).unwrap();
+        let mut model = NetworkEditModel::from_file(&editable).expect("打开可写网络副本");
+        let mut first = model.car_inputs()[0].clone();
+        first.volume = 440.0;
+        model.update_car_input(0, first).expect("编辑首条需求");
+        model.save_and_validate(&editable).expect("校验并写回副本");
+        let reopened_model = NetworkEditModel::from_file(&editable).expect("重开副本");
+        assert_eq!(reopened_model.car_inputs()[0].volume, 440.0);
+        assert_ne!(fs::read(&editable).unwrap(), canonical_bytes);
+        assert_eq!(fs::read(&canonical).unwrap(), canonical_bytes, "原始 canonical 不得改写");
+        let demand = load_network_demand(&editable).expect("按实际 carInput 读取合成需求");
+        assert_eq!(demand.inputs.len(), 6);
+        assert_eq!(demand.inputs[0].volume, 440.0);
+
+        // 2. 场景目录与种子：可写副本保存重开，配置计划引用同场景。
+        let catalog = parse_catalog(crate::scenario::EMBEDDED_CATALOG).expect("解析内嵌目录");
+        let base_scenario = catalog.scenarios[0].clone();
+        let mut edited_catalog = catalog;
+        edited_catalog.scenarios[0].mainline_pct = [110, 100, 90];
+        edited_catalog.scenarios[0].demand_seed = "17".to_string();
+        edited_catalog.scenarios[0].interaction_seed = "23".to_string();
+        let catalog_path = tmp.join("catalog.json");
+        save_catalog_file(&catalog_path, &edited_catalog).expect("保存场景副本");
+        assert_eq!(fs::read_to_string(&catalog_path).unwrap(), catalog_to_json(&edited_catalog));
+        let mut scenario_panel = ScenarioPanel::default();
+        assert!(scenario_panel.load_path(&catalog_path));
+        assert!(scenario_panel.save_and_reopen());
+        let reloaded_catalog = load_catalog_file(&catalog_path).expect("重开场景副本");
+        assert_eq!(reloaded_catalog, edited_catalog);
+        let scenario_id = base_scenario.id.clone();
+
+        // 3. 实验配置：场景/种子与当前地图两个模式，各自计划来源一致。
+        let mut config = ExperimentConfig::default();
+        config.scenario_id = scenario_id.clone();
+        config.output_dir = tmp.join("outputs").display().to_string();
+        config.validate_in(&tmp).expect("场景配置有效");
+        let plan = config.plan_json("gui-attempt-2");
+        assert_eq!(plan["scenario"]["id"], scenario_id.as_str());
+        assert_eq!(plan["scenario"]["demand_seed"], base_scenario.demand_seed.as_str());
+        assert_eq!(plan["scenario"]["interaction_seed"], base_scenario.interaction_seed.as_str());
+        let mut demands_config = ExperimentConfig::default();
+        demands_config.scenario_id = String::new();
+        demands_config.demands = vec![100];
+        demands_config.seeds = vec!["17".to_string()];
+        demands_config.demand_seed = "23".to_string();
+        demands_config.net_path = editable.display().to_string();
+        demands_config.output_dir = tmp.join("outputs").display().to_string();
+        demands_config.validate_in(&tmp).expect("当前地图 100% 有效");
+        let map_plan = demands_config.plan_json_in("gui-attempt-3", &tmp);
+        assert!(map_plan["net_path"].as_str().unwrap().ends_with("editable_highM.xml"));
+        assert_eq!(map_plan["seeds"][0], "17");
+        assert_eq!(map_plan["demand_seed"], "23");
+
+        // 4. 批量任务：失败历史保留 -> 新 attempt 暂停 -> 续跑完成；已完成任务不重复。
+        let outputs = tmp.join("outputs");
+        fs::create_dir_all(outputs.join("attempt-1/data/t1")).unwrap();
+        fs::write(outputs.join("attempt-1/plan.json"), "{}").unwrap();
+        fs::write(
+            outputs.join("attempt-1/data/progress.jsonl"),
+            "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"failed\",\"detail\":\"boom\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            outputs.join("attempt-1/data/t1/task.json"),
+            "{\"status\":\"failed\",\"error\":\"历史失败\",\"validation\":{\"ok\":false,\"errors\":[\"校验失败\"]}}",
+        )
+        .unwrap();
+        let attempt_dir = outputs.join("attempt-2");
+        let mut launch = helper_launch(&attempt_dir, 2, "sleep", "progress", "done");
+        launch.plan_json = plan.to_string();
+        let data_dir = launch.data_dir.clone();
+        let mut panel = ExperimentPanel::default();
+        panel.start_launch(launch, None).unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            panel.poll();
+            if panel.state == ExperimentState::Running {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(panel.state, ExperimentState::Running);
+        panel.pause();
+        assert_eq!(wait_terminal(&mut panel, Duration::from_secs(10)), ExperimentState::Paused);
+        assert!(attempt_dir.join("plan.json").is_file());
+        assert!(attempt_dir.join("paused.marker").is_file());
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::write(data_dir.join("manifest.json"), "{}").unwrap();
+        let resume_launch = build_resume_launch(&config, 2).expect("计划一致允许续跑");
+        assert!(resume_launch.resume);
+        assert_eq!(resume_launch.plan_json, plan.to_string());
+        let mut drift = config.clone();
+        drift.scenario_id = String::new();
+        drift.demands = vec![100];
+        drift.net_path = editable.display().to_string();
+        assert!(build_resume_launch(&drift, 2).unwrap_err().contains("不一致"));
+        let mut resume_panel = ExperimentPanel::default();
+        resume_panel.state = ExperimentState::Paused;
+        let mut resume_helper = helper_launch(&attempt_dir, 2, "progress", "progress", "done");
+        resume_helper.resume = true;
+        resume_helper.plan_json = plan.to_string();
+        resume_panel.start_launch(resume_helper, None).unwrap();
+        assert_eq!(wait_terminal(&mut resume_panel, Duration::from_secs(10)), ExperimentState::Done);
+        assert_eq!(resume_panel.attempt, 2);
+        assert_eq!(resume_panel.progress.done, 1, "已完成任务不重复计数");
+        assert!(resume_panel.result_path().is_some());
+        let history = scan_attempts(&outputs);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].state, ExperimentState::Failed);
+        assert!(history[0].failure.as_deref().unwrap_or("").contains("历史失败"));
+        assert_eq!(history[1].state, ExperimentState::Done);
+
+        // 5. 比较导出：来源反查、错配拒绝、切换实验不误写旧目录。
+        let write_exp = |dir: &Path, value_b: f64, complete: bool| {
+            fs::create_dir_all(dir).unwrap();
+            let manifest = serde_json::json!({
+                "schema_version": 1, "experiment_id": dir.file_name().unwrap().to_string_lossy(),
+                "expected": 2, "hashes": {"exe": "abc"}, "plan": {"demands": [100], "speeds": [108, 60]}
+            });
+            let analysis = serde_json::json!({
+                "schema_version": 1, "expected": 2, "present": 2, "missing": [], "invalid": [],
+                "complete": complete, "windows_matched": 228
+            });
+            fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+            fs::write(dir.join("analysis.json"), analysis.to_string()).unwrap();
+            let csv = format!(
+                "scenario_id,demand_pct,seed,repeat,speed_kmh,exits\ns1,100,default,1,108,100\ns1,100,default,1,60,{value_b}\ns2,100,default,1,108,90\ns2,100,default,1,60,{}\n",
+                value_b - 10.0
+            );
+            fs::write(dir.join("cases.csv"), csv).unwrap();
+        };
+        let exp_a = tmp.join("compare-a");
+        let exp_b = tmp.join("compare-b");
+        write_exp(&exp_a, 85.0, true);
+        write_exp(&exp_b, 80.0, true);
+        let mut compare_panel = ComparePanel::default();
+        assert!(compare_panel.load_path(&exp_a));
+        assert!(compare_panel.export_dir.contains("compare-a"));
+        assert!(compare_panel.export());
+        let report_a = fs::read_to_string(exp_a.join("comparison-report/comparison.md")).unwrap();
+        assert!(report_a.contains("highM 实验 cases.csv") && report_a.contains("compare-a"));
+        assert!(report_a.contains("95%"));
+        let mut compare_b = ComparePanel::default();
+        assert!(compare_b.load_path(&exp_b));
+        assert_eq!(
+            compare_b.export_dir,
+            exp_b.join("comparison-report").display().to_string(),
+            "切换实验后默认导出目录跟随新实验"
+        );
+        assert!(compare_b.export());
+        assert!(exp_b.join("comparison-report/comparison.md").is_file());
+        assert!(!exp_a.join("comparison-report").exists() || !exp_a.join("comparison-report").join("compare-b.md").exists());
+        let exp_bad = tmp.join("compare-bad");
+        write_exp(&exp_bad, 85.0, false);
+        let bad_data = load_experiment(&exp_bad).unwrap();
+        assert!(verification_checks(&bad_data).iter().any(|check| !check.passed));
+        let dup_csv = fs::read_to_string(exp_bad.join("cases.csv")).unwrap();
+        fs::write(exp_bad.join("cases.csv"), format!("{dup_csv}s1,100,default,1,60,84\n")).unwrap();
+        let dup_data = load_experiment(&exp_bad).unwrap();
+        assert!(verification_checks(&dup_data)
+            .iter()
+            .any(|check| check.name == "配对键唯一" && !check.passed));
+        assert!(crate::compare::compute_comparisons(&dup_data, "exits", "108").is_empty());
+
+        // 6. 回放：有轨迹双实验同步/缺帧；仅逐窗汇总路径明确可用分析范围。
+        let net_xml = "<root><routes><route roadNo=\"1\" laneNum=\"1\" length=\"100\" width=\"3.5\" geom=\"[0,0;100,0]\"/></routes><lanes><lane roadsegId=\"1\" laneNo=\"1\" speed=\"30\" width=\"3.5\"/></lanes><nodes><node num=\"1\" x=\"0\" y=\"0\"/><node num=\"2\" x=\"100\" y=\"0\"/></nodes></root>";
+        let make_run = |dir: &Path, ticks: &[i64]| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("net.xml"), net_xml).unwrap();
+            let record = serde_json::json!({
+                "run_id": dir.file_name().unwrap().to_string_lossy(),
+                "engine": "rust", "network_id": "fixture", "demand_id": "d_low",
+                "arm_id": "fixed-108", "seed": "default", "limit_kmh": 108.0,
+                "status": "valid", "repeat": "r1",
+                "timing": {"tick_s": 0.1, "observation_start_tick": 2, "observation_end_tick": 4}
+            });
+            fs::write(dir.join("record.json"), record.to_string()).unwrap();
+            let mut samples = String::new();
+            for tick in ticks {
+                let line = serde_json::json!({
+                    "tick": tick, "t": *tick as f64 * 0.1,
+                    "vehicles": {"v1": {"edge": 1, "lane": 1, "speed": 10.0, "position": 20.0, "is_transfer": false}}
+                });
+                samples.push_str(&line.to_string());
+                samples.push('\n');
+            }
+            fs::write(dir.join("samples.jsonl"), samples).unwrap();
+        };
+        let replay_a = tmp.join("replay-a");
+        let replay_b = tmp.join("replay-b");
+        make_run(&replay_a, &[2, 3, 4]);
+        make_run(&replay_b, &[2, 4]);
+        let pair = load_replay_pair(&replay_a, &replay_b).expect("有轨迹归档可同步回放");
+        assert!(pair.trajectory_ready());
+        assert_eq!(pair.missing_ticks(crate::replay::Side::B, 2, 4), vec![3]);
+        let mut replay_panel = ReplayPanel::default();
+        assert!(replay_panel.load_paths(&replay_a, &replay_b));
+        replay_panel.visible = true;
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))),
+            ..Default::default()
+        };
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| replay_panel.window_ui(ui.ctx()));
+        });
+        let summary_only = tmp.join("replay-summary");
+        fs::create_dir_all(summary_only.join("data")).unwrap();
+        fs::write(summary_only.join("data/cases.csv"), "scenario_id\n").unwrap();
+        fs::write(summary_only.join("data/analysis.json"), "{}").unwrap();
+        let error = load_replay_run(&summary_only).unwrap_err();
+        assert!(error.contains("逐窗") && error.contains("可用分析范围") && error.contains("不支持逐车回放"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
