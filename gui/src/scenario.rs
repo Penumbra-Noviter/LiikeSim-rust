@@ -128,13 +128,15 @@ pub fn valid_scenario_id(id: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-')
 }
 
-/// 种子语法：`default` 或规范十进制 u64 字符串（无前导零，`0` 合法）。
+/// 种子语法（ADR-23）：`"default"` 或规范十进制 u64 字符串（无前导零，`"0"` 合法且与 default 有别）。
+///
+/// 需求种子与交互种子共用这一份校验；场景目录与实验配置不再各写一套。
 pub fn valid_seed(value: &str) -> bool {
-    if value == "default" {
+    if value == "default" || value == "0" {
         return true;
     }
     if value.is_empty() || value.len() > 20 || value.starts_with('0') {
-        return value == "0";
+        return false;
     }
     value.bytes().all(|byte| byte.is_ascii_digit()) && value.parse::<u64>().is_ok()
 }
@@ -1352,6 +1354,34 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
+
+    /// ADR-23 种子语法的边界表：`default` 与 `"0"` 合法，前导零/超长/非 ASCII 数字一律拒绝。
+    ///
+    /// 可失败性：删掉 `"0"` 的早退分支 ⇒ `"0"` 被前导零规则拒绝 ⇒ 红；把 `len > 20` 改成
+    /// `>= 20` ⇒ `u64::MAX` 被拒 ⇒ 红。
+    #[test]
+    fn valid_seed_boundary_table_is_the_single_syntax() {
+        for good in ["default", "0", "7", "18446744073709551615"] {
+            assert!(valid_seed(good), "应接受 {good:?}");
+        }
+        for bad in [
+            "",
+            "00",
+            "01",
+            "07",
+            "-1",
+            " 0",
+            "0 ",
+            "+0",
+            "１",
+            "18446744073709551616",
+            "184467440737095516150",
+            "default ",
+            "Default",
+        ] {
+            assert!(!valid_seed(bad), "应拒绝 {bad:?}");
+        }
+    }
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 

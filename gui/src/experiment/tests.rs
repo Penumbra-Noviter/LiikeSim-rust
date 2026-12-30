@@ -659,13 +659,13 @@
         let mut config = ExperimentConfig::default();
         assert_eq!(config.plan_json("e").unwrap()["client_seed"], 42);
         assert_eq!(config.plan_json("e").unwrap()["demand_seed"], "default");
-        assert!(valid_demand_seed("default"));
-        assert!(valid_demand_seed("0"));
-        assert!(valid_demand_seed("7"));
-        assert!(valid_demand_seed("18446744073709551615"));
+        assert!(crate::scenario::valid_seed("default"));
+        assert!(crate::scenario::valid_seed("0"));
+        assert!(crate::scenario::valid_seed("7"));
+        assert!(crate::scenario::valid_seed("18446744073709551615"));
         for bad in ["", "00", "07", "-1", " 1", "1 ", "１", "+1",
                     "18446744073709551616", "default ", "Default"] {
-            assert!(!valid_demand_seed(bad), "should reject {bad:?}");
+            assert!(!crate::scenario::valid_seed(bad), "should reject {bad:?}");
             config.demand_seed = bad.to_string();
             assert!(config.validate().is_err(), "validate should reject {bad:?}");
         }

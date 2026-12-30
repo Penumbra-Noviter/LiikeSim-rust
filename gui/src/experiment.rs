@@ -464,7 +464,7 @@ impl ExperimentConfig {
         if self.output_dir.trim().is_empty() {
             return Err("输出目录不能为空".into());
         }
-        if !scenario_mode && !valid_demand_seed(&self.demand_seed) {
+        if !scenario_mode && !crate::scenario::valid_seed(&self.demand_seed) {
             return Err(
                 "需求种子须为 default 或无前导零的十进制 u64（0..=18446744073709551615）".into(),
             );
@@ -505,17 +505,6 @@ impl ExperimentConfig {
         }
         Ok(plan)
     }
-}
-
-/// ADR-23：需求种子只接受 `"default"` 或规范十进制 u64 字符串（保留 `"0"` 与 default 的区别）。
-pub fn valid_demand_seed(value: &str) -> bool {
-    if value == "default" || value == "0" {
-        return true;
-    }
-    if value.is_empty() || value.len() > 20 || value.starts_with('0') {
-        return false;
-    }
-    value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
 }
 
 /// 任务队列状态（与 task.json 的队列语义对齐）。
