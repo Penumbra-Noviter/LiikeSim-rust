@@ -438,6 +438,50 @@ def check_observation_coverage(profile: Mapping[str, Any], rec: Mapping[str, Any
     if "ordered_paths" in profile["acceptance"]["behavior"]:
         if not isinstance(run.get("crossings"), Mapping) or not run["crossings"]:
             return False
+    requirements = profile.get("observation_requirements")
+    if isinstance(requirements, Mapping):
+        wgs_names = requirements.get("window_group_stats")
+        if wgs_names:
+            wgs = run.get("window_group_stats")
+            if not isinstance(wgs, Mapping):
+                return False
+            for name in wgs_names:
+                group = wgs.get(str(name))
+                if not isinstance(group, Mapping):
+                    return False
+                total = group.get("total_samples")
+                if type(total) is not int or total <= 0:
+                    return False
+                for key in ("by_edge", "by_lane", "by_origin", "by_od"):
+                    if not isinstance(group.get(key), Mapping) or not group[key]:
+                        return False
+                if group.get("mean_speed") is None or group.get("over_limit_ratio") is None:
+                    return False
+            ledger_extra = rec.get("vehicle_ledger") or {}
+            for row in ledger_extra.values():
+                if not isinstance(row, Mapping) or any(
+                    key not in row for key in ("zone_first_tick", "zone_first_edge", "zone_samples", "stop_samples")
+                ):
+                    return False
+        if requirements.get("corridor_cycles"):
+            cycles = run.get("corridor_cycles")
+            if not isinstance(cycles, Mapping):
+                return False
+            rows = cycles.get("cycles")
+            expected = int(requirements.get("cycle_count", 9))
+            if not isinstance(rows, list) or len(rows) != expected:
+                return False
+            links = requirements.get("links") or []
+            for idx, cycle in enumerate(rows):
+                if (not isinstance(cycle, Mapping) or cycle.get("cycle_index") != idx
+                        or not isinstance(cycle.get("links"), Mapping)):
+                    return False
+                if links and any(not isinstance(cycle["links"].get(str(link)), Mapping) for link in links):
+                    return False
+            ledger_extra = rec.get("vehicle_ledger") or {}
+            for row in ledger_extra.values():
+                if not isinstance(row, Mapping) or not isinstance(row.get("edge_visits"), Mapping):
+                    return False
     return True
 
 

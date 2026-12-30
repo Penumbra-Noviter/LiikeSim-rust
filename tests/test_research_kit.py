@@ -41,15 +41,20 @@ class ResearchKitTest(unittest.TestCase):
             "networks/signalized_intersection_high_demand.xml",
             "networks/signalized_intersection_asymmetric.xml",
             "networks/signal_corridor.xml",
-            "tools/multi_io_validation.py", "tools/consecutive_merge_diverge_validation.py",
+            "tools/multi_io_validation.py", "tools/multi_io_validation_v6.py",
+            "tools/consecutive_merge_diverge_validation.py",
             "tools/bottleneck_lane_validation.py", "tools/signal_intersection_validation.py",
             "tools/signal_intersection_v2_validation.py", "tools/signal_intersection_v3_validation.py",
             "tools/signal_intersection_v4_validation.py", "tools/signal_intersection_v5_validation.py",
-            "tools/signal_corridor_validation.py",
+            "tools/signal_corridor_validation.py", "tools/signal_corridor_validation_v7.py",
             "benchmarks/model_validation/synthetic/v1/check.py",
             "benchmarks/model_validation/synthetic/v1/profiles/signal_corridor.json",
             "benchmarks/model_validation/synthetic/v5/check.py",
             "benchmarks/model_validation/synthetic/v5/profiles/signalized_intersection.json",
+            "benchmarks/model_validation/synthetic/v6/check.py",
+            "benchmarks/model_validation/synthetic/v6/profiles/multi_entry_exit_highway.json",
+            "benchmarks/model_validation/synthetic/v7/check.py",
+            "benchmarks/model_validation/synthetic/v7/profiles/signal_corridor.json",
             "benchmarks/model_validation/synthetic/matrix/evidence.py",
             "benchmarks/model_validation/synthetic/matrix/run.py",
             "benchmarks/experiments/sealed_matrix.py",
@@ -69,7 +74,7 @@ class ResearchKitTest(unittest.TestCase):
                 shutil.copy2(ROOT / name, target)
             env = {key: value for key, value in os.environ.items() if not key.startswith("LS_")}
             env.pop("PYTHONPATH", None)
-            for version in ("v1", "v5"):
+            for version in ("v1", "v5", "v6", "v7"):
                 proc = subprocess.run(
                     [sys.executable, "-m",
                      f"benchmarks.model_validation.synthetic.{version}.check", "--check"],

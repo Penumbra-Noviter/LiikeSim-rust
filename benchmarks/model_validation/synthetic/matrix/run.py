@@ -36,13 +36,18 @@ from benchmarks.model_validation.synthetic.v2 import check as v2_check  # noqa: 
 from benchmarks.model_validation.synthetic.v3 import check as v3_check  # noqa: E402
 from benchmarks.model_validation.synthetic.v4 import check as v4_check  # noqa: E402
 from benchmarks.model_validation.synthetic.v5 import check as v5_check  # noqa: E402
+from benchmarks.model_validation.synthetic.v6 import check as v6_check  # noqa: E402
+from benchmarks.model_validation.synthetic.v7 import check as v7_check  # noqa: E402
 from tools import multi_io_validation as mv  # noqa: E402
 
 __all__ = ["DEFAULT_PORT", "DEFAULT_TRAJ_EXE", "execute_matrix", "main", "run_protocol_session", "verify_matrix_dir"]
 
 DEFAULT_TRAJ_EXE = "target/release/traj_diag.exe"
 DEFAULT_PORT = 7000
-CATALOGS = {"v1": v1_check, "v2": v2_check, "v3": v3_check, "v4": v4_check, "v5": v5_check}
+CATALOGS = {
+    "v1": v1_check, "v2": v2_check, "v3": v3_check, "v4": v4_check,
+    "v5": v5_check, "v6": v6_check, "v7": v7_check,
+}
 
 
 def _apply_tick_events(
@@ -320,6 +325,8 @@ def run_protocol_session(
 def _evaluate_tool(name: str, profile: Mapping[str, Any], static: dict[str, Any], traj: dict[str, Any],
                    rust_raw: Mapping[str, dict[str, Any]], java_raw: Mapping[str, dict[str, Any]] | None) -> dict[str, bool]:
     tool = ev.load_tool(profile)
+    if hasattr(tool, "evaluate_matrix"):
+        return dict(tool.evaluate_matrix(profile, static, traj, dict(rust_raw), None).get("checks", {}))
     if name == "signal_corridor":
         return dict(tool.evaluate(static, traj, dict(rust_raw), dict(java_raw) if java_raw is not None else None)["checks"])
     rust_sum = {arm: tool.summarize_run(raw) for arm, raw in rust_raw.items()}
@@ -333,11 +340,12 @@ def _process_profiles(
     resume: bool, verify_only: bool, inputs_ok: bool, session_runner: Callable[..., Mapping[str, Any]] | None,
     catalog: Any,
 ) -> dict[str, Any]:
-    run_session = session_runner or run_protocol_session
     results: dict[str, Any] = {}
     for name in profiles:
         profile, snap = loaded[name], inputs["profiles"][name]
         tool = ev.load_tool(profile)
+        run_session = session_runner if session_runner is not None else getattr(
+            tool, "run_protocol_session", run_protocol_session)
         net_path = (root / profile["network"]["canonical_path"]).resolve()
         static = tool.network_static_checks(net_path)
         road_lengths = {int(k): float(v) for k, v in static["road_lengths"].items()}
@@ -384,17 +392,37 @@ def _process_profiles(
                                                inputs_ok=inputs_ok)
             repeat_records: dict[str, dict[str, bool]] = {}
             all_ch: dict[str, bool] = {}
-            for label in profile["runs"]["java_repeats"]:
-                ic_r = ev.evaluate_integrity(profile, plan=plan, session_states=states, session_records=records,
-                                             extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec,
-                                             inputs_ok=inputs_ok, repeat_filter=label)
-                java_raw = {s["arm"]: records[s["key"]]["run"] for s in plan
+            if hasattr(tool, "evaluate_matrix"):
+                java_by_label = {
+                    label: {s["arm"]: records[s["key"]]["run"] for s in plan
                             if s["engine"] == "java" and s["repeat"] == label and s["key"] in records}
-                ch_r = _evaluate_tool(name, profile, static, traj_eval, rust_raw,
-                                      java_raw if len(java_raw) == len(profile["arms"]) else None)
-                repeat_records[label] = {**ch_r, **ic_r}
-                for k, v in ch_r.items():
-                    all_ch[k] = all_ch.get(k, True) and bool(v)
+                    for label in profile["runs"]["java_repeats"]
+                }
+                try:
+                    matrix_result = tool.evaluate_matrix(profile, static, traj_eval, rust_raw, java_by_label)
+                except (KeyError, TypeError, ValueError):
+                    matrix_result = {}
+                group_checks = matrix_result.get("repeat_checks") or {}
+                for label in profile["runs"]["java_repeats"]:
+                    ic_r = ev.evaluate_integrity(profile, plan=plan, session_states=states, session_records=records,
+                                                 extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec,
+                                                 inputs_ok=inputs_ok, repeat_filter=label)
+                    ch_r = dict(group_checks.get(label) or {})
+                    repeat_records[label] = {**ch_r, **ic_r}
+                    for k, v in ch_r.items():
+                        all_ch[k] = all_ch.get(k, True) and bool(v)
+            else:
+                for label in profile["runs"]["java_repeats"]:
+                    ic_r = ev.evaluate_integrity(profile, plan=plan, session_states=states, session_records=records,
+                                                 extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec,
+                                                 inputs_ok=inputs_ok, repeat_filter=label)
+                    java_raw = {s["arm"]: records[s["key"]]["run"] for s in plan
+                                if s["engine"] == "java" and s["repeat"] == label and s["key"] in records}
+                    ch_r = _evaluate_tool(name, profile, static, traj_eval, rust_raw,
+                                          java_raw if len(java_raw) == len(profile["arms"]) else None)
+                    repeat_records[label] = {**ch_r, **ic_r}
+                    for k, v in ch_r.items():
+                        all_ch[k] = all_ch.get(k, True) and bool(v)
             verdict = catalog.decide(name, repeat_records)
             results[name] = ev.summarize_profile_inventory(name, profile, plan, states, records, traj_rec,
                                                            overall_ic, all_ch, mode=mode, verdict=verdict,

@@ -1,0 +1,412 @@
+{
+  "schema_version": 1,
+  "id": "signal_corridor",
+  "status": "preregistered-not-run",
+  "baseline_commit": "7af05250b00d53bc4e03a72251ad58610e31abda",
+  "prior_report": "benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md",
+  "network": {
+    "canonical_path": "networks/signal_corridor.xml",
+    "bytes": 15228,
+    "sha256_wrapper": "f3311b64ded9afbfea3a05711dd74e3ca9dafd0c9a19f34ef826aa2b9ead0f72",
+    "sha256_decoded": "8e4872e173012145ee5446270fa2be0d9ba46d4a468095616fb6280ce8cea7a5",
+    "decoded_bytes": 11420,
+    "road_lanes": {
+      "1": 1,
+      "2": 1,
+      "3": 1,
+      "4": 1,
+      "5": 1,
+      "6": 1,
+      "7": 1
+    },
+    "nodes": 2,
+    "connectors": 4,
+    "origins": [
+      1,
+      4,
+      6
+    ],
+    "exits": [
+      3,
+      5,
+      7
+    ],
+    "demand_inputs": [
+      {
+        "roadNo": 1,
+        "startTime": 0,
+        "endTime": 240,
+        "volume": 40
+      },
+      {
+        "roadNo": 4,
+        "startTime": 0,
+        "endTime": 240,
+        "volume": 40
+      },
+      {
+        "roadNo": 6,
+        "startTime": 0,
+        "endTime": 240,
+        "volume": 40
+      }
+    ],
+    "route_share_pct": {
+      "1": {
+        "3": 100
+      },
+      "4": {
+        "5": 100
+      },
+      "6": {
+        "7": 100
+      }
+    },
+    "od_pairs": [
+      "1->3",
+      "4->5",
+      "6->7"
+    ],
+    "signal_nodes": [
+      1,
+      2
+    ],
+    "signal_phases": [
+      [
+        1,
+        1,
+        "GR",
+        2,
+        20,
+        0
+      ],
+      [
+        1,
+        2,
+        "RG",
+        1,
+        20,
+        0
+      ],
+      [
+        2,
+        1,
+        "GR",
+        2,
+        20,
+        0
+      ],
+      [
+        2,
+        2,
+        "RG",
+        1,
+        20,
+        0
+      ]
+    ]
+  },
+  "timing": {
+    "tick_s": 0.1,
+    "duration_s": 360,
+    "total_ticks": 3600,
+    "phase_observations": {
+      "first_tick": 10,
+      "last_tick": 3600,
+      "step_ticks": 10
+    },
+    "windows_ticks": {
+      "first_half": [
+        [
+          851,
+          1000
+        ],
+        [
+          1251,
+          1400
+        ],
+        [
+          1651,
+          1800
+        ]
+      ],
+      "second_half": [
+        [
+          1051,
+          1200
+        ],
+        [
+          1451,
+          1600
+        ],
+        [
+          1851,
+          2000
+        ]
+      ],
+      "recovery": [
+        2251,
+        2400
+      ],
+      "paired_entry": [
+        801,
+        2000
+      ]
+    }
+  },
+  "arms": {
+    "baseline": {
+      "events": []
+    },
+    "control": {
+      "events": [
+        {
+          "tick": 800,
+          "command": "setCurrentPhaseId",
+          "params": {
+            "trafficLightId": 2,
+            "phaseId": 2
+          }
+        },
+        {
+          "tick": 2000,
+          "command": "setCurrentPhaseId",
+          "params": {
+            "trafficLightId": 2,
+            "phaseId": 1
+          }
+        }
+      ]
+    },
+    "offset10": {
+      "events": [],
+      "network_override": {
+        "node": 2,
+        "offset_s": 10,
+        "bytes": 15232,
+        "sha256_wrapper": "585e246a95b997793f7deecb2ca7738fccefd221120c69a5b4a4892b124b648a",
+        "sha256_decoded": "ea882b8e7cdd85428f675ffc9f301b694df6d6cb81bdd394b33accbaa09ac790"
+      }
+    }
+  },
+  "runs": {
+    "rust_seeds": [
+      "default"
+    ],
+    "demand_seed": "default",
+    "java_repeats": [
+      "r1",
+      "r2",
+      "r3",
+      "r4",
+      "r5"
+    ],
+    "protocol_sessions": 18,
+    "baseline_traj_repeats": 2,
+    "java_start_attempts": 2,
+    "reruns": 0
+  },
+  "sampling": {
+    "phase": "post_step",
+    "exclude_transfers": true,
+    "end_policy": "require_empty",
+    "time_tolerance_s": 1e-05
+  },
+  "acceptance": {
+    "every_arm": [
+      "nonempty",
+      "conservation",
+      "valid_exits",
+      "all_registered_od_positive",
+      "od_margins_exact"
+    ],
+    "behavior": {
+      "phase_ids": [
+        1,
+        2
+      ],
+      "phase_duration_s": 20,
+      "downstream_delay_s": {
+        "baseline": 0,
+        "control": 20,
+        "offset10": 10
+      },
+      "control_delay_ticks": [
+        801,
+        2000
+      ],
+      "ordered_paths": [
+        [
+          1,
+          2,
+          3
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          6,
+          7
+        ]
+      ],
+      "links": [
+        "1->2",
+        "2->3",
+        "4->5",
+        "6->7"
+      ],
+      "positive_first_half": {
+        "baseline": [
+          true,
+          true,
+          false,
+          false
+        ],
+        "control": [
+          true,
+          false,
+          false,
+          true
+        ]
+      },
+      "second_half": "invert first_half",
+      "positive_recovery": [
+        false,
+        false,
+        true,
+        true
+      ],
+      "same_vehicle_same_cycle": {
+        "baseline_max": 0,
+        "control_min": 1
+      },
+      "rust_identical_crossings_through_tick": 800,
+      "downstream_node": 2,
+      "stopped_speed_eps": 0.5,
+      "cycle_length_ticks": 400,
+      "cycle_count": 9,
+      "recovery_cycles": [
+        5,
+        6,
+        7
+      ],
+      "recovery_horizon_ticks": [
+        2001,
+        3200
+      ],
+      "connector_lag_ticks": 50,
+      "min_clear_ticks": {
+        "1->2": 50,
+        "2->3": 150,
+        "4->5": 50,
+        "6->7": 50
+      },
+      "link_service": {
+        "1->2": {
+          "approach_edge": 1,
+          "node": 1,
+          "phase": 1
+        },
+        "2->3": {
+          "approach_edge": 2,
+          "node": 2,
+          "phase": 1
+        },
+        "4->5": {
+          "approach_edge": 4,
+          "node": 1,
+          "phase": 2
+        },
+        "6->7": {
+          "approach_edge": 6,
+          "node": 2,
+          "phase": 2
+        }
+      },
+      "recovery_demand_link": "6->7",
+      "min_java_repeats_with_recovery_demand": 1,
+      "legacy_recovery_window_ticks": [
+        2251,
+        2400
+      ]
+    },
+    "required_checks": [
+      "static",
+      "rust_repro",
+      "rust_complete",
+      "rust_baseline_routes",
+      "rust_baseline_clock",
+      "rust_baseline_events",
+      "rust_baseline_progression",
+      "rust_baseline_recovery_service",
+      "rust_baseline_recovery_phase",
+      "rust_control_routes",
+      "rust_control_clock",
+      "rust_control_events",
+      "rust_control_progression",
+      "rust_control_recovery_service",
+      "rust_control_recovery_phase",
+      "rust_offset10_routes",
+      "rust_offset10_clock",
+      "rust_offset10_events",
+      "rust_offset10_recovery_service",
+      "rust_offset10_recovery_phase",
+      "rust_pre_unchanged",
+      "java_complete",
+      "java_baseline_routes",
+      "java_baseline_clock",
+      "java_baseline_events",
+      "java_baseline_progression",
+      "java_baseline_recovery_service",
+      "java_baseline_recovery_phase",
+      "java_control_routes",
+      "java_control_clock",
+      "java_control_events",
+      "java_control_progression",
+      "java_control_recovery_service",
+      "java_control_recovery_phase",
+      "java_offset10_routes",
+      "java_offset10_clock",
+      "java_offset10_events",
+      "java_offset10_recovery_service",
+      "java_offset10_recovery_phase",
+      "java_recovery_demand_observed"
+    ],
+    "decision": {
+      "all_pass": "supported",
+      "mixed_java": "inconclusive",
+      "rust_fails_or_no_java_pass": "not_supported",
+      "invalid_priority": true
+    },
+    "integrity_checks": [
+      "input_fingerprints",
+      "session_matrix",
+      "observation_coverage",
+      "event_receipts",
+      "vehicle_ledger"
+    ]
+  },
+  "tool": "tools/signal_corridor_validation_v7.py",
+  "source_sha256_lf": {
+    "tools/signal_corridor_validation_v7.py": "9327a87eedd3b6c5237e716eeb3391b313fd1307c8b374ea4807f3358d48ceab",
+    "tools/signal_corridor_validation.py": "7381439d5b572ac55f4f188c4e773baa4288f6c2023ca6441bf8d6e76a0d2571",
+    "tools/multi_io_validation.py": "dbd705e833a99690a07342d15974b832d1e554388679be3cab1aaea697e3d573",
+    "tools/orig_socket_traj.py": "247eb54ced61483b320bf00e5abfcee4469c92bb58f74e42da130bd74a7fb39e",
+    "tools/_spawn.py": "3be8e0271c565b10c2da8f76c55b7505761a8049bb2497f0e7f95f5fb0bc2969",
+    "benchmarks/experiments/protocol.py": "4290a819199a87a4b2f5c181e64fa3f16bbd6ae0b333a9b52522dd59d8fd905f",
+    "benchmarks/experiments/server.py": "fac6e53a719ed5d6a5d5be863a38a9db45aec882005a0410014a894483ca0dfc",
+    "benchmarks/experiments/hidden_desktop.py": "0464246d81eee4ee790c21bf55f8bceb8e6af718249617c00a8041a30dcb6139"
+  },
+  "design_basis": "research/remaining-tech-debt-plans-2026-12-30.md",
+  "observation_requirements": {
+    "corridor_cycles": true,
+    "cycle_count": 9,
+    "links": [
+      "1->2",
+      "2->3",
+      "4->5",
+      "6->7"
+    ]
+  }
+}

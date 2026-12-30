@@ -32,6 +32,7 @@ def research_files(root: Path) -> list[str]:
         "tools/orig_socket_traj.py",
         "tools/make_port_variants.py",
         "tools/multi_io_validation.py",
+        "tools/multi_io_validation_v6.py",
         "tools/consecutive_merge_diverge_validation.py",
         "tools/bottleneck_lane_validation.py",
         "tools/signal_intersection_validation.py",
@@ -40,6 +41,7 @@ def research_files(root: Path) -> list[str]:
         "tools/signal_intersection_v4_validation.py",
         "tools/signal_intersection_v5_validation.py",
         "tools/signal_corridor_validation.py",
+        "tools/signal_corridor_validation_v7.py",
         "benchmarks/vsl/dashboard.html",
         "benchmarks/vsl/plan_defaults.json",
         "benchmarks/vsl/scenarios/catalog.json",
@@ -51,7 +53,7 @@ def research_files(root: Path) -> list[str]:
                  for version in ("", "_v2", "_v3", "_v4"))
     files.extend(
         f"benchmarks/model_validation/synthetic/{version}/{name}"
-        for version in ("v1", "v2", "v3", "v4", "v5")
+        for version in ("v1", "v2", "v3", "v4", "v5", "v6", "v7")
         for name in ("__init__.py", "check.py", "PLAN.md")
     )
     files.extend(
@@ -61,6 +63,8 @@ def research_files(root: Path) -> list[str]:
     )
     files.extend(f"benchmarks/model_validation/synthetic/{version}/profiles/signalized_intersection.json"
                  for version in ("v2", "v3", "v4", "v5"))
+    files.append("benchmarks/model_validation/synthetic/v6/profiles/multi_entry_exit_highway.json")
+    files.append("benchmarks/model_validation/synthetic/v7/profiles/signal_corridor.json")
     files.extend(f"benchmarks/model_validation/synthetic/matrix/{name}"
                  for name in ("__init__.py", "evidence.py", "run.py", "PLAN.md"))
     files.extend(f"benchmarks/experiments/{module}.py" for module in (
