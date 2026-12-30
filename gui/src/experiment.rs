@@ -1324,22 +1324,25 @@ fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
             failure: None,
         };
     }
-    if pause_marker(&path).is_file() {
-        return AttemptSummary {
-            attempt,
-            path,
-            state: ExperimentState::Paused,
-            detail: "已暂停（保留当前 attempt 与已完成任务，可继续）".to_string(),
-            progress,
-            failure: None,
-        };
-    }
+    // 取消优先于暂停：`cancel()`/`pause()` 都不改 live 状态，两按钮存在一个 40 ms 的
+    // 同时可点窗口（runner 每 40 ms 才消费命令），可能同时落两个标记。取消是更终态的动作，
+    // 历史必须以它为准，否则 live「已取消」而历史「已暂停」——本票要消除的正是这种相反结论。
     if cancel_marker(&path).is_file() {
         return AttemptSummary {
             attempt,
             path,
             state: ExperimentState::Cancelled,
             detail: "已取消（保留现场；可继续或重试）".to_string(),
+            progress,
+            failure: None,
+        };
+    }
+    if pause_marker(&path).is_file() {
+        return AttemptSummary {
+            attempt,
+            path,
+            state: ExperimentState::Paused,
+            detail: "已暂停（保留当前 attempt 与已完成任务，可继续）".to_string(),
             progress,
             failure: None,
         };

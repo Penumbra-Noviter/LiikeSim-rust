@@ -10707,42 +10707,76 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
     }
 
-    /// 引用面清单与表族声明必须同集合：新增一个 `ctx: [routes]` 表族而忘了登记
-    /// `ROUTE_REF_SURFACES` 时，`BlockOnDependents` 会漏报、`Cascade` 会留下孤儿行。
+    /// 引用面清单与表族声明必须同集合（tag + section + outer 三元组）。
     ///
-    /// 解析 `table_family.rs` 源码里的 `tag:` 与 `ctx: [routes…]`（`staticCarRoutes` 由
-    /// `carRoute` 一族成对处理，故在表侧补上；连接器三节不是表族、另行声明）。
+    /// 按 `declare_table_family!` 调用切块解析（不依赖换行/缩进，单行声明也认），
+    /// 逐项比对 `ROUTE_REF_SURFACES` 的 section/outer——只比 tag 抓不到 section 拼错
+    /// 或 `outer` 漏写（那会让级联删除成空操作）。`staticCarRoutes` 由 `carRoute`
+    /// 一族成对处理，故在表侧不出行、在声明侧登记为豁免。
     #[test]
     fn route_reference_surfaces_cover_every_route_ctx_family() {
-        let mut declared: Vec<String> = Vec::new();
-        let mut pending_tag: Option<String> = None;
-        for line in include_str!("network_edit/table_family.rs").lines() {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("tag: \"") {
-                if let Some(end) = rest.find('"') {
-                    pending_tag = Some(rest[..end].to_string());
-                }
-            }
-            if trimmed.starts_with("ctx: [") && trimmed.contains("routes") {
-                if let Some(tag) = pending_tag.take() {
-                    declared.push(tag);
-                }
-            }
+        fn field_quoted<'a>(chunk: &'a str, field: &str) -> Option<&'a str> {
+            let start = chunk.find(field)? + field.len();
+            let rest = chunk[start..].trim_start();
+            let rest = rest.strip_prefix('"')?;
+            Some(&rest[..rest.find('"')?])
         }
-        let mut surfaces: Vec<String> = ROUTE_REF_SURFACES
+        let source = include_str!("network_edit/table_family.rs");
+        let mut declared: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+        for chunk in source.split("declare_table_family!").skip(1) {
+            let Some(tag) = field_quoted(chunk, "tag:") else { continue };
+            let Some(ctx_at) = chunk.find("ctx:") else { continue };
+            let ctx_rest = &chunk[ctx_at + 4..];
+            let Some(open) = ctx_rest.find('[') else { continue };
+            let Some(close) = ctx_rest[open..].find(']').map(|i| i + open) else { continue };
+            let ctx = &ctx_rest[open + 1..close];
+            if !ctx.split(',').any(|item| item.trim() == "routes") {
+                continue;
+            }
+            let (section, outer) = if let Some(section) = field_quoted(chunk, "section_last_valid(") {
+                (Some(section.to_string()), None)
+            } else if let Some(section) = field_quoted(chunk, "section(") {
+                let after = &chunk[chunk.find("section(").unwrap()..];
+                let outer = after
+                    .find(" under ")
+                    .and_then(|i| field_quoted(&after[i..], " under "))
+                    .map(str::to_string);
+                (Some(section.to_string()), outer)
+            } else {
+                (None, None)
+            };
+            declared.push((tag.to_string(), section, outer));
+        }
+        let mut surfaces: Vec<(String, Option<String>, Option<String>)> = ROUTE_REF_SURFACES
             .iter()
             .filter(|surface| surface.kind != RouteRefKind::Connector)
-            .map(|surface| surface.tag.to_string())
+            .map(|surface| {
+                (
+                    surface.tag.to_string(),
+                    Some(surface.section.to_string()),
+                    surface.outer.map(str::to_string),
+                )
+            })
             .collect();
-        surfaces.push("staticCarRoutes".to_string());
-        declared.sort();
-        declared.dedup();
+        // `staticCarRoutes`：声明侧有、表侧由 `carRoute` 成对覆盖。
+        let mut declared_tags: Vec<String> =
+            declared.iter().map(|(tag, _, _)| tag.clone()).collect();
+        declared_tags.retain(|tag| tag != "staticCarRoutes");
+        declared_tags.sort();
+        let mut surface_tags: Vec<String> =
+            surfaces.iter().map(|(tag, _, _)| tag.clone()).collect();
+        surface_tags.sort();
+        assert_eq!(surface_tags, declared_tags, "ROUTE_REF_SURFACES 与 ctx: [routes] 家族不同集合");
+
+        // 三元组逐项一致（section/outer 写错会让拒绝报告与级联删除落空）。
         surfaces.sort();
-        surfaces.dedup();
-        assert_eq!(
-            surfaces, declared,
-            "ROUTE_REF_SURFACES 与 table_family 的 ctx: [routes] 集合不一致"
-        );
+        declared.sort();
+        for surface in &surfaces {
+            let Some(declaration) = declared.iter().find(|(tag, _, _)| tag == &surface.0) else {
+                panic!("{} 在表族声明里找不到", surface.0);
+            };
+            assert_eq!(surface, declaration, "{} 的 section/outer 与表族声明不一致", surface.0);
+        }
     }
 
     #[test]

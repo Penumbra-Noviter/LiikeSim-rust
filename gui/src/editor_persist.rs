@@ -208,13 +208,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
         assert!(!dir.join("nested").join("data.json.tmp").exists(), "成功不留 .tmp");
 
-        // 目标路径的父级是文件 ⇒ 建目录失败，且不得留下临时文件。
+        // 建目录失败（父级是文件）：此时临时文件尚未创建。
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, "x").unwrap();
         let bad = blocker.join("data.json");
         let err = write_atomic(&bad, "{}").unwrap_err();
         assert!(err.contains("创建目录"), "{err}");
         assert!(!blocker.join("data.json.tmp").exists());
+
+        // 真实的 rename 失败：目标路径是已存在目录 ⇒ 临时文件已写成，必须被清理。
+        // （可失败性：删掉 rename 分支的 `remove_file(&tmp)` ⇒ 本断言红。）
+        let occupied = dir.join("occupied");
+        std::fs::create_dir_all(&occupied).unwrap();
+        let err = write_atomic(&occupied, "{}").unwrap_err();
+        assert!(err.contains("替换"), "{err}");
+        assert!(
+            !dir.join("occupied.tmp").exists(),
+            "rename 失败后必须清理临时文件"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -873,6 +873,13 @@
         assert_eq!(history[0].state, ExperimentState::Cancelled, "{history:?}");
         assert_eq!(history[0].detail, "已取消（保留现场；可继续或重试）");
 
+        // 取消与暂停标记共存（两按钮 40 ms 同时可点窗口）⇒ 历史必须以取消为准。
+        fs::write(dir.join("paused.marker"), "用户暂停
+").unwrap();
+        let history = scan_attempts(&tmp);
+        assert_eq!(history[0].state, ExperimentState::Cancelled, "取消优先于暂停");
+        let _ = fs::remove_file(dir.join("paused.marker"));
+
         // 续跑开始清除取消标记：完成后历史不得再显示 Cancelled。
         fs::create_dir_all(dir.join("data")).unwrap();
         fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
