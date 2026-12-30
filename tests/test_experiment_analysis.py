@@ -198,6 +198,9 @@ class TestV2Revision(TestCase):
         self.assertEqual(rep["comparable_fields"], ["vehicle_injection_count", "vehicle_exit_count", "vehicle_conservation", "mean_vehicles_in_network", "time_weighted_mean_speed_ms", "mean_network_edge_travel_time_s"])
         self.assertNotIn("zone_mean_speed_ms", rep["comparable_fields"]); self.assertIn("zone_mean_speed_ms", rep["incomparable_fields"]); self.assertEqual(rep["derived_fields"], ["zone_mean_speed_ms"])
         sec = rep["fields"]["secondary"][0]; self.assertEqual((sec["id"], sec["category"], sec["in_verdict"]), ("zone_mean_speed_ms", "secondary", False)); self.assertIn("1.0 s 网格", sec["formula"]); self.assertIn("派生/次要指标", rp.render_markdown(rep))
+        # 运行记录条目与报告契约行同一来源：类别/契约 id/网格都必须一致（旧实现给 primary + 0.1 s 文案）。
+        self.assertEqual((zone["category"], zone["contract_id"]), ("secondary", "time_weighted_mean_speed_ms"), zone)
+        self.assertIn("11..31 step 10", zone["formula"]); self.assertNotEqual(zone["category"], "primary")
     def test_real_v2_gates_truncation_and_tamper(self) -> None:
         data = json.loads((ROOT / _V2_PATH).read_text(encoding="utf-8")); profile = pf.profile_from_preregistration(data, repo_root=ROOT); runs = _v2_runs(profile, data); fp = {"preregistration_sha256": _sha(data)}
         res = an.analyze_matrix(runs, profile, preregistration=data, fingerprints=fp)

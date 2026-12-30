@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict
-from .profile import ExperimentProfile, metric_contract
+from .profile import ExperimentProfile, contract_formula, metric_contract
 
 __all__ = [
     "GateInputsData",
@@ -104,17 +104,28 @@ def _entry(mid: str, value: Any, status: str = "ok", reason: str | None = None, 
 
 
 def _derived(
-    base: str, mid: str, value: Any, status: str = "ok", reason: str | None = None, **extra: Any
+    base: str, mid: str, value: Any, status: str = "ok", reason: str | None = None,
+    obs_end: int = 0, **extra: Any
 ) -> dict[str, Any]:
-    """由契约指标分层导出的条目（沿用 base 类别/来源）。"""
-    row = _CONTRACT[base]
+    """由契约指标分层导出的条目：类别/公式/来源取该派生指标自己的契约行（缺省沿用 base）。
+
+    旧实现固定继承 base 的 `primary` 类别与 base 公式：运行记录里 `zone_mean_speed_ms`
+    被标成 primary、公式还描述的是 0.1 s 全样本口径，而报告契约行同时把它标成 secondary——
+    同一指标两份元数据。现在契约表是唯一来源。
+    """
+    own = _CONTRACT.get(mid)
+    row = own or _CONTRACT[base]
     out = {
         "id": mid,
         "category": row["category"],
-        "contract_id": base,
+        "contract_id": row.get("derived_from", base),
         "value": value,
         "status": status,
-        "formula": f"由 {base} 分层导出：" + row["formula"],
+        "formula": (
+            contract_formula(row, obs_end)
+            if own
+            else f"由 {base} 分层导出：" + row["formula"]
+        ),
         "source": row["source"],
     }
     if reason:
@@ -491,6 +502,7 @@ def compute_run_metrics(record: Any, profile: ExperimentProfile, *, demand_spec:
         zone_grid_speed,
         "ok" if zone_grid_speed is not None else "unavailable",
         stats_reason or ("控制区 1.0 s 网格样本数为 0" if zone_grid_speed is None else None),
+        obs_end=obs_end,
         zone_samples=len(zone_grid_items) if stats_ok else 0,
         grid_ticks=f"11..{obs_end} step 10",
         grid_applied=grid_applied,

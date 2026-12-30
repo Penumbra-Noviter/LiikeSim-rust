@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from .profile import (
+    contract_formula,
     ExperimentProfile,
     canonical_sha256 as _canonical_sha256,
     metric_contract,
@@ -31,31 +32,24 @@ def _json_safe(value: Any) -> Any:
 
 
 def _contract_rows(profile: ExperimentProfile) -> list[dict[str, Any]]:
-    """返回指标契约行（含派生 zone_mean_speed_ms，归 secondary/不可比），带类别/公式/是否进入裁决。"""
-    rows = [
-        {
-            "id": mid,
-            "category": row["category"],
-            "direction": row["direction"],
-            "formula": row["formula"],
-            "source": row["source"],
-            "in_verdict": bool(row.get("in_verdict")),
-            "derived_from": None,
-        }
-        for mid, row in metric_contract().items()
-    ]
-    if not any(r["id"] == "zone_mean_speed_ms" for r in rows):
-        obs_end = int(profile.timing.observation_end_tick)
-        base = next((r for r in rows if r["id"] == "time_weighted_mean_speed_ms"), None)
+    """返回指标契约行（含派生 `zone_mean_speed_ms` 的 secondary/不可比声明）。
+
+    派生指标的类别/公式/来源都在 `metric_contract()` 里（单一来源）；本函数只做字段投影与
+    `{obs_end}` 代入（让报告写出本次实际使用的网格），不再按版本另造一行——那会让运行记录
+    与报告对同一指标给出不同类别。
+    """
+    obs_end = int(profile.timing.observation_end_tick)
+    rows = []
+    for mid, row in metric_contract().items():
         rows.append(
             {
-                "id": "zone_mean_speed_ms",
-                "category": "secondary",
-                "direction": "higher",
-                "formula": f"预注册 1.0 s 网格 ticks 11..{obs_end} step 10 的控制区非连接器样本均速 Σspeed/Σcounts（zone 谓词按 profile.network.vsl_zone）；与 dev_prestudy_v2.json 的 0.1 s 口径不同；不进入裁决",
-                "source": base["source"] if base else "protocol",
-                "in_verdict": False,
-                "derived_from": "time_weighted_mean_speed_ms",
+                "id": mid,
+                "category": row["category"],
+                "direction": row["direction"],
+                "formula": contract_formula(row, obs_end),
+                "source": row["source"],
+                "in_verdict": bool(row.get("in_verdict")),
+                "derived_from": row.get("derived_from"),
             }
         )
     return rows

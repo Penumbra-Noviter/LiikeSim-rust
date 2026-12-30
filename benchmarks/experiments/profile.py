@@ -9,10 +9,10 @@ from .demand import DemandError, decode_network_bytes, sha256_hex
 __all__ = [
     "Arm", "DemandInput", "ExperimentProfile", "METRIC_CATEGORIES", "NetworkProfile",
     "ProfileError", "RunsSpec", "TimingProfile", "VslZone", "canonical_sha256",
-    "demand_end_policy", "file_sha256", "load_profile", "metric_contract",
+    "contract_formula", "demand_end_policy", "file_sha256", "load_profile", "metric_contract",
     "profile_from_preregistration", "profile_payload", "timing_payload",
 ]
-METRIC_CATEGORIES = ("primary", "proxy", "rust_only")
+METRIC_CATEGORIES = ("primary", "proxy", "rust_only", "secondary")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _DEFAULT_STOP_THRESHOLD_MS = 0.1
 _DEFAULT_CONNECTOR_FILTER = "isTransfer == true"
@@ -22,8 +22,12 @@ def _metric(mid: str, category: str, direction: str | None, formula: str, source
     """构造一条指标契约记录；in_verdict 仅主判定为 True。"""
     return {"id": mid, "category": category, "direction": direction, "formula": formula,
             "source": source, "in_verdict": category == "primary"}
+def _derived_metric(mid: str, base: str, formula: str) -> dict[str, Any]:
+    """构造一条派生/次要指标（`secondary`，不进入裁决，声明它由哪条契约指标导出）。"""
+    return {"id": mid, "category": "secondary", "direction": "higher", "formula": formula,
+            "source": "protocol", "in_verdict": False, "derived_from": base}
 def metric_contract() -> dict[str, dict[str, Any]]:
-    """返回指标契约深拷贝：覆盖路线图 §3 主判定/采样代理/Rust-only 诊断（含公式与来源）。"""
+    """返回指标契约深拷贝：覆盖主判定 / 采样代理 / Rust-only 诊断 / 派生次要（含公式与来源）。"""
     rows = [
         _metric("vehicle_injection_count", "primary", None, "观测期注入车辆唯一 ID 计数（0.1 s getAllVehiclesInfo 采样去重）", "protocol"),
         _metric("vehicle_exit_count", "primary", None, "观测期出口路段离网车数（timeExitVehicleTravelTimeList 记录数）", "protocol"),
@@ -39,10 +43,24 @@ def metric_contract() -> dict[str, dict[str, Any]]:
         _metric("internal_queue", "rust_only", "lower", "Rust SimStats 内部 queue_stat（不跨引擎）", "rust_internal"),
         _metric("lc_start_counts", "rust_only", None, "Rust SimStats lc_start_* 换道开始计数（不等于采样换道）", "rust_internal"),
         _metric("vsl_latch", "rust_only", None, "Rust vsl_trace latched 状态与 apply/clear 诊断（Java 无对应读面）", "rust_internal"),
+        _derived_metric(
+            "zone_mean_speed_ms",
+            "time_weighted_mean_speed_ms",
+            "预注册 1.0 s 网格 ticks 11..{obs_end} step 10 的控制区非连接器样本均速 Σspeed/Σcounts"
+            "（zone 谓词按 profile.network.vsl_zone）；与 dev_prestudy_v2.json 的 0.1 s 口径不同；不进入裁决",
+        ),
     ]
     contract = {row["id"]: row for row in rows}
     if len(contract) != len(rows): raise ValueError("metric_contract 存在重复 id")
     return copy.deepcopy(contract)
+def contract_formula(row: Mapping[str, Any], obs_end: int) -> str:
+    """渲染一条契约公式：派生行替换 `{obs_end}`，其余原样返回。
+
+    派生行的公式是模板（观测末 tick 随 profile 变化），代入只允许走这里——运行记录
+    (`metrics._derived`) 与报告 (`report._contract_rows`) 调用同一函数，禁止各自 `.format`。
+    """
+    formula = str(row["formula"])
+    return formula.format(obs_end=obs_end) if row.get("derived_from") else formula
 @dataclass(frozen=True)
 class DemandInput:
     """一条 carInput 需求定义的规范化视图。"""

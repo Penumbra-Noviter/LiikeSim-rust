@@ -277,6 +277,19 @@ class TestZoneMetricsAndDemand(TestCase):
                         <= groups["rust_only"])
         contract["queue_length"]["formula"] = "mutated"
         self.assertNotEqual(pf.metric_contract()["queue_length"]["formula"], "mutated")
+    def test_derived_metric_row_is_secondary_with_whitelisted_template(self) -> None:
+        contract = pf.metric_contract()
+        row = contract["zone_mean_speed_ms"]
+        self.assertEqual(row["category"], "secondary")
+        self.assertFalse(row["in_verdict"])
+        self.assertIn(row["derived_from"], contract)
+        self.assertIn("11..1234 step 10", pf.contract_formula(row, 1234))
+        import re as _re
+        self.assertEqual(_re.findall(r"\{([^{}]*)\}", row["formula"]), ["obs_end"], "派生公式只允许 {obs_end} 占位")
+        # 非派生行原样返回，不做 format（防止未来公式里的字面花括号被误渲染）。
+        plain = contract["queue_length"]
+        self.assertEqual(pf.contract_formula(plain, 1234), plain["formula"])
+
     def test_decode_encode_and_scaled_volume(self) -> None:
         raw = CANONICAL.read_bytes(); decoded = dm.decode_network_bytes(raw)
         self.assertTrue(decoded.startswith("<?xml")); self.assertEqual(dm.encode_network_bytes(decoded), raw)
