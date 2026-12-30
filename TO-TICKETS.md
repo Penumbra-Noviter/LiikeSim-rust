@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1219 | `signalized_intersection` v3 高需求预注册、Rust-only smoke 与 formal 矩阵 | 🔄 进行中 | ADR-46 | 模型验证 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -25,6 +24,7 @@
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
 | 337 | T-1218 | [`signalized_intersection` v2 预注册、Rust-only 预研与 formal 矩阵（supported）](benchmarks/model_validation/synthetic/v2/PLAN.md) | — |
+| 338 | T-1219 | [`signalized_intersection` v3 高需求预注册、Rust-only smoke 与 formal 矩阵（supported）](benchmarks/model_validation/synthetic/v3/PLAN.md) | — |
 | 336 | T-1217 | [五类合成路网矩阵中断后无最终 manifest 时支持 `--resume`](benchmarks/model_validation/synthetic/matrix/run.py) | — |
 | 335 | T-1216 | [五类合成路网正式矩阵运行与结果报告（Rust + Java r1..r3，总体 invalid）](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) | — |
 | 334 | T-1215 | [五类合成路网矩阵契约与防篡改测试及结果清单归档](benchmarks/model_validation/synthetic/matrix/SMOKE_RUST_REPORT.md) | — |

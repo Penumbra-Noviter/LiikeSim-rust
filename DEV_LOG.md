@@ -1,5 +1,13 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 338（2026-12-30）—— `signalized_intersection` v3 高需求 formal（T-1219）
+
+在 v1/v2 资产只读的前提下，新增独立高需求网络 `networks/signalized_intersection_high_demand.xml`，仅将两个进口 `carInput.volume` 从 30 提高到 45。新增 v3 profile、校验器、evaluator、ADR-46 和矩阵版本标识，沿用 v2 的 420 s 时长、t=100/200 s `setPhaseState` 事件、双控制前窗口、`r1..r5` Java 重复、`require_empty` 和全部结构/控制方向门禁。
+
+Rust-only smoke 通过，baseline/control 均为 99/99/0，OD 为 1→2=48、3→4=51，控制窗东西穿越 8→0，东西均速 15.9394→4.4248 m/s，控制臂静止样本 746，南北穿越 8→8，恢复窗东西穿越 1。随后完成 12 会话 formal（Rust 2 + Java 10），Java 五次重复全部通过，baseline 进入量 87–97、control 进入量 62–87，所有会话期末清空，`overall_verdict=supported`。
+
+`python -m benchmarks.model_validation.synthetic.matrix.run --verify runs/synthetic_v3_formal` 通过，封签、输入前后一致、五项完整性和逐重复重算一致。结论只适用于高需求 canonical 网络与冻结时序，不声称两引擎数值等价或外推 highM 七项轨迹验收带。
+
 ## 批次 337（2026-12-30）—— `signalized_intersection` v2 预研与 formal（T-1218）
 
 在保持 v1 profile、网络、工具和报告只读的前提下，新增独立 `benchmarks/model_validation/synthetic/v2/`。v2 只修订观察设计：时长 300→420 s，控制事件 60/150→100/200 s，控制前增加两组红停绿行窗口，Java 独立重复 `r1..r3`→`r1..r5`；路网需求、20 s 信号周期、控制方向阈值和五项完整性不变。矩阵执行器新增 `--version v2`，v1 默认命令与历史清单兼容。

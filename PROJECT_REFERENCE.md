@@ -404,7 +404,7 @@ GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.js
 
 ### 5.18 `signalized_intersection` v3 需求强度预注册（T-1219）
 
-v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进口的 `carInput.volume` 从 30 提高到 45，保持 v2 的 420 s 时长、t=100/200 s 信号控制、双组控制前窗口、`r1..r5` 独立重复和全部结构/控制方向门禁。Rust-only 预研生成 99 辆车且 420 s 内清空，控制窗东西穿越 8→0、均速 15.9394→4.4248 m/s。v1/v2 资产保持只读，v3 先跑 Rust-only smoke，再决定 Java formal。详见 [v3 计划](benchmarks/model_validation/synthetic/v3/PLAN.md)、[v3 研究发现](research/signalized-intersection-v3-findings.md) 与 [ADR-46](reference/adr.md#adr-46)。
+v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进口的 `carInput.volume` 从 30 提高到 45，保持 v2 的 420 s 时长、t=100/200 s 信号控制、双组控制前窗口、`r1..r5` 独立重复和全部结构/控制方向门禁。Rust-only smoke 与 12 会话 formal 均通过，所有会话期末清空，Java 五次重复全部通过，判定为 `supported`。v1/v2 资产保持只读。详见 [v3 计划](benchmarks/model_validation/synthetic/v3/PLAN.md)、[v3 研究发现](research/signalized-intersection-v3-findings.md)、[SMOKE_V3_REPORT](benchmarks/model_validation/synthetic/matrix/SMOKE_V3_REPORT.md)、[FORMAL_V3_REPORT](benchmarks/model_validation/synthetic/matrix/FORMAL_V3_REPORT.md) 与 [ADR-46](reference/adr.md#adr-46)。
 
 ## 6. 决策记录（ADR 摘要）
 

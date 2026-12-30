@@ -263,7 +263,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
     synthetic/v1/        0.7.0 五类合成路网独立 profile、计划与离线校验
     synthetic/v2/        0.7.0 signalized_intersection v2 独立预注册、校验器与观察窗 evaluator
     synthetic/v3/        0.7.0 signalized_intersection v3 高需求独立预注册、校验器与计划
-    synthetic/matrix/    0.7.0 基于只读 v1 profile 的正式矩阵执行器、Rust-only smoke 与 formal 结果清单
+    synthetic/matrix/    0.7.0 基于只读 v1 profile 与独立 v2/v3 profile 的正式矩阵执行器、Rust-only smoke 与 formal 结果清单
     RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
     RAMP_CROSS_ENGINE_REPORT.md     v2 正式报告（T-1145；verdict=invalid）
     RAMP_CROSS_ENGINE_REPORT_V3.md  v3 正式报告（T-1147；verdict=partial）

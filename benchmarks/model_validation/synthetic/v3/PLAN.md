@@ -1,6 +1,6 @@
 # `signalized_intersection` 合成路网预注册 v3
 
-- 状态：**Rust-only smoke 待运行**
+- 状态：**formal 已运行，`supported`**
 - 机器校验：`python benchmarks/model_validation/synthetic/v3/check.py --check`
 - 版本基线：当前 HEAD（v1/v2 保持只读）
 - 关联决策：ADR-46 / T-1219
@@ -30,17 +30,12 @@ v2 只覆盖两个进口各 `volume=30` 的均衡需求。v3 只提高两个进�
 
 ## 运行契约
 
-先运行 Rust-only smoke：
+Rust-only smoke 已通过，随后完成 12 会话 formal（Rust 2 + Java 10）。结果清单见 [SMOKE_V3_REPORT.md](../matrix/SMOKE_V3_REPORT.md) 与 [FORMAL_V3_REPORT.md](../matrix/FORMAL_V3_REPORT.md)。
+
+复核命令：
 
 ```text
-python -m benchmarks.model_validation.synthetic.matrix.run --mode smoke --version v3 --profile signalized_intersection --out runs/synthetic_v3_rust_smoke
 python -m benchmarks.model_validation.synthetic.matrix.run --verify runs/synthetic_v3_rust_smoke
-```
-
-只有 smoke 的静态、`traj_diag`、两臂行为和完整性全部通过，才运行显式确认的 Java formal：
-
-```text
-python -m benchmarks.model_validation.synthetic.matrix.run --mode formal --version v3 --profile signalized_intersection --confirm-formal --out runs/synthetic_v3_formal --java "D:\\Desktop\\ai-course\\jre\\bin\\java.exe"
 python -m benchmarks.model_validation.synthetic.matrix.run --verify runs/synthetic_v3_formal
 ```
 

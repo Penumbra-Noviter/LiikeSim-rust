@@ -28,6 +28,8 @@
 | `tools/signal_corridor_validation.py` | 双路口协调控制、逐车穿越配对与非零 XML 偏移对照 | §7.7 |
 
 | `benchmarks/model_validation/synthetic/v1/check.py` | 0.7.0 五类合成路网预注册离线校验。按独立 profile 检查 canonical 双哈希、拓扑/需求、源文件指纹、偏移派生网和重复键，不启动仿真，不签发正式结果 | 模型验证 |
+| `benchmarks/model_validation/synthetic/v2/check.py` | 0.7.0 `signalized_intersection` v2 独立 profile 离线校验与重复判定 | 模型验证 |
+| `benchmarks/model_validation/synthetic/v3/check.py` | 0.7.0 `signalized_intersection` v3 高需求独立 profile 离线校验与重复判定 | 模型验证 |
 | `benchmarks/model_validation/synthetic/matrix/run.py` | 0.7.0 五类合成路网正式矩阵执行器（保持 `v1/` 只读）。`--mode smoke` 仅跑 Rust 并输出密封证据与结果清单；`--mode formal --confirm-formal` 经显式授权后运行 Rust + Java `r1..r3`（端口 7000）；`--verify` 离线复核封签、五项完整性与重算判定 | 模型验证 |
 
 ### V0.4.0 实验入口（非 `tools/` 顶层脚本，不计入工具数）

@@ -1,7 +1,7 @@
 """0.7.0 五类合成路网正式矩阵执行器 CLI（保持 v1 预注册只读）。
 
 三种模式：``--mode smoke``（仅 Rust，绝不启动 Java）、``--mode formal --confirm-formal``
-（Rust + Java ``r1..r3`` 正式矩阵，需显式授权）、``--verify <dir>``（纯离线复核封签与判定）。
+（Rust + Java 正式矩阵，需显式授权）、``--verify <dir>``（纯离线复核封签与判定）。
 """
 from __future__ import annotations
 
