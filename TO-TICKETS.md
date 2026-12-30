@@ -13,6 +13,12 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
+| T-1260 | [控制区派生指标的类别与公式收进 `metric_contract`](research/architecture-review-2026-12-31.md) | 🔄 实现完成待提交（批次 351） | 架构审查 2026-12-31（P6） | 实验契约 |
+| T-1265 | [kickoff 工序门禁：无活跃工单拒绝代码提交（`scripts/kickoff_gate.py`）](research/architecture-review-2026-12-31.md) | 🔄 进行中（批次 351 流程复核） | 批次 351 流程事故 | 治理 |
+| T-1261 | [`benchmarks/vsl/analyze.py` 走 `task_record.read_task`](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（P7） | 实验工具 |
+| T-1262 | [Java/JAR 路径解析收敛到单一实现](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（P5） | 实验工具 |
+| T-1263 | [GUI 最近文件策略单一 owner](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（G5） | GUI |
+| T-1264 | [需求种子校验去重（`valid_demand_seed` → `scenario::valid_seed`）](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（G6） | GUI |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -23,6 +29,16 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 351 | T-1259 | [编辑器打开/保存/恢复收口为单点（G3）](gui/src/road_editor.rs) | 8959087 |
+| 351 | T-1258 | [GUI 原子写盘收拢到 editor_persist 单一实现（G4）](gui/src/editor_persist.rs) | 9acf552 |
+| 351 | T-1257 | [NMV 四属性白名单与投影共用一张表（R5）](src/nmv_runtime.rs) | a9bbcc0 |
+| 351 | T-1256 | [车辆统计属性名与投影合并为同一张表（R4）](src/vehicle_api.rs) | 95b64cb |
+| 351 | T-1255 | [load_profile 走预注册冻结锚点并复用单一默认路径（P3）](benchmarks/experiments/profile.py) | 87be871 |
+| 351 | T-1254 | [路段引用面收敛为单一声明表（R1）](src/network_edit.rs) | 6843ae3 |
+| 351 | T-1253 | [attempt 历史单一读取并落取消终态标记（G2）](gui/src/experiment.rs) | 5494e8e |
+| 351 | T-1252 | [合成路网七版离线校验收敛到共享加载契约（P1）](benchmarks/model_validation/synthetic/contract.py) | 37790d9 |
+| 351 | T-1251 | [结果统计停驶判定改用 halt 单一谓词（R2）](src/result_stats.rs) | 62bc0c0 |
+| 351 | T-1250 | [加载事务按请求身份结算并分离 Reset/加载的 Static（G1）](gui/src/controller.rs) | fec65d0 |
 | 350 | T-1249 | [result_stats 周期桶边界单一迭代器（补零桶与指标桶同源）](src/result_stats.rs) | 7e8b8ef/e10c218 |
 | 350 | T-1248 | [统计契约：GUI t 临界值对齐共享表并新增互校测试](gui/src/stats.rs) | 9c463b0 |
 | 350 | T-1247 | [synthetic matrix 封签生命周期复用 sealed_matrix](benchmarks/model_validation/synthetic/matrix/evidence.py) | f5a5e49 |

@@ -109,14 +109,15 @@
 |------|--------|--------------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、无处置记录台账节、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、无完整批次节、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
 | `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` 副本一致性；扫描面 = 活跃文档显式列举在 `DOCS` + `devlog/*.md` 由 `DocSync.docs()` 目录扫描自动纳入（不递归子目录；`devlog/` 不存在时只扫 `DOCS`，干净克隆不报错）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆 |
-| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（三道门禁）、已知差异编号一致性、文档体量阈值；`--self-test` |
+| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（本文件登记的全部门禁脚本）、已知差异编号一致性、文档体量阈值；`--self-test` |
+| `scripts/kickoff_gate.py --check` | pre-commit | kickoff 工序：暂存区含 `src/`/`gui/src/`/`benchmarks/`/`tools/`/`scripts/`/`tests/` 路径时，`TO-TICKETS.md` 活跃表必须有 🔄 工单（纯文档提交放行；紧急修复用 `LIIKESIM_KICKOFF_SKIP=1`，会打印警告）；`--self-test` 正反例 |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 
 钩子体在 `scripts/pre-commit.sh`（入库，可 review），由 `scripts/install-hooks.bat` 复制到
 `.git/hooks/pre-commit`（**不入库** ⇒ 换机器/重 clone 必须重跑安装器）。手动自测：
 `sh .git/hooks/pre-commit` 应 exit 0；临时跳过用 `git commit --no-verify`（跳过后收尾补跑）。
 
-**能力边界（不得据「门禁全绿」宣称文档健康）**：三道门禁只覆盖机械层——标记数字与抗漂移、登记集合、
+**能力边界（不得据「门禁全绿」宣称文档健康）**：四道门禁只覆盖机械层与工序（含「先建票再提交」）——标记数字与抗漂移、登记集合、
 结构上限与**文档体量阈值**（硬顶阻断 / 滚动阈值提示）、清出状态、**引用存在性**（覆盖面见 `scripts/doc_sync.py` 的 `DocSync.docs()`：`DOCS` + `devlog/*.md` 扫描）、
 **文本卫生**与**符号引用**。**叙述层**缺陷（同一事实双写、ADR 与修订记录脱节、跨文档数字过期、
 `.scratch/` 引用失效、引用存在但内容错误、散文里的「N 条测试」与机械标记不一致）不在覆盖内，

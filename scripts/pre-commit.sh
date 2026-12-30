@@ -1,8 +1,9 @@
 #!/bin/sh
-# 项目 pre-commit 钩子：三道机械检查，失败即拒绝提交（兜底拦截，不是流程的全部）。
+# 项目 pre-commit 钩子：四道机械检查，失败即拒绝提交（兜底拦截，不是流程的全部）。
 # 1) pool_cleanup_check.py —— TO-TICKETS/TECH_DEBT 清出机制（候选区状态 / 活跃表无 ✅❌ / 归档索引）
 # 2) doc_sync.py --check —— CODE_WIKI 机械标记与文件引用（src_size / test_list / 开关 / 工具）+ 文本卫生（无 C0 控制字符/U+FFFD）+ 符号引用（src/x.rs::sym 有定义）
 # 3) doc_standards_check.py —— DOCUMENTATION_STANDARDS 文档登记 / 双向覆盖 / 门禁挂载
+# 4) kickoff_gate.py —— 暂存区含代码路径时，TO-TICKETS 活跃表必须有 🔄 工单（先建票再实现）
 #
 # 由 scripts/install-hooks.bat 复制到 .git/hooks/pre-commit（.git/hooks 不入库，
 # 换机器/重 clone 必须重装）。手动测试：sh .git/hooks/pre-commit
@@ -52,6 +53,14 @@ if ! "$PY" scripts/doc_standards_check.py --check; then
     echo "" >&2
     echo "pre-commit 拦截：DOCUMENTATION_STANDARDS.md 登记或门禁挂载违规。" >&2
     echo "  新增根级 .md 必须登记进「一、文档清单与单一事实来源分配」。" >&2
+    failed=1
+fi
+
+# 检查 4：kickoff 工序（先建票再实现）。纯文档提交放行；紧急修复用 LIIKESIM_KICKOFF_SKIP=1。
+if ! "$PY" scripts/kickoff_gate.py --check; then
+    echo "" >&2
+    echo "pre-commit 拦截：代码改动没有活跃工单（kickoff 工序）。" >&2
+    echo "  处置：在 TO-TICKETS.md 建票并置 🔄（或认领已有票），再提交。" >&2
     failed=1
 fi
 

@@ -19,7 +19,7 @@ pool_cleanup_check（清出机制），DOCUMENTATION_STANDARDS.md 作为「文�
    门禁表引用失效（删除/改名）被拦截。档位自适应：标准档项目（仓库无 `CODE_WIKI.md`）
    不分发 `doc_sync.py`，门禁表引用它时豁免脚本存在性——与 pre-commit.sh 的
    `[ -f CODE_WIKI.md ]` 跳过逻辑同构，模板门禁表可原样复制、无需按档位删行。
-4. **pre-commit 挂载**：`scripts/pre-commit.sh` 必须**实际调用**三道门禁脚本
+4. **pre-commit 挂载**：`scripts/pre-commit.sh` 必须**实际调用**本文件登记的全部门禁脚本
    （pool_cleanup_check / doc_sync / doc_standards_check）——新增门禁忘挂钩被拦截
    （与检查 3 互补：表里写了但钩子没挂）。TD-258 起只认「实际调用 token」：逐行 shlex
    切词（剥注释、引号整句成一个 token），解释器 token 后跟脚本名 / 行首直接可执行才算；
@@ -53,7 +53,7 @@ __all__ = ["REQUIRED_HOOKS", "check_standards", "main"]
 STANDARDS_FILE = "DOCUMENTATION_STANDARDS.md"
 PRE_COMMIT = "scripts/pre-commit.sh"
 # 应挂载的门禁脚本文件名（防新增门禁忘挂钩；与 pre-commit.sh 实际调用强校验）
-REQUIRED_HOOKS = ("pool_cleanup_check.py", "doc_sync.py", "doc_standards_check.py")
+REQUIRED_HOOKS = ("pool_cleanup_check.py", "doc_sync.py", "doc_standards_check.py", "kickoff_gate.py")
 # 文档清单表（一、）与门禁表（四、）节标题
 TABLE_SECTION = "## 一、文档清单与单一事实来源分配"
 GATE_SECTION = "## 四、机械门禁"
@@ -419,15 +419,17 @@ def _hook_self_test() -> int:
     # 端到端：把片段落成临时 scripts/pre-commit.sh 跑 _check_precommit_hooks（防「自检测的是
     # helper、真正调用方却改回子串判」的脱节——b197 假绿就是子串判的 _check_precommit_hooks）。
     e2e_cases = [
-        ("三道全挂 ⇒ 无违规",
+        ("四道全挂 ⇒ 无违规",
          'if ! "$PY" scripts/pool_cleanup_check.py --check; then\n  failed=1\nfi\n'
          'if ! "$PY" scripts/doc_sync.py --check; then\n  failed=1\nfi\n'
-         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n', []),
+         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n'
+         'if ! "$PY" scripts/kickoff_gate.py --check; then\n  failed=1\nfi\n', []),
         ("删 doc_sync 实际调用只留 echo 提示语 ⇒ 点名 doc_sync",
          'if ! "$PY" scripts/pool_cleanup_check.py --check; then\n  failed=1\nfi\n'
          'if false; then\n'
          '  echo "  标记漂移 ⇒ $PY scripts/doc_sync.py --write 后重新 add。" >&2\nfi\n'
-         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n', ["doc_sync.py"]),
+         'if ! "$PY" scripts/doc_standards_check.py --check; then\n  failed=1\nfi\n'
+         'if ! "$PY" scripts/kickoff_gate.py --check; then\n  failed=1\nfi\n', ["doc_sync.py"]),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -517,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         for v in violations:
             print(f"  - {v}")
         print("处置指引：文档清单表按 `Xxx.md` 格式登记全部根级核心文档（含角色/单一事实来源）；")
-        print("          门禁表引用真实存在的 scripts/*.py；pre-commit.sh 调用三道门禁后重装钩子；")
+        print("          门禁表引用真实存在的 scripts/*.py；pre-commit.sh 调用全部门禁后重装钩子；")
         print("          文档体量超硬顶按 DOCUMENTATION_STANDARDS.md §2.1 分卷；")
         print("          可 git commit --no-verify 临时绕过，但请随后补上。")
         return 1

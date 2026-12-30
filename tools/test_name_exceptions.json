@@ -2,7 +2,8 @@
   "schema": 1,
   "note": "T-1109 显式例外：renames 映射 旧键 -> 新键（新键必须在当前源码中存在）；merged 映射 旧键 -> 合并/删除理由。键形如 src/foo.rs::test_name。",
   "renames": {
-    "src/signal.rs::nonzero_offset_is_stored_with_warning_and_not_aligned": "src/signal.rs::nonzero_offset_aligns_clock_and_refreshes_lights_on_first_tick"
+    "src/signal.rs::nonzero_offset_is_stored_with_warning_and_not_aligned": "src/signal.rs::nonzero_offset_aligns_clock_and_refreshes_lights_on_first_tick",
+    "gui/src/app.rs::load_transaction_state_machine_handles_confirm_fail_and_cancel": "gui/src/app.rs::load_transaction_matches_terminal_events_by_request_identity"
   },
   "merged": {
     "src/sim/tests/chain.rs::chain_cap_conn_admission_gates_on_entry_clear_reach_and_connector_tail": "LS_CONN_GAP 随 TD-338 / T-1181 退役（批次 30 实测零效果），cap_conn_admission 及其单测删除",
