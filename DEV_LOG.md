@@ -12,6 +12,7 @@
 - **T-1247（`f5a5e49`，实验基础设施）**：`sealed_matrix` 新增 `sealed_single`（单次封签、`reruns=0`、`resume`/`verify_only`/中断现场备份），封签读写统一为「写带换行、读 strip、字节比较」；`synthetic/matrix/evidence.py` 的 `load_or_run_sealed` 改为适配器（只保留 `sessions/` 布局与 `MatrixError` 类型），删除其第二套封签与未用 `write_new_json`。归档 `runs/synthetic_v1_formal` / `synthetic_v7_formal` 的 `--verify` 通过；新增 3 项 `sealed_single` 测试。
 - **T-1248（`9c463b0`，统计契约）**：新增 `gui/src/stats.rs`，t 临界值表与 `benchmarks/vsl/repeat_stats.py::_T975` 逐项一致（含 40/60/120 档），`compare` 删除 15 点粗表（df=60 旧值 2.02133 → 2.000）；新增 Python 只读互校测试 `tests/test_stats_contract.py`：四份冻结驱动的内联表必须是共享表子集，共享表与 `analysis._t_critical_95` 精确解在 df<120 偏差 ≤3.5e-3、df≥120 ≤2e-2（正式判定仍以精确解为准）。
 - **T-1249（`7e8b8ef`，结果分析）**：`CycleAnalytics::cycle_bounds` 收成补零桶与真实指标桶共用的单一迭代器，删除两份 `i < time; i += cycle` 循环；新增边界测试（time=25/cycle=10 ⇒ 末桶 `[20,30)`）。修正时恢复既有测试的 `#[test]` 标记（`gate --full` 的 `test_names` 段抓出，教训：插入测试时勿吞掉相邻属性）。
+- **独立复核修复（`e10c218`）**：完整复核（约 33 分钟、逐行读 diff + 独立跑 Rust/GUI/Python 测试与两份归档 `--verify`）结论 **0 Critical / 0 Important / 3 Minor**，三条全部修复：① `result_stats` 新测试误留重复 `#[test]`（duplicate attribute 不进 `gate` 的 `warnings` 段，Rust 用例被重复注册）——删除重复属性；② `cycle_bounds` 的 `(time + cycle - 1)` 在 `i32::MAX` 周期（`phaseDuration` 原样接受）下溢出——桶数改 `i64` 计算并补最大周期边界测试；③ 旧 GUI 可能把场景目录原始行（标量百分比/缺省种子）嵌入 plan，续跑严格比较会误判「配置不一致」——新增 `scenario::normalize_scenario_row`，`plan_matches` 比较前按同一解析器规范化 `existing.scenario`，补 helper 与完整续跑测试。
 
 **放弃/不立项（证据与理由）**：
 - 三份新 VSL 驱动的 `_matrix`/`_stats` 成片重复：`runs/per_vehicle_v1/inputs.json`、`runs/segment_v1/inputs.json`、`runs/ramp_v1/inputs.json` 记录 `run.py` 自身 SHA-256，抽公共模块即破坏归档 `--check`；三文件保持字节冻结，未来新驱动用 `sealed_matrix`/`task_executor`。
@@ -21,7 +22,7 @@
 - 协议 test-only `ProtocolContract` 清单：与外部 211 断言/7 语料重复且会复制 golden；不立项。
 - `signal` 表级 `&BTreeMap` 读面、`third_point` 三份：前者已有语义迭代器且强度不足；后者三处锚定不同源码语义（`computeIntersection` 中点兜底 vs `getIntersection` 返回 `None`），不强行合并。
 
-**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1178 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 55）；GUI `cargo test` 475 passed + 2 main；Python `unittest` 439 passed（skipped 4）；归档 synthetic matrix v1/v7 `--verify` 通过。
+**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1177 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 43）；GUI `cargo test` 478 passed + 2 main；Python `unittest` 439 passed（skipped 4）；归档 synthetic matrix v1/v7 的 `--verify` 中封签/身份/清单/重算判定/元数据全部一致（`archive_only_ok`、`integrity_match`、`inventory_match`、`verdicts_match`、`meta_match` 均 true）；整体 `ok=false` 仅来自当前 HEAD 重建二进制与归档记录的程序 SHA 漂移（`program_status.drift`），不是封签/格式回归。
 
 ## 批次 349（2026-12-30）—— GUI 人工走查发现修复（T-1239–T-1241）
 
