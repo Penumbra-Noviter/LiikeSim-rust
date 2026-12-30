@@ -22,12 +22,12 @@ pub struct MetricDef {
     pub definition: &'static str,
 }
 
-pub const METRICS: [MetricDef; 8] = [
+pub const METRICS: [MetricDef; 11] = [
     MetricDef {
         id: "exits",
         label: "出口数",
         direction: "越高越好（描述性）",
-        definition: "控制期路段 4 下游出口数（重放观察器 count 之和）",
+        definition: "控制期路段 4 下游出口数（重放观察器 count 之和；研究包为单次运行出口数，辆）",
     },
     MetricDef {
         id: "trip_s",
@@ -71,6 +71,24 @@ pub const METRICS: [MetricDef; 8] = [
         direction: "越低越好（描述性）",
         definition: "客户端拥堵罚值累计（congestion_penalty_sum）",
     },
+    MetricDef {
+        id: "primary_metric",
+        label: "研究包主指标",
+        direction: "按预注册方向",
+        definition: "研究包 metrics_by_run.csv 的 primary_metric（通常为控制区均速，m/s）",
+    },
+    MetricDef {
+        id: "zone_mean_speed_ms",
+        label: "控制区均速",
+        direction: "按预注册方向",
+        definition: "控制区平均速度（m/s，研究包 report.json 口径）",
+    },
+    MetricDef {
+        id: "remaining_end",
+        label: "期末剩余辆",
+        direction: "越低越好（描述性）",
+        definition: "期末尚未完成行程辆数（研究包 remaining_end，辆）",
+    },
 ];
 
 fn metric_definition(id: &str) -> MetricDef {
@@ -82,8 +100,49 @@ fn metric_definition(id: &str) -> MetricDef {
             id: "other",
             label: "其他数值列",
             direction: "描述性",
-            definition: "cases.csv 数值列（未在已知口径表内）",
+            definition: "归档数值列（未在已知口径表内）",
         })
+}
+
+/// 入口可识别的三类归档。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveFormat {
+    /// highM 批量实验 `cases.csv`（多策略配对统计）。
+    HighM,
+    /// 研究包 `metrics_by_run.csv`（单次运行/跨引擎描述性指标）。
+    ResearchKit,
+    /// 合成矩阵 `manifest.json` + `inventory.json`（正式判定清单）。
+    SyntheticMatrix,
+}
+
+impl ArchiveFormat {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::HighM => "highm_cases",
+            Self::ResearchKit => "research_metrics_by_run",
+            Self::SyntheticMatrix => "synthetic_matrix_verdicts",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::HighM => "highM 实验 cases.csv",
+            Self::ResearchKit => "研究包 metrics_by_run.csv",
+            Self::SyntheticMatrix => "合成矩阵判定清单",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::HighM => "按场景/种子/重复配对，输出目标相对参考的逐场回顾与 95% t 区间（描述性）",
+            Self::ResearchKit => {
+                "研究包单次运行指标的描述性配对；正式判定与门禁以归档 report.json / report.md 为准"
+            }
+            Self::SyntheticMatrix => {
+                "只读展示正式判定与逐项检查；不做配对统计，详见归档 REPORT.md / inventory.json"
+            }
+        }
+    }
 }
 
 /// 单条实验 case（配对单位）。
@@ -102,15 +161,17 @@ impl CaseRow {
     }
 }
 
-/// 已读取的一组实验输出（cases.csv + manifest/analysis 原始 JSON）。
+/// 已读取的一组实验输出（按格式解析出的统一行表与原始 JSON）。
 #[derive(Debug, Clone)]
 pub struct ExperimentData {
     pub source_dir: PathBuf,
     pub cases_path: PathBuf,
+    pub format: ArchiveFormat,
     pub columns: Vec<String>,
     pub rows: Vec<CaseRow>,
     pub manifest: Option<Value>,
     pub analysis: Option<Value>,
+    pub format_checks: Vec<VerificationCheck>,
 }
 
 /// 复核对检查项。
@@ -209,30 +270,304 @@ fn numeric(value: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn resolve_data_dir(input: &Path) -> Result<PathBuf, String> {
-    if input.join("cases.csv").is_file() {
-        return Ok(input.to_path_buf());
+fn resolve_archive(input: &Path) -> Result<(PathBuf, ArchiveFormat, PathBuf), String> {
+    let roots = [input.to_path_buf(), input.join("data")];
+    for base in &roots {
+        if base.join("cases.csv").is_file() {
+            return Ok((base.clone(), ArchiveFormat::HighM, base.join("cases.csv")));
+        }
     }
-    let data = input.join("data");
-    if data.join("cases.csv").is_file() {
-        return Ok(data);
+    for base in &roots {
+        if base.join("metrics_by_run.csv").is_file() {
+            return Ok((base.clone(), ArchiveFormat::ResearchKit, base.join("metrics_by_run.csv")));
+        }
+    }
+    for base in &roots {
+        if base.join("manifest.json").is_file() && base.join("inventory.json").is_file() {
+            return Ok((base.clone(), ArchiveFormat::SyntheticMatrix, base.join("manifest.json")));
+        }
     }
     Err(format!(
-        "{} 缺少 cases.csv（请选择实验 attempt 根或 data 目录）",
+        "{} 无法识别为 highM 实验（cases.csv）、研究包（metrics_by_run.csv）或合成矩阵（manifest.json + inventory.json）",
         input.display()
     ))
 }
 
-/// 读取并校验实验输出目录（`manifest.json`/`analysis.json` 缺失时保留为 `None` 并在复核中判失败）。
+fn read_optional_json(path: &Path) -> Option<Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+}
+
+fn checks_from(items: Vec<(&'static str, bool, String)>) -> Vec<VerificationCheck> {
+    items
+        .into_iter()
+        .map(|(name, passed, detail)| VerificationCheck {
+            name,
+            passed,
+            detail,
+        })
+        .collect()
+}
+
+fn load_research_data(
+    base: &Path,
+    table_path: &Path,
+) -> Result<ExperimentData, String> {
+    let text = fs::read_to_string(table_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
+    let (columns, raw_rows) = parse_csv_text(&text)?;
+    let required = [
+        "run_id",
+        "engine",
+        "demand_id",
+        "arm_id",
+        "seed",
+        "repeat",
+        "status",
+        "primary_metric",
+    ];
+    let missing_columns: Vec<&str> = required
+        .iter()
+        .copied()
+        .filter(|key| !columns.iter().any(|column| column == key))
+        .collect();
+    if !missing_columns.is_empty() {
+        return Err(format!(
+            "metrics_by_run.csv 缺少必需列：{}",
+            missing_columns.join(", ")
+        ));
+    }
+    let mut rows = Vec::with_capacity(raw_rows.len());
+    let mut statuses = Vec::with_capacity(raw_rows.len());
+    let mut keys: BTreeMap<(String, String, String, String), usize> = BTreeMap::new();
+    for (index, raw) in raw_rows.iter().enumerate() {
+        let get = |key: &str| {
+            raw.get(key)
+                .map(String::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let scenario = get("demand_id");
+        if scenario.is_empty() {
+            return Err(format!(
+                "metrics_by_run.csv 第 {} 行缺少 demand_id",
+                index + 2
+            ));
+        }
+        let strategy = get("arm_id");
+        if strategy.is_empty() {
+            return Err(format!(
+                "metrics_by_run.csv 第 {} 行缺少 arm_id",
+                index + 2
+            ));
+        }
+        let seed = if get("seed").is_empty() {
+            "default".to_string()
+        } else {
+            get("seed")
+        };
+        let repeat = if get("repeat").is_empty() {
+            "1".to_string()
+        } else {
+            get("repeat")
+        };
+        statuses.push(get("status"));
+        *keys
+            .entry((scenario.clone(), seed.clone(), repeat.clone(), strategy.clone()))
+            .or_insert(0) += 1;
+        let mut metrics = BTreeMap::new();
+        for column in &columns {
+            if matches!(
+                column.as_str(),
+                "run_id"
+                    | "engine"
+                    | "demand_id"
+                    | "arm_id"
+                    | "seed"
+                    | "repeat"
+                    | "rerun"
+                    | "status"
+                    | "direction"
+                    | "ranking"
+                    | "conservation_ok"
+                    | "truncated"
+            ) {
+                continue;
+            }
+            if let Some(value) = raw.get(column).and_then(|v| numeric(v)) {
+                metrics.insert(column.clone(), value);
+            }
+        }
+        rows.push(CaseRow {
+            scenario,
+            seed,
+            repeat,
+            strategy,
+            metrics,
+        });
+    }
+    let manifest = read_optional_json(&base.join("manifest.json"));
+    let analysis = read_optional_json(&base.join("report.json"));
+    let duplicates = keys.values().filter(|count| **count > 1).count();
+    let valid_count = statuses.iter().filter(|value| value.as_str() == "valid").count();
+    let format_checks = checks_from(vec![
+        (
+            "manifest.json 存在",
+            manifest.is_some(),
+            if manifest.is_some() {
+                "manifest.json 可读".to_string()
+            } else {
+                "缺少或无法解析 manifest.json".to_string()
+            },
+        ),
+        (
+            "report.json 存在",
+            analysis.is_some(),
+            if analysis.is_some() {
+                "report.json 可读（正式判定请以此为准）".to_string()
+            } else {
+                "缺少或无法解析 report.json".to_string()
+            },
+        ),
+        (
+            "运行状态全部 valid",
+            !statuses.is_empty() && valid_count == statuses.len(),
+            format!("valid={valid_count}/{}", statuses.len()),
+        ),
+        (
+            "配对键唯一",
+            !keys.is_empty() && duplicates == 0,
+            format!("duplicate={duplicates} rows={}", rows.len()),
+        ),
+        (
+            "口径",
+            true,
+            "metrics_by_run.csv 提供描述性指标；单位见指标栏，正式判定见 report.json/report.md".to_string(),
+        ),
+    ]);
+    Ok(ExperimentData {
+        source_dir: base.to_path_buf(),
+        cases_path: table_path.to_path_buf(),
+        format: ArchiveFormat::ResearchKit,
+        columns,
+        rows,
+        manifest,
+        analysis,
+        format_checks,
+    })
+}
+
+fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
+    let manifest_path = base.join("manifest.json");
+    let inventory_path = base.join("inventory.json");
+    let manifest = read_optional_json(&manifest_path);
+    let analysis = read_optional_json(&inventory_path);
+    let report_exists = base.join("REPORT.md").is_file();
+    let mut verdicts_match = false;
+    let mut verdict_detail = "缺少 manifest.json 或 inventory.json".to_string();
+    if let (Some(manifest_value), Some(inventory_value)) = (manifest.as_ref(), analysis.as_ref()) {
+        let manifest_verdicts = manifest_value
+            .get("profile_verdicts")
+            .and_then(Value::as_object);
+        let inventory_verdicts: BTreeMap<String, String> = inventory_value
+            .get("profiles")
+            .and_then(Value::as_object)
+            .map(|profiles| {
+                profiles
+                    .iter()
+                    .filter_map(|(name, item)| {
+                        item.get("formal_verdict")
+                            .and_then(Value::as_str)
+                            .map(|verdict| (name.clone(), verdict.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(manifest_verdicts) = manifest_verdicts {
+            verdicts_match = manifest_verdicts.len() == inventory_verdicts.len()
+                && manifest_verdicts.iter().all(|(name, verdict)| {
+                    verdict.as_str() == inventory_verdicts.get(name).map(String::as_str)
+                });
+            verdict_detail = format!(
+                "profiles manifest={} inventory={} match={verdicts_match}",
+                manifest_verdicts.len(),
+                inventory_verdicts.len()
+            );
+        }
+    }
+    let format_checks = checks_from(vec![
+        (
+            "manifest.json 存在",
+            manifest.is_some(),
+            if manifest.is_some() {
+                "manifest.json 可读".to_string()
+            } else {
+                "缺少或无法解析 manifest.json".to_string()
+            },
+        ),
+        (
+            "inventory.json 存在",
+            analysis.is_some(),
+            if analysis.is_some() {
+                "inventory.json 可读".to_string()
+            } else {
+                "缺少或无法解析 inventory.json".to_string()
+            },
+        ),
+        (
+            "判定清单一致",
+            verdicts_match,
+            verdict_detail,
+        ),
+        (
+            "REPORT.md 存在",
+            report_exists,
+            if report_exists {
+                "可查看 REPORT.md 获取完整判定与复现命令".to_string()
+            } else {
+                "缺少 REPORT.md".to_string()
+            },
+        ),
+        (
+            "口径",
+            true,
+            "合成矩阵判定清单为正式判定；本面板不重算配对差值，不替代预注册记录".to_string(),
+        ),
+    ]);
+    Ok(ExperimentData {
+        source_dir: base.to_path_buf(),
+        cases_path: manifest_path,
+        format: ArchiveFormat::SyntheticMatrix,
+        columns: Vec::new(),
+        rows: Vec::new(),
+        manifest,
+        analysis,
+        format_checks,
+    })
+}
+
+/// 读取并校验实验输出目录（按归档格式解析；未知格式拒绝）。
 pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
-    let source_dir = resolve_data_dir(input)?;
-    let cases_path = source_dir.join("cases.csv");
-    let text = fs::read_to_string(&cases_path)
-        .map_err(|error| format!("读取 {} 失败：{error}", cases_path.display()))?;
+    let (source_dir, format, table_path) = resolve_archive(input)?;
+    match format {
+        ArchiveFormat::ResearchKit => return load_research_data(&source_dir, &table_path),
+        ArchiveFormat::SyntheticMatrix => return load_synthetic_data(&source_dir),
+        ArchiveFormat::HighM => {}
+    }
+    let text = fs::read_to_string(&table_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
     let (columns, raw_rows) = parse_csv_text(&text)?;
     let mut rows = Vec::with_capacity(raw_rows.len());
-    for (index, raw) in raw_rows.into_iter().enumerate() {
-        let get = |key: &str| raw.get(key).map(String::as_str).unwrap_or("").trim().to_string();
+    for (index, raw) in raw_rows.iter().enumerate() {
+        let get = |key: &str| {
+            raw.get(key)
+                .map(String::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
         let strategy = get("speed_kmh");
         if strategy.is_empty() {
             return Err(format!("cases.csv 第 {} 行缺少 speed_kmh", index + 2));
@@ -269,19 +604,17 @@ pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
             metrics,
         });
     }
-    let manifest = fs::read_to_string(source_dir.join("manifest.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let analysis = fs::read_to_string(source_dir.join("analysis.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let manifest = read_optional_json(&source_dir.join("manifest.json"));
+    let analysis = read_optional_json(&source_dir.join("analysis.json"));
     Ok(ExperimentData {
         source_dir,
-        cases_path,
+        cases_path: table_path,
+        format: ArchiveFormat::HighM,
         columns,
         rows,
         manifest,
         analysis,
+        format_checks: Vec::new(),
     })
 }
 
@@ -419,12 +752,25 @@ fn paired_stats(diffs: &[f64], targets: &[f64], references: &[f64]) -> DiffStats
     }
 }
 
+/// 每个 (策略, 场景, 种子, 重复) 只能出现一行；重复记录拒绝参与配对统计。
+fn pairing_keys_unique(data: &ExperimentData) -> bool {
+    let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
+    !data.rows.is_empty()
+        && data.rows.iter().all(|row| {
+            let (scenario, seed, repeat) = row.pair_key();
+            seen.insert((row.strategy.clone(), scenario, seed, repeat))
+        })
+}
+
 /// 计算目标策略相对参考策略的逐场与总体配对结果（按场景/种子/重复配对）。
 pub fn compute_comparisons(
     data: &ExperimentData,
     metric: &str,
     reference: &str,
 ) -> Vec<StrategyComparison> {
+    if !pairing_keys_unique(data) {
+        return Vec::new();
+    }
     let mut reference_rows: BTreeMap<(String, String, String), f64> = BTreeMap::new();
     for row in &data.rows {
         if row.strategy == reference {
@@ -484,6 +830,9 @@ pub fn compute_comparisons(
 
 /// 复核结果：分析完成度、缺项/无效项、窗口数、cases 行数与指纹存在性。
 pub fn verification_checks(data: &ExperimentData) -> Vec<VerificationCheck> {
+    if data.format != ArchiveFormat::HighM {
+        return data.format_checks.clone();
+    }
     let analysis = data.analysis.as_ref();
     let complete = analysis
         .and_then(|value| value.get("complete"))
@@ -583,6 +932,11 @@ pub fn verification_checks(data: &ExperimentData) -> Vec<VerificationCheck> {
             "缺少 manifest.hashes".to_string()
         },
     });
+    checks.push(VerificationCheck {
+        name: "配对键唯一",
+        passed: pairing_keys_unique(data),
+        detail: format!("rows={} 配对键=策略/场景/种子/重复", data.rows.len()),
+    });
     checks
 }
 
@@ -622,6 +976,9 @@ pub fn build_report(
         .collect();
     let fingerprints = json!({
         "source_dir": data.source_dir.display().to_string(),
+        "cases_csv": data.cases_path.display().to_string(),
+        "archive_format": data.format.key(),
+        "archive_format_label": data.format.label(),
         "cases_csv_rows": data.rows.len(),
         "cases_csv_columns": data.columns,
         "manifest": data.manifest,
@@ -649,6 +1006,8 @@ pub fn build_report(
     json!({
         "schema_version": 1,
         "generator": "liikesim-gui compare",
+        "archive_format": data.format.key(),
+        "archive_format_label": data.format.label(),
         "input_fingerprints": fingerprints,
         "metric": {
             "id": def.id,
@@ -682,7 +1041,9 @@ pub fn render_report_markdown(report: &Value) -> String {
     let mut out = String::new();
     out.push_str("# 实验对比分析报告\n\n");
     out.push_str(&format!(
-        "- 指标：`{}`（{}）\n- 口径：{}\n- 参考策略：`{}`\n- 来源：`{}`\n",
+        "- 归档格式：{}（`{}`）\n- 指标：`{}`（{}）\n- 口径：{}\n- 参考策略：`{}`\n- 来源：`{}`\n",
+        report["archive_format_label"].as_str().unwrap_or(""),
+        report["archive_format"].as_str().unwrap_or(""),
         metric["id"].as_str().unwrap_or(""),
         metric["direction"].as_str().unwrap_or(""),
         metric["definition"].as_str().unwrap_or(""),
@@ -875,7 +1236,7 @@ impl ComparePanel {
             ui.add(
                 egui::TextEdit::singleline(&mut self.path)
                     .desired_width(340.0)
-                    .hint_text("含 cases.csv/manifest.json/analysis.json 的 data 或 attempt 目录"),
+                    .hint_text("cases.csv / metrics_by_run.csv / 合成矩阵清单目录"),
             );
             if ui.button("加载").clicked() {
                 load_clicked = true;
@@ -904,7 +1265,7 @@ impl ComparePanel {
             ui.colored_label(Color32::from_rgb(130, 210, 140), message);
         }
         let Some(data) = self.data.as_ref() else {
-            ui.label("请选择 highM 实验输出目录（attempt-*/data 或 data 目录，需含 cases.csv）。");
+            ui.label("支持三类归档：highM 实验（cases.csv）、研究包（metrics_by_run.csv）、合成矩阵（manifest.json + inventory.json）。");
             return;
         };
         ui.separator();
@@ -915,12 +1276,14 @@ impl ComparePanel {
             .and_then(Value::as_str)
             .unwrap_or("—");
         ui.label(format!(
-            "实验 {} · cases {} 行 · 列 {} · 来源 {}",
-            experiment_id,
+            "格式：{} · {} · 行 {} · 列 {} · 来源 {}",
+            data.format.label(),
+            data.format.description(),
             data.rows.len(),
             data.columns.len(),
             data.source_dir.display()
         ));
+        ui.small(format!("实验 {} · {}", experiment_id, data.cases_path.display()));
         let checks = verification_checks(data);
         ui.horizontal_wrapped(|ui| {
             ui.strong("复核结果");
@@ -941,6 +1304,50 @@ impl ComparePanel {
                 );
             }
         });
+        if data.format == ArchiveFormat::SyntheticMatrix {
+            ui.label("合成矩阵判定清单（只读）：正式判定与逐项检查如下，不在此面板重算配对差值。");
+            if let Some(profiles) = data
+                .analysis
+                .as_ref()
+                .and_then(|value| value.get("profiles"))
+                .and_then(Value::as_object)
+            {
+                egui::Grid::new("compare_matrix_verdicts")
+                    .num_columns(4)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for header in ["Profile", "判定", "检查通过", "完整性通过"] {
+                            ui.strong(header);
+                        }
+                        ui.end_row();
+                        for (name, item) in profiles {
+                            let verdict = item
+                                .get("formal_verdict")
+                                .and_then(Value::as_str)
+                                .unwrap_or("—");
+                            let summarize = |field: &str| {
+                                item.get(field)
+                                    .and_then(Value::as_object)
+                                    .map(|map| {
+                                        let passed = map
+                                            .values()
+                                            .filter(|value| value.as_bool() == Some(true))
+                                            .count();
+                                        format!("{passed}/{}", map.len())
+                                    })
+                                    .unwrap_or_else(|| "—".to_string())
+                            };
+                            ui.label(name);
+                            ui.label(verdict);
+                            ui.label(summarize("checks"));
+                            ui.label(summarize("integrity_checks"));
+                            ui.end_row();
+                        }
+                    });
+            }
+            ui.label("详见归档 REPORT.md 或 inventory.json 的逐项检查与复现命令。");
+            return;
+        }
         let metrics = available_metrics(data);
         let all_strategies = strategies(data);
         ui.horizontal_wrapped(|ui| {
@@ -1103,10 +1510,12 @@ mod tests {
         let data = ExperimentData {
             source_dir: PathBuf::from("."),
             cases_path: PathBuf::from("cases.csv"),
+            format: ArchiveFormat::HighM,
             columns: vec!["exits".into()],
             rows: case_rows,
             manifest: None,
             analysis: None,
+            format_checks: Vec::new(),
         };
         let comparisons = compute_comparisons(&data, "exits", "108");
         assert_eq!(comparisons.len(), 1);
@@ -1141,10 +1550,12 @@ mod tests {
         let data = ExperimentData {
             source_dir: PathBuf::from("."),
             cases_path: PathBuf::from("cases.csv"),
+            format: ArchiveFormat::HighM,
             columns: vec!["exits".into()],
             rows: case_rows,
             manifest: None,
             analysis: None,
+            format_checks: Vec::new(),
         };
         let result = &compute_comparisons(&data, "exits", "108")[0];
         assert_eq!(result.overall.n, 5);
@@ -1258,5 +1669,77 @@ mod tests {
         assert_eq!(comparison.strategy, "90");
         assert_eq!(comparison.overall.n, 2);
         assert_eq!(comparison.overall.mean_diff, Some(-51.0));
+    }
+
+    #[test]
+    fn duplicate_pairing_keys_refuse_comparison_and_fail_verification() {
+        let dir = temp_experiment("duplicate");
+        write_fixture(&dir);
+        let csv_path = dir.join("cases.csv");
+        let original = fs::read_to_string(&csv_path).unwrap();
+        fs::write(&csv_path, format!("{original}s1,test,100,default,1,60,89,61.0,14.0,-7.0\n"))
+            .unwrap();
+        let data = load_experiment(&dir).expect("加载重复配对 fixture");
+        let checks = verification_checks(&data);
+        assert!(
+            checks.iter().any(|check| check.name == "配对键唯一" && !check.passed),
+            "{checks:?}"
+        );
+        assert!(compute_comparisons(&data, "exits", "108").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn research_kit_and_synthetic_archives_are_recognized_when_present() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("gui crate 位于仓库根下");
+        let research = root.join("runs/research1164");
+        if research.join("data/metrics_by_run.csv").is_file() {
+            let data = load_experiment(&research).expect("识别研究包归档");
+            assert_eq!(data.format, ArchiveFormat::ResearchKit);
+            assert!(available_metrics(&data).iter().any(|m| m == "primary_metric"));
+            let checks = verification_checks(&data);
+            assert!(checks.iter().all(|check| check.passed), "{checks:?}");
+            let report = build_report(&data, "primary_metric", "fixed-108");
+            assert_eq!(report["archive_format"], "research_metrics_by_run");
+            assert!(report["input_fingerprints"]["cases_csv"]
+                .as_str()
+                .unwrap()
+                .contains("metrics_by_run.csv"));
+            let mut panel = ComparePanel::default();
+            assert!(panel.load_path(&research));
+            assert_eq!(panel.reference, "fixed-108");
+            panel.visible = true;
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 900.0))),
+                ..Default::default()
+            };
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| panel.window_ui(ui.ctx()));
+            });
+        }
+        let synthetic = root.join("runs/synthetic_v1_formal");
+        if synthetic.join("manifest.json").is_file() && synthetic.join("inventory.json").is_file() {
+            let data = load_experiment(&synthetic).expect("识别合成矩阵清单");
+            assert_eq!(data.format, ArchiveFormat::SyntheticMatrix);
+            assert!(data.rows.is_empty());
+            let checks = verification_checks(&data);
+            assert!(checks.iter().all(|check| check.passed), "{checks:?}");
+            let report = build_report(&data, "exits", "108");
+            assert_eq!(report["archive_format"], "synthetic_matrix_verdicts");
+            let mut panel = ComparePanel::default();
+            assert!(panel.load_path(&synthetic));
+            panel.visible = true;
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 900.0))),
+                ..Default::default()
+            };
+            let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| panel.window_ui(ui.ctx()));
+            });
+        }
     }
 }
