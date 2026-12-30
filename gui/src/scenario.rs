@@ -359,6 +359,17 @@ pub fn load_catalog_file(path: &Path) -> Result<ScenarioCatalog, String> {
     parse_catalog(&text)
 }
 
+/// 当前场景目录的唯一读取入口：磁盘 canonical 文件存在则严格校验读取，缺失时回落到
+/// [`EMBEDDED_CATALOG`]。磁盘文件存在但非法时返回错误，不静默改用内嵌副本。
+pub fn load_catalog_or_embedded() -> Result<ScenarioCatalog, String> {
+    let path = default_catalog_path();
+    if path.is_file() {
+        load_catalog_file(&path)
+    } else {
+        parse_catalog(EMBEDDED_CATALOG)
+    }
+}
+
 /// 保存场景目录文件（临时文件 + rename；校验失败或写盘失败不覆盖原文件）。
 pub fn save_catalog_file(path: &Path, catalog: &ScenarioCatalog) -> Result<(), String> {
     validate_catalog(catalog)?;

@@ -253,33 +253,18 @@ impl PlanDefaults {
     }
 }
 
-const SCENARIO_CATALOG: &str = include_str!("../../benchmarks/vsl/scenarios/catalog.json");
-
-/// 场景目录中的全部场景（高M；ADR-26 的同一份 catalog）。
-fn scenario_catalog() -> Vec<Value> {
-    if let Ok(bytes) = std::fs::read(crate::scenario::default_catalog_path()) {
-        if let Ok(catalog) = serde_json::from_slice::<Value>(&bytes) {
-            if let Some(scenarios) = catalog.get("scenarios").and_then(Value::as_array) {
-                if !scenarios.is_empty() {
-                    return scenarios.clone();
-                }
-            }
-        }
-    }
-    serde_json::from_str::<Value>(SCENARIO_CATALOG)
-        .ok()
-        .and_then(|catalog| catalog.get("scenarios").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+/// 场景目录的唯一读取入口（`scenario` 模块拥有严格校验与内嵌回落）。
+fn experiment_catalog() -> Result<crate::scenario::ScenarioCatalog, String> {
+    crate::scenario::load_catalog_or_embedded()
 }
 
-fn find_scenario(id: &str) -> Option<Value> {
+/// 按 id 查已校验场景；空 id 返回 `Ok(None)`（demands 模式）。
+fn find_scenario(id: &str) -> Result<Option<crate::scenario::ScenarioRow>, String> {
     let id = id.trim();
     if id.is_empty() {
-        return None;
+        return Ok(None);
     }
-    scenario_catalog()
-        .into_iter()
-        .find(|scene| scene.get("id").and_then(Value::as_str) == Some(id))
+    Ok(experiment_catalog()?.scenarios.into_iter().find(|scene| scene.id == id))
 }
 
 fn plan_defaults() -> &'static PlanDefaults {
@@ -413,8 +398,12 @@ impl ExperimentConfig {
         if scenario_mode && !raw_net_path.is_empty() {
             return Err("多场景模式与当前地图 net_path 不能同时设置".into());
         }
-        if scenario_mode && find_scenario(&self.scenario_id).is_none() {
-            return Err(format!("未知场景 id：{}", self.scenario_id));
+        if scenario_mode {
+            match find_scenario(&self.scenario_id) {
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(format!("未知场景 id：{}", self.scenario_id)),
+                Err(err) => return Err(format!("场景目录不可用：{err}")),
+            }
         }
         if let Some(path) = self.net_path_in(base_dir) {
             if !path.is_file() {
@@ -484,13 +473,15 @@ impl ExperimentConfig {
     }
 
     /// 与 `benchmarks/vsl/sweep.py::load_plan` 同字段的计划 JSON。
-    pub fn plan_json(&self, experiment_id: &str) -> Value {
+    ///
+    /// 场景目录不可用（磁盘文件非法）时返回错误，不静默退化为 demands 模式。
+    pub fn plan_json(&self, experiment_id: &str) -> Result<Value, String> {
         let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         self.plan_json_in(experiment_id, &base_dir)
     }
 
     /// [`Self::plan_json`] 的实现：`net_path` 写成绝对路径，与 GUI 校验对象一致。
-    fn plan_json_in(&self, experiment_id: &str, base_dir: &Path) -> Value {
+    fn plan_json_in(&self, experiment_id: &str, base_dir: &Path) -> Result<Value, String> {
         let defaults = plan_defaults();
         let mut plan = json!({
             "schema_version": defaults.schema_version,
@@ -502,8 +493,8 @@ impl ExperimentConfig {
             "client_seed": self.python_seed,
             "timing": defaults.timing.to_json(),
         });
-        if let Some(scenario) = find_scenario(&self.scenario_id) {
-            plan["scenario"] = scenario;
+        if let Some(scenario) = find_scenario(&self.scenario_id)? {
+            plan["scenario"] = scenario.to_json();
         } else {
             plan["demands"] = json!(self.demands);
             plan["seeds"] = json!(self.seeds);
@@ -512,7 +503,7 @@ impl ExperimentConfig {
                 plan["net_path"] = json!(path.to_string_lossy());
             }
         }
-        plan
+        Ok(plan)
     }
 }
 
@@ -697,7 +688,7 @@ pub fn build_launch(config: &ExperimentConfig, attempt: u64) -> Result<Experimen
     let data_dir = attempt_dir.join("data");
     let plan_path = attempt_dir.join("plan.json");
     let python = std::env::var("LIIKESIM_GUI_PYTHON").unwrap_or_else(|_| "python".to_string());
-    let plan_json = config.plan_json(&format!("gui-attempt-{attempt}")).to_string();
+    let plan_json = config.plan_json(&format!("gui-attempt-{attempt}"))?.to_string();
     Ok(ExperimentLaunch {
         attempt,
         attempt_dir: attempt_dir.clone(),
@@ -750,7 +741,7 @@ pub fn build_resume_launch(
         .map_err(|err| format!("读取既有计划 {} 失败：{err}", plan_path.display()))?;
     let existing: Value = serde_json::from_str(&existing_text)
         .map_err(|err| format!("既有计划 {} 不是合法 JSON：{err}", plan_path.display()))?;
-    let expected = config.plan_json(&format!("gui-attempt-{attempt}"));
+    let expected = config.plan_json(&format!("gui-attempt-{attempt}"))?;
     if existing != expected {
         return Err("继续实验的当前配置与既有 attempt 计划不一致，拒绝混跑（请恢复原配置或新启动）"
             .to_string());
@@ -1747,9 +1738,22 @@ impl ExperimentPanel {
                         .selected_text(selected)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut chosen, String::new(), "无（demands 模式）");
-                            for scene in scenario_catalog() {
-                                let Some(id) = scene.get("id").and_then(Value::as_str) else { continue };
-                                ui.selectable_value(&mut chosen, id.to_string(), id);
+                            match experiment_catalog() {
+                                Ok(catalog) => {
+                                    for scene in &catalog.scenarios {
+                                        ui.selectable_value(
+                                            &mut chosen,
+                                            scene.id.clone(),
+                                            &scene.id,
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(255, 110, 110),
+                                        format!("场景目录不可用：{err}"),
+                                    );
+                                }
                             }
                         });
                     if chosen != self.config.scenario_id {

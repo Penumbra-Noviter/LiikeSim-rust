@@ -140,10 +140,27 @@
     }
 
     #[test]
+    fn scenario_plan_object_matches_catalog_row_fields() {
+        // 场景目录行只由 `scenario::ScenarioRow` 投影；计划里的对象必须与目录原文逐字段一致，
+        // 防止第二份裸 `Value` 读取再次出现。
+        let catalog: Value = serde_json::from_str(crate::scenario::EMBEDDED_CATALOG).unwrap();
+        let raw = catalog["scenarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|scene| scene["id"] == "train-base-d7-i7")
+            .expect("内嵌目录必须含 train-base-d7-i7");
+        let mut config = ExperimentConfig::default();
+        config.scenario_id = "train-base-d7-i7".into();
+        let plan = config.plan_json("exp").unwrap();
+        assert_eq!(&plan["scenario"], raw, "场景计划必须与目录行逐字段一致");
+    }
+
+    #[test]
     fn scenario_and_current_map_plans() {
     let mut scenario = ExperimentConfig::default();
     scenario.scenario_id = "train-base-d7-i7".into();
-    let plan = scenario.plan_json("e");
+    let plan = scenario.plan_json("e").unwrap();
     assert_eq!(plan["scenario"]["id"], "train-base-d7-i7");
     assert!(plan.get("demands").is_none() && plan.get("seeds").is_none());
     assert_eq!(scenario.task_count(), scenario.speeds.len());
@@ -154,7 +171,7 @@
     current.net_path = path.to_string_lossy().into_owned();
     current.demands = vec![100];
     assert!(current.validate().is_ok());
-    let plan = current.plan_json("e");
+    let plan = current.plan_json("e").unwrap();
     assert_eq!(plan["net_path"], current.net_path);
     assert!(plan.get("scenario").is_none());
 
@@ -186,7 +203,7 @@
         config.demands = vec![100];
         config.net_path = "same.xml".into();
         assert!(config.validate_in(&gui_cwd).is_ok());
-        let plan = config.plan_json_in("exp", &gui_cwd);
+        let plan = config.plan_json_in("exp", &gui_cwd).unwrap();
         let net = plan["net_path"].as_str().expect("计划必须带 net_path");
         assert!(
             Path::new(net).is_absolute(),
@@ -210,7 +227,7 @@
         let config = ExperimentConfig::default();
         assert_eq!(config.task_count(), 54);
         config.validate().unwrap();
-        let plan = config.plan_json("exp");
+        let plan = config.plan_json("exp").unwrap();
         // 锚点必须是 plan_defaults.json 原始对象，而不是同一 to_json() 重建（否则字段缺失/改名的变异存活）。
         let raw: Value = serde_json::from_str(PLAN_DEFAULTS_JSON).unwrap();
         assert_eq!(plan["schema_version"], raw["schema_version"]);
@@ -574,7 +591,7 @@
             scenario.validate().is_ok(),
             "场景自带种子：清空表单交互种子仍应可启动"
         );
-        let plan = scenario.plan_json("exp");
+        let plan = scenario.plan_json("exp").unwrap();
         assert!(plan.get("scenario").is_some());
         assert!(plan.get("seeds").is_none(), "计划不得混入表单交互种子：{plan}");
         assert!(plan.get("demands").is_none());
@@ -585,7 +602,7 @@
         // 场景模式下表单里残留的非默认交互种子也不影响启动（计划同样不写该字段）。
         scenario.seeds = vec!["not-a-form-seed".into()];
         assert!(scenario.validate().is_ok());
-        assert!(scenario.plan_json("exp").get("seeds").is_none());
+        assert!(scenario.plan_json("exp").unwrap().get("seeds").is_none());
 
         // 普通需求模式仍拒绝空种子。
         let mut demands = ExperimentConfig::default();
@@ -599,7 +616,7 @@
         let mut scenario = ExperimentConfig::default();
         scenario.scenario_id = "train-base-d7-i7".into();
         scenario.seeds.clear();
-        let baseline = scenario.plan_json("exp");
+        let baseline = scenario.plan_json("exp").unwrap();
         assert_eq!(baseline["scenario"]["id"], "train-base-d7-i7");
         assert!(baseline.get("demand_seed").is_none(), "{baseline}");
 
@@ -608,11 +625,11 @@
             scenario.validate().is_ok(),
             "场景模式不得校验不进入计划的需求种子"
         );
-        assert_eq!(scenario.plan_json("exp"), baseline, "空表单需求种子不改变场景计划");
+        assert_eq!(scenario.plan_json("exp").unwrap(), baseline, "空表单需求种子不改变场景计划");
 
         scenario.demand_seed = "not-a-seed".into();
         assert!(scenario.validate().is_ok(), "场景模式应忽略非法残留需求种子");
-        assert_eq!(scenario.plan_json("exp"), baseline, "非法残留也不改变场景计划");
+        assert_eq!(scenario.plan_json("exp").unwrap(), baseline, "非法残留也不改变场景计划");
         let launch = build_launch(&scenario, 1).expect("非法表单需求种子不得阻断场景启动");
         let built: Value = serde_json::from_str(&launch.plan_json).unwrap();
         assert!(built.get("demand_seed").is_none(), "{built}");
@@ -628,11 +645,11 @@
 
         demands.demand_seed = "default".into();
         demands.validate().unwrap();
-        let default_plan = demands.plan_json("exp");
+        let default_plan = demands.plan_json("exp").unwrap();
         assert_eq!(default_plan["demand_seed"], "default");
         demands.demand_seed = "0".into();
         demands.validate().unwrap();
-        let zero_plan = demands.plan_json("exp");
+        let zero_plan = demands.plan_json("exp").unwrap();
         assert_eq!(zero_plan["demand_seed"], "0");
         assert_ne!(default_plan, zero_plan, "合法 0 与 default 必须保留区别");
     }
@@ -640,8 +657,8 @@
     #[test]
     fn client_and_demand_seeds_are_validated_and_planned() {
         let mut config = ExperimentConfig::default();
-        assert_eq!(config.plan_json("e")["client_seed"], 42);
-        assert_eq!(config.plan_json("e")["demand_seed"], "default");
+        assert_eq!(config.plan_json("e").unwrap()["client_seed"], 42);
+        assert_eq!(config.plan_json("e").unwrap()["demand_seed"], "default");
         assert!(valid_demand_seed("default"));
         assert!(valid_demand_seed("0"));
         assert!(valid_demand_seed("7"));
@@ -660,7 +677,7 @@
         config.python_seed = u32::MAX as i64 + 1;
         assert!(config.validate().is_err());
         config.python_seed = 77;
-        let plan = config.plan_json("e");
+        let plan = config.plan_json("e").unwrap();
         assert_eq!(plan["client_seed"], 77);
         assert_eq!(plan["demand_seed"], "0");
     }
@@ -872,7 +889,7 @@
         fs::create_dir_all(dir.join("data")).unwrap();
         let mut config = ExperimentConfig::default();
         config.output_dir = tmp.display().to_string();
-        let plan = config.plan_json("gui-attempt-1").to_string();
+        let plan = config.plan_json("gui-attempt-1").unwrap().to_string();
         fs::write(dir.join("plan.json"), &plan).unwrap();
         fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
         let launch = build_resume_launch(&config, 1).expect("同配置可续跑");
@@ -1057,7 +1074,7 @@
             ModeControls { demands: true, seeds: true, demand_seed: true, current_map: true }
         );
         config.net_path = "maps/custom.xml".into();
-        assert!(config.plan_json("exp").get("net_path").is_some());
+        assert!(config.plan_json("exp").unwrap().get("net_path").is_some());
 
         config.switch_scenario("train-base-d7-i7".into());
         assert!(config.scenario_mode());
@@ -1067,7 +1084,7 @@
         );
         assert!(config.net_path.is_empty(), "进入场景模式应清空当前地图");
         config.validate_in(Path::new(".")).expect("场景配置有效");
-        let plan = config.plan_json("exp");
+        let plan = config.plan_json("exp").unwrap();
         assert!(plan.get("scenario").is_some());
         assert!(plan.get("net_path").is_none() && plan.get("demand_seed").is_none());
 
@@ -1084,7 +1101,7 @@
             ModeControls { demands: true, seeds: true, demand_seed: true, current_map: true }
         );
         config.validate_in(Path::new(".")).expect("切回 demands 模式后配置有效");
-        assert!(config.plan_json("exp").get("demands").is_some());
+        assert!(config.plan_json("exp").unwrap().get("demands").is_some());
     }
 
     #[test]
@@ -1207,7 +1224,7 @@
         config.scenario_id = scenario_id.clone();
         config.output_dir = tmp.join("outputs").display().to_string();
         config.validate_in(&tmp).expect("场景配置有效");
-        let plan = config.plan_json("gui-attempt-2");
+        let plan = config.plan_json("gui-attempt-2").unwrap();
         assert_eq!(plan["scenario"]["id"], scenario_id.as_str());
         assert_eq!(plan["scenario"]["demand_seed"], base_scenario.demand_seed.as_str());
         assert_eq!(plan["scenario"]["interaction_seed"], base_scenario.interaction_seed.as_str());
@@ -1219,7 +1236,7 @@
         demands_config.net_path = editable.display().to_string();
         demands_config.output_dir = tmp.join("outputs").display().to_string();
         demands_config.validate_in(&tmp).expect("当前地图 100% 有效");
-        let map_plan = demands_config.plan_json_in("gui-attempt-3", &tmp);
+        let map_plan = demands_config.plan_json_in("gui-attempt-3", &tmp).unwrap();
         assert!(map_plan["net_path"].as_str().unwrap().ends_with("editable_highM.xml"));
         assert_eq!(map_plan["seeds"][0], "17");
         assert_eq!(map_plan["demand_seed"], "23");
