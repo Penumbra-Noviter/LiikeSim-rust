@@ -104,6 +104,7 @@ class RequiredNTest(TestCase):
         self.assertIsNone(audit.required_n_per_arm(1.0, 1.0, 1.0, 1.0))
         self.assertIsNone(audit.required_n_per_arm(1.0, -1.5, 1.0, 1.0))
         self.assertEqual(audit.required_n_per_arm(1.0, 0.5, 0.0, 0.0), 2)
+        self.assertIsInstance(audit.required_n_per_arm(1.0, 0.0, 1e9, 1e9), int)
 
     def test_required_n_validates_inputs(self) -> None:
         for delta in (0.0, -1.0, math.nan):
@@ -123,10 +124,10 @@ class AuditSyntheticTest(TestCase):
                 rows.append(_row(f"a-{engine}-{index}", engine, "d_low", "fixed-108", value))
         for engine, values in (("rust", (20.0, 21.0)), ("java", (10.0, 10.0, 10.0))):
             for index, value in enumerate(values, 1):
-                rows.append(_row(f"b-{engine}-{index}", engine, "d_low", "fixed-60",
+                rows.append(_row(f"b-{engine}-{index}", engine, "d_high", "fixed-60",
                                  value, zone=12.0, exits=50.0))
         rows.append(_row("rerun", "rust", "d_low", "fixed-108", 999.0, rerun="True"))
-        rows.append(_row("trunc", "java", "d_low", "fixed-60", 10.0, zone=12.0, exits=50.0,
+        rows.append(_row("trunc", "java", "d_high", "fixed-60", 10.0, zone=12.0, exits=50.0,
                          truncated="True", remaining_end=3))
         return rows
 
@@ -160,6 +161,8 @@ class AuditSyntheticTest(TestCase):
             "non_valid": lambda rows: rows.append(
                 _row("bad", "rust", "d_low", "fixed-108", 10.0, status="failed")),
             "bad_number": lambda rows: rows[0].update(primary_metric="nan"),
+            "truncate_require_empty": lambda rows: rows[0].update(
+                truncated="True", remaining_end="2"),
         }
         for name, mutate in cases.items():
             with self.subTest(name=name), TemporaryDirectory() as tmp:

@@ -25,6 +25,7 @@ from benchmarks.experiments.analysis import welch_ci
 
 __all__ = [
     "DEFAULT_CSV",
+    "PREREG_PATH",
     "PRIMARY_METRIC",
     "BOUNDS_PCT",
     "TOST_ALPHA",
@@ -35,6 +36,7 @@ __all__ = [
 ]
 
 DEFAULT_CSV = ROOT / "runs/v040_formal_v4/metrics_by_run.csv"
+PREREG_PATH = ROOT / "benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json"
 PRIMARY_METRIC = "mean_network_edge_travel_time_s"
 SECONDARY_METRICS = ("zone_mean_speed_ms", "exits")
 BOUNDS_PCT = (2.0, 5.0, 10.0)
@@ -94,8 +96,8 @@ def required_n_per_arm(delta: float, diff: float, sd_rust: float, sd_java: float
     lo, hi = 2, 4
     while _tost_power(delta, diff, sd_rust, sd_java, hi) < TARGET_POWER:
         lo, hi = hi, hi * 2
-        if hi > 100_000_000:
-            return None
+        if hi > 10**300:
+            raise ValueError("required n exceeds the representable search range")
     while lo + 1 < hi:
         mid = (lo + hi) // 2
         if _tost_power(delta, diff, sd_rust, sd_java, mid) >= TARGET_POWER:
@@ -138,13 +140,35 @@ def _descriptive(rust: list[float], java: list[float]) -> dict:
     }
 
 
-def audit(csv_path: Path | str = DEFAULT_CSV) -> dict:
+def _load_end_policies(prereg_path: Path | None) -> dict[str, str]:
+    if prereg_path is None:
+        return {}
+    path = Path(prereg_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"cannot read preregistration {path}: {exc}") from exc
+    demands = data.get("demands") if isinstance(data, dict) else None
+    if not isinstance(demands, list):
+        raise ValueError(f"preregistration {path} lacks a demands list")
+    policies: dict[str, str] = {}
+    for item in demands:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("end_policy"), str):
+            policies[item["id"]] = item["end_policy"]
+    if not policies:
+        raise ValueError(f"preregistration {path} has no demand end_policy entries")
+    return policies
+
+
+def audit(csv_path: Path | str = DEFAULT_CSV, prereg_path: Path | str | None = PREREG_PATH) -> dict:
     """Compute the exploratory TOST feasibility summary from a v4-like metrics CSV."""
     path = Path(csv_path)
     raw = path.read_bytes()
     rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
     if not rows:
         raise ValueError("metrics CSV is empty")
+    policies = _load_end_policies(Path(prereg_path) if prereg_path is not None else None)
+    prereg_sha = hashlib.sha256(Path(prereg_path).read_bytes()).hexdigest() if prereg_path is not None else None
 
     seen_ids: set[str] = set()
     used: list[dict[str, str]] = []
@@ -165,12 +189,19 @@ def audit(csv_path: Path | str = DEFAULT_CSV) -> dict:
         if row.get("status") != "valid":
             invalid_excluded += 1
             continue
+        demand_id = row.get("demand_id", "")
+        if policies and demand_id not in policies:
+            raise ValueError(f"run {run_id} has demand_id {demand_id!r} absent from preregistration")
         if not _flag(row.get("conservation_ok", "False")):
             conservation_failures.append(run_id)
         if _flag(row.get("truncated", "False")) or _number(row, "remaining_end") > 0.0:
+            if policies.get(demand_id) == "require_empty":
+                raise ValueError(
+                    f"run {run_id} is truncated or has remaining vehicles on require_empty demand {demand_id}"
+                )
             truncated.append({
                 "run_id": run_id,
-                "demand_id": row["demand_id"],
+                "demand_id": demand_id,
                 "arm_id": row["arm_id"],
                 "remaining_end": _number(row, "remaining_end"),
             })
@@ -252,6 +283,10 @@ def audit(csv_path: Path | str = DEFAULT_CSV) -> dict:
         display_path = path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
         display_path = str(path)
+    try:
+        prereg_display = Path(prereg_path).resolve().relative_to(ROOT).as_posix() if prereg_path is not None else None
+    except ValueError:
+        prereg_display = str(prereg_path) if prereg_path is not None else None
     return {
         "schema": "td356-tost-feasibility/v1",
         "scope": (
@@ -261,6 +296,8 @@ def audit(csv_path: Path | str = DEFAULT_CSV) -> dict:
         "data": {
             "csv": display_path,
             "sha256": hashlib.sha256(raw).hexdigest(),
+            "preregistration": prereg_display,
+            "preregistration_sha256": prereg_sha,
             "rows_total": len(rows),
             "rows_used": len(used),
             "rerun_excluded": rerun_excluded,

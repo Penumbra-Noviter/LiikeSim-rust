@@ -7,15 +7,15 @@
 - 依据：`research/remaining-tech-debt-plans-2026-12-30.md` §TD-356、`TECH_DEBT.md` TD-356、`benchmarks/model_validation/ramp_cross_engine/preregistration_v4.json`。
 - 数据：`runs/v040_formal_v4/metrics_by_run.csv`（v4 正式矩阵，469 行）。剔除 1 条 G7 复跑（`rerun=True`）后为 9 单元 ×（Rust 3 种子 + Java 49 独立重复）= 468 条。
 - 主指标：`mean_network_edge_travel_time_s`（roads 1–4 出口行程时长和 ÷ road3 出口数）；v4 预注册声明 `connector_time_included=false`，即连接器时间不计入。次要指标 `zone_mean_speed_ms`（1.1–240.1 s、`isTransfer` 样本排除）只作描述。
-- 口径核对：读取时核对 `status=valid`、`conservation_ok`、每个单元两引擎样本数完整；允许的开放账本截断单独列出，不作为等价性证据。
+- 口径核对：读取时核对 `status=valid`、`conservation_ok`、预注册 `end_policy`（`d_low`/`d_critical` 为 `require_empty`，截断或剩余车辆会拒绝；仅 `d_high` 允许开放账本截断）与每个单元两引擎样本数完整；允许的开放账本截断单独列出，不作为等价性证据。
 
 ## 方法（先定后算）
 
 - 差值：`Δ = mean(Rust) − mean(Java)`，两引擎为独立样本（Rust 交互种子 `default/7/17` 与 Java `r1..r49` 不做同编号配对）。
 - 区间：Welch 两独立样本 t 区间。等价检验（TOST）使用双侧 90% CI（各单侧 α=0.05）；95% CI 仅作方向描述，不作等价判据。
 - 等价界限：以 Java 单元均值为参照，`δ_abs = pct/100 × |mean(Java)|`，候选相对界限 `pct ∈ {2, 5, 10}`；界限只用于可行性核算，不是预注册 δ。
-- TOST 判定：90% CI 完全落入 `[−δ_abs, +δ_abs]` 为 `equivalent`；点估计 `|Δ| ≥ δ_abs` 或区间完全在界限外为 `not_equivalent`；其余（区间跨界限）为 `insufficient_evidence`；数据不完整为 `invalid`。
-- 各界限所需 n：每臂等量分配、TOST 各单侧 α=0.05、正态近似、目标统计功效 0.80；给出 `Δ=0` 的方差下限 `n0` 与按开发样本观测 Δ 代入的 `n_obs`（`|Δ| ≥ δ_abs` 时无有限 n，记 `null`/∞）。公式与阈值写进脚本与结果 JSON。
+- TOST 判定：90% CI 完全落入 `[−δ_abs, +δ_abs]` 为 `equivalent`；点估计 `|Δ| ≥ δ_abs` 或区间完全在界限外为 `not_equivalent`；其余（区间跨界限）为 `insufficient_evidence`；数据不完整或完整性不变量失败时审计入口报错拒绝，不给出判定。
+- 各界限所需 n：每臂等量分配、TOST 各单侧 α=0.05、正态近似、目标统计功效 0.80；给出 `Δ=0`（仅由方差决定）的每臂所需样本量 `n0` 与按开发样本观测 Δ 代入的 `n_obs`（`|Δ| ≥ δ_abs` 时无有限 n，记 `null`/∞）。公式与阈值写进脚本与结果 JSON。
 
 ## 本批候选与验收（开工时）
 
@@ -43,7 +43,7 @@
 
 ### 各界限 TOST 判定与所需 n（每臂等量分配，TOST α=0.05、功效 0.80）
 
-格式：`判定 / n0 / n_obs`；`n0` 为 Δ=0 时的方差下限，`n_obs` 按开发样本观测 Δ 代入，`∞` 表示 `|Δ| ≥ δ` 时无有限 n 可达（`required_n_observed_diff=null`）。δ = pct × |Java 均值|。
+格式：`判定 / n0 / n_obs`；`n0` 为 Δ=0 时仅由方差决定的每臂所需样本量，`n_obs` 按开发样本观测 Δ 代入，`∞` 表示 `|Δ| ≥ δ` 时无有限 n 可达（`required_n_observed_diff=null`）。δ = pct × |Java 均值|。
 
 | 需求 | 臂 | ±2% | ±5% | ±10% |
 |---|---|---|---|---|
@@ -57,7 +57,7 @@
 | d_high | fixed-90 | not_equivalent / 164 / ∞ | not_equivalent / 27 / ∞ | not_equivalent / 7 / ∞ |
 | d_high | fixed-60 | not_equivalent / 195 / ∞ | not_equivalent / 32 / ∞ | not_equivalent / 8 / ∞ |
 
-即使忽略观测偏差，方差下限 `n0` 在 ±2% 界限下也需每臂 27–200 次、±5% 需 5–32 次；当前 Rust 每单元仅 3 个交互种子。`n_obs` 一列显示：按观测 Δ，±2% 9/9、±5% 8/9、±10% 7/9 单元已无有限 n 能使 TOST 等价；只有 `d_low/fixed-108`（±5%）与 `d_low/fixed-90`（±10%）仍需 33 / 27 次/臂，且 `d_low/fixed-108` 在 ±10% 已等价。
+即使忽略观测偏差，Δ=0 时每臂所需样本量 `n0` 在 ±2% 界限下为 27–200 次、±5% 为 5–32 次；当前 Rust 每单元仅 3 个交互种子。`n_obs` 一列显示：按观测 Δ，±2% 9/9、±5% 8/9、±10% 7/9 单元已无有限 n 能使 TOST 等价；只有 `d_low/fixed-108`（±5%）与 `d_low/fixed-90`（±10%）仍需 33 / 27 次/臂，且 `d_low/fixed-108` 在 ±10% 已等价。
 
 ### 速度与出口差（次要；描述性，不作等价判据）
 
@@ -79,5 +79,5 @@
 
 - 这是**开发样本上的探索性可行性核算**，不构成确认性等价检验；不得据此声称两引擎数值等价、精度达标或改写 `ramp_merging` 的方向/排序结论（该结论仍为 `supported`）。
 - TD-356 维持候选，触发条件不变：仅在需要主张绝对数值/精度或策略迁移依赖幅度差时，先写单路网预注册（δ、指标、观测窗、样本量与检验方法，δ 不得由本次结果反推），再申请新 Java 重复；本次未运行 Java/仿真/训练，未改默认路径、冻结证据或验收带。
-- 现有开发样本提示：±2%–±5% 界限下等价主张不可行（偏差远超界限，且样本量远不足）；±10% 下除 `d_low/fixed-108` 外其余单元的观测偏差已越过界限，后续若真要主张精度需先决定是否接受引擎系统偏差并重立预注册。
+- 现有开发样本提示：±2% 界限下 9/9 单元的观测偏差已越过界限；±5% 下 8/9 越界，仅 `d_low/fixed-108` 仍在界内但 90% CI 跨上限（按观测偏差需约 33 次/臂才达 80% 功效）；±10% 下 7/9 越界，`d_low/fixed-90` 在界内但证据不足（按观测偏差需约 27 次/臂），`d_low/fixed-108` 在开发样本上已判 `equivalent`（非确认性）。后续若真要主张精度，需先决定是否接受引擎系统偏差并重立预注册。
 - 复现：`python benchmarks/model_validation/ramp_tost_feasibility.py --csv runs/v040_formal_v4/metrics_by_run.csv --out .scratch/td356-tost-feasibility-20261231/result.json`（`runs/` 不入库，换机需先恢复 v4 归档）。
