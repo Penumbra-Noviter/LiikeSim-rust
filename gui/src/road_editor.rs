@@ -5900,7 +5900,6 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
-    #[test]
     /// `seed_recent` 与 `prefs::normalize_recent` 同一判据（trim/去重/上限），不再各写一份。
     ///
     /// 可失败性：把 `seed_recent` 改回不 trim 的旧循环 ⇒ 首条断言红。
@@ -5918,6 +5917,7 @@ mod tests {
         assert_eq!(ed.recent_files()[0], "C:/a.xml");
     }
 
+    #[test]
     fn recent_files_dedupes_newest_first_caps_and_tracks_save_as() {
         let paths: Vec<PathBuf> = (0..10).map(|i| temp_file_with(&format!("recent{i}"), &mini_xml())).collect();
         let mut ed = RoadEditor::default();
