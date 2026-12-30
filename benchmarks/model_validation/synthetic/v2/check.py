@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import argparse
-import importlib
-import json
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -14,52 +11,19 @@ _ROOT = _HERE.parents[3]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from benchmarks.experiments.demand import decode_network_bytes, network_hashes, sha256_hex
-from benchmarks.experiments.profile import canonical_sha256
+from benchmarks.model_validation.synthetic.contract import load_profile_contract
+
 
 __all__ = ["PROFILE_ROOT", "PROFILES", "load_profile", "decide", "main"]
 
 PROFILE_ROOT = "benchmarks/model_validation/synthetic/v2/profiles"
 PROFILES = {"signalized_intersection": "9cafe4f6d4c92a752325e4ff453d258716cc06358b75419330bee2bc2964cfd9"}
 
-
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    data = dict(pairs)
-    if len(data) != len(pairs):
-        raise ValueError("JSON 存在重复键")
-    return data
-
-
 def load_profile(name: str, *, root: Path = _ROOT) -> dict[str, Any]:
-    """核对 v2 profile、输入网络、采样代码和 canonical 摘要。"""
-    if name not in PROFILES:
-        raise ValueError(f"未注册的 v2 路网 {name}")
-    path = root / PROFILE_ROOT / f"{name}.json"
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    if canonical_sha256(data) != PROFILES[name]:
-        raise ValueError(f"{name} v2 预注册摘要不一致")
-    for rel, expected in data["source_sha256_lf"].items():
-        if sha256_hex((root / rel).read_bytes().replace(b"\r\n", b"\n")) != expected:
-            raise ValueError(f"v2 采样或验收代码漂移 {rel}")
-    net = data["network"]
-    target = root / net["canonical_path"]
-    hashes = network_hashes(target)
-    if any(net[key] != value for key, value in hashes.items()):
-        raise ValueError(f"{name} 路网指纹不一致")
-    tool = importlib.import_module("tools." + Path(data["tool"]).stem)
-    static = tool.network_static_checks(target)
-    topology = static["topology"]
-    if tool.NET_REL != net["canonical_path"] or not static["ok"]:
-        raise ValueError(f"{name} 静态检查失败")
-    for key in ("road_lanes", "nodes", "connectors", "origins", "exits", "signal_nodes", "signal_phases"):
-        if key in net and net[key] != topology[key]:
-            raise ValueError(f"{name} 拓扑不符 {key}")
-    xml = decode_network_bytes(target.read_bytes())
-    inputs = [{key: int(row.attrib[key]) for key in ("roadNo", "startTime", "endTime", "volume")}
-              for row in ET.fromstring(xml).findall("./carInputs/carInput")]
-    if inputs != net["demand_inputs"] or topology["route_share"] != net["route_share_pct"]:
-        raise ValueError(f"{name} 需求或路径份额不符")
-    return data
+    """核对本版 profile、冻结源码、canonical 网络与（若声明）offset10 派生网。"""
+    return load_profile_contract(
+        "v2", name, profiles=PROFILES, root=root, profile_dir=root / PROFILE_ROOT
+    )
 
 
 def decide(name: str, records: dict[str, dict[str, bool]]) -> str:

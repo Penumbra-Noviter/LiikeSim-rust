@@ -56,6 +56,7 @@ def research_files(root: Path) -> list[str]:
         for version in ("v1", "v2", "v3", "v4", "v5", "v6", "v7")
         for name in ("__init__.py", "check.py", "PLAN.md")
     )
+    files.append("benchmarks/model_validation/synthetic/contract.py")
     files.extend(
         f"benchmarks/model_validation/synthetic/v1/profiles/{name}.json"
         for name in ("multi_entry_exit_highway", "consecutive_merge_diverge_highway",

@@ -22,6 +22,23 @@ _NAMES = {
 
 
 class TestSyntheticRegistration(TestCase):
+    def test_every_version_delegates_profile_loading_to_the_shared_contract(self) -> None:
+        """七版 check.py 只留数据与判定：加载/校验必须委托 `synthetic/contract.py`。
+
+        守卫目的：任一新版（或回改旧版）把 canonical/源码哈希/路网/拓扑校验内联回来，
+        其余版本就会静默漏检同一处——这是该共享模块存在的唯一理由。可失败性：把任一版的
+        `load_profile` 改回内联实现 ⇒ 检索命中内联标记 ⇒ 红。
+        """
+        repo = Path(__file__).resolve().parents[1]
+        for version in ("v1", "v2", "v3", "v4", "v5", "v6", "v7"):
+            with self.subTest(version=version):
+                source = (
+                    repo / "benchmarks/model_validation/synthetic" / version / "check.py"
+                ).read_text(encoding="utf-8")
+                self.assertIn("load_profile_contract(", source)
+                for inline in ("network_hashes(", "canonical_sha256(", "source_sha256_lf"):
+                    self.assertNotIn(inline, source, f"{version} 又内联了加载/校验：{inline}")
+
     def test_cli_checks_only_requested_profile(self) -> None:
         with redirect_stdout(StringIO()) as output:
             self.assertEqual(check.main(["--check", "--profile", "signal_corridor"]), 0)

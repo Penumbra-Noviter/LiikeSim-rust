@@ -260,6 +260,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
   experiments/  V0.4.0 通用跨路网实验包（profile/demand/protocol/server/observer/metrics/
                 analysis/report/cli；唯一命令入口 cli.py 提供 smoke/formal）
   model_validation/
+    synthetic/contract.py  合成路网预注册加载/校验共享内核（v1–v7 check.py 只留数据与判定）
     synthetic/v1/        0.7.0 五类合成路网独立 profile、计划与离线校验
     synthetic/v2/        0.7.0 signalized_intersection v2 独立预注册、校验器与观察窗 evaluator
     synthetic/v3/        0.7.0 signalized_intersection v3 高需求独立预注册、校验器与计划
