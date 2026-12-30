@@ -175,6 +175,7 @@ impl RoadEditor {
                 want_reload = true;
             }
         });
+        ui.small(SAVE_CANONICAL_REWRITE_NOTICE);
         if !self.recent.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.small("最近编辑：");
@@ -1253,6 +1254,7 @@ impl RoadEditor {
             let (mut confirm, mut cancel) = (false, false);
             egui::Window::new("保存前差异对比").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
                 ui.label(if preview.save_as_target.is_some() { "另存为前确认以下差异：" } else { "保存前确认以下差异：" });
+                ui.small(preview.notice);
                 if preview.lines.is_empty() {
                     ui.label("与已保存版本无差异。");
                 } else {

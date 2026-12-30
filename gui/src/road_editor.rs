@@ -1888,11 +1888,15 @@ const MAX_UNDO_STEPS: usize = 100;
 /// 编辑器最近文件上限（条）。
 const MAX_RECENT_EDITOR_FILES: usize = 8;
 
+/// 保存按规范 XML 全量重写时的固定说明（面板与保存预览共用，单一来源）。
+pub const SAVE_CANONICAL_REWRITE_NOTICE: &str = "说明：保存按规范 XML 全量重写（重新缩进/换行）；未编辑字段的数值文本可能归一化（如 7.0→7）并补空默认属性，仿真语义仅随上方所列变更改变。";
+
 /// 保存前差异预览（`save_as_target=None` 表示覆盖当前路径）。
 #[derive(Clone)]
 struct SavePreview {
     lines: Vec<String>,
     save_as_target: Option<String>,
+    notice: &'static str,
 }
 
 /// 未保存修改被丢弃前需要确认的动作。
@@ -4207,6 +4211,7 @@ impl RoadEditor {
                 self.save_preview = Some(SavePreview {
                     lines: self.diff_lines(),
                     save_as_target: None,
+                    notice: SAVE_CANONICAL_REWRITE_NOTICE,
                 });
                 self.message = None;
                 self.error = None;
@@ -4219,6 +4224,7 @@ impl RoadEditor {
                     self.save_preview = Some(SavePreview {
                         lines: self.diff_lines(),
                         save_as_target: Some(target),
+                        notice: SAVE_CANONICAL_REWRITE_NOTICE,
                     });
                     self.message = None;
                     self.error = None;
@@ -5632,6 +5638,58 @@ mod tests {
         ));
         std::fs::write(&p, mini_xml()).unwrap();
         p
+    }
+
+    #[test]
+    fn save_preview_and_panel_state_canonical_xml_rewrite_notice() {
+        let p = temp_file_with("canonical-notice", &multi_lane_xml());
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        let ctx = egui::Context::default();
+        let render = |ed: &mut RoadEditor| -> String {
+            let mut last = None;
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let output = crate::run_ui_headless(&ctx, raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = ed.ui(ui);
+                    });
+                });
+                last = Some(output);
+            }
+            last.unwrap()
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        };
+
+        let panel_text = render(&mut ed);
+        assert!(
+            panel_text.contains("保存按规范 XML 全量重写"),
+            "面板应常驻保存口径说明：{panel_text}"
+        );
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let preview = ed.save_preview.as_ref().expect("preview");
+        assert_eq!(preview.notice, SAVE_CANONICAL_REWRITE_NOTICE);
+        assert!(preview.notice.contains("归一化") && preview.notice.contains("空默认属性"));
+        let preview_text = render(&mut ed);
+        assert!(
+            preview_text.contains("保存前确认以下差异")
+                && preview_text.contains("保存按规范 XML 全量重写"),
+            "保存预览应显示口径说明：{preview_text}"
+        );
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]
