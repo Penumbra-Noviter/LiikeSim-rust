@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from benchmarks.experiments.demand import encode_network_bytes, network_hashes, sha256_hex
-from benchmarks.experiments.execution import now_utc
 from benchmarks.experiments.profile import canonical_sha256, file_sha256
 from benchmarks.experiments.protocol import LIMIT_OK
+from benchmarks.experiments.sealed_matrix import sealed_single
 from benchmarks.model_validation.synthetic.v1 import check as v1_check
 
 __all__ = [
@@ -70,12 +70,6 @@ class MatrixError(ValueError):
 
 def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_new_json(path: Path, payload: Mapping[str, Any]) -> None:
-    with path.open("x", encoding="utf-8") as stream:
-        json.dump(payload, stream, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True)
-        stream.write("\n")
 
 
 def load_tool(profile: Mapping[str, Any]) -> Any:
@@ -254,46 +248,25 @@ def session_identity(profile_snap: Mapping[str, Any], spec: Mapping[str, Any],
 
 def load_or_run_sealed(cell_dir: Path, identity: Mapping[str, Any], runner: Callable[[Path], Mapping[str, Any]],
                        *, resume: bool, verify_only: bool) -> tuple[dict[str, Any] | None, str]:
-    """密封执行或复用单个单元；``reruns=0``，已落盘的 ``failure.json`` 永不静默重跑。"""
-    data_path, seal_path, fail_path = cell_dir / "data.json", cell_dir / "sha256.txt", cell_dir / "failure.json"
-    if cell_dir.exists():
-        if not verify_only and not resume:
-            raise MatrixError(f"单元目录已存在，拒绝覆盖: {cell_dir}")
-        if fail_path.is_file():
-            return None, "damaged" if seal_path.exists() else "failed"
-        # 写封签是最后一步。已有封签却丢失数据属于损坏，不能当作中断重跑。
-        if seal_path.exists():
-            actual_sha = file_sha256(data_path)
-            if not actual_sha or not seal_path.is_file() or actual_sha.encode("ascii") != seal_path.read_bytes().strip():
-                return None, "damaged"
-            record = read_json(data_path)
-            return (record, "ok") if record.get("identity") == dict(identity) else (None, "identity_mismatch")
-        if verify_only:
-            return None, "damaged"
-        # sessions/ 必须与计划精确匹配。会话和 traj_repro 的中断现场都放在 profile 根目录。
-        parent = cell_dir.parent
-        backup_root = parent.parent if parent.name == "sessions" else parent
-        backup = backup_root / f"{cell_dir.name}.interrupted"
-        suffix = 2
-        while backup.exists():
-            backup = backup_root / f"{cell_dir.name}.interrupted-{suffix}"
-            suffix += 1
-        cell_dir.rename(backup)
-    if verify_only:
-        return None, "missing"
-    cell_dir.mkdir(parents=True, exist_ok=False)
+    """密封执行或复用单个单元；``reruns=0``，已落盘的 ``failure.json`` 永不静默重跑。
+
+    生命周期归 ``benchmarks.experiments.sealed_matrix.sealed_single``（与
+    ``sealed_cell`` 共用封签校验与损坏判定）；本函数只补充矩阵布局的
+    ``sessions/`` 中断现场备份位置与 ``MatrixError`` 类型。
+    """
+    parent = cell_dir.parent
+    backup_root = parent.parent if parent.name == "sessions" else parent
     try:
-        payload = dict(runner(cell_dir))
-        if "identity" in payload:
-            raise MatrixError("runner payload 不得覆盖 identity")
-        record = {"identity": dict(identity), **payload}
-        write_new_json(data_path, record)
-        seal_path.write_text((file_sha256(data_path) or "") + "\n", encoding="ascii")
-        return record, "ok"
-    except Exception as exc:  # noqa: BLE001 - 保留失败现场，遵守 reruns=0
-        write_new_json(fail_path, {"identity": dict(identity), "error": f"{type(exc).__name__}: {exc}",
-                                   "at": now_utc()})
-        return None, "failed"
+        return sealed_single(
+            cell_dir,
+            identity,
+            runner,
+            resume=resume,
+            verify_only=verify_only,
+            backup_root=backup_root,
+        )
+    except ValueError as exc:
+        raise MatrixError(str(exc)) from exc
 
 
 def reply_ok(command: str, reply: str | None) -> bool:

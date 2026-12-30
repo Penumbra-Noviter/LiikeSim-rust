@@ -5,7 +5,12 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from benchmarks.experiments.sealed_matrix import freeze_json, run_stage, sealed_cell
+from benchmarks.experiments.sealed_matrix import (
+    freeze_json,
+    run_stage,
+    sealed_cell,
+    sealed_single,
+)
 
 
 class SealedMatrixTest(unittest.TestCase):
@@ -102,6 +107,74 @@ class SealedMatrixTest(unittest.TestCase):
         )
         self.assertEqual(rows, [30, 10, 20])
         self.assertEqual(checked, ["verified"])
+
+    def test_sealed_single_runs_once_and_reuses_without_retry(self) -> None:
+        with TemporaryDirectory() as tmp:
+            cell = Path(tmp) / "cell"
+            calls: list[Path] = []
+
+            def runner(folder: Path) -> dict:
+                calls.append(folder)
+                return {"value": 5}
+
+            record, state = sealed_single(cell, {"k": 1}, runner)
+            self.assertEqual((state, record["value"]), ("ok", 5))
+            self.assertEqual(calls, [cell])
+            self.assertTrue((cell / "sha256.txt").read_bytes().endswith(b"\n"))
+            record, state = sealed_single(
+                cell, {"k": 1}, runner, resume=True
+            )
+            self.assertEqual((state, record["value"]), ("ok", 5))
+            self.assertEqual(calls, [cell], "已封签单元不得重跑")
+            with self.assertRaisesRegex(ValueError, "拒绝覆盖"):
+                sealed_single(cell, {"k": 1}, runner)
+            _, state = sealed_single(cell, {"k": 2}, runner, verify_only=True)
+            self.assertEqual(state, "identity_mismatch")
+
+    def test_sealed_single_failure_is_never_rerun_and_verify_modes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            cell = Path(tmp) / "cell"
+            calls: list[Path] = []
+
+            def runner(folder: Path) -> dict:
+                calls.append(folder)
+                raise RuntimeError("boom")
+
+            record, state = sealed_single(cell, {}, runner)
+            self.assertIsNone(record)
+            self.assertEqual(state, "failed")
+            failure = json.loads((cell / "failure.json").read_text(encoding="utf8"))
+            self.assertIn("boom", failure["error"])
+            self.assertIn("at", failure)
+            _, state = sealed_single(cell, {}, runner, resume=True)
+            self.assertEqual(state, "failed")
+            self.assertEqual(calls, [cell], "失败的单元不得自动重跑")
+            self.assertEqual(sealed_single(Path(tmp) / "missing", {}, runner, verify_only=True)[1], "missing")
+
+    def test_sealed_single_resume_moves_interrupted_cell(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cell = root / "cell"
+            cell.mkdir()
+            (cell / "data.json").write_bytes(b"partial")
+            calls: list[Path] = []
+
+            def runner(folder: Path) -> dict:
+                calls.append(folder)
+                return {"value": 1}
+
+            _, state = sealed_single(cell, {}, runner, verify_only=True)
+            self.assertEqual(state, "damaged")
+            self.assertEqual(calls, [])
+            record, state = sealed_single(cell, {}, runner, resume=True, backup_root=root)
+            self.assertEqual((state, record["value"]), ("ok", 1))
+            self.assertEqual((root / "cell.interrupted" / "data.json").read_bytes(), b"partial")
+            self.assertEqual(calls, [cell])
+            unbacked = root / "unbacked"
+            unbacked.mkdir()
+            (unbacked / "data.json").write_bytes(b"partial")
+            with self.assertRaisesRegex(ValueError, "未完成"):
+                sealed_single(unbacked, {}, runner, resume=True)
 
 
 if __name__ == "__main__":
