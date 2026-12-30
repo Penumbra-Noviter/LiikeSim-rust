@@ -14,20 +14,59 @@ _OBSERVER = Path("target/release/examples/vsl_observe.exe")
 
 def research_files(root: Path) -> list[str]:
     """Repository-relative source files shipped in the research kit."""
-    files = ["benchmarks/__init__.py",
-             "networks/ramp_merging_into_the_road_network.xml", "networks/highM.xml",
-             "tools/_spawn.py", "tools/_proof_harness.py", "tools/e2e_restart_smoke.py",
-             "tools/orig_socket_traj.py", "tools/make_port_variants.py",
-             "benchmarks/vsl/dashboard.html",
-             "benchmarks/vsl/plan_defaults.json", "benchmarks/vsl/scenarios/catalog.json",
-             "benchmarks/vsl/scenarios/highM-7.json", "benchmarks/vsl/scenarios/highM-17.json",
-             "benchmarks/vsl/scenarios/preregistered.json"]
-    files.extend(f"benchmarks/model_validation/ramp_cross_engine/preregistration_v{i}.json"
-                 for i in (2, 3, 4))
+    files = [
+        "benchmarks/__init__.py",
+        "networks/README.md",
+        "networks/highM.xml",
+        "networks/ramp_merging_into_the_road_network.xml",
+        "networks/multi_entry_exit_highway.xml",
+        "networks/consecutive_merge_diverge_highway.xml",
+        "networks/bottleneck_lane_highway.xml",
+        "networks/signalized_intersection.xml",
+        "networks/signalized_intersection_high_demand.xml",
+        "networks/signalized_intersection_asymmetric.xml",
+        "networks/signal_corridor.xml",
+        "tools/_spawn.py",
+        "tools/_proof_harness.py",
+        "tools/e2e_restart_smoke.py",
+        "tools/orig_socket_traj.py",
+        "tools/make_port_variants.py",
+        "tools/multi_io_validation.py",
+        "tools/consecutive_merge_diverge_validation.py",
+        "tools/bottleneck_lane_validation.py",
+        "tools/signal_intersection_validation.py",
+        "tools/signal_intersection_v2_validation.py",
+        "tools/signal_intersection_v3_validation.py",
+        "tools/signal_intersection_v4_validation.py",
+        "tools/signal_intersection_v5_validation.py",
+        "tools/signal_corridor_validation.py",
+        "benchmarks/vsl/dashboard.html",
+        "benchmarks/vsl/plan_defaults.json",
+        "benchmarks/vsl/scenarios/catalog.json",
+        "benchmarks/vsl/scenarios/highM-7.json",
+        "benchmarks/vsl/scenarios/highM-17.json",
+        "benchmarks/vsl/scenarios/preregistered.json",
+    ]
+    files.extend(f"benchmarks/model_validation/ramp_cross_engine/preregistration{version}.json"
+                 for version in ("", "_v2", "_v3", "_v4"))
+    files.extend(
+        f"benchmarks/model_validation/synthetic/{version}/{name}"
+        for version in ("v1", "v2", "v3", "v4", "v5")
+        for name in ("__init__.py", "check.py", "PLAN.md")
+    )
+    files.extend(
+        f"benchmarks/model_validation/synthetic/v1/profiles/{name}.json"
+        for name in ("multi_entry_exit_highway", "consecutive_merge_diverge_highway",
+                     "bottleneck_lane_highway", "signalized_intersection", "signal_corridor")
+    )
+    files.extend(f"benchmarks/model_validation/synthetic/{version}/profiles/signalized_intersection.json"
+                 for version in ("v2", "v3", "v4", "v5"))
+    files.extend(f"benchmarks/model_validation/synthetic/matrix/{name}"
+                 for name in ("__init__.py", "evidence.py", "run.py", "PLAN.md"))
     files.extend(f"benchmarks/experiments/{module}.py" for module in (
         "__init__", "analysis", "cli", "demand", "execution", "formal", "hidden_desktop",
         "metrics", "observer", "preregistration", "profile", "protocol", "report", "research",
-        "server", "smoke"))
+        "sealed_matrix", "server", "smoke"))
     files.extend(f"benchmarks/vsl/{module}.py" for module in (
         "analyze", "compare_engines", "control_policy", "cross_engine", "plan_contract",
         "policy_runner", "preflight", "run_contract", "scenario_library", "sweep",
@@ -57,6 +96,7 @@ def main() -> None:
         "liikesim-gui.exe", "licenses/OFL.txt", "sample/m4_with_dcp.xml", "BUILD_INFO.txt"])
     server = _read_package(out, version, "rs", ["liikesim-rs.exe", "BUILD_INFO.txt"])
     assets["target/release/liikesim-rs.exe"] = server["liikesim-rs.exe"]
+    assets["target/release/traj_diag.exe"] = (_ROOT / "target" / "release" / "traj_diag.exe").read_bytes()
     assets["server-build.txt"] = server["BUILD_INFO.txt"]
     assets["使用说明.md"] = (_ROOT / "scripts/research_usage.md").read_bytes()
     assets.update({name: (_ROOT / name).read_bytes() for name in research_files(_ROOT)})

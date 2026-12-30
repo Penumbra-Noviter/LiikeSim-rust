@@ -1,6 +1,19 @@
 # LiikeSim 研究包 · Windows x64
 
-解压完整目录，安装 Python 3.12 并确保 `python` 可用（GUI 可用 `LIIKESIM_GUI_PYTHON` 指定解释器）。运行包内实验时请取消外部 `LIIKESIM_EXPERIMENT_ROOT` 设置。包内已含 highM 与 ramp_merging 的 Python 脚本、`target/release/liikesim-rs.exe` 及回放观察器 `target/release/examples/vsl_observe.exe`。
+解压完整目录，安装 Python 3.12 并确保 `python` 可用（GUI 可用 `LIIKESIM_GUI_PYTHON` 指定解释器）。运行包内实验时请取消外部 `LIIKESIM_EXPERIMENT_ROOT` 设置。包内已含 `networks/` 七张 canonical 主路网与两个信号交叉口需求变体、highM 与 ramp_merging 的 Python 脚本、合成路网预注册/采样/复核工具、`target/release/liikesim-rs.exe`、`target/release/traj_diag.exe` 及回放观察器 `target/release/examples/vsl_observe.exe`。
+
+## 随包样本与复核工具
+
+| 样本/能力 | 随包内容 | 说明与边界 |
+|---|---|---|
+| 七张 canonical 主路网 | `networks/` 下 `highM`、`ramp_merging_into_the_road_network`、`multi_entry_exit_highway`、`consecutive_merge_diverge_highway`、`bottleneck_lane_highway`、`signalized_intersection`、`signal_corridor` | 原始 base64 包装字节；指纹见 `networks/README.md` |
+| 两个需求变体 | `networks/signalized_intersection_high_demand.xml`（45/45）、`networks/signalized_intersection_asymmetric.xml`（60/30） | 拓扑/信号沿用单路口，仅改 road1/road3 输入量 |
+| 合成路网静态校验与最小运行 | `tools/multi_io_validation.py`、`consecutive_merge_diverge_validation.py`、`bottleneck_lane_validation.py`、`signal_intersection_validation.py`（及 v2–v5）、`signal_corridor_validation.py` | 默认只跑 Rust；`--with-java` 才需要外部 jar/JRE |
+| 合成路网预注册只读校验 | `benchmarks/model_validation/synthetic/v1`–`v5` 的 `check.py`、`profiles/`、`PLAN.md` | `python benchmarks/model_validation/synthetic/v1/check.py --check` |
+| 合成矩阵执行与离线复核 | `benchmarks/model_validation/synthetic/matrix/{run.py,evidence.py}` 及依赖模块 | `--mode smoke` 仅 Rust；`--verify` 纯离线；正式 Java 矩阵须显式授权且需外部 Java |
+| ramp_merging 跨引擎预注册 | `benchmarks/model_validation/ramp_cross_engine/preregistration*.json` | v2–v4 为当前版本链，v1 为历史基线 |
+
+历史验证报告（`benchmarks/model_validation/*.md`）、原始运行记录与 `.scratch/` 中间产物仅保存在开发目录，不随包分发。
 
 ## 运行环境依赖
 
