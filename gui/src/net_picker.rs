@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-/// 最近文件最多条数。
-pub const MAX_RECENT_FILES: usize = 8;
-
 /// 选择器状态（打开 / 输入 / 最近 / 错误）。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct NetworkPicker {
@@ -20,7 +17,7 @@ pub struct NetworkPicker {
     pub open: bool,
     /// 路径输入框内容。
     pub path_input: String,
-    /// 最近成功加载过的路径（最新在前，去重，最多 [`MAX_RECENT_FILES`] 条）。
+    /// 最近成功加载过的路径（最新在前，去重，最多 [`crate::prefs::MAX_RECENT`] 条）。
     pub recent: Vec<String>,
     /// 最近一次错误（校验失败或 worker 加载失败；成功后清空）。
     pub last_error: Option<String>,
@@ -68,16 +65,9 @@ impl NetworkPicker {
         Ok(path)
     }
 
-    /// 记录一次成功加载：去重、最新在前、最多 [`MAX_RECENT_FILES`] 条；空路径返回 `false`。
+    /// 记录一次成功加载：策略归 [`crate::prefs::push_recent`]（trim/去重/截断）；空路径返回 `false`。
     pub fn record_loaded(&mut self, path: &Path) -> bool {
-        let text = path.display().to_string();
-        if text.trim().is_empty() {
-            return false;
-        }
-        self.recent.retain(|item| item != &text);
-        self.recent.insert(0, text);
-        self.recent.truncate(MAX_RECENT_FILES);
-        true
+        crate::prefs::push_recent(&mut self.recent, &path.display().to_string())
     }
 
     /// 记录 worker 返回的加载错误（对话框保持打开供用户修改路径）。
@@ -219,12 +209,12 @@ mod tests {
         for i in 0..10 {
             assert!(picker.record_loaded(Path::new(&format!("C:/nets/{i}.xml"))));
         }
-        assert_eq!(picker.recent.len(), MAX_RECENT_FILES);
+        assert_eq!(picker.recent.len(), crate::prefs::MAX_RECENT);
         assert_eq!(picker.recent[0], "C:/nets/9.xml");
         assert_eq!(picker.recent[7], "C:/nets/2.xml", "最旧的 0/1 被挤出");
         // 重复加载已有项 → 提到最前、不增加条数。
         assert!(picker.record_loaded(Path::new("C:/nets/5.xml")));
-        assert_eq!(picker.recent.len(), MAX_RECENT_FILES);
+        assert_eq!(picker.recent.len(), crate::prefs::MAX_RECENT);
         assert_eq!(picker.recent[0], "C:/nets/5.xml");
         assert_eq!(
             picker.recent.iter().filter(|item| *item == "C:/nets/5.xml").count(),

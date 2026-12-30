@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// 最近文件列表上限（与 `net_picker::MAX_RECENT_FILES` / 编辑器一致）。
+/// 最近文件列表上限（`net_picker` 与编辑器统一使用本常量）。
 pub const MAX_RECENT: usize = 8;
 
 /// 持久化的最近文件（最新在前）。
@@ -18,18 +18,38 @@ pub struct Prefs {
     pub recent_editor: Vec<String>,
 }
 
+/// 最近列表的单条规范化：去掉首尾空白；空串返回 `None`。
+fn normalized_entry(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+/// 把一个路径推入最近列表（写入路径的唯一实现）：去空白 → 空串拒绝 → 去重置顶 → 截断。
+///
+/// `net_picker::record_loaded` 与编辑器 `record_recent` 都委托这里；返回是否写入。
+/// 与 [`normalize_recent`] 同一判据，区别只在去重顺序：写入把既有项提到最前，
+/// 读入（播种/持久化）保留首次出现顺序。
+pub fn push_recent(list: &mut Vec<String>, text: &str) -> bool {
+    let Some(entry) = normalized_entry(text) else {
+        return false;
+    };
+    list.retain(|item| item != entry);
+    list.insert(0, entry.to_string());
+    list.truncate(MAX_RECENT);
+    true
+}
+
 /// 去空白、去空项、去重（保留首次出现顺序）、截断到 [`MAX_RECENT`]。
 pub fn normalize_recent(items: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in items {
-        let trimmed = item.trim();
-        if trimmed.is_empty() {
+        let Some(entry) = normalized_entry(item) else {
+            continue;
+        };
+        if out.iter().any(|existing| existing == entry) {
             continue;
         }
-        if out.iter().any(|existing| existing == trimmed) {
-            continue;
-        }
-        out.push(trimmed.to_string());
+        out.push(entry.to_string());
         if out.len() >= MAX_RECENT {
             break;
         }
@@ -183,6 +203,30 @@ mod tests {
         assert_eq!(out.len(), MAX_RECENT);
         assert_eq!(out[0], "C:/0.xml");
         assert_eq!(out[7], "C:/7.xml");
+    }
+
+    /// `push_recent` 是最近列表的写入路径：trim/空串/去重置顶/截断，且写入即规范化——
+    /// record → save → load 不再改写内容（旧 `record_loaded` 存原串，save 时才 trim）。
+    ///
+    /// 可失败性：把 `push_recent` 改回不 trim ⇒ 首条断言红；去掉截断 ⇒ 长度断言红。
+    #[test]
+    fn push_recent_is_the_write_path_and_roundtrips_without_rewriting() {
+        let mut list = vec!["C:/a.xml".to_string()];
+        assert!(push_recent(&mut list, " C:/b.xml "));
+        assert_eq!(list, vec!["C:/b.xml", "C:/a.xml"]);
+        assert!(!push_recent(&mut list, "   "), "空路径不写入");
+        assert!(push_recent(&mut list, "C:/b.xml"));
+        assert_eq!(list, vec!["C:/b.xml", "C:/a.xml"], "重复项提到最前且不重复");
+        for i in 0..12 {
+            push_recent(&mut list, &format!("C:/{i}.xml"));
+        }
+        assert_eq!(list.len(), MAX_RECENT);
+        let prefs = Prefs { recent_networks: list.clone(), recent_editor: Vec::new() };
+        let dir = temp_dir("push_recent");
+        let path = dir.join("prefs.json");
+        prefs.save_to(Some(&path)).unwrap();
+        assert_eq!(Prefs::load_from(Some(&path)).recent_networks, list);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

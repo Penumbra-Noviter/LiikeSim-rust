@@ -1886,7 +1886,6 @@ const MAX_UNDO_STEPS: usize = 100;
 
 
 /// 编辑器最近文件上限（条）。
-const MAX_RECENT_EDITOR_FILES: usize = 8;
 
 /// 保存按规范 XML 全量重写时的固定说明（面板与保存预览共用，单一来源）。
 pub const SAVE_CANONICAL_REWRITE_NOTICE: &str = "说明：保存按规范 XML 全量重写（重新缩进/换行）；未编辑字段的数值文本可能归一化（如 7.0→7）并补空默认属性，仿真语义仅随上方所列变更改变。";
@@ -3876,15 +3875,9 @@ impl RoadEditor {
         self.close_intent = None;
     }
 
-    /// 记录最近编辑路径：去重、最新在前、上限 [`MAX_RECENT_EDITOR_FILES`] 条。
+    /// 记录最近编辑路径：策略归 [`crate::prefs::push_recent`]。
     fn record_recent(&mut self, path: &Path) {
-        let text = path.display().to_string();
-        if text.trim().is_empty() {
-            return;
-        }
-        self.recent.retain(|item| item != &text);
-        self.recent.insert(0, text);
-        self.recent.truncate(MAX_RECENT_EDITOR_FILES);
+        crate::prefs::push_recent(&mut self.recent, &path.display().to_string());
     }
 
     /// 最近编辑过的路网路径（最新在前，最多 8 条）。
@@ -3892,20 +3885,9 @@ impl RoadEditor {
         &self.recent
     }
 
-    /// 用持久化的「最近编辑」列表播种（启动加载偏好时调用）：去空白/去重、保留传入顺序、上限 8。
+    /// 用持久化的「最近编辑」列表播种（启动加载偏好时调用）：判据归 [`crate::prefs::normalize_recent`]。
     pub fn seed_recent(&mut self, items: &[String]) {
-        let mut out: Vec<String> = Vec::new();
-        for item in items {
-            let trimmed = item.trim();
-            if trimmed.is_empty() || out.iter().any(|existing| existing == trimmed) {
-                continue;
-            }
-            out.push(trimmed.to_string());
-            if out.len() >= MAX_RECENT_EDITOR_FILES {
-                break;
-            }
-        }
-        self.recent = out;
+        self.recent = crate::prefs::normalize_recent(items);
     }
 
     /// 打开一条最近文件（直接打开；UI 层在脏状态下会先弹确认）。
@@ -5919,6 +5901,23 @@ mod tests {
     }
 
     #[test]
+    /// `seed_recent` 与 `prefs::normalize_recent` 同一判据（trim/去重/上限），不再各写一份。
+    ///
+    /// 可失败性：把 `seed_recent` 改回不 trim 的旧循环 ⇒ 首条断言红。
+    #[test]
+    fn seed_recent_matches_the_shared_normalizer() {
+        let items: Vec<String> = vec![
+            " C:/a.xml ".into(),
+            "".into(),
+            "C:/a.xml".into(),
+            "C:/b.xml".into(),
+        ];
+        let mut ed = RoadEditor::default();
+        ed.seed_recent(&items);
+        assert_eq!(ed.recent_files(), crate::prefs::normalize_recent(&items));
+        assert_eq!(ed.recent_files()[0], "C:/a.xml");
+    }
+
     fn recent_files_dedupes_newest_first_caps_and_tracks_save_as() {
         let paths: Vec<PathBuf> = (0..10).map(|i| temp_file_with(&format!("recent{i}"), &mini_xml())).collect();
         let mut ed = RoadEditor::default();
@@ -10071,6 +10070,13 @@ mod tests {
         std::fs::write(&file, old.to_string()).unwrap();
 
         let mut ed = RoadEditor::default();
+        ed.open_path(&net).expect("先装一个会话以开启拖拽槽");
+        ed.begin_geometry_drag();
+        ed.begin_car_route_marker_drag();
+        ed.begin_node_drag();
+        assert!(ed.drag_active(DragSlot::Geometry));
+        assert!(ed.drag_active(DragSlot::CarRouteMarker));
+        assert!(ed.drag_active(DragSlot::Node));
         ed.pending_route_delete = Some((1, "阻断原因".into()));
         ed.pending_discard = Some(DiscardAction::Reload);
         ed.close_intent = Some(EditorCloseIntent::HidePanel);
@@ -10084,6 +10090,9 @@ mod tests {
         assert!(ed.close_intent.is_none());
         assert!(!ed.canvas_route_mode);
         assert!(ed.canvas_route_start.is_none());
+        assert!(!ed.drag_active(DragSlot::Geometry), "恢复须清几何拖拽槽");
+        assert!(!ed.drag_active(DragSlot::CarRouteMarker), "恢复须清车路径标记槽");
+        assert!(!ed.drag_active(DragSlot::Node), "恢复须清节点拖拽槽");
         assert_ne!(ed.new_route.road_no, "999", "新增路段表单需按新会话重建");
         assert_eq!(
             ed.new_route.road_no,
