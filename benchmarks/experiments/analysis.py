@@ -23,6 +23,7 @@ __all__ = [
     "overall_verdict",
     "pair_relation",
     "rust_effect_resolved",
+    "welch_ci",
     "welch_ci_95",
 ]
 _CONTRACT = metric_contract()
@@ -850,24 +851,31 @@ def _betainc(a: float, b: float, x: float) -> float:
     )
 
 
-def _t_critical_95(df: float) -> float:
-    """双侧 95% Student t 临界值 t_{0.975,df}：解 I_{df/(df+t^2)}(df/2,1/2)=0.05（二分）。"""
+def _t_critical(df: float, alpha: float = 0.05) -> float:
+    """双侧 1-alpha Student t 临界值 t_{1-alpha/2,df}：解 I_{df/(df+t^2)}(df/2,1/2)=alpha（二分）。"""
     if not _finite(df) or float(df) <= 0:
         raise ValueError(f"自由度必须为正有限数: {df!r}")
+    if not _finite(alpha) or not 0.0 < float(alpha) < 1.0:
+        raise ValueError(f"alpha 必须在 (0,1) 内: {alpha!r}")
 
     def tail(t: float) -> float:
         return _betainc(df / 2.0, 0.5, df / (df + t * t))
 
     lo, hi = 0.0, 1.0
-    while tail(hi) > 0.05:
+    while tail(hi) > alpha:
         hi *= 2.0
     for _ in range(100):
         mid = 0.5 * (lo + hi)
-        if tail(mid) > 0.05:
+        if tail(mid) > alpha:
             lo = mid
         else:
             hi = mid
     return 0.5 * (lo + hi)
+
+
+def _t_critical_95(df: float) -> float:
+    """双侧 95% Student t 临界值 t_{0.975,df}：解 I_{df/(df+t^2)}(df/2,1/2)=0.05（二分）。"""
+    return _t_critical(df, 0.05)
 
 
 def _sample_list(values: Any, name: str) -> list[float]:
@@ -885,10 +893,12 @@ def _sample_list(values: Any, name: str) -> list[float]:
     return [float(x) for x in items]
 
 
-def welch_ci_95(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
-    """双样本 Welch 95% t 区间（diff=mean(a)-mean(b)，Welch–Satterthwaite 自由度）。
-    se=sqrt(var_a/n_a+var_b/n_b)（ddof=1）；df=(var_a/n_a+var_b/n_b)^2 / [(var_a/n_a)^2/(n_a-1)+(var_b/n_b)^2/(n_b-1)]；; CI=diff±t_{0.975,df}*se；两组方差均 0 时 df=n_a+n_b-2、se=0、区间退化 [diff,diff]，一组方差 0 公式仍有限。; 非有限/非数值或 n<2 抛 ValueError。
+def welch_ci(a: Sequence[float], b: Sequence[float], alpha: float = 0.05) -> dict[str, Any]:
+    """双样本 Welch 双侧 (1-alpha) t 区间（diff=mean(a)-mean(b)，Welch–Satterthwaite 自由度）。
+    se=sqrt(var_a/n_a+var_b/n_b)（ddof=1）；df=(var_a/n_a+var_b/n_b)^2 / [(var_a/n_a)^2/(n_a-1)+(var_b/n_b)^2/(n_b-1)]；; CI=diff±t_{1-alpha/2,df}*se；两组方差均 0 时 df=n_a+n_b-2、se=0、区间退化 [diff,diff]，一组方差 0 公式仍有限。; 非有限/非数值、n<2 或 alpha 不在 (0,1) 抛 ValueError。
     """
+    if not _finite(alpha) or not 0.0 < float(alpha) < 1.0:
+        raise ValueError(f"alpha 必须在 (0,1) 内: {alpha!r}")
     aa, bb = _sample_list(a, "a"), _sample_list(b, "b")
     na, nb = len(aa), len(bb)
     mean_a, mean_b = sum(aa) / na, sum(bb) / nb
@@ -898,7 +908,7 @@ def welch_ci_95(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
     se = math.sqrt(se_a + se_b)
     denom = (se_a**2) / (na - 1) + (se_b**2) / (nb - 1)
     df = ((se_a + se_b) ** 2) / denom if denom > 0 else float(na + nb - 2)
-    t_critical = _t_critical_95(df)
+    t_critical = _t_critical(df, alpha)
     diff = mean_a - mean_b
     half = t_critical * se
     return {
@@ -914,6 +924,11 @@ def welch_ci_95(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
         "ci_low": diff - half,
         "ci_high": diff + half,
     }
+
+
+def welch_ci_95(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
+    """双样本 Welch 95% t 区间；参数与失败行为同 `welch_ci`。"""
+    return welch_ci(a, b, 0.05)
 
 
 def java_effect_resolved(a_runs: Sequence[float], b_runs: Sequence[float]) -> str:
