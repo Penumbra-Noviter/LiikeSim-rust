@@ -90,6 +90,48 @@ class ResearchKitTest(unittest.TestCase):
             self.assertEqual(
                 out.read_bytes(), (ROOT / "networks" / "multi_entry_exit_highway.xml").read_bytes())
 
+    def test_preflight_reports_missing_dependencies_with_configuration_hints(self) -> None:
+        import preflight
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            defaults = SimpleNamespace(
+                DEFAULT_EXE=root / "missing-rs.exe",
+                DEFAULT_NET=root / "missing-highM.xml",
+                DEFAULT_TRAINER=root / "missing-main.py",
+                DEFAULT_PYTHON=root / "missing-python.exe",
+                DEFAULT_SIMULATOR_DIR=root / "missing-sim",
+            )
+            highm, optional = preflight.dependency_report(
+                "highm", defaults=defaults, root=root,
+                env={"LIIKESIM_JAVA": str(root / "missing-java.exe"),
+                     "LIIKESIM_JAR": str(root / "missing.jar")},
+            )
+            joined = "\n".join(highm)
+            self.assertIn("LIIKESIM_TRAINER", joined)
+            self.assertIn("LIIKESIM_TRAINER_PYTHON", joined)
+            self.assertIn("LIIKESIM_SIMULATOR_DIR", joined)
+            self.assertIn("观察器", joined)
+            self.assertNotIn("LIIKESIM_JAVA", joined, "highM Rust 功能不因缺 JRE/JAR 阻断")
+            self.assertTrue(any("LIIKESIM_JAVA" in line and "LIIKESIM_JAR" in line for line in optional))
+            cross, _ = preflight.dependency_report(
+                "cross-engine", defaults=defaults, root=root,
+                env={"LIIKESIM_JAVA": str(root / "missing-java.exe"),
+                     "LIIKESIM_JAR": str(root / "missing.jar")},
+            )
+            cross_joined = "\n".join(cross)
+            self.assertIn("Java 运行时", cross_joined)
+            self.assertIn("原版仿真 JAR", cross_joined)
+            self.assertIn("LIIKESIM_JAVA", cross_joined)
+            self.assertIn("LIIKESIM_JAR", cross_joined)
+            ramp, _ = preflight.dependency_report("ramp", defaults=defaults, root=root)
+            ramp_joined = "\n".join(ramp)
+            self.assertIn("Rust 服务", ramp_joined)
+            self.assertIn("ramp_merging", ramp_joined)
+            self.assertNotIn("训练程序", ramp_joined)
+            self.assertNotIn("Java 运行时", ramp_joined)
+
     def test_packaged_relative_imports_resolve(self) -> None:
         files = set(research_files(ROOT))
         missing = []

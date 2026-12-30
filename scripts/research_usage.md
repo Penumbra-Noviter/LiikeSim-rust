@@ -30,7 +30,7 @@
 双击 `liikesim-gui.exe`，打开「实验任务」：
 
 - **ramp_merging 研究包**（默认）：选 v4（v2/v3 用于历史对照），固定使用自带的匝道合流路网、低需求、108 km/h 和默认种子，使用新目录并点击「新建并运行」，完成后查看 `data/report.md`。归档目录可整体搬移。
-- **highM 实验**：配置需求/限速/种子或场景后点击开始；启动前自动运行 `benchmarks/vsl/preflight.py` 检查训练程序、训练 Python、路网、观察器等依赖，缺少时显示具体路径。
+- **highM 实验**：配置需求/限速/种子或场景后点击开始；启动前自动运行 `benchmarks/vsl/preflight.py` 检查训练程序、训练 Python、路网、观察器等依赖，缺少时显示具体路径与对应的 `LIIKESIM_*`/命令行配置方式。可按功能单独检查：`--feature highm`（默认，Rust）、`--feature cross-engine`（追加 JRE/JAR）、`--feature ramp`（仅 Rust 快速实验）、`--feature all`。
 
 ## 命令行
 
@@ -42,10 +42,11 @@ python -B -m benchmarks.experiments.research check "D:\results\attempt-1"
 python -B -m benchmarks.experiments.research recompute "D:\results\attempt-1"
 ~~~
 
-highM 固定限速实验与回放：
+highM 固定限速实验与回放（`preflight.py --feature cross-engine` 可额外核对 JRE/JAR；`--feature ramp` 只核对 Rust 快速实验依赖）：
 
 ~~~powershell
 python benchmarks/vsl/preflight.py
+python benchmarks/vsl/preflight.py --feature cross-engine
 python benchmarks/vsl/sweep.py --out "D:\results\highM-1" --plan "benchmarks/vsl/scenarios/highM-7.json" --jobs 1
 python benchmarks/vsl/analyze.py "D:\results\highM-1" --replay
 python benchmarks/vsl/analyze.py "D:\results\highM-1"
