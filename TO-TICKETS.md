@@ -13,7 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1266 | [恢复批次 351 收尾时被吞掉的 `#[test]` 属性（T-1263 复核）](gui/src/road_editor.rs) | 🔄 进行中 | gate `test_names` 失败 | GUI 测试 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 351 | T-1266 | [恢复被吞掉的最近文件测试属性（`test_names` 红）](gui/src/road_editor.rs) | 0efda3e |
 | 351 | T-1265 | [kickoff 工序门禁：无活跃工单拒绝代码提交（流程复核）](scripts/kickoff_gate.py) | f2adc48 |
 | 351 | T-1264 | [需求种子校验去重到 `scenario::valid_seed`（G6）](gui/src/scenario.rs) | 4d521f5 |
 | 351 | T-1263 | [最近文件策略收进 `prefs` 单一 owner（G5）](gui/src/prefs.rs) | e991055 |
