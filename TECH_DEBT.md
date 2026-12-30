@@ -14,14 +14,6 @@
 |---|---|---|---|---|---|
 | TD-346 | **P1** 多入口多出口高速的限速响应不稳定 | [v1 正式矩阵](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) Java r2 | 强 | 📝 待立项 | 跨引擎验证 |
 | TD-347 | **P1** 双路口基线恢复窗缺少下游支路穿越 | [v1 正式矩阵](benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) Java r2、[采样口径](tools/signal_corridor_validation.py) | 强 | 📝 待立项 | 跨引擎验证 |
-| TD-348 | **P1** GUI 缺少从编辑到报告导出的连续验收记录 | [平台功能 §5.13–5.17](PROJECT_REFERENCE.md)、[批次 324–326](DEV_LOG.md) | 中 | 📝 待立项 | 操作验收 |
-| TD-349 | **P1** highM 批量实验的逐窗统计无法直接逐车回放 | [回放读取](gui/src/replay.rs)、[批次 324、326](DEV_LOG.md) | 中 | 📝 待立项 | 回放 |
-| TD-350 | **P1** 场景编辑与合成路网需求配置尚未衔接 | [场景管理](gui/src/scenario.rs)、[实验任务](gui/src/experiment.rs) | 中 | 📝 待立项 | 场景管理 |
-| TD-351 | **P1** 对比报告入口只识别 highM 实验格式 | [对比面板](gui/src/compare.rs)、[研究包说明](scripts/research_usage.md) | 中 | 📝 待立项 | 结果分析 |
-| TD-352 | **P1** 研究包清单未覆盖新增合成路网和验证工具 | [打包清单](scripts/package_research.py)、[路网索引](networks/README.md) | 中 | 📝 待立项 | 发行范围 |
-| TD-353 | **P1** 新版 GUI 与研究包缺少脱离开发目录的联合验收 | [发行号](VERSION)、[运行依赖](scripts/research_usage.md) | 中 | 📝 待立项 | 独立运行 |
-| TD-354 | **P1** 合成矩阵复核依赖原程序路径，跨机构建后难以复算 | [指纹生成](benchmarks/model_validation/synthetic/matrix/evidence.py)、[复核入口](benchmarks/model_validation/synthetic/matrix/run.py) | 中 | 📝 待立项 | 归档可移植性 |
-| TD-355 | **P1** 稳定交付检查表缺少同一候选版本的综合证据 | [1.0.0 检查表](research/roadmap-0.5-to-1.0.md) | 中 | 📝 待立项 | 发布验收 |
 | TD-356 | **P2** 跨路网的方向证据不能证明数值等价 | [第二路网 v4](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)、[单路口 v4](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 中 | 📝 待立项 | 模型精度 |
 | TD-357 | **P2** highM 已知偏差对策略迁移的影响未量化 | [验收 §2.2](PROJECT_REFERENCE.md)、[ADR-11](reference/adr-1-12.md#adr-11) | 中 | 📝 待立项 | 策略迁移 |
 | TD-358 | **P2** 现有控制权限下未识别稳定收益机会 | [四状态](benchmarks/vsl/congestion/states/REPORT.md)、[需求时间结构](benchmarks/vsl/demand_structure/REPORT.md) | 强 | 📝 待立项 | 控制研究 |
@@ -29,6 +21,8 @@
 ### P1 · 两类路网的补证
 
 以下诊断来自 `runs/synthetic_v1_formal/` 下各路网的 `sessions/java__{baseline,control}__r2/data.json`。原始记录仅本机保存。v1 五类总体仍为 `invalid`，下列两类各为 `inconclusive`。单路口 v2–v4 的独立结论不覆盖它们。沿用[预注册原则](benchmarks/model_validation/synthetic/v1/PLAN.md)，分别建立新版研究，保留旧输入、阈值和结论。先用开发样本诊断，再冻结观测窗、重复数和停止条件。正式 Java 矩阵另行授权。验收以独立样本、完整性、逐项判定和离线重算一致为准，允许结果仍然证据不足。
+
+2026-12-30 已用既有密封记录完成两类开发样本诊断（未重跑、未改阈值）：见 [合成矩阵 v1 失败项开发样本诊断](research/synthetic-v1-failure-diagnosis-2026-12-30.md)。下一步需另行授权新版预注册与正式 Java 矩阵。
 
 **TD-346**　限速回执成功。[采样器](tools/multi_io_validation.py)记录的限速前区域均速在基线和控制组分别为 18.73、24.34 m/s。90–120 s 窗内为 14.9278、14.1335 m/s，降幅 0.7943 m/s，未超过 1 m/s。两组干预前已有差异，单次差值无法区分交通状态波动和控制作用。
 
@@ -39,26 +33,6 @@
 
 - 将支路来车、排队、实际相位和穿越时刻按周期对齐，分别检查基线、错相恢复和非零偏移。开发样本上检查多个完整周期能否覆盖有车可放的窗口，禁止事后把 224.0 s 算入旧窗。
 - 新版逐周期列出可放行车辆、相位及四方向穿越，能区分无车、观测不足和有车未放行。保留同车有序路径、同周期接续与偏移时刻核对。
-
-### P1 · 实验平台
-
-**TD-348**　既有测试和实窗记录覆盖了多个单项。用同一份可写副本连续完成编辑、保存重开、配置场景和种子、批量运行、暂停重启、续跑、比较、回放及导出。核对路网、种子、任务编号与报告来源一致，已完成任务不重复，失败历史可查。另测配置漂移拒绝续跑、切换实验不误写旧目录。有轨迹和仅有窗口统计的路径分别验收。
-
-**TD-349**　`windows.jsonl` 缺少逐车位置。调查从选定任务关联已有轨迹，或按原配置单独复跑采集的成本。回放入口需核对 `record.json`、`net.xml`、逐车 `samples.jsonl` 和时间轴。复跑数据标明来源，不能冒充原始记录。用真实归档核对同步跳转、缺帧提示、路网或采样间隔错配拒绝，只有汇总数据时明确可用分析范围。
-
-**TD-350**　现有 highM 编辑器按主线、匝道三段需求计算，当前地图入口只允许 100% 需求。用多入口高速与非对称信号路口检验入口映射，按实际 `carInput` 分段读写派生副本。保存重开后逐入口核对时段、流量、总量及实验实际加载的路网指纹。对不支持的拓扑明确提示，保留原始预注册资产及 highM 语义。
-
-**TD-351**　先区分 highM 的 `cases.csv`、研究包的 `metrics_by_run.csv` 和合成矩阵的判定清单。用三份真实归档验证入口能识别格式、展示可用指标或导向对应报告。比较前核对单位、时间窗、对照组、种子与独立重复。导出可反查来源，错配拒绝配对，描述统计保留与正式判定的区别。
-
-### P1 · 发行与复核
-
-**TD-352**　现有研究包清单只列 highM 和 ramp_merging 两张主路网。对照路网索引逐一确定七张主路网、两个需求变体、预注册、采样及复核工具的发行范围。逐项标明随包提供或需开发目录。检查实际 ZIP 内容与指纹，包内声明支持的样本能完成加载、只读配置检查及对应的最小运行。外部课程资产不随包分发。
-
-**TD-353**　在开发目录外解压候选服务、GUI 和研究包，取消开发根目录覆盖，从其他工作目录启动。验证内置路网、保存重开、Rust 快速实验和报告读取。按功能分别模拟缺 Python、JRE、JAR、训练程序与观察器，依赖检查应定位缺项并给出配置方式。无需这些资产的功能仍可用，记录包摘要、环境与实测结果。
-
-**TD-354**　合成矩阵 `inputs.json` 保存可执行文件绝对路径、大小和摘要，`--verify` 会重读这些文件。只移动结果目录且原程序仍在时，不能证明换机可用。参考[已有严格校验和离线复算](scripts/research_usage.md)，分别测试仅搬移归档、同字节程序换路径、替换构建、缺原程序、篡改单元。严格校验须报告程序缺失或漂移。仅凭归档能复算的判据逐项列出，缺证据项标明不可验证，任何样本篡改均不得静默通过。
-
-**TD-355**　以同一候选提交及对应发行包逐项回填路线图检查表。复用 TD-348、TD-352–354 记录，补齐完整门禁、协议冒烟与全部语料、G1 逐字节比对、各路网报告、兼容与研究模式边界、已知偏差和依赖说明。逐项链接证据并注明未通过或未验证项。历史不同版本的通过记录不能拼成当次验收。
 
 ### P2 · 模型和策略结论的适用范围
 
@@ -75,6 +49,14 @@
 
 | 编号 | 条目 | 关闭理由（可由源码/文档事实复核） | 日期 |
 |---|---|---|---|
+| TD-355 | 稳定交付检查表缺少同一候选版本的综合证据 | ✅ 已消费（T-1232）：[路线图 1.0.0 检查表](research/roadmap-0.5-to-1.0.md)按候选 `d0803d3` 与对应发行包逐项回填并链接证据；完整验收见 [交付验收记录](research/delivery-acceptance-2026-12-30.md)，注明人工交互走查未验证等边界 | 2026-12-30 |
+| TD-354 | 合成矩阵复核依赖原程序路径，跨机构建后难以复算 | ✅ 已消费（T-1231）：`verify_matrix_dir` 增加程序路径覆盖、缺失/漂移/迁移分项与 `archive_only_ok`/`unverified`；`test_verify_is_portable_across_archive_and_program_paths` 覆盖仅搬移归档、同字节程序换路径、替换构建、缺程序、篡改单元 | 2026-12-30 |
+| TD-353 | 新版 GUI 与研究包缺少脱离开发目录的联合验收 | ✅ 已消费（T-1230）：`preflight.py` 按 `--feature highm/cross-engine/ramp/all` 分项检查并给出 `LIIKESIM_*`/命令行配置方式；包外 `D:/tmp` 解压实测 run/check/recompute、GUI `--bench`/真窗口冒烟、缺 Python/JRE/JAR/训练程序/观察器模拟见 [验收记录](research/delivery-acceptance-2026-12-30.md) | 2026-12-30 |
+| TD-352 | 研究包清单未覆盖新增合成路网和验证工具 | ✅ 已消费（T-1229）：`research_files` 覆盖七张主路网、两个需求变体、合成 v1–v5 预注册/校验、采样/验证/矩阵工具与 `traj_diag.exe`；`test_research_kit.py` 校验包内独立解压可跑只读检查与最小生成 | 2026-12-30 |
+| TD-351 | 对比报告入口只识别 highM 实验格式 | ✅ 已消费（T-1228）：`compare.rs` 识别 highM `cases.csv`、研究包 `metrics_by_run.csv`、合成矩阵 `manifest+inventory` 清单；复核报告单位/口径提示、来源导出、重复配对键拒绝、真实三类归档与无窗渲染测试 | 2026-12-30 |
+| TD-350 | 场景编辑与合成路网需求配置尚未衔接 | ✅ 已消费（T-1227）：`scenario.rs` 新增 `NetworkDemandModel`/`NetworkDemandPanel` 按实际 `<carInput>` 分段编辑/派生副本保存重开与 SHA-256 指纹核对（多入口、非对称路口实测，原始资产不覆盖，不支持拓扑明确报错） | 2026-12-30 |
+| TD-349 | highM 批量实验的逐窗统计无法直接逐车回放 | ✅ 已消费（T-1226）：回放入口识别逐窗汇总归档并给出可用分析范围，复跑/重采集记录按 `rerun`/`-repro`/`source` 标明来源；真实归档同步跳转、缺帧、路网/采样间隔拒绝与成本调查见 [调查记录](research/highm-replay-investigation-2026-12-30.md) | 2026-12-30 |
+| TD-348 | GUI 缺少从编辑到报告导出的连续验收记录 | ✅ 已消费（T-1225）：`experiment/tests.rs::continuous_acceptance_edit_config_run_compare_replay_export` 在同一可写副本串起编辑/保存重开、场景种子、失败历史/暂停/续跑、对比导出、回放（有轨迹与汇总两条路径）并核对来源一致 | 2026-12-30 |
 | TD-345 | 矩阵续跑成功后离线复核误报额外会话 | ✅ 已消费（T-1222）。[中断现场](benchmarks/model_validation/synthetic/matrix/PLAN.md)保留在各路网目录，连续中断分次编号。[回归测试](tests/test_synthetic_matrix.py)覆盖续跑后复核、封签保留、损坏或失败单元不重跑及同名额外会话拒绝。 | 2026-12-30 |
 | TD-344 | 五类合成路网矩阵中断后续跑 | ✅ 已消费（T-1217）：`--resume` 可从仅有 `inputs.json` 与部分密封单元的中断目录恢复，缺少最终 `manifest.json` 时自动重建运行清单 | 2026-12-30 |
 | TD-338 | S9 收尾：探针与拟废弃开关 | ✅ 已消费（T-1175 / T-1181）：16 个零引用探针归档 `tools/archive/`；`LS_ENTRY_FREE_S`/`LS_CONN_HOLD`/`LS_CONN_HOLD_GAP`（T-1175）与 `LS_CONN_GAP`/`LS_INIT_GAP_CONSISTENT`/`LS_MAND_STOP`（T-1181）退役，`LS_*` 42→36，默认 G1 不变 | 2026-12-29 |

@@ -94,13 +94,15 @@
 
 ## 1.0.0 稳定交付检查表
 
-- [ ] 原有 68 条协议保持兼容，协议冒烟与全部语料通过。
-- [ ] 默认仿真确定性可复核，按项目基线核验 G1。
-- [ ] 每类声明支持的路网都有对应的验证报告。
-- [ ] GUI 可完成编辑、保存、重开、运行和分析。
-- [ ] 实验搬到其他目录或更换构建后能复核，并区分原程序严格校验与样本离线复算。
-- [ ] 发行包可脱离开发工作区运行，按包说明在干净目录验证。
-- [ ] 兼容模式和研究扩展模式的默认值、启用方式与结果适用范围明确。
-- [ ] 已知偏差、未验证能力和外部依赖均有说明。
+> 2026-12-30 回填：候选代码 `d0803d3` 与对应三个发行包；证据汇总见 [交付验收记录](delivery-acceptance-2026-12-30.md)。未验证项在各条注明。
+
+- [x] 原有 68 条协议保持兼容，协议冒烟与全部语料通过。→ `gate.py --full` `proto_smoke 211/211`、`corpora 7/7`（[验收记录](delivery-acceptance-2026-12-30.md)）；协议面见 [`wiki/socket-api.md`](../wiki/socket-api.md)。
+- [x] 默认仿真确定性可复核，按项目基线核验 G1。→ `gate.py --full` 实测 `447232A8E869E9EF03A76674C119223303E93D9254E70B9DE29FD424AB920EAB` / 89,437,420 B，与 [`PROJECT_REFERENCE.md` §2.3](../PROJECT_REFERENCE.md) 一致。
+- [x] 每类声明支持的路网都有对应的验证报告。→ [多入口](../benchmarks/model_validation/MULTI_IO_REPORT.md)、[连续合流分流](../benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md)、[瓶颈车道](../benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md)、[单信号](../benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md)、[双信号走廊](../benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)、[第二路网 v4](../benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md) 与 [`networks/README.md`](../networks/README.md)；五类合成正式判定见 [`synthetic/matrix/FORMAL_REPORT.md`](../benchmarks/model_validation/synthetic/matrix/FORMAL_REPORT.md) 及单路口 v2–v5 报告。
+- [x] GUI 可完成编辑、保存、重开、运行和分析。→ 自动连续验收 `gui/src/experiment/tests.rs::continuous_acceptance_edit_config_run_compare_replay_export`、GUI 464 tests、包内真实窗口冒烟与 `--bench`（[验收记录](delivery-acceptance-2026-12-30.md)）。**未验证项**：当次未重新做人工交互式桌面逐项走查。
+- [x] 实验搬到其他目录或更换构建后能复核，并区分原程序严格校验与样本离线复算。→ `tests/test_synthetic_matrix.py::test_verify_is_portable_across_archive_and_program_paths`（仅搬移归档/同字节程序换路径/替换构建/缺程序/篡改单元）；研究包 `research check`/`recompute` 实测。
+- [x] 发行包可脱离开发工作区运行，按包说明在干净目录验证。→ `D:/tmp` 解压解耦、包外工作目录、清空 `LIIKESIM_*` 的 run/check/recompute、预检缺项与 `--feature` 分支实测（[验收记录](delivery-acceptance-2026-12-30.md)）。
+- [x] 兼容模式和研究扩展模式的默认值、启用方式与结果适用范围明确。→ 默认/研究开关见 [`CODE_WIKI.md` §6](../CODE_WIKI.md) 与 [`wiki/switches.md`](../wiki/switches.md)；研究模式默认值与边界见 [`PROJECT_REFERENCE.md` §4](../PROJECT_REFERENCE.md) #64/#65 及 [ADR-43](../reference/adr.md)。
+- [x] 已知偏差、未验证能力和外部依赖均有说明。→ 已知偏差 [`PROJECT_REFERENCE.md` §4](../PROJECT_REFERENCE.md) 与 [`reference/known-differences.md`](../reference/known-differences.md)；外部依赖与不随包资产见 [`scripts/research_usage.md`](../scripts/research_usage.md)；各验证报告的适用范围与未验证项随报告注明。
 
 发布不以八项验收全部进带或强化学习取得正收益为条件。后续复核时，把预注册、报告或发布验证记录链接到对应条目，工单状态继续由工单池维护。

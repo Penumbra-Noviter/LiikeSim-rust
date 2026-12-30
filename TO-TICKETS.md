@@ -23,6 +23,14 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 342 | T-1232 | [1.0.0 稳定交付检查表按候选提交与发行包回填证据（TD-355）](research/delivery-acceptance-2026-12-30.md) | — |
+| 342 | T-1231 | [合成矩阵离线复核支持程序换路径并分项报告缺失/漂移（TD-354）](benchmarks/model_validation/synthetic/matrix/run.py) | 53ca3d9 |
+| 342 | T-1230 | [依赖预检按功能分项并给出配置方式（TD-353）](benchmarks/vsl/preflight.py) | d0803d3 |
+| 342 | T-1229 | [研究包纳入新增主路网、需求变体与合成验证工具（TD-352）](scripts/package_research.py) | 01bd115 |
+| 342 | T-1228 | [对比报告入口识别三类归档并校验配对（TD-351）](gui/src/compare.rs) | 8c52a89 |
+| 342 | T-1227 | [合成路网需求按 carInput 分段读写派生副本（TD-350）](gui/src/scenario.rs) | e2073cc |
+| 342 | T-1226 | [回放入口识别逐窗汇总归档并标明复跑来源（TD-349）](gui/src/replay.rs) | 3612fff |
+| 342 | T-1225 | [补齐 GUI 编辑到报告导出的连续验收链路（TD-348）](gui/src/experiment/tests.rs) | 0309dea |
 | 341 | T-1222 | [合成矩阵中断现场移出会话目录，验证连续中断、恢复与独立复核（TD-345）](tests/test_synthetic_matrix.py) | — |
 | 340 | T-1221 | [单信号交叉口 v5 恢复窗相位对齐预注册、Rust 预研与正式矩阵（supported）](benchmarks/model_validation/synthetic/matrix/FORMAL_V5_REPORT.md) | 75d6ae0 |
 | 339 | T-1220 | [单信号交叉口 v4 非对称需求预注册、Rust 预研与正式矩阵（supported）](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 57f2f16 |

@@ -1,5 +1,29 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 342（2026-12-30）—— 技术债折回消费 TD-348–TD-355 与 TD-346/347 开发样本诊断（T-1225–T-1232）
+
+按 `TECH_DEBT.md` 逐项核查后，消费可由现有代码与归档支撑的 8 项（TD-348–TD-355），并对 TD-346/347 用本机既有密封记录完成开发样本诊断；TD-356–TD-358 的前置条件（数值精度主张、候选策略、扩展控制权限）在现有材料中不成立，未消费。未改 `src/`、默认标定、`LS_*`、`Cargo.*` 或 G1 默认路径。
+
+**TD-346/347 诊断**（[诊断记录](research/synthetic-v1-failure-diagnosis-2026-12-30.md)）：读取 `runs/synthetic_v1_formal/` 原记录，未启动新仿真。TD-346 的 Java r2 限速前基线 18.7325→窗内 14.9278，控制 24.3394→14.1335（臂内降幅 10.21 为三次控制臂最大），三次控制窗内均速稳定在 13.92–14.60，r2 跨臂差 0.7943 未过线源于基线当次已低速/样本构成变化（edge1 0.2689→0.1083、edge5 0.0387→0.1715）；v1 缺窗内逐路段/车道均速，无法进一步分解。TD-347 的 Java baseline r2 恢复周期 5 仅一辆 `6_213_1` 于 224.0 s 穿越（被换相后 5 s 剔除区排除），下一辆 `6_238_1` 238.0 s 才进入路段 6、265.2 s 才在下一周期穿越，恢复窗零穿越是窗内无车可放行而非信号未恢复（r1/r3 窗内 4/7 次）。新版预注册与正式 Java 矩阵按 TD 要求授权后另立；两候选保留在候选区。
+
+**TD-348 连续验收链路**（T-1225，`0309dea`）：`experiment/tests.rs::continuous_acceptance_edit_config_run_compare_replay_export` 在同一临时可写副本串起网络编辑保存重开（原 canonical 不变）、场景目录/种子保存重开、计划一致（含 100% 当前地图）、失败历史保留、暂停→续跑→完成且完成任务不重复、配置漂移拒绝续跑、对比导出/切换实验不写旧目录、重复配对键拒绝、有轨迹双实验回放与仅汇总归档范围提示。
+
+**TD-349 回放范围与来源**（T-1226，`3612fff`）：调查见 [回放调查](research/highm-replay-investigation-2026-12-30.md)。`replay.rs` 识别 highM 批量/任务汇总目录并提示仅可作逐窗指标、任务配置与日志分析，不支持逐车回放；`rerun`/`is_rerun`/`source`/`-repro`/相邻 `task.json` 标注复跑来源（默认“原始记录”）。真实归档（research1164/1166v3、v040_formal、vsl211 汇总）与缺帧/错配测试通过。
+
+**TD-350 合成路网需求**（T-1227，`e2073cc`）：`scenario.rs` 新增 `NetworkDemandModel`/`NetworkDemandPanel`（顶栏“合成路网需求”），按实际 `<carInput>` 逐段编辑、写出派生副本并重开核对时段/流量/总量与 wrapper SHA-256（多入口 180/90→270/45、非对称信号 60/30→30/30 实测；拒绝覆盖源文件；无 carInput 拓扑明确报错；highM 场景语义仍走原“场景管理”）。
+
+**TD-351 对比入口多格式**（T-1228，`8c52a89`）：`compare.rs` 识别 highM `cases.csv`、研究包 `metrics_by_run.csv`、合成矩阵 `manifest+inventory` 判定清单；研究包展示指标/单位定义并说明正式判定在 `report.json/md`，合成矩阵只读展示判定与检查计数；导出记录格式与来源；重复 `(策略,场景,种子,重复)` 拒绝配对；三类真实归档与无窗渲染测试通过。
+
+**TD-352 研究包清单**（T-1229，`01bd115`）：`package_research.py` 纳入七张主路网、两个信号需求变体、合成 v1–v5 预注册/校验、采样/验证/矩阵工具及 `traj_diag.exe`；`research_usage.md` 逐项列明随包/需开发目录；`test_research_kit.py` 在临时目录重建包内容并独立运行 v1/v5 只读检查与网络生成。
+
+**TD-353 脱离开发目录联合验收**（T-1230，`d0803d3` + [验收记录](research/delivery-acceptance-2026-12-30.md)）：`preflight.py` 按 `--feature highm/cross-engine/ramp/all` 分项报告缺项及 `LIIKESIM_*`/命令行配置方式（highM 默认不因缺 JRE/JAR 阻断，跨引擎才要求）。候选提交 `d0803d3` 打包为服务/GUI/研究包三 ZIP，解压到 `D:/tmp` 包外工作目录并清空 `LIIKESIM_*` 后：研究包 v4 run/check/recompute、合成 v1/v5 只读检查与 multi_io Rust-only 验证、GUI `--help`/`--bench`（随包样例与主路网）/真实窗口 1 s 冒烟、各缺项模拟与非外部依赖功能可用性全部通过。
+
+**TD-354 矩阵离线复核可移植性**（T-1231，`53ca3d9`）：`verify_matrix_dir` 增加 `--exe/--traj-exe/--jar/--java` 覆盖，区分 `verified/relocated/missing/drift`，输出 `archive_only_ok`、`binary_ok`、`matrix_all_ok`、`unverified`；归档内部封签/完整性/判定可离线复算，程序缺失或漂移严格 `ok=false` 且报告具体项；真实 `runs/synthetic_v1_formal --verify` 仍按 invalid 矩阵退出 1 并显示分项。测试覆盖仅搬移归档、同字节程序换路径、替换构建、缺程序与篡改单元。
+
+**TD-355 交付检查表**（T-1232）：[1.0.0 检查表](research/roadmap-0.5-to-1.0.md)按候选 `d0803d3` 与对应三发行包逐项回填证据（门禁、协议、语料、G1、路网报告、GUI/连续验收、可移植复核、脱离开发目录、模式边界、偏差与依赖），注明人工交互走查未验证、发布未执行。
+
+**验证**　`python tools/gate.py --full --jobs 4` **15/15 PASS**（root tests 1173 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 零 diff、churn +138/−19、api_surface exit 0、doc_sync/self_test 通过）；`cargo test --manifest-path gui/Cargo.toml --locked` 464 passed + 2 main；`tests/test_research_kit.py` 6 passed；`tests/test_synthetic_matrix.py` 9 passed + 11 subtests。候选包验收与缺项模拟全过；未运行新 Java 正式矩阵、RL 训练或发布。
+
 ## 批次 340（2026-12-30）—— `signalized_intersection` v5 恢复窗相位对齐（T-1221）
 
 在 v1–v4 资产只读的前提下，新增独立 v5 profile、校验器和 evaluator，复用 `networks/signalized_intersection_asymmetric.xml`（60/30）。只修订恢复窗：从 v2–v4 落在东西向红灯相位的 `(221,230]` 改为恢复后首个东西向绿灯相位（201–220 s）末段 `(205,220]`，与 v1 `(165,180]` 相对位置一致；其余 420 s、t=100/200 s 控制事件、窗口与阈值不变。核对恢复窗语义时发现 v2–v4 的恢复项仅凭红灯相位连接器溢出通过；v5 源文件指纹补齐 v5→v4→v3→v2→v1 判定脚本链。
