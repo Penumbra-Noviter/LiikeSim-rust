@@ -23,7 +23,7 @@
 
 **独立复核（`0d4b512..933925e` + T-1260 树）**：0 Critical / 2 Important / 2 Minor，全部在 `933925e` 修复——① T-1253 的 `paused.marker` 会遮蔽 `cancelled.marker`（两按钮 40 ms 窗口）⇒ 取消优先，补双标记重扫测试；② T-1258 的「失败清理 `.tmp`」原测试只覆盖建目录失败 ⇒ 改为目标为已存在目录触发真实 rename 失败并断言清理；③ T-1254 守卫改按宏调用切块解析 tag+section+outer 三元组（变异 outer 实测变红）；④ T-1259 恢复测试预置三个拖拽槽并断言清空。
 
-**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1182 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 449）；根库 `cargo test` 1154 passed、GUI `485 passed + 2 main`、Python `447 passed（skipped 4）`。每票 commit 均过 pre-commit 四道。
+**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1185 passed / 2 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空）；根库 `cargo test` 1154 passed、GUI `485 passed + 2 main`、Python `447 passed（skipped 4）`。每票 commit 均过 pre-commit 四道（`kickoff_gate` 在收尾时实际拦下一次「无活跃工单」的测试属性修复，补 T-1266 后放行——门禁按设计工作）。
 
 ## 批次 350（2026-12-31）—— 全库架构审查 9 候选按强度逐个消费（T-1242–T-1249）
 
