@@ -878,6 +878,14 @@ fn prepare(launch: &ExperimentLaunch) -> Result<(), String> {
 }
 
 fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
+    read_progress_and_statuses(data_dir, fallback_total).0
+}
+
+/// [`read_progress`] 的完整实现：同时返回每个任务最近一次状态（按首次出现顺序）。
+fn read_progress_and_statuses(
+    data_dir: &Path,
+    fallback_total: usize,
+) -> (ExperimentProgress, Vec<(String, String)>) {
     let mut progress = ExperimentProgress {
         total: fallback_total,
         ..ExperimentProgress::default()
@@ -890,7 +898,7 @@ fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
         }
     }
     let Ok(text) = fs::read_to_string(data_dir.join("progress.jsonl")) else {
-        return progress;
+        return (progress, Vec::new());
     };
     let mut statuses: HashMap<String, String> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -936,7 +944,14 @@ fn read_progress(data_dir: &Path, fallback_total: usize) -> ExperimentProgress {
         let status = statuses.get(last).map(String::as_str).unwrap_or("");
         progress.current = format!("{last}（{status}）");
     }
-    progress
+    let task_statuses = order
+        .into_iter()
+        .map(|task_id| {
+            let status = statuses.get(&task_id).cloned().unwrap_or_default();
+            (task_id, status)
+        })
+        .collect();
+    (progress, task_statuses)
 }
 
 enum PhaseOutcome {
@@ -1210,7 +1225,10 @@ fn failed_task_error(data_dir: &Path) -> Option<String> {
             .get("validation")
             .and_then(|value| value.get("ok"))
             .and_then(Value::as_bool);
-        if !(status == "failed" || status == "cancelled" || validation_ok == Some(false)) {
+        // 运行期任务初始 `validation.ok=false` 是正常状态，只有终止状态下的未通过才算失败。
+        let active = matches!(status, "queued" | "running" | "validating");
+        if !(status == "failed" || status == "cancelled" || (validation_ok == Some(false) && !active))
+        {
             continue;
         }
         let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
@@ -1246,7 +1264,7 @@ fn failed_task_error(data_dir: &Path) -> Option<String> {
 
 fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
     let data_dir = path.join("data");
-    let progress = read_progress(&data_dir, 0);
+    let (progress, task_statuses) = read_progress_and_statuses(&data_dir, 0);
     let dashboard = data_dir.join("dashboard.html").is_file();
     let complete = analysis_complete(&data_dir);
     if complete && dashboard {
@@ -1259,9 +1277,72 @@ fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
             failure: None,
         };
     }
-    let paused = pause_marker(&path).is_file();
+    if pause_marker(&path).is_file() {
+        return AttemptSummary {
+            attempt,
+            path,
+            state: ExperimentState::Paused,
+            detail: "已暂停（保留当前 attempt 与已完成任务，可继续）".to_string(),
+            progress,
+            failure: None,
+        };
+    }
     let last_run = last_run_event(&data_dir);
+    let last_run_status = last_run
+        .as_ref()
+        .map(|(status, _)| status.as_str())
+        .unwrap_or("");
     let task_error = failed_task_error(&data_dir);
+    let running_task = task_statuses
+        .iter()
+        .any(|(_, status)| matches!(status.as_str(), "running" | "validating"));
+    let queued_task = task_statuses.iter().any(|(_, status)| status == "queued");
+    if last_run_status != "failed" && (last_run_status == "running" || running_task || queued_task) {
+        let state = if running_task {
+            ExperimentState::Running
+        } else if queued_task {
+            ExperimentState::Queued
+        } else {
+            ExperimentState::Running
+        };
+        let detail = task_error.clone().unwrap_or_else(|| match state {
+            ExperimentState::Running => "任务运行中".to_string(),
+            _ => "排队等待".to_string(),
+        });
+        return AttemptSummary {
+            attempt,
+            path,
+            state,
+            detail,
+            progress,
+            failure: task_error,
+        };
+    }
+    // sweep 已完成而分析产物尚未生成：回放/逐窗校验阶段（分析失败会写出 analysis.json）。
+    if last_run_status == "completed"
+        && data_dir.join("manifest.json").is_file()
+        && !data_dir.join("analysis.json").is_file()
+        && !dashboard
+    {
+        let state = if data_dir.join("replay").is_dir() {
+            ExperimentState::Validating
+        } else {
+            ExperimentState::Replaying
+        };
+        let detail = match state {
+            ExperimentState::Replaying => "回放观察器阶段，尚未生成分析产物",
+            _ => "逐窗校验阶段，尚未生成分析产物",
+        }
+        .to_string();
+        return AttemptSummary {
+            attempt,
+            path,
+            state,
+            detail,
+            progress,
+            failure: None,
+        };
+    }
     let log_tail = read_log_tail(&path.join("run.log"), 4);
     let failure = task_error
         .or_else(|| {
@@ -1288,16 +1369,10 @@ fn summarize_attempt(attempt: u64, path: PathBuf) -> AttemptSummary {
                 Some("attempt 目录不完整".to_string())
             }
         });
-    let state = if paused {
-        ExperimentState::Paused
-    } else {
-        ExperimentState::Failed
-    };
-    let _ = last_run;
     AttemptSummary {
         attempt,
         path,
-        state,
+        state: ExperimentState::Failed,
         detail: failure.clone().unwrap_or_default(),
         progress,
         failure,

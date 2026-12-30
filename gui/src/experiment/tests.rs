@@ -890,6 +890,165 @@
     }
 
     #[test]
+    fn scan_attempts_reports_running_queued_and_replay_phases() {
+        let tmp = scratch("exp-history-live");
+        let write_file = |path: PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        // attempt-1：sweep 运行中（run running + t1 running，task.json 初始 validation.ok=false）。
+        let running = tmp.join("attempt-1");
+        write_file(running.join("plan.json"), "{}");
+        write_file(running.join("data").join("manifest.json"), "{\"expected\":2}");
+        write_file(
+            running.join("data").join("progress.jsonl"),
+            concat!(
+                "{\"event\":\"run\",\"status\":\"running\",\"total\":2,\"present\":0,\"missing\":2}\n",
+                "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"queued\"}\n",
+                "{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"running\"}\n"
+            ),
+        );
+        write_file(
+            running.join("data").join("t1").join("task.json"),
+            "{\"status\":\"running\",\"validation\":{\"ok\":false,\"errors\":[]}}",
+        );
+        // attempt-2：排队中（仅有任务 queued，没有 run 状态）。
+        let queued = tmp.join("attempt-2");
+        write_file(queued.join("plan.json"), "{}");
+        write_file(
+            queued.join("data").join("progress.jsonl"),
+            "{\"event\":\"task\",\"task_id\":\"t2\",\"status\":\"queued\"}\n",
+        );
+        write_file(
+            queued.join("data").join("t2").join("task.json"),
+            "{\"status\":\"queued\",\"validation\":{\"ok\":false,\"errors\":[]}}",
+        );
+        // attempt-3：已暂停，即使运行期进度仍停在 running 也显示已暂停且无失败原因。
+        let paused = tmp.join("attempt-3");
+        write_file(paused.join("plan.json"), "{}");
+        write_file(paused.join("paused.marker"), "用户暂停\n");
+        write_file(
+            paused.join("data").join("progress.jsonl"),
+            "{\"event\":\"run\",\"status\":\"running\",\"total\":2,\"present\":0,\"missing\":2}\n{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"running\"}\n",
+        );
+        write_file(
+            paused.join("data").join("t1").join("task.json"),
+            "{\"status\":\"running\",\"validation\":{\"ok\":false,\"errors\":[]}}",
+        );
+        // attempt-4/5：sweep 完成、分析未出（回放 / 逐窗校验阶段，不应判失败）。
+        let replay = tmp.join("attempt-4");
+        write_file(replay.join("plan.json"), "{}");
+        write_file(replay.join("data").join("manifest.json"), "{\"expected\":1}");
+        write_file(
+            replay.join("data").join("progress.jsonl"),
+            "{\"event\":\"run\",\"status\":\"running\",\"total\":1}\n{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n{\"event\":\"run\",\"status\":\"completed\",\"total\":1,\"present\":1,\"missing\":0}\n",
+        );
+        let validating = tmp.join("attempt-5");
+        write_file(validating.join("plan.json"), "{}");
+        write_file(validating.join("data").join("manifest.json"), "{\"expected\":1}");
+        write_file(validating.join("data").join("replay").join("t1.jsonl"), "{}\n");
+        write_file(
+            validating.join("data").join("progress.jsonl"),
+            "{\"event\":\"run\",\"status\":\"completed\",\"total\":1,\"present\":1,\"missing\":0}\n{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"done\"}\n",
+        );
+        // attempt-6：真实失败（含 validation 错误）仍保留原因。
+        let failed = tmp.join("attempt-6");
+        write_file(failed.join("plan.json"), "{}");
+        write_file(failed.join("data").join("manifest.json"), "{\"expected\":1}");
+        write_file(
+            failed.join("data").join("progress.jsonl"),
+            "{\"event\":\"run\",\"status\":\"failed\",\"total\":1,\"present\":0,\"missing\":1,\"detail\":\"t1: 校验失败\"}\n{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"failed\"}\n",
+        );
+        write_file(
+            failed.join("data").join("t1").join("task.json"),
+            "{\"status\":\"failed\",\"validation\":{\"ok\":false,\"errors\":[\"校验失败\"]}}",
+        );
+
+        let summaries = scan_attempts(&tmp);
+        assert_eq!(summaries.len(), 6);
+        assert_eq!(summaries[0].state, ExperimentState::Running, "{:?}", summaries[0]);
+        assert!(summaries[0].failure.is_none(), "{:?}", summaries[0]);
+        assert_eq!(summaries[0].progress.total, 2);
+        assert_eq!(summaries[0].progress.done, 0);
+        assert_eq!(summaries[1].state, ExperimentState::Queued, "{:?}", summaries[1]);
+        assert!(summaries[1].failure.is_none(), "{:?}", summaries[1]);
+        assert_eq!(summaries[2].state, ExperimentState::Paused, "{:?}", summaries[2]);
+        assert!(summaries[2].failure.is_none(), "{:?}", summaries[2]);
+        assert_eq!(summaries[3].state, ExperimentState::Replaying, "{:?}", summaries[3]);
+        assert!(summaries[3].failure.is_none(), "{:?}", summaries[3]);
+        assert_eq!(summaries[4].state, ExperimentState::Validating, "{:?}", summaries[4]);
+        assert!(summaries[4].failure.is_none(), "{:?}", summaries[4]);
+        assert_eq!(summaries[5].state, ExperimentState::Failed, "{:?}", summaries[5]);
+        assert!(
+            summaries[5].failure.as_deref().unwrap_or("").contains("校验失败"),
+            "{:?}",
+            summaries[5]
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// 无窗渲染实验面板若干帧并返回可见文本（首帧只做尺寸协商）。
+    fn render_panel_text(panel: &mut ExperimentPanel) -> String {
+        let ctx = eframe::egui::Context::default();
+        let raw = eframe::egui::RawInput {
+            screen_rect: Some(eframe::egui::Rect::from_min_size(
+                eframe::egui::Pos2::ZERO,
+                eframe::egui::vec2(1280.0, 830.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
+            panel.window_ui(ui.ctx());
+        });
+        for _ in 0..2 {
+            output = crate::run_ui_headless(&ctx, raw.clone(), |ui| {
+                panel.window_ui(ui.ctx());
+            });
+        }
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn panel_renders_headlessly_with_running_history_row() {
+        let tmp = scratch("exp-live-render");
+        let attempt = tmp.join("attempt-1");
+        fs::create_dir_all(attempt.join("data").join("t1")).unwrap();
+        fs::write(attempt.join("plan.json"), "{}").unwrap();
+        fs::write(
+            attempt.join("data").join("progress.jsonl"),
+            "{\"event\":\"run\",\"status\":\"running\",\"total\":2,\"present\":0,\"missing\":2}\n{\"event\":\"task\",\"task_id\":\"t1\",\"status\":\"running\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            attempt.join("data").join("t1").join("task.json"),
+            "{\"status\":\"running\",\"validation\":{\"ok\":false,\"errors\":[]}}",
+        )
+        .unwrap();
+        let mut panel = ExperimentPanel::default();
+        panel.config.output_dir = tmp.display().to_string();
+        panel.visible = true;
+        panel.refresh_history();
+        assert_eq!(panel.history.len(), 1);
+        assert_eq!(panel.history[0].state, ExperimentState::Running);
+        let rendered = render_panel_text(&mut panel);
+        assert!(
+            rendered.contains("attempt 1 · 运行"),
+            "运行期历史行应显示运行：{rendered}"
+        );
+        assert_eq!(panel.history[0].state, ExperimentState::Running);
+        assert!(panel.history[0].failure.is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn scan_attempts_reports_history_states_and_failure_reasons() {
         let tmp = scratch("exp-history");
         let failed = tmp.join("attempt-1");
