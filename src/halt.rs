@@ -74,9 +74,20 @@ pub(crate) fn is_halted(speed_ms: f64) -> bool {
     narrowed < HALT_SPEED
 }
 
+/// 该车是否「正在移动」：与 [`is_halted`] 互补、但**不**是它的简单取反。
+///
+/// 口径是 `getSpeed().floatValue() > 0.1`（**严格大于**，`f32` 收窄）。与 `!is_halted`
+/// 的差别只在「收窄后恰好等于阈值」：那里两者都判「未停驶」但都不算「移动」——
+/// 结果统计的停驶记录结束条件正是这一口径（`UpdateVehicleLocation.java:256-265`）。
+/// `NaN` 在两种写法下都是 `false`（不移动、不停驶）。
+pub(crate) fn is_moving(speed_ms: f64) -> bool {
+    let narrowed = speed_ms as f32;
+    narrowed > HALT_SPEED
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_halted;
+    use super::{is_halted, is_moving};
 
     /// 车速**恰为**阈值 ⇒ **不算**停驶（严格小于）。可失败性：谓词写成 `<=` ⇒ 红。
     #[test]
@@ -120,5 +131,22 @@ mod tests {
     fn nan_speed_is_not_halted() {
         assert!(!is_halted(f64::NAN), "NaN < 0.1 为假 ⇒ 不停驶（否定写法会翻成 true）");
         assert!(!is_halted(f64::INFINITY), "+inf 同样不停驶");
+    }
+
+    /// `is_moving` 是**严格大于**的独立谓词，不是 `!is_halted`。
+    ///
+    /// 收窄后恰好等于阈值的车速：两个谓词都为 `false`（既不停驶、也不移动）。
+    /// 结果统计的停驶段结束条件用的正是这一支。可失败性：把实现改成 `!is_halted(..)` ⇒
+    /// 第一段断言红；把比较改成 `>=` ⇒ 末段断言红。
+    #[test]
+    fn is_moving_is_strict_and_not_the_negation_of_is_halted() {
+        let sliver = 0.099_999_999_9_f64;
+        assert_eq!(sliver as f32, 0.1_f32, "前提：收窄后恰好是 0.1f32");
+        assert!(!is_halted(sliver));
+        assert!(!is_moving(sliver), "等于阈值既不算停驶也不算移动");
+        assert!(is_moving(0.11_f64), "高于阈值 ⇒ 移动");
+        assert!(!is_moving(0.1_f64), "恰为阈值 ⇒ 不移动（严格大于）");
+        assert!(!is_moving(f64::NAN), "NaN ⇒ 不移动");
+        assert!(is_moving(1.0_f64) && !is_halted(1.0_f64), "正常车速：移动且未停驶");
     }
 }

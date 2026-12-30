@@ -683,8 +683,11 @@ pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
                     tr.travel_time
                 };
                 tr.current_delay = delay;
-                // 停车判定（`UpdateVehicleLocation.java:70-79,256-265` 口径）。
-                if v.speed < 0.1 {
+                // 停车判定（`UpdateVehicleLocation.java:70-79,256-265` 口径）：
+                // 停驶与恢复移动都走 `halt` 的唯一实现（f32 收窄 + 严格比较）。
+                // 不要在这里内联 `v.speed < 0.1`：那会在「收窄后恰为 0.1」的车速上与
+                // `haltingNumber` / 排队口径分叉（本模块曾因此留下双口径）。
+                if crate::halt::is_halted(v.speed) {
                     if !tr.stopped {
                         tr.stopped = true;
                         stats
@@ -693,7 +696,7 @@ pub fn observe(stats: &mut ResultStats, sim: &Simulator) {
                             .or_default()
                             .push(current_time);
                     }
-                } else if v.speed > 0.1 && tr.stopped && v.last_speed != 0.0 {
+                } else if crate::halt::is_moving(v.speed) && tr.stopped && v.last_speed != 0.0 {
                     tr.stopped = false;
                 }
             } else {
@@ -1174,6 +1177,73 @@ mod tests {
         ];
         let factor = lane_utilization_factor(&net, 2, 1);
         assert_eq!(factor, 1.0, "size==1 提前返回 ⇒ 合流链系数不可达，恒 1.0");
+    }
+
+    #[test]
+    fn stop_detection_uses_the_shared_f32_halt_predicate() {
+        // 两个「收窄后恰为 0.1f32」的车速：结果统计必须与 `haltingNumber` / 排队同口径。
+        let sliver_below = 0.099_999_999_9_f64; // f64 < 0.1，f32 == 0.1
+        let sliver_above = 0.100_000_000_1_f64; // f64 > 0.1，f32 == 0.1
+        assert_eq!(sliver_below as f32, 0.1_f32, "前提：收窄后恰为 0.1f32");
+        assert_eq!(sliver_above as f32, 0.1_f32, "前提：收窄后恰为 0.1f32");
+        assert!(sliver_below < 0.1_f64 && sliver_above > 0.1_f64, "前提：f64 口径分居两侧");
+
+        let net = signal_net();
+        let mut sim = Simulator::new(net, 0.1);
+        sim.insert_external_vehicle("v", &params(20.0), Landing::on_road(1, 1, 10.0));
+        let mut rec = crate::result::ResultRecorder::default();
+        {
+            let v = sim.test_vehicles_mut().get_mut("v").unwrap();
+            v.speed = 2.0;
+            v.last_speed = 2.0;
+        }
+        sim.set_test_time(1.0);
+        rec.record_step(&sim);
+
+        // 收窄后等于阈值 ⇒ 既不停驶也不算移动：不得记停车事件（内联 f64 `< 0.1` 会记）。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v").unwrap();
+            v.speed = sliver_below;
+            v.last_speed = sliver_below;
+        }
+        sim.set_test_time(2.0);
+        rec.record_step(&sim);
+        assert!(
+            rec.stats().stop_records().is_empty(),
+            "收窄后恰为 0.1 不算停驶（结果统计须与 haltingNumber 同口径）"
+        );
+
+        // 真正停驶 ⇒ 记一次。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v").unwrap();
+            v.speed = 0.05;
+            v.last_speed = 0.05;
+        }
+        sim.set_test_time(3.0);
+        rec.record_step(&sim);
+        assert_eq!(rec.stats().stop_records().len(), 1);
+
+        // 收窄后等于阈值 ⇒ 也不算「恢复移动」：内联 f64 `> 0.1` 会错误结束停驶段，
+        // 让随后真正的停车再记一次（总数变 2）。
+        {
+            let v = sim.test_vehicles_mut().get_mut("v").unwrap();
+            v.speed = sliver_above;
+            v.last_speed = sliver_above;
+        }
+        sim.set_test_time(4.0);
+        rec.record_step(&sim);
+        {
+            let v = sim.test_vehicles_mut().get_mut("v").unwrap();
+            v.speed = 0.05;
+            v.last_speed = 0.05;
+        }
+        sim.set_test_time(5.0);
+        rec.record_step(&sim);
+        assert_eq!(
+            rec.stats().stop_records().len(),
+            1,
+            "收窄后等于阈值不结束停驶段，后续低车速不重复记停车"
+        );
     }
 
     #[test]
