@@ -153,66 +153,19 @@ pub fn sibling_with_suffix(src: &Path, suffix: &str) -> PathBuf {
     }
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 /// 标准 Base64 编码（无换行，带 `=` 填充）。
+///
+/// 实现归主库 `network::base64_util`（与路网文件读写共用同一张表），本函数只是 GUI 侧
+/// 的稳定名字。
 pub fn base64_encode(input: &[u8]) -> String {
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(B64[((n >> 18) & 63) as usize] as char);
-        out.push(B64[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
-    }
-    out
+    liikesim_rs::network::base64_util::encode(input)
 }
 
-/// 标准 Base64 解码；非法字符/长度/填充返回 `Err`。
+/// 标准 Base64 严格解码（长度 4 的倍数、填充只允许在结尾）。
+///
+/// 严格性是 `XMLBinaryConverter` 对话框的源码事实（T-918D）；路网读取用主库的宽松解码。
 pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    let bytes = input.as_bytes();
-    if bytes.len() % 4 != 0 {
-        return Err("Base64 长度不是 4 的倍数".into());
-    }
-    let val = |c: u8| -> Result<u32, String> {
-        match c {
-            b'A'..=b'Z' => Ok((c - b'A') as u32),
-            b'a'..=b'z' => Ok((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Ok((c - b'0' + 52) as u32),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err(format!("非法 Base64 字符: {:?}", c as char)),
-        }
-    };
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for (i, chunk) in bytes.chunks(4).enumerate() {
-        let last = i + 1 == bytes.len() / 4;
-        let pad = chunk.iter().filter(|&&c| c == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
-            return Err("Base64 填充位置非法".into());
-        }
-        if let Some(pos) = chunk.iter().position(|&c| c == b'=') {
-            if chunk[pos..].iter().any(|&c| c != b'=') {
-                return Err("Base64 填充必须位于结尾".into());
-            }
-        }
-        let v0 = val(chunk[0])?;
-        let v1 = val(chunk[1])?;
-        let v2 = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
-        let v3 = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
-        let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
-        out.push(((n >> 16) & 0xFF) as u8);
-        if pad < 2 {
-            out.push(((n >> 8) & 0xFF) as u8);
-        }
-        if pad < 1 {
-            out.push((n & 0xFF) as u8);
-        }
-    }
-    Ok(out)
+    liikesim_rs::network::base64_util::decode_strict(input)
 }
 
 #[cfg(test)]

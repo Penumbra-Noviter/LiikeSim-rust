@@ -449,23 +449,55 @@ pub fn load_network(path: &Path) -> Result<Network, String> {
 /// `load_network`（那是**字节→文本**这一层的，不是本函数的事）。非致命诊断与
 /// `load_network` 同路（`parse_xml` 写 stderr），故行为与旧实现逐字一致。
 pub(crate) fn parse_network_text(text: &str) -> Result<Network, String> {
-    let text = text.trim_start_matches('\u{feff}');
-    let xml = if text.trim_start().starts_with('<') {
-        text.to_string()
-    } else {
-        // base64 包装
-        use base64_util::decode;
-        let bytes = decode(text.trim())?;
-        String::from_utf8(bytes).map_err(|e| format!("路网 base64 解码后不是 UTF-8: {e}"))?
-    };
+    let (xml, _wrapped) = decode_network_text(text)?;
     parse_xml(&xml)
 }
 
-/// 简易 base64 编解码（不引入依赖，用于路网文件的 base64 包装）。
-pub(crate) mod base64_util {
+/// 路网文本解码：剔除 BOM → 嗅探 base64/明文 → base64 宽松解码（容忍内部空白）。
+///
+/// 返回 `(解码后的 XML 文本, 来源是否 base64 包装)`。`NetworkDoc::from_text` 与
+/// [`parse_network_text`] 共用本函数 ⇒ 「路网文件可能是 base64 包装」这一兼容性判断只有一份
+/// 实现，编辑器与仿真入口不会对「带换行的 base64 包装」给出不同结果。
+pub(crate) fn decode_network_text(text: &str) -> Result<(String, bool), String> {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Ok((String::new(), false));
+    }
+    if trimmed.starts_with('<') {
+        return Ok((trimmed.to_string(), false));
+    }
+    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64_util::decode(&compact)?;
+    let xml = String::from_utf8(bytes)
+        .map_err(|e| format!("路网 base64 解码后不是 UTF-8: {e}"))?;
+    Ok((xml, true))
+}
+
+/// 路网文件 Base64 编解码（不引入依赖）。
+///
+/// **唯一实现**：仿真入口（[`parse_network_text`]）、编辑器（`network_doc`）与 GUI 的
+/// 「加密/解密」对话框都走本模块；GUI 侧不再保留第二份 Base64 表。
+pub mod base64_util {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+    /// 宽松解码：逐字符读到第一个 `=` 为止，忽略 `=` 之后的内容；不要求长度是 4 的倍数。
+    ///
+    /// 用于**读取路网文件**：兼容未填充/带尾部空白的既有包装；非法字符即报错
+    /// （调用方先剔除空白，见 [`super::decode_network_text`]）。
     pub fn decode(input: &str) -> Result<Vec<u8>, String> {
+        decode_with(input, false)
+    }
+
+    /// 严格解码（GUI 加密/解密对话框语义，T-918D 的源码事实）：长度必须是 4 的倍数、
+    /// 填充只允许出现在结尾且最多两个。
+    pub fn decode_strict(input: &str) -> Result<Vec<u8>, String> {
+        decode_with(input, true)
+    }
+
+    fn decode_with(input: &str, strict: bool) -> Result<Vec<u8>, String> {
+        if strict {
+            return decode_strict_inner(input);
+        }
         let mut out = Vec::with_capacity(input.len() * 3 / 4);
         let mut buf: u32 = 0;
         let mut bits = 0u32;
@@ -479,6 +511,49 @@ pub(crate) mod base64_util {
             if bits >= 8 {
                 bits -= 8;
                 out.push((buf >> bits) as u8);
+            }
+        }
+        Ok(out)
+    }
+
+    fn decode_strict_inner(input: &str) -> Result<Vec<u8>, String> {
+        let bytes = input.as_bytes();
+        if bytes.len() % 4 != 0 {
+            return Err("Base64 长度不是 4 的倍数".into());
+        }
+        let value = |c: u8| -> Result<u32, String> {
+            match c {
+                b'A'..=b'Z' => Ok((c - b'A') as u32),
+                b'a'..=b'z' => Ok((c - b'a' + 26) as u32),
+                b'0'..=b'9' => Ok((c - b'0' + 52) as u32),
+                b'+' => Ok(62),
+                b'/' => Ok(63),
+                _ => Err(format!("非法 Base64 字符: {:?}", c as char)),
+            }
+        };
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for (index, chunk) in bytes.chunks(4).enumerate() {
+            let last = index + 1 == bytes.len() / 4;
+            let pad = chunk.iter().filter(|&&c| c == b'=').count();
+            if pad > 2 || (pad > 0 && !last) {
+                return Err("Base64 填充位置非法".into());
+            }
+            if let Some(pos) = chunk.iter().position(|&c| c == b'=') {
+                if chunk[pos..].iter().any(|&c| c != b'=') {
+                    return Err("Base64 填充必须位于结尾".into());
+                }
+            }
+            let v0 = value(chunk[0])?;
+            let v1 = value(chunk[1])?;
+            let v2 = if chunk[2] == b'=' { 0 } else { value(chunk[2])? };
+            let v3 = if chunk[3] == b'=' { 0 } else { value(chunk[3])? };
+            let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+            out.push(((n >> 16) & 0xFF) as u8);
+            if pad < 2 {
+                out.push(((n >> 8) & 0xFF) as u8);
+            }
+            if pad < 1 {
+                out.push((n & 0xFF) as u8);
             }
         }
         Ok(out)
@@ -1174,6 +1249,37 @@ mod tests {
         // 非法 base64 字符必须走 Err（不是 panic、不是空网）
         let err = parse_network_text("not-base64!!!").expect_err("非法 base64 必须报错");
         assert!(err.contains("非法 base64 字符"), "错误串应点名字符问题，实际：{err}");
+    }
+
+    /// 带内部换行的 base64 包装：仿真入口（`parse_network_text`）与编辑器入口
+    /// （`NetworkDoc::from_text`）必须给出同一结果。收敛前两者只有编辑器剥内部空白，
+    /// 同一文件会「能打开、跑不了」。
+    #[test]
+    fn wrapped_base64_with_internal_line_breaks_decodes_for_loader_and_document() {
+        let wrapped = SAMPLE
+            .as_bytes()
+            .chunks(40)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let net = parse_network_text(&wrapped).expect("带换行的 base64 包装应能解析");
+        assert_eq!(net.roads.len(), 2, "换行不得改变解码结果");
+        let doc = crate::network_doc::NetworkDoc::from_text(&wrapped)
+            .expect("编辑器入口也应接受带换行的 base64 包装");
+        assert!(doc.wrapped(), "来源包装必须保留，写回仍用 base64");
+    }
+
+    /// 两种解码策略的边界：严格（GUI 加密/解密对话框）拒绝未填充与尾部杂字符；
+    /// 宽松（路网读取）兼容未填充并在第一个 `=` 处停止。
+    #[test]
+    fn base64_strict_and_lenient_policies_differ_on_padding_and_trailing_bytes() {
+        assert!(base64_util::decode_strict("AAA").is_err(), "严格解码要求长度为 4 的倍数");
+        assert_eq!(base64_util::decode("AAA").unwrap(), vec![0, 0], "宽松解码接受未填充输入");
+        assert!(base64_util::decode_strict("AA=A").is_err(), "严格解码拒绝中途填充");
+        assert_eq!(base64_util::decode("AA=A").unwrap(), vec![0], "宽松解码在第一个 = 处停止");
+        assert_eq!(base64_util::decode_strict("AAAA").unwrap(), vec![0, 0, 0]);
+        assert!(base64_util::decode_strict("AA*A").is_err(), "严格解码拒绝非字母表字符");
+        assert!(base64_util::decode("AA*A").is_err(), "宽松解码同样拒绝非字母表字符");
     }
 
     /// C8：**明文 XML 字符串**直喂 [`parse_network_text`]，不写临时文件。

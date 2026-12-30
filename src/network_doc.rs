@@ -163,20 +163,10 @@ pub struct NetworkDoc {
 impl NetworkDoc {
     /// 解析路网文本（自动识别 base64 包装与明文；根元素必须是 `<root>`）。
     pub fn from_text(text: &str) -> Result<Self, String> {
-        let trimmed = text.trim_start_matches('\u{feff}').trim();
-        if trimmed.is_empty() {
+        let (xml, wrapped) = crate::network::decode_network_text(text)?;
+        if xml.trim().is_empty() {
             return Err("路网 XML 为空".to_string());
         }
-        let (xml, wrapped) = if trimmed.starts_with('<') {
-            (trimmed.to_string(), false)
-        } else {
-            let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
-            let bytes = base64_util::decode(&compact)
-                .map_err(|err| format!("路网 base64 解码失败: {err}"))?;
-            let xml = String::from_utf8(bytes)
-                .map_err(|err| format!("路网 base64 解码后不是 UTF-8: {err}"))?;
-            (xml, true)
-        };
         let root = parse_document(&xml)?;
         if root.name != "root" {
             return Err(format!("路网 XML 根元素必须是 <root>，实际为 <{}>", root.name));
