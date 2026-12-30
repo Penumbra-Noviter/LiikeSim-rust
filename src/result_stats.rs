@@ -158,14 +158,19 @@ impl CycleAnalytics {
     /// 补零桶（[`Self::buckets`]）与真实指标桶（[`ResultStats::cycle_metrics`]）共用本函数，
     /// 改分桶规则只改这一处。
     fn cycle_bounds(cycle: i32, time: i32) -> impl Iterator<Item = (i32, i32)> {
+        // 桶数用 i64 计算：`time + cycle - 1` 在 i32 下可被构造输入推到溢出
+        // （`phaseDuration` 原样接受 i32::MAX），旧 `while i < time; i += cycle`
+        // 在该量级只有 1 个桶且 i=0 时不溢出。
         let count = if cycle > 0 && time > 0 {
-            (time + cycle - 1) / cycle
+            let t = i64::from(time);
+            let c = i64::from(cycle);
+            ((t + c - 1) / c) as usize
         } else {
             0
         };
         (0..count).map(move |index| {
-            let start = index * cycle;
-            (start, start + cycle)
+            let start = index as i64 * i64::from(cycle);
+            (start as i32, (start + i64::from(cycle)) as i32)
         })
     }
 
@@ -1440,7 +1445,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn cycle_bounds_are_the_single_bucket_boundary_rule() {
         let bounds: Vec<(i32, i32)> = CycleAnalytics::cycle_bounds(10, 25).collect();
         assert_eq!(
@@ -1451,6 +1455,12 @@ mod tests {
         assert_eq!(CycleAnalytics::cycle_bounds(10, 20).count(), 2);
         assert_eq!(CycleAnalytics::cycle_bounds(0, 25).count(), 0);
         assert_eq!(CycleAnalytics::cycle_bounds(10, 0).count(), 0);
+        // 构造输入边界：i32::MAX 周期不再让桶数计算溢出（旧实现在此量级 panic/回绕）。
+        assert_eq!(
+            CycleAnalytics::cycle_bounds(i32::MAX, 2).collect::<Vec<_>>(),
+            vec![(0, i32::MAX)],
+            "最大周期 + 极小 time 只产生一个完整桶"
+        );
     }
 
     #[test]

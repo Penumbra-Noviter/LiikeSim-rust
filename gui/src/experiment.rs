@@ -742,7 +742,7 @@ pub fn build_resume_launch(
     let existing: Value = serde_json::from_str(&existing_text)
         .map_err(|err| format!("既有计划 {} 不是合法 JSON：{err}", plan_path.display()))?;
     let expected = config.plan_json(&format!("gui-attempt-{attempt}"))?;
-    if existing != expected {
+    if !plan_matches(&existing, &expected) {
         return Err("继续实验的当前配置与既有 attempt 计划不一致，拒绝混跑（请恢复原配置或新启动）"
             .to_string());
     }
@@ -752,6 +752,29 @@ pub fn build_resume_launch(
     launch.analyze_args.push("--resume".to_string());
     launch.resume = true;
     Ok(launch)
+}
+
+/// 既有计划与当前计划是否语义一致。
+///
+/// 旧 GUI 把场景目录的**原始行**直接嵌入 `plan["scenario"]`；若该行是读侧宽容形态
+/// （标量百分比、缺省种子键），与当前 `ScenarioRow::to_json()` 的规范形态不同但语义相同。
+/// 续跑比较前把 `existing.scenario` 按同一行解析器规范化，避免把「形状差异」误判成
+/// 「配置不一致」。非场景字段仍逐值严格比较。
+fn plan_matches(existing: &Value, expected: &Value) -> bool {
+    if existing == expected {
+        return true;
+    }
+    let Some(scene) = existing.get("scenario") else {
+        return false;
+    };
+    let Ok(row) = crate::scenario::normalize_scenario_row(scene) else {
+        return false;
+    };
+    let mut normalized = existing.clone();
+    if let Some(object) = normalized.as_object_mut() {
+        object.insert("scenario".to_string(), row.to_json());
+    }
+    normalized == *expected
 }
 
 #[derive(Debug, Clone, Copy)]

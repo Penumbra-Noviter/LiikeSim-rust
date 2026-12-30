@@ -907,6 +907,58 @@
     }
 
     #[test]
+    fn plan_matches_normalizes_tolerant_scenario_row_shapes() {
+        let expected = json!({
+            "scenario": {
+                "id": "s",
+                "split": "train",
+                "mainline_pct": [100, 100, 100],
+                "ramp_pct": [100, 100, 100],
+                "demand_seed": "default",
+                "interaction_seed": "default"
+            },
+            "speeds": [108]
+        });
+        let mut existing = expected.clone();
+        existing["scenario"] = json!({
+            "id": "s",
+            "split": "train",
+            "mainline_pct": 100,
+            "ramp_pct": 100
+        });
+        assert!(
+            plan_matches(&existing, &expected),
+            "标量百分比/缺省种子应规范化为同语义"
+        );
+        existing["scenario"]["ramp_pct"] = json!([125, 125, 125]);
+        assert!(!plan_matches(&existing, &expected), "语义不同的场景仍必须拒绝");
+        existing["scenario"] = json!({"id": "s", "split": "train", "mainline_pct": 100});
+        assert!(!plan_matches(&existing, &expected), "缺 ramp_pct 不能规范化");
+    }
+
+    #[test]
+    fn resume_accepts_old_plan_with_tolerant_scenario_shape() {
+        let tmp = scratch("exp-resume-tolerant-scenario");
+        let dir = tmp.join("attempt-1");
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let mut config = ExperimentConfig::default();
+        config.output_dir = tmp.display().to_string();
+        config.scenario_id = "train-base-d7-i7".into();
+        config.seeds.clear();
+        let mut plan = config.plan_json("gui-attempt-1").unwrap();
+        // 旧 GUI 可能把标量百分比原样嵌入 plan；规范化后与 canonical 行同语义。
+        plan["scenario"]["mainline_pct"] = json!(100);
+        fs::write(dir.join("plan.json"), serde_json::to_string_pretty(&plan).unwrap()).unwrap();
+        fs::write(dir.join("data").join("manifest.json"), "{}").unwrap();
+        let launch = build_resume_launch(&config, 1).expect("宽容场景形状应视为同配置");
+        assert!(launch.resume);
+        plan["scenario"]["mainline_pct"] = json!([125, 125, 125]);
+        fs::write(dir.join("plan.json"), serde_json::to_string_pretty(&plan).unwrap()).unwrap();
+        assert!(build_resume_launch(&config, 1).unwrap_err().contains("不一致"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn scan_attempts_reports_running_queued_and_replay_phases() {
         let tmp = scratch("exp-history-live");
         let write_file = |path: PathBuf, text: &str| {

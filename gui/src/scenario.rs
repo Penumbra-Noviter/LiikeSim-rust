@@ -284,59 +284,77 @@ pub fn parse_catalog(text: &str) -> Result<ScenarioCatalog, String> {
         return Err("场景目录 scenarios 不能为空".to_string());
     }
     let mut rows = Vec::with_capacity(scenes.len());
-    let scene_allowed = [
-        "id",
-        "split",
-        "mainline_pct",
-        "ramp_pct",
-        "demand_seed",
-        "interaction_seed",
-    ];
     for (index, raw) in scenes.iter().enumerate() {
-        let scene = raw
-            .as_object()
-            .ok_or_else(|| format!("场景 #{} 必须是对象", index + 1))?;
-        for key in scene.keys() {
-            if !scene_allowed.contains(&key.as_str()) {
-                return Err(format!("场景 #{} 含未知字段：{key}", index + 1));
-            }
-        }
-        let id = scene
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("场景 #{} 缺少字符串 id", index + 1))?
-            .to_string();
-        let split = scene
-            .get("split")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("场景 {id} 缺少字符串 split"))?
-            .to_string();
-        let mainline_pct = parse_pcts(
-            scene
-                .get("mainline_pct")
-                .ok_or_else(|| format!("场景 {id} 缺少 mainline_pct"))?,
-            &format!("场景 {id} mainline_pct"),
-        )?;
-        let ramp_pct = parse_pcts(
-            scene
-                .get("ramp_pct")
-                .ok_or_else(|| format!("场景 {id} 缺少 ramp_pct"))?,
-            &format!("场景 {id} ramp_pct"),
-        )?;
-        let demand_seed = parse_seed_field(scene, "demand_seed", &format!("场景 {id}"))?;
-        let interaction_seed = parse_seed_field(scene, "interaction_seed", &format!("场景 {id}"))?;
-        rows.push(ScenarioRow {
-            id,
-            split,
-            mainline_pct,
-            ramp_pct,
-            demand_seed,
-            interaction_seed,
-        });
+        rows.push(parse_scenario_row(raw, index)?);
     }
     let catalog = ScenarioCatalog { scenarios: rows };
     validate_catalog(&catalog)?;
     Ok(catalog)
+}
+
+/// 场景行允许的字段（`parse_scenario_row` 与目录解析共用）。
+const SCENE_ALLOWED: [&str; 6] = [
+    "id",
+    "split",
+    "mainline_pct",
+    "ramp_pct",
+    "demand_seed",
+    "interaction_seed",
+];
+
+/// 解析一条场景行：读侧宽容（百分比可写单个正整数、种子可省略/null）。
+///
+/// 目录解析与「旧 plan 的场景行规范化」共用本函数，保证两处接受同一形态。
+fn parse_scenario_row(raw: &Value, index: usize) -> Result<ScenarioRow, String> {
+    let scene = raw
+        .as_object()
+        .ok_or_else(|| format!("场景 #{} 必须是对象", index + 1))?;
+    for key in scene.keys() {
+        if !SCENE_ALLOWED.contains(&key.as_str()) {
+            return Err(format!("场景 #{} 含未知字段：{key}", index + 1));
+        }
+    }
+    let id = scene
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("场景 #{} 缺少字符串 id", index + 1))?
+        .to_string();
+    let split = scene
+        .get("split")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("场景 {id} 缺少字符串 split"))?
+        .to_string();
+    let mainline_pct = parse_pcts(
+        scene
+            .get("mainline_pct")
+            .ok_or_else(|| format!("场景 {id} 缺少 mainline_pct"))?,
+        &format!("场景 {id} mainline_pct"),
+    )?;
+    let ramp_pct = parse_pcts(
+        scene
+            .get("ramp_pct")
+            .ok_or_else(|| format!("场景 {id} 缺少 ramp_pct"))?,
+        &format!("场景 {id} ramp_pct"),
+    )?;
+    let demand_seed = parse_seed_field(scene, "demand_seed", &format!("场景 {id}"))?;
+    let interaction_seed = parse_seed_field(scene, "interaction_seed", &format!("场景 {id}"))?;
+    Ok(ScenarioRow {
+        id,
+        split,
+        mainline_pct,
+        ramp_pct,
+        demand_seed,
+        interaction_seed,
+    })
+}
+
+/// 把一条场景行规范化为 [`ScenarioRow`]（供续跑时比较旧 plan 的 `scenario` 原文）。
+///
+/// 接受与目录解析相同的读侧宽容形态（标量百分比、缺省/空种子），再做行级校验。
+pub fn normalize_scenario_row(value: &Value) -> Result<ScenarioRow, String> {
+    let row = parse_scenario_row(value, 0)?;
+    validate_scenario(&row)?;
+    Ok(row)
 }
 
 /// 序列化场景目录（规范 JSON，末尾换行；百分比固定三元数组）。
@@ -1421,6 +1439,28 @@ mod tests {
         assert_eq!(row.ramp_pct, [75, 100, 125]);
         assert_eq!((row.demand_seed.as_str(), row.interaction_seed.as_str()), ("default", "default"));
         assert!((segment_lambda(501, 1) - 501.0 / 1801.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn normalize_scenario_row_reuses_catalog_read_tolerance() {
+        let row = normalize_scenario_row(&json!({
+            "id": "train-base-d7-i7",
+            "split": "train",
+            "mainline_pct": 100,
+            "ramp_pct": [75, 100, 125]
+        }))
+        .expect("标量百分比 + 缺省种子可规范化");
+        assert_eq!(row.mainline_pct, [100, 100, 100]);
+        assert_eq!(row.ramp_pct, [75, 100, 125]);
+        assert_eq!(
+            (row.demand_seed.as_str(), row.interaction_seed.as_str()),
+            ("default", "default")
+        );
+        assert_eq!(row.to_json()["mainline_pct"], json!([100, 100, 100]));
+        assert!(
+            normalize_scenario_row(&json!({"id": "train-base-d7-i7", "split": "train"})).is_err(),
+            "缺 ramp_pct 必须拒绝"
+        );
     }
 
     #[test]
