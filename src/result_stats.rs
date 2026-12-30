@@ -153,17 +153,20 @@ pub struct CycleAnalytics {
 }
 
 impl CycleAnalytics {
-    fn bucket_ranges(cycle: i32, time: i32) -> Vec<(i32, i32)> {
-        if cycle <= 0 || time <= 0 {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < time {
-            out.push((i, i + cycle));
-            i += cycle;
-        }
-        out
+    /// 周期桶边界：`[i, i+cycle)`，`i < time`；非法周期/时段返回空迭代器。
+    ///
+    /// 补零桶（[`Self::buckets`]）与真实指标桶（[`ResultStats::cycle_metrics`]）共用本函数，
+    /// 改分桶规则只改这一处。
+    fn cycle_bounds(cycle: i32, time: i32) -> impl Iterator<Item = (i32, i32)> {
+        let count = if cycle > 0 && time > 0 {
+            (time + cycle - 1) / cycle
+        } else {
+            0
+        };
+        (0..count).map(move |index| {
+            let start = index * cycle;
+            (start, start + cycle)
+        })
     }
 
     /// 某路段某车道的周期桶：非法选择 / 无信号周期 / 时段不足 ⇒ `None`；无记录车道补零桶。
@@ -179,8 +182,7 @@ impl CycleAnalytics {
             return Some(rows.clone());
         }
         Some(
-            Self::bucket_ranges(cycle, self.time)
-                .into_iter()
+            Self::cycle_bounds(cycle, self.time)
                 .map(|(start_time, end_time)| CycleBucket {
                     start_time,
                     end_time,
@@ -376,10 +378,9 @@ impl ResultStats {
             return Vec::new();
         }
         let mut out = Vec::new();
-        let mut i = 0;
-        while i < time {
-            let lo = f64::from(i);
-            let hi = f64::from(i + cycle);
+        for (start_time, end_time) in CycleAnalytics::cycle_bounds(cycle, time) {
+            let lo = f64::from(start_time);
+            let hi = f64::from(end_time);
             let mut sum = 0.0f64;
             for (&(e, l, link_index), times) in &self.exit_time {
                 if e != edge || l != lane {
@@ -412,12 +413,11 @@ impl ResultStats {
                 .unwrap_or(0);
             // 原版 `Double di` 求和后 `Float.valueOf(di.floatValue())` 写入图与文件。
             out.push(CycleBucket {
-                start_time: i,
-                end_time: i + cycle,
+                start_time,
+                end_time,
                 delay_index: f64::from(sum as f32),
                 stop_count,
             });
-            i += cycle;
         }
         out
     }
@@ -1437,6 +1437,20 @@ mod tests {
         let node8 = rec.stats().phase_delay_samples().get(&(8, 1)).unwrap();
         assert_eq!(node8.len(), 3);
         assert!(node8[2] > 0.0, "未变路口仍按绿灯累计");
+    }
+
+    #[test]
+    #[test]
+    fn cycle_bounds_are_the_single_bucket_boundary_rule() {
+        let bounds: Vec<(i32, i32)> = CycleAnalytics::cycle_bounds(10, 25).collect();
+        assert_eq!(
+            bounds,
+            vec![(0, 10), (10, 20), (20, 30)],
+            "time=25 cycle=10 ⇒ 末桶完整且越过 time（与既有图表/CSV 口径一致）"
+        );
+        assert_eq!(CycleAnalytics::cycle_bounds(10, 20).count(), 2);
+        assert_eq!(CycleAnalytics::cycle_bounds(0, 25).count(), 0);
+        assert_eq!(CycleAnalytics::cycle_bounds(10, 0).count(), 0);
     }
 
     #[test]
