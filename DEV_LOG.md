@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 353（2026-12-31）—— 任意路网需求编辑与实验模板接入（T-1268）
+
+基线 `de89c9b`，实现提交 `c2be4fb`。ADR-52 冻结本批范围。实验面板新增入口打开 `NetworkDemandPanel`，需求面板成功保存派生副本后回传路径，实验配置自动切换到当前地图并固定需求倍率 `100%`。场景模式不接收回传，保存失败不会产生回传路径，加载新路网会清除旧回传路径。没有修改 `sweep.py`、计划 schema、socket 协议、`LS_*` 或默认仿真路径。
+
+验证结果：`cargo test --manifest-path gui/Cargo.toml` 通过，GUI 库 486 项与主程序 2 项全绿；`cargo build --manifest-path gui/Cargo.toml --release` 通过；`python tools/gui_smoke_check.py --self-check` 17/17 通过；真实窗口冒烟 8.02 s、417 帧、52.0 FPS、退出码 0；`python scripts/doc_sync.py --check` 通过。未运行外部训练端到端矩阵，因为本票只接通 GUI 状态，训练依赖不在仓库内。
+
 ## 批次 351（2026-12-31）—— 全库架构审查第二轮与流程复核（T-1250–T-1266）
 
 基线 `0d4b512`（工作树干净）。用户指令：审校全库架构、给出候选、按强度顺序逐个优化直到清空（全自动）。
