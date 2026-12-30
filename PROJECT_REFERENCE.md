@@ -418,6 +418,12 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)给出 TD-346/347 的新版设计：`synthetic/v6`（多入口高速）补充 `pre/zone` 窗内逐 edge/lane/origin/OD 分组观测、全臂统一 40 km/h 参考超限比、车辆 zone/停止摘要，并把 Java `r1..r5` 改为独立进程组级判定（中位差、精确 5 vs 5 置换、构成标准化等）；`synthetic/v7`（双路口走廊）把相位观测延到 360 s，逐周期记录可放行/晚到/未放行分类与穿越归属，恢复判定改为 Cycle 5–7 并纳入 `offset10`。v1–v5 资产保持只读；两个新 profile 已通过 Rust-only smoke 与正式 Java 矩阵：v6 12 会话全部清空（Java 控制臂臂内降幅 1.37–6.63 m/s，组中位差 1.284 m/s、精确置换 p=0.0278；[v6 报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)），v7 18 会话全部清空（15 个 Java 会话 360 s 相位与 Cycle 5–7 恢复服务全过；[v7 报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md)），均判定 `supported` 且离线 `--verify` 通过。命令与判定见 [v6 计划](benchmarks/model_validation/synthetic/v6/PLAN.md)、[v7 计划](benchmarks/model_validation/synthetic/v7/PLAN.md) 与 [ADR-49](reference/adr.md#adr-49)。
 
+### 5.22 控制权限收益审计与偏差量级预分析（2026-12-30）
+
+[现有控制权限收益机会审计](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md)（TD-358，零新仿真）复核 0.5.0 四状态/需求结构、`strategy_pilot` v2/v3/v4（含 `prepeak`）与 `congestion` v1 共 63 个归档组：0 组相对恒 108 的成本改善 95% CI 下界 > 1%；48 个干预臂中 43 个有可测响应、32 个出口损失 ≤ 2%，但无交集；仅 `prepeak` 主方案 3 个块级孤立正单元，决策时特征可分性未超多数类基线（6/9）。结论：现有共享车型限速与固定控制区权限下停止同权限网格，扩展权限需另立 ADR 与用户批准。
+
+[已知偏差对策略迁移预分析](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md)（TD-357，零新仿真）显示 `mean_vehicle_count` 偏差 −4.05 辆、e2e `mean_reward` 偏差 −2.83 与已归档策略效应同量级（108→90 reward −1.82 至 −6.55；在网变化 +2.4 至 +5.9 辆），跨引擎同速 reward 差 0.39–3.12、出口方向在 Java n=3/n=9 间变号；强分离臂排序一致但无 1% 附近候选，TD-357 维持候选。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-49 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

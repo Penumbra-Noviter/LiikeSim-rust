@@ -23,6 +23,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 344 | T-1234 | [已知偏差对策略迁移的零仿真预分析（TD-357）](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md) | — |
+| 344 | T-1233 | [现有控制权限收益机会离线审计（TD-358，63 组 0 正区域，停止同权限网格）](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md) | — |
 | 342 | T-1232 | [1.0.0 稳定交付检查表按候选提交与发行包回填证据（TD-355）](research/delivery-acceptance-2026-12-30.md) | — |
 | 342 | T-1231 | [合成矩阵离线复核支持程序换路径并分项报告缺失/漂移（TD-354）](benchmarks/model_validation/synthetic/matrix/run.py) | 53ca3d9 |
 | 342 | T-1230 | [依赖预检按功能分项并给出配置方式（TD-353）](benchmarks/vsl/preflight.py) | d0803d3 |

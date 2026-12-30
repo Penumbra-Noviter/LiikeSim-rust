@@ -1,5 +1,14 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 344（2026-12-30）—— TD-358 现有权限离线审计与 TD-357 偏差量级预分析
+
+零新仿真、零 Java、零训练；未改 `src/`、默认标定、`LS_*` 或 `Cargo.*`。
+
+- **TD-358 离线审计**（T-1233，[报告](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md)、[脚本](benchmarks/vsl/audit_existing_permissions.py)、[测试](tests/test_vsl_existing_permissions_audit.py)）：统一成本改善率、配对 95% 区间、出口损失与响应覆盖，复核 `congestion/states`、`demand_structure`、`congestion` v1、`strategy_pilot` v2/v3/v4 共 63 组（48 干预臂 + 15 参照臂）。`states` 20 对×4 时段、`demand_structure` 45 对、`congestion` v1 24 对原始窗口复算与归档逐项一致。0/63 组成本改善 95% CI 下界 >1%；48 干预组中 43 组有响应、32 组出口 ≤2%，无交集；唯一活跃正均值组为 `prepeak` 90 `onset` +0.23% [−0.07,+0.52]；仅 `prepeak` 主方案 3 个块级孤立正单元。决策时特征留一最近质心 6/9（=多数类基线，前 120 s 全网）、前 60 s 4/9、局部/组合 5/9 或更差，精确置换 p=0.447；复算与归档预测一致。恢复条件逐项核对仅总成本定义满足；停止同权限网格，扩展权限另立 ADR 与批准。TD-358 移入复核关闭。
+- **TD-357 偏差量级预分析**（T-1234，[报告](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md)、[脚本](benchmarks/vsl/audit_deviation_scale.py)）：只读 `runs/vsl208`、`vsl209`、`b273`、`strategy_identification_v1*`。`mean_vehicle_count` 偏差 −4.05 辆（−8.32%）、e2e reward 偏差 −2.832，与 108→90 reward 效应 −1.82 至 −2.65（Rust）/ −6.55（Java n=3）、在网变化 +1.56 至 +5.85 辆同量级；`vsl209` 同速跨引擎 reward 差 0.39–3.12，Java 出口 `90−108` 在 n=3 为 +23.7、n=9 为 −37.8 变号；强分离臂（108/90/60、feedback）排序一致但无 1% 附近候选。TD-357 维持候选，前置仍不成立。
+- **TD-356**：本轮无新数值精度主张，触发条件未命中；维持候选与既有方案登记，不投入 Java 预算。
+- **验证**：`python -m unittest discover -s tests -p "test_*.py"` **415 passed（skipped 4）**（新增 5 项审计测试）；`python scripts/doc_sync.py --check` 通过；`doc_standards_check.py --check`/`pool_cleanup_check.py` 通过；未运行 Rust 构建、Java、RL 或发布（无 `src/` 改动）。
+
 ## 批次 343（2026-12-30）—— TD-346/347 新版 v6/v7 预注册实现与 Rust-only smoke
 
 在 v1–v5 资产只读的前提下，按 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md) 与 [ADR-49](reference/adr.md#adr-49) 新增两套独立预注册、采样器与评估器；未改 `src/`、默认标定、`LS_*`、`Cargo.*` 或 G1 默认路径，未启动 Java。

@@ -2,6 +2,8 @@
 
 拥堵状态下的控制能力见 [T-1168 Rust 配对矩阵](congestion/REPORT.md)、[预注册与复核命令](congestion/PREREGISTRATION.md)、[T-1169 跨引擎基准可比性验证](congestion/flow/REPORT.md)、[T-1170 恒 108 需求扫描与独立复验](congestion/capacity/REPORT.md)及 [T-1171 120% 需求短时限速跨引擎对拍](congestion/flow120/REPORT.md)；0.5.0 第一阶段的形成/消散四状态对照见 [T-1184 四状态与形成期/消散期响应](congestion/states/REPORT.md)；0.5.0 第二阶段的 highM 需求时间结构（4 派生场景、恒 108/14-17 反馈/预定时脉冲）见 [T-1188 需求时间结构与干预收益](demand_structure/REPORT.md)。
 
+跨研究的离线审计与预分析见 [TD-358 现有控制权限收益机会审计](EXISTING_PERMISSIONS_AUDIT.md) 与 [TD-357 已知偏差对策略迁移预分析](DEVIATION_SCALE_PREANALYSIS.md)。
+
 **策略可辨识性实验**见[预注册方案与开发回放](PREREGISTRATION.md)。新场景独立存放，默认场景库保持原样。正式矩阵已于批次 273 运行，结果与独立复核见[FORMAL_RESULTS.md](FORMAL_RESULTS.md)。
 
 [实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr.md#adr-25)
