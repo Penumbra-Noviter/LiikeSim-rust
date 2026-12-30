@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 355（2026-12-31）—— TD-356 `ramp_merging` 离线 TOST 可行性核算（T-1270）
+
+基线 `c9e1ee7`，立项 `51225a9`，实现 `9301183`，复核修复 `19a109b`。只读 v4 开发样本 468 条（剔除 1 条 G7 复跑；9 单元 Rust n=3 / Java n=49）；新增 `benchmarks/model_validation/ramp_tost_feasibility.py` 与报告，`analysis.py` 的 Welch 区间泛化到任意双侧 `alpha`（`welch_ci_95` 行为不变）。主指标 Rust−Java 差 +3.48%–+28.03%，TOST 在 ±2/5/10% 界限分别 9/8/7 单元 `not_equivalent`；仅 `d_low/fixed-108` 在 ±10% 判 `equivalent`（开发样本、非确认性）；TD-356 维持候选，未改仿真/协议/默认路径/冻结证据。独立复核首轮 0 Critical / 1 Important（报告结论与表格口径矛盾）/ 3 Minor（`n0` 命名、`require_empty` 截断未拒绝、所需 n 的 null 语义）全部修复并复审确认关闭。
+
+验证：`python -m pytest -q tests` 460 passed、4 skipped；独立复核子智能体复跑目标测试 30 passed + 143 subtests；`python tools/gate.py --full --jobs 4` 15/15 PASS（Rust 1185 passed / 2 ignored、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空）；报告三张表与脚本 JSON 逐项核对一致；`doc_sync.py --check` 通过。
+
 ## 批次 354（2026-12-31）—— 任意路网逐条需求倍率与总量守恒（T-1269）
 
 基线 `26d0ab6`，实现提交 `7b59166`。ADR-53 取代 ADR-52 的 100% 约束：任意路网每条 `<carInput>` 按 `(volume * pct + 50) // 100` 统一缩放，100% 保持原始字节，非整数或缺失流量拒绝，总量按逐条结果求和。`sweep.py` 按倍率写出 `d75.xml` / `d100.xml` / `d125.xml` 并记录实际输入指纹，`cross_engine.py` 拒绝 `net_path`，GUI 需求面板增加统一倍率重算。独立复核发现的跨引擎忽略自选路网、缺失流量默认为零、GUI 大数截断三例均已修复并复审。未改仿真核、协议、`Cargo.*`、`LS_*` 或默认路径。

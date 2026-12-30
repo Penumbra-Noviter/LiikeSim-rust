@@ -439,6 +439,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 按 [0.5.0 控制研究收尾结论](research/control-research-0.5.0-conclusion-2026-12-30.md)（T-1238，零新仿真/Java/训练）：三个阶段均未形成可重复稳定工程收益，已有权限归档审计 63 组无窄正区域；第三阶段第 4 项 VSL 与匝道协同控制因第 2/3 项均 `no_engineering_benefit`、前置条件未满足而**不启动并随 0.5.0 收尾关闭**；T-1058 保持暂停（RL 恢复 6 条条件仅总成本定义满足）；TD-356/TD-357 维持候选且前置不成立。重启约束（新 ADR/用户批准、一次一种机制、Rust `ideal`、默认/G1 不变、独立未见样本、成本 CI 下界 >1%、逐场出口 ≤2%、可测响应、决策时仅用已知状态、协同须 VSL 与匝道各先有独立可用收益）记录于该结论；未改 `src/`、默认标定、`LS_*`、协议或默认路径。
 
+### 5.27 `ramp_merging` 离线 TOST 等价可行性核算（T-1270，2026-12-31）
+
+[离线核算报告](benchmarks/model_validation/RAMP_TOST_FEASIBILITY.md)（TD-356，只读 v4 开发样本 `runs/v040_formal_v4/metrics_by_run.csv`，未启动仿真/Java/训练）：剔除 1 条 G7 复跑后 468 条、9 单元（Rust n=3、Java n=49）；主指标 `mean_network_edge_travel_time_s` 的 Rust−Java 差为 +0.479–+5.549 s（+3.48%–+28.03%），90% CI 全部在 0 以上；TOST 在 ±2% 界限 9/9 单元 `not_equivalent`，±5% 为 8 `not_equivalent`+1 `insufficient_evidence`，±10% 为 7 `not_equivalent`+1 `insufficient_evidence`+1 `equivalent`（仅 `d_low/fixed-108`）；控制区均速低 5.61%–29.05%、出口数低 4.50%–13.39%。结论为开发样本上的非确认性可行性核算，TD-356 维持候选与触发条件不变。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39 全文在 `reference/adr-25-39.md`（2026-12-30 体量分卷）；ADR-40–ADR-53 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1270 | TD-356 `ramp_merging` 离线 TOST 等价可行性核算 | 🔄 进行中 | `research/remaining-tech-debt-plans-2026-12-30.md` §TD-356 | 模型精度 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 355 | T-1270 | [TD-356 `ramp_merging` 离线 TOST 等价可行性核算](benchmarks/model_validation/RAMP_TOST_FEASIBILITY.md) | 9301183/19a109b |
 | 354 | T-1269 | [任意路网逐条缩放 carInput 与计划总量守恒](reference/adr.md#adr-53) | 7b59166 |
 | 353 | T-1268 | 任意路网需求编辑与实验模板接入（ADR-52） | c2be4fb |
 | 352 | T-1267 | 发布 1.0.1 维护版本（文档/注释清理、pstack 配置与形式化验证资产入库） | 90868da |

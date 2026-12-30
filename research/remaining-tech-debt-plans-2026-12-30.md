@@ -11,6 +11,8 @@
 > 2026-12-30 后续扩展权限进展二：用户批准推进分路段差异化限速并裁定 `setLaneSpeedLimit` 走独立 ADR（ADR-50，T-1236），已完成 [Rust ideal 确认矩阵](../benchmarks/vsl/segment_vsl/REPORT.md)，判定 `no_engineering_benefit`；其余第三阶段机制未启动。
 >
 > 2026-12-30 后续扩展权限进展三：用户指示继续第三阶段剩余候选，匝道流量控制按既有协议 `setLaneOpen` 走独立 ADR（ADR-51，T-1237），已完成 [Rust ideal 确认矩阵](../benchmarks/vsl/ramp_control/REPORT.md)，判定 `no_engineering_benefit`；VSL 与匝道协同控制按路线图条件仍未启动（第 2/3 项均未显示单独收益）。
+>
+> 2026-12-31 离线核算进展：TD-356 `ramp_merging` v4 开发样本 TOST 等价可行性 [报告](../benchmarks/model_validation/RAMP_TOST_FEASIBILITY.md)完成（T-1270）：主指标 Rust−Java +3.48%–+28.03%；±2/5/10% 界限分别 9/8/7 单元 `not_equivalent`（仅 `d_low/fixed-108` 在 ±10% 判 `equivalent`，非确认性）；TD-356 维持候选，正式预注册与 Java 重复仍未授权。
 
 ## 结论速览
 
