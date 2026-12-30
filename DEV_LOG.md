@@ -17,9 +17,13 @@
 - **T-1258（`9acf552`，GUI）**：`editor_persist::write_atomic` 统一 `prefs` / 会话 / 场景目录三处 tmp+rename，失败一律清理临时文件；补成功/失败不留 `.tmp` 测试。
 - **T-1259（`8959087`，GUI）**：`EditorSession::commit_saved`、`RoadEditor::finish_save`、`reset_ui_after_install` 三个单点收口保存与安装；`restore_from` 改用与 `open_path` 相同的复位清单（补 `pending_route_delete` / `new_route` / `DragSlot::Node`），删除确认预览里的重复 `reset_drags`。
 
-**进行中/待重裁**：T-1260（`metric_contract` 收编 `zone_mean_speed_ms` 的 secondary 元数据）已实现、未提交；T-1261–T-1264 待 `plan-tickets` 重裁。独立复核与 `gate --full` 结果在本节后续追加。
+**流程复核交付**：T-1265（`f2adc48`）新增 `scripts/kickoff_gate.py` 并挂为 pre-commit 第四道（代码路径提交须有 🔄 活跃工单，纯文档放行，`LIIKESIM_KICKOFF_SKIP=1` 显式逃生）；`doc_standards_check` 的挂载校验扩到四道；`project-kickoff/SKILL.md` 增「硬规则（阻断式）」并记 `REVISIONS.md`；仓库 `AGENTS.md` §2 增同名规则。
 
-**验证（截至 T-1259）**：根库 `cargo test --release --locked --lib` 1154 passed；GUI `479→482 passed + 2 main`；Python `441 passed（skipped 4）`；每票 commit 均过 pre-commit 的 `pool_cleanup` / `doc_sync` / `doc_standards`。**未跑** `gate --full`、未做独立复核（纠正路径 A 的后续步骤）。
+**plan-tickets 重裁与后续交付**：T-1260 保留但要求把 `{obs_end}` 代入收成 `profile.contract_formula` 单一渲染（`cba87b7`）；T-1261 砍掉（删除测试不成立且无实测假绿，理由见审查工件 §2.6）；T-1262 保留（`execution.java_path/jar_path` 单一 owner，`abfb2cf`；有意行为变更：preflight/cross_engine 的 Java 解析改为 `LIIKESIM_JAVA > JAVA_HOME > 同级 jre > 本机默认`，与正式运行一致）；T-1263 保留但收窄到 `prefs::push_recent/normalize_recent`（`e991055`）；T-1264 保留（`4d521f5`）。
+
+**独立复核（`0d4b512..933925e` + T-1260 树）**：0 Critical / 2 Important / 2 Minor，全部在 `933925e` 修复——① T-1253 的 `paused.marker` 会遮蔽 `cancelled.marker`（两按钮 40 ms 窗口）⇒ 取消优先，补双标记重扫测试；② T-1258 的「失败清理 `.tmp`」原测试只覆盖建目录失败 ⇒ 改为目标为已存在目录触发真实 rename 失败并断言清理；③ T-1254 守卫改按宏调用切块解析 tag+section+outer 三元组（变异 outer 实测变红）；④ T-1259 恢复测试预置三个拖拽槽并断言清空。
+
+**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1182 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 449）；根库 `cargo test` 1154 passed、GUI `485 passed + 2 main`、Python `447 passed（skipped 4）`。每票 commit 均过 pre-commit 四道。
 
 ## 批次 350（2026-12-31）—— 全库架构审查 9 候选按强度逐个消费（T-1242–T-1249）
 

@@ -13,12 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1260 | [控制区派生指标的类别与公式收进 `metric_contract`](research/architecture-review-2026-12-31.md) | 🔄 实现完成待提交（批次 351） | 架构审查 2026-12-31（P6） | 实验契约 |
-| T-1265 | [kickoff 工序门禁：无活跃工单拒绝代码提交（`scripts/kickoff_gate.py`）](research/architecture-review-2026-12-31.md) | 🔄 进行中（批次 351 流程复核） | 批次 351 流程事故 | 治理 |
-| T-1261 | [`benchmarks/vsl/analyze.py` 走 `task_record.read_task`](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（P7） | 实验工具 |
-| T-1262 | [Java/JAR 路径解析收敛到单一实现](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（P5） | 实验工具 |
-| T-1263 | [GUI 最近文件策略单一 owner](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（G5） | GUI |
-| T-1264 | [需求种子校验去重（`valid_demand_seed` → `scenario::valid_seed`）](research/architecture-review-2026-12-31.md) | 📝 待重裁（批次 351） | 架构审查 2026-12-31（G6） | GUI |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -29,6 +23,12 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 351 | T-1265 | [kickoff 工序门禁：无活跃工单拒绝代码提交（流程复核）](scripts/kickoff_gate.py) | f2adc48 |
+| 351 | T-1264 | [需求种子校验去重到 `scenario::valid_seed`（G6）](gui/src/scenario.rs) | 4d521f5 |
+| 351 | T-1263 | [最近文件策略收进 `prefs` 单一 owner（G5）](gui/src/prefs.rs) | e991055 |
+| 351 | T-1262 | [Java/JAR 路径解析收敛到 `execution` 单一实现（P5）](benchmarks/experiments/execution.py) | abfb2cf |
+| 351 | — | [批次 351 独立复核发现修复（T-1253/T-1254/T-1258/T-1259）](research/architecture-review-2026-12-31.md) | 933925e |
+| 351 | T-1260 | [控制区派生指标元数据收进 `metric_contract`（P6）](benchmarks/experiments/profile.py) | cba87b7 |
 | 351 | T-1259 | [编辑器打开/保存/恢复收口为单点（G3）](gui/src/road_editor.rs) | 8959087 |
 | 351 | T-1258 | [GUI 原子写盘收拢到 editor_persist 单一实现（G4）](gui/src/editor_persist.rs) | 9acf552 |
 | 351 | T-1257 | [NMV 四属性白名单与投影共用一张表（R5）](src/nmv_runtime.rs) | a9bbcc0 |

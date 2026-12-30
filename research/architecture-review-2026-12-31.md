@@ -28,17 +28,17 @@
 | G2 | attempt 历史两个真相源：live 事件与文件推断；`Cancelled` 不落盘；`progress.jsonl` 三处解析 | 强 | 已交付 | T-1253 |
 | G3 | `road_editor` 保存/打开收口四份近似序列；`restore_from` 复位清单已漂移 | 中 | 已交付 | T-1259 |
 | G4 | GUI 原子写盘三份实现，失败清理已不一致 | 中 | 已交付 | T-1258 |
-| G5 | 最近文件列表策略三份实现，上限与 trim 已漂移 | 弱 | 待重裁 | T-1263 |
-| G6 | `valid_demand_seed` 与 `scenario::valid_seed` 同一语法两份 | 弱 | 待重裁 | T-1264 |
+| G5 | 最近文件列表策略三份实现，上限与 trim 已漂移 | 弱 | 已交付（收窄） | T-1263 |
+| G6 | `valid_demand_seed` 与 `scenario::valid_seed` 同一语法两份 | 弱 | 已交付 | T-1264 |
 | P1 | 七份 `synthetic/*/check.py` 是同一份加载/校验器的复制 | 强 | 已交付 | T-1252 |
 | P2 | G7 复跑 `record.json` 的 `run_id` 与任务 id 冲突 | 中 | **拒绝**（理由见 §2.4） | — |
 | P3 | `profile.load_profile` 绕过预注册冻结锚点，默认路径另写一份 | 中 | 已交付 | T-1255 |
 | P4 | G1–G8 scope/判定顺序在运行时无消费者，代码另存一份 | 中 | **拒绝**（理由见 §2.5） | — |
-| P5 | Java/JAR 路径解析三套实现，preflight 提示与实际解析不一致 | 中 | 待重裁 | T-1262 |
-| P6 | 派生指标 `zone_mean_speed_ms` 不在 `metric_contract`，元数据在 metrics/report 各一份 | 中 | 已实现，待提交 | T-1260 |
-| P7 | `benchmarks/vsl/analyze.py` 绕过 `task_record.read_task` 直接解析 `task.json` | 弱 | 待重裁 | T-1261 |
+| P5 | Java/JAR 路径解析三套实现，preflight 提示与实际解析不一致 | 中 | 已交付 | T-1262 |
+| P6 | 派生指标 `zone_mean_speed_ms` 不在 `metric_contract`，元数据在 metrics/report 各一份 | 中 | 已交付 | T-1260 |
+| P7 | `benchmarks/vsl/analyze.py` 绕过 `task_record.read_task` 直接解析 `task.json` | 弱 | **拒绝**（理由见 §2.6） | — |
 
-**数量闭合**：20 = 15 张票 + 5 项拒绝。
+**数量闭合**：20 = 14 张票 + 6 项拒绝（T-1261 经 plan-tickets 重裁后不立项）。
 
 ## 2. 拒绝理由（可复核）
 
@@ -73,6 +73,13 @@
 - 删除测试：新增 `decision_contract.py` 只能把顺序期望从 `analysis.py` 复制到检查器（复杂度搬家），且当前无「自定义预注册乱序仍通过」的实测失败案例。
 - 结论：按 `DOCUMENTATION_STANDARDS` §2.7（新检查器须先有实测失败案例并经批准）不立项。
 
+### 2.6 P7 `analyze.py` 走 `task_record.read_task`
+
+- 证据：`benchmarks/vsl/analyze.py` 的 `task.json` 分支手工取 `status`/`validation`/`config`；`task_record.read_task` 是共享加载器。
+- 删除测试不成立：两者共享的只有 `json.loads` 与两行状态判断；`analyze` 真正做的事是「计划描述 ↔ 记录 `config`」的交叉校验，`validate_task` 不能承担。删任一侧都不会让复杂度集中，只是把 schema 校验**加**到一个历史驱动上。
+- 无实测失败案例：runner 经 `write_task_atomic` 写出的记录必过 schema；本机 46 份归档 `task.json` 实测 46/46 通过 `read_task`。收紧后反而改变历史目录「invalid 可达面」，收益未证；4 处手写最小夹具需全部重写，纯测试成本。
+- 结论：不立项。残余（手工改坏的记录被聚合为 valid）仅手改可达；**触发条件**：一旦观察到该假绿，按 bug 修（行级 invalid），不按重构修。
+
 ## 3. 已交付票与证据
 
 | 票 | 范围 | 关键证据 |
@@ -87,10 +94,15 @@
 | T-1257 | `NMV_INFO_ATTRS` / `NmvInfo::project` 单一投影 | 运行时白名单与协议层共用；逐项映射测试 |
 | T-1258 | `editor_persist::write_atomic` 统一三处原子写 | 成功/失败均不留 `.tmp` |
 | T-1259 | `commit_saved` / `finish_save` / `reset_ui_after_install` 单点收口 | 恢复与打开共用复位清单；删重复 `reset_drags` |
+| T-1260 | `zone_mean_speed_ms` 进 `metric_contract`（secondary/derived_from/`{obs_end}` 模板） | `contract_formula` 单一渲染；运行记录与报告同类别；v3 网格 2401 断言绿 |
+| T-1262 | `execution.java_path/jar_path` 单一 owner；preflight/cross_engine 委托 | 四层优先级测试 + 跨模块同一函数断言；`vsl_coverage` 冻结文件保留兼容别名 |
+| T-1263 | `prefs::push_recent/normalize_recent` 单一策略；三处 8 常量合一 | record→save→load 恒等；seed 与 normalize 同判据 |
+| T-1264 | `scenario::valid_seed` 唯一语法；删除 `valid_demand_seed` | 边界表（`0`/前导零/20 位/非 ASCII） |
+| 复核修复 | T-1253 标记优先级、T-1254 三元组守卫、T-1258 rename 失败清理、T-1259 拖拽槽断言 | `933925e`；Triple 守卫经变异（outer 改错）实测变红 |
 
-## 4. 待重裁票（交 `plan-tickets`）
+## 4. 重裁结果
 
-T-1260（已实现未提交）、T-1261、T-1262、T-1263、T-1264。重裁输入 = 本文件 §1 对应行 + 各候选证据；裁决允许砍掉收益不足者。
+`plan-tickets` 对 5 张待裁票的结论：T-1260 保留（收口要求 `contract_formula` 单一渲染）、T-1262 保留、T-1263 保留但收窄到 `prefs`、T-1264 保留、**T-1261 砍掉**（理由见 §2.6）。全部保留项已交付；无剩余待裁票。
 
 ## 5. 流程事故记录
 
