@@ -1,6 +1,6 @@
 # highM 预注册正式矩阵结果（批次 273）
 
-按 [PREREGISTRATION.md](PREREGISTRATION.md)、[preregistration.json](preregistration.json) 与 [ADR-34](../../reference/adr.md#adr-34) 执行正式非训练矩阵，不训练，不修改本版预注册。
+按 [PREREGISTRATION.md](PREREGISTRATION.md)、[preregistration.json](preregistration.json) 与 [ADR-34](../../reference/adr-25-39.md#adr-34) 执行正式非训练矩阵，不训练，不修改本版预注册。
 
 - 运行基线：`cbb31e1855de47d83b9daf7a693b11317d1e58c6`。
 - 运行二进制：`target/release/examples/trip_observe.exe` SHA256 `A69BE10CE121C9B3DF9699F146924BD19A7AA6CE7611F184F7AB08E8F85DD949`；`target/release/liikesim-rs.exe` SHA256 `BB07CCC7F1E3FCFF26AE2D72030A69EB0102EAB1F8055FAFAAFFD61047630C54`。

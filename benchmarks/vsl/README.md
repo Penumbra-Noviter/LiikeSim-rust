@@ -6,7 +6,7 @@
 
 **策略可辨识性实验**见[预注册方案与开发回放](PREREGISTRATION.md)。新场景独立存放，默认场景库保持原样。正式矩阵已于批次 273 运行，结果与独立复核见[FORMAL_RESULTS.md](FORMAL_RESULTS.md)。
 
-[实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr.md#adr-25)
+[实验就绪度调研（2026-12-24）](../../research/experiment-readiness-2026-12-24.md) · [首批立项决策 ADR-25](../../reference/adr-25-39.md#adr-25)
 
 实验设计见 [PLAN.md](PLAN.md)。使用仓库根目录运行，建议 Python 3.12，仿真与重放只依赖仓库已有 Rust 工具链。训练客户端依赖本机配套训练程序和它的 Python 环境，未随本仓库分发；研究包已携带本页 highM 脚本、canonical `networks/highM.xml` 与 `vsl_observe.exe`，外部训练程序/Python/Java 按同级目录或 `LIIKESIM_*` 环境变量解析，详见 [研究包使用说明](../../scripts/research_usage.md)。
 
@@ -155,7 +155,7 @@ python benchmarks/vsl/analyze.py runs/my_subset
 - `analyze.py` 对部分矩阵写 `analysis.json`（expected / present / missing / invalid / complete），
   缺项在 dashboard 头部明示且退出非零；单任务也可独立校验与汇总。没有 108 对照时 `summary.csv`
   的 `*_delta` 为空并标 `baseline_missing`，不伪造配对。默认 54 回合与旧结果目录仍可读。
-- 观测记录/计划字段的完整契约见 `reference/adr.md` ADR-22 与 `benchmarks/vsl/task_record.py`。
+- 观测记录/计划字段的完整契约见 `reference/adr-13-24.md` ADR-22 与 `benchmarks/vsl/task_record.py`。
 
 ## 跨引擎对照与 VSL 覆盖探针
 

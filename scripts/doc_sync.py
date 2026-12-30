@@ -65,7 +65,7 @@ MARKER_FILES = {
 #: 会被扫描到的**活跃文档**（README 只做导航，但仍校验它的链接）。
 #: **活跃文档显式列举，不用 glob 动态发现**——动态发现会让「新增一份活跃分卷文档」变成
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
-#: 覆盖面的单一规则：根 8 + `reference/` 4 + `wiki/` 12 显式列在这里；`devlog/*.md`
+#: 覆盖面的单一规则：根 8 + `reference/` 6 + `wiki/` 12 显式列在这里；`devlog/*.md`
 #: 由 `DocSync.docs()` 目录扫描自动纳入（不递归子目录；目录不存在时只扫本元组）。
 #: 新增活跃文档时必须在此显式追加一行；新增 `devlog/` 归档卷无需登记（目录即登记）。
 #:
@@ -86,11 +86,13 @@ DOCS = (
     "AGENTS.md",
     "DOCUMENTATION_STANDARDS.md",
     # devlog/*.md 不在此登记：由 DocSync.docs() 目录扫描自动纳入（含 INDEX.md 与全部归档卷）
-    # reference/ 4（已知差异主文件 + #1–#20 分卷 + ADR 全文 + ADR-1–12 分卷；2026-12-18 / 2026-12-24）
+    # reference/ 6（已知差异主文件 + #1–#20 分卷 + ADR 正文卷 + ADR 分卷 1–12 / 13–24 / 25–39；2026-12-18 / 2026-12-24 / 2026-12-30）
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
     "reference/adr.md",
     "reference/adr-1-12.md",
+    "reference/adr-13-24.md",
+    "reference/adr-25-39.md",
     # wiki/ 12（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
     # file-tree.md 为 §1 文件树分卷，2026-12-24 批次 203 T-962）
     "wiki/socket-api.md",

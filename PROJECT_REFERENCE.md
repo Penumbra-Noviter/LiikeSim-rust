@@ -342,7 +342,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ### 5.7 预注册 VSL 正式矩阵（2026-12-27）
 
-按 [ADR-34](reference/adr.md#adr-34) 与冻结预注册，在 highM 独立验证/测试场景上完成正式非训练矩阵（批次 273）。验证胜者为固定 108 km/h；反馈策略（14/17 m/s 滞回）的离线判定为 `no_engineering_benefit`（六场出口损失均超过 2% 护栏，反馈成本亦均高于恒 108）。逐场实测、统计与独立复核见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)，执行记录归 `DEV_LOG.md` 批次 273。结论仅约束本反馈规则、控制权限与测试场景，不训练、不恢复训练、不据此调参。
+按 [ADR-34](reference/adr-25-39.md#adr-34) 与冻结预注册，在 highM 独立验证/测试场景上完成正式非训练矩阵（批次 273）。验证胜者为固定 108 km/h；反馈策略（14/17 m/s 滞回）的离线判定为 `no_engineering_benefit`（六场出口损失均超过 2% 护栏，反馈成本亦均高于恒 108）。逐场实测、统计与独立复核见 [FORMAL_RESULTS.md](benchmarks/vsl/FORMAL_RESULTS.md)，执行记录归 `DEV_LOG.md` 批次 273。结论仅约束本反馈规则、控制权限与测试场景，不训练、不恢复训练、不据此调参。
 
 ### 5.8 策略可辨识性小矩阵（2026-12-28）
 
@@ -438,7 +438,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-51 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39 全文在 `reference/adr-25-39.md`（2026-12-30 体量分卷）；ADR-40–ADR-51 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -460,11 +460,11 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-16](reference/adr-13-24.md#adr-16) | `FrameView` 补 `nmv: Vec<NmvView>`（NMV 上屏，按 id 升序，`angle` 为度口径）；`VIEW_SCHEMA_VERSION` 3→4（2026-12-22，批次 166 / P1-5，全自动档按推荐假设） |
 | [ADR-17](reference/adr-13-24.md#adr-17) | `DetectorView` 补当前秒 `vehicle_num` / `average_speed`（检测器实时值上屏，当前秒原始值，非 socket 窗口聚合）；`VIEW_SCHEMA_VERSION` 4→5（2026-12-22，批次 168 / A4） |
 | [ADR-18](reference/adr-13-24.md#adr-18) | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
-| [ADR-34](reference/adr.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
-| [ADR-35](reference/adr.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`；v2 正式矩阵 T-1145 已运行 verdict=invalid，v3 修订见 ADR-38） |
-| [ADR-36](reference/adr.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`） |
-| [ADR-37](reference/adr.md#adr-37) | V0.4.0 跨路网实验通用化：profile 解耦、直连协议观测、指标三分级与场景/截断规则（T-1139–T-1145；路线图见 `research/v040-cross-network-experiment-roadmap-2026-12-27.md`） |
-| [ADR-38](reference/adr.md#adr-38) | `ramp_merging` 跨引擎验证预注册 v3：仅将观测窗 180.1→240.1 s 以解除 `fixed-60` 臂 G4 截断（T-1146；需求档位/臂/规则沿用 v2，不重选不调参） |
+| [ADR-34](reference/adr-25-39.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
+| [ADR-35](reference/adr-25-39.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`；v2 正式矩阵 T-1145 已运行 verdict=invalid，v3 修订见 ADR-38） |
+| [ADR-36](reference/adr-25-39.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`） |
+| [ADR-37](reference/adr-25-39.md#adr-37) | V0.4.0 跨路网实验通用化：profile 解耦、直连协议观测、指标三分级与场景/截断规则（T-1139–T-1145；路线图见 `research/v040-cross-network-experiment-roadmap-2026-12-27.md`） |
+| [ADR-38](reference/adr-25-39.md#adr-38) | `ramp_merging` 跨引擎验证预注册 v3：仅将观测窗 180.1→240.1 s 以解除 `fixed-60` 臂 G4 截断（T-1146；需求档位/臂/规则沿用 v2，不重选不调参） |
 | [ADR-40](reference/adr.md#adr-40) | 实验资产与研究发行边界 |
 | [ADR-41](reference/adr.md#adr-41) | 研究包接入 highM/训练实验链与外部运行依赖（T-1172；包内脚本、canonical 路网与观察器随包，外部训练程序/Python/Java 依赖在包内注明） |
 | [ADR-42](reference/adr.md#adr-42) | 无线 M4 范围收口与 M5 验收范围（T-1176；路由/单播/MAP/编码为原版死路径、OLSR 控制帧上界实测 ≤2% 不建模；M5 拆 M5a/M5b/M5c 三项工单） |
@@ -477,19 +477,19 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-49](reference/adr.md#adr-49) | TD-346/347 独立新版 v6/v7 预注册：多入口分组观测与双路口逐周期恢复判定（2026-12-30） |
 | [ADR-50](reference/adr.md#adr-50) | 0.5.0 第三阶段候选二——分路段差异化限速研究模式（2026-12-30，T-1236；`setLaneSpeedLimit` 独立 ADR） |
 | [ADR-51](reference/adr.md#adr-51) | 0.5.0 第三阶段候选三——匝道流量控制研究模式（2026-12-30，T-1237；`setLaneOpen` 独立 ADR） |
-| [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
-| [ADR-33](reference/adr.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
+| [ADR-39](reference/adr-25-39.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
+| [ADR-33](reference/adr-25-39.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |
 | [ADR-20](reference/adr-13-24.md#adr-20) | 表族 module（C1）分期实施：一族只声明一次，读写/校验/行编解码/命令骨架由 module 拥有；阶段 1–5 各期验收与例外上限（2026-12-22，本批 T-947 / TD-246） |
 | [ADR-21](reference/adr-13-24.md#adr-21) | 路网保存前拒绝 XML 1.0 非法字符：读侧宽容 / 写侧拒绝（点名元素与属性）、判据单源 `is_legal_xml_char`、渲染层保持无错（2026-12-23，批次 189 / T-950A / TD-250） |
-| [ADR-30](reference/adr.md#adr-30) | 无线通信复刻分阶段与第一切片（默认 Ideal、`LS_WIRELESS_MODE=phy`、独立随机流；T-995～T-998，批次 224，2026-12-24） |
-| [ADR-31](reference/adr.md#adr-31) | M3 无线通信 `phy_mac`：全节点共享信道、MAC 状态机与应用交付（T-1010–T-1014，批次 229，2026-12-25） |
-| [ADR-32](reference/adr.md#adr-32) | 对齐原版能力与训练吞吐路线图（ADR-11 维持 6/8、`Cargo.*` 零 diff、核心优先、固定基准；T-1042–T-1054，2026-12-25） |
-| [ADR-29](reference/adr.md#adr-29) | 完整旅行成本、车辆守恒与跨场景配对统计（T-979，批次 222，2026-12-24） |
-| [ADR-28](reference/adr.md#adr-28) | 统一固定/反馈控制策略接口与决策回放（T-978，批次 221，2026-12-24） |
-| [ADR-27](reference/adr.md#adr-27) | VSL 逐车诊断读面与多段限速追踪（T-977，批次 220，2026-12-24） |
-| [ADR-26](reference/adr.md#adr-26) | highM 需求场景目录与场景计划扩展（T-976，批次 219，2026-12-24） |
-| [ADR-25](reference/adr.md#adr-25) | 动态交通控制实验的首批立项范围与验收口径（T-975～T-979，2026-12-24） |
+| [ADR-30](reference/adr-25-39.md#adr-30) | 无线通信复刻分阶段与第一切片（默认 Ideal、`LS_WIRELESS_MODE=phy`、独立随机流；T-995～T-998，批次 224，2026-12-24） |
+| [ADR-31](reference/adr-25-39.md#adr-31) | M3 无线通信 `phy_mac`：全节点共享信道、MAC 状态机与应用交付（T-1010–T-1014，批次 229，2026-12-25） |
+| [ADR-32](reference/adr-25-39.md#adr-32) | 对齐原版能力与训练吞吐路线图（ADR-11 维持 6/8、`Cargo.*` 零 diff、核心优先、固定基准；T-1042–T-1054，2026-12-25） |
+| [ADR-29](reference/adr-25-39.md#adr-29) | 完整旅行成本、车辆守恒与跨场景配对统计（T-979，批次 222，2026-12-24） |
+| [ADR-28](reference/adr-25-39.md#adr-28) | 统一固定/反馈控制策略接口与决策回放（T-978，批次 221，2026-12-24） |
+| [ADR-27](reference/adr-25-39.md#adr-27) | VSL 逐车诊断读面与多段限速追踪（T-977，批次 220，2026-12-24） |
+| [ADR-26](reference/adr-25-39.md#adr-26) | highM 需求场景目录与场景计划扩展（T-976，批次 219，2026-12-24） |
+| [ADR-25](reference/adr-25-39.md#adr-25) | 动态交通控制实验的首批立项范围与验收口径（T-975～T-979，2026-12-24） |
 | [ADR-24](reference/adr-13-24.md#adr-24) | 观察、编辑和分析共用地图（T-974，2026-12-24） |
 | [ADR-23](reference/adr-13-24.md#adr-23) | 独立控制 Rust 需求场景（T-972，2026-12-24） |
 | [ADR-22](reference/adr-13-24.md#adr-22) | 实验任务记录与跨引擎/GUI 共用契约：每任务 `task.json`（planned/effective、formal/smoke、Java 不可控种子断言）、`sweep/analyze` 单一修改人、部分矩阵缺项明示、GUI 后台任务与结果时刻/单位守卫（2026-12-24，批次 209 / T-971 & T-973） |

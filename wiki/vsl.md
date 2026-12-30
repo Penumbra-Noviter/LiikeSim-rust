@@ -66,7 +66,7 @@
   `OBUAppLayer.java:54-60` + `LiikeSimVslSpeedLimitApplier.clear`，多车测试已锁定。
 - 沿用本实现整秒广播格点与生成时刻快照求值；不含 MAC 退避/重叠干扰/多 RSU（M3+）。
 
-源码依据与边界见 [ADR-30](../reference/adr.md#adr-30)；测试与实测见 `DEV_LOG.md` 批次 226。
+源码依据与边界见 [ADR-30](../reference/adr-25-39.md#adr-30)；测试与实测见 `DEV_LOG.md` 批次 226。
 
 ## PhyMac 模式（M3 / T-1013，批次 229；ADR-31）
 
@@ -90,7 +90,7 @@
   数字、累计口径与交付≠生效的说明以该表为唯一处。没有接收机会时记「不适用」。
   `energyDetectionThreshold_dBm=0.0` 等源码事实仍保留，但不再据此推断真实步进下行必败。
 
-源码依据与边界见 [ADR-31](../reference/adr.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。
+源码依据与边界见 [ADR-31](../reference/adr-25-39.md#adr-31)；测试与实测见 `DEV_LOG.md` 批次 229。
 
 ## 研究专用 seam（ADR-43，非默认路径）
 

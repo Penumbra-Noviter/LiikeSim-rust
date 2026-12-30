@@ -1,7 +1,7 @@
 # `ramp_merging` 第二路网跨引擎验证方案与预注册
 
 - 状态：**已预注册，未运行正式矩阵**（`preregistered-not-run`）
-- ADR：[ADR-35](../../reference/adr.md#adr-35)
+- ADR：[ADR-35](../../reference/adr-25-39.md#adr-35)
 - 来源：`TECH_DEBT.md` TD-340（复核报告 P2-1）；交接文档 `liikesim-rs-2026-12-27-155627.md`
 - 本批边界：只冻结方案、验收标准与机器可读预注册（`ramp_cross_engine/preregistration.json`）。
   不改仿真源码、默认标定、开关、验收带；不实现运行脚本；不运行 Java/Rust 正式矩阵。

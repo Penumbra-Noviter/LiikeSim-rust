@@ -1,6 +1,6 @@
 # highM 反馈限速能否降低出行成本？
 
-按 [ADR-34](../../reference/adr.md#adr-34) 预先登记。当前仅做开发回放。**正式矩阵封存**，不启动训练。实验前记录本文件、[方案](preregistration.json)、[场景](scenarios/preregistered.json) 所在提交和运行二进制指纹。若发现设计错误，另发版本并记录已查看的数据，不能修改本版后重报。
+按 [ADR-34](../../reference/adr-25-39.md#adr-34) 预先登记。当前仅做开发回放。**正式矩阵封存**，不启动训练。实验前记录本文件、[方案](preregistration.json)、[场景](scenarios/preregistered.json) 所在提交和运行二进制指纹。若发现设计错误，另发版本并记录已查看的数据，不能修改本版后重报。
 
 ## 开发回放
 

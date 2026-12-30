@@ -2,7 +2,7 @@
 
 - 基线：`a64da47`（2026-12-27，批次 285 收尾）
 - 状态：规划已冻结；执行工单 T-1140–T-1145 已录入 `TO-TICKETS.md` 活跃表（T-1139 为本规划票）
-- 关联决策：[ADR-35](../reference/adr.md#adr-35)（ramp_merging 预注册设计）、[ADR-37](../reference/adr.md#adr-37)（V0.4.0 通用实验基座与指标契约）
+- 关联决策：[ADR-35](../reference/adr-25-39.md#adr-35)（ramp_merging 预注册设计）、[ADR-37](../reference/adr-25-39.md#adr-37)（V0.4.0 通用实验基座与指标契约）
 - 输入：用户 V0.4.0 方案与顺序；`benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`、`benchmarks/model_validation/ramp_cross_engine/preregistration.json`、`research/LiikeSim-rs-复核报告.md` P2-1/P2-3
 
 ## 0. 结论与边界
