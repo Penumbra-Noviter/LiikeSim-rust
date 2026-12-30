@@ -134,6 +134,54 @@ pub struct RouteChangeReport {
     pub warnings: Vec<String>,
 }
 
+/// 一个引用面的删除方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteRefKind {
+    /// 连接器族：删除时先收集受影响节点、清本族行，再按节点重排编号。
+    Connector,
+    /// `carRoutes` 父级与挂在它下面的 `staticCarRoutes`（同一删除函数成对处理）。
+    CarRoutes,
+    /// 带 `roadNo` 的普通行；`outer` 是嵌套外层段（如 `pedInfos` 下的 `zebraCrossings`）。
+    AttrRows,
+}
+
+/// 路段引用面的单一声明。
+struct RouteRefSurface {
+    /// XML 段名（嵌套族为内层段，如 `zebraCrossings`）。
+    section: &'static str,
+    /// 行标签（同时是报告里的标签文本）。
+    tag: &'static str,
+    /// 嵌套族的外层段（`zebraCrossings` 在 `pedInfos` 下）；顶层族为 `None`。
+    outer: Option<&'static str>,
+    kind: RouteRefKind,
+    /// 硬引用：级联策略下仍拒绝删除。
+    hard: bool,
+}
+
+/// 路段引用面清单（唯一声明处）。
+///
+/// 三处曾各自手写这份清单——`BlockOnDependents` 的拒绝报告、`Cascade` 的删除循环、
+/// 硬引用判定；新增一个引用族（表族声明里的 `ctx: [routes]` 已有 10 个）时只能靠人
+/// 记得三处同步，漏一处就会出现「报告不报、删除留孤儿行」或反之。
+/// `remove_route` 与两个计数口都只读这张表；顺序即报告文案顺序。
+///
+/// 与 `network_edit/table_family.rs` 的 `ctx: [routes]` 声明保持同集合：
+/// 测试 `route_reference_surfaces_cover_every_route_ctx_family` 锁住这条等式。
+const ROUTE_REF_SURFACES: &[RouteRefSurface] = &[
+    RouteRefSurface { section: "connectors", tag: "connector", outer: None, kind: RouteRefKind::Connector, hard: false },
+    RouteRefSurface { section: "rdConnectors", tag: "rdConnector", outer: None, kind: RouteRefKind::Connector, hard: false },
+    RouteRefSurface { section: "rampConnectors", tag: "rampConnector", outer: None, kind: RouteRefKind::Connector, hard: false },
+    RouteRefSurface { section: "carRoutes", tag: "carRoute", outer: None, kind: RouteRefKind::CarRoutes, hard: false },
+    RouteRefSurface { section: "carInputs", tag: "carInput", outer: None, kind: RouteRefKind::AttrRows, hard: false },
+    RouteRefSurface { section: "nonMotorizedVehicles", tag: "nonMotorizedVehInput", outer: None, kind: RouteRefKind::AttrRows, hard: false },
+    RouteRefSurface { section: "transects", tag: "transect", outer: None, kind: RouteRefKind::AttrRows, hard: false },
+    RouteRefSurface { section: "dataCapturePoints", tag: "capturePoint", outer: None, kind: RouteRefKind::AttrRows, hard: false },
+    RouteRefSurface { section: "rsus", tag: "rsu", outer: None, kind: RouteRefKind::AttrRows, hard: true },
+    RouteRefSurface { section: "queueCounters", tag: "queueCounter", outer: None, kind: RouteRefKind::AttrRows, hard: true },
+    RouteRefSurface { section: "expectedSpeeds", tag: "expectedSpeed", outer: None, kind: RouteRefKind::AttrRows, hard: true },
+    RouteRefSurface { section: "zebraCrossings", tag: "zebraCrossing", outer: Some("pedInfos"), kind: RouteRefKind::AttrRows, hard: true },
+];
+
 /// 车道可编辑标量（`(roadsegId, laneNo)` 为稳定键）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LaneUpdate {
@@ -1171,35 +1219,28 @@ impl NetworkEditModel {
         let mut doc = self.doc.clone();
         let mut cascaded = Vec::new();
         if policy == DeletePolicy::Cascade {
-            let connector_counts = self.route_connector_reference_counts(road_no);
+            let connectors: Vec<&RouteRefSurface> = ROUTE_REF_SURFACES
+                .iter()
+                .filter(|s| s.kind == RouteRefKind::Connector)
+                .collect();
             let mut affected_nodes = Vec::new();
-            for (section, tag) in [
-                ("connectors", "connector"),
-                ("rdConnectors", "rdConnector"),
-                ("rampConnectors", "rampConnector"),
-            ] {
-                for node_id in collect_connector_reference_nodes(&doc, section, tag, road_no) {
+            for surface in &connectors {
+                for node_id in
+                    collect_connector_reference_nodes(&doc, surface.section, surface.tag, road_no)
+                {
                     if !affected_nodes.contains(&node_id) {
                         affected_nodes.push(node_id);
                     }
                 }
             }
-            for ((section, tag), count) in [
-                (("connectors", "connector"), connector_counts[0]),
-                (("rdConnectors", "rdConnector"), connector_counts[1]),
-                (("rampConnectors", "rampConnector"), connector_counts[2]),
-            ] {
-                if count > 0 {
-                    let n = remove_connector_references(&mut doc, section, tag, road_no);
-                    cascaded.push(format!("{tag}: {n}"));
+            for surface in &connectors {
+                let n = remove_connector_references(&mut doc, surface.section, surface.tag, road_no);
+                if n > 0 {
+                    cascaded.push(format!("{}: {n}", surface.tag));
                 }
             }
-            for (section, tag) in [
-                ("connectors", "connector"),
-                ("rdConnectors", "rdConnector"),
-                ("rampConnectors", "rampConnector"),
-            ] {
-                reindex_connector_nodes(&mut doc, section, tag, &affected_nodes);
+            for surface in &connectors {
+                reindex_connector_nodes(&mut doc, surface.section, surface.tag, &affected_nodes);
             }
             let (parents, statics) = remove_car_route_references(&mut doc, road_no);
             if parents > 0 {
@@ -1208,15 +1249,14 @@ impl NetworkEditModel {
             if statics > 0 {
                 cascaded.push(format!("staticCarRoutes: {statics}"));
             }
-            for (section, tag, label) in [
-                ("carInputs", "carInput", "carInput"),
-                ("nonMotorizedVehicles", "nonMotorizedVehInput", "nonMotorizedVehInput"),
-                ("transects", "transect", "transect"),
-                ("dataCapturePoints", "capturePoint", "capturePoint"),
-            ] {
-                let n = remove_road_attr_rows(&mut doc, section, tag, "roadNo", road_no);
+            for surface in ROUTE_REF_SURFACES
+                .iter()
+                .filter(|s| s.kind == RouteRefKind::AttrRows && !s.hard)
+            {
+                let n =
+                    remove_road_attr_rows(&mut doc, surface.section, surface.tag, "roadNo", road_no);
                 if n > 0 {
-                    cascaded.push(format!("{label}: {n}"));
+                    cascaded.push(format!("{}: {n}", surface.tag));
                 }
             }
         }
@@ -1306,61 +1346,57 @@ impl NetworkEditModel {
         Ok(RouteChangeReport::default())
     }
 
-    fn route_connector_reference_counts(&self, road_no: i32) -> [usize; 3] {
-        [
-            count_connector_references(&self.doc, "connectors", "connector", road_no),
-            count_connector_references(&self.doc, "rdConnectors", "rdConnector", road_no),
-            count_connector_references(&self.doc, "rampConnectors", "rampConnector", road_no),
-        ]
-    }
-
     fn route_cascade_reference_counts(&self, road_no: i32) -> Vec<String> {
-        let mut refs = Vec::new();
-        let counts = self.route_connector_reference_counts(road_no);
-        for (count, label) in counts.iter().zip(["connector", "rdConnector", "rampConnector"]) {
-            if *count > 0 {
-                refs.push(format!("{label}: {count}"));
-            }
-        }
-        let (parents, statics) = count_car_route_references(&self.doc, road_no);
-        if parents > 0 {
-            refs.push(format!("carRoute: {parents}"));
-        }
-        if statics > 0 {
-            refs.push(format!("staticCarRoutes: {statics}"));
-        }
-        for (section, tag, label) in [
-            ("carInputs", "carInput", "carInput"),
-            ("nonMotorizedVehicles", "nonMotorizedVehInput", "nonMotorizedVehInput"),
-            ("transects", "transect", "transect"),
-            ("dataCapturePoints", "capturePoint", "capturePoint"),
-        ] {
-            let count = count_road_attr_rows(&self.doc, section, tag, "roadNo", road_no);
-            if count > 0 {
-                refs.push(format!("{label}: {count}"));
-            }
-        }
-        refs
+        self.route_reference_labels(road_no, false)
     }
 
     fn route_hard_references(&self, road_no: i32) -> Vec<String> {
+        self.route_reference_labels(road_no, true)
+    }
+
+    /// 路段引用面的统一计数（`hard` 选硬引用或可级联引用）。
+    ///
+    /// 顺序 = [`ROUTE_REF_SURFACES`] 声明顺序，即删除拒绝与级联报告里的文案顺序；
+    /// `carRoutes` 一族同时产出父级与 `staticCarRoutes` 两个标签。
+    fn route_reference_labels(&self, road_no: i32, hard: bool) -> Vec<String> {
         let mut refs = Vec::new();
-        for (section, tag, label) in [
-            ("rsus", "rsu", "rsu"),
-            ("queueCounters", "queueCounter", "queueCounter"),
-            ("expectedSpeeds", "expectedSpeed", "expectedSpeed"),
-            ("pedInfos", "zebraCrossing", "zebraCrossing"),
-        ] {
-            let count = if section == "pedInfos" {
-                count_nested_road_attr_rows(&self.doc, "pedInfos", "zebraCrossings", tag, "roadNo", road_no)
-            } else {
-                count_road_attr_rows(&self.doc, section, tag, "roadNo", road_no)
-            };
-            if count > 0 {
-                refs.push(format!("{label}: {count}"));
+        for surface in ROUTE_REF_SURFACES.iter().filter(|s| s.hard == hard) {
+            let (primary, secondary) = self.count_route_reference(surface, road_no);
+            if primary > 0 {
+                refs.push(format!("{}: {primary}", surface.tag));
+            }
+            if secondary > 0 {
+                refs.push(format!("staticCarRoutes: {secondary}"));
             }
         }
         refs
+    }
+
+    /// 一个引用面的计数：`(本级, staticCarRoutes 附属)`。
+    fn count_route_reference(&self, surface: &RouteRefSurface, road_no: i32) -> (usize, usize) {
+        match surface.kind {
+            RouteRefKind::Connector => (
+                count_connector_references(&self.doc, surface.section, surface.tag, road_no),
+                0,
+            ),
+            RouteRefKind::CarRoutes => count_car_route_references(&self.doc, road_no),
+            RouteRefKind::AttrRows => {
+                let count = match surface.outer {
+                    Some(outer) => count_nested_road_attr_rows(
+                        &self.doc,
+                        outer,
+                        surface.section,
+                        surface.tag,
+                        "roadNo",
+                        road_no,
+                    ),
+                    None => {
+                        count_road_attr_rows(&self.doc, surface.section, surface.tag, "roadNo", road_no)
+                    }
+                };
+                (count, 0)
+            }
+        }
     }
 
     /// 更新一条车道的标量字段；失败时文档与视图均不变。
@@ -10669,6 +10705,44 @@ mod tests {
         assert_eq!(loaded.routes().iter().find(|r| r.road_no == 6).unwrap().width, 7.0);
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// 引用面清单与表族声明必须同集合：新增一个 `ctx: [routes]` 表族而忘了登记
+    /// `ROUTE_REF_SURFACES` 时，`BlockOnDependents` 会漏报、`Cascade` 会留下孤儿行。
+    ///
+    /// 解析 `table_family.rs` 源码里的 `tag:` 与 `ctx: [routes…]`（`staticCarRoutes` 由
+    /// `carRoute` 一族成对处理，故在表侧补上；连接器三节不是表族、另行声明）。
+    #[test]
+    fn route_reference_surfaces_cover_every_route_ctx_family() {
+        let mut declared: Vec<String> = Vec::new();
+        let mut pending_tag: Option<String> = None;
+        for line in include_str!("network_edit/table_family.rs").lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("tag: \"") {
+                if let Some(end) = rest.find('"') {
+                    pending_tag = Some(rest[..end].to_string());
+                }
+            }
+            if trimmed.starts_with("ctx: [") && trimmed.contains("routes") {
+                if let Some(tag) = pending_tag.take() {
+                    declared.push(tag);
+                }
+            }
+        }
+        let mut surfaces: Vec<String> = ROUTE_REF_SURFACES
+            .iter()
+            .filter(|surface| surface.kind != RouteRefKind::Connector)
+            .map(|surface| surface.tag.to_string())
+            .collect();
+        surfaces.push("staticCarRoutes".to_string());
+        declared.sort();
+        declared.dedup();
+        surfaces.sort();
+        surfaces.dedup();
+        assert_eq!(
+            surfaces, declared,
+            "ROUTE_REF_SURFACES 与 table_family 的 ctx: [routes] 集合不一致"
+        );
     }
 
     #[test]
