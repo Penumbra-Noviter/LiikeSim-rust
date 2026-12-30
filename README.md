@@ -5,7 +5,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 ## 当前状态
 
 <!-- 仅在重要里程碑完成时更新本节。日常进度见工单。 -->
-**1.0.0 · 稳定交付。** 当前发行版为 1.0.0。0.5.0 控制研究已收尾（三阶段均未形成稳定收益，第三阶段协同控制按前置关闭，见[收尾结论](research/control-research-0.5.0-conclusion-2026-12-30.md)），0.6.0 实验平台已初步实现，0.7.0 已完成[路线图](research/roadmap-0.5-to-1.0.md)列出的五类合成路网样本验证；1.0.0 稳定交付检查表与候选包验收见[验收记录](research/delivery-acceptance-2026-12-30.md)。
+**1.0.1 · 维护发布。** 当前发行版为 1.0.1。1.0.1 包含自 1.0.0 起的 GUI 修复、验证工具扩展与架构收敛；0.5.0 控制研究已收尾（三阶段均未形成稳定收益，第三阶段协同控制按前置关闭，见[收尾结论](research/control-research-0.5.0-conclusion-2026-12-30.md)），0.6.0 实验平台已初步实现，0.7.0 已完成[路线图](research/roadmap-0.5-to-1.0.md)列出的五类合成路网样本验证；1.0.0 稳定交付检查表与候选包验收见[验收记录](research/delivery-acceptance-2026-12-30.md)。
 
 - **模型验证**　仅 highM 有[轨迹验收标准](PROJECT_REFERENCE.md)。第二张路网 [ramp_merging 跨引擎验证](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持三档固定限速的响应方向与排序一致，数值等价性未验证。highM [动态限速响应小矩阵 v2](benchmarks/vsl/dynamic_response/v2/REPORT.md)中两侧方向、恢复与排序一致（`supported`，v1 n=3 的 `conflict` 为历史），数值等价性未验证。
 - **合成路网**　[多入口多出口高速](benchmarks/model_validation/MULTI_IO_REPORT.md)、[连续合流与分流](benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md)、[瓶颈车道缩减与临时封闭](benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md)、[单个信号交叉口](benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md)和[多交叉口协调控制](benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)已核对加载、守恒、特有行为、控制响应与跨引擎差异。双路口样本中，两引擎均可用协议错开放行并恢复同步。下游 XML `offset=10` 时，两端均在第 11 秒切回相位 1。结论限于这些样本，未验证数值等价性。
@@ -66,7 +66,7 @@ cargo build --release --locked
 
 ## 跨路网实验通用化（V0.4.0）
 
-研究包的运行、复核范围和依赖见[使用说明](scripts/research_usage.md)。在 Windows 仓库根执行 `python scripts/package_research.py --out dist/1.0.0`，向全新目录生成三个 ZIP。开发工作区可用 `LIIKESIM_EXPERIMENT_ROOT` 指定可信仓库绝对路径。原 highM 动态响应 v2 的严格校验保留，另可用 `python -m benchmarks.experiments.research v2-offline runs/dynamic_response_v2` 仅复算已有样本，不校验原程序。
+研究包的运行、复核范围和依赖见[使用说明](scripts/research_usage.md)。在 Windows 仓库根执行 `python scripts/package_research.py --out dist/1.0.1`，向全新目录生成三个 ZIP。开发工作区可用 `LIIKESIM_EXPERIMENT_ROOT` 指定可信仓库绝对路径。原 highM 动态响应 v2 的严格校验保留，另可用 `python -m benchmarks.experiments.research v2-offline runs/dynamic_response_v2` 仅复算已有样本，不校验原程序。
 
 - **一条命令入口**：`python -m benchmarks.experiments.cli smoke --out <输出目录>` 运行单个 Rust 单元并产出可复现报告（`report.md` / `report.json` / `metrics_by_run.csv` 与 `manifest.json`）。它是快速运行态验证，`manifest.json` 标 `formal_matrix: false`、`verdict` 预期 `invalid`，**不是**正式矩阵判定。
 - **formal 全矩阵**：`python -m benchmarks.experiments.cli formal --out <输出目录> --confirm-formal`（默认加载 v4 预注册；`--profile v3`/`v2` 可复跑冻结历史），支持输入指纹先落盘、拒绝覆盖、断点续跑与失败保留；**正式矩阵须用户明确授权**，`formal` 不进入 `gate --full`。v2 已运行且 `verdict=invalid`（T-1145）；v3 已运行且 `verdict=partial`（T-1147）；v4 已运行且 `verdict=supported`（T-1149）。
