@@ -33,13 +33,14 @@ from benchmarks.experiments.server import start_server, start_with_retry  # noqa
 from benchmarks.model_validation.synthetic.matrix import evidence as ev  # noqa: E402
 from benchmarks.model_validation.synthetic.v1 import check as v1_check  # noqa: E402
 from benchmarks.model_validation.synthetic.v2 import check as v2_check  # noqa: E402
+from benchmarks.model_validation.synthetic.v3 import check as v3_check  # noqa: E402
 from tools import multi_io_validation as mv  # noqa: E402
 
 __all__ = ["DEFAULT_PORT", "DEFAULT_TRAJ_EXE", "execute_matrix", "main", "run_protocol_session", "verify_matrix_dir"]
 
 DEFAULT_TRAJ_EXE = "target/release/traj_diag.exe"
 DEFAULT_PORT = 7000
-CATALOGS = {"v1": v1_check, "v2": v2_check}
+CATALOGS = {"v1": v1_check, "v2": v2_check, "v3": v3_check}
 
 
 def _apply_tick_events(

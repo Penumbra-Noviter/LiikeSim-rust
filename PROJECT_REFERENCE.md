@@ -402,9 +402,13 @@ GUI 实验任务面板新增 `Paused` 状态、暂停/继续当前 attempt 与�
 
 GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.json` + `analysis.json`：按场景/种子/重复配对，支持多策略相对参考策略的逐场与总体均值差、双侧 95% t 置信区间与判定；复核栏检查分析完成度、缺项/无效项、行数与逐窗匹配数、manifest 输入指纹（以「通过/未通过」纯文本展示，详情不暴露调试串）；导出目录在用户未自定义时随新加载实验跟随默认（`data/comparison-report`）；可导出 `comparison.json`/`comparison.md`（输入指纹、指标口径、复核结果与配对统计）。只作描述性核对，不替代预注册判定。详见 `gui/src/compare.rs` 与 `DEV_LOG.md` 批次 325、326。
 
+### 5.18 `signalized_intersection` v3 需求强度预注册（T-1219）
+
+v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进口的 `carInput.volume` 从 30 提高到 45，保持 v2 的 420 s 时长、t=100/200 s 信号控制、双组控制前窗口、`r1..r5` 独立重复和全部结构/控制方向门禁。Rust-only 预研生成 99 辆车且 420 s 内清空，控制窗东西穿越 8→0、均速 15.9394→4.4248 m/s。v1/v2 资产保持只读，v3 先跑 Rust-only smoke，再决定 Java formal。详见 [v3 计划](benchmarks/model_validation/synthetic/v3/PLAN.md)、[v3 研究发现](research/signalized-intersection-v3-findings.md) 与 [ADR-46](reference/adr.md#adr-46)。
+
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-44（2026-12-29 现状）全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-46 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -437,6 +441,7 @@ GUI 顶栏「对比报告」浮窗读取 highM 实验 `cases.csv` + `manifest.js
 | [ADR-43](reference/adr.md#adr-43) | 0.5.0 第三阶段候选一——逐车 VSL 研究模式（已批准限定范围；仅研究接口与 Rust `ideal` 开发样本，仍不新增 `LS_*`、不改既有协议、不进正式矩阵） |
 | [ADR-44](reference/adr.md#adr-44) | 五类合成路网按场景独立预注册（T-1212） |
 | [ADR-45](reference/adr.md#adr-45) | `signalized_intersection` v2 只修复观察时序并增加独立重复（T-1218） |
+| [ADR-46](reference/adr.md#adr-46) | `signalized_intersection` v3 提高双向需求强度（T-1219） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | ADR-33 | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | ADR-19 | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

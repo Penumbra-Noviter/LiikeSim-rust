@@ -254,7 +254,7 @@ src/
 tools/         诊断/对照工具，见 §7
 scripts/       doc_sync.py（文档机械防漂移）与打包脚本
 VERSION        产品发行号单一来源（打包脚本默认读取；crate 版本见各自 Cargo.toml）
-networks/      七份 canonical 主路网副本（highM / ramp_merging / multi_entry_exit_highway / consecutive_merge_diverge_highway / bottleneck_lane_highway / signalized_intersection / signal_corridor）+ README.md 索引，不替代既有 fixture
+networks/      canonical 主路网与合成研究派生网（含 highM / ramp_merging / multi_entry_exit_highway / consecutive_merge_diverge_highway / bottleneck_lane_highway / signalized_intersection / signalized_intersection_high_demand / signal_corridor）+ README.md 索引，不替代既有 fixture
 runs/          实测产物（轨迹/统计/日志，勿提交、勿删基准）
 benchmarks/    可复现基准实验与模型验证（报告与脚本）
   experiments/  V0.4.0 通用跨路网实验包（profile/demand/protocol/server/observer/metrics/
@@ -262,6 +262,7 @@ benchmarks/    可复现基准实验与模型验证（报告与脚本）
   model_validation/
     synthetic/v1/        0.7.0 五类合成路网独立 profile、计划与离线校验
     synthetic/v2/        0.7.0 signalized_intersection v2 独立预注册、校验器与观察窗 evaluator
+    synthetic/v3/        0.7.0 signalized_intersection v3 高需求独立预注册、校验器与计划
     synthetic/matrix/    0.7.0 基于只读 v1 profile 的正式矩阵执行器、Rust-only smoke 与 formal 结果清单
     RAMP_CROSS_ENGINE_PLAN.md       ramp_merging 跨引擎方案（v1）
     RAMP_CROSS_ENGINE_REPORT.md     v2 正式报告（T-1145；verdict=invalid）
