@@ -59,13 +59,12 @@ impl ServerState {
         self.round.with_recorder(f)
     }
 
-    /// 作用域访问结果记账器 + 落盘目录（结果族 dispatch 的统一入口）。
-    pub(crate) fn with_recorder_dir<R>(
-        &self,
-        f: impl FnOnce(&mut ResultRecorder, &Path) -> R,
-    ) -> R {
-        let dir = &self.result_dir;
-        self.with_recorder(|recorder| f(recorder, dir))
+    /// 结果族命令的唯一入口：查 [`crate::result_api::dispatch`] 的命令表，命中后只锁 recorder；
+    /// 落盘目录是构造期注入的宿主属性，不暴露给协议层。
+    pub(crate) fn dispatch_result(&self, func: &str, params: &serde_json::Value) -> Option<String> {
+        self.with_recorder(|recorder| {
+            crate::result_api::dispatch(func, params, recorder, &self.result_dir)
+        })
     }
 
     /// 回合复位：委托 [`SimRound::reset`]（`start` / `simulationRestart` 共用入口）。
@@ -146,9 +145,9 @@ mod tests {
 
     /// A5：`ServerState` 的访问器与回合动作作用于同一个回合 owner（委托不得另存一份状态）。
     ///
-    /// 判据四处：`step_and_record` 同时推进 sim 与记账；`with_sim` 里直接 `step` 只推进不记账
+    /// 判据三处：`step_and_record` 同时推进 sim 与记账；`with_sim` 里直接 `step` 只推进不记账
     /// （「步进入口唯一」的结构前提）；`with_sim` 闭包内嵌套 `with_recorder` 读合法不死锁；
-    /// `reset_round` 同时清两侧；`with_recorder_dir` 仍带构造期 `result_dir`。
+    /// `reset_round` 同时清两侧。结果族落盘目录由 [`Self::dispatch_result`] 的行为测试覆盖。
     #[test]
     fn server_state_accessors_and_round_share_one_owner() {
         let state = state_with_one_vehicle();
@@ -174,17 +173,37 @@ mod tests {
         assert!((time - 0.2).abs() < 1e-9);
         assert_eq!(rows, 1);
 
-        // 落盘目录仍由构造期注入，与回合 owner 无关
-        let (empty_after_clear, dir_is_tmp) =
-            state.with_recorder_dir(|rec, dir| (rec.is_empty(), dir == Path::new("tmp")));
-        assert!(!empty_after_clear, "记账非空");
-        assert!(dir_is_tmp, "with_recorder_dir 必须仍传构造期 result_dir");
-
         state.reset_round();
         assert_eq!(state.with_sim(|sim| sim.current_time()), 0.0);
         assert_eq!(state.with_sim(|sim| sim.vehicle_count()), 0);
         assert_eq!(state.with_recorder(|r| r.trajectory_row_count()), 0);
         assert!(state.with_recorder(|r| r.is_empty()));
-        assert!(state.with_recorder_dir(|rec, dir| rec.is_empty() && dir == Path::new("tmp")));
+    }
+
+    /// 结果族唯一出口：`dispatch_result` 命中命令表、按构造期注入的目录落盘，未认领返回 `None`。
+    #[test]
+    fn dispatch_result_claims_result_family_and_uses_constructed_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_server_state_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = ServerState::new(Simulator::new(Network::default(), 0.1), &dir);
+        state.step_and_record();
+        let response = state
+            .dispatch_result("showSimulationResult", &serde_json::json!({}))
+            .expect("结果命令必须由 ServerState 认领");
+        assert_eq!(response, crate::result_api::SUCCESS_TEXT);
+        let files = std::fs::read_dir(&dir).expect("结果目录必须按构造期注入路径创建");
+        assert!(files.count() > 0, "至少写出一份结果文件");
+        assert_eq!(
+            state.dispatch_result("noSuchResultCommand", &serde_json::json!({})),
+            None,
+            "未认领命令必须返回 None（交回协议层兜底）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

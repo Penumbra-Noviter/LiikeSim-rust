@@ -104,9 +104,7 @@ impl Family {
             People => people_api,
             Nmv => nmv_api;
             Result => {
-                state.with_recorder_dir(|recorder, dir| {
-                    crate::result_api::dispatch(func, params, recorder, dir)
-                })
+                state.dispatch_result(func, params)
             },
             Legacy => { crate::legacy_api::dispatch(func, params, state) }
         )
@@ -561,7 +559,7 @@ pub(crate) mod tests {
     /// 不会虚增命中；needle 仍用 `concat!` 拼出（双保险）。
     #[test]
     fn result_family_entry_appears_exactly_once_this_file() {
-        let needle = concat!("result_api", "::dispatch");
+        let needle = concat!("dispatch", "_result");
         let src = crate::src_scan::code_only(include_str!("protocol.rs"));
         assert_eq!(
             src.matches(needle).count(),
