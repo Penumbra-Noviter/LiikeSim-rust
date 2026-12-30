@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 347（2026-12-30）—— 匝道流量控制确认矩阵（ADR-51，T-1237）
+
+用户 2026-12-30 在交接后指示继续第三阶段剩余候选（匝道流量控制；VSL+匝道协同按路线图条件暂不启动），按既有协议 `setLaneOpen` 独立 ADR 执行（ADR-51 限定范围：仅 Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练、不跑 Java）。预注册、观察器、驱动与单测在接触 dev/确认种子前冻结；未新增环境开关或协议字段，G1 默认路径未改。
+
+- **预注册与实现**：[预注册](benchmarks/vsl/ramp_control/PREREGISTRATION.md)、驱动 [run.py](benchmarks/vsl/ramp_control/run.py)、观察器 [vsl_ramp_matrix.rs](examples/vsl_ramp_matrix.rs)、单测 [test_vsl_ramp_matrix.py](tests/test_vsl_ramp_matrix.py)、可行性评估 [ramp-control-feasibility-2026-12-30.md](research/ramp-control-feasibility-2026-12-30.md)。复用 `demand_structure/profiles.py` 四个 highM 需求结构与派生网；4 场景 × 5 对新种子（66101..66105 / 76101..76105）× 3 臂（`fixed108`/`shared_vsl`/`ramp_gate`）= 60 格；开环 120 s 窗口（stagger 1200、ramp_pulse 1500、rapid_fall 1800、multi_cycle 900），闸门臂经 `lane_api::dispatch("setLaneOpen", ...)` 只写匝道入口 `(5,1)` 4 个「关 27 s / 开 3 s」周期，不写 RSU/共享表，每次写入经 `getSingleLaneInfo` 的 `isOpen` 回读校验；共享臂沿用 60 km/h 120 s 脉冲。
+- **开发样本**：3 对新种子 36 格（`runs/ramp_dev/`）全部通过守恒/到达/先验 traffic/共享表不变/闸门重放校验，`--check` 离线重算通过；闸门臂四场 `stagger inconclusive`、`ramp_pulse no_gain`、`rapid_fall no_gain`、`multi_cycle inconclusive`，机制对比 `rapid_fall ramp_better`、其余 `inconclusive`——只验观察器/驱动，不进确认统计。
+- **确认矩阵**：60 格（`runs/ramp_v1/`）全部有效、无重跑/补种子，输入指纹前后一致，`--check` 通过。总判定 **`no_engineering_benefit`**：闸门臂 vs 恒 108 四场全 `no_gain`（gain% 均值 −0.22% 至 +0.66%，最大出口损失 0.49% <2%）；相对 `shared_vsl` 主比较 stagger ΔC −17,220.5 [−27,709.3,−6,731.8]、ramp_pulse −21,967.8 [−33,491.5,−10,444.1]、multi_cycle −18,073.2 [−26,515.8,−9,630.6]（均 `ramp_better`），rapid_fall −7,618.4 [−17,676.1,+2,439.3]（`inconclusive`）；三场 `ramp_better` 源于共享 VSL 相对恒 108 增加成本（shared_vsl gain% −0.51% 至 −3.47%），而非闸门臂优于恒 108。闸门动作可测：动作窗 4 窗关闭 1,080 tick、每格总写入 9 次、ramp 入网 33.6–46.0→8.0 辆/格、控制区均速 28.8–39.6→33.9–71.2 km/h；ramp 入口等待增加与主路等待减少几乎相抵。报告见 [REPORT.md](benchmarks/vsl/ramp_control/REPORT.md)。
+- **边界**：结论只适用于 4 个 highM 需求结构、5 对新种子、该开环 4×（关 27 s/开 3 s）闸门规则、目标 `(5,1)` 与 `LS_DEMAND_STACK` 关闭的 Rust `ideal` 语义；`setLaneOpen` 是入口车道开闭而非逐车计量放行 API；不外推到其他规则/周期/目标、闭环策略、逐车计量、无线模式、Java 或长期 `LS_*`；VSL 与匝道协同控制未启动。
+- **验证**：`python -m unittest discover -s tests -p "test_*.py"` **433 passed（skipped 4）**（新增 7 项闸门矩阵单测）；`doc_sync --check`/`doc_standards_check`/`pool_cleanup_check` 通过；`cargo build --release --locked --example vsl_ramp_matrix` 与示例测试通过；未运行 Java、RL 训练或发布。`python tools/gate.py --full --jobs 4` 15/15 PASS（warnings 0、Rust tests 1173 passed / 1 ignored、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、switches 36、deps 空、churn +102/−5）。
+
 ## 批次 346（2026-12-30）—— 分路段差异化限速确认矩阵（ADR-50，T-1236）
 
 用户在本会话批准推进「分路段差异化限速」并裁定既有协议 `setLaneSpeedLimit` 走独立 ADR（ADR-50 限定范围：仅 Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练、不跑 Java）。预注册、观察器与驱动在接触 dev/确认种子前提交（`0ace7f8`、`f042294`、`a015a73`）；未新增环境开关或协议字段，G1 默认路径未改。

@@ -432,9 +432,13 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 按用户 2026-12-30 批准与 [ADR-50](reference/adr.md#adr-50) 的限定范围（`setLaneSpeedLimit` 独立 ADR；Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/segment_vsl/PREREGISTRATION.md)、观察器 `examples/vsl_segment_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/segment_vsl/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（65101..65105/75101..75105）、三臂（`fixed108`/`shared_vsl`/`segment_vsl`）共 60 格；开环 60 km/h 120 s 脉冲，分路段臂经既有 `setLaneSpeedLimit` 只写路段 2 全部 3 条车道，不写 RSU/共享车型表。**判定 `no_engineering_benefit`**：分路段四场全部 `no_gain`（成本均值 −0.55% 至 0.00%，最大出口损失 0.46%）；`rapid_fall` / `multi_cycle` 与 `fixed108` 轨迹逐格相同（ΔC=0），另两场成本略高于恒 108；相对共享的主比较三场 `segment_better`、`multi_cycle` `inconclusive`，其中三场优势来自共享 VSL 增加成本而非分路段臂优于恒 108。目标路段脉冲有效覆盖 1.000（共享 0.469–0.499）。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。
 
+### 5.25 匝道流量控制确认矩阵（ADR-51，T-1237）
+
+按 [ADR-51](reference/adr.md#adr-51)（既有协议 `setLaneOpen` 独立 ADR；Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/ramp_control/PREREGISTRATION.md)、观察器 `examples/vsl_ramp_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/ramp_control/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（66101..66105/76101..76105）、三臂（`fixed108`/`shared_vsl`/`ramp_gate`）共 60 格；开环 120 s 窗口内 `ramp_gate` 臂经既有 `setLaneOpen` 对匝道入口 `(5,1)` 执行 4 个「关 27 s / 开 3 s」周期，不写 RSU/共享车型表。**判定 `no_engineering_benefit`**：闸门臂相对恒 108 四场全部 `no_gain`（成本均值 −0.22% 至 +0.66%，最大出口损失 0.49%）；相对共享主比较三场 `ramp_better`、`rapid_fall` `inconclusive`，三场优势来自共享 VSL 成本增加而非闸门臂优于恒 108。闸门动作可测（动作窗 4 窗关闭 1,080 tick、ramp 入网 33.6–46.0→8.0 辆/格、控制区均速 28.8–39.6→33.9–71.2 km/h），但 ramp 入口等待增加与主路等待减少几乎相抵。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。VSL 与匝道协同控制仍未启动（路线图要求第 2/3 项各自单独验证有收益后再考虑；第 2 项分路段与第 3 项匝道均判 `no_engineering_benefit`）。
+
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-50 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-51 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -472,6 +476,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-48](reference/adr.md#adr-48) | `signalized_intersection` v5 将恢复窗对齐到恢复后首个东西向绿灯相位（T-1221） |
 | [ADR-49](reference/adr.md#adr-49) | TD-346/347 独立新版 v6/v7 预注册：多入口分组观测与双路口逐周期恢复判定（2026-12-30） |
 | [ADR-50](reference/adr.md#adr-50) | 0.5.0 第三阶段候选二——分路段差异化限速研究模式（2026-12-30，T-1236；`setLaneSpeedLimit` 独立 ADR） |
+| [ADR-51](reference/adr.md#adr-51) | 0.5.0 第三阶段候选三——匝道流量控制研究模式（2026-12-30，T-1237；`setLaneOpen` 独立 ADR） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | [ADR-33](reference/adr.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

@@ -23,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 347 | T-1237 | [匝道流量控制确认矩阵（ADR-51，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/ramp_control/REPORT.md) | — |
 | 346 | T-1236 | [分路段差异化限速确认矩阵（ADR-50，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/segment_vsl/REPORT.md) | — |
 | 345 | T-1235 | [逐车 VSL 确认矩阵（ADR-43，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/per_vehicle_vsl/REPORT.md) | — |
 | 344 | T-1234 | [已知偏差对策略迁移的零仿真预分析（TD-357）](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md) | — |
