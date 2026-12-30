@@ -62,20 +62,30 @@ pub(crate) mod prefix {
     pub(crate) const PREFIXES: &[(&str, &str)] = &[("GET", GET)];
 }
 
-/// 路段属性白名单：**恰好 9 项**（`EdgeValueRetrieval.java:176-240` 的 switch 全集）。
+/// 路段属性声明：**名字与投影同表**（白名单从这里派生，投影按同一行取值）。
 ///
-/// 与车辆族 `AttrMode::Legacy`「空 = 全量、未知静默」相反：本族**未知键报错**，
-/// 且空数组不是全量（票面 AC1：`attributes: []` ⇒ `{}`）。
-const ROAD_ATTRS: [&str; 9] = [
-    "name",
-    "haltingNumber",
-    "vehicleNumber",
-    "vehicleAverageSpeed",
-    "laneNumber",
-    "timeEntranceVehicleCount",
-    "timeExitVehicleTravelTimeList",
-    "timeVehicleAverageSpeed",
-    "timeVehicleAverageAcceleration",
+/// 恰好 9 项（`EdgeValueRetrieval.java:176-240` 的 switch 全集）。与车辆族
+/// `AttrMode::Legacy`「空 = 全量、未知静默」相反：本族**未知键报错**，且空数组不是全量
+/// （票面 AC1：`attributes: []` ⇒ `{}`）。
+type RoadAttrFn = fn(&Simulator, &Road) -> Value;
+const ROAD_ATTRS: [(&str, RoadAttrFn); 9] = [
+    ("name", |_, road| Value::from(road.name.clone())),
+    ("haltingNumber", |sim, road| Value::from(edge_halting_number(sim, road.edge))),
+    ("vehicleNumber", |sim, road| Value::from(edge_vehicle_number(sim, road.edge))),
+    ("vehicleAverageSpeed", |sim, road| float_attr(edge_average_speed(sim, road.edge))),
+    ("laneNumber", |_, road| Value::from(lane_number(road))),
+    ("timeEntranceVehicleCount", |sim, road| {
+        time_series_attr(sim, road.edge, "timeEntranceVehicleCount")
+    }),
+    ("timeExitVehicleTravelTimeList", |sim, road| {
+        time_series_attr(sim, road.edge, "timeExitVehicleTravelTimeList")
+    }),
+    ("timeVehicleAverageSpeed", |sim, road| {
+        time_series_attr(sim, road.edge, "timeVehicleAverageSpeed")
+    }),
+    ("timeVehicleAverageAcceleration", |sim, road| {
+        time_series_attr(sim, road.edge, "timeVehicleAverageAcceleration")
+    }),
 ];
 
 /// 路段族命令的**唯一入口**：查 [`COMMANDS`] 表，命中则调该条 handler 返回 `Some(响应文本)`。
@@ -199,9 +209,10 @@ fn get_all_edges_info(params: &Value, sim: &Simulator) -> String {
 /// ②③ 的先后是语义：`["bogus", 1]` 必须报「包含非字符串」（原版 `allMatch` 在 `switch` 之前），
 /// 合并成一遍就会错报成 `未知路段参数请求: bogus`。
 fn road_attr_names(params: &Value) -> Result<Vec<String>, String> {
+    let allowed: Vec<&str> = ROAD_ATTRS.iter().map(|(name, _)| *name).collect();
     attr_names(
         params,
-        UnknownPolicy::Eager { allowed: &ROAD_ATTRS, entity: "路段" },
+        UnknownPolicy::Eager { allowed: &allowed, entity: "路段" },
     )
 }
 
@@ -218,15 +229,12 @@ fn road_attr_names(params: &Value) -> Result<Vec<String>, String> {
 fn edge_attrs(sim: &Simulator, road: &Road, names: &[String]) -> Map<String, Value> {
     let mut out = Map::new();
     for name in names {
-        let value = match name.as_str() {
-            "name" => Value::from(road.name.clone()),
-            "haltingNumber" => Value::from(edge_halting_number(sim, road.edge)),
-            "vehicleNumber" => Value::from(edge_vehicle_number(sim, road.edge)),
-            "vehicleAverageSpeed" => float_attr(edge_average_speed(sim, road.edge)),
-            "laneNumber" => Value::from(lane_number(road)),
-            // 白名单已在 `road_attr_names` 挡住其它键，剩下的都是 4 个时间序列属性。
-            other => time_series_attr(sim, road.edge, other),
-        };
+        let value = ROAD_ATTRS
+            .iter()
+            .find(|(attr, _)| attr == name)
+            .map(|(_, project)| project(sim, road))
+            // 白名单已在 `road_attr_names` 挡住其它键，这里只是防御性兜底。
+            .unwrap_or(Value::Null);
         out.insert(name.clone(), value);
     }
     out
@@ -546,9 +554,9 @@ mod tests {
         sim.test_vehicles_mut().insert(id.to_string(), v);
     }
 
-    /// 9 属性名（保持白名单原序）。
+    /// 9 属性名（保持声明原序）。
     fn all_attrs() -> Vec<&'static str> {
-        ROAD_ATTRS.to_vec()
+        ROAD_ATTRS.iter().map(|(name, _)| *name).collect()
     }
 
     /// `1e9` 的 `f32` 常量（手算基线），仅用于「int 饱和必然改变量级」的判别式。

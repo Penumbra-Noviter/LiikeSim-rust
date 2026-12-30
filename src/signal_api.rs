@@ -162,11 +162,29 @@ fn int_list(params: &Value, key: &str, display: &str) -> Result<Vec<i32>, String
     Ok(out)
 }
 
-/// 交叉口属性白名单：**只有 3 个**（`TrafficLightsValueRetrieval:95-118` 的 switch case 全集）。
+/// 交叉口属性声明：**名字与投影同表**（白名单从这里派生，投影按同一行取值）。
 ///
+/// 只有 3 个属性（`TrafficLightsValueRetrieval:95-118` 的 switch case 全集）。
 /// 与车辆族的 `AttrMode` 相反，本族对未知属性**报错**（不静默忽略），
 /// 这是实测确认的原版语义（`probe-signals.json` 的 `err.attrs_unknown`）。
-const LIGHT_ATTRS: [&str; 3] = ["currentPhaseId", "isCyclePoint", "phases"];
+type LightAttrFn = fn(&Intersection) -> Value;
+const LIGHT_ATTRS: [(&str, LightAttrFn); 3] = [
+    ("currentPhaseId", |inter| json!(inter.now_phase())),
+    ("isCyclePoint", |inter| json!(i32::from(inter.now_cycle_time() == inter.cycle_time()))),
+    ("phases", |inter| {
+        let mut phases = Map::new();
+        for phase in inter.phases_in_order() {
+            phases.insert(phase.no.to_string(), json!({
+                "phaseNo": phase.no,
+                "phaseName": phase.name,
+                "phaseState": phase.state,
+                "nextPhaseNo": phase.next,
+                "phaseDuration": phase.duration,
+            }));
+        }
+        Value::Object(phases)
+    }),
+];
 
 /// 解析 `attributes` 参数：必须是**字符串列表**，元素必须全在白名单内。
 ///
@@ -177,10 +195,11 @@ const LIGHT_ATTRS: [&str; 3] = ["currentPhaseId", "isCyclePoint", "phases"];
 ///
 /// 返回的 `Vec` 保持请求顺序（装配时按它输出键，键序因此可复现）。
 fn light_attr_names(params: &Value) -> Result<Vec<String>, String> {
+    let allowed: Vec<&str> = LIGHT_ATTRS.iter().map(|(name, _)| *name).collect();
     attr_names(
         params,
         UnknownPolicy::Eager {
-            allowed: &LIGHT_ATTRS,
+            allowed: &allowed,
             entity: "交叉口交通信号灯",
         },
     )
@@ -200,25 +219,12 @@ fn light_attr_names(params: &Value) -> Result<Vec<String>, String> {
 fn light_attrs(inter: &Intersection, names: &[String]) -> Map<String, Value> {
     let mut out = Map::new();
     for name in names {
-        let value = match name.as_str() {
-            "currentPhaseId" => json!(inter.now_phase()),
-            "isCyclePoint" => json!(i32::from(inter.now_cycle_time() == inter.cycle_time())),
-            "phases" => {
-                let mut phases = Map::new();
-                for phase in inter.phases_in_order() {
-                    phases.insert(phase.no.to_string(), json!({
-                        "phaseNo": phase.no,
-                        "phaseName": phase.name,
-                        "phaseState": phase.state,
-                        "nextPhaseNo": phase.next,
-                        "phaseDuration": phase.duration,
-                    }));
-                }
-                Value::Object(phases)
-            }
+        let value = LIGHT_ATTRS
+            .iter()
+            .find(|(attr, _)| attr == name)
+            .map(|(_, project)| project(inter))
             // 白名单已在 `light_attr_names` 里挡住未知键，这里只是防御性兜底。
-            _ => Value::Null,
-        };
+            .unwrap_or(Value::Null);
         out.insert(name.clone(), value);
     }
     out
