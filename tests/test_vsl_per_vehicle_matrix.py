@@ -1,13 +1,16 @@
 """Contracts for the per-vehicle VSL confirmation-matrix driver."""
 from __future__ import annotations
 
+import importlib.util
 import math
-import sys
 from pathlib import Path
 from unittest import TestCase
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks/vsl/per_vehicle_vsl"))
-import run
+_PATH = Path(__file__).resolve().parents[1] / "benchmarks/vsl/per_vehicle_vsl/run.py"
+_SPEC = importlib.util.spec_from_file_location("per_vehicle_vsl_run", _PATH)
+run = importlib.util.module_from_spec(_SPEC)
+assert _SPEC.loader is not None
+_SPEC.loader.exec_module(run)
 
 __all__ = []
 

@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1235 | 逐车 VSL 确认矩阵（ADR-43 批准范围：Rust ideal、4 场景 × 5 新配对种子 × 3 臂，预注册/观察器/驱动/开发样本/确认矩阵/报告） | 🔄 进行中 | ADR-43 / `benchmarks/vsl/per_vehicle_vsl/PREREGISTRATION.md` | 控制研究 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 345 | T-1235 | [逐车 VSL 确认矩阵（ADR-43，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/per_vehicle_vsl/REPORT.md) | — |
 | 344 | T-1234 | [已知偏差对策略迁移的零仿真预分析（TD-357）](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md) | — |
 | 344 | T-1233 | [现有控制权限收益机会离线审计（TD-358，63 组 0 正区域，停止同权限网格）](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md) | — |
 | 342 | T-1232 | [1.0.0 稳定交付检查表按候选提交与发行包回填证据（TD-355）](research/delivery-acceptance-2026-12-30.md) | — |

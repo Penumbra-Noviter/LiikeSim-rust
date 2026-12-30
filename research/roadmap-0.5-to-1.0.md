@@ -59,6 +59,8 @@
 | 3 | 匝道流量控制 | 直接调节匝道供给后的出口变化与入口等待代价 |
 | 4 | VSL 与匝道协同控制 | 联合决策较各单独控制方式的增量收益 |
 
+2026-12-30：逐车 VSL 已按 [ADR-43](../reference/adr.md#adr-43) 完成 Rust `ideal` 确认矩阵（T-1235，4 场景 × 5 新配对种子 × 3 臂），判定 `no_engineering_benefit`（逐车四场 `no_gain`，相对共享的增量四场 `inconclusive`），详见[报告](../benchmarks/vsl/per_vehicle_vsl/REPORT.md)。其余扩展权限机制仍未启动，每项仍需独立 ADR 与用户批准。
+
 ### 恢复强化学习的条件
 
 [正式反馈实验](../benchmarks/vsl/FORMAL_RESULTS.md)、[限幅反馈](../benchmarks/vsl/strategy_pilot/floor90/REPORT.md)和[峰前干预与状态识别](../benchmarks/vsl/strategy_pilot/prepeak/REPORT.md)尚未证明稳定收益。沿用[正式实验统计口径](../benchmarks/vsl/PREREGISTRATION.md)，复核时逐项附证据。

@@ -424,6 +424,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 [已知偏差对策略迁移预分析](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md)（TD-357，零新仿真）显示 `mean_vehicle_count` 偏差 −4.05 辆、e2e `mean_reward` 偏差 −2.83 与已归档策略效应同量级（108→90 reward −1.82 至 −6.55；在网变化 +2.4 至 +5.9 辆），跨引擎同速 reward 差 0.39–3.12、出口方向在 Java n=3/n=9 间变号；强分离臂排序一致但无 1% 附近候选，TD-357 维持候选。
 
+### 5.23 逐车 VSL 确认矩阵（ADR-43，T-1235）
+
+按用户 2026-12-30 批准与 [ADR-43](reference/adr.md#adr-43) 的限定范围（Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/per_vehicle_vsl/PREREGISTRATION.md)、观察器 `examples/vsl_vehicle_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/per_vehicle_vsl/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（64101..64105/74101..74105）、三臂（`fixed108`/`shared_vsl`/`vehicle_vsl`）共 60 格；开环 60 km/h 120 s 脉冲，逐车臂使用 ADR-43 seam 在控制区按整秒生效且不写共享表。**判定 `no_engineering_benefit`**：逐车四场全部 `no_gain`（成本均值 −1.42% 至 −0.15%，最大出口损失 0.72%），逐车相对共享的增量四场全部 `inconclusive`（ΔC 95% 区间均跨 0）；脉冲段有效限速覆盖率由共享 0.458–0.500 提高到 0.965–0.973，但未带来成本收益。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-49 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
