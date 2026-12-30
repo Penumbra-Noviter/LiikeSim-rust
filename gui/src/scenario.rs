@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
+use liikesim_rs::network_edit::{CarInputEdit, NetworkEditModel};
 use serde_json::{Value, json};
 
 /// highM 三段 carInput 的基准量（与 `plan_contract.HIGHM_VOLUMES` 同源：主线 438/1650/438，
@@ -854,6 +855,493 @@ fn demand_curve_ui(
     });
 }
 
+/// 合成/任意路网的 `<carInput>` 需求视图（按实际 carInput 逐段，不套 highM 主线/匝道三段）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkDemandInput {
+    pub index: usize,
+    pub cino: i32,
+    pub ci_name: String,
+    pub road_no: i32,
+    pub start_time: f64,
+    pub end_time: f64,
+    pub base_volume: f64,
+    pub volume: f64,
+}
+
+/// 派生路网副本保存并重开核对的结果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkDemandSaved {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub total_volume: f64,
+    pub inputs: Vec<NetworkDemandInput>,
+}
+
+/// 任意可解析路网的需求编辑模型（id=行序号；原文件只读，派生副本另存）。
+#[derive(Debug, Clone)]
+pub struct NetworkDemandModel {
+    pub source_path: PathBuf,
+    pub source_sha256: String,
+    model: NetworkEditModel,
+    pub inputs: Vec<NetworkDemandInput>,
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for index in 0..16 {
+            w[index] = u32::from_be_bytes([
+                chunk[index * 4],
+                chunk[index * 4 + 1],
+                chunk[index * 4 + 2],
+                chunk[index * 4 + 3],
+            ]);
+        }
+        for index in 16..64 {
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[index - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for index in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    h.iter().map(|value| format!("{value:08x}")).collect()
+}
+
+fn validate_demand_topology(model: &NetworkEditModel) -> Result<(), String> {
+    let roads: std::collections::BTreeSet<i32> = model.routes().iter().map(|r| r.road_no).collect();
+    let inputs = model.car_inputs();
+    if inputs.is_empty() {
+        return Err("不支持的拓扑：路网没有 <carInput> 需求输入，无法按入口分段编辑".to_string());
+    }
+    let mut cinos = std::collections::BTreeSet::new();
+    for (index, input) in inputs.iter().enumerate() {
+        if !cinos.insert(input.cino) {
+            return Err(format!("不支持的拓扑：第 {} 条 carInput 的 cino={} 重复", index + 1, input.cino));
+        }
+        if !roads.contains(&input.road_no) {
+            return Err(format!(
+                "不支持的拓扑：第 {} 条 carInput 指向不存在的入口路段 roadNo={}",
+                index + 1,
+                input.road_no
+            ));
+        }
+        if !(input.start_time.is_finite() && input.end_time.is_finite())
+            || input.start_time < 0.0
+            || input.end_time < input.start_time
+        {
+            return Err(format!("不支持的拓扑：第 {} 条 carInput 的时段非法", index + 1));
+        }
+        if !input.volume.is_finite() || input.volume < 0.0 {
+            return Err(format!("不支持的拓扑：第 {} 条 carInput 的 volume 非法", index + 1));
+        }
+    }
+    Ok(())
+}
+
+/// 读取任意路网文件（base64 或明文）并提取实际 `carInput` 分段需求。
+pub fn load_network_demand(path: &Path) -> Result<NetworkDemandModel, String> {
+    let bytes = fs::read(path).map_err(|error| format!("读取路网 {} 失败：{error}", path.display()))?;
+    let source_sha256 = sha256_hex(&bytes);
+    let model = NetworkEditModel::from_file(path)?;
+    validate_demand_topology(&model)?;
+    let inputs = model
+        .car_inputs()
+        .iter()
+        .enumerate()
+        .map(|(index, input)| NetworkDemandInput {
+            index,
+            cino: input.cino,
+            ci_name: input.ci_name.clone(),
+            road_no: input.road_no,
+            start_time: input.start_time,
+            end_time: input.end_time,
+            base_volume: input.volume,
+            volume: input.volume,
+        })
+        .collect();
+    Ok(NetworkDemandModel {
+        source_path: path.to_path_buf(),
+        source_sha256,
+        model,
+        inputs,
+    })
+}
+
+impl NetworkDemandModel {
+    pub fn total_volume(&self) -> f64 {
+        self.inputs.iter().map(|row| row.volume).sum()
+    }
+
+    pub fn base_total_volume(&self) -> f64 {
+        self.inputs.iter().map(|row| row.base_volume).sum()
+    }
+
+    pub fn percent(&self, index: usize) -> Option<f64> {
+        let row = self.inputs.get(index)?;
+        (row.base_volume > 0.0).then_some(row.volume / row.base_volume * 100.0)
+    }
+
+    pub fn set_volume(&mut self, index: usize, volume: f64) -> Result<(), String> {
+        if !volume.is_finite() || volume < 0.0 {
+            return Err("车辆流量须为非负有限数".to_string());
+        }
+        let row = self
+            .inputs
+            .get_mut(index)
+            .ok_or_else(|| format!("carInput 索引越界：{index}"))?;
+        let mut current: CarInputEdit = self
+            .model
+            .car_inputs()
+            .get(index)
+            .cloned()
+            .ok_or_else(|| format!("carInput 索引越界：{index}"))?;
+        current.volume = volume;
+        self.model.update_car_input(index, current)?;
+        row.volume = volume;
+        Ok(())
+    }
+
+    /// 按基准量百分比缩放：`(volume×pct+50)//100`（与场景目录和高M契约同口径）。
+    pub fn set_percent(&mut self, index: usize, pct: f64) -> Result<(), String> {
+        if !pct.is_finite() || pct <= 0.0 {
+            return Err("百分比须为正有限数".to_string());
+        }
+        let base = self
+            .inputs
+            .get(index)
+            .map(|row| row.base_volume)
+            .ok_or_else(|| format!("carInput 索引越界：{index}"))?;
+        let volume = ((base * pct + 50.0) / 100.0).floor().max(0.0);
+        self.set_volume(index, volume)
+    }
+
+    fn sync_model(&mut self) -> Result<(), String> {
+        for (index, row) in self.inputs.iter().enumerate() {
+            let mut current = self
+                .model
+                .car_inputs()
+                .get(index)
+                .cloned()
+                .ok_or_else(|| format!("carInput 索引越界：{index}"))?;
+            if (current.volume - row.volume).abs() > 0.0 {
+                current.volume = row.volume;
+                self.model.update_car_input(index, current)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 写出派生副本（不覆盖源文件与预注册资产），重开逐入口核对时段/流量/总量与文件指纹。
+    pub fn save_derived(&mut self, out_path: &Path) -> Result<NetworkDemandSaved, String> {
+        let source_abs = fs::canonicalize(&self.source_path).unwrap_or_else(|_| self.source_path.clone());
+        let target_abs = if out_path.exists() {
+            fs::canonicalize(out_path).unwrap_or_else(|_| out_path.to_path_buf())
+        } else {
+            let parent = out_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let parent_abs = fs::canonicalize(&parent).unwrap_or(parent);
+            parent_abs.join(out_path.file_name().unwrap_or_default())
+        };
+        if source_abs == target_abs {
+            return Err("署名派生副本不得覆盖原始路网或预注册资产，请另选输出路径".to_string());
+        }
+        self.sync_model()?;
+        self.model.save_and_validate(out_path)?;
+        let saved_bytes = fs::read(out_path)
+            .map_err(|error| format!("读取已保存路网 {} 失败：{error}", out_path.display()))?;
+        let sha256 = sha256_hex(&saved_bytes);
+        let reopened = load_network_demand(out_path)?;
+        if reopened.inputs.len() != self.inputs.len() {
+            return Err("重开核对失败：carInput 数量与内存不一致".to_string());
+        }
+        for (want, got) in self.inputs.iter().zip(&reopened.inputs) {
+            if want.road_no != got.road_no
+                || want.cino != got.cino
+                || (want.start_time - got.start_time).abs() > 1e-9
+                || (want.end_time - got.end_time).abs() > 1e-9
+                || (want.volume - got.volume).abs() > 1e-9
+            {
+                return Err(format!(
+                    "重开核对失败：road{} 时段/流量不一致（期望 {}-{} s/{}, 实际 {}-{} s/{}）",
+                    want.road_no, want.start_time, want.end_time, want.volume,
+                    got.start_time, got.end_time, got.volume
+                ));
+            }
+        }
+        let total_volume = self.total_volume();
+        if (total_volume - reopened.total_volume()).abs() > 1e-9 {
+            return Err("重开核对失败：总量与内存不一致".to_string());
+        }
+        Ok(NetworkDemandSaved {
+            path: out_path.to_path_buf(),
+            sha256,
+            total_volume,
+            inputs: reopened.inputs,
+        })
+    }
+}
+
+/// 合成/任意路网需求编辑浮窗（按实际 carInput 映射；与 highM 场景目录分离并保留原资产）。
+#[derive(Debug, Clone)]
+pub struct NetworkDemandPanel {
+    pub visible: bool,
+    pub source_path: String,
+    pub output_path: String,
+    model: Option<NetworkDemandModel>,
+    saved: Option<NetworkDemandSaved>,
+    error: Option<String>,
+    message: Option<String>,
+}
+
+impl Default for NetworkDemandPanel {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            source_path: String::new(),
+            output_path: String::new(),
+            model: None,
+            saved: None,
+            error: None,
+            message: None,
+        }
+    }
+}
+
+impl NetworkDemandPanel {
+    pub fn load_path(&mut self, path: &Path) -> bool {
+        self.source_path = path.display().to_string();
+        match load_network_demand(path) {
+            Ok(model) => {
+                self.message = Some(format!(
+                    "已加载 {} 条 carInput，总流量 {:.0} 辆；原始指纹 {}",
+                    model.inputs.len(),
+                    model.total_volume(),
+                    model.source_sha256
+                ));
+                self.model = Some(model);
+                self.saved = None;
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.model = None;
+                self.saved = None;
+                self.error = Some(error);
+                self.message = None;
+                false
+            }
+        }
+    }
+
+    pub fn save_derived(&mut self) -> bool {
+        let Some(model) = self.model.as_mut() else {
+            self.error = Some("尚未加载网络文件".to_string());
+            return false;
+        };
+        let path = self.output_path.trim();
+        if path.is_empty() {
+            self.error = Some("请填写派生副本输出路径".to_string());
+            return false;
+        }
+        match model.save_derived(Path::new(path)) {
+            Ok(saved) => {
+                self.message = Some(format!(
+                    "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}（实验任务「当前地图」填写此路径且需求保持 100%）",
+                    saved.inputs.len(), saved.total_volume, saved.sha256
+                ));
+                self.saved = Some(saved);
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.message = None;
+                false
+            }
+        }
+    }
+
+    pub fn window_ui(&mut self, ctx: &egui::Context) {
+        if !self.visible {
+            return;
+        }
+        let mut open = self.visible;
+        egui::Window::new("合成路网需求")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([980.0, 700.0])
+            .show(ctx, |ui| self.ui(ui));
+        self.visible = open;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        let mut load_clicked = false;
+        let mut save_clicked = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("路网文件");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.source_path)
+                    .desired_width(420.0)
+                    .hint_text("canonical/派生路网 xml（按实际 carInput 分段）"),
+            );
+            if ui.button("加载").clicked() {
+                load_clicked = true;
+            }
+            ui.label("派生副本输出");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.output_path)
+                    .desired_width(300.0)
+                    .hint_text("新文件路径（不覆盖原始资产）"),
+            );
+            if ui.button("保存派生副本并重开核对").clicked() {
+                save_clicked = true;
+            }
+        });
+        if load_clicked {
+            let path = PathBuf::from(self.source_path.trim());
+            self.load_path(&path);
+        }
+        if save_clicked {
+            self.save_derived();
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(Color32::from_rgb(255, 110, 110), error);
+        }
+        if let Some(message) = &self.message {
+            ui.colored_label(Color32::from_rgb(130, 210, 140), message);
+        }
+        ui.small("按实际 <carInput> 逐段编辑（多入口高速 2 条、非对称信号路口 2 条、highM 6 条均可）；highM 场景目录与三段曲线语义仍由「场景管理」保留");
+        ui.small("派生副本写入实际 carInput volume；实验任务面板「当前地图」填写派生副本路径，需求倍率保持 100%");
+        let Some(model) = self.model.as_mut() else {
+            ui.label("请加载路网 XML（或 base64 包装 XML）。不支持的拓扑会显示明确错误。");
+            return;
+        };
+        ui.separator();
+        let mut edits: Vec<(usize, f64)> = Vec::new();
+        let mut percent_edits: Vec<(usize, f64)> = Vec::new();
+        egui::Grid::new("network_demand_grid")
+            .num_columns(7)
+            .striped(true)
+            .show(ui, |ui| {
+                for header in ["#", "入口 roadNo", "cino/名称", "时段 s", "基准流量", "流量", "百分比"] {
+                    ui.strong(header);
+                }
+                ui.end_row();
+                for row in &model.inputs {
+                    ui.label((row.index + 1).to_string());
+                    ui.label(row.road_no.to_string());
+                    ui.label(format!("{} / {}", row.cino, row.ci_name));
+                    ui.label(format!("{:.0}–{:.0}", row.start_time, row.end_time));
+                    ui.label(format!("{:.0}", row.base_volume));
+                    let mut volume = row.volume;
+                    if ui
+                        .add(egui::DragValue::new(&mut volume).range(0.0..=1_000_000.0).speed(1.0))
+                        .changed()
+                    {
+                        edits.push((row.index, volume));
+                    }
+                    let mut pct = model.percent(row.index).unwrap_or(100.0);
+                    if ui
+                        .add(egui::DragValue::new(&mut pct).range(1.0..=1_000_000.0).speed(1.0).suffix("%"))
+                        .changed()
+                    {
+                        percent_edits.push((row.index, pct));
+                    }
+                    ui.end_row();
+                }
+            });
+        for (index, volume) in edits {
+            if let Err(error) = model.set_volume(index, volume) {
+                self.error = Some(error.clone());
+                ui.colored_label(Color32::from_rgb(255, 110, 110), error);
+            }
+        }
+        for (index, pct) in percent_edits {
+            if let Err(error) = model.set_percent(index, pct) {
+                self.error = Some(error.clone());
+                ui.colored_label(Color32::from_rgb(255, 110, 110), error);
+            }
+        }
+        ui.label(format!(
+            "总量核对：{} 条 carInput，基准总量 {:.0} 辆，当前总量 {:.0} 辆；原始文件 SHA256={}",
+            model.inputs.len(),
+            model.base_total_volume(),
+            model.total_volume(),
+            model.source_sha256
+        ));
+        if let Some(saved) = &self.saved {
+            ui.label(format!(
+                "最近保存：{} · 文件 SHA256={} · 总量 {:.0} 辆",
+                saved.path.display(), saved.sha256, saved.total_volume
+            ));
+        }
+        let _ = ui;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1032,6 +1520,116 @@ mod tests {
             egui::CentralPanel::default().show(ui, |ui| panel.window_ui(ui.ctx()));
         });
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn network_demand_sha256_matches_known_vectors_and_canonical_file() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let path = root.join("networks/multi_entry_exit_highway.xml");
+        let bytes = fs::read(&path).expect("canonical network");
+        assert_eq!(
+            sha256_hex(&bytes),
+            "4b9714852fa889363a7ce08138445f96ee9a568f20ebb83cb4db4ed2446d48c7"
+        );
+    }
+
+    #[test]
+    fn synthetic_network_demand_maps_carinputs_and_roundtrips_derived_copy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let multi = root.join("networks/multi_entry_exit_highway.xml");
+        let original_bytes = fs::read(&multi).unwrap();
+        let mut model = load_network_demand(&multi).expect("读取多入口高速 carInput");
+        assert_eq!(model.inputs.len(), 2);
+        assert_eq!(model.inputs[0].road_no, 1);
+        assert_eq!(model.inputs[0].start_time, 0.0);
+        assert_eq!(model.inputs[0].end_time, 300.0);
+        assert_eq!(model.inputs[0].volume, 180.0);
+        assert_eq!(model.inputs[1].road_no, 5);
+        assert_eq!(model.inputs[1].volume, 90.0);
+        model.set_percent(0, 150.0).unwrap();
+        assert_eq!(model.inputs[0].volume, 270.0);
+        model.set_volume(1, 45.0).unwrap();
+        assert_eq!(model.total_volume(), 315.0);
+        assert_eq!(model.base_total_volume(), 270.0);
+        let tmp = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        let saved = model.save_derived(&tmp).expect("保存派生副本");
+        assert_eq!(saved.sha256, sha256_hex(&fs::read(&tmp).unwrap()));
+        assert_eq!(saved.total_volume, 315.0);
+        assert_eq!(saved.inputs[0].volume, 270.0);
+        assert_eq!(saved.inputs[1].volume, 45.0);
+        assert_eq!(fs::read(&multi).unwrap(), original_bytes, "原路网不得被改写");
+        let reopened = load_network_demand(&tmp).expect("派生副本可重新加载");
+        assert_eq!(reopened.inputs.len(), 2);
+        assert_eq!(reopened.inputs[0].volume, 270.0);
+        assert_eq!(reopened.inputs[1].volume, 45.0);
+        let loaded = liikesim_rs::network::load_network(&tmp).expect("仿真核可加载派生副本");
+        assert_eq!(loaded.car_inputs.len(), 2);
+        assert_eq!(loaded.car_inputs[0].volume, 270.0);
+        assert_eq!(loaded.car_inputs[1].volume, 45.0);
+        assert!(model.save_derived(&multi).is_err(), "拒绝覆盖原始路网");
+
+        let asymmetric = root.join("networks/signalized_intersection_asymmetric.xml");
+        let mut signal = load_network_demand(&asymmetric).expect("读取非对称信号路口 carInput");
+        assert_eq!(signal.inputs.len(), 2);
+        assert_eq!(
+            signal.inputs.iter().map(|row| row.volume).collect::<Vec<_>>(),
+            vec![60.0, 30.0]
+        );
+        assert!(signal.inputs.iter().all(|row| row.start_time == 0.0 && row.end_time == 200.0));
+        signal.set_percent(0, 50.0).unwrap();
+        assert_eq!(signal.inputs[0].volume, 30.0);
+        let out2 = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_sig_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        let saved2 = signal.save_derived(&out2).expect("保存信号路口派生副本");
+        assert_eq!(saved2.total_volume, 60.0);
+        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&out2);
+    }
+
+    #[test]
+    fn network_demand_rejects_unsupported_topology_and_renders_panel() {
+        let tmp = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_bad_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::write(
+            &tmp,
+            "<root><routes><route roadNo=\"1\" laneNum=\"1\" length=\"100\" width=\"3.5\" geom=\"[0,0;100,0]\"/></routes><lanes><lane roadsegId=\"1\" laneNo=\"1\" speed=\"30\" width=\"3.5\"/></lanes><nodes><node num=\"1\" x=\"0\" y=\"0\"/><node num=\"2\" x=\"100\" y=\"0\"/></nodes></root>",
+        )
+        .unwrap();
+        let mut panel = NetworkDemandPanel::default();
+        assert!(!panel.load_path(&tmp));
+        assert!(panel.error.as_deref().unwrap_or("").contains("不支持的拓扑"));
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let multi = root.join("networks/multi_entry_exit_highway.xml");
+        assert!(panel.load_path(&multi));
+        panel.visible = true;
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 900.0))),
+            ..Default::default()
+        };
+        let _ = crate::run_ui_headless(&ctx, raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| panel.window_ui(ui.ctx()));
+        });
+        let _ = fs::remove_file(&tmp);
     }
 
     #[test]

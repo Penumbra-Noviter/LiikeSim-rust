@@ -31,7 +31,7 @@ use crate::plot;
 use crate::render::{self, DrawStats};
 use crate::replay::ReplayPanel;
 use crate::results_panel::{self, ResultsAction, ResultsPanel};
-use crate::scenario::ScenarioPanel;
+use crate::scenario::{NetworkDemandPanel, ScenarioPanel};
 use crate::road_editor::{
     self, EditorCloseIntent, EditorCloseOutcome, RoadEditor, RoadEditorAction,
 };
@@ -204,6 +204,8 @@ pub struct GuiApp {
     replay: ReplayPanel,
     /// 场景管理浮窗（highM 主线/匝道需求曲线编辑与流量核对）。
     scenarios: ScenarioPanel,
+    /// 合成/任意路网需求浮窗（按实际 carInput 分段读写派生副本）。
+    network_demand: NetworkDemandPanel,
     /// 对比分析与报告浮窗（多策略多种子配对差值与置信区间）。
     compare: ComparePanel,
     /// 路网编辑面板（左侧停靠；路由/车道/NMV/车辆输入/采集点/信号配时 + 保存/另存为）。
@@ -336,6 +338,7 @@ impl GuiApp {
             experiment: ExperimentPanel::default(),
             replay: ReplayPanel::default(),
             scenarios: ScenarioPanel::default(),
+            network_demand: NetworkDemandPanel::default(),
             compare: ComparePanel::default(),
             editor,
             cipher: CipherDialog::default(),
@@ -688,6 +691,9 @@ impl GuiApp {
             }
             if ui.button("场景管理").clicked() {
                 self.scenarios.visible = !self.scenarios.visible;
+            }
+            if ui.button("合成路网需求").clicked() {
+                self.network_demand.visible = !self.network_demand.visible;
             }
             if ui.button("双实验回放").clicked() {
                 self.replay.visible = !self.replay.visible;
@@ -1241,6 +1247,7 @@ impl GuiApp {
         };
         self.experiment.window_ui(ui.ctx());
         self.scenarios.window_ui(ui.ctx());
+        self.network_demand.window_ui(ui.ctx());
         self.replay.window_ui(ui.ctx());
         self.compare.window_ui(ui.ctx());
         if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {
