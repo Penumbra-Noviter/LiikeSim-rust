@@ -2749,11 +2749,7 @@ impl EditorSession {
         self.apply_drafts()?;
         let path = self.path.clone();
         self.model.save_and_validate(&path)?;
-        self.source_hash = crate::editor_persist::file_fingerprint(&path)?;
-        self.draft_dirty = false;
-        self.restored_dirty = false;
-        self.reset_history();
-        Ok(path)
+        self.commit_saved(path)
     }
 
     fn save_as(&mut self, target: &str) -> Result<PathBuf, String> {
@@ -2765,8 +2761,16 @@ impl EditorSession {
         self.apply_drafts()?;
         let path = PathBuf::from(target);
         self.model.save_and_validate(&path)?;
-        self.source_hash = crate::editor_persist::file_fingerprint(&path)?;
         self.path = path.clone();
+        self.commit_saved(path)
+    }
+
+    /// 保存成功后的会话收口（`save` / `save_as` 共用）：刷新源文件指纹、清脏标记、清撤销栈。
+    ///
+    /// 这两条保存路径此前各自重复这段序列；新增一个「保存成功后必须清」的状态时漏一处
+    /// 就会出现两条路行为不一致。
+    fn commit_saved(&mut self, path: PathBuf) -> Result<PathBuf, String> {
+        self.source_hash = crate::editor_persist::file_fingerprint(&path)?;
         self.draft_dirty = false;
         self.restored_dirty = false;
         self.reset_history();
@@ -3841,17 +3845,7 @@ impl RoadEditor {
                 self.message = Some(format!("已载入 {}", session.path.display()));
                 self.error = None;
                 self.session = Some(session);
-                self.save_preview = None;
-                self.pending_discard = None;
-                self.pending_route_delete = None;
-                self.canvas_route_start = None;
-                self.canvas_route_mode = false;
-                self.reset_drags();
-                self.new_route = RouteCreateForm::default();
-                if let Some(session) = self.session.as_ref() {
-                    self.new_route.road_no = session.model.next_route_no().to_string();
-                }
-                self.close_intent = None;
+                self.reset_ui_after_install();
                 self.record_recent(path);
                 self.mark_persist_pending();
                 Ok(())
@@ -3861,6 +3855,25 @@ impl RoadEditor {
                 Err(e)
             }
         }
+    }
+
+    /// 安装新会话后统一复位编辑器 UI 瞬态（`open_path` 与启动恢复共用）。
+    ///
+    /// 此前恢复路径 [`RoadEditor::restore_from`] 手工复位一份更短的清单：新增
+    /// `pending_route_delete` / `new_route` / `DragSlot::Node` 后两处已经漂移
+    /// （恢复后会留下陈旧确认窗或拖拽槽）。现在只有一个清单。
+    pub(super) fn reset_ui_after_install(&mut self) {
+        self.save_preview = None;
+        self.pending_discard = None;
+        self.pending_route_delete = None;
+        self.canvas_route_start = None;
+        self.canvas_route_mode = false;
+        self.reset_drags();
+        self.new_route = RouteCreateForm::default();
+        if let Some(session) = self.session.as_ref() {
+            self.new_route.road_no = session.model.next_route_no().to_string();
+        }
+        self.close_intent = None;
     }
 
     /// 记录最近编辑路径：去重、最新在前、上限 [`MAX_RECENT_EDITOR_FILES`] 条。
@@ -4225,15 +4238,12 @@ impl RoadEditor {
                     None => self.save(),
                 };
                 match result {
-                    Ok(path) => {
-                        self.reset_drags();
-                        CommandOutcome {
-                            action: Some(RoadEditorAction::Reload(path)),
-                            history_barrier: true,
-                            mutated: true,
-                            history_recorded: false,
-                        }
-                    }
+                    Ok(path) => CommandOutcome {
+                        action: Some(RoadEditorAction::Reload(path)),
+                        history_barrier: true,
+                        mutated: true,
+                        history_recorded: false,
+                    },
                     Err(_) => CommandOutcome::default(),
                 }
             }
@@ -4651,12 +4661,7 @@ impl RoadEditor {
         };
         match session.save() {
             Ok(path) => {
-                self.message = Some(format!("已保存并校验 {}", path.display()));
-                self.error = None;
-                self.record_recent(&path);
-                self.save_preview = None;
-                self.reset_drags();
-                self.mark_persist_pending();
+                self.finish_save(&path, format!("已保存并校验 {}", path.display()));
                 Ok(path)
             }
             Err(e) => {
@@ -4674,12 +4679,7 @@ impl RoadEditor {
         match session.save_as(target) {
             Ok(path) => {
                 self.save_as = path.to_string_lossy().into_owned();
-                self.message = Some(format!("已另存为并校验 {}", path.display()));
-                self.error = None;
-                self.record_recent(&path);
-                self.save_preview = None;
-                self.reset_drags();
-                self.mark_persist_pending();
+                self.finish_save(&path, format!("已另存为并校验 {}", path.display()));
                 Ok(path)
             }
             Err(e) => {
@@ -4687,6 +4687,19 @@ impl RoadEditor {
                 Err(e)
             }
         }
+    }
+
+    /// 保存/另存为成功后的统一收口（消息、最近列表、预览、拖拽槽、防抖落盘）。
+    ///
+    /// `ConfirmSavePreview` 此前还在调用 `save()` 后**再**清一次拖拽槽；收成单点后
+    /// 保存成功要清的 UI 瞬态只有这一处。
+    fn finish_save(&mut self, path: &Path, message: String) {
+        self.message = Some(message);
+        self.error = None;
+        self.record_recent(path);
+        self.save_preview = None;
+        self.reset_drags();
+        self.mark_persist_pending();
     }
 
     /// 从会话路径重新载入（丢弃草稿）。
@@ -10040,6 +10053,41 @@ mod tests {
         assert!(
             restored.dirty(),
             "偏离基线必须保持脏（旧实现按 undo_stack 空判干净）"
+        );
+        let _ = std::fs::remove_file(net);
+    }
+
+    /// 启动恢复与 `open_path` 共用同一份 UI 瞬态复位清单。
+    ///
+    /// 旧实现给恢复路径手工写了更短的一份（漏 `pending_route_delete` / `new_route`），
+    /// 本测试锁住「恢复后与打开后状态一致」，防止再漂移。
+    #[test]
+    fn restore_resets_every_ui_transient_shared_with_open_path() {
+        let net = temp_file_with("restore_ui", &snapshot_all_tables_xml());
+        let dir = temp_dir("restore_ui");
+        let file = dir.join("editor_session.json");
+        let mut old = legacy_session();
+        old["path"] = net.to_string_lossy().into_owned().into();
+        std::fs::write(&file, old.to_string()).unwrap();
+
+        let mut ed = RoadEditor::default();
+        ed.pending_route_delete = Some((1, "阻断原因".into()));
+        ed.pending_discard = Some(DiscardAction::Reload);
+        ed.close_intent = Some(EditorCloseIntent::HidePanel);
+        ed.canvas_route_mode = true;
+        ed.canvas_route_start = Some([0.0, 0.0]);
+        ed.new_route.road_no = "999".into();
+
+        assert!(matches!(ed.restore_from(&file), RestoreOutcome::Restored { .. }));
+        assert!(ed.pending_route_delete.is_none(), "恢复须清级联删除确认");
+        assert!(ed.pending_discard.is_none());
+        assert!(ed.close_intent.is_none());
+        assert!(!ed.canvas_route_mode);
+        assert!(ed.canvas_route_start.is_none());
+        assert_ne!(ed.new_route.road_no, "999", "新增路段表单需按新会话重建");
+        assert_eq!(
+            ed.new_route.road_no,
+            ed.session.as_ref().unwrap().model.next_route_no().to_string()
         );
         let _ = std::fs::remove_file(net);
     }

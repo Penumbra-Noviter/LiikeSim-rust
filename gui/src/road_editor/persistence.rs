@@ -229,13 +229,9 @@ impl RoadEditor {
             Ok((session, undo, redo)) => {
                 self.save_as = session.path.to_string_lossy().into_owned();
                 self.session = Some(session);
-                self.save_preview = None;
-                self.pending_discard = None;
-                self.canvas_route_start = None;
-                self.canvas_route_mode = false;
-                self.reset_drag(DragSlot::Geometry);
-                self.reset_drag(DragSlot::CarRouteMarker);
-                self.close_intent = None;
+                // UI 瞬态复位与 `open_path` 共用同一清单（此前恢复路径漏了
+                // `pending_route_delete` / `new_route` / `DragSlot::Node`）。
+                self.reset_ui_after_install();
                 self.error = None;
                 self.message = Some(format!(
                     "已恢复上次编辑会话（可撤销 {undo} 步 / 重做 {redo} 步）"
