@@ -357,45 +357,15 @@ const NODE_COLOR: Color32 = Color32::from_rgb(255, 80, 80);
 const LABEL_COLOR: Color32 = Color32::from_rgb(210, 214, 224);
 
 /// 沿折线按弧长取点（`dist <= 0` 取首点，超过总长取末点）；空/非有限返回 `None`。
+///
+/// 实现归 [`crate::geom::point_at`]（与回放/编辑器共用同一份折线算术）。
 pub fn polyline_point_at(points: &[[f64; 2]], dist: f64) -> Option<[f64; 2]> {
-    if points.is_empty() || !dist.is_finite() {
-        return None;
-    }
-    if !points.iter().all(|p| finite_point(*p)) {
-        return None;
-    }
-    if points.len() == 1 {
-        return Some(points[0]);
-    }
-    let mut remaining = dist.max(0.0);
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let seg = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        if seg <= 0.0 {
-            continue;
-        }
-        if remaining <= seg {
-            let t = remaining / seg;
-            return Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-        remaining -= seg;
-    }
-    Some(points[points.len() - 1])
+    crate::geom::point_at(points, dist).map(|(point, _)| point)
 }
 
 /// 折线总长（米）；非有限/单点时返回 0。
 pub fn polyline_length(points: &[[f64; 2]]) -> f64 {
-    points
-        .windows(2)
-        .map(|pair| {
-            let (a, b) = (pair[0], pair[1]);
-            if !finite_point(a) || !finite_point(b) {
-                0.0
-            } else {
-                ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
-            }
-        })
-        .sum()
+    crate::geom::length_lossy(points)
 }
 
 fn find_lane<'a>(view: &'a StaticView, edge: i32, lane_no: i32) -> Option<&'a LaneView> {

@@ -6,7 +6,7 @@
 //! 持有；本模块的每个入口只做锁作用域委托，测试 guard 出口同样委托给 owner ⇒
 //! 本模块不再有第二份回合生命周期实现。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::result::ResultRecorder;

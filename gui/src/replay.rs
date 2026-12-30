@@ -289,60 +289,20 @@ impl<'a> GeometryIndex<'a> {
     }
 }
 
+/// 折线总长（米）；不足两点或任一段含非有限坐标 ⇒ `None`。
 fn polyline_length(points: &[[f64; 2]]) -> Option<f64> {
-    if points.len() < 2 {
-        return None;
-    }
-    let mut total = 0.0;
-    for pair in points.windows(2) {
-        let dx = pair[1][0] - pair[0][0];
-        let dy = pair[1][1] - pair[0][1];
-        if !dx.is_finite() || !dy.is_finite() {
-            return None;
-        }
-        total += dx.hypot(dy);
-    }
-    total.is_finite().then_some(total)
+    crate::geom::length_strict(points)
 }
 
 fn point_on_polyline(points: &[[f64; 2]], dist: f64) -> Option<(f64, f64, f64)> {
-    if points.is_empty() {
-        return None;
-    }
-    let first = points[0];
-    if points.len() == 1 || !first[0].is_finite() || !first[1].is_finite() {
-        return Some((first[0], first[1], 0.0)).filter(|(x, y, _)| x.is_finite() && y.is_finite());
-    }
-    let total = polyline_length(points)?;
-    if total <= 1e-12 {
-        return Some((first[0], first[1], 0.0));
-    }
-    let target = if dist.is_finite() {
-        dist.clamp(0.0, total)
-    } else {
-        0.0
-    };
-    let mut acc = 0.0;
-    let last = points.len() - 2;
-    for (index, pair) in points.windows(2).enumerate() {
-        let dx = pair[1][0] - pair[0][0];
-        let dy = pair[1][1] - pair[0][1];
-        let seg = dx.hypot(dy);
-        if seg <= 0.0 {
-            continue;
-        }
-        if target <= acc + seg || index == last {
-            let u = ((target - acc) / seg).clamp(0.0, 1.0);
-            let x = pair[0][0] + dx * u;
-            let y = pair[0][1] + dy * u;
-            if x.is_finite() && y.is_finite() {
-                return Some((x, y, dy.atan2(dx)));
-            }
-            return None;
-        }
-        acc += seg;
-    }
-    None
+    // 归档样本可能带非有限里程：旧行为按 0 处理（取首点），保持不回退为「整车不画」。
+    let dist = if dist.is_finite() { dist } else { 0.0 };
+    let (point, direction) = crate::geom::point_at(points, dist)?;
+    Some((
+        point[0],
+        point[1],
+        direction[1].atan2(direction[0]),
+    ))
 }
 
 fn project_sample(

@@ -3532,22 +3532,7 @@ pub fn pick_car_route_marker(
 /// 上两者长度不同（两车道各 3.5 m、10 m + 10 m 直角弯：编辑侧 20 m，首车道中心线约 21.8796 m），
 /// 用 `geom` 当上界会拒绝合法末端或放行不可见点（review-187 F1 反例）。
 fn polyline_len(points: &[[f64; 2]]) -> Option<f64> {
-    if points.len() < 2
-        || !points
-            .iter()
-            .all(|p| p[0].is_finite() && p[1].is_finite())
-    {
-        return None;
-    }
-    let mut total: f64 = 0.0;
-    for pair in points.windows(2) {
-        let seg = ((pair[1][0] - pair[0][0]).powi(2) + (pair[1][1] - pair[0][1]).powi(2)).sqrt();
-        if !seg.is_finite() {
-            return None;
-        }
-        total += seg;
-    }
-    (total.is_finite() && total > 0.0).then_some(total)
+    crate::geom::length_strict(points).filter(|total| *total > 0.0)
 }
 
 /// 路段上画布标记的里程上界 = **渲染/拾取用的首车道中心线折线长**（与

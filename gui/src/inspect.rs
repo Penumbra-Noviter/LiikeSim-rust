@@ -38,32 +38,7 @@ pub enum Target {
 
 /// 点到折线（线段集合）的最小距离（世界坐标，米）；折线不足两点或含非有限坐标 ⇒ `None`。
 pub fn distance_to_polyline(points: &[[f64; 2]], world: [f64; 2]) -> Option<f64> {
-    if points.len() < 2
-        || !world[0].is_finite()
-        || !world[1].is_finite()
-        || points
-            .iter()
-            .any(|p| !p[0].is_finite() || !p[1].is_finite())
-    {
-        return None;
-    }
-    let mut best = f64::INFINITY;
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let len2 = dx * dx + dy * dy;
-        let t = if len2 > 0.0 {
-            (((world[0] - a[0]) * dx + (world[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let (px, py) = (a[0] + dx * t, a[1] + dy * t);
-        let d = ((world[0] - px).powi(2) + (world[1] - py).powi(2)).sqrt();
-        if d < best {
-            best = d;
-        }
-    }
-    best.is_finite().then_some(best)
+    crate::geom::distance_to(points, world)
 }
 
 /// 指针到车辆旋转矩形的最小距离（世界坐标，米）；矩形内为 `0`。

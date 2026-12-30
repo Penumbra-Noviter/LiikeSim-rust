@@ -18,6 +18,7 @@ pub mod editor_persist;
 pub mod events;
 pub mod experiment;
 pub mod fonts;
+pub mod geom;
 pub mod inspect;
 pub mod interp;
 pub mod net_picker;
