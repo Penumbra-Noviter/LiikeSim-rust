@@ -3,7 +3,7 @@
 //! 两段实测：
 //! 1. `Simulator::view_frame(seq)` 的 DTO 构建耗时与 DTO JSON 体积（无窗、不依赖 GPU）；
 //! 2. 无窗 egui 布局 + tessellation：用真实 [`GuiApp`] 整个面板树跑 `Context::run_ui` 并
-//!    `tessellate`，记录每帧 UI 耗时与形状/顶点规模（批次 158 / T-914A）。
+//!    `tessellate`，记录每帧 UI 耗时与形状/顶点规模。
 //!
 //! 注意：两段都测不到 GPU 上屏耗时与真实窗口帧率（后者由 `--smoke-seconds` + `tools/gui_smoke_check.py`）。
 

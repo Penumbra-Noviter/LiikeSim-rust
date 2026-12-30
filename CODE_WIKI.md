@@ -24,8 +24,7 @@
 
 ## 1. 文件结构与模块职责
 
-> **2026-12-24 分卷（批次 203 T-962）**：文件树（逐文件职责说明）全文已移至 `wiki/file-tree.md`，
-> 正文逐字保留、未改写（文中「§N」仍指本文件的节号）。本节只留指针：查某个源文件做什么，直接看那边。
+> 文件树全文见 [wiki/file-tree.md](wiki/file-tree.md)。
 
 ### 机械标记：源码规模
 
@@ -57,11 +56,11 @@
 | `src/nmv_path.rs` | 1151 |
 | `src/nmv_runtime.rs` | 767 |
 | `src/obstacle.rs` | 463 |
-| `src/obstacle_api.rs` | 1203 |
+| `src/obstacle_api.rs` | 1197 |
 | `src/people.rs` | 405 |
-| `src/people_api.rs` | 1611 |
+| `src/people_api.rs` | 1603 |
 | `src/prof.rs` | 160 |
-| `src/proto_util.rs` | 889 |
+| `src/proto_util.rs` | 869 |
 | `src/protocol.rs` | 1067 |
 | `src/queue_stat.rs` | 429 |
 | `src/result.rs` | 650 |
@@ -100,7 +99,7 @@
 | `src/sim/tests.rs` | 4673 |
 | `src/sim/vehicle.rs` | 563 |
 | `src/sim/view/tests.rs` | 2052 |
-| `src/sim/view.rs` | 1245 |
+| `src/sim/view.rs` | 1244 |
 | `src/sim/vsl.rs` | 2151 |
 | `src/sim/wireless.rs` | 1358 |
 | `src/sim/wireless_mac/app.rs` | 249 |
@@ -115,44 +114,40 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78265** |
+| **合计** | **78230** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
 
-> **2026-12-15 分卷**：模块职责与依赖方向表已移至 `wiki/modules.md`（编码前仍须读）。
+> 模块职责与依赖方向表见 [wiki/modules.md](wiki/modules.md)（编码前仍须读）。
 
 ---
 
 ## 2. 已实现的 socket 接口
 
-> **2026-12-10 分卷**：本节 68 条命令的族表、参数、语义与成功/失败串原文**全部**移至
-> `wiki/socket-api.md`（正文逐字保留、小节编号 2.1–2.12 不变）。
-> 本节只保留编号占位：查命令直接看 `wiki/socket-api.md`；小节编号 2.1–2.12 在那边继续有效。
+> 命令族、参数、语义与成功/失败串见 [wiki/socket-api.md](wiki/socket-api.md)。
 
 ## 3. 关键实现约束（踩过的坑）
 
-> **2026-12-18 分卷（`/retro` #5/#6）**：本节 1–20 条全文已移至 `wiki/constraints.md`（条目编号与标题不变；引用写法：`wiki/constraints.md` §3 第 N 条）。本节只留指针，正文不在 CODE_WIKI 维护副本。
+> 全文见 [wiki/constraints.md](wiki/constraints.md)。
 
 ---
 
 ## 4. 逆向结论 ↔ 实现对应表
 
-> **2026-12-15 分卷**：本节明细（含原版关键类与行号速查）已移至 `wiki/reverse-map.md`。
+> 明细见 [wiki/reverse-map.md](wiki/reverse-map.md)。
 
 ---
 
 ## 5. VSL（可变限速）语义与实现
 
-> **2026-12-15 分卷**：本节全文已移至 `wiki/vsl.md`（改 VSL 前必读）。
+> 全文见 [wiki/vsl.md](wiki/vsl.md)。
 
 ---
 
 ## 6. 环境变量开关全表
 
-> **2026-12-18 分卷**：§6 全文（四态语义、6.1–6.4 开关表、边界澄清）已移至 `wiki/switches.md`；编号不变。本文件只保留开关名索引与机械标记。
->
-> **开关状态图例**（`当前使用` / `历史复验` / `拟废弃候选（待确认）`）：见 `wiki/switches.md` §6 开头；§6.1–6.4 每张开关表都带「状态」列，只标注分类，不改默认值、行为与名称。
+> 四态语义、6.1–6.4 开关表与边界澄清见 [wiki/switches.md](wiki/switches.md)。本文件只保留开关名索引与机械标记。
 
 ### 6.1 标定项（偏离源码，勿当源码事实）
 
@@ -204,7 +199,7 @@
 
 ## 8. 数据格式与口径契约
 
-> **2026-12-15 分卷**：本节 8.1–8.8 全文已移至 `wiki/data-formats.md`（交付口径/陷阱以该文件为准）。
+> 全文见 [wiki/data-formats.md](wiki/data-formats.md)。
 
 ---
 
@@ -239,22 +234,9 @@ cargo test --release                  # 全绿；**以下方机械标记区的�
 > [测试清单摘要](wiki/test-list.md)（`wiki/test-list.md`）。按源文件给出 `#[test]` 计数与「源文件 + 测试名」清单指纹（`sha256`）；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（按需输出、不入库），避免长清单与注释/搬移造成机械位移。
 > 用 `python scripts/doc_sync.py --write` 从源码重建摘要。
 
-**M1 前基线（29 个，历史快照，用于读旧记录）**：那时**全部是纯函数**测试、无一构造仿真状态——
-`network.rs` 3 个（base64 解包解析 + 位置边界 `pos_within_road` 的闭区间四点与 `NaN` 各 1 个），
-`sim.rs` 26 个——几何/解析 3 个、换道增益分支的目标分类器 `classify_gain_target` 5 个（输入布尔量/增益 →
-期望的侧向或「无目标原因」枚举）、相邻车道候选选择器 `pick_lane_candidate` 5 个（候选的「能否直达」/
-车辆数 + 次级比较键 → 期望的车道号）、左右方向允许判定 `lane_change_allowance` 9 个
-（邻车道存在 / 实线区间 / 前视窗口 / 可选路段长度上界；后 2 个锁的是 `Some(..)` 分支语义，
-`LS_LC_LINE_BOUND=1` 打开时才由调用点传上界）、逃逸方向谓词 `accel_escape_side` 4 个
-（只吃「左/右邻是有车的加速车道」两个布尔量 → 逃往哪一侧；1 个锁「两侧都占时左邻优先」）。
-**现状以测试清单分册为准**（按文件分布、含 M1 新增的构造仿真状态用例）；
-仍未覆盖的是**跟驰/zipper/需求/换道执行的数值口径**——它们依赖车道占用索引与步骤时序，
-无法在不构造仿真的前提下断言，正确性靠「默认构建逐字节可复现 + 两侧轨迹对拍」保障，
-见 PROJECT_REFERENCE「验收基线」。补测试的候选方向登记在 `TECH_DEBT.md` TD-03。
-
 ### M1 新增测试的组织与 fixture 手册
 
-> **2026-12-15 分卷**：手册全文已移至 `wiki/test-organization.md`；改 M1 测试前必读。
+> 手册见 [wiki/test-organization.md](wiki/test-organization.md)。
 
 ### 主入口冒烟（不做端到端时的最快验证）
 
@@ -291,7 +273,7 @@ python scripts/doc_sync.py --write    # 重算并写回机械标记
 
 ## 10. 调试
 
-> **2026-12-15 分卷**：调试开关与 M1 状态字段/访问器清单已移至 `wiki/debugging.md`。
+> 调试开关与状态字段/访问器清单见 [wiki/debugging.md](wiki/debugging.md)。
 >
 > **性能分段计时（默认关）**：`LIIKESIM_PROFILE=1 target/release/traj_diag.exe <net> <end> <out.csv>`
 > 会在 stderr 末尾追加 `[profile] <section>,<ms>,<calls>` 汇总（槽位定义在 `src/prof.rs`；

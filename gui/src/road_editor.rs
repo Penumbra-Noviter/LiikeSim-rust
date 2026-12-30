@@ -295,8 +295,7 @@ impl NodeRow {
 
 /// 行草稿 ⇄ JSON 对象的统一接口（由 [`row_json!`] 为 19 类行生成实现）。
 ///
-/// 生产消费者是 [`RoadEditor::persist_to`] / [`RoadEditor::restore_from`]（T-940B 接线后
-/// 已真实调用，不再需要 `allow(dead_code)`；review-184 实测去掉后 `^warning:` 仍为 0）。
+/// 生产消费者是 [`RoadEditor::persist_to`] / [`RoadEditor::restore_from`]。
 trait RowJson: Sized {
     /// 逐字段编码为 JSON 对象。
     fn to_json(&self) -> serde_json::Value;

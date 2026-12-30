@@ -4,7 +4,7 @@
 //! `lane_api::dispatch` / `detector_api::dispatch` 同签名同语义：`None` = 这条命令不归本模块，
 //! 交回 `server::dispatch` 的既有兜底串 `请求失败：未实现 <func>`。
 //!
-//! ## 认领集合：2 条（`CONSENSUS.md` §1）
+//! ## 认领集合：2 条
 //!
 //! | 命令 | 状态 |
 //! |---|---|
@@ -14,23 +14,17 @@
 //! 终态：**两条都在 [`COMMANDS`] 命令表里**（[`dispatch`] 查表后返回 `Some`），
 //! 不再有任何命令落回 `请求失败：未实现 <func>` 兜底。
 //!
-//! ## 前缀：3 个（三个都有写入点，故都可声明）
+//! ## 前缀：3 个
 //!
 //! [`prefix::REQUEST`]（外层参数解析）/ [`prefix::ADD`]（`addObstacle` 族内分派）/
 //! [`prefix::OBSTACLE_INFO`]（`getAllObstaclesInfo` 族内分派）。
 //!
-//! **声明约束（别把它读成禁令）**：前 2 个之外，读侧未落地时第 3 个是
-//! 零消费者的 `pub const` ⇒ `dead_code` ⇒ 破 `^warning: 0`。
-//! 读侧落地后第 3 个有了消费者 ⇒ **3 个都可声明**。⇒「不得提前声明 X」是
-//! **有消费者之前的约束**，不是永久禁令：读到这类注释先用
-//! `git grep -n 'OBSTACLE_INFO' -- src/` 确认有无消费者，再决定删不删。
-//!
-//! ## 解析顺序（最易写错的一处）
+//! ## 解析顺序
 //!
 //! 源码 `socket/ClientRequest.java:1657-1660` 的四个外层解析**全部在 `FutureTask` 之前**，
 //! 顺序是 `type` → `size` → `x` → `y`；两条族内错误串
 //! （`塌方事件尚未实现` / `未知的障碍物类型: X`）在 `ChangeObstacleState.java:25-36` 的
-//! `switch` 里，即**只有四个外层解析全部成功后才可达**（`CONSENSUS.md` §3-d-2、否证 9）。
+//! `switch` 里，即**只有四个外层解析全部成功后才可达**。
 //!
 //! ```text
 //! addObstacle{type:"塌方"}                       → 请求失败：size不是数字类型  （不是「塌方尚未实现」）
@@ -50,7 +44,7 @@ use crate::sim::Simulator;
 /// 障碍物族失败串前缀的**唯一声明点**。
 ///
 /// 终态 3 个：外层解析（[`REQUEST`]）、`addObstacle` 族内分派（[`ADD`]）、
-/// `getAllObstaclesInfo` 族内分派（[`OBSTACLE_INFO`]）。三个都有写入点 ⇒ 无 `dead_code`。
+/// `getAllObstaclesInfo` 族内分派（[`OBSTACLE_INFO`]）。
 pub(crate) mod prefix {
     /// **参数解析失败**的前缀（`请求失败：`，全角冒号；**不带**族前缀）。
     ///

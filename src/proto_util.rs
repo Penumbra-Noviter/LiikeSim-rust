@@ -18,31 +18,11 @@
 //! `round_double` / `float_text` 由调用方直接引用，本模块不再保留再导出（避免同一
 //! 语义出现两个导入路径）。
 //!
-//! **本模块现 9 个 `pub fn`（无再导出），下表即全量清单**
-//! （`git grep -c '^pub fn ' -- src/proto_util.rs` ⇒ 9）；
-//! 每个 helper 都与它的首个消费者一起落地（`spec.md` §8.5）。
-//!
-//! | helper | 首个消费者 |
-//! |---|---|
-//! | [`java_list`] | `detector_api::get_data_capture_id_list` |
-//! | [`int_param`] / [`string_list`] / [`fail_with`] | `detector_api::get_single_data_capture_info` |
-//! | `int_list` | `detector_api` 的 `getMultipleDataCapturesInfo` |
-//! | [`finite_f32_param`] | `people_api::add_people_xy` 的 `x`/`y`/`z`/`angle` |
-//! | [`java_double_text`] | `vehicle_api::coord_error` |
-//! | [`java_string_list`] | `lane_api::get_lane_id_list` / `vehicle_api` 三条 id 列表 |
-//! | [`java_int_value`] | `proto_util::int_list` 的元素转换 + `nmv_api::int_value` 的算术核心 |
-//!
-//! 另有 `pub const` [`REQUEST`]（`请求失败：`）—— **不是** `pub fn`，不入上表计数；
-//! 四族 `mod prefix` 共享同一常量（见上）。
-//!
-//! **为什么不一次落全**：任何 helper 若先于它的消费者落地，它就是 `dead_code`，
-//! 直接破 `^warning: 0`，而本模块不允许用 `#[allow(dead_code)]`
-//! 豁免（全仓仅 `main.rs` 有 1 处获准）⇒ 每个 helper 必须与首个消费者一起落地。
+//! `pub const` [`REQUEST`]（`请求失败：`）由四族 `mod prefix` 共享。
 //!
 //! **职责边界**：本模块只做参数/文本语义的公共 helper；`fail_with` 负责拼装，
 //! `server.rs` 的封帧层负责把响应压成一行（`\r`/`\n` 消毒不在本模块）。
 //! 数值语义的源码依据（`*.java:N`）与各入口的接受面/可达性注记写在各函数文档上。
-//!
 
 use serde_json::Value;
 

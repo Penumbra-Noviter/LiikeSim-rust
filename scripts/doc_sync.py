@@ -86,15 +86,14 @@ DOCS = (
     "AGENTS.md",
     "DOCUMENTATION_STANDARDS.md",
     # devlog/*.md 不在此登记：由 DocSync.docs() 目录扫描自动纳入（含 INDEX.md 与全部归档卷）
-    # reference/ 6（已知差异主文件 + #1–#20 分卷 + ADR 正文卷 + ADR 分卷 1–12 / 13–24 / 25–39；2026-12-18 / 2026-12-24 / 2026-12-30）
+    # reference/ 分卷文档
     "reference/known-differences.md",
     "reference/known-differences-1-20.md",
     "reference/adr.md",
     "reference/adr-1-12.md",
     "reference/adr-13-24.md",
     "reference/adr-25-39.md",
-    # wiki/ 12（test-list.md 见上方标记区边界说明；constraints.md 为 CODE_WIKI §3 分卷；switches.md 为 §6 分卷；
-    # file-tree.md 为 §1 文件树分卷，2026-12-24 批次 203 T-962）
+    # wiki/ 分卷文档
     "wiki/socket-api.md",
     "wiki/tools.md",
     "wiki/switches.md",

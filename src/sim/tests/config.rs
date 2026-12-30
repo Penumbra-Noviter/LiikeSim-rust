@@ -282,7 +282,7 @@
             .join("\n");
         assert!(
             !code_body.contains("env::var"),
-            "from_lookup 不得绕过 lookup seam 直读 env::var（批次 107 S1 教训；注释不计）"
+            "from_lookup 不得绕过 lookup seam 直读 env::var（注释不计）"
         );
         fn extract<'a>(body: &'a str, prefix: &str) -> Vec<&'a str> {
             body.match_indices(prefix)

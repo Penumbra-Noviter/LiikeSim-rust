@@ -183,11 +183,9 @@ fn place_person(params: &Value, sim: &mut Simulator) -> Result<(), PeopleError> 
     // 段 2：`peopleTypeId` —— 解析面同 `Integer.parseInt(replaceAll("\\.0*$",""))`（`:1685`），
     // 值**丢弃**（源码不使用）。放在坐标之前：源码实参求值自左向右。
     //
-    // 直调公共臂 [`int_param`]（去中间层重构后的设计说明：原先那个只剩一行转发的私有包装是
-    // Middle Man —— 1 个调用点、0 行为增量，已删）。本族的键名就是 `peopleTypeId`，
-    // 错误串由公共臂按 key 拼成 `{key}不是数字类型` ⇒ 报文与转发层还在时**逐字相同**。
+    // 本族键名是 `peopleTypeId`，直接经公共 [`int_param`] 校验；错误串为 `{key}不是数字类型`。
     //
-    // ## 为什么本键与另五族同面（不是巧合）
+    // ## 为什么本键与另五族同面
     //
     // 原版是 `Integer.parseInt(clientRequestParameter.get("peopleTypeId").toString()
     // .replaceAll("\\.0*$",""))`（`socket/ClientRequest.java:1685`），而
@@ -197,15 +195,9 @@ fn place_person(params: &Value, sim: &mut Simulator) -> Result<(), PeopleError> 
     // ⇒ `parseInt` 抛。**另 30 处 `Integer.parseInt` 无例外**，同一个面
     // ⇒ 收窄必须落在公共 `int_param` 上，而不是各族各加一档。
     //
-    // 窄修历史：在此前的修复轮次中（当时尚未统一），本族曾加过一档私有收窄（判 `|v| >= 1e7`），因为当时
-    // 公共臂的接受面是 `|v| <= i32::MAX`；公共语义后来严格统一收窄到阈值 `|v| < 1e7` 之后，两者在边界上逐条
-    // 重合 ⇒ 私有判据成了「窄修化石」，先降为一行转发、随后删掉，不留下任何中间转发层或其它同类私有判据的残留。
-    //
     // 期望值来源（真 JRE 1.8.0_421 实测，非推演）：`9999999.0 → "9999999.0"` ⇒ 剥成
     // `"9999999"` ⇒ **通过**；`10000000.0 → "1.0E7"` ⇒ **抛**（切换点正是 `|v| = 1e7`，
-    // 负数侧同理）。本族的边界回归由
-    // `people_type_id_rejects_double_to_string_scientific_notation` 锁住（该测试未改一字，
-    // 删掉转发层后仍全绿 —— 这就是「那一层零行为增量」的证据）。
+    // 负数侧同理）。本族的边界回归由 `people_type_id_rejects_double_to_string_scientific_notation` 锁住。
     //
     // 该语句在原版位于 `FutureTask` **之前**（`:1690`），`addPeopleXY` 与
     // `handleClientRequest` 整段都无 try/catch ⇒ 异常逃出 ⇒ `ClientHandler` 只捕

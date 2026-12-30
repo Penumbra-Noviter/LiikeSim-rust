@@ -1,10 +1,10 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
-## 批次 351（2026-12-31）—— 全库架构审查第二轮与流程复核（T-1250–T-1264）
+## 批次 351（2026-12-31）—— 全库架构审查第二轮与流程复核（T-1250–T-1266）
 
 基线 `0d4b512`（工作树干净）。用户指令：审校全库架构、给出候选、按强度顺序逐个优化直到清空（全自动）。
 
-**流程复核（本批事故，先记）**：前 10 票（T-1250–T-1259）在**未读 `project-kickoff` references、未先落盘候选与工单**的情况下直接实现。根因：只读了 skill 主文件、拿批次 350 的产物形状当流程模板、把「全自动」误读为减免工件，而 pre-commit 只强制文档/池检查、不检查工序。用户叫停后按路径 A 纠正：先落盘 [架构审查工件](research/architecture-review-2026-12-31.md)（20 候选 = 15 票 + 5 拒绝，数量闭合），补建工单与完成归档，再对 `0d4b512..HEAD` 做独立复核与 `gate --full`；T-1260–T-1264 交 `plan-tickets` 重裁。新的工件顺序：**审查工件落盘 → 建票 → 首个 commit**。
+**流程复核（本批事故，先记）**：前 10 票（T-1250–T-1259）在**未读 `project-kickoff` references、未先落盘候选与工单**的情况下直接实现。根因：只读了 skill 主文件、拿批次 350 的产物形状当流程模板、把「全自动」误读为减免工件，而 pre-commit 只强制文档/池检查、不检查工序。用户叫停后按路径 A 纠正：先落盘 [架构审查工件](research/architecture-review-2026-12-31.md)（20 候选 = 14 票 + 6 拒绝，数量闭合；T-1261 经 `plan-tickets` 重裁砍掉），补建工单与完成归档，再对 `0d4b512..HEAD` 做独立复核与 `gate --full`；T-1260–T-1264 交 `plan-tickets` 重裁。新的工件顺序：**审查工件落盘 → 建票 → 首个 commit**。
 
 - **T-1250（`fec65d0`，GUI）**：加载事务按请求身份结算。`SimCommand::LoadNetwork { request, path }`、`WorkerEvent::Static { origin: Initial|Reset|Load(id) }`、新增 `LoadFailed { request, message }`；`LoadTransaction` 改为一请求一登记，`Reset` 的 Static 不再误确认，连续加载各自结算；取消等待只标记不再报错、不回滚已发出的命令。
 - **T-1251（`62bc0c0`，结果统计）**：停驶/恢复移动改用 `halt::is_halted` 与新增 `is_moving`（同一 f32 收窄、严格比较），消除 `result_stats` 内联 f64 比较与 `haltingNumber`/排队口径的分叉；补收窄边界测试。
