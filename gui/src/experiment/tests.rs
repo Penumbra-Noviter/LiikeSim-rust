@@ -655,6 +655,22 @@
     }
 
     #[test]
+    fn attaching_network_demand_copy_sets_current_map_and_100_percent() {
+        let mut panel = ExperimentPanel::default();
+        panel.config.demands = vec![75, 100];
+        let path = PathBuf::from("maps/derived.xml");
+        panel.attach_network_path(path.clone());
+        assert_eq!(panel.config.net_path, path.display().to_string());
+        assert_eq!(panel.config.demands, vec![100]);
+        assert!(panel.detail.contains("需求 100%"));
+
+        panel.config.switch_scenario("train-base-d7-i7".into());
+        let before = panel.config.clone();
+        panel.attach_network_path(PathBuf::from("maps/ignored.xml"));
+        assert_eq!(panel.config, before, "场景模式不得接收当前地图路径");
+    }
+
+    #[test]
     fn client_and_demand_seeds_are_validated_and_planned() {
         let mut config = ExperimentConfig::default();
         assert_eq!(config.plan_json("e").unwrap()["client_seed"], 42);
@@ -1237,6 +1253,7 @@
         );
         let demands_text = render_panel_text(&mut panel);
         assert!(demands_text.contains("多场景模式与当前地图不能同时设置"));
+        assert!(demands_text.contains("打开任意路网需求编辑"));
         assert!(!demands_text.contains("场景模式：需求倍率、交互种子与当前地图已禁用"));
     }
 

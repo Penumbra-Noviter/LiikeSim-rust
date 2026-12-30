@@ -1302,9 +1302,14 @@ impl GuiApp {
             static_view: self.session.view().static_view.as_deref(),
             frame: self.session.view().frame.as_ref().map(|f| f.view.as_ref()),
         };
-        self.experiment.window_ui(ui.ctx());
+        if self.experiment.window_ui(ui.ctx()) {
+            self.network_demand.open_for_experiment();
+        }
         self.scenarios.window_ui(ui.ctx());
         self.network_demand.window_ui(ui.ctx());
+        if let Some(path) = self.network_demand.take_experiment_path() {
+            self.experiment.attach_network_path(path);
+        }
         self.replay.window_ui(ui.ctx());
         self.compare.window_ui(ui.ctx());
         if let Some(op) = control_panel::control_panel_ui(ui, &mut self.controls, &info) {

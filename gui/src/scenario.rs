@@ -1158,6 +1158,8 @@ pub struct NetworkDemandPanel {
     pub output_path: String,
     model: Option<NetworkDemandModel>,
     saved: Option<NetworkDemandSaved>,
+    apply_to_experiment: bool,
+    handoff_path: Option<PathBuf>,
     error: Option<String>,
     message: Option<String>,
 }
@@ -1170,6 +1172,8 @@ impl Default for NetworkDemandPanel {
             output_path: String::new(),
             model: None,
             saved: None,
+            apply_to_experiment: false,
+            handoff_path: None,
             error: None,
             message: None,
         }
@@ -1189,12 +1193,14 @@ impl NetworkDemandPanel {
                 ));
                 self.model = Some(model);
                 self.saved = None;
+                self.handoff_path = None;
                 self.error = None;
                 true
             }
             Err(error) => {
                 self.model = None;
                 self.saved = None;
+                self.handoff_path = None;
                 self.error = Some(error);
                 self.message = None;
                 false
@@ -1218,6 +1224,10 @@ impl NetworkDemandPanel {
                     "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}（实验任务「当前地图」填写此路径且需求保持 100%）",
                     saved.inputs.len(), saved.total_volume, saved.sha256
                 ));
+                if self.apply_to_experiment {
+                    self.handoff_path = Some(PathBuf::from(path));
+                    self.apply_to_experiment = false;
+                }
                 self.saved = Some(saved);
                 self.error = None;
                 true
@@ -1228,6 +1238,17 @@ impl NetworkDemandPanel {
                 false
             }
         }
+    }
+
+    /// 从实验面板打开编辑器，并把下一次成功保存回传给实验面板。
+    pub fn open_for_experiment(&mut self) {
+        self.apply_to_experiment = true;
+        self.visible = true;
+    }
+
+    /// 取出实验面板请求的最新派生路网路径。
+    pub fn take_experiment_path(&mut self) -> Option<PathBuf> {
+        self.handoff_path.take()
     }
 
     pub fn window_ui(&mut self, ctx: &egui::Context) {
@@ -1242,6 +1263,9 @@ impl NetworkDemandPanel {
             .default_size([980.0, 700.0])
             .show(ctx, |ui| self.ui(ui));
         self.visible = open;
+        if !open {
+            self.apply_to_experiment = false;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui) {
@@ -1677,6 +1701,16 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let multi = root.join("networks/multi_entry_exit_highway.xml");
         assert!(panel.load_path(&multi));
+        let derived = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_handoff_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        panel.output_path = derived.display().to_string();
+        panel.open_for_experiment();
+        assert!(panel.save_derived());
+        assert_eq!(panel.take_experiment_path(), Some(derived.clone()));
+        assert!(panel.take_experiment_path().is_none());
         panel.visible = true;
         let ctx = egui::Context::default();
         let raw = egui::RawInput {
@@ -1687,6 +1721,7 @@ mod tests {
             egui::CentralPanel::default().show(ui, |ui| panel.window_ui(ui.ctx()));
         });
         let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&derived);
     }
 
     #[test]

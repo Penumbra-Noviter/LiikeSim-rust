@@ -1730,9 +1730,9 @@ impl ExperimentPanel {
         Ok(path)
     }
 
-    pub fn window_ui(&mut self, ctx: &egui::Context) {
+    pub fn window_ui(&mut self, ctx: &egui::Context) -> bool {
         if !self.visible {
-            return;
+            return false;
         }
         if self
             .history_refreshed
@@ -1741,6 +1741,7 @@ impl ExperimentPanel {
             self.refresh_history();
         }
         let mut open = self.visible;
+        let mut network_demand_requested = false;
         let mut start_requested = false;
         let mut cancel_requested = false;
         let mut pause_requested = false;
@@ -1815,6 +1816,9 @@ impl ExperimentPanel {
                         "场景模式：需求倍率、交互种子与当前地图已禁用；需求与种子由 catalog 场景决定（进入场景模式已自动清空当前地图）",
                     );
                 } else {
+                    if ui.button("打开任意路网需求编辑").clicked() {
+                        network_demand_requested = true;
+                    }
                     ui.small("多场景模式与当前地图不能同时设置；当前地图只允许需求 100%（任意路网通用缩放留待后续 ADR）");
                 }
                 ui.separator();
@@ -2011,6 +2015,18 @@ impl ExperimentPanel {
         if refresh_history_requested {
             self.refresh_history();
         }
+        network_demand_requested
+    }
+
+    /// 将保存的任意路网需求派生副本接入当前需求模式计划。
+    pub fn attach_network_path(&mut self, path: PathBuf) {
+        if self.config.scenario_mode() {
+            return;
+        }
+        self.config.net_path = path.display().to_string();
+        self.config.demands = vec![100];
+        self.last_error = None;
+        self.detail = format!("已接入任意路网派生副本：{}（需求 100%）", path.display());
     }
 }
 
