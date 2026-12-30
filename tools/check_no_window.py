@@ -13,6 +13,10 @@
 
 - 默认扫描 `tools/*.py` 全部文件；给 `--allowlist` 时范围外的漏项列为 `[OUT-OF-SCOPE]`
   （不判失败，但必须打印出来，不允许静默）。
+- 被合成路网预注册 profile（`benchmarks/model_validation/synthetic/*/profiles/*.json` 的
+  `source_sha256_lf`）锁定且当前字节仍与锁定值一致的文件的漏项列为 `[FROZEN]`：这些文件
+  不能为补无窗标志而改动（会破坏冻结锚点与归档复核），因此不判失败但必须上报；一旦内容
+  改动使哈希失配，豁免自动失效、照常按漏项判失败。
 - 退出码：0 = 范围内零漏；1 = 有漏（逐条打印「文件:行号」）；2 = 用法/IO/语法错误。
 
 判据可失败性：删掉任意一处 `**no_window()` ⇒ 该调用点被报出「文件:行号」并 exit 1。
@@ -29,7 +33,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import io
+import json
 import sys
 import tokenize
 from pathlib import Path
@@ -50,6 +56,37 @@ __all__ = [
 ]
 
 CALLS = ("Popen", "run")
+
+
+def _frozen_tool_pins(root: Path) -> dict[str, set[str]]:
+    """收集被合成路网预注册 profile 源码哈希锁定的 `tools/*.py` 文件名与锁定哈希。"""
+    pins: dict[str, set[str]] = {}
+    for path in sorted(root.glob("benchmarks/model_validation/synthetic/*/profiles/*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        sources = data.get("source_sha256_lf") if isinstance(data, dict) else None
+        if not isinstance(sources, dict):
+            continue
+        for rel, digest in sources.items():
+            if (isinstance(rel, str) and rel.startswith("tools/") and rel.endswith(".py")
+                    and isinstance(digest, str)):
+                pins.setdefault(Path(rel).name, set()).add(digest)
+    return pins
+
+
+def _frozen_exemptions(root: Path, tools: Path) -> set[str]:
+    """返回当前字节仍命中冻结锁定的工具文件名；内容改动失配后不再豁免。"""
+    exempt: set[str] = set()
+    for name, digests in _frozen_tool_pins(root).items():
+        try:
+            raw = (tools / name).read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() in digests:
+            exempt.add(name)
+    return exempt
 
 
 def _is(tok: tokenize.TokenInfo, kind: int, string: str | None = None) -> bool:
@@ -407,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误：找不到 {tools}", file=sys.stderr)
         return 2
     allow = {a.strip() for a in args.allowlist.split(",") if a.strip()}
+    frozen = _frozen_exemptions(Path(args.root).resolve(), tools)
     files = sorted(tools.glob("*.py"))
     if not files:
         # 「一个文件都没扫到」不能算通过：那与「扫了、都合规」是两回事（假绿）。
@@ -416,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     covered = 0
     misses: list[str] = []
     oos: list[str] = []
+    frozen_misses: list[str] = []
     blind: list[str] = []
     per_file: dict[str, list[int]] = {}
     for path in files:
@@ -430,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
             per_file.setdefault(path.name, []).append(line)
             if ok:
                 covered += 1
+            elif in_scope and path.name in frozen:
+                frozen_misses.append(f"{path.name}:{line}")
             elif in_scope:
                 misses.append(f"{path.name}:{line}")
             else:
@@ -448,12 +489,17 @@ def main(argv: list[str] | None = None) -> int:
     print("== 调用点清单（文件: 行号）==")
     for name in sorted(per_file):
         print(f"  {name}: {per_file[name]}")
-    print(f"\n合计调用点 {covered + len(misses) + len(oos)} 处；"
+    print(f"\n合计调用点 {covered + len(misses) + len(oos) + len(frozen_misses)} 处；"
           f"已带 `**no_window()` {covered} 处；范围内漏 {len(misses)} 处；"
-          f"范围外漏 {len(oos)} 处")
+          f"范围外漏 {len(oos)} 处；冻结锁定豁免 {len(frozen_misses)} 处")
     if oos:
         print("\n[OUT-OF-SCOPE] 票面文件范围之外（本脚本不判失败，但必须上报）：")
         for tag in oos:
+            print(f"  {tag}")
+    if frozen_misses:
+        print("\n[FROZEN] 以下调用点所在文件被预注册 profile 源码哈希锁定"
+              "（改动会破坏冻结锚点），不判失败但必须上报：")
+        for tag in frozen_misses:
             print(f"  {tag}")
     if misses:
         print("\n[FAIL] 以下调用点缺 `**no_window()`：")
