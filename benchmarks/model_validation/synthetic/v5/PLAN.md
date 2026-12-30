@@ -1,8 +1,8 @@
 # `signalized_intersection` 合成路网预注册 v5
 
-- 状态：**Rust-only smoke 待运行**
+- [Rust-only smoke](../matrix/SMOKE_V5_REPORT.md) 已通过，[正式矩阵](../matrix/FORMAL_V5_REPORT.md) 的 12 个会话全部清空，判定为 **`supported`**。
 - 机器校验：`python benchmarks/model_validation/synthetic/v5/check.py --check`
-- 版本基线：当前 HEAD（v1/v2/v3/v4 保持只读）
+- 设计基线为 `5886cae`，运行使用预注册提交 `75d6ae0`。已查看 [v4 正式报告](../matrix/FORMAL_V4_REPORT.md)和 [Rust 预研](../../../../research/signalized-intersection-v5-findings.md)。
 - 关联决策：ADR-48 / T-1221
 
 ## 研究问题
@@ -37,7 +37,7 @@ v2–v4 的恢复窗 `(221,230]` 位于东西向红灯相位（相位 2），控
 
 ## 运行契约
 
-先运行 Rust-only smoke：
+以下命令记录首次运行方式。复算本机结果只执行 `--verify` 行。重新采样须另选空目录，并先通过 Rust-only smoke。
 
 ```text
 python -m benchmarks.model_validation.synthetic.matrix.run --mode smoke --version v5 --profile signalized_intersection --out runs/synthetic_v5_rust_smoke

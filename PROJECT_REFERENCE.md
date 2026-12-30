@@ -410,6 +410,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 [v4 预注册](benchmarks/model_validation/synthetic/v4/PLAN.md)保持 v3 的名义总量 90，把东西向和南北向输入量调整为 60/30。Rust 和 Java 的 12 个会话全部在 420 s 内清空，五组均支持预注册的控制响应方向。Rust 控制臂清空余量缩至 41.5 s。逐组数据、恢复窗含义与续跑记录见[正式报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md)。
 
+### 5.20 单信号交叉口 v5 恢复窗相位对齐（T-1221）
+
+[v5 预注册](benchmarks/model_validation/synthetic/v5/PLAN.md)只把恢复窗从 v2–v4 落在东西向红灯相位的 `(221,230]` 修正为恢复后首个东西向绿灯相位末段 `(205,220]`（与 v1 恢复窗相对位置一致），其余沿用 v4 的非对称需求 60/30、420 s 时长、t=100/200 s 控制事件、`r1..r5` 独立重复和全部门禁。Rust 与 Java 的 12 个会话全部在 420 s 内清空，恢复窗内控制臂记录到 8–9 次东西向穿越与 575/616 个出口车道样本，判定 `supported`。v1–v4 资产保持只读。详见[正式报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V5_REPORT.md)、[研究发现](research/signalized-intersection-v5-findings.md) 与 [ADR-48](reference/adr.md#adr-48)。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-48 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

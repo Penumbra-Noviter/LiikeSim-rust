@@ -1,5 +1,11 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 340（2026-12-30）—— `signalized_intersection` v5 恢复窗相位对齐（T-1221）
+
+在 v1–v4 资产只读的前提下，新增独立 v5 profile、校验器和 evaluator，复用 `networks/signalized_intersection_asymmetric.xml`（60/30）。只修订恢复窗：从 v2–v4 落在东西向红灯相位的 `(221,230]` 改为恢复后首个东西向绿灯相位（201–220 s）末段 `(205,220]`，与 v1 `(165,180]` 相对位置一致；其余 420 s、t=100/200 s 控制事件、窗口与阈值不变。核对恢复窗语义时发现 v2–v4 的恢复项仅凭红灯相位连接器溢出通过；v5 源文件指纹补齐 v5→v4→v3→v2→v1 判定脚本链。
+
+Rust-only smoke 通过（静态与行为 14/14、完整性 5/5），随后完成 12 会话 formal（Rust 2 + Java 10），所有会话期末清空、五项完整性与 26 项检查通过，`overall_verdict=supported`，离线 `--verify` 重算一致。Rust 控制臂 `(205,220]` 穿越 8 次、出口样本 575；Java 五次重复各 9 次、616 个样本；控制臂末车余量 Rust 41.5 s、Java 68.1–108.1 s。结论只适用于该非对称需求网络、冻结时序与对齐后的恢复窗，不声称两引擎数值等价或外推 highM 七项轨迹验收带。
+
 ## 批次 338（2026-12-30）—— `signalized_intersection` v3 高需求 formal（T-1219）
 
 在 v1/v2 资产只读的前提下，新增独立高需求网络 `networks/signalized_intersection_high_demand.xml`，仅将两个进口 `carInput.volume` 从 30 提高到 45。新增 v3 profile、校验器、evaluator、ADR-46 和矩阵版本标识，沿用 v2 的 420 s 时长、t=100/200 s `setPhaseState` 事件、双控制前窗口、`r1..r5` Java 重复、`require_empty` 和全部结构/控制方向门禁。
