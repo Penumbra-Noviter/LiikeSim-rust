@@ -436,6 +436,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 按 [ADR-51](reference/adr.md#adr-51)（既有协议 `setLaneOpen` 独立 ADR；Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/ramp_control/PREREGISTRATION.md)、观察器 `examples/vsl_ramp_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/ramp_control/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（66101..66105/76101..76105）、三臂（`fixed108`/`shared_vsl`/`ramp_gate`）共 60 格；开环 120 s 窗口内 `ramp_gate` 臂经既有 `setLaneOpen` 对匝道入口 `(5,1)` 执行 4 个「关 27 s / 开 3 s」周期，不写 RSU/共享车型表。**判定 `no_engineering_benefit`**：闸门臂相对恒 108 四场全部 `no_gain`（成本均值 −0.22% 至 +0.66%，最大出口损失 0.49%）；相对共享主比较三场 `ramp_better`、`rapid_fall` `inconclusive`，三场优势来自共享 VSL 成本增加而非闸门臂优于恒 108。闸门动作可测（动作窗 4 窗关闭 1,080 tick、ramp 入网 33.6–46.0→8.0 辆/格、控制区均速 28.8–39.6→33.9–71.2 km/h），但 ramp 入口等待增加与主路等待减少几乎相抵。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。VSL 与匝道协同控制仍未启动（路线图要求第 2/3 项各自单独验证有收益后再考虑；第 2 项分路段与第 3 项匝道均判 `no_engineering_benefit`）。
 
+### 5.26 0.5.0 控制研究收尾结论（2026-12-30，零仿真）
+
+按 [0.5.0 控制研究收尾结论](research/control-research-0.5.0-conclusion-2026-12-30.md)（T-1238，零新仿真/Java/训练）：三个阶段均未形成可重复稳定工程收益，已有权限归档审计 63 组无窄正区域；第三阶段第 4 项 VSL 与匝道协同控制因第 2/3 项均 `no_engineering_benefit`、前置条件未满足而**不启动并随 0.5.0 收尾关闭**；T-1058 保持暂停（RL 恢复 6 条条件仅总成本定义满足）；TD-356/TD-357 维持候选且前置不成立。重启约束（新 ADR/用户批准、一次一种机制、Rust `ideal`、默认/G1 不变、独立未见样本、成本 CI 下界 >1%、逐场出口 ≤2%、可测响应、决策时仅用已知状态、协同须 VSL 与匝道各先有独立可用收益）记录于该结论；未改 `src/`、默认标定、`LS_*`、协议或默认路径。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39 全文在 `reference/adr-25-39.md`（2026-12-30 体量分卷）；ADR-40–ADR-51 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

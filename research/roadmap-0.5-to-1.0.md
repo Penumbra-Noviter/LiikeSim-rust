@@ -8,7 +8,7 @@
 
 | 阶段 | 起点已有证据 | 下一次检查要回答的问题 |
 |---|---|---|
-| 0.5.0 控制研究 | [动态响应 v2](../benchmarks/vsl/dynamic_response/v2/REPORT.md)与[持续拥堵对拍](../benchmarks/vsl/congestion/flow120/REPORT.md)确认了特定条件下的响应方向 | 形成和消散时能否测到干预效果？决策时能否识别降低总成本的机会？ |
+| 0.5.0 控制研究（已收尾） | [动态响应 v2](../benchmarks/vsl/dynamic_response/v2/REPORT.md)与[持续拥堵对拍](../benchmarks/vsl/congestion/flow120/REPORT.md)确认了特定条件下的响应方向 | 形成和消散时能否测到干预效果？决策时能否识别降低总成本的机会？ |
 | 0.6.0 实验平台 | [研究包](../scripts/research_usage.md)可运行和复核归档，GUI 已有编辑、运行与结果分析入口 | 能否从两次实验的指标差异定位到同一时刻、同一路段的交通状态？ |
 | 0.7.0 多路网 | [两张主路网](../networks/README.md)均涉及高速合流。[第二路网 v4](../benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)支持固定限速响应方向和排序一致 | 引入不同交通机理后，哪些结论仍有独立证据？ |
 | 1.0.0 稳定交付 | 已有[协议实现](../wiki/socket-api.md)、确定性基线和独立发行包 | 离开开发目录后，使用者能否完成实验并核查结论和限制？ |
@@ -60,6 +60,8 @@
 | 4 | VSL 与匝道协同控制 | 联合决策较各单独控制方式的增量收益 |
 
 2026-12-30：逐车 VSL 已按 [ADR-43](../reference/adr.md#adr-43) 完成 Rust `ideal` 确认矩阵（T-1235，4 场景 × 5 新配对种子 × 3 臂），判定 `no_engineering_benefit`（逐车四场 `no_gain`，相对共享的增量四场 `inconclusive`），详见[报告](../benchmarks/vsl/per_vehicle_vsl/REPORT.md)。分路段差异化限速已按 [ADR-50](../reference/adr.md#adr-50)（`setLaneSpeedLimit` 独立 ADR）完成 Rust `ideal` 确认矩阵（T-1236，4 场景 × 5 新配对种子 × 3 臂），判定 `no_engineering_benefit`（分路段四场 `no_gain`；相对共享三场 `segment_better`、`multi_cycle` `inconclusive`，优势来自共享 VSL 成本增加而非分路段优于恒 108），详见[报告](../benchmarks/vsl/segment_vsl/REPORT.md)；只读可行性评估见 [segment-vsl-feasibility-2026-12-30.md](segment-vsl-feasibility-2026-12-30.md)。匝道流量控制已按 [ADR-51](../reference/adr.md#adr-51)（既有 `setLaneOpen` 独立 ADR）完成 Rust `ideal` 确认矩阵（T-1237，4 场景 × 5 新配对种子 × 3 臂），判定 `no_engineering_benefit`（闸门四场 `no_gain`；相对共享三场 `ramp_better`、`rapid_fall` `inconclusive`，优势来自共享 VSL 成本增加而非闸门优于恒 108），详见[报告](../benchmarks/vsl/ramp_control/REPORT.md)；只读可行性评估见 [ramp-control-feasibility-2026-12-30.md](ramp-control-feasibility-2026-12-30.md)。VSL 与匝道协同控制按本表条件仍未启动（第 2/3 项均未显示单独收益）；其余扩展权限机制仍需独立 ADR 与用户批准。
+
+2026-12-30 收尾：0.5.0 控制研究按[收尾结论](control-research-0.5.0-conclusion-2026-12-30.md)关闭——三阶段均未得到可重复的稳定工程收益，已有权限审计 63 组无窄正区域；第三阶段第 4 项 VSL 与匝道协同控制因第 2/3 项均无单独收益、前置条件未满足而**不启动并随 0.5.0 关闭**；T-1058 保持暂停（恢复 6 条条件仅总成本定义满足），TD-356/TD-357 维持候选且前置不成立。未来重启控制研究或协同控制须按该结论的记录约束另立 ADR、由用户批准并重新预注册。
 
 ### 恢复强化学习的条件
 

@@ -23,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 348 | T-1238 | [0.5.0 控制研究收尾结论与第三阶段协同控制关闭（零仿真）](research/control-research-0.5.0-conclusion-2026-12-30.md) | — |
 | 347 | T-1237 | [匝道流量控制确认矩阵（ADR-51，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/ramp_control/REPORT.md) | — |
 | 346 | T-1236 | [分路段差异化限速确认矩阵（ADR-50，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/segment_vsl/REPORT.md) | — |
 | 345 | T-1235 | [逐车 VSL 确认矩阵（ADR-43，Rust ideal，60 格，no_engineering_benefit）](benchmarks/vsl/per_vehicle_vsl/REPORT.md) | — |
