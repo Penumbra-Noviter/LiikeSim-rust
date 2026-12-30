@@ -414,9 +414,13 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 [v5 预注册](benchmarks/model_validation/synthetic/v5/PLAN.md)只把恢复窗从 v2–v4 落在东西向红灯相位的 `(221,230]` 修正为恢复后首个东西向绿灯相位末段 `(205,220]`（与 v1 恢复窗相对位置一致），其余沿用 v4 的非对称需求 60/30、420 s 时长、t=100/200 s 控制事件、`r1..r5` 独立重复和全部门禁。Rust 与 Java 的 12 个会话全部在 420 s 内清空，恢复窗内控制臂记录到 8–9 次东西向穿越与 575/616 个出口车道样本，判定 `supported`。v1–v4 资产保持只读。详见[正式报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V5_REPORT.md)、[研究发现](research/signalized-intersection-v5-findings.md) 与 [ADR-48](reference/adr.md#adr-48)。
 
+### 5.21 TD-346/347 独立新版 v6/v7 预注册与 Rust-only smoke
+
+[剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)给出 TD-346/347 的新版设计：`synthetic/v6`（多入口高速）补充 `pre/zone` 窗内逐 edge/lane/origin/OD 分组观测、全臂统一 40 km/h 参考超限比、车辆 zone/停止摘要，并把 Java `r1..r5` 改为独立进程组级判定（中位差、精确 5 vs 5 置换、构成标准化等）；`synthetic/v7`（双路口走廊）把相位观测延到 360 s，逐周期记录可放行/晚到/未放行分类与穿越归属，恢复判定改为 Cycle 5–7 并纳入 `offset10`。v1–v5 资产保持只读；两个新 profile 已通过 Rust-only smoke 与离线 `--verify`（完整性 5/5、静态/Rust 行为全过），正式 Java 矩阵另行授权。命令与判定见 [v6 计划](benchmarks/model_validation/synthetic/v6/PLAN.md)、[v7 计划](benchmarks/model_validation/synthetic/v7/PLAN.md) 与 [ADR-49](reference/adr.md#adr-49)。
+
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-48 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-49 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -452,6 +456,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-46](reference/adr.md#adr-46) | `signalized_intersection` v3 提高双向需求强度（T-1219） |
 | [ADR-47](reference/adr.md#adr-47) | `signalized_intersection` v4 固定总量下改变需求分配（T-1220） |
 | [ADR-48](reference/adr.md#adr-48) | `signalized_intersection` v5 将恢复窗对齐到恢复后首个东西向绿灯相位（T-1221） |
+| [ADR-49](reference/adr.md#adr-49) | TD-346/347 独立新版 v6/v7 预注册：多入口分组观测与双路口逐周期恢复判定（2026-12-30） |
 | [ADR-39](reference/adr.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | [ADR-33](reference/adr.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

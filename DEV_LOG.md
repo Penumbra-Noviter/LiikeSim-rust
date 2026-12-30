@@ -1,5 +1,14 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 343（2026-12-30）—— TD-346/347 新版 v6/v7 预注册实现与 Rust-only smoke
+
+在 v1–v5 资产只读的前提下，按 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md) 与 [ADR-49](reference/adr.md#adr-49) 新增两套独立预注册、采样器与评估器；未改 `src/`、默认标定、`LS_*`、`Cargo.*` 或 G1 默认路径，未启动 Java。
+
+- **v6 多入口高速**（[计划](benchmarks/model_validation/synthetic/v6/PLAN.md)）：`tools/multi_io_validation_v6.py` 新增 `pre=[300,599]`/`zone=[900,1200]` 窗内 VSL 区逐 edge/lane/origin/OD 分组观测、全臂统一 40 km/h 参考超限比、`queue_max`、车辆 zone/停止摘要与 `zone_arrival_series`；`evaluate_matrix` 对 Java `r1..r5` 做 5 vs 5 组级判定（中位差、精确置换 p、control 内降幅、构成标准化、超限响应、控制有响应）；`decide` 自定义 invalid 优先与 inconclusive/not_supported 分支。
+- **v7 双路口走廊**（[计划](benchmarks/model_validation/synthetic/v7/PLAN.md)）：`tools/signal_corridor_validation_v7.py` 将相位观测延至 10–3600 ticks；`build_corridor_cycles` 按 `(40k,40k+40]` 周期拆出实际绿灯区间、穿越归属（绿灯内/结束后 50 ticks，否则 `red_crossings_outside_lag`）、可放行/晚到/未放行/无车分类与 `edge_visits`；恢复判定改为 Cycle 5–7 `recovery_phase/service_ok` 并纳入 `offset10`，旧恢复窗仅作 legacy 报告。
+- **矩阵 hook**：`matrix/run.py` 按 profile 调用工具自有 `run_protocol_session`/`evaluate_matrix`；`matrix/evidence.py` 增加 v6/v7 观测完整性校验；旧 v1–v5 路径与离线复核不变。研究包清单、工具文档、ADR 与测试同步更新。
+- **实测**：`runs/synthetic_v6_rust_smoke`（baseline/control 284/284/0，zone 均速 16.1075→11.6508，完整性 5/5、静态/Rust 全过、`traj_diag` 7,395,139 B 一致）与 `runs/synthetic_v7_rust_smoke`（三臂各 125/125/0，Cycle 5–7 无未放行/红灯越窗，`traj_diag` 2,772,575 B 一致）均 `--verify` 通过；`python -m unittest discover -s tests -p "test_*.py"` 409 passed（skipped 4）。正式 Java 矩阵（v6 10 会话/v7 18 会话）待用户另行授权。
+
 ## 批次 342（2026-12-30）—— 技术债折回消费 TD-348–TD-355 与 TD-346/347 开发样本诊断（T-1225–T-1232）
 
 按 `TECH_DEBT.md` 逐项核查后，消费可由现有代码与归档支撑的 8 项（TD-348–TD-355），并对 TD-346/347 用本机既有密封记录完成开发样本诊断；TD-356–TD-358 的前置条件（数值精度主张、候选策略、扩展控制权限）在现有材料中不成立，未消费。未改 `src/`、默认标定、`LS_*`、`Cargo.*` 或 G1 默认路径。

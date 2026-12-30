@@ -22,7 +22,7 @@
 
 以下诊断来自 `runs/synthetic_v1_formal/` 下各路网的 `sessions/java__{baseline,control}__r2/data.json`。原始记录仅本机保存。v1 五类总体仍为 `invalid`，下列两类各为 `inconclusive`。单路口 v2–v4 的独立结论不覆盖它们。沿用[预注册原则](benchmarks/model_validation/synthetic/v1/PLAN.md)，分别建立新版研究，保留旧输入、阈值和结论。先用开发样本诊断，再冻结观测窗、重复数和停止条件。正式 Java 矩阵另行授权。验收以独立样本、完整性、逐项判定和离线重算一致为准，允许结果仍然证据不足。
 
-2026-12-30 已用既有密封记录完成两类开发样本诊断（未重跑、未改阈值）：见 [合成矩阵 v1 失败项开发样本诊断](research/synthetic-v1-failure-diagnosis-2026-12-30.md)。下一步需另行授权新版预注册与正式 Java 矩阵。同日方案评估见 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)：建议 TD-346 新立 `synthetic/v6`（补充窗内逐路段/车道/OD 观测与组级判定）、TD-347 新立 `synthetic/v7`（逐周期可放行/晚到/相位/穿越分类），草案与待确认决策点在该文。
+2026-12-30 已用既有密封记录完成两类开发样本诊断（未重跑、未改阈值）：见 [合成矩阵 v1 失败项开发样本诊断](research/synthetic-v1-failure-diagnosis-2026-12-30.md)。同日方案评估见 [剩余技术债研究方案](research/remaining-tech-debt-plans-2026-12-30.md)：TD-346 新立 `synthetic/v6`（补充窗内逐路段/车道/OD 观测与组级判定）、TD-347 新立 `synthetic/v7`（逐周期可放行/晚到/相位/穿越分类）；用户确认后已实现两版预注册、采样器与评估器并通过 Rust-only smoke 与离线 `--verify`（见 [ADR-49](reference/adr.md#adr-49)、[v6 报告](benchmarks/model_validation/synthetic/matrix/SMOKE_V6_REPORT.md)、[v7 报告](benchmarks/model_validation/synthetic/matrix/SMOKE_V7_REPORT.md)）。正式 Java 矩阵（v6 10 会话/v7 18 会话）需另行授权。
 
 **TD-346**　限速回执成功。[采样器](tools/multi_io_validation.py)记录的限速前区域均速在基线和控制组分别为 18.73、24.34 m/s。90–120 s 窗内为 14.9278、14.1335 m/s，降幅 0.7943 m/s，未超过 1 m/s。两组干预前已有差异，单次差值无法区分交通状态波动和控制作用。
 

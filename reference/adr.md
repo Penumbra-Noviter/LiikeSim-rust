@@ -1,4 +1,24 @@
-# 决策记录（ADR-25–ADR-48）（`PROJECT_REFERENCE.md` §6 分卷）
+# 决策记录（ADR-25–ADR-49）（`PROJECT_REFERENCE.md` §6 分卷）
+
+<a id="adr-49"></a>
+
+### ADR-49：TD-346/347 独立新版 v6/v7 预注册——补分组观测与逐周期恢复判定（2026-12-30）
+
+> **状态**　冻结研究方案（Rust-only smoke 已通过，正式 Java 矩阵另行授权）。承接 [ADR-44](#adr-44) 与[剩余技术债研究方案](../research/remaining-tech-debt-plans-2026-12-30.md)。运行进度见 [v6 计划](../benchmarks/model_validation/synthetic/v6/PLAN.md) 与 [v7 计划](../benchmarks/model_validation/synthetic/v7/PLAN.md)。
+
+**背景**　v1 合成矩阵中 TD-346（多入口高速 Java r2 降幅 0.7943 m/s 未过 1 m/s）与 TD-347（双路口基线 r2 恢复窗下游穿越为 0）的诊断表明：不是控制/信号机理失效，而是 v1 缺少窗内分组观测与逐周期分类，且 Java 同编号被当作配对。v1–v5 已冻结，任何观测/判定修订须另立版本。
+
+**最小预研**　仅以本机既有 `runs/synthetic_v1_formal/` 密封记录复核原因；未启动新 Java。v6/v7 的 Rust-only smoke 以 `runs/synthetic_v6_rust_smoke`、`runs/synthetic_v7_rust_smoke` 验证完整性 5/5、静态/Rust 行为全过且离线 `--verify` 一致。
+
+**最终选择**
+1. 分设 `synthetic/v6`（`multi_entry_exit_highway`，TD-346）与 `synthetic/v7`（`signal_corridor`，TD-347），独立 profile、canonical 锚点、工具与 PLAN；v1–v5 只读，不改网络/需求/控制事件。
+2. v6：`pre=[300,599]`、`zone=[900,1200]`；`reference_limit_kmh=40` 对所有臂（含 baseline）统一计算超限；采样新增 `window_group_stats`（edge/lane/origin/OD 样本、占比、均速、超限、静止、`queue_max`、窗内到达）与 `zone_arrival_series`；Java `r1..r5` 独立进程，组级判定（中位差 >1 m/s、精确 5 vs 5 置换 `p<=0.05`、control 内 pre-zone 降幅、构成标准化稳健性、超限响应、控制有响应），`invalid/not_supported/inconclusive/supported` 语义见 PLAN。
+3. v7：相位观测延至 10–3600 ticks；按 `(40k,40k+40]` 周期记录实际绿灯区间、穿越归属（绿灯内或结束后 50 ticks）、可放行/晚到/未放行/无车分类、`red_crossings_outside_lag`；保留 v1 routes/clock/events/progression/pre-unchanged 与旧恢复窗 legacy 报告（不把 224.0 s 迁入旧窗）；恢复判定改为 Cycle 5–7 `(2001,3200]` 的 `recovery_phase/service_ok`，`offset10` 纳入恢复检查；Java `r1..r5`（18 会话），全部有恢复需求重复通过判 `supported`，部分失败或恢复需求不足判 `inconclusive`。
+4. 矩阵执行器按 profile 调用工具自有 `run_protocol_session` 与 `evaluate_matrix` hook，旧 v1–v5 路径、报告与离线复核保持不变；v6/v7 profile 的 `source_sha256_lf` 锁定新工具及复用的冻结模块。
+
+**代价与边界**　新增两套独立采样/评估器与测试；正式 Java 会话增量 v6 10 个、v7 15 个（均需另行授权）。结果只判结构与方向/恢复服务，不声称数值等价或 highM 验收带；选择 Java 重复数/门槛在冻结前已预注册，不得事后改窗或追加重复。
+
+**证伪面**　若 v6/v7 任一完整性字段缺失、来源哈希漂移、窗口/事件/阈值改变，按 invalid 或作废处理；若 v7 的 Cycle 5–7 出现 eligible 而未放行或红灯越窗穿越，如实失败；若 v6 组级/构成标准化任一不满足，如实记 inconclusive 或 not_supported，不通过追加重复挽救。
 
 <a id="adr-48"></a>
 
