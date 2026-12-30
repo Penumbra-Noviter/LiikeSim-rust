@@ -428,6 +428,10 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 按用户 2026-12-30 批准与 [ADR-43](reference/adr.md#adr-43) 的限定范围（Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/per_vehicle_vsl/PREREGISTRATION.md)、观察器 `examples/vsl_vehicle_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/per_vehicle_vsl/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（64101..64105/74101..74105）、三臂（`fixed108`/`shared_vsl`/`vehicle_vsl`）共 60 格；开环 60 km/h 120 s 脉冲，逐车臂使用 ADR-43 seam 在控制区按整秒生效且不写共享表。**判定 `no_engineering_benefit`**：逐车四场全部 `no_gain`（成本均值 −1.42% 至 −0.15%，最大出口损失 0.72%），逐车相对共享的增量四场全部 `inconclusive`（ΔC 95% 区间均跨 0）；脉冲段有效限速覆盖率由共享 0.458–0.500 提高到 0.965–0.973，但未带来成本收益。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。
 
+### 5.24 分路段差异化限速确认矩阵（ADR-50，T-1236）
+
+按用户 2026-12-30 批准与 [ADR-50](reference/adr.md#adr-50) 的限定范围（`setLaneSpeedLimit` 独立 ADR；Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练）完成[预注册](benchmarks/vsl/segment_vsl/PREREGISTRATION.md)、观察器 `examples/vsl_segment_matrix.rs` 与[确认矩阵报告](benchmarks/vsl/segment_vsl/REPORT.md)：4 个 highM 需求时间结构、5 对新配对种子（65101..65105/75101..75105）、三臂（`fixed108`/`shared_vsl`/`segment_vsl`）共 60 格；开环 60 km/h 120 s 脉冲，分路段臂经既有 `setLaneSpeedLimit` 只写路段 2 全部 3 条车道，不写 RSU/共享车型表。**判定 `no_engineering_benefit`**：分路段四场全部 `no_gain`（成本均值 −0.55% 至 0.00%，最大出口损失 0.46%）；`rapid_fall` / `multi_cycle` 与 `fixed108` 轨迹逐格相同（ΔC=0），另两场成本略高于恒 108；相对共享的主比较三场 `segment_better`、`multi_cycle` `inconclusive`，其中三场优势来自共享 VSL 增加成本而非分路段臂优于恒 108。目标路段脉冲有效覆盖 1.000（共享 0.469–0.499）。开发 36/36、确认 60/60 格通过校验，离线 `--check` 通过。
+
 ## 6. 决策记录（ADR 摘要）
 
 > **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-50 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。

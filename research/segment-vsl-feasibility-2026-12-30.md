@@ -1,6 +1,8 @@
-# 第三阶段候选二 · 分路段差异化限速只读可行性评估（待批准）
+# 第三阶段候选二 · 分路段差异化限速只读可行性评估（已实施）
 
 日期：2026-12-30。承接 [路线图](roadmap-0.5-to-1.0.md) §0.5.0 第三阶段第 2 项与 [剩余技术债研究方案](remaining-tech-debt-plans-2026-12-30.md) 的扩权候选列表（逐车 VSL 已完成并判 `no_engineering_benefit`）。本文只核对既有源码、测试与文档，**不启动仿真、Java 或训练，不改 `src/`、默认标定、`LS_*` 或协议**；机制选择与是否算“既有权限”仍需用户裁定。
+
+> 2026-12-30 后续：用户批准推进分路段差异化限速并裁定 `setLaneSpeedLimit` 走独立 ADR（[ADR-50](../../reference/adr.md#adr-50)）；已按 [预注册](../../benchmarks/vsl/segment_vsl/PREREGISTRATION.md) 完成 Rust `ideal` 确认矩阵（T-1236），判定 `no_engineering_benefit`，见[报告](../../benchmarks/vsl/segment_vsl/REPORT.md)。
 
 ## 源码事实
 

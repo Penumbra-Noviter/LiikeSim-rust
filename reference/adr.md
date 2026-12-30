@@ -24,6 +24,8 @@
 
 **批准门**　用户已批准推进分路段差异化限速并裁定 `setLaneSpeedLimit` 走独立 ADR；本轮执行 Rust `ideal` 预注册、观察器、驱动、开发样本与确认矩阵。Java 对拍、新的 `LS_*`、协议扩展、跟驰分支扩展及其他第三阶段机制仍未批准。
 
+**执行记录（2026-12-30）**　按[预注册](../benchmarks/vsl/segment_vsl/PREREGISTRATION.md)完成 4 个 highM 需求时间结构、5 对新配对种子（需求 65101..65105、交互 75101..75105）、三臂（`fixed108`/`shared_vsl`/`segment_vsl`）60 格确认矩阵与 36 格开发矩阵；分路段臂经既有 `setLaneSpeedLimit` 只写路段 2 全部 3 条车道，不写 RSU/共享车型表，每次写入回读校验。**判定 `no_engineering_benefit`**：分路段臂相对恒 108 四场全部 `no_gain`（成本均值 −0.55% 至 0.00%，最大出口损失 0.46%）；`rapid_fall` / `multi_cycle` 与 `fixed108` 轨迹逐格相同，另两场成本略高于恒 108；相对共享的主比较三场 `segment_better`、`multi_cycle` `inconclusive`（三场优势来自共享 VSL 成本增加而非分路段臂优于恒 108）。目标路段脉冲有效覆盖 1.000（共享 0.469–0.499）。开发 36/36、确认 60/60 格通过校验与 `--check`；未改 `src/`、标定、`LS_*` 或协议，未运行 Java/训练。完整结果见[报告](../benchmarks/vsl/segment_vsl/REPORT.md)。
+
 <a id="adr-49"></a>
 
 ### ADR-49：TD-346/347 独立新版 v6/v7 预注册——补分组观测与逐周期恢复判定（2026-12-30）

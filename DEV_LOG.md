@@ -1,5 +1,15 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 346（2026-12-30）—— 分路段差异化限速确认矩阵（ADR-50，T-1236）
+
+用户在本会话批准推进「分路段差异化限速」并裁定既有协议 `setLaneSpeedLimit` 走独立 ADR（ADR-50 限定范围：仅 Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练、不跑 Java）。预注册、观察器与驱动在接触 dev/确认种子前提交（`0ace7f8`、`f042294`、`a015a73`）；未新增环境开关或协议字段，G1 默认路径未改。
+
+- **预注册与实现**：[预注册](benchmarks/vsl/segment_vsl/PREREGISTRATION.md)、驱动 [run.py](benchmarks/vsl/segment_vsl/run.py)、新观察器 [vsl_segment_matrix.rs](examples/vsl_segment_matrix.rs)、单测 [test_vsl_segment_matrix.py](tests/test_vsl_segment_matrix.py)。复用 `demand_structure/profiles.py` 四个 highM 需求结构与派生网；4 场景 × 5 对新种子（65101..65105 / 75101..75105）× 3 臂（`fixed108`/`shared_vsl`/`segment_vsl`）= 60 格；开环 60 km/h 120 s 脉冲（stagger 1200、ramp_pulse 1500、rapid_fall 1800、multi_cycle 900），共享与分路段臂共用同一 plan JSON；分路段臂经 `lane_api::dispatch("setLaneSpeedLimit", ...)` 只写路段 2 全部 3 条车道 `(2,1..3)`，不写 RSU/共享表，每次写入经 `getSingleLaneInfo` 回读校验。
+- **开发样本**：3 对新种子 36 格（`runs/segment_dev/`）全部通过守恒/到达/先验 traffic/共享表不变校验，`--check` 离线重算通过；分路段臂四场 `no_gain`，机制对比 stagger `segment_better`、其余 `inconclusive`——只验观察器/驱动，不进确认统计。
+- **确认矩阵**：60 格（`runs/segment_v1/`）全部有效、无重跑/补种子，输入指纹前后一致，`--check` 通过。总判定 **`no_engineering_benefit`**：分路段臂 vs 恒 108 四场全 `no_gain`（gain% 均值 −0.55% 至 0.00%，最大出口损失 0.46%）；`rapid_fall` / `multi_cycle` 与 `fixed108` 逐项相同（ΔC=0，脉冲目标均速 24.9–27.4 km/h、超限 0，60 km/h 自由流封顶未改任何车辆速度）；`stagger`/`ramp_pulse` 成本略高于恒 108。相对共享主比较：stagger ΔC −11,245.3 [−21,677.8,−812.8]、ramp_pulse −7,199.2 [−14,250.5,−148.0]、rapid_fall −7,959.9 [−12,935.0,−2,984.7]（均 `segment_better`），multi_cycle −7,024.1 [−25,287.6,+11,239.4]（`inconclusive`）；三场 `segment_better` 源于共享臂成本增加而非分路段臂优于恒 108。目标路段脉冲有效覆盖 1.000，共享 0.469–0.499。报告见 [REPORT.md](benchmarks/vsl/segment_vsl/REPORT.md)。
+- **边界**：结论只适用于 4 个 highM 需求结构、5 对新种子、该开环 120 s 60 km/h 脉冲规则、目标路段 2 全车道与默认 `LS_FOLLOW_LANE_CAP` 关闭的 Rust `ideal` 语义（仅自由流分支生效）；不外推到其他目标/规则、闭环策略、跟驰分支、无线模式、Java 或长期 `LS_*`。
+- **验证**：`python -m unittest discover -s tests -p "test_*.py"` **426 passed（skipped 4）**（新增 6 项分路段矩阵单测）；`doc_sync --check`/`doc_standards_check`/`pool_cleanup_check` 通过；`cargo build --release --locked --example vsl_segment_matrix` 与示例测试通过；未运行 Java、RL 训练或发布。
+
 ## 批次 345（2026-12-30）—— 逐车 VSL 确认矩阵（ADR-43，T-1235）
 
 用户在本会话选择推进「逐车 VSL 确认矩阵」（ADR-43 限定范围：仅 Rust `ideal`、不改 `src/`/标定/`LS_*`/协议/训练、不跑 Java）。预注册、观察器与驱动在接触确认种子前提交（`02cd742`）；未新增环境开关或协议字段，G1 默认路径未改。

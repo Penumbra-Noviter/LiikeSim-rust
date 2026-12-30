@@ -7,6 +7,8 @@
 > 2026-12-30 后续零仿真进展：[TD-358 现有权限收益机会审计](../benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md)复核 63 组 0 窄正区域并关闭 TD-358（停止同权限网格，扩权需另立 ADR）；[TD-357 偏差量级预分析](../benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md)完成但无候选策略，TD-357/TD-356 仍为候选。
 >
 > 2026-12-30 后续扩展权限进展：用户批准推进逐车 VSL 确认矩阵（ADR-43 限定范围，T-1235），已完成 [Rust ideal 确认矩阵](../benchmarks/vsl/per_vehicle_vsl/REPORT.md)，判定 `no_engineering_benefit`；其他第三阶段机制未启动。
+>
+> 2026-12-30 后续扩展权限进展二：用户批准推进分路段差异化限速并裁定 `setLaneSpeedLimit` 走独立 ADR（ADR-50，T-1236），已完成 [Rust ideal 确认矩阵](../benchmarks/vsl/segment_vsl/REPORT.md)，判定 `no_engineering_benefit`；其余第三阶段机制未启动。
 
 ## 结论速览
 
