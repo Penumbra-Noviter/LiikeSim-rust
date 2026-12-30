@@ -322,6 +322,19 @@ def run_protocol_session(
     }
 
 
+def _assemble_group_repeat_checks(
+    shared_checks: Mapping[str, Any] | None, label_checks: Mapping[str, Any] | None,
+    labels: Sequence[str],
+) -> dict[str, dict[str, bool]]:
+    """Merge tool-level checks (static/rust) into every Java repeat record."""
+    shared = dict(shared_checks or {})
+    per_label = label_checks or {}
+    return {
+        str(label): {**shared, **dict(per_label.get(label) or {})}
+        for label in labels
+    }
+
+
 def _evaluate_tool(name: str, profile: Mapping[str, Any], static: dict[str, Any], traj: dict[str, Any],
                    rust_raw: Mapping[str, dict[str, Any]], java_raw: Mapping[str, dict[str, Any]] | None) -> dict[str, bool]:
     tool = ev.load_tool(profile)
@@ -402,12 +415,15 @@ def _process_profiles(
                     matrix_result = tool.evaluate_matrix(profile, static, traj_eval, rust_raw, java_by_label)
                 except (KeyError, TypeError, ValueError):
                     matrix_result = {}
-                group_checks = matrix_result.get("repeat_checks") or {}
+                merged = _assemble_group_repeat_checks(
+                    matrix_result.get("checks"), matrix_result.get("repeat_checks"),
+                    profile["runs"]["java_repeats"],
+                )
                 for label in profile["runs"]["java_repeats"]:
                     ic_r = ev.evaluate_integrity(profile, plan=plan, session_states=states, session_records=records,
                                                  extra_sessions=extra, traj_state=traj_state, traj_record=traj_rec,
                                                  inputs_ok=inputs_ok, repeat_filter=label)
-                    ch_r = dict(group_checks.get(label) or {})
+                    ch_r = merged[label]
                     repeat_records[label] = {**ch_r, **ic_r}
                     for k, v in ch_r.items():
                         all_ch[k] = all_ch.get(k, True) and bool(v)

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import TestCase
 
+from benchmarks.model_validation.synthetic.matrix import run as matrix
 from benchmarks.model_validation.synthetic.v6 import check as v6_check
 from tools import multi_io_validation_v6 as v6
 
@@ -36,6 +37,19 @@ def _raw(*, pre: float = 20.0, zone: float = 15.0, over: float = 0.4,
 
 
 class TestSyntheticV6(TestCase):
+    def test_group_repeat_checks_include_shared_rust_and_static_checks(self) -> None:
+        merged = matrix._assemble_group_repeat_checks(
+            {"static": True, "rust_control_zone_speed_drops": True, "java_group_direction": False},
+            {"r1": {"java_group_direction": True}},
+            ["r1", "r2"],
+        )
+        self.assertEqual(merged["r1"], {
+            "static": True, "rust_control_zone_speed_drops": True, "java_group_direction": True,
+        })
+        self.assertEqual(merged["r2"], {
+            "static": True, "rust_control_zone_speed_drops": True, "java_group_direction": False,
+        })
+
     def test_profile_and_frozen_hashes(self) -> None:
         profile = v6_check.load_profile("multi_entry_exit_highway")
         self.assertEqual(profile["status"], "preregistered-not-run")
