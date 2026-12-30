@@ -261,23 +261,24 @@ def load_or_run_sealed(cell_dir: Path, identity: Mapping[str, Any], runner: Call
             raise MatrixError(f"单元目录已存在，拒绝覆盖: {cell_dir}")
         if fail_path.is_file():
             return None, "damaged" if seal_path.exists() else "failed"
-        if not (data_path.is_file() and seal_path.is_file()):
-            if resume and not verify_only:
-                # 进程中断可能留下已创建但未密封的目录；保留现场后重新执行该单元。
-                backup = cell_dir.with_name(cell_dir.name + ".interrupted")
-                suffix = 2
-                while backup.exists():
-                    backup = cell_dir.with_name(f"{cell_dir.name}.interrupted-{suffix}")
-                    suffix += 1
-                cell_dir.rename(backup)
-            else:
+        # 写封签是最后一步。已有封签却丢失数据属于损坏，不能当作中断重跑。
+        if seal_path.exists():
+            actual_sha = file_sha256(data_path)
+            if not actual_sha or not seal_path.is_file() or actual_sha.encode("ascii") != seal_path.read_bytes().strip():
                 return None, "damaged"
-        actual_sha = file_sha256(data_path)
-        if cell_dir.exists() and (not actual_sha or actual_sha != seal_path.read_text(encoding="ascii").strip()):
-            return None, "damaged"
-        if cell_dir.exists():
             record = read_json(data_path)
             return (record, "ok") if record.get("identity") == dict(identity) else (None, "identity_mismatch")
+        if verify_only:
+            return None, "damaged"
+        # sessions/ 必须与计划精确匹配。会话和 traj_repro 的中断现场都放在 profile 根目录。
+        parent = cell_dir.parent
+        backup_root = parent.parent if parent.name == "sessions" else parent
+        backup = backup_root / f"{cell_dir.name}.interrupted"
+        suffix = 2
+        while backup.exists():
+            backup = backup_root / f"{cell_dir.name}.interrupted-{suffix}"
+            suffix += 1
+        cell_dir.rename(backup)
     if verify_only:
         return None, "missing"
     cell_dir.mkdir(parents=True, exist_ok=False)

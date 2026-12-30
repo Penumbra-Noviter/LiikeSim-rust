@@ -17,6 +17,7 @@
 - `inventory.json` / `REPORT.md`：紧凑结果清单与 Markdown 报告。
 - `<profile>/traj_repro/{data.json,sha256.txt}`：`traj_diag` 两次复现密封记录。
 - `<profile>/sessions/<key>/{data.json,sha256.txt,server.log,work/}`：单次协议会话密封记录，含 `start_attempts`、`start_replies`、`tick_stats`、`event_receipts`、`vehicle_ledger` 与原始 `run` 载荷。`server.log` 与 `work/` 隔离在会话目录内，避免污染仓库根。
+- `<profile>/<key>.interrupted/` 与 `<profile>/traj_repro.interrupted/` 保留续跑前的未密封现场，重名时依次追加 `-2`、`-3`。复核仍拒绝 `sessions/` 下的任何计划外目录，包括同名备份。旧归档如有此类目录，先核对确为中断现场，再移至该 profile 根目录的空闲名称，保留已有封签与失败记录。
 
 ## 完整性与失败语义
 
@@ -26,7 +27,7 @@
   3. `observation_coverage`：非空、哨兵正常、时间单调且误差 ≤ `time_tolerance_s`、期末在网为 0、VSL 区整段有样本、分窗完整、`signal_observations` 覆盖精确 `(tick, traffic_light_id)` 网格。
   4. `event_receipts`：每条事件与 `arms.<arm>.events` 逐项一致且回复成功；无事件臂不得出现控制回执。
   5. `vehicle_ledger`：由逐车账本独立重算 `entered/exited/present_end/origins/exits/od`，要求无非法末边、全部注册 OD 命中、边际严格闭合。
-- `reruns=0`：已落盘的 `failure.json` 在 `--resume` 下**不会**静默重跑；已密封通过的单元直接复用，进程中断留下的未密封目录会改名保留现场后重跑，缺少最终 `manifest.json` 时凭 `inputs.json` 直接续跑。
+- `reruns=0`：已落盘的 `failure.json` 在 `--resume` 下**不会**静默重跑。已密封通过的单元直接复用，已有封签却缺数据或摘要不符的单元按损坏处理。进程中断留下的未密封目录会改名保留现场后重跑，缺少最终 `manifest.json` 时凭 `inputs.json` 直接续跑。
 - 拒绝覆盖非空输出目录（exit 2）；若不传 `--confirm-formal` 调 `formal` 直接 exit 2。
 
 ## 边界

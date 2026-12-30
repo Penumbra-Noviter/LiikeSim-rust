@@ -501,11 +501,92 @@ class TestSyntheticMatrix(TestCase):
                     exe=exe, traj_exe=traj, resume=True, session_runner=resumed,
                 ), 0)
                 self.assertEqual(resumed_calls, ["rust__control__default"])
-                self.assertTrue((out / "multi_entry_exit_highway" / "sessions" /
-                                 "rust__control__default.interrupted").is_dir())
                 manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
                 self.assertEqual(manifest["mode"], "smoke")
                 self.assertTrue(manifest["all_ok"])
+                ok, detail = matrix.verify_matrix_dir(out)
+                self.assertTrue(ok, detail)
+                self.assertTrue((out / "multi_entry_exit_highway" / "rust__control__default.interrupted").is_dir())
+
+    def test_resume_preserves_unsealed_trajectory_but_never_replaces_a_seal(self) -> None:
+        with TemporaryDirectory() as tmp:
+            cell = Path(tmp) / "traj_repro"
+            cell.mkdir()
+            data = cell / "data.json"
+            data.write_bytes(b"partial")
+            calls: list[Path] = []
+
+            def run(directory: Path) -> dict[str, bool]:
+                calls.append(directory)
+                return {"ok": True}
+
+            _, state = evidence.load_or_run_sealed(cell, {}, run, resume=False, verify_only=True)
+            self.assertEqual(state, "damaged")
+            self.assertEqual(data.read_bytes(), b"partial")
+            self.assertEqual(calls, [])
+            _, state = evidence.load_or_run_sealed(cell, {}, run, resume=True, verify_only=False)
+            self.assertEqual(state, "ok")
+            self.assertEqual((cell.with_name("traj_repro.interrupted") / "data.json").read_bytes(), b"partial")
+            seal_path = cell / "sha256.txt"
+            seal = seal_path.read_bytes()
+            seal_path.write_bytes(b"\xff")
+            _, state = evidence.load_or_run_sealed(cell, {}, run, resume=True, verify_only=False)
+            self.assertEqual(state, "damaged")
+            self.assertEqual(seal_path.read_bytes(), b"\xff")
+            seal_path.write_bytes(seal)
+            data.rename(cell / "missing-data")
+            _, state = evidence.load_or_run_sealed(cell, {}, run, resume=True, verify_only=False)
+            self.assertEqual(state, "damaged")
+            self.assertEqual(calls, [cell])
+            self.assertEqual(seal_path.read_bytes(), seal)
+
+    def test_repeated_interruptions_preserve_attempts_and_reject_extra_sessions(self) -> None:
+        key = "java__control__r3"
+        calls: list[str] = []
+
+        def run(profile: dict[str, Any], spec: dict[str, Any], **kw: Any) -> dict[str, Any]:
+            calls.append(spec["key"])
+            attempt = calls.count(key)
+            if spec["key"] == key and attempt <= 2:
+                (kw["session_dir"] / "server.log").write_text(str(attempt), encoding="utf-8")
+                raise KeyboardInterrupt()
+            return _fake_session_factory()(profile, spec, **kw)
+
+        with TemporaryDirectory() as tmp, unittest_patch_traj():
+            base = Path(tmp)
+            exe, traj, jar, java = self._fake_bins(base)
+            out = base / "formal"
+            profile_dir = out / "multi_entry_exit_highway"
+            sessions = profile_dir / "sessions"
+
+            def execute(*, resume: bool) -> int:
+                return matrix.execute_matrix(
+                    mode="formal", out_dir=out, profiles=[profile_dir.name], confirm_formal=True,
+                    exe=exe, traj_exe=traj, jar=jar, java=java, session_runner=run, resume=resume,
+                )
+
+            with self.assertRaises(KeyboardInterrupt):
+                execute(resume=False)
+            sealed = {p: p.read_bytes() for p in sessions.glob("*/sha256.txt")}
+            self.assertEqual(len(sealed), 7)
+            with self.assertRaises(KeyboardInterrupt):
+                execute(resume=True)
+            self.assertFalse((out / "manifest.json").exists())
+            self.assertEqual(execute(resume=True), 0)
+            self.assertEqual(calls[7:], [key, key, key])
+            self.assertEqual({p: p.read_bytes() for p in sealed}, sealed)
+            for suffix, expected in (("", "1"), ("-2", "2")):
+                log = profile_dir / f"{key}.interrupted{suffix}" / "server.log"
+                self.assertEqual(log.read_text(encoding="utf-8"), expected)
+            ok, detail = matrix.verify_matrix_dir(out)
+            self.assertTrue(ok, detail)
+            self.assertEqual(detail["overall_verdict"], "supported")
+
+            # 即使名称与备份相同，计划外的会话目录仍必须被拒绝。
+            (sessions / f"{key}.interrupted").mkdir()
+            ok, detail = matrix.verify_matrix_dir(out)
+            self.assertFalse(ok)
+            self.assertFalse(detail["integrity_match"])
 
 
 def unittest_patch_traj() -> Any:

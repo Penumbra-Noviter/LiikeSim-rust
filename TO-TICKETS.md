@@ -24,6 +24,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 341 | T-1222 | [合成矩阵中断现场移出会话目录，验证连续中断、恢复与独立复核（TD-345）](tests/test_synthetic_matrix.py) | — |
 | 339 | T-1220 | [单信号交叉口 v4 非对称需求预注册、Rust 预研与正式矩阵（supported）](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 57f2f16 |
 | 337 | T-1218 | [`signalized_intersection` v2 预注册、Rust-only 预研与 formal 矩阵（supported）](benchmarks/model_validation/synthetic/v2/PLAN.md) | — |
 | 338 | T-1219 | [`signalized_intersection` v3 高需求预注册、Rust-only smoke 与 formal 矩阵（supported）](benchmarks/model_validation/synthetic/v3/PLAN.md) | — |
