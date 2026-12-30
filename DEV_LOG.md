@@ -1,5 +1,28 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 350（2026-12-31）—— 全库架构审查 9 候选按强度逐个消费（T-1242–T-1249）
+
+基线 `6934b8d`（工作树干净）。用户指令：审校全库架构、给出优化候选、按强度顺序逐个优化直到清空（全自动）。三路只读勘察（Rust 核心/协议、GUI、Python 实验工具）+ 主会话独立核对；9 票逐一 commit，未改默认仿真路径、G1、`LS_*`、协议响应文本、冻结预注册与归档证据。
+
+- **T-1242（`79e2293`，GUI）**：场景目录收归 `scenario` 严格校验单一 owner。`experiment` 删除第二份 `include_str!` + 裸 `Value` 读取（只校验 id、原样嵌入 plan），改走 `scenario::load_catalog_or_embedded()` / `ScenarioRow::to_json()`；磁盘目录非法时 `validate`/`plan_json` 明确报错，不再静默退化。新增计划场景对象与目录行逐字段一致测试。
+- **T-1243（`f01ee8f`，Rust+GUI）**：路网文本与 Base64 编解码单一 owner。`network::decode_network_text` 统一 BOM/明文/base64 嗅探（容忍内部换行），`parse_network_text` 与 `NetworkDoc::from_text` 共用；`network::base64_util` 公开 `encode`/`decode`/`decode_strict`，GUI `netfile` 删除第二份 Base64 表（加密/解密保留严格解码的源码事实）。同文件此前「编辑器能打开、仿真跑不了」的带换行包装行为差消失；G1 输入为明文，逐字节不变。
+- **T-1244（`c8296ba`，Rust 协议）**：`signal_api`/`road_api` 的属性白名单与投影改为同一声明表（名字 + 投影闭包），白名单从表派生；未知键不再可能命中「白名单有、投影漏」的静默 `null`/`{}` 分支。响应文本逐字不变（signal 39 / road 49 测试绿）。
+- **T-1245（`dff44c5`，回合生命周期）**：结果族导出收成 `ServerState::dispatch_result` 唯一出口（内部仍走 `result_api::dispatch`，目录为构造期注入），删除 `with_recorder_dir`；协议层不再同时知道 `ServerState` 与 `result_api`。新增落盘目录注入与未认领返回 `None` 的行为测试。
+- **T-1246（`e93aba9`，GUI）**：新增 `gui/src/geom.rs`（`length_lossy`/`length_strict`/`point_at`/`distance_to`），`render`/`inspect`/`replay`/`road_editor` 四份折线算术改为委托；四份实现在 `NaN`/退化段/单点上的语义差消除。GUI 475 tests。
+- **T-1247（`f5a5e49`，实验基础设施）**：`sealed_matrix` 新增 `sealed_single`（单次封签、`reruns=0`、`resume`/`verify_only`/中断现场备份），封签读写统一为「写带换行、读 strip、字节比较」；`synthetic/matrix/evidence.py` 的 `load_or_run_sealed` 改为适配器（只保留 `sessions/` 布局与 `MatrixError` 类型），删除其第二套封签与未用 `write_new_json`。归档 `runs/synthetic_v1_formal` / `synthetic_v7_formal` 的 `--verify` 通过；新增 3 项 `sealed_single` 测试。
+- **T-1248（`9c463b0`，统计契约）**：新增 `gui/src/stats.rs`，t 临界值表与 `benchmarks/vsl/repeat_stats.py::_T975` 逐项一致（含 40/60/120 档），`compare` 删除 15 点粗表（df=60 旧值 2.02133 → 2.000）；新增 Python 只读互校测试 `tests/test_stats_contract.py`：四份冻结驱动的内联表必须是共享表子集，共享表与 `analysis._t_critical_95` 精确解在 df<120 偏差 ≤3.5e-3、df≥120 ≤2e-2（正式判定仍以精确解为准）。
+- **T-1249（`7e8b8ef`，结果分析）**：`CycleAnalytics::cycle_bounds` 收成补零桶与真实指标桶共用的单一迭代器，删除两份 `i < time; i += cycle` 循环；新增边界测试（time=25/cycle=10 ⇒ 末桶 `[20,30)`）。修正时恢复既有测试的 `#[test]` 标记（`gate --full` 的 `test_names` 段抓出，教训：插入测试时勿吞掉相邻属性）。
+
+**放弃/不立项（证据与理由）**：
+- 三份新 VSL 驱动的 `_matrix`/`_stats` 成片重复：`runs/per_vehicle_v1/inputs.json`、`runs/segment_v1/inputs.json`、`runs/ramp_v1/inputs.json` 记录 `run.py` 自身 SHA-256，抽公共模块即破坏归档 `--check`；三文件保持字节冻结，未来新驱动用 `sealed_matrix`/`task_executor`。
+- `network_edit` ADR-20 阶段 5 残余（16 族一行 CRUD 包装、`from_doc` 清单、`static_car_routes` 内存镜像）：当前无新增表族计划，宏生成公共 CRUD 的改动面与公共 API 风险高于收益；保留 ADR-20 分期。
+- GUI `archive_probe`/面板 typed IO/`ViewState` 封装：需跨 3–5 个模块改测量或搬 UI 测试，收益未证；本轮不做。
+- `gate` 段表/§4/pre-commit 单源：`DOCUMENTATION_STANDARDS` §2.7 要求新增独立 checker 先有实测失败案例并经用户批准，当前无失败案例；保持现状。
+- 协议 test-only `ProtocolContract` 清单：与外部 211 断言/7 语料重复且会复制 golden；不立项。
+- `signal` 表级 `&BTreeMap` 读面、`third_point` 三份：前者已有语义迭代器且强度不足；后者三处锚定不同源码语义（`computeIntersection` 中点兜底 vs `getIntersection` 返回 `None`），不强行合并。
+
+**验证**：`python tools/gate.py --full --jobs 4` **15/15 PASS**（Rust 1178 passed / 1 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 55）；GUI `cargo test` 475 passed + 2 main；Python `unittest` 439 passed（skipped 4）；归档 synthetic matrix v1/v7 `--verify` 通过。
+
 ## 批次 349（2026-12-30）—— GUI 人工走查发现修复（T-1239–T-1241）
 
 按 2026-12-30 GUI 人工走查记录与用户指示修复 W1/W2/W3；仅改 GUI crate（`gui/src/experiment.rs`、`gui/src/experiment/tests.rs`、`gui/src/road_editor.rs`、`gui/src/road_editor/ui.rs`），未改 `src/`、默认仿真路径、G1、协议、`LS_*`、场景目录或基准资产。

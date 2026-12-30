@@ -12,14 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1242 | 场景目录单一 owner：experiment 复用 scenario 的严格校验目录 | 🔄 进行中 | 架构审查 2026-12-30 | GUI 架构 |
-| T-1243 | 路网文本/Base64 编解码单一 owner（含 GUI 加密解密对话框） | 🔄 进行中 | 架构审查 2026-12-30 | Rust/GUI 架构 |
-| T-1244 | 属性白名单与投影单一声明（signal/road/nmv/legacy BSM） | 🔄 进行中 | 架构审查 2026-12-30 | 协议架构 |
-| T-1245 | 结果导出单门：协议结果族经 SimRound/ServerState 唯一出口 | 🔄 进行中 | 架构审查 2026-12-30 | 回合生命周期 |
-| T-1246 | GUI 折线几何单一 owner（length/distance/point_at） | 🔄 进行中 | 架构审查 2026-12-30 | GUI 架构 |
-| T-1247 | synthetic matrix 封签生命周期复用 sealed_matrix | 🔄 进行中 | 架构审查 2026-12-30 | 实验基础设施 |
-| T-1248 | 统计契约：GUI t 临界值对齐与三份实现互校 | 🔄 进行中 | 架构审查 2026-12-30 | 实验分析契约 |
-| T-1249 | result_stats 周期桶边界单一迭代器（补零桶与指标桶同源） | 🔄 进行中 | 架构审查 2026-12-30 | 结果分析 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -31,6 +23,14 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 350 | T-1249 | [result_stats 周期桶边界单一迭代器（补零桶与指标桶同源）](src/result_stats.rs) | 7e8b8ef |
+| 350 | T-1248 | [统计契约：GUI t 临界值对齐共享表并新增互校测试](gui/src/stats.rs) | 9c463b0 |
+| 350 | T-1247 | [synthetic matrix 封签生命周期复用 sealed_matrix](benchmarks/model_validation/synthetic/matrix/evidence.py) | f5a5e49 |
+| 350 | T-1246 | [GUI 折线几何收进 geom 单一实现](gui/src/geom.rs) | e93aba9 |
+| 350 | T-1245 | [结果族导出经 ServerState 唯一出口](src/server_state.rs) | dff44c5 |
+| 350 | T-1244 | [信号/路段属性白名单与投影同表派生](src/signal_api.rs) | c8296ba |
+| 350 | T-1243 | [路网文本与 Base64 编解码单一 owner](src/network.rs) | f01ee8f |
+| 350 | T-1242 | [场景目录由 scenario 严格校验单一 owner](gui/src/scenario.rs) | 79e2293 |
 | 349 | T-1241 | [GUI 保存预览与面板明示规范 XML 全量重写口径（W3，用户定口径 a）](research/gui-manual-walkthrough-2026-12-30.md#w3-保存前差异预览只列字段语义差异落盘会重排并归一化全文件) | 1bb69fa |
 | 349 | T-1240 | [GUI 场景模式禁用被忽略的需求倍率、交互种子与当前地图（W2）](research/gui-manual-walkthrough-2026-12-30.md#w2-场景模式下被忽略的配置仍可操作可编辑) | 5e4535a |
 | 349 | T-1239 | [GUI 实验历史按进度与任务状态显示运行/排队/暂停（W1）](research/gui-manual-walkthrough-2026-12-30.md#w1-运行中的-attempt-在历史列表显示为失败) | 465994a |
