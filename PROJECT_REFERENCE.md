@@ -445,7 +445,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 
 ## 6. 决策记录（ADR 摘要）
 
-> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39 全文在 `reference/adr-25-39.md`（2026-12-30 体量分卷）；ADR-40–ADR-53 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
+> **分卷说明**：ADR-1–ADR-12 全文在 `reference/adr-1-12.md`（2026-12-24 体量分卷）；ADR-13–ADR-24 全文在 `reference/adr-13-24.md`（2026-12-28 体量分卷）；ADR-25–ADR-39 全文在 `reference/adr-25-39.md`（2026-12-30 体量分卷）；ADR-40–ADR-54 全文在 `reference/adr.md`；编号与标题不变，本文件只留索引。
 
 | ADR | 标题 |
 |---|---|
@@ -469,7 +469,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-18](reference/adr-13-24.md#adr-18) | `NodeView` 补 `position: Option<[f64;2]>`（路口编号上屏，原版 `NodeUI.showNo` 端点平均 + rdConnector 端点排除；`Network.road_nodes` 增量解析）；`VIEW_SCHEMA_VERSION` 5→6（2026-12-22，批次 171 / A7） |
 | [ADR-34](reference/adr-25-39.md#adr-34) | VSL 策略可辨识性预注册与测试集隔离（T-1111、T-1112） |
 | [ADR-35](reference/adr-25-39.md#adr-35) | `ramp_merging` 第二路网跨引擎验证：先冻结观测窗口、出口/控制区、对照臂与判定规则（TD-340 设计阶段，T-1137；方案见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md`；v2 正式矩阵 T-1145 已运行 verdict=invalid，v3 修订见 ADR-38） |
-| [ADR-36](reference/adr-25-39.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`） |
+| [ADR-36](reference/adr-25-39.md#adr-36) | 发行号收敛到根 `VERSION` 单一来源，crate 版本保留内部语义（TD-337，T-1138；打包脚本默认读取、`-Version` 可覆盖，不改 `Cargo.*`；crate 版本与 deps 判据由 ADR-54 修订） |
 | [ADR-37](reference/adr-25-39.md#adr-37) | V0.4.0 跨路网实验通用化：profile 解耦、直连协议观测、指标三分级与场景/截断规则（T-1139–T-1145；路线图见 `research/v040-cross-network-experiment-roadmap-2026-12-27.md`） |
 | [ADR-38](reference/adr-25-39.md#adr-38) | `ramp_merging` 跨引擎验证预注册 v3：仅将观测窗 180.1→240.1 s 以解除 `fixed-60` 臂 G4 截断（T-1146；需求档位/臂/规则沿用 v2，不重选不调参） |
 | [ADR-40](reference/adr.md#adr-40) | 实验资产与研究发行边界 |
@@ -486,6 +486,7 @@ v3 在独立 `networks/signalized_intersection_high_demand.xml` 中把两个进�
 | [ADR-51](reference/adr.md#adr-51) | 0.5.0 第三阶段候选三——匝道流量控制研究模式（2026-12-30，T-1237；`setLaneOpen` 独立 ADR） |
 | [ADR-52](reference/adr.md#adr-52) | 任意路网需求编辑与实验模板接入（2026-12-31，T-1268；需求倍率由 ADR-53 取代） |
 | [ADR-53](reference/adr.md#adr-53) | 任意路网 `carInput` 统一需求倍率（2026-12-31，T-1269；逐条缩放与总量守恒） |
+| [ADR-54](reference/adr.md#adr-54) | crate 版本升 1.0.0，`deps` 判据收窄为除本 crate 自身 version 外零 diff（2027-01-01，T-1294；修订 ADR-36 的 Cargo 零变更约束） |
 | [ADR-39](reference/adr-25-39.md#adr-39) | `ramp_merging` 跨引擎验证预注册 v4：仅将 Java 独立重复数 9→49 以提高 `(108,90)` 检验力（T-1148；需求/时序/指标/判定规则沿用 v3，不重选不调参） |
 | [ADR-33](reference/adr-25-39.md#adr-33) | `RsuView` 补 `position: Option<[f64;2]>`（RSU 精确坐标；GUI 覆盖圆/拾取优先精确值、缺失回退近似）；`VIEW_SCHEMA_VERSION` 6→7（2026-12-25，T-1056） |
 | [ADR-19](reference/adr-13-24.md#adr-19) | 编辑器会话整栈持久化（`editor_session.json`，2026-12-22，批次 184） |

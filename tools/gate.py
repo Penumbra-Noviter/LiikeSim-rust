@@ -115,9 +115,10 @@ PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
 #: 机械行（`MECHANICAL_ROOTS` 与 `MARKER_FILES` 标记块）后，各侧相加 ≤ 1000；> 即 FAIL。
 #: 机械性搬移例外须人工在证据里贴 `git diff --color-moved=blocks <基线>`，门禁不解析 ANSI 染色。
 HUMAN_LINE_MAX = 1000
-#: §4 第 7 条「`Cargo.toml`/`Cargo.lock` 零 diff」的**批基线**（「零 diff」相对批基线而言，见
-#: `CONSENSUS.md` §1 第 6 条）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
-#: 取值 = 本库初始提交，也是 `Cargo.toml`/`Cargo.lock` 的唯一改动提交，`git diff` 为空。
+#: §4 第 7 条「`Cargo.toml`/`Cargo.lock` 除本 crate 自身 version 外零 diff」的**批基线**（「零 diff」相对
+#: 批基线而言，见 `CONSENSUS.md` §1 第 6 条）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
+#: 取值 = 本库初始提交。两侧只允许本 crate 自身的 `version` 行不同（`_mask_own_version` 遮蔽它），
+#: 理由仍是零新增依赖：依赖集合与版本一个都不能动。
 DEP_BASE_COMMIT = "0fb455f82ed77bbd62e350b2f0518bfe3cb1f49c"
 DEP_FILES = ("Cargo.toml", "Cargo.lock")
 #: `doc_sync --write` 派生的机械语料目录（§4 第 8 条：不进人写分母）；`MARKER_FILES` = 带标记块的文档，
@@ -153,6 +154,10 @@ TEST_LOG_NAME = "cargo_test.log"
 _SMOKE_PASS, _SMOKE_SUM = re.compile(r"通过 (\d+)/(\d+)"), re.compile(r"分节之和 (\d+) == 总 (\d+)：一致")
 _NUMSTAT = re.compile(r"^(\d+|-)\t(\d+|-)\t(.+)$")
 _MARKER_BEGIN, _MARKER_END = "<!-- doc_sync:begin", "<!-- doc_sync:end -->"
+#: `deps` 段遮蔽本 crate 自身 version 行的三条字面量：本 crate 的 `name` 行、`version` 行、遮蔽占位。
+_OWN_NAME_LINE = re.compile(r'name\s*=\s*"liikesim-rs"\s*$')
+_VERSION_LINE = re.compile(r"version\s*=")
+_OWN_VERSION_MASK = 'version = "<own>"'
 
 
 @dataclass(frozen=True)
@@ -336,17 +341,17 @@ def judge_switches(names: set[str]) -> Verdict:
 
 
 def judge_deps(diff_text: str | None, base: str) -> Verdict:
-    """`git diff <base> -- Cargo.*` 为空才 PASS；`None`（命令没跑成）⇒ 无法判定。
+    """两侧各自遮蔽本 crate 自身 `version` 行后的 diff（[`_deps`]）为空才 PASS；`None`（文本没取到）⇒ 无法判定。
 
     `None` 绝不等于「没有 diff」—— 把「git 跑不起来」当成「零 diff」是本脚本最想防的假绿。
     """
     if diff_text is None:
-        return Verdict("deps", UNDETERMINED, f"{base[:9]} 起 Cargo 零 diff",
+        return Verdict("deps", UNDETERMINED, f"{base[:9]} 起 Cargo 除本 crate 自身 version 外零 diff",
                        "git 不可用或批基线不可解析", "git 跑不起来时不给结论")
     empty = not diff_text.strip()
-    return _v("deps", empty, f"git diff {base[:9]} -- {' '.join(DEP_FILES)} 为空",
+    return _v("deps", empty, f"{base[:9]} 起 {' '.join(DEP_FILES)} 除本 crate 自身 version 外零 diff",
               "空" if empty else diff_text.strip().replace("\n", " "),
-              "零新增依赖是本批硬门（Cargo.toml / Cargo.lock 零 diff）")
+              "零新增依赖是本批硬门（Cargo.toml / Cargo.lock 除本 crate 自身 version 外零 diff）")
 
 
 def judge_api_surface(returncode: int, output: str = "") -> Verdict:
@@ -677,13 +682,65 @@ def _switches(root: Path) -> Verdict:
     return judge_switches(module.DocSync(root).src_switches())
 
 
+def _mask_own_version(path: str, lines: list[str]) -> list[str]:
+    """把 `Cargo.toml` / `Cargo.lock` 里本 crate 自身的 `version` 行换成占位 [`_OWN_VERSION_MASK`]，返回新列表。
+
+    候选块：`Cargo.toml` = `[package]` 表（表头行到下一行以 `[` 开头的行）；`Cargo.lock` = 每个
+    `[[package]]` 块（块头到下一 `[[package]]`）。恰有一个候选块含 `name = "liikesim-rs"` 行、且块内
+    恰有一行 `version =` 才遮蔽那一行。其他文件名或任一前提不成立 ⇒ 原样返回 `lines`：不遮蔽 ⇒ diff
+    保持非空 ⇒ 门禁只会更严，不会假绿。
+    """
+    lines = list(lines)
+    if path == "Cargo.toml":
+        headers = [i for i, ln in enumerate(lines) if ln.strip() == "[package]"]
+        bounds = [(i, next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith("[")), len(lines)))
+                  for i in headers]
+    elif path == "Cargo.lock":
+        headers = [i for i, ln in enumerate(lines) if ln.strip() == "[[package]]"]
+        bounds = list(zip(headers, headers[1:] + [len(lines)]))
+    else:
+        return lines
+    own = [(a, b) for a, b in bounds if any(_OWN_NAME_LINE.match(ln) for ln in lines[a + 1:b])]
+    if len(own) != 1:
+        return lines
+    a, b = own[0]
+    hits = [i for i in range(a + 1, b) if _VERSION_LINE.match(lines[i])]
+    if len(hits) != 1:
+        return lines
+    lines[hits[0]] = _OWN_VERSION_MASK
+    return lines
+
+
+def _own_version_diff(path: str, base: str, head: str) -> str:
+    """两侧各自 CRLF→LF、遮蔽本 crate 自身 `version` 行后的 `unified_diff` 文本；无差异为空串。"""
+    old = _mask_own_version(path, base.replace("\r\n", "\n").split("\n"))
+    new = _mask_own_version(path, head.replace("\r\n", "\n").split("\n"))
+    return "\n".join(difflib.unified_diff(old, new, fromfile=f"a/{path}", tofile=f"b/{path}",
+                                          n=0, lineterm=""))
+
+
 def _deps(root: Path, verbose: bool) -> Verdict:
-    """`deps` 段：`git diff <批基线> -- Cargo.toml Cargo.lock` 为空。"""
+    """`deps` 段：[`DEP_FILES`] 每个文件相对批基线**除本 crate 自身 version 外零 diff**（零新增依赖）。
+
+    基线侧取 `git show <批基线>:<file>`，工作区侧直接读文件，两侧经 [`_own_version_diff`] 比。
+    批基线不可解析或基线里取不到任一文件 ⇒ `None` ⇒ 无法判定（与旧实现同向）；工作区读不到某文件
+    ⇒ 该文件按非空 diff 判 FAIL（旧实现 `git diff` 会显示整文件删除，同向）。
+    """
     if _run(["git", "rev-parse", "--verify", f"{DEP_BASE_COMMIT}^{{commit}}"],
             root, verbose)[0] != 0:
         return judge_deps(None, DEP_BASE_COMMIT)
-    rc, out = _run(["git", "diff", DEP_BASE_COMMIT, "--", *DEP_FILES], root, verbose)
-    return judge_deps(None if rc != 0 else out, DEP_BASE_COMMIT)
+    hunks: list[str] = []
+    for rel in DEP_FILES:
+        rc, base = _run(["git", "show", f"{DEP_BASE_COMMIT}:{rel}"], root, verbose)
+        if rc != 0:
+            return judge_deps(None, DEP_BASE_COMMIT)
+        try:
+            head = (root / rel).read_bytes().decode("utf-8", errors="replace")
+        except OSError as exc:
+            hunks.append(f"{rel}：工作区读不到（{exc}）")
+            continue
+        hunks.append(_own_version_diff(rel, base, head))
+    return judge_deps("\n".join(hunks), DEP_BASE_COMMIT)
 
 
 def _regions(text: str) -> str:
@@ -874,6 +931,33 @@ def _judge_tests_glue() -> Verdict:
               "红日志四态任一不成立 ⇒ 要么红时拿不到输出，要么绿跑把红日志覆盖掉（批次 201 的原始事故）")
 
 
+#: `deps` 段遮蔽样本：手写的最小 `Cargo.toml` / `Cargo.lock`（不经 git）。`_OLD` → `_NEW` 只动本 crate 的
+#: `version` 行，其余样本按各自标签就地改动一处。
+_DEP_TOML = (
+    '[package]\nname = "liikesim-rs"\nversion = "0.1.0"\nedition = "2024"\n\n'
+    "[dependencies]\nserde = \"1\"\nserde_json = \"1\"\n"
+)
+_DEP_LOCK = (
+    "# This file is automatically @generated by Cargo.\nversion = 4\n\n"
+    '[[package]]\nname = "itoa"\nversion = "1.0.19"\n\n'
+    '[[package]]\nname = "liikesim-rs"\nversion = "0.1.0"\n'
+    'dependencies = [\n "serde",\n "serde_json",\n]\n\n'
+    '[[package]]\nname = "serde"\nversion = "1.0.230"\n'
+)
+_OLD, _NEW = 'version = "0.1.0"', 'version = "1.0.0"'
+#: `[package]` 之后的另一个表里也有 `version =` 行（不属于本 crate）⇒ 表边界须把它排除在外。
+_DEP_TOML_META = _DEP_TOML + '\n[package.metadata.build]\nversion = "9.9.9"\n'
+#: `[package]` 里出现两行 `version`（非法清单）或锁里出现两个 `liikesim-rs` 块（itoa 块被改名）⇒ 必须不遮蔽。
+_DEP_TOML_TWICE = _DEP_TOML.replace(_OLD, _OLD + "\n" + _OLD)
+_DEP_LOCK_TWICE = _DEP_LOCK.replace('name = "itoa"\nversion = "1.0.19"',
+                                    'name = "liikesim-rs"\nversion = "0.2.0"')
+
+
+def _judge_masked(path: str, old: str, new: str) -> Verdict:
+    """`deps` 段遮蔽面的样本入口：与 `_deps` 同一条路径（[`_own_version_diff`] → [`judge_deps`]）。"""
+    return judge_deps(_own_version_diff(path, old, new), DEP_BASE_COMMIT)
+
+
 SELF_CASES = [
     ("warning 0 ≤ 0", judge_warnings(0), PASS, {"WARNING_MAX": 0}),
     ("warning 1 超限", judge_warnings(1), FAIL, {"WARNING_MAX": 0}),
@@ -965,6 +1049,41 @@ SELF_CASES = [
     ("deps 空 diff", judge_deps("", DEP_BASE_COMMIT), PASS),
     ("deps 有 diff", judge_deps("diff --git a/Cargo.toml", DEP_BASE_COMMIT), FAIL),
     ("deps git 不可用", judge_deps(None, DEP_BASE_COMMIT), UNDETERMINED),
+    # ---- `deps` 段遮蔽面（纯函数、不经 git）：只遮蔽本 crate 自身 `version` 行，其余任何改动照旧判红
+    ("deps 遮蔽：toml 只把 `[package]` 里的 version 行换成占位，其余行逐字保留",
+     _mask_own_version("Cargo.toml", _DEP_TOML.split("\n")),
+     _DEP_TOML.replace(_OLD, _OWN_VERSION_MASK).split("\n")),
+    ("deps 遮蔽：lock 只把 liikesim-rs 块里的 version 行换成占位，依赖块不动",
+     _mask_own_version("Cargo.lock", _DEP_LOCK.split("\n")),
+     _DEP_LOCK.replace(_OLD, _OWN_VERSION_MASK).split("\n")),
+    ("deps 只有本 crate version 变（toml）⇒ 遮蔽后零 diff", _judge_masked("Cargo.toml", _DEP_TOML, _DEP_TOML.replace(_OLD, _NEW)), PASS),
+    ("deps 只有本 crate version 变（lock）⇒ 遮蔽后零 diff", _judge_masked("Cargo.lock", _DEP_LOCK, _DEP_LOCK.replace(_OLD, _NEW)), PASS),
+    ("deps 工作区 CRLF / 基线 LF 且只有本 crate version 变 ⇒ 仍零 diff",
+     _judge_masked("Cargo.lock", _DEP_LOCK, _DEP_LOCK.replace(_OLD, _NEW).replace("\n", "\r\n")), PASS),
+    ("deps 基线 CRLF / 工作区 LF 且只有本 crate version 变 ⇒ 仍零 diff",
+     _judge_masked("Cargo.lock", _DEP_LOCK.replace("\n", "\r\n"), _DEP_LOCK.replace(_OLD, _NEW)), PASS),
+    ("deps 依赖版本变（lock 的 itoa）必须红",
+     _judge_masked("Cargo.lock", _DEP_LOCK, _DEP_LOCK.replace('version = "1.0.19"', 'version = "1.0.20"')), FAIL),
+    ("deps 根 [dependencies] 新增依赖（lock 未动）必须红",
+     _judge_masked("Cargo.toml", _DEP_TOML, _DEP_TOML.replace('serde_json = "1"\n', 'serde_json = "1"\nanyhow = "1"\n')), FAIL),
+    ("deps 本 crate 锁块的 dependencies 列表变必须红",
+     _judge_masked("Cargo.lock", _DEP_LOCK, _DEP_LOCK.replace(' "serde_json",\n]', ' "serde_json",\n "anyhow",\n]')), FAIL),
+    ("deps [package] 的 edition 变必须红",
+     _judge_masked("Cargo.toml", _DEP_TOML, _DEP_TOML.replace('edition = "2024"', 'edition = "2027"')), FAIL),
+    ("deps [package] 之后的表里另有 version = 行（不属本 crate）⇒ 不计入，只有本 crate version 变仍零 diff",
+     _judge_masked("Cargo.toml", _DEP_TOML_META, _DEP_TOML_META.replace(_OLD, _NEW)), PASS),
+    ("deps [package] 里有两行 version（非法清单）⇒ 不遮蔽，只有 version 变也红",
+     _judge_masked("Cargo.toml", _DEP_TOML_TWICE, _DEP_TOML_TWICE.replace(_OLD + "\n" + _OLD, _NEW + "\n" + _OLD)),
+     FAIL),
+    ("deps 没有 [package] 表 ⇒ 不遮蔽，两侧只有 version 变也红",
+     _judge_masked("Cargo.toml", _DEP_TOML.replace("[package]\n", ""),
+                   _DEP_TOML.replace("[package]\n", "").replace(_OLD, _NEW)), FAIL),
+    ("deps [package] 的 name 不是 liikesim-rs ⇒ 不遮蔽，两侧只有 version 变也红",
+     _judge_masked("Cargo.toml", _DEP_TOML.replace('name = "liikesim-rs"', 'name = "other"'),
+                   _DEP_TOML.replace('name = "liikesim-rs"', 'name = "other"').replace(_OLD, _NEW)), FAIL),
+    ("deps 锁里有两个 liikesim-rs 块 ⇒ 两块都不遮蔽，第一块只有 version 变也红",
+     _judge_masked("Cargo.lock", _DEP_LOCK_TWICE,
+                   _DEP_LOCK_TWICE.replace('version = "0.2.0"', 'version = "0.3.0"')), FAIL),
     ("churn 1001 行超限", judge_churn(1001, 0, 0, 0), FAIL, {"HUMAN_LINE_MAX": 1000}),
     ("churn 恰 1000 行 PASS", judge_churn(1000, 0, 0, 0), PASS, {"HUMAN_LINE_MAX": 1000}),
     ("churn 机械行不进分母（1200−1200=0）", judge_churn(1200, 0, 1200, 0), PASS,

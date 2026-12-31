@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "liikesim-gui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "egui_plot",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "liikesim-rs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "quick-xml",
  "serde",

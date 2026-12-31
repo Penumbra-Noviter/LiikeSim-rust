@@ -44,7 +44,7 @@
 都带同一条单行版本横幅，同时显示发行号、crate 号与提交号：
 
 ```text
-liikesim-gui 发行版 1.0.1 / crate 0.1.0 / commit <构建提交>
+liikesim-gui 发行版 1.0.1 / crate 1.0.0 / commit <构建提交>
 ```
 
 | 字段 | 来源 | 未注入时 |

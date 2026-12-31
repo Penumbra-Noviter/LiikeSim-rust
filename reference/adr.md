@@ -1,7 +1,45 @@
-# 决策记录（ADR-40–ADR-53）（`PROJECT_REFERENCE.md` §6 分卷）
+# 决策记录（ADR-40–ADR-54）（`PROJECT_REFERENCE.md` §6 分卷）
 
 > 2026-12-30 分卷：原第三卷（ADR-25–ADR-51）接近 100 KB 硬顶，ADR-25–ADR-39 已逐字迁入 [adr-25-39.md](adr-25-39.md)；本卷收录 ADR-40 起的决策，编号与标题不变。
 > [第一卷](adr-1-12.md) 收录 ADR-1 至 ADR-12，[第二卷](adr-13-24.md) 收录 ADR-13 至 ADR-24。
+
+<a id="adr-54"></a>
+
+### ADR-54：crate 版本升 1.0.0，`deps` 判据收窄为除本 crate 自身 version 外零 diff（2027-01-01，T-1294）
+
+> **状态**　已实施。修订 [ADR-36](adr-25-39.md#adr-36) 中「不改 `Cargo.toml`/`Cargo.lock`、crate 版本仍为 0.1.0」的约束；`VERSION` 仍是发行号的唯一来源。
+
+**背景**　[ADR-36](adr-25-39.md#adr-36) 把 crate 版本定为「由各 `Cargo.toml` 自管的包元数据」，并以「`Cargo.toml`/`Cargo.lock` 零 diff」为不可变前提：`tools/gate.py` 的 `deps` 段把两个文件相对批基线 `DEP_BASE_COMMIT` 整文件比对，有任何差异即判红。用户 2027-01-01 裁定两个 crate 的版本升为 1.0.0。升版必然改动 `Cargo.toml` 的 `version` 行与两个 `Cargo.lock` 里对应 `[[package]]` 块的 `version` 行，旧判据会把它判红。零新增依赖这条硬门的理由没有变；变的是本 crate 自己的版本号不再算作依赖变化。
+
+**最终选择**
+
+- 根 crate `liikesim-rs` 与 GUI crate `liikesim-gui` 的 `version` 均为 `1.0.0`。两个 `Cargo.lock` 由 cargo 自身刷新，除对应的 `version` 行外没有其他差异。crate 版本与发行号（`VERSION`）仍是两个独立编号，互不推导；GUI 横幅继续分列 `发行版 / crate / commit`。
+- `tools/gate.py` 的 `deps` 段判据由「`Cargo.toml`/`Cargo.lock` 整文件零 diff」收窄为「除本 crate 自身 version 外零 diff」。`judge_deps` 不变：收到空文本判 PASS，收到 `None` 判无法判定。变化在 `_deps` 喂给它的文本：
+    1. 对 `DEP_FILES` 里的每个文件，基线侧取 `git show DEP_BASE_COMMIT:<file>`，工作区侧直接读文件；两侧的 CRLF 先归一为 LF。
+    2. 两侧各自遮蔽恰一行，再交给 `difflib.unified_diff`（`n=0`）；各文件的输出拼接后交 `judge_deps`。
+    3. `Cargo.toml` 的遮蔽范围是 `[package]` 表：从 `[package]` 表头行起，到下一行以 `[` 开头的行止。表内有 `name = "liikesim-rs"` 行、且表内恰有一行匹配 `^version\s*=` 时，把该行换成 `version = "<own>"`。
+    4. `Cargo.lock` 的遮蔽范围是 `name = "liikesim-rs"` 的那个 `[[package]]` 块：从它的 `[[package]]` 行起，到下一 `[[package]]` 行止。只换块内那一行 `version =`，其他块逐字节保留。
+    5. 任一前提不成立都不遮蔽，原文进入比对，diff 保持非空：没有 `[package]` 表、表的 `name` 不是 `liikesim-rs`、表或块内 `version` 行不是恰一行、锁里 `liikesim-rs` 块不是恰一个。
+- 批基线取不到（git 不可用、批基线不可解析、基线里没有该文件）仍传 `None`，判无法判定。工作区读不到某文件按非空 diff 判 FAIL，与旧实现 `git diff` 显示整文件删除同向。
+
+**理由**　门禁要防的是依赖集合与依赖版本的变化，本 crate 自己的 semver 不在其中。行级遮蔽把判据收窄到恰一行，其余每个字节仍在比对之内；前提不成立时只会更严，不会假绿。不引入 TOML 解析依赖，`tools/` 的 Python 侧维持零新增依赖，遮蔽逻辑是几十行纯函数，可以脱开 git 自检。
+
+**影响**
+
+- 现在判 PASS：只有本 crate `version` 行变化的 `Cargo.toml`/`Cargo.lock`。以后升版或回退版本都不再需要改门禁基线。
+- 仍判 FAIL：新增或删除依赖、依赖版本变化、`[package]` 内其他键变化（如 `edition`）、本 crate 锁块的 `dependencies` 列表变化、`[package]` 表结构异常、锁里出现多个 `liikesim-rs` 块。
+- `gui/Cargo.toml` 与 `gui/Cargo.lock` 不在 `DEP_FILES` 内，与改动前一样不受 `deps` 段守卫。
+- CI 跑同一组判据：`python tools/gate.py --self-test` 覆盖遮蔽面的纯函数样本，`python tools/gate.py --fast --skip-runs-refs` 走提交前门禁。
+
+**备选方案**
+
+1. crate 版本保持 0.1.0，只升 `VERSION`：门禁零改动，但用户已裁定 crate 版本为 1.0.0，否决。
+2. 用 TOML 解析器比对依赖图（解析 `[dependencies]` 与全部 `[[package]]` 后比较）：语义上更贴近「依赖」二字，但要让仓库新增一个 Python 依赖或自写解析器，锁文件的格式头（`version = 4`）也要单独处理；行级遮蔽已把非 version 字节全部留在比对里，否决。
+3. 把 `DEP_BASE_COMMIT` 改到升版提交：每次升版都要改门禁基线，而基线一改，上一次基线到新基线之间的依赖变化就脱离比对；否决。
+
+**验收**　`python tools/gate.py --self-test` 通过；`python tools/gate.py --full --only deps` 对升版后的四个 Cargo 文件判 PASS；向根 `Cargo.toml` 临时加入 `anyhow = "1"`（不动 `Cargo.lock`）后同一段判 FAIL，还原后恢复 PASS；两个 crate 的 `cargo build --release --locked` 均成功；GUI `--help` 首行为 `liikesim-gui 发行版 1.0.1 / crate 1.0.0 / commit <短 sha>`；`python tools/gate.py --fast --skip-runs-refs` 全段通过。
+
+**证伪面**　① 依赖版本、依赖集合或 `[package]` 其他键任一变化而 `deps` 段仍 PASS ⇒ 遮蔽范围过宽，判据失效；② `git show` 取不到基线而 `deps` 段判 PASS ⇒ 把「没判成」折成了绿；③ 锁里出现第二个 `liikesim-rs` 块仍 PASS ⇒ 前提检查失效；④ `Cargo.lock` 出现对应 `version` 行以外的差异 ⇒ 本 ADR「cargo 自身刷新、无其他差异」的前提不成立。
 
 <a id="adr-53"></a>
 
