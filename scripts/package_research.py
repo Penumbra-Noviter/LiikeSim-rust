@@ -7,7 +7,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-__all__ = ["main", "research_files"]
+__all__ = ["main", "research_files", "research_sources"]
 _ROOT = Path(__file__).resolve().parents[1]
 _OBSERVER = Path("target/release/examples/vsl_observe.exe")
 
@@ -79,6 +79,14 @@ def research_files(root: Path) -> list[str]:
     return sorted(files)
 
 
+def research_sources(root: Path) -> dict[str, bytes]:
+    """Kit payload copied unchanged from the repository, keyed by kit-relative name."""
+    sources = {name: (root / name).read_bytes() for name in research_files(root)}
+    sources["使用说明.md"] = (root / "scripts/research_usage.md").read_bytes()
+    sources["后来者指南.md"] = (root / "HANDOFF.md").read_bytes()
+    return sources
+
+
 def _read_package(out: Path, version: str, product: str, names: list[str]) -> dict[str, bytes]:
     base = f"liikesim-{product}-{version}-win64"
     with zipfile.ZipFile(out / f"{base}.zip") as archive:
@@ -103,8 +111,7 @@ def main() -> None:
     assets["target/release/liikesim-rs.exe"] = server["liikesim-rs.exe"]
     assets["target/release/traj_diag.exe"] = (_ROOT / "target" / "release" / "traj_diag.exe").read_bytes()
     assets["server-build.txt"] = server["BUILD_INFO.txt"]
-    assets["使用说明.md"] = (_ROOT / "scripts/research_usage.md").read_bytes()
-    assets.update({name: (_ROOT / name).read_bytes() for name in research_files(_ROOT)})
+    assets.update(research_sources(_ROOT))
     assets[_OBSERVER.as_posix()] = (_ROOT / _OBSERVER).read_bytes()
     assets["SHA256SUMS.txt"] = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(assets.items())

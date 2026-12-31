@@ -39,6 +39,8 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 
 ## 快速开始
 
+学生与第一次接手的人先读 [HANDOFF.md](HANDOFF.md)。它说明三个发行包怎么选、第一回合怎么跑、哪些资产在仓库之外、哪些东西不能动。下面是从源码构建的路径。
+
 前置：Rust（edition 2024）与 Cargo；Python 3.12（工具与打包脚本，仅用标准库）。
 
 ```powershell
@@ -116,5 +118,6 @@ wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）
 | `DEV_LOG.md` / `devlog/` | 重要经验和历史归档，索引见 `devlog/INDEX.md` |
 | `TO-TICKETS.md` / `TECH_DEBT.md` | 已立项任务与归档、待评估候选与复核关闭记录 |
 | `DOCUMENTATION_STANDARDS.md` | 文档角色、体量滚动规则与机械门禁 |
+| [HANDOFF.md](HANDOFF.md) | 后来者指南：发行包选择、第一回合、仓库外资产、不可动项、常见坑、发版步骤 |
 
 以上文档均随仓库分发。

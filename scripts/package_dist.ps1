@@ -48,6 +48,7 @@ $pkgName = "liikesim-rs-$Version-win64"
 $files = @(
   @{ Src = $exeSrc;                                                    Dest = 'liikesim-rs.exe' },
   @{ Src = $usageMd;                                                   Dest = '使用说明.md' },
+  @{ Src = (Join-Path $root 'HANDOFF.md');                             Dest = '后来者指南.md' },
   @{ Src = (Join-Path $root 'README.md');                              Dest = 'docs\README.md' },
   @{ Src = (Join-Path $root 'PROJECT_REFERENCE.md');                   Dest = 'docs\PROJECT_REFERENCE.md' },
   @{ Src = (Join-Path $root 'CODE_WIKI.md');                           Dest = 'docs\CODE_WIKI.md' },

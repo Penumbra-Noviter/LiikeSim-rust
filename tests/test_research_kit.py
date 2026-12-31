@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks" / "vsl"))
 import cross_engine as xe
 import sweep
-from scripts.package_research import research_files
+from scripts.package_research import research_files, research_sources
 
 smoke = sweep.smoke
 
@@ -61,6 +61,13 @@ class ResearchKitTest(unittest.TestCase):
         }
         self.assertLessEqual(required, set(files))
         self.assertEqual([name for name in files if not (ROOT / name).is_file()], [])
+
+    def test_kit_sources_match_the_repository_byte_for_byte(self) -> None:
+        sources = research_sources(ROOT)
+        self.assertEqual(sources["后来者指南.md"], (ROOT / "HANDOFF.md").read_bytes())
+        self.assertEqual(sources["使用说明.md"], (ROOT / "scripts" / "research_usage.md").read_bytes())
+        for name in research_files(ROOT):
+            self.assertEqual(sources[name], (ROOT / name).read_bytes())
 
     def test_packaged_synthetic_files_run_standalone(self) -> None:
         import shutil

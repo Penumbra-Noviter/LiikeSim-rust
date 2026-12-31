@@ -47,6 +47,7 @@ $dist      = Join-Path $root 'dist'
 if ($OutputDirectory) { $dist = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path) }
 $exeSrc    = Join-Path $root 'gui\target\release\liikesim-gui.exe'
 $usageMd   = Join-Path $root 'scripts\gui_dist_usage.md'
+$guideMd   = Join-Path $root 'HANDOFF.md'
 $ofl       = Join-Path $root 'gui\assets\OFL.txt'
 $sampleNet = Join-Path $root 'tools\golden\m4_datacapture\m4_with_dcp.xml'
 $pkgName   = "liikesim-gui-$Version-win64"
@@ -54,6 +55,7 @@ $pkgName   = "liikesim-gui-$Version-win64"
 $files = @(
   @{ Src = $exeSrc;    Dest = 'liikesim-gui.exe' },
   @{ Src = $usageMd;   Dest = '使用说明.md' },
+  @{ Src = $guideMd;   Dest = '后来者指南.md' },
   @{ Src = $ofl;       Dest = 'licenses\OFL.txt' },
   @{ Src = $sampleNet; Dest = 'sample\m4_with_dcp.xml' }
 )
@@ -171,6 +173,7 @@ try {
   $required = @(
     "$pkgName/liikesim-gui.exe",
     "$pkgName/使用说明.md",
+    "$pkgName/后来者指南.md",
     "$pkgName/licenses/OFL.txt",
     "$pkgName/sample/m4_with_dcp.xml",
     "$pkgName/BUILD_INFO.txt",
