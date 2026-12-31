@@ -22,13 +22,12 @@
 | `README.md` | 用户视角 | 一句话定位、怎么跑、技术栈、G1 指纹、文档导航 |
 | `KNOWLEDGE_BASE.md` | 知识库路由（项目侧登记点） | 所属 vault / 项目页 / persona / 经验路径 |
 
-**不要写进**：每类信息只写其唯一来源（例如验收状态/标定/已知差异不写进 `DEV_LOG.md` 或 `TO-TICKETS.md`；外部生态调研不写进核心文档；任务池不写进 `DEV_LOG.md` / `TECH_DEBT.md`；技术债候选不写进 `TO-TICKETS.md`；文档规范不写进 `AGENTS.md` 正文，只在 `AGENTS.md` 留指针）。
+**不要写进**：每类信息只写其唯一来源（如验收状态/标定/已知差异不写进 `DEV_LOG.md` 或 `TO-TICKETS.md`；任务池不写进 `DEV_LOG.md` / `TECH_DEBT.md`；文档规范不写进 `AGENTS.md` 正文，只在 `AGENTS.md` 留指针）。
 
-**分卷产物 / 二级文档（不入登记集合，只做引用存在性校验）**：
+**分卷产物 / 二级文档（不入根级登记集合，只做引用存在性校验）**：
 
 - `devlog/` —— 历史归档卷 + `devlog/INDEX.md`（归档索引：按批次/轮次列出所在归档）。来源 = `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md` 的历史迁出段（正文逐字搬移、编号不变）；**当前卷清单、批次归档与最新迁移状态只查 `devlog/INDEX.md`**，本文件不抄固定卷数或最新批次号。`devlog/*.md` 由 `scripts/doc_sync.py` 的 `DocSync.docs()` 目录扫描自动纳入校验（新卷只落 `devlog/`，无需登记 `DOCS`）。
-- `reference/` —— `reference/known-differences.md`（已知差异 #21–#65 全文）+ `reference/known-differences-1-20.md`（#1–#20 全文分卷）+ `reference/adr.md`（ADR-40 起 全文）+ `reference/adr-25-39.md`（ADR-25–ADR-39 全文）+ `reference/adr-13-24.md`（ADR-13–ADR-24 全文）+ `reference/adr-1-12.md`（ADR-1–ADR-12 全文），来源 = `PROJECT_REFERENCE.md` §4 / §6（详见 §2.4）。
-- `wiki/` —— `wiki/socket-api.md`（§2 明细）、`wiki/test-list.md`（`test_list` 机械标记宿主）、`wiki/modules.md`（§1 模块职责边界）、`wiki/file-tree.md`（§1 文件树全文）、`wiki/reverse-map.md`（§4 逆向对应）、`wiki/vsl.md`（§5 VSL 语义）、`wiki/data-formats.md`（§8 数据格式与口径）、`wiki/test-organization.md`（§9 M1 测试手册）、`wiki/debugging.md`（§10 调试字段）、`wiki/constraints.md`（§3 关键实现约束 1–20 全文）、`wiki/switches.md`（§6 开关全表全文，`CODE_WIKI.md` §6 只留开关名索引与标记）、`wiki/tools.md`（§7 工具全表）。各分册对应 `CODE_WIKI.md` 同号章节。
+- `reference/`、`wiki/` —— 长表与技术明细分卷；各文件归属与编号见上表 `PROJECT_REFERENCE.md` / `CODE_WIKI.md` 行的「唯一来源」列。
 - `research/*.md` —— 外部生态调研（对标物能力/许可/可借鉴项、一次性研究产物），不写进核心文档。
 - `benchmarks/` —— 一次性实验报告与可复现脚本（`benchmarks/2026-12-17-paired/REPORT.md` 为 Java-vs-Rust 受控配对基准）；原始 CSV/日志留本机 runs/，不入库；结论摘要归 `PROJECT_REFERENCE.md` §5.6–§5.7（按基准分节）。
 
@@ -43,42 +42,30 @@
   2. **编号锚不变**：`§4 #N`、`§2.N`、`## 批次 N`、`#N` 等既有编号在目标文件里保持同一数值 ⇒ **引用不必改写**。原文件不再为已归档节保留「编号 + 标题」索引表（2026-12-19 修正：该表随历史增长会反超体量阈值）——`DEV_LOG.md` 的索引表只留现行节，已归档批次的索引行在 `devlog/INDEX.md`；`reference/` / `wiki/` 分卷仍保留原编号索引（如 §4 编号表）；
   3. 每份归档文件头部写一行「自何处分卷、编号是否变化、索引在哪」。
 - **分卷后验证（机械）**：搬走的每一段正文必须在目标文件里**逐字可命中**；原文件只剩索引与指针；跨文件引用（如 `CODE_WIKI.md §2.10`）统一改写成「`wiki/socket-api.md` + 原编号」。
-- **体量机械检查**：`scripts/doc_standards_check.py` 扫根 `*.md` 与 `wiki/` / `reference/` / `devlog/` / `research/` / `benchmarks/`：**> 2000 行或 > 100 KB（102400 B）⇒ FAIL**；`DEV_LOG.md` > 500 行或 > 60 KB（61440 B）⇒ **提示**（不阻断，把滚动变成显式待办）；非 `devlog/` 文档 > 1600 行或 > 80 KB ⇒ **提示**「接近硬顶 / 分卷候选」。自检：`python scripts/doc_standards_check.py --self-test`。
+- **体量机械检查**：`scripts/doc_standards_check.py` 扫根 `*.md` 与 `wiki/` / `reference/` / `devlog/` / `research/` / `benchmarks/`：硬顶超限 **FAIL**；`DEV_LOG.md` 滚动阈值超限 **提示**（不阻断，把滚动变成显式待办）；非 `devlog/` 文档 > 1600 行或 > 80 KB **提示**「分卷候选」。阈值常量与 `--self-test` 以该脚本为准。
 
 ### 2.2 `DEV_LOG.md`
 
-- **现行区**：维护节 + 最新批 + 必要的指针/索引行（已归档批次的索引行在 `devlog/INDEX.md`；`LS_*` 开关登记历史已迁入 `devlog/2026-12-private-history.md`，`AGENTS.md` §4 只留规则与指针）。
-- **滚动阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档，原文件只留现行节/指针与 `devlog/INDEX.md` 指针；未超阈值不动作。**全局硬上限仍是 §2.1 的 2000 行 / 100 KB**（日志先滚动、参考文档到硬顶才分卷）。
-- **压缩前先归档**：任何滚动/压缩前必须先把原文**逐字**迁入 `devlog/` 归档卷（开发文档已入 Git，`git log -p` 可追溯；本地快照可另存备份，但不替代 `devlog/`）。**不按新字数标准回溯压缩既有历史**。
-- **归档区**：`devlog/` 归档卷清单与索引以 `devlog/INDEX.md` 为准（不在此抄固定卷数/最新批次号）。**检索顺序**：`devlog/INDEX.md` → 对应归档卷；开发文档入库后可用 `git log -p` 查 2026-12-25 起的变更，更早历史以 `devlog/` 归档卷与本地备份为准。
-- **不新建 `<5 KB` 微碎片归档卷**：同类小段按大阶段/月合卷；归档仍先逐字搬移再移出原文件。新卷只落 `devlog/`（目录即登记，无需登记 `DOCS`），并写 `devlog/INDEX.md`。
+- **现行区**：维护节 + 最新批 + 必要的指针/索引行（已归档批次的索引行在 `devlog/INDEX.md`；`LS_*` 开关登记历史已迁入 `devlog/2026-12-private-history.md`）。
+- **滚动阈值（2026-12-15 立）**：现行区超过 **500 行或 60 KB**（任一）时，把除维护节与最新一节外的历史节整段搬入 `devlog/` 区间归档，原文件只留现行节/指针与 `devlog/INDEX.md` 指针；未超阈值不动作。全局硬上限仍是 §2.1 的 2000 行 / 100 KB（日志先滚动、参考文档到硬顶才分卷）。
+- **压缩前先归档**：任何滚动/压缩前必须先把原文**逐字**迁入 `devlog/` 归档卷；**不按新字数标准回溯压缩既有历史**。检索顺序：`devlog/INDEX.md` → 对应归档卷；2026-12-25 起的变更可用 `git log -p` 查，更早历史以归档卷为准。
+- **不新建 `<5 KB` 微碎片归档卷**：同类小段按大阶段/月合卷，并写 `devlog/INDEX.md`。
 - 有新增经验时仅记录必要背景与证据指针。验收状态见 `PROJECT_REFERENCE.md` §2，实验数据保留在对应报告中。
 
 ### 2.3 `CODE_WIKI.md`
 
 - 机械标记的**宿主映射**以 `scripts/doc_sync.py` 的 `MARKER_FILES` 为准：`src_size` / `env_switch_count` /
-  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（摘要 = 按源文件计数表 +
-  「源文件 + 测试名」清单 `sha256` 指纹 + 总数；逐测试明细用 `python scripts/doc_sync.py --inventory`
-  按需输出、不入库；改名/增删/移动都会使指纹或计数漂移）。
-- 手改标记区会被 `--check` 判漂移；必须 `python scripts/doc_sync.py --write` 重算。
-- `tools_count` 的登记集合取 `CODE_WIKI.md` 与 `wiki/tools.md` 正文的并集，分别排除机械标记。主文档保留 §7 索引与计数，工具说明写入分册。
-- `env_switch_count` 的 `doc_switches()` 只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**
-  （全集 + `env_switch_count` 标记；开关数量以标记为唯一权威处，不手抄）；§6 的语义/表格明细在 `wiki/switches.md`。
-- **§1 文件树不是登记来源，可分卷**：文件树代码块逐字搬到 `wiki/file-tree.md`（无小节编号），`CODE_WIKI.md` §1 与目录只留指针。
-
-### 2.4 `PROJECT_REFERENCE.md`
-
-- §2 验收状态是唯一权威（`AGENTS.md` 只留计数与指针，不抄逐项数值）。
-- §4 只留「#N + 标题」索引；全文在 `reference/known-differences.md`（#21–#65）与 `reference/known-differences-1-20.md`（#1–#20），编号不变；编号一致性由 `doc_standards_check.py` 对「主文件 + 分卷」并集校验。
-- §6 只留「ADR 编号 + 标题」索引；全文在 `reference/adr-1-12.md`（ADR-1–ADR-12）、`reference/adr-13-24.md`（ADR-13–ADR-24）、`reference/adr-25-39.md`（ADR-25–ADR-39）与 `reference/adr.md`（ADR-40 起），编号与标题不变。
-- `CODE_WIKI.md` §6 只留「开关名按 6.1–6.4 分组索引」+ `env_switch_count` 标记；全文在 `wiki/switches.md`，编号不变，`doc_sync` 的开关计数由索引名满足。
+  `tools_count` 在 `CODE_WIKI.md`，`test_list` 在 `wiki/test-list.md`（逐测试明细用 `python scripts/doc_sync.py --inventory`
+  按需输出、不入库）。手改标记区会被 `--check` 判漂移；必须 `python scripts/doc_sync.py --write` 重算。
+- `tools_count` 的登记集合取 `CODE_WIKI.md` 与 `wiki/tools.md` 正文的并集；`env_switch_count` 的 `doc_switches()` 只从 `CODE_WIKI.md` 正文取 ⇒ **§6 开关名索引必须留在 `CODE_WIKI.md`**（开关数量以标记为唯一权威处，不手抄；语义/表格明细在 `wiki/switches.md`）。
+- §1 文件树已分卷至 `wiki/file-tree.md`（无小节编号），`CODE_WIKI.md` §1 与目录只留指针。
 
 ### 2.5 `TO-TICKETS.md` / `TECH_DEBT.md`
 
 - 生命周期与滚动规则由本节承载（AI 执行边界见 `AGENTS.md`；机械判据 = `scripts/pool_cleanup_check.py`，挂 pre-commit，候选区节名 `## 技术债候选区`）：
   - **`TO-TICKETS.md`** 活跃表只留当前工单。已完成项移入紧凑表（批次、票、标题、commit），一票一行。已有长篇原文和超限历史索引按 §2.1 逐字归档，保留编号与指针。
   - **`TECH_DEBT.md`** 只收证据明确、有实际影响且值得回访的问题。处置后移出候选区，关闭原因只留一行，超限按原归档规则处理。
-- 门禁已校验的细节（候选区状态、无处置记录台账节、复核关闭表 J1/J2/J3、活跃表状态、无完整批次节、历史归档索引上限、表格列数、脚注编号）由 `scripts/pool_cleanup_check.py` 承担，本文件只留规则与挂载概述（见 §四）。
+- 门禁校验的细节由 `scripts/pool_cleanup_check.py` 承担（成功时打印判定面），本文件只留规则与挂载概述（见 §四）。
 
 ### 2.6 记录与写作文书约定（面向未来）
 
@@ -92,6 +79,11 @@
 - **门禁分层**：行为门禁（G1 / `tools/proto_smoke.py` / `corpora` / `bands`）+ 构建/测试 + 极薄文档标记/引用/清出检查（`scripts/doc_sync.py` / `scripts/pool_cleanup_check.py` / `scripts/doc_standards_check.py` / `scripts/api_surface_check.py`）。真回归靠行为门禁与编译/测试拦截；文档层只守机械标记、引用存在性、清出状态与公共 API 面，不再为流程纪律叠层。
 - **暂停新增独立脚本检查器**：新增独立 checker 前须有实测失败案例（能复现该类假绿/漏检）并先征得用户批准；优先扩展现有判据或补行为测试。现有门禁集合即当前上限，不扩面。
 - **源码自扫冻结**：不再新增 `include_str!` 源码文本自扫元测试；能用类型系统/可见性/行为测试覆盖的约束优先用后者，存量自扫待等价行为测试替代后再删。既有自扫的价值不受影响，仅冻结增量（与 §2.6「源码扫描测试应跳过注释/字符串」并用）。
+
+### 2.8 编辑与引用约定
+
+- **改文档逐块替换**：不用 `Set-Content`/`Out-File` 重写整文件——本仓多份文档工作区是 CRLF、git 对象 LF，`doc_sync.py --write` 只替换标记区并保留 CRLF；整文件重写会产生整文件级假 diff（收尾核 `git diff --stat` 不是整文件级）。
+- **`.scratch/` 是本机工作区，不是可移植证据链**（用户裁决）：`.gitignore` 收录、不入库，换机器/重 clone 后不存在；文档里对 `.scratch/...` 的引用只作历史坐标，引用失效不当文档 bug 修。`scripts/doc_sync.py` 的 `SCAN_ROOTS` 不含它（机械门禁零覆盖）；扩 `SCAN_ROOTS` 会在 clone 后让这批引用全成假阳性，成本高于收益。
 
 ## 三、测试与验证
 
@@ -107,15 +99,16 @@
 
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
-| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区开放条目、无处置记录台账节、复核关闭表状态/J1/J2/J3、活跃表无 ✅❌、无完整批次节、历史归档索引 ≤60 行、表格列数、脚注编号）；成功也打印判定面；`--self-test` 临时夹具自检 |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、文档反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用定义检查、G1 / `LS_*` 副本一致性；扫描面 = 活跃文档显式列举在 `DOCS` + `devlog/*.md` 由 `DocSync.docs()` 目录扫描自动纳入（不递归子目录；`devlog/` 不存在时只扫 `DOCS`，干净克隆不报错）；先跑 `--self-test`；`--skip-runs-refs` 供没有本地产物的 CI 干净克隆 |
-| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表格式与仓库根目录 `.md` 双向覆盖、门禁表脚本存在性、pre-commit 实际调用 token（本文件登记的全部门禁脚本）、已知差异编号一致性、文档体量阈值；`--self-test` |
-| `scripts/kickoff_gate.py --check` | pre-commit | kickoff 工序：暂存区含 `src/`/`gui/src/`/`benchmarks/`/`tools/`/`scripts/`/`tests/` 路径时，`TO-TICKETS.md` 活跃表必须有 🔄 工单（纯文档提交放行；紧急修复用 `LIIKESIM_KICKOFF_SKIP=1`，会打印警告）；`--self-test` 正反例 |
-| `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；删除/收窄/改签名须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
+| `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区、复核关闭表、活跃表、归档索引上限、表格与脚注格式）；成功也打印判定面；`--self-test` |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用、G1 / `LS_*` 副本一致性；扫描面 = `DOCS` + `devlog/*.md`（`DocSync.docs()`）；`--self-test`；`--skip-runs-refs` 供无 `runs/` 的 CI |
+| `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表与根目录 `.md` 双向覆盖、门禁脚本存在、pre-commit 实际调用、已知差异编号一致、文档体量阈值；`--self-test` |
+| `scripts/kickoff_gate.py --check` | pre-commit | 暂存区含 `src/`/`gui/src/`/`benchmarks/`/`tools/`/`scripts/`/`tests/` 路径时，`TO-TICKETS.md` 活跃表须有 🔄 工单（纯文档提交放行；紧急修复用 `LIIKESIM_KICKOFF_SKIP=1`，会打印警告）；`--self-test` 正反例 |
+| `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
 
 钩子体在 `scripts/pre-commit.sh`（入库，可 review），由 `scripts/install-hooks.bat` 复制到
 `.git/hooks/pre-commit`（**不入库** ⇒ 换机器/重 clone 必须重跑安装器）。手动自测：
 `sh .git/hooks/pre-commit` 应 exit 0；临时跳过用 `git commit --no-verify`（跳过后收尾补跑）。
+没有 `runs/` 的本地 worktree：建 junction 指向主树 `runs/`（命令见 `wiki/debugging.md` §10.3），或显式加 `--skip-runs-refs`；本地默认与 pre-commit 不变。
 
 **能力边界（不得据「门禁全绿」宣称文档健康）**：四道门禁只覆盖机械层与工序（含「先建票再提交」）——标记数字与抗漂移、登记集合、
 结构上限与**文档体量阈值**（硬顶阻断 / 滚动阈值提示）、清出状态、**引用存在性**（覆盖面见 `scripts/doc_sync.py` 的 `DocSync.docs()`：`DOCS` + `devlog/*.md` 扫描）、

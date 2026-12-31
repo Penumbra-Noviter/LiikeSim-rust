@@ -88,3 +88,12 @@
 | 路径不存在 / 读取失败 / 解析失败 / 空路网（零字节、纯空白或无路段） | stderr 打印可读中文错误（不 panic） | 1 |
 
 定向测试：`cargo test --release --bin parse_diag --bin sim_diag`。
+
+### 10.3 并行工作流与环境坑
+
+- **worktree 并行隔离**：子智能体必须在自己的 `.worktrees/<票>` 内改文件。直接在主工作树改会：(a) 其他并发 worktree 看不到（它们各自 checkout 旧基线）⇒ 下游票会正确报 BLOCKED；(b) 主树改动未 commit 时，`git checkout --` 还原即丢工作。派单 prompt 必须显式写明工作目录，收尾必查主树 `git status` 为空。
+- **并行 worktree 不要共用 `target`**：构建类门禁（`cargo build` / `test` / G1 / 冒烟）要么各 worktree **独立 `target`**，要么直接在主树跑；`runs` junction 相反是安全的（它只被 `doc_sync` 做路径存在性校验读，不参与构建）。断开用 `cmd /c rmdir <path>`（只删链接，主树 `target` 完好，断完 `Test-Path` 复核）。
+- **`.NET` 相对路径写在 `cd` 之后仍落到「启动目录」**：PowerShell 的 `cd` 只改 `$PWD`，**不改 .NET 的 `Environment.CurrentDirectory`** ⇒ PS cmdlet 用 `$PWD` 解析相对路径（正确落在 worktree），而 `[System.IO.*]` / `[IO.File]::*` 用 .NET CWD（仍是进程启动目录 = 主树）。**判据命令**：`"PS=$PWD"; "DOTNET=$([Environment]::CurrentDirectory)"` —— 两者不一致时**禁止**任何 `[System.IO.File]` 相对路径写。**防法**：变异/还原一律用 `edit` 工具（或只用绝对路径）；还原后跑 `git diff --exit-code -- <file>`（exit 0 = 复原完整）。
+- **变异实验/临时改动还原后必须刷新 mtime**：`Copy-Item` **保留源文件 mtime** ⇒ cargo 判定未变更、**不重编** ⇒ 测试跑在变异后的旧二进制上，表现为"源码里明明有 `.round()` 但测试红"或反过来送假绿。还原后必须 `(Get-Item <file>).LastWriteTime = Get-Date`，或 `cargo clean -p liikesim-rs`。
+- **PowerShell 编辑坑**：源文件一律不用 PowerShell 做内容拼接，只用 `edit` 工具 / 编辑器逐块替换；脚本生成器如必须用，先写临时文件再 `git diff` 确认。含反引号的文本不要用 PowerShell 双引号内嵌 `python -c "…"` 批改（PowerShell 把反引号当转义符：`` `v ``→`\x0b`、`` `b ``→`\x08`、`` `f ``→`\x0c`，并吞掉前导字符）：批改脚本写成文件（`write` 工具落 `.py` 再执行），文本用 `edit` 工具改。
+- **worktree / CI 干净克隆没有 `runs/`**：`.gitignore` 有 `/runs` ⇒ 新 worktree / CI checkout 后没有 `runs/` 目录，而 `doc_sync --check` 默认校验文档里反引号包住的 `runs/...` 路径存在性。本地 worktree 建 junction `New-Item -ItemType Junction -Path runs -Target 'D:\Desktop\ai-course\liikesim-rs\runs'`；CI 显式 `python scripts/doc_sync.py --check --skip-runs-refs`（只跳过 `runs/` 引用存在性，G1 / `LS_*` 仍校验）。

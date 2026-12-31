@@ -69,24 +69,17 @@ cargo test --release --test network_doc_fixed_point -- --include-ignored --nocap
 
 ## 6. 检查能失败的证据（变异实验）
 
-在 `src/network_doc.rs` 的 `write_inline` 注释臂把 `out.push_str(text)` 改成 `out.push_str(text.trim())`（一次单行变异），`cargo test --release --test network_doc_fixed_point` 立刻红：
-
-```text
-[generated / pair <!-- c --> + <![CDATA[]]>] R1 失败：写回再读与首次解析不同
-首次根=... Comment(" c ") ...   再读根=... Comment("c") ...
-```
-
-已还原（`git diff --exit-code -- src/network_doc.rs` 退出 0，mtime 已刷新）。任何改动写出/解析逻辑的提交都应重跑此变异思路：**先确认检查会红，再相信它绿**。
+在 `src/network_doc.rs` 的 `write_inline` 注释臂把 `out.push_str(text)` 改成 `out.push_str(text.trim())`（一次单行变异），本检查立刻红（R1 失败：`Comment(" c ")` 再读变 `Comment("c")`）。改动写出/解析逻辑的提交都应重跑此变异思路：**先确认检查会红，再相信它绿**。
 
 ## 7. 覆盖记录与同步锚点
 
 - 检查文件：`tests/network_doc_fixed_point.rs`（4 条用例；生成文档 2548 例 + 对抗样例 31 例）。
 - 覆盖：§2 表内 `src/network_doc.rs` 与 `src/network.rs` 的读写路径。
-- **最后确认与代码一致的提交：`4d521f5`**（本检查在此提交下跑绿 R1/R2 与生成文档 R3；`f2adc48..4d521f5` 的提交未触碰 `src/network_doc.rs` / `src/network.rs`）。
+- **最后确认与代码一致的提交：`8cfd474`**（本检查在此提交下跑绿 R1/R2 与生成文档 R3；`4d521f5..8cfd474` 的提交触碰了 `src/network.rs`（route 装载期校验等），2027-01-01 重跑通过、覆盖未变）。
 - 漂移判据：
 
   ```bash
-  git diff --stat 4d521f5 -- src/network_doc.rs src/network.rs
+  git diff --stat 8cfd474 -- src/network_doc.rs src/network.rs
   ```
 
   有输出 ⇒ 被验证的代码已变，**重跑本检查**；确认新代码仍满足性质后，把上面的提交号前移到你的 HEAD，并在同一提交里说明「覆盖未变/文法已扩」。不要把同步锚点前移到你没跑过检查的提交。

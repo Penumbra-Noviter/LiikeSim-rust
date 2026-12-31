@@ -56,7 +56,16 @@
 | 原版抓取 `tools/orig_socket_traj.py`、`tools/archive/orig_probe.py`、`tools/orig_capture.py`、`tools/orig_traj.py` | 从原版抓轨迹与原始响应（socket 优先，HTTP 只适合看位置） | §7.1、§7.5 |
 | `tools/make_port_variants.py`、`tools/shadow/` | 并行对拍的端口变体 jar／原版插桩工具链（不改 jar 本体） | §7.1 |
 
-在线对拍前先读 `AGENTS.md` §6 的原版 jar 起停规程（第一次 `start` 必失败、换道 NPE 会重置场景、两个调用会断连接）。Windows 上需要无前台窗口跑原版时，用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（见 `benchmarks/experiments/hidden_desktop.py` 与 `AGENTS.md` §6「原版 Java 隐藏桌面启动」）。
+**原版 jar 起停规程（在线对拍前必读）**；完整操作规程另见 `.scratch/parity-m1/spike-orig-online.md` 末节（本机坐标）：
+
+① 起法：`D:\Desktop\ai-course\jre\bin\java.exe -Dfile.encoding=UTF-8 -jar D:\Desktop\ai-course\simapp-socket.jar`，端口 **7000**；`-Dfile.encoding=UTF-8` 不能省。
+② **每个新进程的第一次 `start` 必失败**（`开启仿真失败：null`），重试第二次才成功；不重试会得到 `未识别车辆类型：{t}`（车型表未载入）的假象。
+③ **每次 `simulationStep` 后用 `getEdgeIdList` 做哨兵**：返回 `[]` = 原版换道 NPE 把整场景重置了（`getSimulationTime` 回 0），该段断言必须作废 + 重 `start`，否则会误判成"命令把车删了"。
+④ **两个调用会直接关掉 socket 连接**：`getRsuReceivedBsms`（NPE）与任何**缺必填键**的命令 ⇒ RSU id 直接从路网 XML 取（`rsuName="RSU_1"`），别用命令探。
+⑤ jar 会在**当前工作目录**写 `communication_log/` 与 `conf/` —— 启动时把 CWD 设到 `runs/`，否则仓库根会多出两个未跟踪目录。
+⑥ **同一 jar 进程的第二次 `start` 不重置 `endTime`**：仿真在**第一次跑的时长**处**静默停止**（`simulationStep` 照常返回、`getAllVehiclesInfo` 返空、驱动 loop 正常结束）⇒ 表现为「跑到 1150 s 但 CSV 只到 ~610 s」，不报错。**要跑更长必须重启进程**（`Stop-Process` → 重新 `Start-Process` → 确认 7000 LISTENING）。判据：`probe.csv` 的 `max(sim_time)` 是否等于 `--end`。
+
+**原版 Java 隐藏桌面启动（Windows）**：无前台窗口跑原版 Java 用 `benchmarks/experiments/server.py` 的 `start_server(..., hidden_desktop=True)`（实现 `benchmarks/experiments/hidden_desktop.py`：`CreateDesktopW` + `CreateProcessW(lpDesktop)`，stdout/stderr 重定向）；仅 Windows/java 生效，默认仍 `hidden_desktop=False`，jar 字节/JVM 参数/端口/协议与前台启动相同（窗口建在隔离桌面）。首次 `start` 仍可能 `开启仿真失败：null`，1.5 s 后重试一次，失败即判 invalid。**不要改 `benchmarks/experiments/server.py` 与 `hidden_desktop.py`**：它们已纳入 `benchmarks/vsl/dynamic_response/v2/run.py::input_fingerprints` 的冻结指纹（改任一文件会让 v2 `--check` 失配）；需改行为须新建版本/新预注册。
 
 ### 历史复验（诊断探针与守卫）
 
@@ -174,6 +183,8 @@
 | `bin/traj_diag.rs` | 本实现的轨迹导出（`traj_diag <net> <end> <out.csv>`），stderr 打需求层与换道诊断计数器 |
 | `bin/parse_diag.rs` | 路网解析诊断（road/connector/carInput 摘要） |
 | `bin/sim_diag.rs` | 车辆数增长曲线 |
+
+**端到端与耗时注意**：训练程序必须显式 `--max_episode 1`；端口参数是 `main.py --socket_port`。服务端默认端口 7000，端到端验证脚本用 7021（`tools/run_e2e_train.ps1` 默认）。耗时基准：`traj_diag` 3700 s ≈ 2–5 s / CSV 84 MB；端到端一回合实测 64–85 s（中位 ~64 s；负载漂移可达 ~148 s）。
 
 ### 7.6 协议平价工具（七条，串成一条证据链）
 
