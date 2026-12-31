@@ -1,5 +1,16 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 359（2026-12-31）—— 走查残留 W5/W6 两票（T-1282/T-1283）
+
+基线 `c65e44a`，立项 `a766526`，实现 `06a06f0`（T-1282）/ `e4821f6`（T-1283），复核修复 `78c0da1`。来源 [真窗口走查 2026-12-31-2](research/gui-manual-walkthrough-2026-12-31-2.md) 的 W5/W6；用户 2026-12-31 批准「按 W5+W6 各开一票」，两票独立、各一个 commit。
+
+- **T-1282（`06a06f0`，需求面板文案）**：`save_derived` 的成功消息原先写死「（实验任务会按需求倍率统一缩放每条 carInput）」，从工具栏单独打开面板保存时也照说。改为入口状态提前捕获为 `handoff`：只有 `apply_to_experiment` 为真才追加该句并回传 `handoff_path`，非实验入口只报保存结果与指纹。新增用例 `save_message_claims_scaling_only_from_experiment_entry` 钉两条分支（非实验入口无缩放句且无回传路径；实验入口带缩放句且回传路径一致）。变异：无条件追加、条件取反、整句删除三种都让断言变红。
+- **T-1282 复核修复（`78c0da1`）**：独立复核发现入口意图会跨工具栏开合残留——顶栏按钮把 `visible` 直接置 false，`window_ui` 在不可见时提前返回，窗口关闭分支的复位永远不执行；此后从工具栏重新展开保存，仍带缩放句并静默把派生路网写成实验「需求基准」。改为不可见早退时复位 `apply_to_experiment`，补用例 `hidden_panel_drops_experiment_entry_intent`（实验入口 → 隐藏 → 展开 → 保存），变异删掉复位即变红。真窗口复验：实验入口打开面板 → 工具栏隐藏 → 工具栏展开 → 保存，消息无缩放句，实验面板不出现「设为需求基准」。
+- **T-1283（`e4821f6`，对比面板配色）**：合成矩阵 Profile 表判定列原是裸 `ui.label(verdict)`，同一面板上方「归档正式判定」却走 `verdict_color`。新增 `profile_verdict_color(&str) -> Option<Color32>`：`—`（缺字段）返回 `None` 保持默认文本色，其余委托 `verdict_color`，网格按 `match` 渲染。新增用例钉 `supported`/`inconclusive`/`invalid`/`not_supported` 与 `—`。变异：`—` 并入 `verdict_color`、委托换成白色两种都变红；判定列退回裸 `label` 属渲染，由真窗口覆盖。
+- **真窗口复核**（release 构建）：① W6 加载 `runs/synthetic_v1_formal`，判定列像素抽样 `supported` 绿（`130,210,140` 系）、`inconclusive` 黄（`255,200,90` 系）、`invalid` 红（`255,110,110` 系），不再三档同色；上方归档判定仍红。② W5 工具栏单独打开「合成路网需求」加载 `meeh_walk.xml` 保存，消息无缩放句、派生文件 18,864 B 落盘；从「实验任务 → 打开任意路网需求编辑」保存，消息带缩放句且实验面板状态行出现「已将 … 设为需求基准」。`—` 缺字段分支只有单测覆盖（手头归档没有缺判定的 Profile）。
+- **独立复核**（`code-review` 子智能体，只读）：0 Critical / 1 Important / 0 Minor。Important 即上面的工具栏开合残留，已修并补断言。另有 3 条预存在记录项不在本批范围：保存按钮下方常驻说明句（`scenario.rs`「保存后，实验以副本流量为新基准…」）带条件从句、按中性说明保留；场景模式切换后 `attach_network_path` 静默丢弃是 base 行为（`c2be4fb`）；`compare.rs` 配对统计的判定列是 CI 措辞而非正式判定词表，不属 W6。复核同时逐项验证 W6 词表与生产端一致、`—` 例外不会吞掉真判定。
+- **验证**：`cargo test --manifest-path gui/Cargo.toml --lib` 508 passed（基线 505 + 3 条新用例）；`cargo build --manifest-path gui/Cargo.toml --release` 通过并用于真窗口；`python tools/gate.py --full --jobs 4` 15/15 PASS（Rust 1185 passed / 2 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 +36/−0）；`doc_sync.py --check` 通过。未改 `src/`、默认仿真路径、协议、`LS_*`、`runs/` 基准资产与冻结预注册。
+
 ## 批次 358（2026-12-31）—— 真窗口走查落地与对比面板零配对归因（T-1281）
 
 基线 `f5d130f`，立项与走查记录 `65cde69`，实现 `0f366cc`，复核修复 `328b0af`。来源 [真窗口走查 2026-12-31-2](research/gui-manual-walkthrough-2026-12-31-2.md)：交接文档要求的、批次 356/357 十条 GUI 修复的真窗口复核，17 项逐条实测（对比面板 5、编辑器 6、回放 3、需求面板 2、其它 1）。
