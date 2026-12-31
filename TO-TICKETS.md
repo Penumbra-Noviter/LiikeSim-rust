@@ -12,6 +12,10 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
+| T-1271 | 对比面板排除 `rerun=True` 复跑行并阻止零配对导出 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §1.1 | GUI/对比 |
+| T-1272 | 保存预览确认时校验内容未变（预览窗非模态） | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §2.1 | GUI/编辑 |
+| T-1273 | 派生副本拒绝覆盖非本会话写出的既存路网 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §3.1 | GUI/需求 |
+| T-1274 | 另存为拒绝当前路径并在预览中披露既存目标 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §2.3 | GUI/编辑 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。

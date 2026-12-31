@@ -17,8 +17,8 @@
 | 车型/路径/需求解析 | `network.rs` | `docs/04` |
 
 > **外部逆向事实源**：本文与项目其它文档里的 `<RS>` 是逆向事实源的逻辑根目录——
-> 本开发机上即 `F:\rs`（含 `docs/`、`decompiled/`、`evidence/`、`inventory/` 等），
-> **不在本仓库内、也不随仓库 / 交付包分发**。锚点（jar SHA256、CFR 版本、清单）见 `PROJECT_REFERENCE.md` §7。
+> 本开发机上即仓库根下的 `rs\`（含 `docs/`、`decompiled/`、`evidence/`、`inventory/` 等），
+> `.gitignore` 收录 **`/rs`** ⇒ **不入 Git、不随仓库 / 交付包分发**，换机后需另行放置。锚点（jar SHA256、CFR 版本、清单）见 `PROJECT_REFERENCE.md` §7。
 > `docs/` 指 `<RS>\docs`；原版类名均在 `<RS>\decompiled`（CFR）下，本文引用行号以该份为准。
 
 ### 原版关键类与行号速查
