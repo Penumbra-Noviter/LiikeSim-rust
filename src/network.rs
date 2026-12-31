@@ -184,6 +184,18 @@ pub struct CarInput {
     pub vehicle_types: Vec<VehicleType>,
 }
 
+/// `carInput` 时间跨度的**装载期数值卫生**上界（秒，约 11.6 天）。
+///
+/// 不是仿真时长上限（`PROJECT_REFERENCE.md` §2.0.1：不做 `simTime` 截断）：`build_demand`
+/// 按秒做泊松分桶，跨度直接变成装载期的循环次数；非有限或超大跨度会让装载挂死。
+/// 超界的 `<carInput>` 按装载期数值卫生拒绝并入 `[net-warn]` 诊断，不改变合法输入。
+const MAX_CAR_INPUT_SPAN_S: f64 = 1.0e6;
+
+/// `carInput` 时间坐标绝对值的装载期卫生上界（秒）。
+///
+/// 1e15 以内 f64 的整数精确，`start_time.round() as i64 + i` 不会饱和/溢出桶键。
+const MAX_CAR_INPUT_TIME_ABS_S: f64 = 1.0e15;
+
 /// 无线节点无线电参数（Java `OBUType` / RSU XML 属性 → `NodeV2X` 构造实参）。
 ///
 /// 源码锚：`OBU.java:24` / `RSU.java:33` 把 `phyRate` / `txPower` / `sensitivityr` /
@@ -601,6 +613,51 @@ fn attr_bool(attrs: &[(Vec<u8>, Vec<u8>)], name: &str) -> Option<bool> {
     attr_val(attrs, name).map(|s| s.to_lowercase() == "true")
 }
 
+/// `carInput` 时间窗口的**装载期数值卫生**判据：`None` = 可入网，否则返回违规原因。
+///
+/// 拒绝的只是会让逐秒泊松分桶挂死或桶键溢出的输入：非有限时间、时间跨度超
+/// `MAX_CAR_INPUT_SPAN_S`、时间坐标超 `MAX_CAR_INPUT_TIME_ABS_S`。既有准入
+/// `endTime >= startTime` 并入本判据（顺序保留：`end < start` 的措辞与源码事实一致）。
+pub(crate) fn car_input_time_reject_reason(start: f64, end: f64) -> Option<String> {
+    if !start.is_finite() || !end.is_finite() {
+        return Some(format!("时间非有限（startTime={start}, endTime={end}）"));
+    }
+    if end < start {
+        return Some(format!("endTime={end} 早于 startTime={start}"));
+    }
+    let span = end - start + 1.0;
+    if !(span <= MAX_CAR_INPUT_SPAN_S) {
+        return Some(format!(
+            "时间跨度 {span} 秒超过装载期卫生上限 {MAX_CAR_INPUT_SPAN_S} 秒"
+        ));
+    }
+    if start.abs() > MAX_CAR_INPUT_TIME_ABS_S || end.abs() > MAX_CAR_INPUT_TIME_ABS_S {
+        return Some(format!(
+            "时间坐标超出装载期卫生上界 ±{MAX_CAR_INPUT_TIME_ABS_S} 秒"
+        ));
+    }
+    None
+}
+
+/// 一条 `<carInput>` 的拒收原因（`None` = 入网）；所有违规项一起列出。
+fn car_input_reject_reason(road_no: i32, start: f64, end: f64, volume: f64) -> Option<String> {
+    let mut reasons: Vec<String> = Vec::new();
+    if road_no <= 0 {
+        reasons.push("roadNo 缺失或非正整数".to_string());
+    }
+    if let Some(reason) = car_input_time_reject_reason(start, end) {
+        reasons.push(reason);
+    }
+    if !volume.is_finite() {
+        reasons.push(format!("volume={volume} 非有限"));
+    }
+    if reasons.is_empty() {
+        None
+    } else {
+        Some(reasons.join("；"))
+    }
+}
+
 /// 一条 `<capturePoint>` 的**坏属性**诊断行（五个数值属性全好 ⇒ `None`）。
 ///
 /// 属性名照 `DataCapturePointService.java:315-320`（`dcName` 是自由文本、不解析 ⇒ 不会失败，
@@ -663,6 +720,10 @@ struct NetworkBuilder<'a> {
     in_routes: bool,
     in_lanes: bool,
     current_car_route: Option<(i32, i32, f64)>,
+    /// 当前 `<carInput>` 是否被接受（被拒输入的嵌套车型不得挂到上一条输入上）。
+    car_input_accepting: bool,
+    /// 已见 `<carInput>` 条数（诊断序号，0 起，与 `capturePoint[<序号>]` 同口径）。
+    car_input_seen: usize,
 }
 
 impl<'a> NetworkBuilder<'a> {
@@ -678,6 +739,8 @@ impl<'a> NetworkBuilder<'a> {
             in_routes: false,
             in_lanes: false,
             current_car_route: None,
+            car_input_accepting: false,
+            car_input_seen: 0,
         }
     }
 
@@ -718,6 +781,7 @@ impl<'a> NetworkBuilder<'a> {
         match name {
             "routes" => self.in_routes = false,
             "lanes" => self.in_lanes = false,
+            "carInput" => self.car_input_accepting = false,
             _ => {}
         }
     }
@@ -834,21 +898,34 @@ impl<'a> NetworkBuilder<'a> {
     }
 
     fn handle_car_input(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
+        let index = self.car_input_seen;
+        self.car_input_seen += 1;
         let road_no = attr_i32(attrs, "roadNo").unwrap_or(0);
         let start = attr_f64(attrs, "startTime").unwrap_or(0.0);
         let end = attr_f64(attrs, "endTime").unwrap_or(0.0);
         let volume = attr_f64(attrs, "volume").unwrap_or(0.0);
-        if road_no > 0 && end >= start {
-            self.net.car_inputs.push(CarInput {
-                road_no, start_time: start, end_time: end, volume,
-                cino: attr_i32(attrs, "cino").unwrap_or(0),
-                vehicle_types: Vec::new(),
-            });
+        if let Some(reason) = car_input_reject_reason(road_no, start, end, volume) {
+            self.car_input_accepting = false;
+            let _ = writeln!(
+                self.diag,
+                "[net-warn] carInput[{index}] 未生效：{reason}（装载期数值卫生；不入需求源）"
+            );
+            return;
         }
+        self.car_input_accepting = true;
+        self.net.car_inputs.push(CarInput {
+            road_no, start_time: start, end_time: end, volume,
+            cino: attr_i32(attrs, "cino").unwrap_or(0),
+            vehicle_types: Vec::new(),
+        });
     }
 
     fn handle_vehicle_property(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
-        // 归属最近的 carInput（XML 里 vehicleProperty 嵌在 carInput 内）
+        // 归属最近的 carInput（XML 里 vehicleProperty 嵌在 carInput 内）；
+        // 被拒的 carInput 的车型不挂到上一条输入上。
+        if !self.car_input_accepting {
+            return;
+        }
         let vt = VehicleType {
             id: attr_i32(attrs, "id").unwrap_or(3),
             class_name: attr_val(attrs, "className").unwrap_or_default(),
@@ -881,6 +958,9 @@ impl<'a> NetworkBuilder<'a> {
     /// 归属口径：原版 `OBU` 由 `OBUType` 按车型属性构造（`OBU.java:19-25`），同一
     /// `<vehicleProperty>` 下的 `<obu>` 即该车型的 OBU 配置。未知位置（无前序车型）忽略。
     fn handle_obu(&mut self, attrs: &[(Vec<u8>, Vec<u8>)]) {
+        if !self.car_input_accepting {
+            return;
+        }
         if let Some(vt) = self
             .net
             .car_inputs
@@ -2534,6 +2614,63 @@ mod tests {
         assert!(!net.roads.contains_key(&2), "length=\"oops\" ⇒ 0.0 ⇒ 不满足准入，路段不入网");
         let road3 = net.roads.get(&3).expect("合法路段仍入网");
         assert!((road3.length - 50.0).abs() < 1e-12, "合法路段几何长 50.0，实际 {}", road3.length);
+    }
+
+    /// T-1286：`carInput` 非有限 / 超大时间窗口属**装载期数值卫生**（不是仿真时长上限）：
+    /// 拒收该条并入 `[net-warn]` 诊断，其嵌套 `vehicleProperty` 不得挂到上一条输入上；
+    /// 合法输入照常入网。
+    #[test]
+    fn car_input_non_finite_or_oversized_time_is_rejected_with_warning() {
+        let xml = r#"<root>
+  <routes><route roadNo="1" laneNum="1" length="100.0" geom="[0,0,0;100,0,0]"/></routes>
+  <carInputs>
+    <carInput roadNo="1" startTime="0" endTime="10" volume="1">
+      <vehicleProperties><vehicleProperty id="3" className="ok"/></vehicleProperties>
+    </carInput>
+    <carInput roadNo="1" startTime="0" endTime="inf" volume="1">
+      <vehicleProperties><vehicleProperty id="7" className="inf"/></vehicleProperties>
+    </carInput>
+    <carInput roadNo="1" startTime="0" endTime="1e11" volume="1"/>
+    <carInput roadNo="1" startTime="NaN" endTime="10" volume="1"/>
+    <carInput roadNo="1" startTime="0" endTime="10" volume="inf"/>
+    <carInput roadNo="1" startTime="-1e16" endTime="-1e16" volume="1"/>
+    <carInput roadNo="1" startTime="20" endTime="10" volume="1"/>
+    <carInput roadNo="0" startTime="0" endTime="10" volume="1"/>
+  </carInputs>
+</root>"#;
+        let mut diag_buf: Vec<u8> = Vec::new();
+        let net = parse_xml_with_diag(xml, &mut diag_buf).expect("坏 carInput 不得导致解析失败");
+        assert_eq!(net.car_inputs.len(), 1, "只有第一条合法输入入网");
+        let ci = &net.car_inputs[0];
+        assert_eq!((ci.road_no, ci.start_time, ci.end_time, ci.volume), (1, 0.0, 10.0, 1.0));
+        assert_eq!(ci.vehicle_types.len(), 1, "被拒 carInput 的 vehicleProperty 不得挂到上一条输入");
+        assert_eq!(ci.vehicle_types[0].id, 3);
+        let diag = String::from_utf8(diag_buf).expect("诊断是 UTF-8");
+        let lines: Vec<&str> = diag.lines().collect();
+        assert_eq!(lines.len(), 7, "七条被拒输入各一行诊断，实得：{diag:?}");
+        for (i, line) in lines.iter().enumerate() {
+            assert!(
+                line.starts_with(&format!("[net-warn] carInput[{}] 未生效：", i + 1)),
+                "诊断前缀与序号：{line}"
+            );
+            assert!(line.contains("装载期数值卫生"), "{line}");
+        }
+        assert!(lines[0].contains("时间非有限") && lines[0].contains("endTime=inf"), "{}", lines[0]);
+        assert!(lines[1].contains("时间跨度") && lines[1].contains("100000000001"), "{}", lines[1]);
+        assert!(lines[2].contains("时间非有限") && lines[2].contains("startTime=NaN"), "{}", lines[2]);
+        assert!(lines[3].contains("volume=inf 非有限"), "{}", lines[3]);
+        assert!(lines[4].contains("时间坐标超出"), "{}", lines[4]);
+        assert!(lines[5].contains("早于"), "{}", lines[5]);
+        assert!(lines[6].contains("roadNo"), "{}", lines[6]);
+
+        // 合法输入零诊断（不误报）。
+        let mut clean: Vec<u8> = Vec::new();
+        parse_xml_with_diag(
+            r#"<root><carInputs><carInput roadNo="1" startTime="0" endTime="10" volume="1"/></carInputs></root>"#,
+            &mut clean,
+        )
+        .expect("合法 carInput 应能解析");
+        assert!(clean.is_empty(), "合法 carInput 不得产诊断：{:?}", String::from_utf8_lossy(&clean));
     }
 }
 

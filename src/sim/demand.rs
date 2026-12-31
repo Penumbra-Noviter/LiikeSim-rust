@@ -152,7 +152,14 @@ pub(super) fn build_demand(
     // 原版 `endTime < startTime` 时**不造车**（`duration = endTime - startTime + 1 <= 0`，
     // `possion` 循环 `i in 1..=duration` 不执行 ⇒ 零桶）。本实现原 `.max(1.0)` 会夹成
     // 1 s ⇒ 多造 1 桶车（#64 第 4 子项）。直接按源码语义：end < start ⇒ 空需求源。
-    if inp.end_time < inp.start_time {
+    //
+    // 纵深防御：装载期数值卫生（`crate::network::car_input_time_reject_reason`）已拒绝
+    // XML 里的非有限 / 超大时间窗口；直接构造的 `CarInput` 绕过装载器时也在此回空需求源，
+    // 不让 `duration.round() as i64` 饱和成 `i64::MAX` 把逐秒循环拖死或桶键溢出。
+    if inp.end_time < inp.start_time
+        || crate::network::car_input_time_reject_reason(inp.start_time, inp.end_time).is_some()
+        || !inp.volume.is_finite()
+    {
         return DemandSource {
             road_no: inp.road_no,
             buckets: std::collections::BTreeMap::new(),
@@ -680,5 +687,29 @@ mod tests {
         assert_eq!(u * total, types[0].ratio, "前提：draw × total 恰落在 A 的累计边界上");
         let mut seed = 1_u64;
         assert_eq!(pick_vehicle_type(&types, &mut seed).id, 1, "r == acc ⇒ 归较早的车型（包含边界）");
+    }
+
+    /// T-1286 纵深防御：直接构造的 `CarInput`（绕过 XML 装载器）带非有限 / 超大时间窗口时
+    /// `build_demand` 回空需求源（不在 `i64::MAX` 循环里挂死）；合法输入仍产桶。
+    #[test]
+    fn build_demand_rejects_non_finite_or_oversized_time_window() {
+        let base = crate::network::CarInput {
+            road_no: 1, start_time: 0.0, end_time: 10.0, volume: 100.0, cino: 1,
+            vehicle_types: Vec::new(),
+        };
+        for (start, end, volume) in [
+            (0.0, f64::INFINITY, 100.0),
+            (f64::NEG_INFINITY, 0.0, 100.0),
+            (0.0, 1.0e11, 100.0),
+            (0.0, f64::NAN, 100.0),
+            (-1.0e16, -1.0e16, 100.0),
+            (0.0, 10.0, f64::INFINITY),
+        ] {
+            let inp = crate::network::CarInput { start_time: start, end_time: end, volume, ..base.clone() };
+            let src = super::build_demand(&inp, 42, false, false);
+            assert!(src.buckets.is_empty(), "坏时间窗口 ({start}, {end}) volume={volume} ⇒ 空需求源");
+        }
+        let ok = super::build_demand(&base, 42, false, false);
+        assert!(!ok.buckets.is_empty(), "合法 10 s 窗口必须照常产桶（证明不是恒空）");
     }
 }
