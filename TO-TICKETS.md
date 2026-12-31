@@ -12,6 +12,12 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
+| T-1275 | 回放零宽选区提示与单 tick 共同范围文案 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §4.1 | GUI/回放 |
+| T-1276 | 回放汇总归档探测支持两层 `windows.jsonl` | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §4.2 | GUI/回放 |
+| T-1277 | 车道 `allow`/`disallow` 文档口径与编辑器提示（源码已仲裁） | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §5 | 文档/GUI |
+| T-1278 | 对比面板显示归档 verdict 与排除集 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §1.2/§1.3 | GUI/对比 |
+| T-1279 | 路段宽度单元格与车道宽度和的冲突处理 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §2.2 | GUI/编辑 |
+| T-1280 | 对比指纹加入被对比文件 SHA256 并复核空归档拒绝 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §1.4/§1.5 | GUI/对比 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
