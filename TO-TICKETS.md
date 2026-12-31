@@ -13,7 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
-| T-1281 | [对比面板区分「归档 0 数据行」与「配对键重复」诊断](research/gui-manual-walkthrough-2026-12-31-2.md) | 🔄 进行中 | 真窗口走查 W4（2026-12-31） | GUI/对比面板 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 358 | T-1281 | [对比面板区分「归档 0 数据行」「零配对」「全复跑」三种零结果归因](research/gui-manual-walkthrough-2026-12-31-2.md) | 0f366cc/328b0af |
 | 357 | T-1275 | [回放零宽选区扩到相邻 tick 并分开单 tick 文案](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 179b904 |
 | 357 | T-1276 | [回放汇总归档探测支持两层 windows.jsonl](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | b470d84 |
 | 357 | T-1277 | [车道 allow/disallow 口径改为两端均不消费并加编辑器提示](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 20b3e50/60950ab |
