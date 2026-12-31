@@ -442,6 +442,13 @@ fn verdict_color(verdict: &str) -> Color32 {
     }
 }
 
+/// 合成矩阵 Profile 判定列的颜色，与上方「归档正式判定」共用同一套词表。
+/// 缺字段的 `—` 不是判定，返回 `None` 让调用方保持默认文本色，
+/// 不落进 `verdict_color` 的词表外兜底（黄色）。
+fn profile_verdict_color(verdict: &str) -> Option<Color32> {
+    (verdict != "—").then(|| verdict_color(verdict))
+}
+
 fn checks_from(items: Vec<(&'static str, bool, String)>) -> Vec<VerificationCheck> {
     items
         .into_iter()
@@ -1614,7 +1621,14 @@ impl ComparePanel {
                                     .unwrap_or_else(|| "—".to_string())
                             };
                             ui.label(name);
-                            ui.label(verdict);
+                            match profile_verdict_color(verdict) {
+                                Some(color) => {
+                                    ui.colored_label(color, verdict);
+                                }
+                                None => {
+                                    ui.label(verdict);
+                                }
+                            }
                             ui.label(summarize("checks"));
                             ui.label(summarize("integrity_checks"));
                             ui.end_row();
@@ -2190,6 +2204,23 @@ mod tests {
             assert_eq!(verdict_color(verdict), green, "{verdict} 应显绿");
         }
         assert_eq!(verdict_color("unknown-word"), yellow, "词表外不用成功绿兜底");
+    }
+
+    /// 合成矩阵 Profile 表的判定列必须与上方「归档正式判定」同一套颜色：
+    /// 同一份归档两处判定不同色，读者会以为表内判定不是正式口径（走查 W6）。
+    ///
+    /// 可失败性：让 `—` 也进 `verdict_color` ⇒ 落进词表外黄色 ⇒ `None` 断言红；
+    /// 判定列退回裸 `label` 属渲染行为，靠真窗口走查核对。
+    #[test]
+    fn profile_verdict_color_matches_archive_palette_and_keeps_placeholder_plain() {
+        let red = Color32::from_rgb(255, 110, 110);
+        let yellow = Color32::from_rgb(255, 200, 90);
+        let green = Color32::from_rgb(130, 210, 140);
+        assert_eq!(profile_verdict_color("supported"), Some(green));
+        assert_eq!(profile_verdict_color("inconclusive"), Some(yellow));
+        assert_eq!(profile_verdict_color("invalid"), Some(red));
+        assert_eq!(profile_verdict_color("not_supported"), Some(red));
+        assert_eq!(profile_verdict_color("—"), None, "缺字段保持默认文本色");
     }
 
     #[test]
