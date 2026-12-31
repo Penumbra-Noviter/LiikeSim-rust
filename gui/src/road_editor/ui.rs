@@ -4,6 +4,7 @@
 use super::*;
 use eframe::egui;
 use liikesim_rs::signal::Light;
+use std::collections::BTreeMap;
 
 /// 灯色 → 预览文字/灯头表颜色（唯一 RGB 映射；`None` 与未识别灯色一律 GRAY）。
 fn light_color(light: Option<Light>) -> egui::Color32 {
@@ -13,6 +14,32 @@ fn light_color(light: Option<Light>) -> egui::Color32 {
         Some(Light::Red) => egui::Color32::from_rgb(235, 80, 80),
         None => egui::Color32::GRAY,
     }
+}
+
+/// 路段宽度在保存时由该路段各车道宽度之和覆盖（`network_edit::update_lane` 同步），
+/// 所以表格这一列展示派生值而不是输入框：做成可编辑会让差异预览显示一条永远不落盘的
+/// 变更，并在保存后被静默回退。宽度串解析失败时不臆造数值。
+fn derived_route_widths(lanes: &[LaneRow]) -> BTreeMap<i32, String> {
+    let mut sums: BTreeMap<i32, Option<f64>> = BTreeMap::new();
+    for lane in lanes {
+        let entry = sums.entry(lane.road_no).or_insert(Some(0.0));
+        match lane.width.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() => {
+                if let Some(sum) = entry.as_mut() {
+                    *sum += value;
+                }
+            }
+            _ => *entry = None,
+        }
+    }
+    sums.into_iter()
+        .map(|(road_no, sum)| {
+            let text = sum
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".to_string());
+            (road_no, text)
+        })
+        .collect()
 }
 
 impl RoadEditor {
@@ -235,6 +262,7 @@ impl RoadEditor {
                     "＋/－ 在尾部追加/裁减；裁减时删除引用被裁车道的普通连接器"
                 });
             });
+            let width_sums = derived_route_widths(&session.lanes);
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_routes")
                 .max_height(150.0)
@@ -248,11 +276,23 @@ impl RoadEditor {
                             ui.end_row();
                             for row in &mut session.routes {
                                 ui.label(row.road_no.to_string());
+                                for field in [&mut row.name, &mut row.desp, &mut row.capacity] {
+                                    let r = ui.add(
+                                        egui::TextEdit::singleline(field).desired_width(58.0),
+                                    );
+                                    if r.changed() {
+                                        session.draft_dirty = true;
+                                        draft_mutated = true;
+                                    }
+                                }
+                                let derived = width_sums
+                                    .get(&row.road_no)
+                                    .cloned()
+                                    .unwrap_or_else(|| "—".to_string());
+                                ui.label(derived).on_hover_text(
+                                    "由该路段各车道宽度之和派生；要改宽度请改车道宽度",
+                                );
                                 for field in [
-                                    &mut row.name,
-                                    &mut row.desp,
-                                    &mut row.capacity,
-                                    &mut row.width,
                                     &mut row.road_level,
                                     &mut row.type_id,
                                     &mut row.up_node_id,
@@ -1349,6 +1389,43 @@ impl RoadEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 路段宽度列是派生展示，必须与保存时写入的车道宽度和一致；宽度串坏掉时
+    /// 不臆造数值（显示 `—`），而不是把整条路段也算成 0。
+    ///
+    /// 可失败性：只累加第一条车道 ⇒ 路段 1 得到 3.5 ⇒ 红；忽略解析失败 ⇒ 路段 2 得到 3 ⇒ 红。
+    #[test]
+    fn derived_route_widths_sum_lanes_and_refuse_parsing_garbage() {
+        fn lane(road_no: i32, width: &str) -> LaneRow {
+            LaneRow {
+                road_no,
+                lane_no: 1,
+                speed: "20".into(),
+                width: width.into(),
+                acceleration: false,
+                allow: String::new(),
+                disallow: String::new(),
+                change_left: String::new(),
+                change_right: String::new(),
+                node_id: "0".into(),
+                direction: String::new(),
+                la_function: String::new(),
+                emergency: false,
+            }
+        }
+        let widths = derived_route_widths(&[
+            lane(1, "3.5"),
+            lane(1, "3.5"),
+            lane(2, "3"),
+            lane(2, "oops"),
+        ]);
+        assert_eq!(widths.get(&1).map(String::as_str), Some("7"));
+        assert_eq!(
+            widths.get(&2).map(String::as_str),
+            Some("—"),
+            "宽度解析失败不臆造数值"
+        );
+    }
 
     #[test]
     fn light_color_maps_all_lights_and_gray_for_none() {
