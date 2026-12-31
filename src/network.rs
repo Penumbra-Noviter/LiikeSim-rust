@@ -645,6 +645,48 @@ pub(crate) fn car_input_time_reject_reason(start: f64, end: f64) -> Option<Strin
     None
 }
 
+/// 被拒 `<route>` 的一行 `[net-warn]` 诊断（列出全部未满足的准入条件；可准入 ⇒ `None`）。
+///
+/// 准入条件与 `handle_route` 的 `if` 一一对应：`roadNo > 0`、`length > 0`、
+/// `laneNum ∈ 1..=MAX_ROUTE_LANES`、`geom` 折线点数 ≥ 2。诊断非致命（路网照常加载）。
+fn rejected_route_diag(
+    attrs: &[(Vec<u8>, Vec<u8>)],
+    edge: i32,
+    attr_length: f64,
+    lane_num: usize,
+    geom_points: usize,
+) -> Option<String> {
+    let mut reasons: Vec<String> = Vec::new();
+    if edge <= 0 {
+        reasons.push(match attr_val(attrs, "roadNo") {
+            Some(raw) => format!("roadNo=\"{raw}\" 非正整数"),
+            None => "roadNo 缺失".to_string(),
+        });
+    }
+    if !(attr_length > 0.0) {
+        reasons.push(match attr_val(attrs, "length") {
+            Some(raw) => format!("length=\"{raw}\" 非正或非数值"),
+            None => "length 缺失".to_string(),
+        });
+    }
+    if lane_num == 0 {
+        reasons.push(match attr_val(attrs, "laneNum") {
+            Some(raw) => format!("laneNum=\"{raw}\" 必须是 1..={MAX_ROUTE_LANES} 的整数"),
+            None => format!("laneNum 缺失（必须是 1..={MAX_ROUTE_LANES} 的整数）"),
+        });
+    }
+    if geom_points < 2 {
+        reasons.push(format!("geom 折线点数 {geom_points} 不足 2"));
+    }
+    if reasons.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "[net-warn] route[{edge}] 未入网：{}（路网解析继续；该路段的连接器/需求引用不会生效）",
+        reasons.join("；")
+    ))
+}
+
 /// `<route laneNum>` → 合法车道数；非整数 / 非正 / 超 `MAX_ROUTE_LANES` ⇒ `0`（拒收）。
 fn route_lane_num(attrs: &[(Vec<u8>, Vec<u8>)]) -> usize {
     match attr_i32(attrs, "laneNum") {
@@ -856,6 +898,10 @@ impl<'a> NetworkBuilder<'a> {
                     attr_i32(attrs, "downNodeId").unwrap_or(0),
                 ),
             );
+        } else if let Some(line) =
+            rejected_route_diag(attrs, edge, attr_length, lane_num, points.len())
+        {
+            let _ = writeln!(self.diag, "{line}");
         }
     }
 
@@ -2708,6 +2754,53 @@ mod tests {
         }
         let road = net.roads.get(&6).expect("合法 laneNum=2 仍入网");
         assert_eq!((road.lane_num, road.lane_numbers.clone()), (2, vec![1, 2]));
+    }
+
+    /// T-1288：被拒的 `<route>` 不再完全静默：每条约一行 `[net-warn] route[...] 未入网：`，
+    /// 逐项列出未满足的准入条件；可准入的 `<route>` 零诊断。
+    #[test]
+    fn rejected_routes_emit_net_warn_with_reasons() {
+        let over = MAX_ROUTE_LANES + 1;
+        let xml = format!(
+            r#"<root><routes>
+    <route roadNo="1" laneNum="-1" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" laneNum="abc" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="3" laneNum="1" length="0.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="4" laneNum="1" length="100.0" geom="[0,0,0]"/>
+    <route roadNo="0" laneNum="1" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="6" laneNum="{over}" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="7" laneNum="1" length="100.0" geom="[0,0,0;100,0,0]"/>
+  </routes></root>"#
+        );
+        let mut diag_buf: Vec<u8> = Vec::new();
+        let net = parse_xml_with_diag(&xml, &mut diag_buf).expect("被拒 route 不得导致解析失败");
+        assert_eq!(net.roads.len(), 1, "只有合法路段 7 入网");
+        assert!(net.roads.contains_key(&7));
+        let diag = String::from_utf8(diag_buf).expect("诊断是 UTF-8");
+        let lines: Vec<&str> = diag.lines().collect();
+        assert_eq!(lines.len(), 6, "六条被拒 route 各一行诊断，实得：{diag:?}");
+        let expect_edge = ["1", "2", "3", "4", "0", "6"];
+        for (i, line) in lines.iter().enumerate() {
+            assert!(
+                line.starts_with(&format!("[net-warn] route[{}] 未入网：", expect_edge[i])),
+                "{line}"
+            );
+            assert!(line.contains("路网解析继续"), "{line}");
+        }
+        assert!(lines[0].contains("laneNum=\"-1\" 必须是 1..=1024"), "{}", lines[0]);
+        assert!(lines[1].contains("laneNum=\"abc\" 必须是 1..=1024"), "{}", lines[1]);
+        assert!(lines[2].contains("length=\"0.0\" 非正"), "{}", lines[2]);
+        assert!(lines[3].contains("geom 折线点数 1 不足 2"), "{}", lines[3]);
+        assert!(lines[4].contains("roadNo=\"0\" 非正整数"), "{}", lines[4]);
+        assert!(lines[5].contains(&format!("laneNum=\"{over}\"")), "{}", lines[5]);
+
+        let mut clean: Vec<u8> = Vec::new();
+        parse_xml_with_diag(
+            r#"<root><routes><route roadNo="7" laneNum="1" length="100.0" geom="[0,0,0;100,0,0]"/></routes></root>"#,
+            &mut clean,
+        )
+        .expect("合法 route 应能解析");
+        assert!(clean.is_empty(), "合法 route 不得产诊断：{:?}", String::from_utf8_lossy(&clean));
     }
 }
 
