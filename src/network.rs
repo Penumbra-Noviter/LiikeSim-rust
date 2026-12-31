@@ -196,6 +196,12 @@ const MAX_CAR_INPUT_SPAN_S: f64 = 1.0e6;
 /// 1e15 以内 f64 的整数精确，`start_time.round() as i64 + i` 不会饱和/溢出桶键。
 const MAX_CAR_INPUT_TIME_ABS_S: f64 = 1.0e15;
 
+/// `<route laneNum>` 的装载期数值卫生上界（与编辑器新增路段的 `MAX_NEW_ROUTE_LANES` 同值）。
+///
+/// 防损坏/恶意 XML 用巨大 `laneNum` 触发巨量分配；负数/0/非整数同样不合格
+/// （旧写法 `attr_i32(..) as usize` 会把 `-1` 变成 `usize::MAX` 并在道路回填处 capacity overflow）。
+pub(crate) const MAX_ROUTE_LANES: i32 = 1024;
+
 /// 无线节点无线电参数（Java `OBUType` / RSU XML 属性 → `NodeV2X` 构造实参）。
 ///
 /// 源码锚：`OBU.java:24` / `RSU.java:33` 把 `phyRate` / `txPower` / `sensitivityr` /
@@ -639,6 +645,14 @@ pub(crate) fn car_input_time_reject_reason(start: f64, end: f64) -> Option<Strin
     None
 }
 
+/// `<route laneNum>` → 合法车道数；非整数 / 非正 / 超 `MAX_ROUTE_LANES` ⇒ `0`（拒收）。
+fn route_lane_num(attrs: &[(Vec<u8>, Vec<u8>)]) -> usize {
+    match attr_i32(attrs, "laneNum") {
+        Some(n) if (1..=MAX_ROUTE_LANES).contains(&n) => n as usize,
+        _ => 0,
+    }
+}
+
 /// 一条 `<carInput>` 的拒收原因（`None` = 入网）；所有违规项一起列出。
 fn car_input_reject_reason(road_no: i32, start: f64, end: f64, volume: f64) -> Option<String> {
     let mut reasons: Vec<String> = Vec::new();
@@ -804,7 +818,7 @@ impl<'a> NetworkBuilder<'a> {
         // 属性 `length` **只作准入门槛**（「这条 `<route>` 是否是有效路段声明」的
         // XML 完整性判据，与里程口径无关）；动力学用的 `Road.length` 取几何长。
         let attr_length = attr_f64(attrs, "length").unwrap_or(0.0);
-        let lane_num = attr_i32(attrs, "laneNum").unwrap_or(0) as usize;
+        let lane_num = route_lane_num(attrs);
         let width = attr_f64(attrs, "width").unwrap_or(lane_num as f64 * 3.5);
         let points = attr_val(attrs, "geom").map(|g| parse_geom(&g)).unwrap_or_default();
         // 几何折线长必须**在构造 `Road` 之前**算好（`length` 是它的字段）：
@@ -2671,6 +2685,29 @@ mod tests {
         )
         .expect("合法 carInput 应能解析");
         assert!(clean.is_empty(), "合法 carInput 不得产诊断：{:?}", String::from_utf8_lossy(&clean));
+    }
+
+    /// T-1287：`<route laneNum="-1">` 不得把负数 `as usize` 成 `usize::MAX` 并在回填处
+    /// capacity overflow；非整数 / 非正 / 超界 `laneNum` 一律拒收（路段不入网，解析不 panic）。
+    #[test]
+    fn route_negative_or_out_of_range_lane_num_is_rejected_without_panic() {
+        let over = MAX_ROUTE_LANES + 1;
+        let xml = format!(
+            r#"<root><routes>
+    <route roadNo="1" laneNum="-1" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="2" laneNum="abc" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="3" laneNum="0" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="4" laneNum="{over}" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="5" laneNum="2147483647" length="100.0" geom="[0,0,0;100,0,0]"/>
+    <route roadNo="6" laneNum="2" length="100.0" geom="[0,0,0;100,0,0]"/>
+  </routes></root>"#
+        );
+        let net = parse_xml(&xml).expect("非法 laneNum 不得导致 panic/解析失败");
+        for edge in 1..=5 {
+            assert!(!net.roads.contains_key(&edge), "路段 {edge} 不得入网");
+        }
+        let road = net.roads.get(&6).expect("合法 laneNum=2 仍入网");
+        assert_eq!((road.lane_num, road.lane_numbers.clone()), (2, vec![1, 2]));
     }
 }
 

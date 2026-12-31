@@ -15,14 +15,12 @@
 use std::path::Path;
 
 use crate::connector_geom;
-use crate::network::load_network;
+use crate::network::{MAX_ROUTE_LANES as MAX_NEW_ROUTE_LANES, load_network};
 use crate::network_doc::{NetworkDoc, XmlElement, XmlNode, escape_attr};
 
 use table_family::{nth_child_element_mut, nth_child_element_position, remove_child_element};
 
 mod table_family;
-
-const MAX_NEW_ROUTE_LANES: i32 = 1024;
 
 /// 从表族编辑 DTO 的 Rust 字段名查询对应的 XML 属性，不暴露内部读写接口。
 pub trait EditXmlField {
