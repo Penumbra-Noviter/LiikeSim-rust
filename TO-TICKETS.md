@@ -13,9 +13,9 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1292 | 轨迹结果导出改流式写出（R5） | 📝 已录入 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/内存 |
-| T-1291 | record_step 加 prof 计时槽位（e2e 记录路径无观测） | 📝 已录入 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 观测/性能 |
-| T-1290 | zipper_constraints 两趟全表扫描合并且便宜判据前置（P3） | 📝 已录入 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/合流 |
-| T-1289 | lane_change_decisions 每步深克隆 Road 表改为预建借用（P2） | 📝 已录入 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/换道 |
+| T-1291 | record_step 加 prof 计时槽位（e2e 记录路径无观测） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 观测/性能 |
+| T-1290 | zipper_constraints 两趟全表扫描合并且便宜判据前置（P3） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/合流 |
+| T-1289 | lane_change_decisions 每步深克隆 Road 表改为预建借用（P2） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/换道 |
 | T-1288 | 被拒 route 补 net-warn 诊断（R7） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/诊断 |
 | T-1287 | route laneNum 非法值导致容量溢出 panic（R2） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/装载 |
 | T-1286 | carInput 非有限或超大 time 绑定装载期死循环与溢出（R1） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/装载 |
