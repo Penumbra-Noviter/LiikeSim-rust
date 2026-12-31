@@ -596,10 +596,14 @@ fn load_research_data(
         (
             "配对键唯一",
             !keys.is_empty() && duplicates == 0,
-            format!(
-                "duplicate={duplicates} rows={} reruns_excluded={excluded_reruns}",
-                rows.len()
-            ),
+            if rows.is_empty() {
+                format!("rows=0（归档只有表头）reruns_excluded={excluded_reruns}")
+            } else {
+                format!(
+                    "duplicate={duplicates} rows={} reruns_excluded={excluded_reruns}",
+                    rows.len()
+                )
+            },
         ),
         (
             "口径",
@@ -900,13 +904,41 @@ fn paired_stats(diffs: &[f64], targets: &[f64], references: &[f64]) -> DiffStats
 }
 
 /// 每个 (策略, 场景, 种子, 重复) 只能出现一行；重复记录拒绝参与配对统计。
-fn pairing_keys_unique(data: &ExperimentData) -> bool {
+/// 配对键诊断。零行与同键多行都会关闭配对统计，但成因不同：只按 `false` 出「配对键重复」
+/// 会把「归档只有表头」误报成重复写入（真窗口走查 W4）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PairingHealth {
+    Unique,
+    Duplicate,
+    NoRows,
+}
+
+fn pairing_health(data: &ExperimentData) -> PairingHealth {
+    if data.rows.is_empty() {
+        return PairingHealth::NoRows;
+    }
     let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
-    !data.rows.is_empty()
-        && data.rows.iter().all(|row| {
-            let (scenario, seed, repeat) = row.pair_key();
-            seen.insert((row.strategy.clone(), scenario, seed, repeat))
-        })
+    for row in &data.rows {
+        let (scenario, seed, repeat) = row.pair_key();
+        if !seen.insert((row.strategy.clone(), scenario, seed, repeat)) {
+            return PairingHealth::Duplicate;
+        }
+    }
+    PairingHealth::Unique
+}
+
+fn pairing_keys_unique(data: &ExperimentData) -> bool {
+    pairing_health(data) == PairingHealth::Unique
+}
+
+/// 面板与导出共用的阻断说明；两种成因不共用文案。
+fn pairing_blocked_notice(health: PairingHealth) -> &'static str {
+    match health {
+        PairingHealth::NoRows => {
+            "归档没有可配对的记录：CSV 只有表头（0 数据行），先确认归档里的 cases.csv / metrics_by_run.csv 是否被截断。"
+        }
+        _ => "配对键重复：同一（场景, 种子, 重复, 策略）出现多行，已停止全部配对统计。请先排除重复行（同臂多引擎或重复写入）或换归档。",
+    }
 }
 
 /// 计算目标策略相对参考策略的逐场与总体配对结果（按场景/种子/重复配对）。
@@ -1385,12 +1417,17 @@ impl ComparePanel {
                 let comparisons = compute_comparisons(data, &self.metric, &self.reference);
                 comparisons.is_empty() || comparisons.iter().all(|c| c.overall.n == 0)
             };
-            let blocked = !pairing_keys_unique(data)
+            let health = pairing_health(data);
+            let blocked = health != PairingHealth::Unique
                 || (strategies.len() >= 2 && empty_pairs());
             if blocked {
-                self.error = Some(
-                    "没有可比较的配对结果：先修正配对键重复或换参考策略，本次未导出".to_string(),
-                );
+                self.error = Some(match health {
+                    PairingHealth::NoRows => {
+                        "归档没有可配对的记录：CSV 只有表头（0 数据行），本次未导出".to_string()
+                    }
+                    _ => "没有可比较的配对结果：先修正配对键重复或换参考策略，本次未导出"
+                        .to_string(),
+                });
                 self.message = None;
                 return false;
             }
@@ -1599,13 +1636,16 @@ impl ComparePanel {
         ui.separator();
         let comparisons = compute_comparisons(data, &self.metric, &self.reference);
         if comparisons.is_empty() {
-            if !pairing_keys_unique(data) {
-                ui.colored_label(
-                    Color32::from_rgb(255, 110, 110),
-                    "配对键重复：同一（场景, 种子, 重复, 策略）出现多行，已停止全部配对统计。请先排除重复行（同臂多引擎或重复写入）或换归档。",
-                );
-            } else {
-                ui.label("没有可比较的其他策略（或参考策略无匹配行）。");
+            match pairing_health(data) {
+                PairingHealth::Unique => {
+                    ui.label("没有可比较的其他策略（或参考策略无匹配行）。");
+                }
+                health => {
+                    ui.colored_label(
+                        Color32::from_rgb(255, 110, 110),
+                        pairing_blocked_notice(health),
+                    );
+                }
             }
             return;
         }
@@ -1877,6 +1917,48 @@ mod tests {
     }
 
     #[test]
+    fn pairing_health_separates_empty_archive_from_duplicate_keys() {
+        let row = |strategy: &str| {
+            let mut metrics = BTreeMap::new();
+            metrics.insert("exits".to_string(), 100.0);
+            CaseRow {
+                scenario: "s1".into(),
+                seed: "default".into(),
+                repeat: "1".into(),
+                strategy: strategy.into(),
+                metrics,
+            }
+        };
+        let make = |rows: Vec<CaseRow>| ExperimentData {
+            source_dir: PathBuf::from("."),
+            cases_path: PathBuf::from("cases.csv"),
+            format: ArchiveFormat::HighM,
+            columns: vec!["exits".into()],
+            rows,
+            manifest: None,
+            analysis: None,
+            format_checks: Vec::new(),
+            excluded_reruns: 0,
+            archive_verdict: None,
+            table_sha256: None,
+        };
+
+        assert_eq!(pairing_health(&make(Vec::new())), PairingHealth::NoRows);
+        assert_eq!(
+            pairing_health(&make(vec![row("108"), row("60")])),
+            PairingHealth::Unique
+        );
+        assert_eq!(
+            pairing_health(&make(vec![row("60"), row("60")])),
+            PairingHealth::Duplicate
+        );
+        // 两造成因不得共用文案：零行归档点出「只有表头」，重复键才说「配对键重复」。
+        assert!(pairing_blocked_notice(PairingHealth::NoRows).contains("只有表头"));
+        assert!(!pairing_blocked_notice(PairingHealth::NoRows).contains("配对键重复"));
+        assert!(pairing_blocked_notice(PairingHealth::Duplicate).contains("配对键重复"));
+    }
+
+    #[test]
     fn export_refuses_empty_pairing_but_allows_verdict_only_archives() {
         // 只有表头的空归档：0 配对行，同样不得导出。
         let empty = temp_experiment("empty");
@@ -1889,6 +1971,12 @@ mod tests {
         assert!(panel.load_path(&empty));
         panel.export_dir = empty.join("report").display().to_string();
         assert!(!panel.export(), "只有表头的归档不得导出");
+        // 零行与重复键的成因不同，提示必须分开（走查 W4：曾把只有表头的归档报成「配对键重复」）。
+        let empty_error = panel.error.clone().unwrap_or_default();
+        assert!(
+            empty_error.contains("只有表头") && !empty_error.contains("配对键重复"),
+            "空归档的拒绝原因应指向 0 数据行：{empty_error}"
+        );
         let _ = fs::remove_dir_all(&empty);
 
         let dir = temp_experiment("empty-pairing");
@@ -1902,7 +1990,10 @@ mod tests {
         panel.export_dir = dir.join("report").display().to_string();
         assert!(!panel.export(), "配对键重复时不得导出");
         let error = panel.error.clone().unwrap_or_default();
-        assert!(error.contains("配对"), "错误串应指向配对问题：{error}");
+        assert!(
+            error.contains("配对键重复") && !error.contains("只有表头"),
+            "错误串应指向重复键而非零数据行：{error}"
+        );
 
         // 多臂但参考侧没有可配对行：每条配对都是 n=0，同样不得导出。
         let mismatched = temp_experiment("cross-scenario");
