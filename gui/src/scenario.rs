@@ -1264,6 +1264,7 @@ impl NetworkDemandPanel {
     }
 
     pub fn save_derived(&mut self) -> bool {
+        let handoff = self.apply_to_experiment;
         let Some(model) = self.model.as_mut() else {
             self.error = Some("尚未加载网络文件".to_string());
             return false;
@@ -1275,11 +1276,15 @@ impl NetworkDemandPanel {
         }
         match model.save_derived(Path::new(path)) {
             Ok(saved) => {
-                self.message = Some(format!(
-                    "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}（实验任务会按需求倍率统一缩放每条 carInput）",
+                let mut message = format!(
+                    "已保存派生副本并重开核对：{} 条 carInput，总流量 {:.0} 辆，文件 SHA256={}",
                     saved.inputs.len(), saved.total_volume, saved.sha256
-                ));
-                if self.apply_to_experiment {
+                );
+                if handoff {
+                    message.push_str("（实验任务会按需求倍率统一缩放每条 carInput）");
+                }
+                self.message = Some(message);
+                if handoff {
                     self.handoff_path = Some(PathBuf::from(path));
                     self.apply_to_experiment = false;
                 }
@@ -1921,6 +1926,49 @@ mod tests {
         });
         let _ = fs::remove_file(&tmp);
         let _ = fs::remove_file(&derived);
+    }
+
+    #[test]
+    fn save_message_claims_scaling_only_from_experiment_entry() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut panel = NetworkDemandPanel::default();
+        assert!(panel.load_path(&root.join("networks/multi_entry_exit_highway.xml")));
+
+        let standalone = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_standalone_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        panel.output_path = standalone.display().to_string();
+        assert!(panel.save_derived());
+        let message = panel.message.clone().expect("保存成功消息");
+        assert!(message.contains("已保存派生副本并重开核对"), "{message}");
+        assert!(
+            !message.contains("实验任务会按需求倍率"),
+            "非实验入口保存不该声称实验会缩放：{message}"
+        );
+        assert!(
+            panel.take_experiment_path().is_none(),
+            "非实验入口不产生回传路径"
+        );
+
+        let from_experiment = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_experiment_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        panel.output_path = from_experiment.display().to_string();
+        panel.open_for_experiment();
+        assert!(panel.save_derived());
+        let message = panel.message.clone().expect("保存成功消息");
+        assert!(
+            message.contains("实验任务会按需求倍率统一缩放每条 carInput"),
+            "{message}"
+        );
+        assert_eq!(panel.take_experiment_path(), Some(from_experiment.clone()));
+
+        let _ = fs::remove_file(standalone);
+        let _ = fs::remove_file(from_experiment);
     }
 
     #[test]
