@@ -27,7 +27,8 @@ def _sha(path: Path) -> str: return hashlib.sha256(path.read_bytes()).hexdigest(
 def _free_port() -> int:
     with socket.socket() as sock: sock.bind(("127.0.0.1", 0)); return int(sock.getsockname()[1])
 def _port_open(port: int) -> bool:
-    with socket.socket() as sock: sock.settimeout(0.3); return sock.connect_ex(("127.0.0.1", port)) == 0
+    """短超时端口探测：Windows 上对关闭端口 connect 会重试约 0.5 s，测试注入它免得空等。"""
+    with socket.socket() as sock: sock.settimeout(0.05); return sock.connect_ex(("127.0.0.1", port)) == 0
 def _fake_jar(path: Path, entry: bytes | None = None) -> Path:
     """最小可校验 zip：含 AppLauncher 入口与唯一 sipush 7000 字节（entry=False 则缺失入口）。"""
     with zipfile.ZipFile(path, "w") as zf:
@@ -176,18 +177,18 @@ class TestServerHelpers(TestCase):
         with self.assertRaises(pr.ProtocolError) as ctx: sv.start_with_retry(sim, "n.xml", 0.1, retry=False)
         self.assertEqual((ctx.exception.details["attempts"], sum(1 for c in sim.calls if c[0] == "start")), (1, 1))
         sim = FakeSim(start_replies=["开启仿真失败：null", "开启仿真成功"])
-        info = sv.start_with_retry(sim, "n.xml", 0.1, retry=True)
+        info = sv.start_with_retry(sim, "n.xml", 0.1, retry=True, retry_delay_s=0)
         self.assertEqual((info["attempts"], info["first_failure"], len(info["replies"])), (2, "开启仿真失败：null", 2))
         self.assertEqual(sum(1 for c in sim.calls if c[0] == "start"), 2)
         with self.assertRaises(pr.ProtocolError) as ctx:
-            sv.start_with_retry(FakeSim(start_replies=["失败甲", "失败乙"]), "n.xml", 0.1, retry=True)
+            sv.start_with_retry(FakeSim(start_replies=["失败甲", "失败乙"]), "n.xml", 0.1, retry=True, retry_delay_s=0)
         self.assertTrue("失败甲" in str(ctx.exception) and "失败乙" in str(ctx.exception))
         self.assertEqual(ctx.exception.details, {"attempts": 2, "first_failure": "失败甲", "replies": ["失败甲", "失败乙"]})
         with self.assertRaises(pr.SocketClosedError) as ctx:
-            sv.start_with_retry(FakeSim(start_replies=["失败甲", ConnectionError("断线")]), "n.xml", 0.1, retry=True)
+            sv.start_with_retry(FakeSim(start_replies=["失败甲", ConnectionError("断线")]), "n.xml", 0.1, retry=True, retry_delay_s=0)
         self.assertEqual(ctx.exception.details["attempts"], 2); self.assertIn("断线", str(ctx.exception))
         with self.assertRaises(pr.SocketClosedError) as ctx:
-            sv.start_with_retry(FakeSim(start_replies=[ConnectionError("首断")]), "n.xml", 0.1, retry=True)
+            sv.start_with_retry(FakeSim(start_replies=[ConnectionError("首断")]), "n.xml", 0.1, retry=True, retry_delay_s=0)
         self.assertEqual(ctx.exception.details["attempts"], 1)
     def test_server_process_exit_propagates_stop_failure(self) -> None:
         class _DummyProc:
@@ -211,6 +212,7 @@ class TestServerHelpers(TestCase):
                     self.assertIn("模拟停服失败", str(ctx.exception))
                     if with_exc: self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
                     else: self.assertIsNone(ctx.exception.__cause__)
+    @patch.object(sv, "_port_open", _port_open)
     def test_server_process_lifecycle_busy_early_exit_and_timeout(self) -> None:
         with TemporaryDirectory() as tmp:
             d = Path(tmp); port = _free_port()
@@ -264,7 +266,7 @@ class TestObserver(TestCase):
         self.assertEqual([c[1] for c in sim.calls if c[0] == "setRsuSpeedLimit"][0], {"rsuId": "RSU_1", "speedLimitKmh": 108.0})
     def test_failure_paths_mark_failed_and_preserve_context(self) -> None:
         profile, arm = self._base()
-        base = {"arm": arm, "net_path": Path("net.xml"), "demand_id": "d100", "port": 7000, "run_id": "r"}
+        base = {"arm": arm, "net_path": Path("net.xml"), "demand_id": "d100", "port": 7000, "run_id": "r", "retry_delay_s": 0}
         def run(sim, engine="rust"): return ob.observe_session(sim, profile, engine=engine, **base)
         rec = run(FakeSim(limit_reply="设置RSU目标限速失败"))
         self.assertEqual((rec.status, rec.limit_set_ok, rec.samples), ("failed", False, []))
@@ -333,6 +335,7 @@ class TestObserver(TestCase):
                 ob.run_observation(profile, engine="rust", arm=arm, demand_variant=variant, out_dir=out, port=7000, exe=Path("missing.exe"))
             with self.assertRaises(ValueError):
                 ob.run_observation(profile, engine="other", arm=arm, demand_variant=variant, out_dir=Path(tmp) / "new", port=7000)
+    @patch.object(sv, "_port_open", _port_open)
     def test_run_observation_failure_preserves_record(self) -> None:
         profile, arm = self._base(); variant = dm.derive_demand(profile, "d100", repo_root=ROOT)
         with TemporaryDirectory() as tmp:
