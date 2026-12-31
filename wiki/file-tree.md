@@ -181,7 +181,7 @@ src/
                  协议侧只经 `dispatch` 一个入口（`COMMANDS` 命令表驱动，批次 128 / T-128G）；
                  失败串前缀唯一组织点 `mod prefix`（4 个族前缀 + `PREFIXES` 表，批次 140 / TD-214）
   lane_state.rs  M3 车道动态覆盖层 `LaneOverlay`（限速/开闭/限行）；**旁挂**而非就地改 `Network`，
-                 `reset()` 清空即恢复 XML 默认；三个惰性访问器不复制默认值
+                 `reset()` 清空即回落到 `Network` 现值（限行车型为空列表：XML `disallow` 两端都不消费）
   road_api.rs    M3 路段族 4 条命令装配（参数解析 → `Simulator` 读 → 响应串）；协议侧只经自己
                  的 `dispatch`（表内 4 条，由 `server.rs` 的 `Family::Road` 分派）；
                  失败串前缀唯一组织点 `mod prefix`（`REQUEST` + `GET` + `PREFIXES` 表，批次 140 / TD-214）

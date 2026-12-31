@@ -1414,12 +1414,13 @@ mod tests {
             }
         }
         let widths = derived_route_widths(&[
-            lane(1, "3.5"),
-            lane(1, "3.5"),
+            lane(1, "3.3"),
+            lane(1, "3.3"),
             lane(2, "3"),
             lane(2, "oops"),
         ]);
-        assert_eq!(widths.get(&1).map(String::as_str), Some("7"));
+        // 3.3 不是二进制精确值：若中途过 f32，和会变成 6.5999999… 而不是 `f64` 的 6.6。
+        assert_eq!(widths.get(&1).map(String::as_str), Some("6.6"));
         assert_eq!(
             widths.get(&2).map(String::as_str),
             Some("—"),

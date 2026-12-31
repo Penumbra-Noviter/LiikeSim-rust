@@ -131,8 +131,8 @@ impl LaneOverlay {
     /// 读限行车型列表：无记录或记录为 `None` ⇒ `None`（= 无限制）。
     ///
     /// 返回 `Some(&[])` 与 `None` **语义不同**：前者是「命令显式设成空列表」，
-    /// 后者是「从未被写入」。`lane_api` 的 `vehicleTypeRestriction` 属性要把前者序列化
-    /// 成 `[]`，后者序列化 XML 默认（本路网也是 `[]`，但两处来源不同）。
+    /// 后者是「从未被写入」。`lane_api` 的 `vehicleTypeRestriction` 属性把两者都序列化成
+    /// `[]`（XML 的 `disallow` 只原样保存、不参与仿真，见 [`Self::banned_types`] 字段文档）。
     ///
     /// **快路径**：表为空时直接返回 `None`，不做 map 查找。
     pub fn banned_types(&self, edge: i32, lane: i32) -> Option<&[i32]> {

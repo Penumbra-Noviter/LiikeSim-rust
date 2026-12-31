@@ -844,7 +844,8 @@ pub struct SignalStateView {
 
 /// 一条车道的运行期覆盖层（**只输出被写过的项**）。
 ///
-/// 三个字段都是 `Option`：`None` = 该字段从没被写过（用 XML 默认值），
+/// 三个字段都是 `Option`：`None` = 该字段从没被写过（读侧回落到 XML 值；限行车型回落为空
+/// 列表——XML 的 `disallow` 两端都不消费），
 /// `Some(v)` = 被命令层写成 `v`。**不要把 `None` 填成默认值** —— 那会让消费者
 /// 分不清「用户显式设成默认值」与「没设过」。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

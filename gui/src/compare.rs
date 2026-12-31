@@ -187,6 +187,10 @@ pub struct ExperimentData {
     /// 面板的「复核结果」只查文件一致性与配对可用性，不重算正式判定；把归档自己的 verdict
     /// 单独显示出来，避免「5 项全绿」被读成「仿真结论有效」。
     pub archive_verdict: Option<ArchiveVerdict>,
+    /// 解析时实际读到的那份归档文件字节的 SHA-256（研究包/highM 是表文件，合成矩阵是
+    /// `manifest.json`）。在加载时取、导出时不再读盘：否则归档被外部追加后，报告会把
+    /// 「加载时的行」与「导出时的字节」拼在同一份指纹里。
+    pub table_sha256: Option<String>,
 }
 
 /// 归档自带的正式判定与需求排除集。
@@ -418,14 +422,23 @@ fn archive_verdict_text(verdict: &ArchiveVerdict) -> String {
     text
 }
 
+/// 归档判定 → 颜色。词表取自生产端而不是猜：研究包 `analysis.py` 出
+/// `invalid`/`conflict`/`supported`/`partial`/`inconclusive`，合成矩阵 `evidence.py` 出
+/// `invalid`/`not_supported`/`inconclusive`/`supported`（smoke 另有 `not-run-rust-smoke`）。
+/// `conflict`（两引擎结论互相矛盾）与 `not_supported` 必须与 `invalid` 同级显红：
+/// 把它们落进绿色就等于把 T-1278 要消除的误读换了个颜色重现。
 fn verdict_color(verdict: &str) -> Color32 {
     let lower = verdict.to_ascii_lowercase();
-    if lower.contains("invalid") || lower.contains("fail") {
+    let any = |keys: &[&str]| keys.iter().any(|key| lower.contains(key));
+    if any(&["invalid", "conflict", "not_supported", "fail"]) {
         Color32::from_rgb(255, 110, 110)
-    } else if lower.contains("partial") || lower.contains("inconclusive") || lower.contains("not_comparable") {
+    } else if any(&["partial", "inconclusive", "not_comparable", "not-run", "smoke"]) {
         Color32::from_rgb(255, 200, 90)
-    } else {
+    } else if any(&["supported", "ok"]) {
         Color32::from_rgb(130, 210, 140)
+    } else {
+        // 词表外的判定按「未识别」处理，不用成功绿兜底。
+        Color32::from_rgb(255, 200, 90)
     }
 }
 
@@ -444,7 +457,12 @@ fn load_research_data(
     base: &Path,
     table_path: &Path,
 ) -> Result<ExperimentData, String> {
-    let text = fs::read_to_string(table_path)
+    let bytes = fs::read(table_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
+    // 在解析的同一份字节上取指纹：导出时再从磁盘读会把「加载时的数据」与「导出时的字节」
+    // 拼进同一份报告（归档可能已被外部追加），指纹就绑错了版本。
+    let table_sha256 = Some(crate::scenario::sha256_hex(&bytes));
+    let text = String::from_utf8(bytes)
         .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
     let (columns, raw_rows) = parse_csv_text(&text)?;
     let required = [
@@ -600,6 +618,7 @@ fn load_research_data(
         format_checks,
         excluded_reruns,
         archive_verdict,
+        table_sha256,
     })
 }
 
@@ -609,6 +628,9 @@ fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
     let manifest = read_optional_json(&manifest_path);
     let analysis = read_optional_json(&inventory_path);
     let archive_verdict = manifest.as_ref().and_then(synthetic_archive_verdict);
+    let table_sha256 = fs::read(&manifest_path)
+        .ok()
+        .map(|bytes| crate::scenario::sha256_hex(&bytes));
     let report_exists = base.join("REPORT.md").is_file();
     let mut verdicts_match = false;
     let mut verdict_detail = "缺少 manifest.json 或 inventory.json".to_string();
@@ -692,6 +714,7 @@ fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
         format_checks,
         excluded_reruns: 0,
         archive_verdict,
+        table_sha256,
     })
 }
 
@@ -703,7 +726,10 @@ pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
         ArchiveFormat::SyntheticMatrix => return load_synthetic_data(&source_dir),
         ArchiveFormat::HighM => {}
     }
-    let text = fs::read_to_string(&table_path)
+    let bytes = fs::read(&table_path)
+        .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
+    let table_sha256 = Some(crate::scenario::sha256_hex(&bytes));
+    let text = String::from_utf8(bytes)
         .map_err(|error| format!("读取 {} 失败：{error}", table_path.display()))?;
     let (columns, raw_rows) = parse_csv_text(&text)?;
     let mut rows = Vec::with_capacity(raw_rows.len());
@@ -765,6 +791,7 @@ pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
         excluded_reruns: 0,
         // highM 的 `cases.csv` / `analysis.json` 不带正式判定串，面板不臆造一个。
         archive_verdict: None,
+        table_sha256,
     })
 }
 
@@ -1094,15 +1121,12 @@ pub fn build_report(
         .into_iter()
         .map(|check| json!({"name": check.name, "passed": check.passed, "detail": check.detail}))
         .collect();
-    let table_sha256 = fs::read(&data.cases_path)
-        .ok()
-        .map(|bytes| crate::scenario::sha256_hex(&bytes));
     let fingerprints = json!({
         "source_dir": data.source_dir.display().to_string(),
         "cases_csv": data.cases_path.display().to_string(),
         // 报告必须能绑定到具体归档字节：只写路径与行数时，改一次 CSV 再导出，
-        // 两份报告的指纹没有差别。
-        "cases_csv_sha256": table_sha256,
+        // 两份报告的指纹没有差别。哈希取自加载时解析的那份字节，不在导出时重读。
+        "cases_csv_sha256": data.table_sha256,
         "archive_format": data.format.key(),
         "archive_format_label": data.format.label(),
         "cases_csv_rows": data.rows.len() + data.excluded_reruns,
@@ -1190,7 +1214,22 @@ pub fn render_report_markdown(report: &Value) -> String {
         report["reference_strategy"].as_str().unwrap_or(""),
         fingerprints["source_dir"].as_str().unwrap_or("")
     ));
-    out.push_str("\n## 复核结果\n\n| 检查 | 结果 | 详情 |\n|---|---|---|\n");
+    out.push_str("\n## 复核结果\n\n");
+    // 面板的检查只查文件一致性；归档自己的正式判定单列，避免「全 PASS」被读成结论有效。
+    if let Some(verdict) = report["archive_verdict"].as_object() {
+        out.push_str(&format!(
+            "归档正式判定：**{}**（{}，由归档给出，本报告不重算）\n\n",
+            verdict["verdict"].as_str().unwrap_or("—"),
+            verdict["source"].as_str().unwrap_or("—")
+        ));
+        if let Some(demands) = verdict["excluded_demands"].as_array() {
+            if !demands.is_empty() {
+                let names: Vec<&str> = demands.iter().filter_map(Value::as_str).collect();
+                out.push_str(&format!("正式排除需求：{}\n\n", names.join(" / ")));
+            }
+        }
+    }
+    out.push_str("| 检查 | 结果 | 详情 |\n|---|---|---|\n");
     for check in report["verification"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "| {} | {} | {} |\n",
@@ -1701,6 +1740,7 @@ mod tests {
             format_checks: Vec::new(),
             excluded_reruns: 0,
             archive_verdict: None,
+            table_sha256: None,
         };
         let comparisons = compute_comparisons(&data, "exits", "108");
         assert_eq!(comparisons.len(), 1);
@@ -1743,6 +1783,7 @@ mod tests {
             format_checks: Vec::new(),
             excluded_reruns: 0,
             archive_verdict: None,
+            table_sha256: None,
         };
         let result = &compute_comparisons(&data, "exits", "108")[0];
         assert_eq!(result.overall.n, 5);
@@ -1766,6 +1807,14 @@ mod tests {
         // 改一次 CSV 再导出，指纹必须变。
         let patched = fs::read_to_string(dir.join("cases.csv")).unwrap() + "s3,test,100,default,1,108,1,1.0,1.0,0.0\n";
         fs::write(dir.join("cases.csv"), patched).unwrap();
+        // 未重新加载时，指纹必须仍是加载时那份字节的——否则报告会把「加载时的行」与
+        // 「导出时的字节」拼在同一份指纹里。
+        let stale = build_report(&data, "exits", "108");
+        assert_eq!(
+            stale["input_fingerprints"]["cases_csv_sha256"],
+            report["input_fingerprints"]["cases_csv_sha256"],
+            "指纹绑定解析时的字节，不在导出时重读磁盘"
+        );
         let reloaded = load_experiment(&dir).expect("重新加载");
         let changed = build_report(&reloaded, "exits", "108");
         assert_ne!(
@@ -1878,6 +1927,7 @@ mod tests {
             format_checks: Vec::new(),
             excluded_reruns: 0,
             archive_verdict: None,
+            table_sha256: None,
         };
         let mut panel = ComparePanel::default();
         panel.data = Some(verdict_only);
@@ -1918,6 +1968,27 @@ mod tests {
     /// 全绿不代表归档判定有效（`runs/research1164` 与 `runs/synthetic_v1_formal` 都是 invalid）。
     ///
     /// 可失败性：把 `research_archive_verdict` 改成恒 `None` ⇒ `archive_verdict` 为 None ⇒ 红。
+    /// 颜色必须按生产端词表分级：`conflict`（两引擎结论矛盾）与 `not_supported` 不能是成功绿，
+    /// 否则 T-1278 想消除的误读只是换了个颜色。词表来源：`analysis.py` 与 `evidence.py`。
+    ///
+    /// 可失败性：把 `conflict` 从红名单移出 ⇒ 断言红（它不含 `invalid`/`fail`）。
+    #[test]
+    fn verdict_color_follows_upstream_verdict_vocabulary() {
+        let red = Color32::from_rgb(255, 110, 110);
+        let yellow = Color32::from_rgb(255, 200, 90);
+        let green = Color32::from_rgb(130, 210, 140);
+        for verdict in ["invalid", "conflict", "not_supported", "failed"] {
+            assert_eq!(verdict_color(verdict), red, "{verdict} 应显红");
+        }
+        for verdict in ["partial", "inconclusive", "not_comparable", "not-run-rust-smoke"] {
+            assert_eq!(verdict_color(verdict), yellow, "{verdict} 应显黄");
+        }
+        for verdict in ["supported", "ok"] {
+            assert_eq!(verdict_color(verdict), green, "{verdict} 应显绿");
+        }
+        assert_eq!(verdict_color("unknown-word"), yellow, "词表外不用成功绿兜底");
+    }
+
     #[test]
     fn archive_verdict_is_surfaced_and_exported() {
         let dir = temp_experiment("verdict");
@@ -1932,6 +2003,11 @@ mod tests {
         assert_eq!(report["archive_verdict"]["verdict"], "invalid");
         assert_eq!(report["archive_verdict"]["excluded_demands"][0], "d_critical");
         assert_eq!(report["archive_verdict"]["recomputed_by_panel"], false);
+        let markdown = render_report_markdown(&report);
+        assert!(
+            markdown.contains("归档正式判定：**invalid**"),
+            "Markdown 报告也要单列归档判定：{markdown}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
