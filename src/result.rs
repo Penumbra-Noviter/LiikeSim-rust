@@ -173,27 +173,37 @@ impl ResultRecorder {
     ///
     /// 只读观察：不写 `Simulator` 的任何字段（`src/sim.rs` 零 diff 的结构性护栏）。
     pub fn record_step(&mut self, sim: &Simulator) {
+        let _g = crate::prof::guard(crate::prof::RC_RECORD_STEP);
         let sim_time = sim.current_time() as f32;
-        for sample in sim.vehicle_samples() {
-            let (x, y) = sample.x_y();
-            // `pos < 0` = 连接器相位：取该路**首段**方向，与 `x_y` 的向后外推所用段一致（U2 兜底）。
-            // 注意这里读的是 `pos` **本身**（负值有意义），不是「是否在路段相位」——
-            // 后者一律走 `Vehicle::on_road_phase`（唯一读出点），两者是不同的问题。
-            let radian = sample.heading_radian();
-            self.push_trajectory(
-                sample.id,
-                TrajectorySample {
-                    sim_time,
-                    x,
-                    y,
-                    z: 0.0,
-                    radian,
-                    speed: sample.vehicle.speed as f32,
-                },
-            );
+        {
+            let _g = crate::prof::guard(crate::prof::RC_TRAJECTORY);
+            for sample in sim.vehicle_samples() {
+                let (x, y) = sample.x_y();
+                // `pos < 0` = 连接器相位：取该路**首段**方向，与 `x_y` 的向后外推所用段一致（U2 兜底）。
+                // 注意这里读的是 `pos` **本身**（负值有意义），不是「是否在路段相位」——
+                // 后者一律走 `Vehicle::on_road_phase`（唯一读出点），两者是不同的问题。
+                let radian = sample.heading_radian();
+                self.push_trajectory(
+                    sample.id,
+                    TrajectorySample {
+                        sim_time,
+                        x,
+                        y,
+                        z: 0.0,
+                        radian,
+                        speed: sample.vehicle.speed as f32,
+                    },
+                );
+            }
         }
-        crate::queue_stat::record_queue(&mut self.queue_rows, sim, sim_time);
-        crate::result_stats::observe(&mut self.stats, sim);
+        {
+            let _g = crate::prof::guard(crate::prof::RC_QUEUE);
+            crate::queue_stat::record_queue(&mut self.queue_rows, sim, sim_time);
+        }
+        {
+            let _g = crate::prof::guard(crate::prof::RC_STATS);
+            crate::result_stats::observe(&mut self.stats, sim);
+        }
     }
 
     /// 两张表是否都为空（`start` 清空的断言口径）。
@@ -646,5 +656,54 @@ mod tests {
         );
         // (a) 路段不存在：坐标退化 (0,0)、角 0.0（不 panic、不产出 NaN）
         assert_eq!(rows(&rec)[1], vec!["0.0", "ghost", "0.0", "0.0", "0.0", "0.0", "16.67"]);
+    }
+
+    /// T-1291：`record_step` 有 prof 槽位（e2e 记录路径可观测）。
+    ///
+    /// 在独立子进程里以 `LIIKESIM_PROFILE=1` 跑（`prof` 的启用位是进程级 Once 状态，
+    /// 与并行测试共享计数器会串数）。
+    #[test]
+    fn record_step_prof_slots_are_wired() {
+        const CHILD_ENV: &str = "LIIKESIM_TEST_RECORD_PROF_CHILD";
+        if std::env::var(CHILD_ENV).is_ok() {
+            assert!(crate::prof::init_from_env(), "子进程应读到 LIIKESIM_PROFILE=1");
+            let sim = sim_with_vehicles(&[(1, 1, 50.0)]);
+            crate::prof::reset();
+            let mut rec = ResultRecorder::default();
+            rec.record_step(&sim);
+            for slot in [
+                crate::prof::RC_RECORD_STEP,
+                crate::prof::RC_TRAJECTORY,
+                crate::prof::RC_QUEUE,
+                crate::prof::RC_STATS,
+            ] {
+                assert_eq!(
+                    crate::prof::calls(slot),
+                    1,
+                    "槽位 {} 每次 record_step 应计 1 次",
+                    crate::prof::NAMES[slot]
+                );
+            }
+            assert!(crate::prof::nanos(crate::prof::RC_RECORD_STEP) > 0, "总槽位应累计耗时");
+            return;
+        }
+        let exe = std::env::current_exe().expect("取测试二进制路径");
+        let out = std::process::Command::new(&exe)
+            .args([
+                "result::tests::record_step_prof_slots_are_wired",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_ENV, "1")
+            .env("LIIKESIM_PROFILE", "1")
+            .output()
+            .expect("自调用测试二进制失败");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "子进程必须真跑该用例且为绿（防 0 tests 假绿）：stdout={stdout} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

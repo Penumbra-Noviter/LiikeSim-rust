@@ -128,6 +128,11 @@ where
                 println!("[liikesim-rs] client connected");
                 let _ = handle(s, state.clone());
                 println!("[liikesim-rs] client disconnected");
+                // `LIIKESIM_PROFILE=1` 时在连接结束时输出分段计时（e2e 走 serve 进程的
+                // 唯一可观测出口；默认关闭时无输出、零行为影响）。
+                if crate::prof::enabled() {
+                    eprint!("{}", crate::prof::report());
+                }
             }
             Err(e) => eprintln!("[liikesim-rs] accept error: {e}"),
         }

@@ -42,8 +42,12 @@ pub const LC_SAFETY: usize = 27;
 pub const LC_PROB: usize = 28;
 pub const SL_LANE_CAP: usize = 29;
 pub const SL_VEH_GET: usize = 30;
+pub const RC_RECORD_STEP: usize = 31;
+pub const RC_TRAJECTORY: usize = 32;
+pub const RC_QUEUE: usize = 33;
+pub const RC_STATS: usize = 34;
 
-const N: usize = 31;
+const N: usize = 35;
 
 /// 槽位名（与常量顺序一一对应）。
 pub const NAMES: [&str; N] = [
@@ -78,6 +82,10 @@ pub const NAMES: [&str; N] = [
     "lc.probability_gate",
     "sl.lane_speed_cap",
     "sl.veh_get",
+    "rc.record_step",
+    "rc.trajectory_samples",
+    "rc.queue_rows",
+    "rc.result_stats",
 ];
 
 const _: () = assert!(NAMES.len() == N);
