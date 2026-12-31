@@ -1,8 +1,9 @@
 //! 结果记账容器与两份文本序列化（轨迹行 + 队列行）。
 //!
 //! 分工：本模块只管**数据形态**（两张表）、**每步采样口径**（`record_step` 的只读观察）与
-//! **文本形态**（表头逐字 + CRLF + 数值文本入口），完全不碰 IO —— 建目录/创建/写入/
-//! 错误吞掉在 `crate::result_api`。
+//! **文本形态**（表头逐字 + CRLF + 数值文本入口；轨迹文本可经 `write_trajectory_csv`
+//! 流式写入任意 `std::io::Write`）。文件生命周期（建目录/创建/打开句柄）、错误文案与
+//! 吞错边界在 `crate::result_api` —— 本模块不管理文件、不裁决写盘失败回执。
 //!
 //! **队列聚合口径不在本模块**：哪些车参与排队、每车道怎么算、每步产几行在
 //! `crate::queue_stat`（第四种变化原因，见其模块头）。序列化**刻意不搬**：
@@ -734,49 +735,107 @@ mod tests {
         );
     }
 
-    /// T-1292：轨迹流式写出与 `trajectory_csv_text` 逐字节同源（含跨 64 KiB 分块的多行大表），
-    /// 且 writer 的 IO 错误原样传播（不吞、不 panic）。
+    /// T-1292：轨迹流式写出与**独立构造的期望字节**一致（含跨 64 KiB 分块的多行大表），
+    /// 且末尾 write 与分块内 write 的 IO 错误都原样传播（不吞、不 panic）。
+    ///
+    /// 期望串用字面量逐行拼，不经实现的格式化入口（防「两条路径同源 ⇒ 同类错误一起绿」）。
     #[test]
-    fn streaming_trajectory_writer_matches_text_and_propagates_io_error() {
+    fn streaming_trajectory_writer_matches_independent_bytes_and_propagates_io_error() {
+        let row = |id: &str| {
+            format!(
+                "11.0,{id},2615.0041627524874,1980.045829831799,0.0,-0.004922772450190918,28.828125\r\n"
+            )
+        };
+        let header = "simTime,vehicleId,x,y,z,radian,speed\r\n";
+
         let mut rec = ResultRecorder::default();
         for id in ["b", "a", "10"] {
             for _ in 0..5 {
                 rec.push_trajectory(id, sample());
             }
         }
+        let mut want_small = String::from(header);
+        for id in ["10", "a", "b"] {
+            for _ in 0..5 {
+                want_small.push_str(&row(id));
+            }
+        }
         let mut small = Vec::new();
         rec.write_trajectory_csv(&mut small).expect("写内存缓冲不得失败");
-        assert_eq!(small, rec.trajectory_csv_text().into_bytes(), "流式与文本必须逐字节一致");
+        assert_eq!(
+            small,
+            want_small.as_bytes(),
+            "流式写出的字节必须等于独立期望（按 vehicleId 字典序分组）"
+        );
+        assert_eq!(rec.trajectory_csv_text(), want_small, "文本对照路径也必须等于独立期望");
 
-        // 跨 64 KiB 分块：1500 行（约 105 KB）必须与整表文本逐字节相同。
+        // 跨 64 KiB 分块：1500 行（约 105 KB）必须分多次 write 且字节与独立期望相同。
         let mut big = ResultRecorder::default();
         for _ in 0..1500 {
             big.push_trajectory("1_11_1", sample());
         }
-        let mut big_bytes = Vec::new();
-        big.write_trajectory_csv(&mut big_bytes).expect("写内存缓冲不得失败");
-        let big_text = big.trajectory_csv_text();
+        let mut want_big = String::from(header);
+        for _ in 0..1500 {
+            want_big.push_str(&row("1_11_1"));
+        }
         assert!(
-            big_text.len() > 64 * 1024,
+            want_big.len() > 64 * 1024,
             "前提：样本必须跨过 64 KiB 分块边界（实际 {} B）",
-            big_text.len()
+            want_big.len()
         );
-        assert_eq!(
-            big_bytes,
-            big_text.into_bytes(),
-            "分块写出后字节必须与整表文本一致（不得丢尾/乱序）"
-        );
-
-        struct Failing;
-        impl std::io::Write for Failing {
-            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("模拟写失败"))
+        struct Counting {
+            bytes: Vec<u8>,
+            writes: usize,
+        }
+        impl std::io::Write for Counting {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.bytes.extend_from_slice(buf);
+                self.writes += 1;
+                Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
                 Ok(())
             }
         }
-        let err = rec.write_trajectory_csv(&mut Failing).expect_err("IO 错误必须传播");
+        let mut sink = Counting { bytes: Vec::new(), writes: 0 };
+        big.write_trajectory_csv(&mut sink).expect("写计数缓冲不得失败");
+        assert!(
+            sink.writes >= 2,
+            "1500 行跨 64 KiB 必须分块多次写出（实际 {} 次）",
+            sink.writes
+        );
+        assert_eq!(
+            sink.bytes,
+            want_big.as_bytes(),
+            "分块写出后字节必须等于独立期望（不得丢尾/乱序/重复块）"
+        );
+        assert_eq!(big.trajectory_csv_text(), want_big, "文本对照与独立期望一致");
+
+        struct FailFirst {
+            calls: usize,
+        }
+        impl std::io::Write for FailFirst {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.calls += 1;
+                if self.calls == 1 {
+                    Err(std::io::Error::other("模拟写失败"))
+                } else {
+                    Ok(buf.len())
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // 小表：末尾 write（表头 + 行一次性写出）失败必须传播。
+        let err = rec
+            .write_trajectory_csv(&mut FailFirst { calls: 0 })
+            .expect_err("末尾写 IO 错误必须传播");
+        assert!(err.to_string().contains("模拟写失败"), "{err}");
+        // 大表：首个分块 write（循环内分支）失败必须传播；后续 write 成功也不得吞掉它。
+        let err = big
+            .write_trajectory_csv(&mut FailFirst { calls: 0 })
+            .expect_err("分块写 IO 错误必须传播");
         assert!(err.to_string().contains("模拟写失败"), "{err}");
     }
 }

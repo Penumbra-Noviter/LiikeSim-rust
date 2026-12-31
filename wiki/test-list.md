@@ -13,7 +13,7 @@
 
 <!-- doc_sync:begin test_list -->
 摘要：按源文件列出 `#[test]` 计数；逐测试名明细按需运行 `python scripts/doc_sync.py --inventory`（不入库）。
-清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`e4af8b6ffe261dcfd8d48027927e94429aabdd2794c1d3b9e6c3290413725563`。
+清单指纹（`sha256`，排序后的「源文件 + 测试名」行）：`a394932ec2e3dd93652523f60e30cd9733b935906610f7167a9c1991fe50dfdc`。
 
 | 源文件 | 测试数 |
 |---|---:|

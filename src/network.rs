@@ -2685,10 +2685,10 @@ mod tests {
   <routes><route roadNo="1" laneNum="1" length="100.0" geom="[0,0,0;100,0,0]"/></routes>
   <carInputs>
     <carInput roadNo="1" startTime="0" endTime="10" volume="1">
-      <vehicleProperties><vehicleProperty id="3" className="ok"/></vehicleProperties>
+      <vehicleProperties><vehicleProperty id="3" className="ok"><obu txPower="11.0"/></vehicleProperty></vehicleProperties>
     </carInput>
     <carInput roadNo="1" startTime="0" endTime="inf" volume="1">
-      <vehicleProperties><vehicleProperty id="7" className="inf"/></vehicleProperties>
+      <vehicleProperties><vehicleProperty id="7" className="inf"><obu txPower="99.0"/></vehicleProperty></vehicleProperties>
     </carInput>
     <carInput roadNo="1" startTime="0" endTime="1e11" volume="1"/>
     <carInput roadNo="1" startTime="NaN" endTime="10" volume="1"/>
@@ -2705,6 +2705,10 @@ mod tests {
         assert_eq!((ci.road_no, ci.start_time, ci.end_time, ci.volume), (1, 0.0, 10.0, 1.0));
         assert_eq!(ci.vehicle_types.len(), 1, "被拒 carInput 的 vehicleProperty 不得挂到上一条输入");
         assert_eq!(ci.vehicle_types[0].id, 3);
+        assert_eq!(
+            ci.vehicle_types[0].obu_radio.tx_power_dbm, 11.0,
+            "被拒 carInput 内嵌 <obu> 不得覆写上一条已接受车型的无线电参数"
+        );
         let diag = String::from_utf8(diag_buf).expect("诊断是 UTF-8");
         let lines: Vec<&str> = diag.lines().collect();
         assert_eq!(lines.len(), 7, "七条被拒输入各一行诊断，实得：{diag:?}");
