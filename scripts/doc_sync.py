@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import re
 import sys
@@ -113,6 +114,27 @@ DOCS = (
 SCAN_ROOTS = ("src/", "tools/", "scripts/", "bin/", "runs/")
 
 
+def _text_scope(method):
+    """把读盘缓存的作用域限定在一次最外层公开调用内；退出即清空。
+
+    同一调用内 `src/` 与文档只读一次（`src_size` / `test_list` / `src_switches` 与
+    `check_symbol_refs` 共用）。测试夹具会在同一个 `DocSync` 上改文件后再调用，故缓存不得
+    跨调用存活。
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if self._text_depth == 0:
+            self._text_cache.clear()
+        self._text_depth += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._text_depth -= 1
+            if self._text_depth == 0:
+                self._text_cache.clear()
+    return wrapper
+
+
 class DocSync:
     """对单个仓库根做文档机械校验与标记写回。"""
 
@@ -125,6 +147,17 @@ class DocSync:
         self.g1_summary = ""
         #: 最近一次 `check_ls_consistency` 的判定面摘要行（供 CLI 成功时打印）。
         self.ls_summary = ""
+        #: 一次公开调用内的读盘缓存（路径 → UTF-8 文本）与嵌套深度；见 [`_text_scope`]。
+        self._text_cache: dict[Path, str] = {}
+        self._text_depth = 0
+
+    def _read(self, path: Path) -> str:
+        """读 UTF-8 文本；同一公开调用内按路径缓存，避免同一文件重复读盘。"""
+        cached = self._text_cache.get(path)
+        if cached is None:
+            cached = path.read_text(encoding="utf-8")
+            self._text_cache[path] = cached
+        return cached
 
     # ---------------------------------------------------------------- 采集
 
@@ -133,7 +166,7 @@ class DocSync:
         out: list[tuple[str, int]] = []
         for p in sorted((self.root / "src").rglob("*.rs")):
             rel = p.relative_to(self.root).as_posix()
-            out.append((rel, len(p.read_text(encoding="utf-8").splitlines())))
+            out.append((rel, len(self._read(p).splitlines())))
         return out
 
     def tests(self) -> list[tuple[str, str]]:
@@ -142,7 +175,7 @@ class DocSync:
         pat = re.compile(r"#\[test\]\s*\n\s*(?:async\s+)?fn\s+(\w+)")
         for p in sorted((self.root / "src").rglob("*.rs")):
             rel = p.relative_to(self.root).as_posix()
-            text = p.read_text(encoding="utf-8")
+            text = self._read(p)
             for m in pat.finditer(text):
                 line = text[: m.start()].count("\n") + 1
                 out.append((m.group(1), f"{rel}:{line}"))
@@ -156,6 +189,7 @@ class DocSync:
         lines = sorted(f"{loc.rsplit(':', 1)[0]}\t{name}" for name, loc in rows)
         return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
+    @_text_scope
     def render_inventory(self) -> str:
         """按源文件分组列出全部 `#[test]` 函数名（`--inventory` 按需输出，不入库）。"""
         rows = self.tests()
@@ -180,7 +214,7 @@ class DocSync:
         """源码里出现过的 `LS_*` 开关名（去重）。"""
         names: set[str] = set()
         for p in sorted((self.root / "src").rglob("*.rs")):
-            names |= set(self.SWITCH_RE.findall(p.read_text(encoding="utf-8")))
+            names |= set(self.SWITCH_RE.findall(self._read(p)))
         return names
 
     def doc_switches(self) -> set[str]:
@@ -193,7 +227,7 @@ class DocSync:
         （如 `~~`LS_NO_MANDATORY_SLOW`~~` 已改名为 `LS_MANDATORY_SLOW`），它不是登记项；
         若不剔除，标记会把它误报成「文档有、源码无（疑似过时）」的假阳性。
         """
-        text = self._strip_markers(self.wiki.read_text(encoding="utf-8"))
+        text = self._strip_markers(self._read(self.wiki))
         text = re.sub(r"~~.*?~~", "", text, flags=re.S)
         return set(self.SWITCH_RE.findall(text))
 
@@ -211,12 +245,13 @@ class DocSync:
                 out.append(p.relative_to(self.root).as_posix())
         return out
 
+    @_text_scope
     def documented_tools(self) -> set[str]:
         """合并主文档与 §7 分册的登记，分别排除机械标记。缺册由 check_refs 报错。"""
         names: set[str] = set()
         for path in (self.wiki, self.root / "wiki/tools.md"):
             if path.is_file():
-                text = self._strip_markers(path.read_text(encoding="utf-8"))
+                text = self._strip_markers(self._read(path))
                 names.update(re.findall(r"tools/([A-Za-z0-9_.-]+\.(?:py|ps1))", text))
         return names
 
@@ -233,6 +268,7 @@ class DocSync:
 
     # ---------------------------------------------------------------- 渲染
 
+    @_text_scope
     def render(self, name: str) -> str:
         """生成本仓库 `name` 对应的标记内容（不含 begin/end 行）。"""
         if name == "src_size":
@@ -316,6 +352,7 @@ class DocSync:
         return f"{text[:start]}\n{text[start:end].strip()}\n{text[end:]}" if text[start:end].strip() \
             else f"{text[:start]}\n{text[start:end]}{text[end:]}"
 
+    @_text_scope
     def write(self) -> list[str]:
         """重算并写回全部机械标记（按宿主文件分组），返回被更新的标记名。"""
         updated: list[str] = []
@@ -323,7 +360,7 @@ class DocSync:
         for name, rel in MARKER_FILES.items():
             path = self.root / rel
             if path not in texts:
-                texts[path] = path.read_text(encoding="utf-8")
+                texts[path] = self._read(path)
             text = texts[path]
             begin = MARKER_BEGIN.format(name=name)
             start = text.index(begin) + len(begin)
@@ -338,6 +375,7 @@ class DocSync:
             path.write_text(text, encoding="utf-8")
         return updated
 
+    @_text_scope
     def check(self) -> list[str]:
         """校验全部机械标记与引用；返回问题清单（空 = 通过）。"""
         problems: list[str] = []
@@ -347,7 +385,7 @@ class DocSync:
             if not path.is_file():
                 problems.append(f"缺少标记宿主文件 {rel}（标记 {begin}）")
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = self._read(path)
             if begin not in text:
                 problems.append(f"{rel} 缺少标记 {begin}")
                 continue
@@ -377,6 +415,7 @@ class DocSync:
     #: `env_switch_count` 标记里「共 **N** 个」的数字。
     LS_MARKER_COUNT_RE = re.compile(r"共 \*\*(\d+)\*\* 个")
 
+    @_text_scope
     def check_ls_consistency(self) -> tuple[list[str], str]:
         """`LS_*` 计数三端互校：源码去重 / `gate.py::LS_SWITCH_COUNT` / `CODE_WIKI.md` §6 标记。
 
@@ -430,6 +469,7 @@ class DocSync:
         summary = f"LS_* 副本一致性：{ends}"
         return problems, summary
 
+    @_text_scope
     def check_refs(self) -> list[str]:
         """文档里反引号包住的仓库相对路径必须存在。
 
@@ -443,7 +483,7 @@ class DocSync:
             if not path.exists():
                 problems.append(f"缺少文档 {doc}")
                 continue
-            text = self._strip_markers(path.read_text(encoding="utf-8"))
+            text = self._strip_markers(self._read(path))
             for raw in re.findall(r"`([^`\n]+)`", text):
                 ref = raw.strip()
                 if not ref.startswith(SCAN_ROOTS):
@@ -479,6 +519,8 @@ class DocSync:
     #: 或把 `\x0b`/`\x08`/`\x0c` 写进正文）；文本被错误解码成乱码。2026-12-18 由批次 126
     #: TECH_DEBT.md 事故引入此判据（详见 DEV_LOG〈门禁调整〉/〈文档卫生与符号引用〉）。
     _BAD_CHARS = frozenset(chr(i) for i in range(0x20) if chr(i) not in "\t\r\n") | {"\ufffd"}
+    #: 同 `_BAD_CHARS` 的预编译正则：正常文档（无坏字符）走 C 层搜索，免逐字符 Python 循环。
+    _BAD_CHARS_RE = re.compile("[" + "".join(sorted(_BAD_CHARS)) + "]")
 
     @staticmethod
     def _symbol_defined(src_text: str, ident: str) -> bool:
@@ -492,6 +534,7 @@ class DocSync:
         )
         return any(re.search(p, src_text) for p in pats)
 
+    @_text_scope
     def check_text_hygiene(self) -> list[str]:
         """所有已存在文档（`docs()`：`DOCS` + `devlog/*.md` 扫描）不得含 C0 控制字符
         （`\\t`/`\\r`/`\\n` 除外）或 U+FFFD。
@@ -507,26 +550,28 @@ class DocSync:
             if not path.exists():
                 continue
             try:
-                text = path.read_text(encoding="utf-8")
+                text = self._read(path)
             except UnicodeDecodeError as e:
                 problems.append(f"{doc}: 不是合法 UTF-8（{e}）")
                 continue
             hits: list[str] = []
             # 不能 `splitlines()`：它会把 `\x0b`/`\x0c` 等也当换行切掉，恰恰漏掉要抓的控制字符。
-            ln, col = 1, 0
-            for ch in text:
-                if ch == "\n":
-                    ln, col = ln + 1, 0
+            total = 0
+            for m in self._BAD_CHARS_RE.finditer(text):
+                total += 1
+                if len(hits) >= 5:
                     continue
-                col += 1
-                if ch in self._BAD_CHARS:
-                    hits.append(f"{doc}:{ln}:{col}: 含非法字符 U+{ord(ch):04X}（疑似被 shell 转义吞字/乱码）")
-            if hits:
-                problems.extend(hits[:5])
-                if len(hits) > 5:
-                    problems.append(f"{doc}: 另有 {len(hits) - 5} 处非法字符（同类）（共 {len(hits)} 处）")
+                pos = m.start()
+                ln = text.count("\n", 0, pos) + 1
+                col = pos - text.rfind("\n", 0, pos)
+                hits.append(f"{doc}:{ln}:{col}: 含非法字符 U+{ord(m.group(0)):04X}（疑似被 shell 转义吞字/乱码）")
+            if total:
+                problems.extend(hits)
+                if total > 5:
+                    problems.append(f"{doc}: 另有 {total - 5} 处非法字符（同类）（共 {total} 处）")
         return problems
 
+    @_text_scope
     def check_symbol_refs(self) -> list[str]:
         """描述性文档里的 `src/x.rs::sym` 与「`src/x.rs` 的 `sym`」必须真在该文件里**有定义**。
 
@@ -544,7 +589,7 @@ class DocSync:
             path = self.root / doc
             if not path.exists():
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = self._read(path)
             checks: list[tuple[str, str, str]] = []
             for m in self._SYM_COLON_RE.finditer(text):
                 checks.append((m.group(0), m.group(1), m.group(2).split("::")[-1]))
@@ -559,7 +604,7 @@ class DocSync:
                 if not target.exists():
                     problems.append(f"{doc}: 符号引用 {raw} 的文件不存在 `{rel}`")
                     continue
-                if not self._symbol_defined(target.read_text(encoding="utf-8"), sym):
+                if not self._symbol_defined(self._read(target), sym):
                     problems.append(
                         f"{doc}: 符号引用 {raw} 在 `{rel}` 找不到 `{sym}` 的定义"
                         f"（符号可能已搬移/改名——改指针或删旧引用）")
@@ -588,7 +633,7 @@ class DocSync:
         path = self.root / rel
         if not path.is_file():
             return None
-        return path.read_text(encoding="utf-8")
+        return self._read(path)
 
     def _g1_auth_section(self, pr_text: str) -> str:
         """取权威节（§2.3）的正文（从标题行到下一个层级 ≤ 它的标题之前）。"""
@@ -650,6 +695,7 @@ class DocSync:
         cleaned = raw.replace(",", "").replace("_", "").strip()
         return int(cleaned) if cleaned.isdigit() else None
 
+    @_text_scope
     def check_g1_consistency(self) -> tuple[list[str], str]:
         """G1 副本一致性四判据（G1a–G1d），**双端互校、不指定真值**。
 

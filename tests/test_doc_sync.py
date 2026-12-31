@@ -234,6 +234,29 @@ class TestWiki(TestCase):
                 )
                 self.assertEqual(DocSync(root, skip_runs_refs=True).check_refs(), [])
 
+    def test_text_hygiene_reports_bad_chars_and_positions(self) -> None:
+        """Control chars and U+FFFD are reported with line/col; clean text passes; >5 hits roll up."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            doc = root / "A.md"
+            with patch.object(doc_sync, "DOCS", ("A.md",)):
+                sync = DocSync(root)
+                doc.write_text("ok\tline\r\nnext\n", encoding="utf8")
+                self.assertEqual(sync.check_text_hygiene(), [])
+                doc.write_text("a\x0bb\nc\x08d\n", encoding="utf8")
+                self.assertEqual(
+                    sync.check_text_hygiene(),
+                    [
+                        "A.md:1:2: 含非法字符 U+000B（疑似被 shell 转义吞字/乱码）",
+                        "A.md:2:2: 含非法字符 U+0008（疑似被 shell 转义吞字/乱码）",
+                    ],
+                )
+                doc.write_text("\ufffd\n" + "\x01" * 7, encoding="utf8")
+                problems = sync.check_text_hygiene()
+                self.assertEqual(problems[0], "A.md:1:1: 含非法字符 U+FFFD（疑似被 shell 转义吞字/乱码）")
+                self.assertEqual(len(problems), 6, problems)
+                self.assertEqual(problems[-1], "A.md: 另有 3 处非法字符（同类）（共 8 处）")
+
     def test_standards_reports_missing_path_ref(self) -> None:
         """Path-form .md refs must exist: the retired template exemption no longer masks a missing file."""
         with TemporaryDirectory() as temp:
