@@ -206,6 +206,8 @@ rust-ramp_merging-d_critical-fixed-108-seed-default-repro  rerun=True
 
 ## 9. 修复落地与复核（批次 356，2026-12-31）
 
+提交：立项与本文 `207dada`；实现 `90c0440`（T-1271）、`4648b9b`（T-1273）、`ed56397`（T-1272+T-1274）。
+
 四票实现后经独立复核（0 Critical / 2 Important / 4 Minor），Important 与 Minor 全部在本批处理：
 
 | 复核项 | 结论与处置 |

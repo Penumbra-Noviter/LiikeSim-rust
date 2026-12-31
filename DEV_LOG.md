@@ -1,5 +1,21 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 356（2026-12-31）—— GUI 走查盲区修复（T-1271–T-1274）
+
+基线 `0f729e4`，立项 `207dada`，实现 `90c0440`（T-1271）/ `4648b9b`（T-1273）/ `ed56397`（T-1272+T-1274）。来源是只读审计 [GUI 走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md)：四类未走查面板查出 10 条 W 类缺陷（可操作但效果被丢弃、界面与落盘不一致、拒绝路径不完整），用户裁定本批只修「两条高 + 两类破坏性写入」，其余列为未立项候选。
+
+- **T-1271（`90c0440`，对比面板）**：研究包 `rerun=True` 复跑行参与配对，与首次运行同键 ⇒ 配对键唯一检查为假 ⇒ `compute_comparisons` 返回空，而导出仍写空报告并报「已导出」。实测 `runs/v040_formal`、`_v3`、`_v4` 各恰有 1 条这样的行（`-repro`），即 v4 正式矩阵在面板里一条差值都算不出。改为加载期排除并计数（`excluded_reruns`），零配对时阻止导出（键重复，或 ≥2 策略而所有配对 `n=0`）；合成矩阵只展示判定清单不受影响，单臂归档仍可导出但消息写明「无配对结果」。导出指纹补 `pairing_rows`，`cases_csv_rows` 改回真实 CSV 行数。
+- **T-1273（`4648b9b`，需求面板）**：`save_derived` 只拦「输出 == 当前源文件」，提示却写「不覆盖原始资产」、错误串写「不得覆盖预注册资产」⇒ 把输出填成 `networks/` 下冻结路网会被静默原子替换，重开核对只比内存与落盘照样通过。改为记录本会话上次写出的副本，只允许覆盖它；其它已存在路径拒绝并报明确错误。登记点放在落盘成功之后，重开核对失败后重试同一路径不会被误拒。
+- **T-1272 / T-1274（`ed56397`，路网编辑器）**：保存预览是请求瞬间冻结的差异，而预览窗不是真模态（表格单元格、车道按钮、画布拖拽仍可操作），确认时按当前状态落盘 ⇒ 写盘内容里可能有一处从未出现在任何差异中的改动，另存为时这更是唯一一次核对新文件的机会。改为确认前重算 `diff_lines()`，不一致就刷新预览并拒绝写盘；预览开启时冻结「另存为」路径输入。另存为补路径同一性守卫：拒绝当前路径（那正是「保存被外部修改拦下」时提示的出路），预览标题点名目标，既存目标明示将被覆盖。
+
+独立复核 0 Critical / 2 Important / 4 Minor，全部在本批修复：导出守卫第二条件不可达（`compute_comparisons` 对每个目标策略都 push，键唯一且有 ≥2 策略时不可能为空 ⇒ 改为 `is_empty() || 全 n==0`）、打开文件即把「另存为」框预填成当前路径导致「先承诺覆盖再拒绝」、重复键提示仍指向已被排除的复跑行、行数口径与检查项标签、`last_saved` 登记时机，以及作者自测假绿——`Path` 的 `Eq` 会归一 `.` 分量，`dir/./file` 从未走到 `canonicalize`，改用 `sub/../file` 后变异才真变红。
+
+**事故**：T-1273 首次变异实验把守卫改成 `if false`，当时测试夹具指向仓库真实资产 `networks/consecutive_merge_diverge_highway.xml`，变异轮真的覆盖了它。已从 HEAD 还原，并把夹具改成临时副本：测试不应把仓库资产放在可写路径上。
+
+同期顺手修正 `wiki/reverse-map.md` 的逆向事实源映射（由过期的 `F:\rs` 改为仓库根下 `rs\`，注明 `.gitignore` 收录不随包分发），这是审计过程中找不到源才发现的过期路径。
+
+验证：`cargo test --manifest-path gui/Cargo.toml --lib` 496 passed；六处守卫逐个变异确认变红；`cargo build --manifest-path gui/Cargo.toml --release` 通过、`gui_smoke_check --self-check` 17/17；`python tools/gate.py --full --jobs 4` 15/15 PASS（Rust 1185 passed / 2 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 +13−1、api_surface exit 0）；`doc_sync.py --check` 通过。未改仿真核 `src/**`、默认路径、`LS_*`、`Cargo.*`、`runs/` 基准资产与冻结预注册。
+
 ## 批次 355（2026-12-31）—— TD-356 `ramp_merging` 离线 TOST 可行性核算（T-1270）
 
 基线 `c9e1ee7`，立项 `51225a9`，实现 `9301183`，复核修复 `19a109b`。只读 v4 开发样本 468 条（剔除 1 条 G7 复跑；9 单元 Rust n=3 / Java n=49）；新增 `benchmarks/model_validation/ramp_tost_feasibility.py` 与报告，`analysis.py` 的 Welch 区间泛化到任意双侧 `alpha`（`welch_ci_95` 行为不变）。主指标 Rust−Java 差 +3.48%–+28.03%，TOST 在 ±2/5/10% 界限分别 9/8/7 单元 `not_equivalent`；仅 `d_low/fixed-108` 在 ±10% 判 `equivalent`（开发样本、非确认性）；TD-356 维持候选，未改仿真/协议/默认路径/冻结证据。独立复核首轮 0 Critical / 1 Important（报告结论与表格口径矛盾）/ 3 Minor（`n0` 命名、`require_empty` 截断未拒绝、所需 n 的 null 语义）全部修复并复审确认关闭。
