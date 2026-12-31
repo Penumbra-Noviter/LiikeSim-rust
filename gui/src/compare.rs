@@ -182,6 +182,28 @@ pub struct ExperimentData {
     /// 排除在单元计数之外。配对时同步排除，否则「同一 (场景, 种子, 重复, 策略) 出现两行」
     /// 会让整份归档判成配对键重复。
     pub excluded_reruns: usize,
+    /// 归档自带的正式判定（研究包 `report.json` / 合成矩阵 `manifest.json`）。
+    ///
+    /// 面板的「复核结果」只查文件一致性与配对可用性，不重算正式判定；把归档自己的 verdict
+    /// 单独显示出来，避免「5 项全绿」被读成「仿真结论有效」。
+    pub archive_verdict: Option<ArchiveVerdict>,
+}
+
+/// 归档自带的正式判定与需求排除集。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveVerdict {
+    /// 正式判定串（`invalid` / `partial` / `supported` / …），原样取自归档。
+    pub verdict: String,
+    /// 合成矩阵 `manifest.json` 的 `all_ok`。
+    pub all_ok: Option<bool>,
+    /// 合成矩阵 `manifest.json` 的 `exit_code`。
+    pub exit_code: Option<i64>,
+    /// 正式有效需求（研究包 `report.json` 的 `D_valid`）。
+    pub valid_demands: Vec<String>,
+    /// 正式排除需求（研究包 `report.json` 的 `excluded_demands`）。
+    pub excluded_demands: Vec<String>,
+    /// 判定来源文件名，界面上要说清「这是归档说的，不是本面板算的」。
+    pub source: &'static str,
 }
 
 /// 复核对检查项。
@@ -314,6 +336,99 @@ fn truthy_flag(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "y")
 }
 
+/// 研究包 `report.json` 的正式判定与需求排除集；没有 `verdict.verdict` 时视为无判定。
+fn research_archive_verdict(report: &Value) -> Option<ArchiveVerdict> {
+    let verdict = report
+        .get("verdict")
+        .and_then(|value| value.get("verdict"))
+        .and_then(Value::as_str)?
+        .to_string();
+    let strings = |key: &str| -> Vec<String> {
+        report
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let excluded_demands = report
+        .get("excluded_demands")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("demand_id").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(ArchiveVerdict {
+        verdict,
+        all_ok: None,
+        exit_code: None,
+        valid_demands: strings("D_valid"),
+        excluded_demands,
+        source: "report.json",
+    })
+}
+
+/// 合成矩阵 `manifest.json` 的正式判定；没有 `overall_verdict` 时视为无判定。
+fn synthetic_archive_verdict(manifest: &Value) -> Option<ArchiveVerdict> {
+    let verdict = manifest
+        .get("overall_verdict")
+        .and_then(Value::as_str)?
+        .to_string();
+    Some(ArchiveVerdict {
+        verdict,
+        all_ok: manifest.get("all_ok").and_then(Value::as_bool),
+        exit_code: manifest.get("exit_code").and_then(Value::as_i64),
+        valid_demands: Vec::new(),
+        excluded_demands: Vec::new(),
+        source: "manifest.json",
+    })
+}
+
+/// 归档正式判定的展示文案。面板只转述归档自己的结论，并在末尾点明不重算。
+fn archive_verdict_text(verdict: &ArchiveVerdict) -> String {
+    let mut text = format!("归档正式判定：{}（{}）", verdict.verdict, verdict.source);
+    if let Some(all_ok) = verdict.all_ok {
+        text.push_str(&format!(" · all_ok={all_ok}"));
+    }
+    if let Some(code) = verdict.exit_code {
+        text.push_str(&format!(" · exit_code={code}"));
+    }
+    if verdict.source == "report.json" {
+        let demands = |items: &[String]| {
+            if items.is_empty() {
+                "无".to_string()
+            } else {
+                items.join("/")
+            }
+        };
+        text.push_str(&format!(" · 有效需求 {}", demands(&verdict.valid_demands)));
+        if !verdict.excluded_demands.is_empty() {
+            text.push_str(&format!(" · 正式排除 {}", verdict.excluded_demands.join("/")));
+        }
+    }
+    text.push_str(" · 本面板不重算正式判定");
+    text
+}
+
+fn verdict_color(verdict: &str) -> Color32 {
+    let lower = verdict.to_ascii_lowercase();
+    if lower.contains("invalid") || lower.contains("fail") {
+        Color32::from_rgb(255, 110, 110)
+    } else if lower.contains("partial") || lower.contains("inconclusive") || lower.contains("not_comparable") {
+        Color32::from_rgb(255, 200, 90)
+    } else {
+        Color32::from_rgb(130, 210, 140)
+    }
+}
+
 fn checks_from(items: Vec<(&'static str, bool, String)>) -> Vec<VerificationCheck> {
     items
         .into_iter()
@@ -430,6 +545,7 @@ fn load_research_data(
     }
     let manifest = read_optional_json(&base.join("manifest.json"));
     let analysis = read_optional_json(&base.join("report.json"));
+    let archive_verdict = analysis.as_ref().and_then(research_archive_verdict);
     let duplicates = keys.values().filter(|count| **count > 1).count();
     let valid_count = statuses.iter().filter(|value| value.as_str() == "valid").count();
     let format_checks = checks_from(vec![
@@ -483,6 +599,7 @@ fn load_research_data(
         analysis,
         format_checks,
         excluded_reruns,
+        archive_verdict,
     })
 }
 
@@ -491,6 +608,7 @@ fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
     let inventory_path = base.join("inventory.json");
     let manifest = read_optional_json(&manifest_path);
     let analysis = read_optional_json(&inventory_path);
+    let archive_verdict = manifest.as_ref().and_then(synthetic_archive_verdict);
     let report_exists = base.join("REPORT.md").is_file();
     let mut verdicts_match = false;
     let mut verdict_detail = "缺少 manifest.json 或 inventory.json".to_string();
@@ -573,6 +691,7 @@ fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
         analysis,
         format_checks,
         excluded_reruns: 0,
+        archive_verdict,
     })
 }
 
@@ -644,6 +763,8 @@ pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
         analysis,
         format_checks: Vec::new(),
         excluded_reruns: 0,
+        // highM 的 `cases.csv` / `analysis.json` 不带正式判定串，面板不臆造一个。
+        archive_verdict: None,
     })
 }
 
@@ -1004,11 +1125,23 @@ pub fn build_report(
             })
         })
         .collect();
+    let archive_verdict = data.archive_verdict.as_ref().map(|verdict| {
+        json!({
+            "verdict": verdict.verdict,
+            "source": verdict.source,
+            "all_ok": verdict.all_ok,
+            "exit_code": verdict.exit_code,
+            "valid_demands": verdict.valid_demands,
+            "excluded_demands": verdict.excluded_demands,
+            "recomputed_by_panel": false,
+        })
+    });
     json!({
         "schema_version": 1,
         "generator": "liikesim-gui compare",
         "archive_format": data.format.key(),
         "archive_format_label": data.format.label(),
+        "archive_verdict": archive_verdict,
         "input_fingerprints": fingerprints,
         "metric": {
             "id": def.id,
@@ -1318,6 +1451,9 @@ impl ComparePanel {
                 data.excluded_reruns
             ));
         }
+        if let Some(verdict) = &data.archive_verdict {
+            ui.colored_label(verdict_color(&verdict.verdict), archive_verdict_text(verdict));
+        }
         let checks = verification_checks(data);
         ui.horizontal_wrapped(|ui| {
             ui.strong("复核结果");
@@ -1558,6 +1694,7 @@ mod tests {
             analysis: None,
             format_checks: Vec::new(),
             excluded_reruns: 0,
+            archive_verdict: None,
         };
         let comparisons = compute_comparisons(&data, "exits", "108");
         assert_eq!(comparisons.len(), 1);
@@ -1599,6 +1736,7 @@ mod tests {
             analysis: None,
             format_checks: Vec::new(),
             excluded_reruns: 0,
+            archive_verdict: None,
         };
         let result = &compute_comparisons(&data, "exits", "108")[0];
         assert_eq!(result.overall.n, 5);
@@ -1706,6 +1844,7 @@ mod tests {
             analysis: None,
             format_checks: Vec::new(),
             excluded_reruns: 0,
+            archive_verdict: None,
         };
         let mut panel = ComparePanel::default();
         panel.data = Some(verdict_only);
@@ -1725,6 +1864,42 @@ mod tests {
             csv.push_str("rust-a-repro,rust,d_low,fixed-108,default,,True,valid,25.0,25.0\n");
         }
         fs::write(dir.join("data").join("metrics_by_run.csv"), csv).unwrap();
+        fs::write(
+            dir.join("data/manifest.json"),
+            json!({"experiment_id": "exp-fixture"}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("data/report.json"),
+            json!({
+                "verdict": {"verdict": "invalid", "boundaries": []},
+                "D_valid": ["d_low", "d_high"],
+                "excluded_demands": [{"demand_id": "d_critical", "primary": true, "reasons": []}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    /// 归档自己的正式判定必须显示出来并写进报告：面板的五项检查只查文件一致性，
+    /// 全绿不代表归档判定有效（`runs/research1164` 与 `runs/synthetic_v1_formal` 都是 invalid）。
+    ///
+    /// 可失败性：把 `research_archive_verdict` 改成恒 `None` ⇒ `archive_verdict` 为 None ⇒ 红。
+    #[test]
+    fn archive_verdict_is_surfaced_and_exported() {
+        let dir = temp_experiment("verdict");
+        write_research_fixture(&dir, false);
+        let data = load_experiment(&dir).expect("加载研究包");
+        let verdict = data.archive_verdict.as_ref().expect("应解析 report.json 判定");
+        assert_eq!(verdict.verdict, "invalid");
+        assert_eq!(verdict.source, "report.json");
+        assert_eq!(verdict.valid_demands, vec!["d_low", "d_high"]);
+        assert_eq!(verdict.excluded_demands, vec!["d_critical"]);
+        let report = build_report(&data, "zone_mean_speed_ms", "fixed-108");
+        assert_eq!(report["archive_verdict"]["verdict"], "invalid");
+        assert_eq!(report["archive_verdict"]["excluded_demands"][0], "d_critical");
+        assert_eq!(report["archive_verdict"]["recomputed_by_panel"], false);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1843,6 +2018,12 @@ mod tests {
             assert!(available_metrics(&data).iter().any(|m| m == "primary_metric"));
             let checks = verification_checks(&data);
             assert!(checks.iter().all(|check| check.passed), "{checks:?}");
+            // 这份归档自己的正式判定是 invalid：面板全绿只代表文件一致，不代表判定有效。
+            assert_eq!(
+                data.archive_verdict.as_ref().map(|v| v.verdict.as_str()),
+                Some("invalid"),
+                "研究包的 report.json 判定必须被读出来"
+            );
             let report = build_report(&data, "primary_metric", "fixed-108");
             assert_eq!(report["archive_format"], "research_metrics_by_run");
             assert!(report["input_fingerprints"]["cases_csv"]
@@ -1869,6 +2050,11 @@ mod tests {
             assert!(data.rows.is_empty());
             let checks = verification_checks(&data);
             assert!(checks.iter().all(|check| check.passed), "{checks:?}");
+            // 该归档 manifest 的 overall_verdict=invalid / all_ok=false / exit_code=1。
+            let verdict = data.archive_verdict.as_ref().expect("应读 manifest 判定");
+            assert_eq!(verdict.verdict, "invalid");
+            assert_eq!(verdict.all_ok, Some(false));
+            assert_eq!(verdict.exit_code, Some(1));
             let report = build_report(&data, "exits", "108");
             assert_eq!(report["archive_format"], "synthetic_matrix_verdicts");
             let mut panel = ComparePanel::default();
