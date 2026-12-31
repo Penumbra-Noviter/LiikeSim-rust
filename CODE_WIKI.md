@@ -63,7 +63,7 @@
 | `src/proto_util.rs` | 869 |
 | `src/protocol.rs` | 1067 |
 | `src/queue_stat.rs` | 429 |
-| `src/result.rs` | 709 |
+| `src/result.rs` | 782 |
 | `src/result_api.rs` | 1301 |
 | `src/result_stats.rs` | 1718 |
 | `src/road_api.rs` | 1971 |
@@ -114,7 +114,7 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78623** |
+| **合计** | **78696** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

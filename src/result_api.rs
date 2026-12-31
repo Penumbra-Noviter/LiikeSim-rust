@@ -81,7 +81,7 @@ pub struct ExportReceipt {
 
 /// 一份结果文件的种类：决定**文件名后缀**、**内容来源**与**该不该写**。
 ///
-/// 三个「逐个属性」都不再靠按变体分派（一个例外见 [`Self::text`]）：后缀 / 标签 /
+/// 三个「逐个属性」都不再靠按变体分派（一个例外见 [`Self::write_to`]）：后缀 / 标签 /
 /// 写盘策略统一登记在 [`SPECS`] 里 ⇒ **加第三类文件只改表**（表驱动策略）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResultFileKind {
@@ -174,16 +174,16 @@ impl ResultFileKind {
         self.spec().map_or("", |spec| spec.suffix)
     }
 
-    /// 本文件要写的**全文**：队列表 = 表头 + 每步每条信控车道一行（`queue_csv_text`），
-    /// 轨迹表 = 表头 + 每车每步一行（`trajectory_csv_text`）—— 接线完成之后即全部按全量行落盘输出文件，
-    /// 早期阶段的「只有表头」描述已过期，现行实现实际上已经完全订正为全量行的输出。
+    /// 把本类文件的内容写进已打开的 `out`：队列表 = 表头 + 每步每条信控车道一行
+    /// （`queue_csv_text`），轨迹表 = 表头 + 每车每步一行，**流式写出**
+    /// （`ResultRecorder::write_trajectory_csv`，不预分配整表大字符串）。
     ///
-    /// 这是**唯一**保留按变体分派的方法：两类的正文来自 `ResultRecorder` 的两个不同
-    /// 方法（签名不同、返回 String），没法压成表里的静态数据（表驱动策略 / AC4）。
-    fn text(self, recorder: &ResultRecorder) -> String {
+    /// 这是**唯一**保留按变体分派的方法：两类的正文来源不同（`queue_csv_text` 返 String；
+    /// 轨迹表走流式写），没法压成表里的静态数据（表驱动策略 / AC4）。
+    fn write_to(self, recorder: &ResultRecorder, out: &mut File) -> std::io::Result<()> {
         match self {
-            ResultFileKind::Queue => recorder.queue_csv_text(),
-            ResultFileKind::Trajectory => recorder.trajectory_csv_text(),
+            ResultFileKind::Queue => out.write_all(recorder.queue_csv_text().as_bytes()),
+            ResultFileKind::Trajectory => recorder.write_trajectory_csv(out),
         }
     }
 
@@ -334,7 +334,7 @@ fn write_result_text(
     recorder: &ResultRecorder,
     file: &mut File,
 ) -> Result<(), String> {
-    file.write_all(kind.text(recorder).as_bytes())
+    kind.write_to(recorder, file)
         .map_err(|err| format!("写{}结果文件失败：{err}", kind.label()))
 }
 

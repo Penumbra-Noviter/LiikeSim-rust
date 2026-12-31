@@ -261,41 +261,68 @@ impl ResultRecorder {
         out
     }
 
-    /// 轨迹结果文件的全文：表头 + 按 `vehicleId` 字典序分组的采样行（CRLF 结尾）。
+    /// 轨迹结果 CSV 的**行文本格式唯一实现**：把一行（含 CRLF 行尾）追加到 `out`。
     ///
-    /// 行序 = `SimResultUtilsV3.java:167` 的 `Collections.sort(vehicleIds)`（**字典序**分组，
-    /// 不是时间序）＋组内追加序（`carTrajectoryMap.get(id).add(...)` 的 list 顺序）。
     /// 列序与数值文本（`spec.md` §4.5）：
     /// `simTime`/`speed` 走 `java_float_text`（`11.0` 不是 `11`）、`x`/`y`/`z`/`radian` 走
     /// `java_double_text`（全精度，不是 4 位舍入）、`vehicleId` 原样（**不消毒、不转义**，
     /// 威胁模型 R4：原版同构）。
+    fn push_trajectory_row(out: &mut String, vehicle_id: &str, s: &TrajectorySample) {
+        out.push_str(&java_float_text(s.sim_time));
+        out.push(',');
+        out.push_str(vehicle_id);
+        out.push(',');
+        out.push_str(&java_double_text(s.x));
+        out.push(',');
+        out.push_str(&java_double_text(s.y));
+        out.push(',');
+        out.push_str(&java_double_text(s.z));
+        out.push(',');
+        out.push_str(&java_double_text(s.radian));
+        out.push(',');
+        out.push_str(&java_float_text(s.speed));
+        out.push_str(CRLF);
+    }
+
+    /// 把轨迹 CSV 流式写进任意 `std::io::Write`：表头 + 按 `vehicleId` 字典序分组的采样行
+    /// （组内追加序，CRLF 行尾；行序依据 `SimResultUtilsV3.java:167` 的 `Collections.sort`）。
+    ///
+    /// 大表（3600 s ≈ 170 万行 / ~85 MB）不再预分配整块 `rows × 96` 的 `String` 再一次性
+    /// `write_all`：这里用 ~64 KiB 的行缓冲分块写出（`String::clear` 复用容量）。
+    /// [`Self::trajectory_csv_text`] 以内存 `Vec<u8>` 作 writer 复用本函数 ⇒ 两条路径
+    /// 行文本永不漂移。无采样 ⇒ 只写表头一行；IO 错误原样返回（由落盘层包装文案）。
+    pub fn write_trajectory_csv<W: std::io::Write>(&self, out: &mut W) -> std::io::Result<()> {
+        let mut buf = String::with_capacity(TRAJECTORY_HEADER.len() + CRLF.len() + 1024);
+        buf.push_str(TRAJECTORY_HEADER);
+        buf.push_str(CRLF);
+        for (vehicle_id, samples) in &self.trajectories {
+            for s in samples {
+                Self::push_trajectory_row(&mut buf, vehicle_id, s);
+                if buf.len() >= 64 * 1024 {
+                    out.write_all(buf.as_bytes())?;
+                    buf.clear();
+                }
+            }
+        }
+        if !buf.is_empty() {
+            out.write_all(buf.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// 轨迹结果文件的全文：表头 + 按 `vehicleId` 字典序分组的采样行（CRLF 结尾）。
+    ///
+    /// **仅作测试 / 内部对照**（落盘走 [`Self::write_trajectory_csv`] 流式写）；与流式写出
+    /// 共用 [`Self::push_trajectory_row`] 这一行格式实现 ⇒ 逐字节等价。
     ///
     /// 无采样 ⇒ 只回表头一行；**是否建文件**由落盘层决定（`spec.md` §4.6「轨迹为空不建文件」）。
     pub fn trajectory_csv_text(&self) -> String {
-        let mut out = String::with_capacity(
+        let mut bytes: Vec<u8> = Vec::with_capacity(
             TRAJECTORY_HEADER.len() + CRLF.len() + self.trajectory_row_count() * 96,
         );
-        out.push_str(TRAJECTORY_HEADER);
-        out.push_str(CRLF);
-        for (vehicle_id, samples) in &self.trajectories {
-            for s in samples {
-                out.push_str(&java_float_text(s.sim_time));
-                out.push(',');
-                out.push_str(vehicle_id);
-                out.push(',');
-                out.push_str(&java_double_text(s.x));
-                out.push(',');
-                out.push_str(&java_double_text(s.y));
-                out.push(',');
-                out.push_str(&java_double_text(s.z));
-                out.push(',');
-                out.push_str(&java_double_text(s.radian));
-                out.push(',');
-                out.push_str(&java_float_text(s.speed));
-                out.push_str(CRLF);
-            }
-        }
-        out
+        self.write_trajectory_csv(&mut bytes)
+            .expect("写内存 Vec<u8> 不会失败");
+        String::from_utf8(bytes).expect("轨迹行格式化输出必为 UTF-8")
     }
 }
 
@@ -705,5 +732,51 @@ mod tests {
             "子进程必须真跑该用例且为绿（防 0 tests 假绿）：stdout={stdout} stderr={}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// T-1292：轨迹流式写出与 `trajectory_csv_text` 逐字节同源（含跨 64 KiB 分块的多行大表），
+    /// 且 writer 的 IO 错误原样传播（不吞、不 panic）。
+    #[test]
+    fn streaming_trajectory_writer_matches_text_and_propagates_io_error() {
+        let mut rec = ResultRecorder::default();
+        for id in ["b", "a", "10"] {
+            for _ in 0..5 {
+                rec.push_trajectory(id, sample());
+            }
+        }
+        let mut small = Vec::new();
+        rec.write_trajectory_csv(&mut small).expect("写内存缓冲不得失败");
+        assert_eq!(small, rec.trajectory_csv_text().into_bytes(), "流式与文本必须逐字节一致");
+
+        // 跨 64 KiB 分块：1500 行（约 105 KB）必须与整表文本逐字节相同。
+        let mut big = ResultRecorder::default();
+        for _ in 0..1500 {
+            big.push_trajectory("1_11_1", sample());
+        }
+        let mut big_bytes = Vec::new();
+        big.write_trajectory_csv(&mut big_bytes).expect("写内存缓冲不得失败");
+        let big_text = big.trajectory_csv_text();
+        assert!(
+            big_text.len() > 64 * 1024,
+            "前提：样本必须跨过 64 KiB 分块边界（实际 {} B）",
+            big_text.len()
+        );
+        assert_eq!(
+            big_bytes,
+            big_text.into_bytes(),
+            "分块写出后字节必须与整表文本一致（不得丢尾/乱序）"
+        );
+
+        struct Failing;
+        impl std::io::Write for Failing {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("模拟写失败"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let err = rec.write_trajectory_csv(&mut Failing).expect_err("IO 错误必须传播");
+        assert!(err.to_string().contains("模拟写失败"), "{err}");
     }
 }
