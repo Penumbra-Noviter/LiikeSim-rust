@@ -1313,6 +1313,9 @@ impl NetworkDemandPanel {
 
     pub fn window_ui(&mut self, ctx: &egui::Context) {
         if !self.visible {
+            // 工具栏按钮可以把 visible 直接置 false，不经过下面的窗口关闭分支；
+            // 不可见的面板不许保留「本次保存回传实验」的意图。
+            self.apply_to_experiment = false;
             return;
         }
         let mut open = self.visible;
@@ -1969,6 +1972,39 @@ mod tests {
 
         let _ = fs::remove_file(standalone);
         let _ = fs::remove_file(from_experiment);
+    }
+
+    /// 工具栏把 `visible` 直接置 false 时不经过窗口关闭分支；
+    /// 隐藏后再从工具栏打开保存，不得再声称实验会缩放，也不得回传实验当前地图。
+    ///
+    /// 可失败性：删掉 `window_ui` 不可见早退里的复位 ⇒ 缩放句与回传路径都出现 ⇒ 两条断言红。
+    #[test]
+    fn hidden_panel_drops_experiment_entry_intent() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut panel = NetworkDemandPanel::default();
+        assert!(panel.load_path(&root.join("networks/multi_entry_exit_highway.xml")));
+        panel.open_for_experiment();
+        panel.visible = false;
+        panel.window_ui(&egui::Context::default());
+
+        panel.visible = true;
+        let out = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_hidden_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        panel.output_path = out.display().to_string();
+        assert!(panel.save_derived());
+        let message = panel.message.clone().expect("保存成功消息");
+        assert!(
+            !message.contains("实验任务会按需求倍率"),
+            "隐藏后的保存不该声称实验会缩放：{message}"
+        );
+        assert!(
+            panel.take_experiment_path().is_none(),
+            "隐藏后的面板不得回传实验地图"
+        );
+        let _ = fs::remove_file(out);
     }
 
     #[test]
