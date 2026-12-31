@@ -161,7 +161,12 @@ impl RoadEditor {
                 want_save = true;
             }
             ui.label("另存为：");
-            ui.add(egui::TextEdit::singleline(&mut self.save_as).desired_width(260.0));
+            // 预览打开时冻结路径输入：确认用的是请求瞬间记下的目标，输入框若仍可编辑
+            // 就会出现「框里写 B、实际写 A」且保存后被静默改回 A。
+            ui.add_enabled(
+                !modal_open,
+                egui::TextEdit::singleline(&mut self.save_as).desired_width(260.0),
+            );
             if ui
                 .add_enabled(!modal_open, egui::Button::new("另存为"))
                 .clicked()
@@ -1253,8 +1258,12 @@ impl RoadEditor {
         if let Some(preview) = self.save_preview.clone() {
             let (mut confirm, mut cancel) = (false, false);
             egui::Window::new("保存前差异对比").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
-                ui.label(if preview.save_as_target.is_some() { "另存为前确认以下差异：" } else { "保存前确认以下差异：" });
-                ui.small(preview.notice);
+                let title = match &preview.save_as_target {
+                    Some(target) => format!("另存为前确认以下差异（目标：{target}）："),
+                    None => "保存前确认以下差异：".to_string(),
+                };
+                ui.label(title);
+                ui.small(preview.notice.as_str());
                 if preview.lines.is_empty() {
                     ui.label("与已保存版本无差异。");
                 } else {

@@ -1894,7 +1894,16 @@ pub const SAVE_CANONICAL_REWRITE_NOTICE: &str = "说明：保存按规范 XML �
 struct SavePreview {
     lines: Vec<String>,
     save_as_target: Option<String>,
-    notice: &'static str,
+    notice: String,
+}
+
+/// 两个路径是否指向同一文件。存在的一方用 `canonicalize` 归一（大小写、相对路径、软链），
+/// 不存在或不可解析时退回字面比较。
+fn same_file_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => a == b,
+    }
 }
 
 /// 未保存修改被丢弃前需要确认的动作。
@@ -2754,6 +2763,11 @@ impl EditorSession {
         let target = target.trim();
         if target.is_empty() {
             return Err("另存为路径不能为空".into());
+        }
+        // 「另存为」不是覆盖当前文件的通道：目标与当前路径相同时，`save()` 的外部修改守卫
+        // 被整条绕过（而被拦时的提示正是「请另存为新路径」），实际把外部新版直接盖掉。
+        if same_file_path(Path::new(target), &self.path) {
+            return Err("另存为目标与当前打开的文件相同：请换新路径，或直接点保存".into());
         }
         self.ensure_table_drafts_applied()?;
         self.apply_drafts()?;
@@ -4190,7 +4204,7 @@ impl RoadEditor {
                 self.save_preview = Some(SavePreview {
                     lines: self.diff_lines(),
                     save_as_target: None,
-                    notice: SAVE_CANONICAL_REWRITE_NOTICE,
+                    notice: SAVE_CANONICAL_REWRITE_NOTICE.to_string(),
                 });
                 self.message = None;
                 self.error = None;
@@ -4199,11 +4213,29 @@ impl RoadEditor {
             EditorCommand::RequestSaveAsPreview(target) => {
                 if target.trim().is_empty() {
                     let _ = self.save_as_to(&target);
+                } else if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| same_file_path(Path::new(target.trim()), &session.path))
+                {
+                    // 打开文件时「另存为」框会预填当前路径：不改字段直接点，必须先在这里
+                    // 拒绝，而不是先弹一个「目标已存在，确认后将被覆盖」再反悔。
+                    self.error =
+                        Some("另存为目标与当前打开的文件相同：请换新路径，或直接点保存".to_string());
+                    self.message = None;
                 } else {
+                    // 既存目标要在确认框里点名：另存为是「写一份新文件」，覆盖既有文件
+                    // 必须是用户看得见的选择。
+                    let exists = Path::new(target.trim()).exists();
+                    let notice = if exists {
+                        format!("{SAVE_CANONICAL_REWRITE_NOTICE} 目标文件已存在，确认后将被覆盖。")
+                    } else {
+                        SAVE_CANONICAL_REWRITE_NOTICE.to_string()
+                    };
                     self.save_preview = Some(SavePreview {
                         lines: self.diff_lines(),
                         save_as_target: Some(target),
-                        notice: SAVE_CANONICAL_REWRITE_NOTICE,
+                        notice,
                     });
                     self.message = None;
                     self.error = None;
@@ -4214,6 +4246,21 @@ impl RoadEditor {
                 let Some(preview) = self.save_preview.take() else {
                     return CommandOutcome::default();
                 };
+                // 预览是请求瞬间冻结的差异，而预览窗不是真模态：表格单元格、车道按钮与画布
+                // 拖拽在它开着时仍可操作。确认前重算一次，内容变了就不写盘——否则落盘里会有
+                // 一处从未出现在任何差异中的改动，而另存为时这是唯一一次核对新文件的机会。
+                let current = self.diff_lines();
+                if current != preview.lines {
+                    self.save_preview = Some(SavePreview {
+                        lines: current,
+                        ..preview
+                    });
+                    self.error = Some(
+                        "预览打开后编辑内容又发生变化：已按当前状态刷新差异，请重新核对后确认"
+                            .to_string(),
+                    );
+                    return CommandOutcome::default();
+                }
                 let result = match preview.save_as_target.as_deref() {
                     Some(target) => self.save_as_to(target),
                     None => self.save(),
@@ -5669,6 +5716,102 @@ mod tests {
             "保存预览应显示口径说明：{preview_text}"
         );
         let _ = std::fs::remove_file(p);
+    }
+
+    /// 预览窗不是真模态：表格、车道按钮与画布拖拽在它开着时仍可操作。确认时必须重算差异，
+    /// 内容变了就不写盘，否则落盘里有从未出现在任何差异中的改动。
+    ///
+    /// 可失败性：删掉 `current != preview.lines` 分支 ⇒ 第一次确认直接写盘 ⇒ 三条断言红。
+    #[test]
+    fn confirm_save_preview_refuses_when_content_changed_after_preview() {
+        let p = temp_file_with("preview_stale", &multi_lane_xml());
+        let before = std::fs::read(&p).unwrap();
+        let mut ed = RoadEditor::default();
+        ed.open_path(&p).unwrap();
+        ed.session.as_mut().unwrap().routes[0].desp = "草稿甲".into();
+        let _ = ed.apply_command(EditorCommand::RequestSavePreview);
+        let preview_lines = ed.save_preview.as_ref().expect("预览已打开").lines.clone();
+        // 预览开着时再改一处：真实 GUI 里这里对应表格单元格编辑或画布拖拽。
+        ed.session.as_mut().unwrap().routes[0].type_id = "7".into();
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(!out.mutated, "内容变化后不得写盘");
+        assert_eq!(std::fs::read(&p).unwrap(), before, "磁盘未被修改");
+        let refreshed = ed.save_preview.as_ref().expect("预览应刷新并保留");
+        assert_ne!(refreshed.lines, preview_lines, "刷新后的差异应包含新改动");
+        assert!(refreshed.lines.iter().any(|line| line.contains("路段 1 类型")));
+        assert!(
+            ed.error.as_deref().unwrap_or_default().contains("重新核对"),
+            "应提示重新核对：{:?}",
+            ed.error
+        );
+        // 重新确认即按刷新后的内容写盘。
+        let out = ed.apply_command(EditorCommand::ConfirmSavePreview);
+        assert!(out.mutated, "第二次确认应写盘");
+        let saved = std::fs::read_to_string(&p).unwrap();
+        assert!(saved.contains("typeId=\"7\""));
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// 另存为到当前文件必须拒绝：那正是「保存被外部修改拦下」时提示的出路，允许同路径
+    /// 会让守卫整条失效。既存目标要在预览里点名并披露覆盖。
+    ///
+    /// 可失败性：删掉 `same_file_path` 分支 ⇒ 同路径另存为成功、磁盘被改写 ⇒ 断言红。
+    /// 路径归一那一条用 `sub/../file`：`Path` 的 `Eq` 按分量比较，`.` 会被归一而 `..` 不会，
+    /// 因此只有 `canonicalize` 能识别成同一文件（用 `./file` 写等于没测）。
+    #[test]
+    fn save_as_refuses_current_path_and_discloses_existing_target() {
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_save_as_guard_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let current = dir.join("net.xml");
+        std::fs::write(&current, multi_lane_xml()).unwrap();
+        let before = std::fs::read(&current).unwrap();
+        let mut ed = RoadEditor::default();
+        ed.open_path(&current).unwrap();
+        ed.session.as_mut().unwrap().routes[0].desp = "草稿乙".into();
+        let same = current.to_string_lossy().into_owned();
+        let error = ed.save_as_to(&same).expect_err("不得另存为到当前文件");
+        assert!(error.contains("相同"), "错误串应说明路径相同：{error}");
+        // 同一文件经 `sub/..` 绕回来的写法必须同样被识别。
+        let roundabout = dir.join("sub").join("..").join("net.xml");
+        let error = ed
+            .save_as_to(&roundabout.to_string_lossy())
+            .expect_err("同一文件的另一种写法也应拒绝");
+        assert!(error.contains("相同"), "错误串应说明路径相同：{error}");
+        assert_eq!(std::fs::read(&current).unwrap(), before, "磁盘未被改写");
+
+        let existing = dir.join("existing.xml");
+        std::fs::write(&existing, multi_lane_xml()).unwrap();
+        let _ = ed.apply_command(EditorCommand::RequestSaveAsPreview(
+            existing.to_string_lossy().into_owned(),
+        ));
+        let preview = ed.save_preview.as_ref().expect("预览已打开");
+        assert!(preview.save_as_target.is_some());
+        assert!(
+            preview.notice.contains("已存在"),
+            "既存目标必须在预览里披露：{}",
+            preview.notice
+        );
+
+        let fresh = dir.join("fresh.xml");
+        ed.save_preview = None;
+        let _ = ed.apply_command(EditorCommand::RequestSaveAsPreview(
+            fresh.to_string_lossy().into_owned(),
+        ));
+        let preview = ed.save_preview.as_ref().expect("预览已打开");
+        assert!(
+            !preview.notice.contains("已存在"),
+            "新目标不应提示覆盖：{}",
+            preview.notice
+        );
+        ed.save_preview = None;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
