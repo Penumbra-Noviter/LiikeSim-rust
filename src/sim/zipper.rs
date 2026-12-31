@@ -131,54 +131,58 @@ impl Simulator {
         for m in self.merge_control.merges() {
             // s = 到合流点（连接器末端）的剩余距离；已过合流点为负（= -pos）
             let mut entries: Vec<(f64, String)> = Vec::new();
+            // 单趟扫全表（旧实现每个合流点扫两遍），且便宜判据前置：先看车是否在本合流点
+            // 的进口/目标车道上，再算昂贵的 `next_conn`。两类收录的条目集合与 s 值不变；
+            // 之后按 `(s, id)` 全序排序 ⇒ 合并两趟不改变最终队列（同 s 同 id 的重复条目同值）。
             for v in self.vehicles.values() {
-                let Some(conn) = self.next_conn(v.edge, v.lane, &v.route, v.params.type_id) else { continue };
-                if v.conn.is_some() {
-                    continue; // 连接器车单独在下面那一轮入队
+                // 收录点 ①（进口车道候选）：`conn` 相位车只走收录点 ②，先跳过。
+                if v.conn.is_none()
+                    && m.approaches.iter().any(|&(e, l)| e == v.edge && l == v.lane)
+                {
+                    if let Some(conn) =
+                        self.next_conn(v.edge, v.lane, &v.route, v.params.type_id)
+                    {
+                        // 非绿连接器整条进口不参与本合流组（与收录点 ② 同一判据）。
+                        if conn.to_edge == m.to_edge
+                            && conn.to_lane == m.to_lane
+                            && self.zipper_conn_admitted(conn)
+                        {
+                            let road_len =
+                                self.net.roads.get(&v.edge).map(|r| r.length).unwrap_or(0.0);
+                            // 进口车仍在路段上：到合流点的距离 = 到路段末端的距离 + 连接器长度
+                            let s = (road_len - v.pos) + conn.length;
+                            if s <= self.cfg.zip_zone
+                                || (road_len - v.pos) <= self.cfg.zip_approach_zone
+                            {
+                                entries.push((s, v.id.clone()));
+                            }
+                        }
+                    }
                 }
-                let (to_edge, to_lane, conn_len) = (conn.to_edge, conn.to_lane, conn.length);
-                if to_edge != m.to_edge || to_lane != m.to_lane {
-                    continue;
-                }
-                if !m.approaches.iter().any(|&(e, l)| e == v.edge && l == v.lane) {
-                    continue;
-                }
-                // 收录点 ①（进口车道候选）：非绿连接器整条进口不参与本合流组
-                if !self.zipper_conn_admitted(conn) {
-                    continue;
-                }
-                let road_len = self.net.roads.get(&v.edge).map(|r| r.length).unwrap_or(0.0);
-                // 进口车仍在路段上：到合流点的距离 = 到路段末端的距离 + 连接器长度
-                let s = (road_len - v.pos) + conn_len;
-                if s <= self.cfg.zip_zone || (road_len - v.pos) <= self.cfg.zip_approach_zone {
-                    entries.push((s, v.id.clone()));
-                }
-            }
-            for v in self.vehicles.values() {
-                // 合流点附近的队列成员。
+                // 收录点 ②（合流点附近的队列成员）。
                 //
                 // **偏离源码的标定项**：源码 `zipperMergeVehicles` 只把**还在节点上**的车
                 // （`intersectionVehicleNum`）+ 进口车道尾部车纳入队列，已经落到下游车道的不进。
                 // 实测把下溢 30 m 的下游车也排除后（更忠于源码）：停车 384→425（更接近原版
                 // 493），但 merge 速度 11.27→11.05 跌破护栏、lane_changes 2243→2251 出界。
                 // 与第 4 轮「照抄 zipper 源码口径反而离原版更远」同方向，故保留旧口径。
-                if v.edge == m.to_edge && v.lane == m.to_lane
-                    && v.pos >= -self.cfg.zip_zone && v.pos <= self.cfg.zip_zone
+                if v.edge == m.to_edge
+                    && v.lane == m.to_lane
+                    && v.pos >= -self.cfg.zip_zone
+                    && v.pos <= self.cfg.zip_zone
                 {
-                    // 收录点 ②（连接器内车 / 合流点附近车）：与收录点 ① 同一判据。
-                    //
                     // 只有**已在连接器上**的车才有「其所在连接器」这个概念
                     // （`v.conn`：原版 `intersectionVehicleNum` 里的 transfer 车）；
                     // 尚未过节点的下游车 `v.conn == None`（本实现标定口径允许它们入队，
                     // 见上方注释），它们没有可查的连接器 ⇒ 不做灯色判定、保持既有行为。
-                    if let Some(c) = v.conn {
-                        let admitted = self.connector_of_conn(&c)
-                            .is_none_or(|conn| self.zipper_conn_admitted(conn));
-                        if !admitted {
-                            continue;
-                        }
+                    let admitted = match v.conn {
+                        Some(c) => self.connector_of_conn(&c)
+                            .is_none_or(|conn| self.zipper_conn_admitted(conn)),
+                        None => true,
+                    };
+                    if admitted {
+                        entries.push((-v.pos, v.id.clone()));
                     }
-                    entries.push((-v.pos, v.id.clone()));
                 }
             }
             entries.sort_by(|a, b| {
