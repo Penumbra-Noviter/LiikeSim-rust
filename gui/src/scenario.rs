@@ -892,6 +892,9 @@ pub struct NetworkDemandModel {
     model: NetworkEditModel,
     invalid_uniform_input: Option<usize>,
     pub inputs: Vec<NetworkDemandInput>,
+    /// 本会话上一次成功写出的派生副本。只有它可以被再次覆盖：其余已存在路径一律拒绝，
+    /// 否则把输出填成 `networks/` 或预注册路网就会静默替换冻结资产。
+    last_saved: Option<PathBuf>,
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -1037,6 +1040,7 @@ pub fn load_network_demand(path: &Path) -> Result<NetworkDemandModel, String> {
         model,
         invalid_uniform_input,
         inputs,
+        last_saved: None,
     })
 }
 
@@ -1147,8 +1151,26 @@ impl NetworkDemandModel {
         if source_abs == target_abs {
             return Err("署名派生副本不得覆盖原始路网或预注册资产，请另选输出路径".to_string());
         }
+        // 提示写「不覆盖原始资产」、错误串写「不得覆盖预注册资产」，但此前的实现只比当前源
+        // 文件：把输出填成 networks/ 下的冻结路网会被静默原子替换，重开核对只比内存与落盘
+        // 照样通过。只允许覆盖本会话自己刚写出的那份副本，其它既存目标一律拒绝。
+        if out_path.exists() {
+            let previous = self
+                .last_saved
+                .as_ref()
+                .and_then(|path| fs::canonicalize(path).ok());
+            if previous.as_deref() != Some(target_abs.as_path()) {
+                return Err(format!(
+                    "目标文件已存在：{}。派生副本只覆盖本会话刚保存的副本，不得覆盖其它路网或预注册资产；请换新路径，或先删除确认不再需要",
+                    out_path.display()
+                ));
+            }
+        }
         self.sync_model()?;
         self.model.save_and_validate(out_path)?;
+        // 落盘成功即登记：后续重开核对若失败，用户修正输入后重试同一路径不应被
+        // 「目标已存在」挡住——那份文件正是本程序刚写出的。
+        self.last_saved = Some(out_path.to_path_buf());
         let saved_bytes = fs::read(out_path)
             .map_err(|error| format!("读取已保存路网 {} 失败：{error}", out_path.display()))?;
         let sha256 = sha256_hex(&saved_bytes);
@@ -1728,6 +1750,54 @@ mod tests {
         assert_eq!(saved2.total_volume, 60.0);
         let _ = fs::remove_file(&tmp);
         let _ = fs::remove_file(&out2);
+    }
+
+    /// 派生副本只能覆盖本会话刚写出的那份；其它已存在路网（尤其 `networks/` 下的冻结资产）
+    /// 必须拒绝且不被改写。提示与错误串早就声称「不覆盖原始/预注册资产」，实现此前只比源文件。
+    ///
+    /// 可失败性：删掉「目标已存在」分支 ⇒ `save_derived(&other)` 成功 ⇒ 两条断言红。
+    #[test]
+    fn derived_copy_refuses_overwriting_files_it_did_not_write() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let multi = root.join("networks/multi_entry_exit_highway.xml");
+        let mut model = load_network_demand(&multi).expect("读取多入口高速 carInput");
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_guard_{}_{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let tmp = dir.join("derived.xml");
+        model.save_derived(&tmp).expect("首次写出派生副本");
+        model.save_derived(&tmp).expect("覆盖本会话刚写出的副本应放行");
+        // 同一文件经 `sub/..` 绕回来的写法同样视为本会话产物：`Path` 的 `Eq` 不会归一 `..`，
+        // 只有 `canonicalize` 能识别。
+        let roundabout = dir.join("sub").join("..").join("derived.xml");
+        model
+            .save_derived(&roundabout)
+            .expect("同一文件的另一种写法应放行");
+
+        // 用临时副本扮演「另一份已存在路网」：测试不得把仓库里的冻结资产放在可写路径上，
+        // 否则守卫一旦被变异掉，变异实验就会真的改写 `networks/`。
+        let other = std::env::temp_dir().join(format!(
+            "liikesim_gui_demand_existing_{}_{}.xml",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::copy(
+            root.join("networks/consecutive_merge_diverge_highway.xml"),
+            &other,
+        )
+        .expect("复制既存路网副本");
+        let before = fs::read(&other).unwrap();
+        model.set_volume(0, 1.0).unwrap();
+        let error = model
+            .save_derived(&other)
+            .expect_err("不得覆盖非本会话写出的既存路网");
+        assert!(error.contains("已存在"), "错误串应说明目标已存在：{error}");
+        assert_eq!(fs::read(&other).unwrap(), before, "既存路网未被改写");
+        let _ = fs::remove_file(&other);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
