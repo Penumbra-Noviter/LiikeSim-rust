@@ -116,7 +116,7 @@ PROTO_SMOKE_ASSERTS, CORPUS_COUNT = 211, 7
 #: 机械性搬移例外须人工在证据里贴 `git diff --color-moved=blocks <基线>`，门禁不解析 ANSI 染色。
 HUMAN_LINE_MAX = 1000
 #: §4 第 7 条「`Cargo.toml`/`Cargo.lock` 除本 crate 自身 version 外零 diff」的**批基线**（「零 diff」相对
-#: 批基线而言，见 `CONSENSUS.md` §1 第 6 条）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
+#: 批基线而言）。换批时改这一行 —— 本脚本唯一的日期敏感常量。
 #: 取值 = 本库初始提交。两侧只允许本 crate 自身的 `version` 行不同（`_mask_own_version` 遮蔽它），
 #: 理由仍是零新增依赖：依赖集合与版本一个都不能动。
 DEP_BASE_COMMIT = "0fb455f82ed77bbd62e350b2f0518bfe3cb1f49c"
@@ -685,7 +685,7 @@ def _switches(root: Path) -> Verdict:
 def _mask_own_version(path: str, lines: list[str]) -> list[str]:
     """把 `Cargo.toml` / `Cargo.lock` 里本 crate 自身的 `version` 行换成占位 [`_OWN_VERSION_MASK`]，返回新列表。
 
-    候选块：`Cargo.toml` = `[package]` 表（表头行到下一行以 `[` 开头的行）；`Cargo.lock` = 每个
+    候选块：`Cargo.toml` = 唯一的 `[package]` 表（表头行到下一行以 `[` 开头的行）；`Cargo.lock` = 每个
     `[[package]]` 块（块头到下一 `[[package]]`）。恰有一个候选块含 `name = "liikesim-rs"` 行、且块内
     恰有一行 `version =` 才遮蔽那一行。其他文件名或任一前提不成立 ⇒ 原样返回 `lines`：不遮蔽 ⇒ diff
     保持非空 ⇒ 门禁只会更严，不会假绿。
@@ -693,6 +693,8 @@ def _mask_own_version(path: str, lines: list[str]) -> list[str]:
     lines = list(lines)
     if path == "Cargo.toml":
         headers = [i for i, ln in enumerate(lines) if ln.strip() == "[package]"]
+        if len(headers) != 1:
+            return lines
         bounds = [(i, next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith("[")), len(lines)))
                   for i in headers]
     elif path == "Cargo.lock":
@@ -951,6 +953,8 @@ _DEP_TOML_META = _DEP_TOML + '\n[package.metadata.build]\nversion = "9.9.9"\n'
 _DEP_TOML_TWICE = _DEP_TOML.replace(_OLD, _OLD + "\n" + _OLD)
 _DEP_LOCK_TWICE = _DEP_LOCK.replace('name = "itoa"\nversion = "1.0.19"',
                                     'name = "liikesim-rs"\nversion = "0.2.0"')
+#: `Cargo.toml` 里出现两个 `[package]` 表（非法清单，只有后者是本 crate）⇒ 必须不遮蔽。
+_DEP_TOML_TWO_PKG = '[package]\nname = "other"\nversion = "9.9.9"\n\n' + _DEP_TOML
 
 
 def _judge_masked(path: str, old: str, new: str) -> Verdict:
@@ -1078,6 +1082,8 @@ SELF_CASES = [
     ("deps 没有 [package] 表 ⇒ 不遮蔽，两侧只有 version 变也红",
      _judge_masked("Cargo.toml", _DEP_TOML.replace("[package]\n", ""),
                    _DEP_TOML.replace("[package]\n", "").replace(_OLD, _NEW)), FAIL),
+    ("deps toml 有两个 [package] 表（非法清单）⇒ 不遮蔽，只有本 crate version 变也红",
+     _judge_masked("Cargo.toml", _DEP_TOML_TWO_PKG, _DEP_TOML_TWO_PKG.replace(_OLD, _NEW)), FAIL),
     ("deps [package] 的 name 不是 liikesim-rs ⇒ 不遮蔽，两侧只有 version 变也红",
      _judge_masked("Cargo.toml", _DEP_TOML.replace('name = "liikesim-rs"', 'name = "other"'),
                    _DEP_TOML.replace('name = "liikesim-rs"', 'name = "other"').replace(_OLD, _NEW)), FAIL),
