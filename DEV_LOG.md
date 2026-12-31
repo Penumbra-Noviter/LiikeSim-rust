@@ -1,5 +1,42 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 363（2026-12-31）—— 轨迹结果导出改流式写出（T-1292）
+
+基线 `7d0e1bf`，开工 `74095de`（批次 363 状态提交），实现 `d9e93bf`；复核修复 `b2a4ca8`。来源 [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) §5（R5：T-1292 唯一入选的可靠性项）。
+
+- **T-1292（`d9e93bf`）**：`ResultRecorder::write_trajectory_csv<W: Write>` 按 `BTreeMap` 的 `vehicleId` 字典序逐车流式写（~64 KiB 行缓冲、`String::clear` 复用）；表头/行格式与 `trajectory_csv_text` 共用 `push_trajectory_row` 单一行格式实现；`trajectory_csv_text` 改为以内存 `Vec<u8>` 为 writer 复用流式函数，保留作测试/内部对照。`result_api.rs` 的 `ResultFileKind::text` → `write_to`（队列仍 `queue_csv_text` 一次写、轨迹走流式），`write_result_text` 只做错误文案包装；落盘字节、错误文案、R1/R2 约束与写盘路径四函数名不变。3600 s 大表不再构造 `rows × 96` 的整块 String（审计口径 ~166 MB 预留）。
+- **复核修复（`b2a4ca8`）**：独立复核指出新增流式测试与 `trajectory_csv_text` 比较属自指（同一实现两边同错）、1500 行大表只断言长度，且小表 `Failing` 永远不进分块分支；改为字面量独立构造期望字节：小表按 `["10","a","b"]` 字典序 15 行逐字节对照，1500 行大表用计数 writer 断言 `writes >= 2` 且字节等于独立期望，`FailFirst` 分别覆盖小表末尾写失败与大表循环内首个分块写失败（后续写成功也不得吞错）。变异：删 `buf.clear()`、循环内 `let _ = write_all(...)` 两种均被杀。另更新模块头「完全不碰 IO」过期注释（`result.rs` 文本形态可写任意 `Write`，文件生命周期仍在 `result_api`）。
+- **验证**：`cargo test --lib` 1191 passed / 2 ignored；`python tools/gate.py --full --jobs 4` 15/15 PASS（G1 `447232A8…AB920EAB` / 89,437,420 B 逐字节不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空）；`doc_sync.py --check` 通过。未改默认仿真路径/协议/`LS_*`/冻结资产。
+
+## 批次 362（2026-12-31）—— 仿真核三项性能/观测（T-1289–T-1291）
+
+基线 `7d0e1bf`，开工 `664522a`，实现 `5226c42`（T-1289）/ `a97fe68`（T-1290）/ `8b77abe`（T-1291）。来源审计 §1；三票各一 commit。
+
+- **T-1289（`5226c42`，P2）**：`Simulator` 构造期预建只读路段表 `lc_roads: HashMap<i32, Road>`（与 `net.roads` 同内容；仿真期 `net.roads` 零写点，`reset()` 经 `new_with_config` 重建）；`lane_change_decisions` 每步 `std::mem::take(&mut self.lc_roads)` 借出、循环结束放回（O(1)/零拷贝），替代旧实现每步深克隆整张 `Road` 表；`self.net.roads` 原表未动，`lc_*` 内部对 `net.roads` 的读取（`lane_exists`/`lane_speed_cap`）不受影响。`prof` 槽位 `lc.roads_clone` → `lc.roads_borrow`（`LC_ROADS_BORROW`）；提交说明声明 `API-SURFACE: LC_ROADS_CLONE, NAMES`。`cargo test --lib lane_change` 42 passed。
+- **T-1290（`a97fe68`，P3）**：`zipper_constraints` 每合流点的两趟全表扫描合并为单趟（同一条车同时跑收录点 ① 进口车道候选 / ② 合流点附近队列），便宜判据（`v.conn.is_none()`、`approaches` 成员、`edge/lane/pos` 区间）前置到昂贵的 `next_conn` 之前；条目集合与 `(s,id)` 排序键不变（重复同值条目在排序后无差异），红灯过滤逐点保留。`cargo test --lib zipper` 17 passed。
+- **T-1291（`8b77abe`，观测）**：`prof.rs` 新增 `RC_RECORD_STEP/RC_TRAJECTORY/RC_QUEUE/RC_STATS` 四槽（`NAMES` 35 项，编译期断言保持）；`record_step` 加总槽位与三阶段子槽位；`server.rs` 的 `accept_loop_with` 在 `LIIKESIM_PROFILE=1` 且客户端断开时打印 `prof::report()`（e2e 走 serve 的观测出口；默认关零输出）。新增子进程测试 `record_step_prof_slots_are_wired`（`result::tests::… --exact` 过滤完整路径，并断言 `1 passed` 防 0 tests 假绿）。提交说明声明 `API-SURFACE: NAMES`。实测 e2e `LIIKESIM_PROFILE=1` serve：`rc.record_step` 5 次调用 0.10 ms、`rc.result_stats` 0.08 ms。变异：移除 `RC_QUEUE` guard ⇒ 子进程断言红。
+- **剖面对照**（3700 s、`LIIKESIM_PROFILE=1` 同机单跑，非严格 A/B；审计基线同机先前会话）：`uv.lane_change_decisions` 1131 → 634.85 ms、`uv.zipper_constraints` 119 → 40.69 ms、`lc.roads_borrow` 1.02 ms / 37,000 次（旧为每步深克隆 `Road` 表）、`lc.forced_intent` 791 → 476.61 ms、`step.update_vehicles` 3697 → 2217.22 ms；未开 profile `traj_diag 3700` 2.83/2.91/3.13 s。
+- **复核修复（`b2a4ca8`）**：独立复核 Important——`5226c42` 删除/改名 `pub const LC_ROADS_CLONE` 且 `NAMES` 内容变化、`8b77abe` 的 `NAMES` 长度 31→35 属显式 `pub` 项签名变化，`api_surface_check` 对这两个中间提交原先 FAIL；历史重建后在两提交说明补 `API-SURFACE:` 声明（逐提交 `api_surface_check --base HEAD^ --head HEAD` exit 0）。T-1286 复核 Minor 的 `<obu>` 守卫断言也落在 `b2a4ca8`（见批次 361）。
+- **验证**：`cargo test --lib` 1191 passed（基线 1185 + 6 新用例）；`gate --full` 15/15 PASS（G1 逐字节不变等同上）；`doc_sync --check` 通过。
+
+## 批次 361（2026-12-31）—— 路网装载期数值卫生与被拒 route 诊断（T-1286–T-1288）
+
+基线 `97e5974`，开工 `0ffdb94`，实现 `1ceb9f1`（T-1286）/ `182d3f8`（T-1287）/ `7d0e1bf`（T-1288）；复核修复 `b2a4ca8`（T-1286 补 `<obu>` 守卫断言）。来源审计 §3；三票各一 commit。按 `PROJECT_REFERENCE.md` §2.0.1 与交接口径**不复刻教育版 simTime 截断/节点上限**，只做「装载期数值卫生 + `[net-warn]` 诊断」；highM 默认轨迹 G1 逐字节不变。
+
+- **T-1286（`1ceb9f1`，R1）**：`<carInput>` 非有限 / 超大时间窗口不再让装载期逐秒泊松分桶挂死或桶键溢出。`network.rs` 新增 `car_input_time_reject_reason`（非有限时间 / `endTime < startTime` / 跨度 `> 1e6 s` / 时间坐标绝对值 `> 1e15 s`）与 `car_input_reject_reason`（加 `roadNo<=0`、`volume` 非有限），拒收并打 `[net-warn] carInput[i] 未生效：…（装载期数值卫生；不入需求源）`；新字段 `car_input_accepting`/`car_input_seen` 使被拒输入的嵌套 `<vehicleProperty>`/`<obu>` 不再挂到上一条输入（旧实现会污染上一条）。`src/sim/demand.rs::build_demand` 纵深防御：直接构造的坏 `CarInput`（非有限/超大时间窗口或非有限 volume）回空需求源，避免 `duration.round() as i64` 饱和成 `i64::MAX`。新增两测试；实测旧探针 `endTime="inf"` 12 s 超时 → 0.06 s exit 0。变异：去 `handle_vehicle_property` 守卫 / 去 demand volume 守卫均被杀；复核 Minor：给拒收输入补 `<obu txPower="99.0"/>` 并断言已接受车型 OBU 11.0 未被覆写（`b2a4ca8`），变异去 `handle_obu` 守卫即红。
+- **T-1287（`182d3f8`，R2）**：`route_lane_num` 先按 i32 校验 `laneNum ∈ 1..=MAX_ROUTE_LANES(1024)` 再转 usize（旧 `attr_i32(..) as usize` 把 `-1` 变 `usize::MAX`，通过 `>0` 准入后在道路回填 `vec![3.5; lane_num]` capacity overflow panic）；`network_edit.rs` 的 `MAX_NEW_ROUTE_LANES` 改为 `network::MAX_ROUTE_LANES` 别名保持单一常量。探针 `laneNum="-1"`：旧 exit 101 → 新 0.02 s exit 0、路段拒收；变异还原旧 cast ⇒ 新测试复现 capacity overflow panic 红。
+- **T-1288（`7d0e1bf`，R7）**：`rejected_route_diag` 对被拒 `<route>` 逐项列出未满足准入条件（`roadNo` / `length` / `laneNum` / `geom` 折线点数），每条约一行 `[net-warn] route[edge] 未入网：…（路网解析继续；该路段的连接器/需求引用不会生效）`；合法 route 零诊断；`laneNum="abc"` 探针现在与下游 connector 告警同屏出现 `route[1]`。变异：关闭 else-if 发射 ⇒ 新测试红。
+- **验证**：`cargo test --lib` 1191 passed（基线 1185 + 6 新用例）；`gate --full` 15/15 PASS；G1 `447232A8…AB920EAB` / 89,437,420 B 逐字节不变；三探针 release `sim_diag` 实测（inf 0.06 s exit 0，`laneNum=-1`/`abc` 0.02 s exit 0 且有 `[net-warn]`）。
+
+## 批次 360（2026-12-31）—— 观察器测试提速与 doc_sync 缓存作用域（T-1284/T-1285）
+
+基线 `670d7ec`，开工 `98598da`，实现 `eb872a5`（T-1284）/ `97e5974`（T-1285）；复核修复 `f7fcd77`。来源审计 §2；两票各一 commit。
+
+- **T-1284（`eb872a5`，E1）**：`tests/test_experiment_observer.py` 16.52 s → 1.76 s。注入 `retry_delay_s=0` 去掉 4.50+4.50+1.51 s 纯 sleep；`observe_session` 新增 `retry_delay_s: float | None = None`，缺省不传、沿用 `server.start_with_retry` 的唯一默认 1.5 s（不复写默认值），测试传 0 透传；测试 `_port_open` 超时 0.3→0.05 s 并以 `patch.object(sv, "_port_open", _port_open)` 注入 `ServerProcess` 路径（Windows 对关闭端口 connect 需约 0.5 s；生命周期用例 11 次探测共 4.55 s，是审计报告把 6 s 用例记成 `ready_timeout_s=5.0` 空等的真实来源，已实测分解）。未改冻结指纹文件 `server.py`/`hidden_desktop.py`。变异：`observe_session` 强制 `retry=False` ⇒ 失败路径用例红。
+- **T-1285（`97e5974`，E3）**：`doc_sync.py` 读盘加 `_text_scope`（最外层公开调用内按路径缓存、退出清空），`src/` 从 3 遍读降到 1 遍、符号引用不再重复读源；`check_text_hygiene` 改预编译正则 `_BAD_CHARS_RE.finditer`，只在命中时算行列（坏字符输出与原逐字符循环逐条一致，已对照新旧输出 29 条完全相同）。新增 `test_text_hygiene_reports_bad_chars_and_positions`/`test_public_scan_helpers_do_not_cache_across_calls`；`--check` 0.55–0.65 s → 0.28–0.40 s，12 例内联自检保留。变异：去 U+FFFD、去 >5 汇总、去 `src_switches` 作用域、两处缓存清空全去均被新测试杀。
+- **复核修复（`f7fcd77`）**：独立复核 Important——`src_files`/`tests`/`src_switches`/`doc_switches` 四个公开扫描方法未加 `_text_scope`，同一 `DocSync` 复用时会返回过期文本；已全部加装饰器并新增复用测试（每个方法「读→改文件→再读」独立断言；变异去 `src_switches` 装饰器即红）。Minor——`retry_delay_s` 硬编码重复 + 无断言锁定：改为 `None` 缺省不传、新增 spy 测试断言默认调用不传参（`{}`）而 `retry_delay_s=0` 透传 `{"retry_delay_s": 0.0}`（变异硬编码 0 即红）；补 `test_real_port_probe_detects_listening_and_closed_ports` 直接锁生产 `sv._port_open`（监听 True、关闭 False）。
+- **验证**：`python -m pytest tests -q` 464 passed / 4 skipped / 617 subtests in 18.91 s（基线 33.89 s）；`python scripts/doc_sync.py --check` 通过；`gate --full` 15/15 PASS、G1 逐字节不变；未改 `src/` 默认仿真路径/协议/`LS_*`/冻结资产。
+
 ## 批次 359（2026-12-31）—— 走查残留 W5/W6 两票（T-1282/T-1283）
 
 基线 `c65e44a`，立项 `a766526`，实现 `06a06f0`（T-1282）/ `e4821f6`（T-1283），复核修复 `78c0da1`。来源 [真窗口走查 2026-12-31-2](research/gui-manual-walkthrough-2026-12-31-2.md) 的 W5/W6；用户 2026-12-31 批准「按 W5+W6 各开一票」，两票独立、各一个 commit。

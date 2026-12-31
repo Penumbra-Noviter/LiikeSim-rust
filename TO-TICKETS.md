@@ -12,15 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1292 | 轨迹结果导出改流式写出（R5） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/内存 |
-| T-1291 | record_step 加 prof 计时槽位（e2e 记录路径无观测） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 观测/性能 |
-| T-1290 | zipper_constraints 两趟全表扫描合并且便宜判据前置（P3） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/合流 |
-| T-1289 | lane_change_decisions 每步深克隆 Road 表改为预建借用（P2） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 性能/换道 |
-| T-1288 | 被拒 route 补 net-warn 诊断（R7） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/诊断 |
-| T-1287 | route laneNum 非法值导致容量溢出 panic（R2） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/装载 |
-| T-1286 | carInput 非有限或超大 time 绑定装载期死循环与溢出（R1） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 可靠性/装载 |
-| T-1285 | doc_sync --check 单次读源码并缓存文本卫生扫描（E3） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 工具链/效率 |
-| T-1284 | 观察器测试注入重试与就绪等待，缩短 gate python 段（E1） | 🔄 进行中 | [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) | 测试/效率 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -32,6 +23,15 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 363 | T-1292 | [轨迹结果导出改流式写出（R5）](research/architecture-audit-2026-12-31.md) | d9e93bf/b2a4ca8 |
+| 362 | T-1291 | [record_step 加 prof 计时槽位（e2e 记录路径无观测）](research/architecture-audit-2026-12-31.md) | 8b77abe |
+| 362 | T-1290 | [zipper_constraints 两趟全表扫描合并且便宜判据前置（P3）](research/architecture-audit-2026-12-31.md) | a97fe68 |
+| 362 | T-1289 | [lane_change_decisions 每步深克隆 Road 表改为预建借用（P2）](research/architecture-audit-2026-12-31.md) | 5226c42 |
+| 361 | T-1288 | [被拒 route 补 net-warn 诊断（R7）](research/architecture-audit-2026-12-31.md) | 7d0e1bf |
+| 361 | T-1287 | [route laneNum 非法值导致容量溢出 panic（R2）](research/architecture-audit-2026-12-31.md) | 182d3f8 |
+| 361 | T-1286 | [carInput 非有限或超大 time 绑定装载期死循环与溢出（R1）](research/architecture-audit-2026-12-31.md) | 1ceb9f1/b2a4ca8 |
+| 360 | T-1285 | [doc_sync --check 单次读源码并缓存文本卫生扫描（E3）](research/architecture-audit-2026-12-31.md) | 97e5974/f7fcd77 |
+| 360 | T-1284 | [观察器测试注入重试与就绪等待，缩短 gate python 段（E1）](research/architecture-audit-2026-12-31.md) | eb872a5/f7fcd77 |
 | 359 | T-1283 | [合成矩阵 Profile 判定列复用归档判定配色（走查 W6）](research/gui-manual-walkthrough-2026-12-31-2.md) | e4821f6 |
 | 359 | T-1282 | [需求面板非实验入口保存不再声称实验会缩放（走查 W5）](research/gui-manual-walkthrough-2026-12-31-2.md) | 06a06f0/78c0da1 |
 | 358 | T-1281 | [对比面板区分「归档 0 数据行」「零配对」「全复跑」三种零结果归因](research/gui-manual-walkthrough-2026-12-31-2.md) | 0f366cc/328b0af |
