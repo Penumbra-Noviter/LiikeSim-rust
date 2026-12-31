@@ -4,7 +4,7 @@
 学生只需要发行包，不需要源码、Rust 或 Python 工具链。维护才需要仓库。
 本文只放入口、选择和汇总。验收数字、开关语义、协议明细各归其源文档，文中给出路径。
 
-文中路径按仓库书写。`liikesim-rs` 包里对应 `docs/` 下的同名文件。另外两个包不带这些文档，到仓库查阅。
+文中路径按仓库书写。`liikesim-rs` 包的 `docs/` 下只有 `README.md`、`PROJECT_REFERENCE.md`、`CODE_WIKI.md`、`wiki/socket-api.md` 与 `wiki/reverse-map.md` 五份，清单以 `scripts/package_dist.ps1` 为准。其余文档只在仓库里。
 
 ## 1. 三个包怎么选
 
@@ -16,7 +16,7 @@
 | `liikesim-rs-<版本>-win64.zip` | 用训练程序跑实验，用法与原版 jar 相同 | `liikesim-rs.exe` socket 服务、启停脚本、`docs/` |
 | `liikesim-research-<版本>-win64.zip` | 跑跨引擎、合成路网和 highM 实验 | 前两个包的可执行文件，加观察器、七张主路网、实验脚本与预注册 |
 
-每个包解压后都有《使用说明.md》、《后来者指南.md》、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。
+每个包解压后都有《使用说明.md》、《后来者指南.md》、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。三个包的文件清单以 `scripts/package_dist.ps1`、`scripts/package_gui_dist.ps1` 和 `scripts/package_research.py` 为准。研究包根目录另有 `server-build.txt`，记录服务端 `liikesim-rs.exe` 的构建信息。
 先用 `SHA256SUMS.txt` 核对文件，再确认 `BUILD_INFO.txt` 的提交号与下载页一致。
 
 ## 2. 第一回合
@@ -48,7 +48,7 @@
 
 | 资产 | 用途 | 没有它时 |
 |---|---|---|
-| 原版 jar，`simapp-1.0.2.jar` 与 `simapp-socket.jar` | 跨引擎对拍、G1 轨迹对照 | Rust 单引擎实验、GUI、强化学习训练照常可用。跨引擎对拍与 G1 对照不可用 |
+| 原版 jar，`simapp-1.0.2.jar` 与 `simapp-socket.jar` | 跨引擎对拍 | Rust 单引擎实验、GUI、强化学习训练照常可用。跨引擎对拍不可用 |
 | JRE，`jre/bin/java.exe` | 运行原版 jar | 同上 |
 | 训练程序 `训练程序/main.py` 与 Python 3.8 环境 `venv38` | 强化学习训练与 highM 端到端实验 | ramp_merging 快速实验与合成路网的 Rust-only 校验不需要它 |
 | 逆向事实源 `<RS>` | 复核「原版源码事实」类引用 | 行为层验收不依赖它 |
@@ -57,11 +57,11 @@
 本实现对齐的 jar 版本以 `PROJECT_REFERENCE.md` §7 的 SHA256 为准。
 研究包默认解压到与 `jre`、`simapp-socket.jar`、`venv38`、训练程序目录同级的子目录，这样不用配置。
 放在别处时，用 `LIIKESIM_TRAINER`、`LIIKESIM_TRAINER_PYTHON`、`LIIKESIM_SIMULATOR_DIR`、`LIIKESIM_JAR`、`LIIKESIM_JAVA` 指定路径。
-不确定缺什么时先跑 `python benchmarks/vsl/preflight.py --feature all`，它会列出缺失项与对应的配置方式。
+不确定缺什么时先跑 `python -B benchmarks/vsl/preflight.py --feature all`。依赖齐全时它不输出任何内容并以 0 退出。有缺失时它列出缺失项与对应的配置方式，并以非 0 退出。
 
 ## 4. 不要动的东西
 
-- 默认轨迹指纹 G1。改了仿真默认路径后它必须不变。权威值在 `PROJECT_REFERENCE.md` §2.3。
+- 默认轨迹指纹 G1。改动不应改变默认路径行为时，它必须逐字节不变。权威值在 `PROJECT_REFERENCE.md` §2.3。
 - `runs/` 下的基准文件：`highM_decoded.xml`、`orig_sock_highM/`、`orig_dist/`、`r5/base.csv`、`r5/final.csv`、`b37_stopped_hold*.csv`。它们是 G1 与轨迹验收的输入和证据，不在 Git 里，删了要重新采集。完整保护表在 `AGENTS.md` §6。
 - `networks/` 下的主路网与索引。指纹记录在 `networks/README.md`。
 - `LS_*` 环境变量开关。清单在 `CODE_WIKI.md` §6。新增开关要仓库负责人批准，默认关闭。
@@ -76,8 +76,9 @@
 - **原版跑到一半 `getSimulationTime` 回到 0**。原版换道时发生 NPE，整场景被重置。每次 `simulationStep` 后用 `getEdgeIdList` 判断，返回 `[]` 就丢弃该段并重 `start`。
 - **原版 jar 在启动目录写出 `communication_log/` 与 `conf/`**。启动 jar 时把工作目录设到 `runs/`。
 - **`JAVA_HOME` 指向别的 JDK**。跨引擎工具优先用 `JAVA_HOME` 下的 java。原版按 Java 8 运行，用 `LIIKESIM_JAVA` 显式指向 `jre/bin/java.exe`。
+- **在原开发机上预检恒通过**。依赖解析会把维护机上的课程目录当最终回退，换到别的机器才报缺失。要验证学生视角，把 `LIIKESIM_*` 变量显式指到空目录再跑预检。
 - **改了 `src/` 下的 `.rs` 文件后提交被拒**。`CODE_WIKI.md` 的行数标记漂移了。先跑 `python scripts/doc_sync.py --write` 再提交。
-- **提交被文档门禁拒绝**。pre-commit 会跑 `doc_sync`、`doc_standards_check`、`pool_cleanup_check`、`kickoff_gate`。按报错指出的文件与行号改。改代码前 `TO-TICKETS.md` 活跃表里要先有 🔄 工单。
+- **提交被文档门禁拒绝**。pre-commit 会跑 `doc_sync`、`doc_standards_check`、`pool_cleanup_check`、`kickoff_gate`，清单以 `scripts/pre-commit.sh` 为准。按报错指出的文件与行号改。改代码前 `TO-TICKETS.md` 活跃表里要先有 🔄 工单。
 
 原版 jar 的完整起停规程在 `wiki/tools.md`〈兼容对拍（原版对照）〉。
 

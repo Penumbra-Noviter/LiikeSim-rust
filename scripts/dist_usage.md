@@ -81,6 +81,8 @@ $r.ReadLine()
 $c.Close()
 ```
 
+`ReadLine()` 返回一行裸数字，如 `0.0000`，即当前仿真时间（秒）。
+
 ### 方式 3：自己写客户端驱动
 
 协议 = TCP 单行 JSON：`{"clientRequestFunction": ..., "clientRequestParameter": {...}}\n`，
