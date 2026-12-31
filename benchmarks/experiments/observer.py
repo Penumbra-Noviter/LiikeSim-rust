@@ -56,12 +56,13 @@ def observe_session(sim: Any, profile: "ExperimentProfile", *, arm: "Arm", engin
                     net_path: Path, demand_id: str, seed: str | None = None,
                     repeat: str | None = None, port: int, run_id: str,
                     engine_sha256: str = "", net_wrapper_sha256: str = "",
-                    net_decoded_sha256: str = "", retry_delay_s: float = 1.5) -> RunRecord:
+                    net_decoded_sha256: str = "", retry_delay_s: float | None = None) -> RunRecord:
     """在已连接的服务上执行完整观察并返回 RunRecord。
 
     流程：start（Java 首败重试一次）→ 激活 tick → setRsuSpeedLimit → 采样 tick 2..total_ticks
     → 查出口列表。任何协议异常/时间不匹配/哨兵重置记入 errors 并置 failed，尽力保留已采样本。
-    ``retry_delay_s`` 透传给 ``start_with_retry``（默认 1.5 s，与生产路径一致；测试传 0 免等）。
+    ``retry_delay_s`` 缺省 `None` ⇒ 不传参、沿用 ``start_with_retry`` 的唯一默认值（1.5 s，生产路径）；
+    测试传 0 免等。
     """
     timing, t0 = profile.timing, time.perf_counter()
     record = RunRecord(run_id=run_id, engine=engine, network_id=profile.network.network_id,
@@ -85,8 +86,9 @@ def observe_session(sim: Any, profile: "ExperimentProfile", *, arm: "Arm", engin
             errors.append(f"tick {tick}: 哨兵 getEdgeIdList 为空（整场景重置）")
         return current
     try:
+        retry_kwargs = {} if retry_delay_s is None else {"retry_delay_s": float(retry_delay_s)}
         record.start_retry = start_with_retry(
-            sim, net_path, tick_s, retry=(engine == "java"), retry_delay_s=retry_delay_s)
+            sim, net_path, tick_s, retry=(engine == "java"), **retry_kwargs)
         for tick in range(1, timing.activation_tick + 1): _tick(tick)
         record.set_limit_reply = set_rsu_speed_limit(sim, profile.network.rsu_id, arm.limit_kmh)
         record.limit_set_ok = True

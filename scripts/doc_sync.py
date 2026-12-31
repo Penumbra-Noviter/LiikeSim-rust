@@ -161,6 +161,7 @@ class DocSync:
 
     # ---------------------------------------------------------------- 采集
 
+    @_text_scope
     def src_files(self) -> list[tuple[str, int]]:
         """返回 `[(相对路径, 行数)]`，按路径排序（含 `src/bin/`）。"""
         out: list[tuple[str, int]] = []
@@ -169,6 +170,7 @@ class DocSync:
             out.append((rel, len(self._read(p).splitlines())))
         return out
 
+    @_text_scope
     def tests(self) -> list[tuple[str, str]]:
         """返回 `[(测试函数名, "文件:行号")]`（行号仅内部用来取文件分组；持久摘要不写行号）。"""
         out: list[tuple[str, str]] = []
@@ -210,6 +212,7 @@ class DocSync:
     #: （`LS_NO_*` / `LS_LC_*`）会被截断成 `LS_NO` / `LS_LC` 这类假开关名，造成假漂移。
     SWITCH_RE = re.compile(r"LS_[A-Z][A-Z0-9_]*[A-Z0-9](?!_)")
 
+    @_text_scope
     def src_switches(self) -> set[str]:
         """源码里出现过的 `LS_*` 开关名（去重）。"""
         names: set[str] = set()
@@ -217,6 +220,7 @@ class DocSync:
             names |= set(self.SWITCH_RE.findall(self._read(p)))
         return names
 
+    @_text_scope
     def doc_switches(self) -> set[str]:
         """文档里登记过的 `LS_*` 开关名（去重）。
 

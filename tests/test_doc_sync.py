@@ -257,6 +257,38 @@ class TestWiki(TestCase):
                 self.assertEqual(len(problems), 6, problems)
                 self.assertEqual(problems[-1], "A.md: 另有 3 处非法字符（同类）（共 8 处）")
 
+    def test_public_scan_helpers_do_not_cache_across_calls(self) -> None:
+        """Direct calls to src_files/tests/src_switches/doc_switches must not serve stale text."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "src").mkdir()
+            (root / "wiki").mkdir()
+            rs = root / "src" / "a.rs"
+            wiki = root / "CODE_WIKI.md"
+
+            rs.write_text("// LS_AAA\n#[test]\nfn same() {}\n", encoding="utf8")
+            sync = DocSync(root)
+            self.assertEqual(sync.src_files(), [("src/a.rs", 3)])
+            rs.write_text(
+                "// LS_BBB\n#[test]\nfn renamed() {}\n#[test]\nfn extra() {}\n", encoding="utf8")
+            self.assertEqual(sync.src_files(), [("src/a.rs", 5)])
+
+            sync = DocSync(root)
+            self.assertEqual(sync.tests(), [("renamed", "src/a.rs:2"), ("extra", "src/a.rs:4")])
+            rs.write_text("// LS_BBB\n#[test]\nfn only() {}\n", encoding="utf8")
+            self.assertEqual(sync.tests(), [("only", "src/a.rs:2")])
+
+            sync = DocSync(root)
+            self.assertEqual(sync.src_switches(), {"LS_BBB"})
+            rs.write_text("// LS_CCC\n#[test]\nfn only() {}\n", encoding="utf8")
+            self.assertEqual(sync.src_switches(), {"LS_CCC"})
+
+            wiki.write_text("LS_AAA\n", encoding="utf8")
+            sync = DocSync(root)
+            self.assertEqual(sync.doc_switches(), {"LS_AAA"})
+            wiki.write_text("LS_DDD\n", encoding="utf8")
+            self.assertEqual(sync.doc_switches(), {"LS_DDD"})
+
     def test_standards_reports_missing_path_ref(self) -> None:
         """Path-form .md refs must exist: the retired template exemption no longer masks a missing file."""
         with TemporaryDirectory() as temp:

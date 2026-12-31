@@ -213,6 +213,14 @@ class TestServerHelpers(TestCase):
                     if with_exc: self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
                     else: self.assertIsNone(ctx.exception.__cause__)
     @patch.object(sv, "_port_open", _port_open)
+    def test_real_port_probe_detects_listening_and_closed_ports(self) -> None:
+        """生产 `sv._port_open` 必须识别真实监听/关闭端口（其余离线用例注入短超时探针）。"""
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0)); listener.listen()
+            port = listener.getsockname()[1]
+            self.assertTrue(sv._port_open(port), "生产 _port_open 必须识别真实监听端口")
+        self.assertFalse(sv._port_open(port), "listener 关闭后生产 _port_open 必须判关闭")
+    @patch.object(sv, "_port_open", _port_open)
     def test_server_process_lifecycle_busy_early_exit_and_timeout(self) -> None:
         with TemporaryDirectory() as tmp:
             d = Path(tmp); port = _free_port()
@@ -298,6 +306,18 @@ class TestObserver(TestCase):
         self.assertEqual(rec.status, "failed")
         self.assertTrue(any("SocketClosedError" in e and "模拟连接断开" in e for e in rec.errors))
         self.assertEqual((run(FakeSim(vehicles={"v1": {"edgeId": 1}})).errors[0].find("车辆属性") >= 0), True)
+    def test_retry_delay_default_follows_server_and_override_is_forwarded(self) -> None:
+        profile, arm = self._base()
+        seen = []
+        real = sv.start_with_retry
+        def spy(sim, net, ts, *, retry, **kw):
+            seen.append((retry, kw))
+            return real(sim, net, ts, retry=retry, **kw)
+        base = {"arm": arm, "net_path": Path("net.xml"), "demand_id": "d100", "port": 7000, "run_id": "r"}
+        with patch.object(ob, "start_with_retry", spy):
+            ob.observe_session(FakeSim(), profile, engine="java", **base)
+            ob.observe_session(FakeSim(), profile, engine="java", retry_delay_s=0, **base)
+        self.assertEqual(seen, [(True, {}), (True, {"retry_delay_s": 0.0})])
     def test_write_and_load_roundtrip_and_errors(self) -> None:
         profile, arm = self._base()
         rec = ob.observe_session(FakeSim(vehicles=lambda k: {} if k == 6 else {
