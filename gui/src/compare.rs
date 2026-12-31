@@ -143,6 +143,12 @@ impl ArchiveFormat {
             }
         }
     }
+
+    /// 该归档是否以「逐场配对差值」为唯一产物。合成矩阵只展示判定清单，没有配对行，
+    /// 不能套用「零配对即拒绝导出」的判据。
+    pub fn expects_pairing(self) -> bool {
+        !matches!(self, Self::SyntheticMatrix)
+    }
 }
 
 /// 单条实验 case（配对单位）。
@@ -172,6 +178,10 @@ pub struct ExperimentData {
     pub manifest: Option<Value>,
     pub analysis: Option<Value>,
     pub format_checks: Vec<VerificationCheck>,
+    /// 研究包 `rerun=True` 的复现行数：正式矩阵用它重跑同一单元，归档自身的分析会把它们
+    /// 排除在单元计数之外。配对时同步排除，否则「同一 (场景, 种子, 重复, 策略) 出现两行」
+    /// 会让整份归档判成配对键重复。
+    pub excluded_reruns: usize,
 }
 
 /// 复核对检查项。
@@ -299,6 +309,11 @@ fn read_optional_json(path: &Path) -> Option<Value> {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
 }
 
+/// CSV 布尔列的宽松真值判定：研究包用 `True`，历史归档里也见过 `1`/`yes`。
+fn truthy_flag(value: &str) -> bool {
+    matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "y")
+}
+
 fn checks_from(items: Vec<(&'static str, bool, String)>) -> Vec<VerificationCheck> {
     items
         .into_iter()
@@ -341,6 +356,7 @@ fn load_research_data(
     let mut rows = Vec::with_capacity(raw_rows.len());
     let mut statuses = Vec::with_capacity(raw_rows.len());
     let mut keys: BTreeMap<(String, String, String, String), usize> = BTreeMap::new();
+    let mut excluded_reruns = 0usize;
     for (index, raw) in raw_rows.iter().enumerate() {
         let get = |key: &str| {
             raw.get(key)
@@ -349,6 +365,10 @@ fn load_research_data(
                 .trim()
                 .to_string()
         };
+        if truthy_flag(&get("rerun")) {
+            excluded_reruns += 1;
+            continue;
+        }
         let scenario = get("demand_id");
         if scenario.is_empty() {
             return Err(format!(
@@ -432,14 +452,20 @@ fn load_research_data(
             },
         ),
         (
-            "运行状态全部 valid",
+            "非复跑行状态全部 valid",
             !statuses.is_empty() && valid_count == statuses.len(),
-            format!("valid={valid_count}/{}", statuses.len()),
+            format!(
+                "valid={valid_count}/{}（已排除 {excluded_reruns} 条复跑行）",
+                statuses.len()
+            ),
         ),
         (
             "配对键唯一",
             !keys.is_empty() && duplicates == 0,
-            format!("duplicate={duplicates} rows={}", rows.len()),
+            format!(
+                "duplicate={duplicates} rows={} reruns_excluded={excluded_reruns}",
+                rows.len()
+            ),
         ),
         (
             "口径",
@@ -456,6 +482,7 @@ fn load_research_data(
         manifest,
         analysis,
         format_checks,
+        excluded_reruns,
     })
 }
 
@@ -545,6 +572,7 @@ fn load_synthetic_data(base: &Path) -> Result<ExperimentData, String> {
         manifest,
         analysis,
         format_checks,
+        excluded_reruns: 0,
     })
 }
 
@@ -615,6 +643,7 @@ pub fn load_experiment(input: &Path) -> Result<ExperimentData, String> {
         manifest,
         analysis,
         format_checks: Vec::new(),
+        excluded_reruns: 0,
     })
 }
 
@@ -949,8 +978,10 @@ pub fn build_report(
         "cases_csv": data.cases_path.display().to_string(),
         "archive_format": data.format.key(),
         "archive_format_label": data.format.label(),
-        "cases_csv_rows": data.rows.len(),
+        "cases_csv_rows": data.rows.len() + data.excluded_reruns,
+        "pairing_rows": data.rows.len(),
         "cases_csv_columns": data.columns,
+        "excluded_reruns": data.excluded_reruns,
         "manifest": data.manifest,
         "analysis": data.analysis,
     });
@@ -1165,15 +1196,42 @@ impl ComparePanel {
             self.error = Some("请填写报告导出目录".to_string());
             return false;
         }
+        // 导出空 `strategies` 却显示「已导出」会被读成对比成立。两类情形必须拦住：
+        // 配对键重复（整份归档不可比），以及「有多个策略却一条配对都算不出」（参考策略在该
+        // 指标上没有行，`paired_stats` 只会得到 n=0 的空条目）。只有单臂归档不在此列：
+        // 它本来就没有可对比对象，导出的是输入指纹记录而非对比结论。
+        if data.format.expects_pairing() {
+            let strategies: BTreeSet<&str> =
+                data.rows.iter().map(|row| row.strategy.as_str()).collect();
+            let empty_pairs = || {
+                let comparisons = compute_comparisons(data, &self.metric, &self.reference);
+                comparisons.is_empty() || comparisons.iter().all(|c| c.overall.n == 0)
+            };
+            let blocked = !pairing_keys_unique(data)
+                || (strategies.len() >= 2 && empty_pairs());
+            if blocked {
+                self.error = Some(
+                    "没有可比较的配对结果：先修正配对键重复或换参考策略，本次未导出".to_string(),
+                );
+                self.message = None;
+                return false;
+            }
+        }
         let report = build_report(data, &self.metric, &self.reference);
+        let has_pairs = data.format.expects_pairing()
+            && !compute_comparisons(data, &self.metric, &self.reference).is_empty();
         match write_report(Path::new(export), &report) {
             Ok((json, md)) => {
                 self.error = None;
-                self.message = Some(format!(
-                    "已导出：{} 和 {}",
-                    json.display(),
-                    md.display()
-                ));
+                self.message = Some(if has_pairs {
+                    format!("已导出：{} 和 {}", json.display(), md.display())
+                } else {
+                    format!(
+                        "已导出输入指纹与指标口径：{} 和 {}（无配对结果：归档只有单一策略）",
+                        json.display(),
+                        md.display()
+                    )
+                });
                 true
             }
             Err(error) => {
@@ -1254,6 +1312,12 @@ impl ComparePanel {
             data.source_dir.display()
         ));
         ui.small(format!("实验 {} · {}", experiment_id, data.cases_path.display()));
+        if data.excluded_reruns > 0 {
+            ui.small(format!(
+                "已排除 {} 条 rerun=True 复跑记录（配对统计不再计入）",
+                data.excluded_reruns
+            ));
+        }
         let checks = verification_checks(data);
         ui.horizontal_wrapped(|ui| {
             ui.strong("复核结果");
@@ -1354,7 +1418,14 @@ impl ComparePanel {
         ui.separator();
         let comparisons = compute_comparisons(data, &self.metric, &self.reference);
         if comparisons.is_empty() {
-            ui.label("没有可比较的其他策略（或参考策略无匹配行）。");
+            if !pairing_keys_unique(data) {
+                ui.colored_label(
+                    Color32::from_rgb(255, 110, 110),
+                    "配对键重复：同一（场景, 种子, 重复, 策略）出现多行，已停止全部配对统计。请先排除重复行（同臂多引擎或重复写入）或换归档。",
+                );
+            } else {
+                ui.label("没有可比较的其他策略（或参考策略无匹配行）。");
+            }
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1486,6 +1557,7 @@ mod tests {
             manifest: None,
             analysis: None,
             format_checks: Vec::new(),
+            excluded_reruns: 0,
         };
         let comparisons = compute_comparisons(&data, "exits", "108");
         assert_eq!(comparisons.len(), 1);
@@ -1526,6 +1598,7 @@ mod tests {
             manifest: None,
             analysis: None,
             format_checks: Vec::new(),
+            excluded_reruns: 0,
         };
         let result = &compute_comparisons(&data, "exits", "108")[0];
         assert_eq!(result.overall.n, 5);
@@ -1553,6 +1626,105 @@ mod tests {
         assert!(md.contains("输入指纹") || md.contains("manifest") || md.contains("abc123"));
         assert!(md.contains("95%") && md.contains("s1") && md.contains("出口数"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 研究包 `rerun=True` 的复现行必须排除在配对之外：正式矩阵用它重跑同一单元，
+    /// 若计入就与首次运行同键，整份归档会被判成配对键重复（v4 正式矩阵即此情形）。
+    ///
+    /// 判据可失败性：删掉 `truthy_flag` 分支 ⇒ `excluded_reruns` 为 0、`rows` 为 3、
+    /// `pairing_keys_unique` 为 false ⇒ 三条断言同时红。
+    #[test]
+    fn research_rerun_rows_are_excluded_from_pairing() {
+        let dir = temp_experiment("rerun");
+        write_research_fixture(&dir, true);
+        let data = load_experiment(&dir).expect("加载研究包");
+        assert_eq!(data.format, ArchiveFormat::ResearchKit);
+        assert_eq!(data.excluded_reruns, 1);
+        assert_eq!(data.rows.len(), 2, "复跑行不应进入配对行表");
+        assert!(pairing_keys_unique(&data), "排除复跑行后配对键唯一");
+        let comparisons = compute_comparisons(&data, "zone_mean_speed_ms", "fixed-108");
+        assert_eq!(comparisons.len(), 1);
+        assert_eq!(comparisons[0].overall.n, 1);
+        assert_eq!(comparisons[0].overall.mean_diff, Some(-5.0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 逐场配对格式在零配对时拒绝导出：否则会写出空 `strategies` 的报告并显示「已导出」。
+    /// 真实 v4 正式矩阵归档：修复前因 1 条 `-repro` 复跑行导致配对键重复，整份归档零结果。
+    /// 本地无 `runs/` 时跳过（worktree / CI 无本地产物）。
+    #[test]
+    fn real_formal_matrix_archive_pairs_after_rerun_exclusion_when_present() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("gui crate 位于仓库根下")
+            .join("runs/v040_formal_v4");
+        if !root.join("metrics_by_run.csv").is_file() {
+            return;
+        }
+        let data = load_experiment(&root).expect("识别研究包归档");
+        assert_eq!(data.format, ArchiveFormat::ResearchKit);
+        assert_eq!(data.excluded_reruns, 1, "v4 正式矩阵恰有 1 条 G7 复跑行");
+        assert!(pairing_keys_unique(&data), "排除复跑行后配对键唯一");
+        let comparisons = compute_comparisons(&data, "zone_mean_speed_ms", "fixed-108");
+        assert!(!comparisons.is_empty(), "正式归档应能算出各档限速的配对差");
+    }
+
+    #[test]
+    fn export_refuses_empty_pairing_but_allows_verdict_only_archives() {
+        let dir = temp_experiment("empty-pairing");
+        let csv = "scenario_id,split,demand_pct,seed,repeat,speed_kmh,exits\n\
+                   s1,test,100,default,1,108,100\n\
+                   s1,test,100,default,1,60,90\n\
+                   s1,test,100,default,1,60,91\n";
+        fs::write(dir.join("cases.csv"), csv).unwrap();
+        let mut panel = ComparePanel::default();
+        assert!(panel.load_path(&dir));
+        panel.export_dir = dir.join("report").display().to_string();
+        assert!(!panel.export(), "配对键重复时不得导出");
+        let error = panel.error.clone().unwrap_or_default();
+        assert!(error.contains("配对"), "错误串应指向配对问题：{error}");
+
+        // 多臂但参考侧没有可配对行：每条配对都是 n=0，同样不得导出。
+        let mismatched = temp_experiment("cross-scenario");
+        let sparse = "scenario_id,split,demand_pct,seed,repeat,speed_kmh,exits\n\
+                      s1,test,100,default,1,108,100\n\
+                      s2,test,100,default,1,60,90\n";
+        fs::write(mismatched.join("cases.csv"), sparse).unwrap();
+        let mut panel = ComparePanel::default();
+        assert!(panel.load_path(&mismatched));
+        panel.export_dir = mismatched.join("report").display().to_string();
+        assert!(!panel.export(), "配对全部 n=0 时不得导出");
+        let _ = fs::remove_dir_all(&mismatched);
+
+        let verdict_only = ExperimentData {
+            source_dir: dir.clone(),
+            cases_path: dir.join("manifest.json"),
+            format: ArchiveFormat::SyntheticMatrix,
+            columns: Vec::new(),
+            rows: Vec::new(),
+            manifest: None,
+            analysis: None,
+            format_checks: Vec::new(),
+            excluded_reruns: 0,
+        };
+        let mut panel = ComparePanel::default();
+        panel.data = Some(verdict_only);
+        panel.export_dir = dir.join("verdict").display().to_string();
+        assert!(panel.export(), "只展示判定清单的归档没有配对行，仍可导出");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn write_research_fixture(dir: &Path, with_rerun: bool) {
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let mut csv = String::from(
+            "run_id,engine,demand_id,arm_id,seed,repeat,rerun,status,primary_metric,zone_mean_speed_ms\n",
+        );
+        csv.push_str("rust-a,rust,d_low,fixed-108,default,,False,valid,25.0,25.0\n");
+        csv.push_str("rust-b,rust,d_low,fixed-90,default,,False,valid,20.0,20.0\n");
+        if with_rerun {
+            csv.push_str("rust-a-repro,rust,d_low,fixed-108,default,,True,valid,25.0,25.0\n");
+        }
+        fs::write(dir.join("data").join("metrics_by_run.csv"), csv).unwrap();
     }
 
     #[test]
