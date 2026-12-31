@@ -209,6 +209,13 @@ pub struct Simulator {
     // `vehicles()` / `stats()` / `spawn_stats()`）、协议侧 `protocol_*` 访问器、
     // 以及 `#[cfg(test)]` 的测试访问器（`sim/test_support.rs`）。
     net: Network,
+    /// 换道决策的**预建**只读路段表：内容与 `net.roads` 相同，构造期建一次（`reset()` 经
+    /// `new_with_config` 重建）。`lane_change_decisions` 每步 `mem::take` 出本表借用、结束
+    /// 放回（O(1)、零拷贝），替代旧实现每步深克隆整张 `HashMap<i32, Road>`。
+    /// 为什么不直接借 `self.net.roads`：四个 `lc_*` 仍需 `&mut self`（写 `self.vehicles`），
+    /// 借用检查器不允许同时持有 `self.net.roads` 的引用；`net.roads` 构造后只读（仿真期零写点），
+    /// 故构造期副本与它恒同内容。`lc_*` 内部读取 `self.net.roads` 的路径不受影响（原表未动）。
+    lc_roads: HashMap<i32, Road>,
     /// 交叉口信号表（相位构型 + 相位时钟）。`new()` 建、`reset()` 整表重建；
     /// 每满 1 仿真秒由 `step()` 推进一拍（原版 `IntesectionControl.phaseChange`）。
     ///
@@ -490,8 +497,10 @@ impl Simulator {
         crate::prof::init_from_env();
         let merge_control = MergeControl::new(&net);
         let nmv = crate::nmv_runtime::NmvRuntime::bind(&net.nmv_inputs, &net);
+        let lc_roads = net.roads.clone();
         let mut sim = Self {
             net,
+            lc_roads,
             // 建表需要 &self.net，故先放空表，结构体构造完再填（见本函数末尾）
             signals: IntersectionTable::default(),
             // 同 `signals`：建表需要 `&net`，故先放空表，结构体构造完再填（见本函数末尾）

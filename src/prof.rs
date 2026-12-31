@@ -35,7 +35,7 @@ pub const SL_LOOKAHEAD: usize = 20;
 pub const SL_LEADER: usize = 21;
 pub const SL_INSERT: usize = 22;
 pub const SL_COMMIT: usize = 23;
-pub const LC_ROADS_CLONE: usize = 24;
+pub const LC_ROADS_BORROW: usize = 24;
 pub const LC_FORCED: usize = 25;
 pub const LC_PICK: usize = 26;
 pub const LC_SAFETY: usize = 27;
@@ -71,7 +71,7 @@ pub const NAMES: [&str; N] = [
     "sl.leader_search",
     "sl.next_speed_insert",
     "sl.final_commit",
-    "lc.roads_clone",
+    "lc.roads_borrow",
     "lc.forced_intent",
     "lc.pick_target",
     "lc.safety_gate",

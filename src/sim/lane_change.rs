@@ -645,13 +645,15 @@ impl Simulator {
         if !self.cfg.enable_lc {
             return stats_delta;
         }
-        // 每条路段每步只深克隆一次（局部表），而不是每辆车克隆一次——`road`/`cur_lane`
-        // 的引用来自本地表，不占用 `&mut self`，故四个 `lc_*` 可继续取 `&mut self`。
+        // 借用**构造期预建**的只读路段表（`Simulator::lc_roads`，与 `net.roads` 恒同内容）：
+        // 每步只做 O(1) 的 `mem::take` / 放回，不再深克隆整张 `HashMap<i32, Road>`。
+        // `road`/`cur_lane` 借自这个局部表，不占用 `&mut self`，故四个 `lc_*` 可继续取
+        // `&mut self`；`self.net.roads` 原表未动，`lc_*` 内部经 `self.net` 的读取不受影响。
         // 车辆侧不再 `clone()` 整辆 `Vehicle`：只拷贝决策读取的标量字段到 `LcVehicleView`
         // 注意 `view.id` 借用的是 `ids` 里的 id，与 `self.vehicles` 无关。
-        let roads: HashMap<i32, Road> = {
-            let _g = crate::prof::guard(crate::prof::LC_ROADS_CLONE);
-            self.net.roads.iter().map(|(&k, v)| (k, v.clone())).collect()
+        let roads = {
+            let _g = crate::prof::guard(crate::prof::LC_ROADS_BORROW);
+            std::mem::take(&mut self.lc_roads)
         };
         for id in ids {
             let Some(veh) = self.vehicles.get(id) else { continue };
@@ -721,6 +723,7 @@ impl Simulator {
                 self.lc_probability_gate(&ctx, &intent, &picked, &mut stats_delta);
             }
         }
+        self.lc_roads = roads;
         stats_delta
     }
 

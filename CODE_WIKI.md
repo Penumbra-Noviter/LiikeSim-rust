@@ -76,7 +76,7 @@
 | `src/sim/demand.rs` | 715 |
 | `src/sim/follow.rs` | 186 |
 | `src/sim/history.rs` | 246 |
-| `src/sim/lane_change.rs` | 2018 |
+| `src/sim/lane_change.rs` | 2021 |
 | `src/sim/lane_index.rs` | 415 |
 | `src/sim/motion.rs` | 262 |
 | `src/sim/observer.rs` | 91 |
@@ -110,11 +110,11 @@
 | `src/sim/wireless_mac/tests.rs` | 539 |
 | `src/sim/wireless_mac.rs` | 716 |
 | `src/sim/zipper.rs` | 312 |
-| `src/sim.rs` | 1164 |
+| `src/sim.rs` | 1173 |
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78535** |
+| **合计** | **78547** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
