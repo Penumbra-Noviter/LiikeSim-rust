@@ -43,8 +43,8 @@
 | `src/geom.rs` | 1469 |
 | `src/halt.rs` | 152 |
 | `src/java_number.rs` | 727 |
-| `src/lane_api.rs` | 1530 |
-| `src/lane_state.rs` | 352 |
+| `src/lane_api.rs` | 1531 |
+| `src/lane_state.rs` | 359 |
 | `src/legacy_api.rs` | 811 |
 | `src/lib.rs` | 305 |
 | `src/main.rs` | 432 |
@@ -114,7 +114,7 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78230** |
+| **合计** | **78238** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界

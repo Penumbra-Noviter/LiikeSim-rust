@@ -20,7 +20,9 @@
 
 use std::collections::BTreeMap;
 
-/// 单条车道的**动态覆盖值**：三个字段全 `Option`，`None` = 用 XML 默认。
+/// 单条车道的**动态覆盖值**：三个字段全 `Option`，`None` = 不覆盖（限速与开启回到
+/// XML 值，限行车型回到空列表——原版不把 XML `disallow` 转成车型列表，见
+/// [`Self::banned_types`]）。
 ///
 /// 为什么不是「复制默认值进来」：`reset()` 必须恢复到「XML 默认」，而默认值只有
 /// `Network` 一处是权威。三字段全 `None` 表示「这条车道没有任何运行期写入」，
@@ -43,10 +45,15 @@ pub struct LaneState {
     /// 对应 `Lane.isAvailable`（`entity/Lane.java:38`），由 `setLaneOpen` 写入
     /// （`ChangeEdgeState.java:43` 的 `setAvailable(isOpen != 0)`）。
     pub open: Option<bool>,
-    /// 限行车型 id 列表覆盖值；`None` = 无限制（XML 无 `disallow`）。
+    /// 限行车型 id 列表覆盖值；`None` = 空列表（不禁行）。
     ///
     /// 对应 `Lane.disallowedVehicleTypeNoList`（`entity/Lane.java:40`），由
     /// `setLaneVehicleTypeRestriction` 写入（`ChangeEdgeState.java:64`）。
+    ///
+    /// **不是「XML `disallow` 的默认值」**：原版 `XMLUtils.java:422-425` 只把 `<lane disallow>`
+    /// 读成字符串字段，仿真实体 `entity/Lane.java:59` 复制的是 `getForbidCarTypes()`，而该列表
+    /// 只有收费站逻辑（`TollStationUtils.java:513-557`）会填。通用仿真里 XML 的 `disallow`
+    /// 只被原样保存与回写，不参与选道/注入 ⇒ 本实现的空列表兜底与源码一致。
     /// 存 `Vec<i32>` 而非 `Vec<f64>`：消费侧比较键是车型 id
     /// （`LaneDto.java:110` 的 `isAvailableForVehicleWithType`）。
     pub banned_types: Option<Vec<i32>>,

@@ -190,7 +190,7 @@ fn lane_vehicle_stats(sim: &Simulator, edge: i32, lane: i32) -> (u32, u32, f32) 
 /// |---|---|---|
 /// | `haltingNumber` | 该车道非 transfer 车中 `speed < 0.1` 的数量 | Integer |
 /// | `vehicleNumber` | 该车道非 transfer 车数量 | Integer |
-/// | `vehicleTypeRestriction` | 覆盖层 `banned_types`，无记录 ⇒ XML 默认（本路网 `[]`） | **数组成员提升为 Double**：`[1.0, 2.0]` |
+/// | `vehicleTypeRestriction` | 覆盖层 `banned_types`，无记录 ⇒ `[]`（原版不把 XML `disallow` 转成车型列表，见 `lane_state.rs` 的 `banned_types`） | **数组成员提升为 Double**：`[1.0, 2.0]` |
 /// | `isOpen` | 覆盖层 `is_open`，无记录 ⇒ `1` | **Integer `1`/`0`**（不是 bool） |
 /// | `vehicleAverageSpeed` | 均值（`roundFloat`，int 饱和）；无车 ⇒ `-1` | Float |
 /// | `laneLength` | 几何折线长（`roundDouble`，long 饱和） | Float |
@@ -217,7 +217,8 @@ fn lane_attr_value(
             // O1：真 JSON 数组且元素提升为 Double ⇒ `[1.0, 2.0]`（不是 `[1,2]`、不是 Java List 文本）。
             let items: Vec<Value> = match sim.protocol_lane_banned_types(edge, lane) {
                 Some(types) => types.iter().map(|&t| Value::from(f64::from(t))).collect(),
-                // 无记录 ⇒ XML 默认。本路网无 `disallow` ⇒ `[]`（golden 的 11/11 全是 `[]`）。
+                // 无记录 ⇒ `[]`：原版只把 XML `disallow` 读成字符串字段、从不转成车型列表
+                // （只有收费站逻辑会填），所以「XML 默认」对限行就是空列表。
                 None => Vec::new(),
             };
             Ok(Value::Array(items))
@@ -921,7 +922,7 @@ mod tests {
     /// AC3 / O1：`vehicleTypeRestriction` 是**真 JSON 数组且元素提升为 Double**。
     ///
     /// 三种取值逐字断言（golden 的实测串）：
-    /// - 默认（XML 无 `disallow`）⇒ `[]`；
+    /// - 默认（XML 无 `disallow`）⇒ `[]`（原版也不把 XML `disallow` 转成车型列表）；
     /// - 写 `[1,2]` 后 ⇒ `[1.0, 2.0]`（**不是** `[1,2]`、**不是** Java List 文本、**不是**字符串）；
     /// - 写 `[]` 后（显式清空）⇒ `[]`。
     ///

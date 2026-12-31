@@ -426,6 +426,11 @@ impl RoadEditor {
 
             ui.separator();
             ui.label("车道");
+            // 这两个属性原版与本实现都不消费（只原样保存），界面必须说出来，
+            // 否则用户改完保存、仿真无反应，会以为是自己填错了。
+            ui.small(
+                "「允许 / 限行」只按原样写入 XML：原版与本实现的仿真都不消费这两个属性（限行车型只来自收费站逻辑与 setLaneVehicleTypeRestriction 命令）。",
+            );
             egui::ScrollArea::vertical()
                 .id_salt("road_editor_lanes")
                 .max_height(210.0)

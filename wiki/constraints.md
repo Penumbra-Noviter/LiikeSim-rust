@@ -68,7 +68,9 @@
 14. **车道动态覆盖层的唯一入口是 `LaneOverlay`（`src/lane_state.rs`），默认值不复制**（T-302/T-305）。
     三条写入（`setLaneSpeedLimit` / `setLaneOpen` / `setLaneVehicleTypeRestriction`）全部落在
     `Simulator::lanes: LaneOverlay`，**旁挂**而非就地改 `Network`：
-    `LaneState` 的三个字段都是 `Option`（`speed_limit` / `open` / `banned_types`，`None` = 用 XML 默认），
+    `LaneState` 的三个字段都是 `Option`（`speed_limit` / `open` / `banned_types`；前两者 `None` = 回
+    `Network` 的 XML 值，`banned_types` 的 `None` = 空列表——原版只把 XML `<lane disallow>` 读成
+    字符串字段、从不转成车型列表，只有收费站逻辑会填 `forbidCarTypes`），
     读侧三个访问器惰性求值（有覆盖用覆盖、否则回 `Network` 现值）⇒ **不存第二份默认值**。
     `Simulator::reset()` 必须清空覆盖层（原版 `simulationRestart` → `clear()` → `initSprite()`
     从 XML 模型重建 `Lane` ⇒ 三条写入全部丢失，`CONSENSUS.md` §3.7）。
