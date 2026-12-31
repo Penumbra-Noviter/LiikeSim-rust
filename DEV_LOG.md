@@ -1,5 +1,20 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 357（2026-12-31）—— GUI 走查盲区剩余六票（T-1275–T-1280）
+
+基线 `daebb25`，立项 `f399dd8`，实现 `179b904`（T-1275）/ `b470d84`（T-1276）/ `20b3e50`（T-1277）/ `b5612c5`（T-1278）/ `727cff9`（T-1279）/ `348010b`（T-1280），复核修复 `60950ab`。来源同 [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §6，用户指示「按顺序一个一个做」。
+
+- **T-1275（回放）**：零宽选区（拖成一个 tick）会让播放、单步与缺帧跳转全部无事可做、选区高亮 0 像素，`toggle_play` 还静默 `return`。`set_range` 改为扩到相邻 tick；`toggle_play` 在无轨迹/单 tick 时写 notice；新增 `timeline_caption` 把「无共同范围」与「共同范围仅一个时刻」分开，消除与元数据「共同范围 tick N..=N」的自相矛盾。
+- **T-1276（回放）**：`summary_scope_hint` 只探一层 `windows.jsonl`，本机 `runs/b273` 是 `<root>/<group>/<case>/windows.jsonl` 两层布局 ⇒ 误报「缺少 record.json」。改为有界递归（深度 3）并补真实 `runs/b273` 用例。
+- **T-1277（文档+编辑器）**：车道 `allow`/`disallow` 的口径从「XML 是默认来源」改为「两端均不消费、只原样保存」。源码仲裁：`XMLUtils.java:422-425` 只把属性读成字符串字段，仿真实体 `entity/Lane.java:59` 复制的是 `getForbidCarTypes()`，全树只有 `TollStationUtils` 会填。车道表加同义提示；`wiki/constraints.md`、`sim/view.rs`、`wiki/file-tree.md` 的同族残留一并改。
+- **T-1278（对比）**：归档自身的正式判定不进面板，invalid 归档显示 5 项全绿。新增 `ArchiveVerdict`，读 `report.json`（verdict / D_valid / excluded_demands）与 `manifest.json`（overall_verdict / all_ok / exit_code），界面单列一行、报告写 `archive_verdict` 并注明不重算。
+- **T-1279（编辑）**：路段宽度单元格可编辑但保存时被车道宽度和覆盖，预览会显示一条永不落盘的变更。改为派生展示（车道宽度和），宽度串解析失败显示 `—`，与保存时的求和口径一致。
+- **T-1280（对比）**：指纹只含路径与行数，无法绑定到被对比文件的字节。新增 `cases_csv_sha256`，在加载解析的同一份字节上取、导出时不再读盘；空归档（只有表头）导出被拒并有测试固化。
+
+独立复核 0 Critical / 1 Important / 3 Minor，全部修复：Important 是 `verdict_color` 把 `conflict`（两引擎结论矛盾）与 `not_supported` 判成成功绿——词表取自生产端 `analysis.py`（invalid/conflict/supported/partial/inconclusive）与 `evidence.py`（invalid/not_supported/inconclusive/supported/not-run-rust-smoke），已按红/黄/绿分级、词表外不兜底成绿，并加词表断言。Minor 为：指纹绑定时点（导出重读磁盘会把「加载时的行」与「导出时的字节」拼在一起，已改为加载时取）、`comparison.md` 缺归档判定行、`lane_state`/`view`/`file-tree` 的「XML 默认」残留。作者自测另修正一处夹具精度：路段宽度用 `3.5/3.5` 这类二进制精确值测不出精度被改坏，换成 `3.3/3.3`。
+
+验证：`cargo test --manifest-path gui/Cargo.toml --lib` 503 passed；主 crate `cargo test --lib` 1154 passed；新增/改动断言逐个变异确认变红（扩宽选区、单 tick 提示、探测深度、判定解析、护栏求和、指纹常量与绑定时点、空归档、判定配色）；`python tools/gate.py --full --jobs 4` 15/15 PASS（Rust 1185 passed / 2 ignored、warnings 0、G1 `447232A8…AB920EAB` / 89,437,420 B 不变、proto 211/211、corpora 7/7、bands 7/7、`LS_*` 36、deps 空、churn 人写 +96−18）；发布构建 + `gui_smoke_check --self-check` 17/17；`doc_sync.py --check` 通过。未改仿真默认路径、`LS_*`、`Cargo.*`、`runs/` 基准资产与冻结预注册。
+
 ## 批次 356（2026-12-31）—— GUI 走查盲区修复（T-1271–T-1274）
 
 基线 `0f729e4`，立项 `207dada`，实现 `90c0440`（T-1271）/ `4648b9b`（T-1273）/ `ed56397`（T-1272+T-1274）。来源是只读审计 [GUI 走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md)：四类未走查面板查出 10 条 W 类缺陷（可操作但效果被丢弃、界面与落盘不一致、拒绝路径不完整），用户裁定本批只修「两条高 + 两类破坏性写入」，其余列为未立项候选。

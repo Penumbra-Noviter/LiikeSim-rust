@@ -12,12 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1275 | 回放零宽选区提示与单 tick 共同范围文案 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §4.1 | GUI/回放 |
-| T-1276 | 回放汇总归档探测支持两层 `windows.jsonl` | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §4.2 | GUI/回放 |
-| T-1277 | 车道 `allow`/`disallow` 文档口径与编辑器提示（源码已仲裁） | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §5 | 文档/GUI |
-| T-1278 | 对比面板显示归档 verdict 与排除集 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §1.2/§1.3 | GUI/对比 |
-| T-1279 | 路段宽度单元格与车道宽度和的冲突处理 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §2.2 | GUI/编辑 |
-| T-1280 | 对比指纹加入被对比文件 SHA256 并复核空归档拒绝 | 🔄 | [走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md) §1.4/§1.5 | GUI/对比 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -29,6 +23,12 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 357 | T-1275 | [回放零宽选区扩到相邻 tick 并分开单 tick 文案](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 179b904 |
+| 357 | T-1276 | [回放汇总归档探测支持两层 windows.jsonl](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | b470d84 |
+| 357 | T-1277 | [车道 allow/disallow 口径改为两端均不消费并加编辑器提示](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 20b3e50/60950ab |
+| 357 | T-1278 | [对比面板显示归档正式判定与需求排除集](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | b5612c5/60950ab |
+| 357 | T-1279 | [路段宽度改为车道宽度和的派生展示](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 727cff9/60950ab |
+| 357 | T-1280 | [对比指纹绑定被对比文件 SHA256 并固化空归档拒绝导出](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 348010b/60950ab |
 | 356 | T-1271 | [对比面板排除复跑行并阻止零配对导出](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 90c0440 |
 | 356 | T-1272 | [保存预览确认时校验内容未变（预览窗非模态）](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | ed56397 |
 | 356 | T-1273 | [派生副本拒绝覆盖非本会话写出的既存路网](research/gui-walkthrough-blindspot-audit-2026-12-31.md) | 4648b9b |

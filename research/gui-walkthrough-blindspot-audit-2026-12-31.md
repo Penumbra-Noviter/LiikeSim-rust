@@ -175,16 +175,16 @@ rust-ramp_merging-d_critical-fixed-108-seed-default-repro  rerun=True
 | T-1273 | 派生副本只覆盖本会话刚写出的副本，其它既存路网拒绝 | 中 | 已实现 |
 | T-1274 | 另存为拒绝当前路径，预览点名目标并在既存时披露覆盖 | 中 | 已实现 |
 
-以下六票已在批次 357 立项（用户 2026-12-31 指示「按顺序一个一个做」）：
+以下六票已在批次 357 实现（用户 2026-12-31 指示「按顺序一个一个做」）：
 
-| 编号 | 范围 | 级别 |
-|---|---|---|
-| T-1275 | 回放零宽选区拒绝/提示 + 单 tick 共同范围文案 | 中 |
-| T-1276 | 回放汇总归档探测支持两层 `windows.jsonl` | 中 |
-| T-1277 | 车道 `allow`/`disallow` 文档口径 + 编辑器提示（源码已仲裁） | 中 |
-| T-1278 | 对比面板显示归档 verdict 与排除集 | 中低 |
-| T-1279 | 路段宽度单元格与车道和的冲突处理 | 中低 |
-| T-1280 | 对比指纹加入被对比文件 SHA256；空归档拒绝导出 | 低 |
+| 编号 | 范围 | 级别 | commit |
+|---|---|---|---|
+| T-1275 | 回放零宽选区拒绝/提示 + 单 tick 共同范围文案 | 中 | 179b904 |
+| T-1276 | 回放汇总归档探测支持多层 `windows.jsonl` | 中 | b470d84 |
+| T-1277 | 车道 `allow`/`disallow` 文档口径 + 编辑器提示（源码已仲裁） | 中 | 20b3e50/60950ab |
+| T-1278 | 对比面板显示归档 verdict 与排除集 | 中低 | b5612c5/60950ab |
+| T-1279 | 路段宽度单元格与车道和的冲突处理 | 中低 | 727cff9/60950ab |
+| T-1280 | 对比指纹加入被对比文件 SHA256；空归档拒绝导出 | 低 | 348010b/60950ab |
 
 ## 7. 复核过但排除的候选
 
@@ -224,4 +224,19 @@ rust-ramp_merging-d_critical-fixed-108-seed-default-repro  rerun=True
 **新增变异证据**（每项去掉守卫后对应用例变红）：`rerun` 排除、导出守卫第二条件、预览内容校验、派生副本既存目标、另存为同路径、两处路径归一。
 
 **一个操作事故（已修）**：T-1273 首次变异实验把守卫改成 `if false`，测试夹具当时指向仓库真实资产 `networks/consecutive_merge_diverge_highway.xml`，变异轮真的覆盖了它。已从 HEAD 还原，并把夹具改成临时副本 —— 测试不应把仓库资产放在可写路径上。
+
+## 10. 剩余六票的落地与复核（批次 357）
+
+六票实现后经独立复核（0 Critical / 1 Important / 3 Minor），全部处理：
+
+| 复核项 | 结论与处置 |
+|---|---|
+| I1 判定配色把 `conflict`/`not_supported` 判成成功绿 | 采纳。生产端词表：`analysis.py` 出 invalid/conflict/supported/partial/inconclusive，`evidence.py` 出 invalid/not_supported/inconclusive/supported（smoke 另有 not-run-rust-smoke）。改为红（invalid/conflict/not_supported/fail）、黄（partial/inconclusive/not_comparable/not-run/smoke）、绿（supported/ok），词表外不兜底成绿；补词表断言。 |
+| M1 指纹在导出时重读磁盘 | 采纳。改为在加载解析的同一份字节上取 SHA（`ExperimentData::table_sha256`），导出不再读盘；补「未重新加载时指纹不变」用例。 |
+| M2 `comparison.md` 缺归档判定 | 采纳。「复核结果」表上方单列「归档正式判定：**X**（来源，由归档给出，本报告不重算）」。 |
+| M3 「XML 默认」注释残留 | 采纳。`lane_state.rs` 的 `banned_types()` 文档、`sim/view.rs` 的三字段说明、`wiki/file-tree.md` 同步改为「回落到 XML 值；限行车型为空列表」。 |
+
+另按复核建议把 `derived_route_widths` 的夹具从 `3.5/3.5` 换成 `3.3/3.3`：二进制精确值测不出求和精度被改坏（中转 `f32` 会得到 6.5999999 而非 6.6）。
+
+**验证**：GUI 库 503 passed、主 crate 1154 passed；八处新断言逐个变异确认变红；`gate --full` 15/15 PASS（G1 不变）；发布构建 + GUI 冒烟 17/17。
 
