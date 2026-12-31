@@ -1094,9 +1094,15 @@ pub fn build_report(
         .into_iter()
         .map(|check| json!({"name": check.name, "passed": check.passed, "detail": check.detail}))
         .collect();
+    let table_sha256 = fs::read(&data.cases_path)
+        .ok()
+        .map(|bytes| crate::scenario::sha256_hex(&bytes));
     let fingerprints = json!({
         "source_dir": data.source_dir.display().to_string(),
         "cases_csv": data.cases_path.display().to_string(),
+        // 报告必须能绑定到具体归档字节：只写路径与行数时，改一次 CSV 再导出，
+        // 两份报告的指纹没有差别。
+        "cases_csv_sha256": table_sha256,
         "archive_format": data.format.key(),
         "archive_format_label": data.format.label(),
         "cases_csv_rows": data.rows.len() + data.excluded_reruns,
@@ -1753,6 +1759,20 @@ mod tests {
         let report = build_report(&data, "exits", "108");
         assert_eq!(report["metric"]["id"], "exits");
         assert_eq!(report["input_fingerprints"]["manifest"]["hashes"]["exe"], "abc123");
+        // 指纹必须绑定到被对比文件的字节，而不只是路径与行数。
+        let expected = crate::scenario::sha256_hex(&fs::read(dir.join("cases.csv")).unwrap());
+        assert_eq!(report["input_fingerprints"]["cases_csv_sha256"], expected);
+        assert_eq!(expected.len(), 64);
+        // 改一次 CSV 再导出，指纹必须变。
+        let patched = fs::read_to_string(dir.join("cases.csv")).unwrap() + "s3,test,100,default,1,108,1,1.0,1.0,0.0\n";
+        fs::write(dir.join("cases.csv"), patched).unwrap();
+        let reloaded = load_experiment(&dir).expect("重新加载");
+        let changed = build_report(&reloaded, "exits", "108");
+        assert_ne!(
+            changed["input_fingerprints"]["cases_csv_sha256"],
+            report["input_fingerprints"]["cases_csv_sha256"],
+            "内容变化后指纹必须不同"
+        );
         assert_eq!(report["strategies"][0]["strategy"], "60");
         assert_eq!(report["strategies"][0]["overall"]["mean_diff"], -10.0);
         let export = dir.join("report");
@@ -1809,6 +1829,19 @@ mod tests {
 
     #[test]
     fn export_refuses_empty_pairing_but_allows_verdict_only_archives() {
+        // 只有表头的空归档：0 配对行，同样不得导出。
+        let empty = temp_experiment("empty");
+        fs::write(
+            empty.join("cases.csv"),
+            "scenario_id,split,demand_pct,seed,repeat,speed_kmh,exits\n",
+        )
+        .unwrap();
+        let mut panel = ComparePanel::default();
+        assert!(panel.load_path(&empty));
+        panel.export_dir = empty.join("report").display().to_string();
+        assert!(!panel.export(), "只有表头的归档不得导出");
+        let _ = fs::remove_dir_all(&empty);
+
         let dir = temp_experiment("empty-pairing");
         let csv = "scenario_id,split,demand_pct,seed,repeat,speed_kmh,exits\n\
                    s1,test,100,default,1,108,100\n\
