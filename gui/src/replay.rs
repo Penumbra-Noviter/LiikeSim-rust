@@ -189,26 +189,42 @@ fn text_field(record: &Value, key: &str) -> String {
         .to_string()
 }
 
+/// 在 `root` 下最多 `depth` 层内是否出现任一标记文件。
+///
+/// 批量归档的布局不统一：`runs/b272` 是 `<root>/<case>/windows.jsonl`，`runs/b273` 是
+/// `<root>/<group>/<case>/windows.jsonl`。只探一层会把后者误判成「缺少 record.json」。
+fn has_marker_within(root: &Path, markers: &[&str], depth: usize) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if markers
+            .iter()
+            .any(|marker| path.file_name().is_some_and(|name| name == *marker))
+        {
+            return true;
+        }
+        if path.is_dir() && has_marker_within(&path, markers, depth - 1) {
+            return true;
+        }
+    }
+    false
+}
+
 /// 汇总型归档（无逐车位置）的检测与可用分析范围提示。
 fn summary_scope_hint(direct: &Path) -> Option<String> {
     let data = direct.join("data");
     let roots = [direct.to_path_buf(), data];
+    const MARKERS: [&str; 4] = ["cases.csv", "analysis.json", "progress.jsonl", "windows.jsonl"];
     let has_batch = roots.iter().any(|root| {
-        root.join("cases.csv").is_file()
-            || root.join("analysis.json").is_file()
-            || root.join("replay").is_dir()
-            || root.join("progress.jsonl").is_file()
-    })
-        || roots.iter().any(|root| {
-            root.join("windows.jsonl").is_file()
-                || fs::read_dir(root)
-                    .ok()
-                    .is_some_and(|entries| {
-                        entries.flatten().any(|entry| {
-                            entry.path().join("windows.jsonl").is_file()
-                        })
-                    })
-        });
+        root.join("replay").is_dir()
+            || MARKERS.iter().any(|marker| root.join(marker).is_file())
+            || has_marker_within(root, &MARKERS, 3)
+    });
     let has_task = direct.join("task.json").is_file() || direct.join("case.json").is_file();
     if !has_batch && !has_task {
         return None;
@@ -1554,6 +1570,51 @@ mod tests {
         assert_eq!(timeline_caption(4, 4), Some("共同范围仅一个时刻"));
         assert_eq!(timeline_caption(6, 5), Some("无共同时间范围"));
         assert_eq!(timeline_caption(4, 5), None);
+    }
+
+    /// 批量归档的 `windows.jsonl` 可能嵌在 `<group>/<case>/` 两层下（本机 `runs/b273` 即此）。
+    /// 只探一层会把「逐窗汇总归档」误报成「缺少 record.json」，把用户引去查缺文件。
+    ///
+    /// 可失败性：把探测深度改回 1 层（只探 `root/*`）⇒ 该用例拿到「缺少 record.json」⇒ 红。
+    #[test]
+    fn nested_window_archives_report_summary_scope_instead_of_missing_record() {
+        let dir = std::env::temp_dir().join(format!(
+            "liikesim_replay_nested_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join("test/case-1")).unwrap();
+        fs::write(dir.join("test/case-1/windows.jsonl"), "{}").unwrap();
+        let error = resolve_run_dir(&dir).unwrap_err();
+        assert!(error.contains("逐窗"), "应说明可用范围：{error}");
+        assert!(
+            !error.contains("缺少 record.json"),
+            "不得把汇总归档报成缺文件：{error}"
+        );
+        // 一层布局仍然照旧识别。
+        let shallow = dir.join("shallow");
+        fs::create_dir_all(shallow.join("case-1")).unwrap();
+        fs::write(shallow.join("case-1/windows.jsonl"), "{}").unwrap();
+        assert!(resolve_run_dir(&shallow).unwrap_err().contains("逐窗"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 真实 `runs/b273` 就是 `<root>/<group>/<case>/windows.jsonl` 的两层布局。
+    /// 本地无 `runs/` 时跳过。
+    #[test]
+    fn real_nested_batch_root_reports_summary_scope_when_present() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("gui crate 位于仓库根下")
+            .join("runs/b273");
+        if !root.join("test").is_dir() {
+            return;
+        }
+        let error = resolve_run_dir(&root).unwrap_err();
+        assert!(error.contains("逐窗"), "b273 应报逐窗汇总范围：{error}");
     }
 
     #[test]
