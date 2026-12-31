@@ -704,12 +704,22 @@ impl ReplaySession {
     }
 
     fn set_range(&mut self, start: i64, end: i64) {
-        let lo = start
+        let mut lo = start
             .min(end)
             .clamp(self.pair.range_start, self.pair.range_end);
-        let hi = start
+        let mut hi = start
             .max(end)
             .clamp(self.pair.range_start, self.pair.range_end);
+        // 零宽选区会让播放、单步与缺帧跳转全部无事可做、且选区高亮是 0 像素，用户看不出
+        // 已经塌缩。这里扩到相邻一个 tick；共同范围本身只有一个 tick 时保持原样，
+        // 由 `toggle_play` 与时间轴文案说明。
+        if hi == lo && self.pair.range_end > self.pair.range_start {
+            if hi < self.pair.range_end {
+                hi += 1;
+            } else {
+                lo -= 1;
+            }
+        }
         self.range_start = lo;
         self.range_end = hi;
         self.playhead = self.playhead.clamp(lo, hi);
@@ -761,7 +771,12 @@ impl ReplaySession {
             self.last_clock = None;
             return;
         }
-        if !self.pair.trajectory_ready() || self.range_end <= self.range_start {
+        if !self.pair.trajectory_ready() {
+            self.notice = Some("缺少逐车轨迹，无法播放".to_string());
+            return;
+        }
+        if self.range_end <= self.range_start {
+            self.notice = Some("共同范围只有一个时刻，无法播放".to_string());
             return;
         }
         if self.playhead >= self.range_end {
@@ -1066,6 +1081,19 @@ fn controls_ui(ui: &mut egui::Ui, session: &mut ReplaySession) {
     ));
 }
 
+/// 共同范围的时间轴提示。`end == start` 是「只有一个共同时刻」，不是「没有共同范围」：
+/// 载入时已拒绝 `range_start > range_end`，所以两者必须分开说，否则元数据的
+/// 「共同范围 tick N..=N」会与时间轴的「无共同时间范围」自相矛盾。
+fn timeline_caption(start: i64, end: i64) -> Option<&'static str> {
+    if end < start {
+        Some("无共同时间范围")
+    } else if end == start {
+        Some("共同范围仅一个时刻")
+    } else {
+        None
+    }
+}
+
 fn paint_timeline(painter: &egui::Painter, rect: Rect, session: &ReplaySession) {
     painter.rect_filled(rect, 4.0, Color32::from_rgb(24, 26, 31));
     let plot = timeline_plot_rect(rect);
@@ -1075,11 +1103,20 @@ fn paint_timeline(painter: &egui::Painter, rect: Rect, session: &ReplaySession) 
     painter.rect_filled(plot, 2.0, Color32::from_rgb(32, 35, 42));
     let start = session.pair.range_start;
     let end = session.pair.range_end;
-    if end <= start {
+    if let Some(caption) = timeline_caption(start, end) {
+        if end == start {
+            painter.line_segment(
+                [
+                    egui::Pos2::new(plot.center().x, plot.top() + 2.0),
+                    egui::Pos2::new(plot.center().x, plot.bottom() - 2.0),
+                ],
+                egui::Stroke::new(2.0, Color32::from_gray(150)),
+            );
+        }
         painter.text(
             plot.center(),
             Align2::CENTER_CENTER,
-            "无共同时间范围",
+            caption,
             FontId::proportional(12.0),
             Color32::from_gray(190),
         );
@@ -1465,6 +1502,58 @@ mod tests {
         );
         let error = load_replay_run(&a.dir).unwrap_err();
         assert!(error.contains("第 1 行") && error.contains("时间"), "{error}");
+    }
+
+    /// 零宽选区不得静默失效：拖成一个 tick 时扩到相邻 tick，播放才有意义。
+    /// 共同范围本身只有一个 tick 时无法扩，必须给出提示而不是「点了没反应」。
+    ///
+    /// 可失败性：删掉 `set_range` 的扩展分支 ⇒ 第一次断言得到 (4,4) ⇒ 红；
+    /// 把 `toggle_play` 恢复成静默 `return` ⇒ `notice` 为 None ⇒ 红。
+    #[test]
+    fn degenerate_selection_expands_and_single_tick_play_reports_notice() {
+        let samples = (2..=20)
+            .map(|tick| sample(tick, serde_json::json!({})))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let a = temp_run("degenerate-a", TWO_ROAD_XML, &record("fixed-108", 0.1, 2, 20), Some(&samples));
+        let b = temp_run("degenerate-b", TWO_ROAD_XML, &record("dynamic", 0.1, 2, 20), Some(&samples));
+        let pair = load_replay_pair(&a.dir, &b.dir).unwrap();
+        let mut session = ReplaySession::new(pair);
+        session.set_range(4, 4);
+        assert_eq!(
+            (session.range_start, session.range_end),
+            (4, 5),
+            "零宽选区应扩到一个相邻 tick"
+        );
+        session.set_range(20, 20);
+        assert_eq!(
+            (session.range_start, session.range_end),
+            (19, 20),
+            "选区在终点时向前扩"
+        );
+        session.toggle_play();
+        assert!(session.playing, "扩展后的选区可以播放");
+
+        // 两侧共同范围只有一个 tick：载入允许，但播放必须给提示。
+        let a = temp_run("single-a", TWO_ROAD_XML, &record("fixed-108", 0.1, 2, 4), Some(&sample(4, serde_json::json!({}))));
+        let b = temp_run("single-b", TWO_ROAD_XML, &record("dynamic", 0.1, 4, 6), Some(&sample(4, serde_json::json!({}))));
+        let pair = load_replay_pair(&a.dir, &b.dir).expect("单 tick 共同范围仍可载入");
+        assert_eq!((pair.range_start, pair.range_end), (4, 4));
+        let mut session = ReplaySession::new(pair);
+        session.toggle_play();
+        assert!(!session.playing, "单个时刻不能播放");
+        assert!(
+            session.notice.as_deref().unwrap_or_default().contains("只有一个时刻"),
+            "应提示无法播放：{:?}",
+            session.notice
+        );
+    }
+
+    #[test]
+    fn timeline_caption_separates_single_tick_from_no_common_range() {
+        assert_eq!(timeline_caption(4, 4), Some("共同范围仅一个时刻"));
+        assert_eq!(timeline_caption(6, 5), Some("无共同时间范围"));
+        assert_eq!(timeline_caption(4, 5), None);
     }
 
     #[test]
