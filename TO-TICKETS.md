@@ -12,9 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1295 | 发布 1.0.5 交接版（VERSION 升版、候选包解压走查、三 ZIP、tag 与 GitHub Release） | 🔄 进行中 | 用户裁决 2027-01-01（版本号 1.0.5） | 发布/交接 |
-| T-1294 | crate 版本升 1.0.0，deps 判据收窄为「除本 crate 自身 version 外零 diff」（ADR-54） | 🔄 进行中 | 用户裁决 2027-01-01（crate 版本 1.0.0） | 构建/门禁 |
-| T-1293 | 《后来者指南》与包内说明事实修订（指南进三个发行包） | 🔄 进行中 | 用户裁决 2027-01-01（后续开发建议） | 交接/文档 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；需实际训练资源） | ⏸ 留作后续（2026-12-26 用户确认） | ADR-32 / `research/experiment-readiness-2026-12-24.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -26,6 +23,9 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 364 | T-1295 | 发布 1.0.5 交接版（VERSION 升版、候选包解压走查、三 ZIP、tag 与 GitHub Release） | f5bec9c |
+| 364 | T-1294 | crate 版本升 1.0.0，deps 判据收窄为「除本 crate 自身 version 外零 diff」（ADR-54） | 005163d/0eb31b2 |
+| 364 | T-1293 | 《后来者指南》与包内说明事实修订（指南进三个发行包） | a455b54/b662997 |
 | 363 | T-1292 | [轨迹结果导出改流式写出（R5）](research/architecture-audit-2026-12-31.md) | d9e93bf/b2a4ca8 |
 | 362 | T-1291 | [record_step 加 prof 计时槽位（e2e 记录路径无观测）](research/architecture-audit-2026-12-31.md) | 8b77abe |
 | 362 | T-1290 | [zipper_constraints 两趟全表扫描合并且便宜判据前置（P3）](research/architecture-audit-2026-12-31.md) | a97fe68 |

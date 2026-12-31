@@ -1,5 +1,17 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 364（2027-01-01）—— 交接收尾与 1.0.5 发布（T-1293–T-1295）
+
+基线 `dc76501`，立项 `9f82fdc`，开工 `ddb78b8`。来源为 2027-01-01 用户裁决：版本号 1.0.5、交付后回访机制关闭、两个 crate 版本升 1.0.0，其余按当日后续开发建议执行。同批纯文档提交：`4c2cca2`（回访机制关闭，20 行逐字归档 `devlog/2026-12-tickets-revisit-226-147.md`，规则落 `DOCUMENTATION_STANDARDS.md` §2.5）、`2181e91`（roadmap 1.0.0 检查表的走查表述追加更正，README 体验候选改为引用盲区审计）。
+
+- **T-1294（`005163d`，复核修复 `0eb31b2`）**：`Cargo.toml` 与 `gui/Cargo.toml` 的 `version` 升 1.0.0，两个 lockfile 由 cargo 刷新，只有对应 `version` 行变化（根 1 行、GUI 2 行）。`tools/gate.py` 的 `deps` 段由「整文件零 diff」改为「除本 crate 自身 `version` 行外零 diff」：基线侧 `git show`、工作区侧读文件，两侧各自遮蔽后做 `unified_diff` 交 `judge_deps`；`Cargo.toml` 只遮唯一 `[package]` 表内的那一行，`Cargo.lock` 只遮唯一 `liikesim-rs` 块内的那一行，任一前提不成立不遮蔽。自检 51→67 例。ADR-54 记录决策，ADR-32、ADR-36、ADR-37 各加一行修订指针。变异：根 `[dependencies]` 注入 `anyhow = "1"` 判 FAIL。
+- **T-1293（`a455b54`，复核修复 `b662997`）**：新增根文档 `HANDOFF.md`（后来者指南，九节），登记 DS §一，README 的快速开始与文档表加入口。`scripts/dist_usage.md` 三处「后续可按需提供 GUI」类过时事实改为指向 GUI 包，探针补预期返回。三个打包脚本各加一个条目，三个 ZIP 根目录带 `后来者指南.md` 并计入 `SHA256SUMS.txt`；`research_sources` 把研究包的字节来源收成一个字典，新增逐字节测试。
+- **T-1295（`f5bec9c`）**：`VERSION` 升 1.0.5，同步 README 状态行与打包示例、研究包示例目录名、GUI 横幅示例。发行号与 crate 版本互不推导。
+- **候选包走查（`f5bec9c` 构建，仓库外临时目录解压）**：脚本部分 5/5 通过。三包 `SHA256SUMS.txt` 逐行核对 11/6/113 项，`后来者指南.md` 与 `HANDOFF.md` 字节相同，`BUILD_INFO.txt` 提交号一致且干净，横幅为 `发行版 1.0.5 / crate 1.0.0`，指南 §2.3 的 ramp_merging v4 实验按字面跑通（`status=valid`），§2.2 的服务启动与探针通过。四个此前未走查的面板由主会话用 Computer Use 走查。**场景管理**（载入 17 个场景，需求曲线与校验正常，「载入内嵌」有反馈）、**图层/标注**（勾选路段编号后地图出现编号）、**分析工作区**（快照与仿真一致，五段路速度时空热图渲染，刷新无报错）通过。**运行期控制** 的浮窗能开关、五组控件渲染，但浮窗内按钮、关窗与滚轮在合成输入下不生效，主操作未验证。合成输入经验：顶栏按钮单击多数丢失，「按下、移动 1 像素、松开」对顶栏按钮一次即中，对浮窗内按钮无效；子智能体里 Computer Use 不可用，走查须由主会话做。
+- **走查发现**：`preflight.py --feature all` 在仓库外干净解压后零输出并以 0 退出，三处代码把 `D:\Desktop\ai-course` 当最终回退，登记 TD-359，本批不修。指南 3 处文字问题（预检命令缺 `-B` 且未写明通过时静默、研究包的 `server-build.txt` 未点名、G1 被误列为需要原版 jar）随 `b662997` 修正。
+- **独立复核**：`dc76501..f5bec9c` 7 提交 23 文件，0 Critical / 0 Important / 5 Minor，全在文档面。`deps` 掩码用 31 组对抗输入在内存里打，无一让依赖变化通过。归档 20 行与迁移前逐字节相同。Minor 的修复在 `0eb31b2` 与 `b662997`。
+- **验证**（`b662997`）：`python tools/gate.py --full --jobs 4` 15/15 PASS（build exit 0、warnings 0、Rust 1191 passed / 2 ignored、G1 `447232A8…AB920EAB` / 89,437,420 B 逐字节不变、proto 211/211、corpora 7/7、bands 7 项进带、`LS_*` 36、deps 空、churn 人写 20 行、api_surface exit 0）。Python unittest 467 passed（skipped=4，均为既有 opt-in 用例，T-1293 时点计数）。默认仿真路径、协议与 `LS_*` 未改。
+
 ## 批次 363（2026-12-31）—— 轨迹结果导出改流式写出（T-1292）
 
 基线 `7d0e1bf`，开工 `74095de`（批次 363 状态提交），实现 `d9e93bf`；复核修复 `b2a4ca8`。来源 [架构审计 2026-12-31](research/architecture-audit-2026-12-31.md) §5（R5：T-1292 唯一入选的可靠性项）。
