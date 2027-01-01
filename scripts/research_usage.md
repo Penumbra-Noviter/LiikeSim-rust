@@ -1,6 +1,6 @@
 # LiikeSim 研究包 · Windows x64
 
-解压完整目录，安装 Python 3.12 并确保 `python` 可用（GUI 可用 `LIIKESIM_GUI_PYTHON` 指定解释器）。运行包内实验时请取消外部 `LIIKESIM_EXPERIMENT_ROOT` 设置。包内已含 `networks/` 七张 canonical 主路网与两个信号交叉口需求变体、highM 与 ramp_merging 的 Python 脚本、合成路网预注册/采样/复核工具、`target/release/liikesim-rs.exe`、`target/release/traj_diag.exe` 及回放观察器 `target/release/examples/vsl_observe.exe`。
+解压完整目录，安装 Python 3.12 并确保 `python` 可用（GUI 可用 `LIIKESIM_GUI_PYTHON` 指定解释器）。运行包内实验时请取消外部 `LIIKESIM_EXPERIMENT_ROOT` 设置。包内已含 `networks/` 七张 canonical 主路网、两个信号交叉口需求变体与五张原版示例网、两份路网口径 profile、highM 与 ramp_merging 的 Python 脚本、合成路网预注册/采样/复核工具、`target/release/liikesim-rs.exe`、`target/release/traj_diag.exe` 及回放观察器 `target/release/examples/vsl_observe.exe`。
 
 ## 随包样本与复核工具
 
@@ -8,6 +8,8 @@
 |---|---|---|
 | 七张 canonical 主路网 | `networks/` 下 `highM`、`ramp_merging_into_the_road_network`、`multi_entry_exit_highway`、`consecutive_merge_diverge_highway`、`bottleneck_lane_highway`、`signalized_intersection`、`signal_corridor` | 原始 base64 包装字节；指纹见 `networks/README.md` |
 | 两个需求变体 | `networks/signalized_intersection_high_demand.xml`（45/45）、`networks/signalized_intersection_asymmetric.xml`（60/30） | 拓扑/信号沿用单路口，仅改 road1/road3 输入量 |
+| 五张原版示例网 | `networks/orig_two_lane_cross`、`orig_three_lane_cross`、`orig_three_lane_t`、`orig_trunk_demo_a`、`orig_trunk_demo_b` | 原版 jar `xml/` 示例经 `tools/import_orig_examples.py` 转换；无 RSU/采集点，只做装载与可复现性核对 |
+| 路网口径 profile | `benchmarks/vsl/networks/multi_entry_exit.json`、`consecutive_merge_diverge.json` | 计划用 `"network": "benchmarks/vsl/networks/<id>.json"` 引用，`sweep.py` 按 profile 生成训练程序命令行 |
 | 合成路网静态校验与最小运行 | `tools/multi_io_validation.py`、`consecutive_merge_diverge_validation.py`、`bottleneck_lane_validation.py`、`signal_intersection_validation.py`（及 v2–v5）、`signal_corridor_validation.py`、`multi_io_validation_v6.py`、`signal_corridor_validation_v7.py` | 默认只跑 Rust；`--with-java` 才需要外部 jar/JRE |
 | 合成路网预注册只读校验 | `benchmarks/model_validation/synthetic/v1`–`v7` 的 `check.py`、`profiles/`、`PLAN.md` | `python benchmarks/model_validation/synthetic/v1/check.py --check` |
 | 合成矩阵执行与离线复核 | `benchmarks/model_validation/synthetic/matrix/{run.py,evidence.py}` 及依赖模块 | `--mode smoke` 仅 Rust；`--verify` 纯离线；正式 Java 矩阵须显式授权且需外部 Java |

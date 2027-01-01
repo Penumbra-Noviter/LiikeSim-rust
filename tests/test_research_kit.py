@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import sys
 import tempfile
@@ -41,6 +42,14 @@ class ResearchKitTest(unittest.TestCase):
             "networks/signalized_intersection_high_demand.xml",
             "networks/signalized_intersection_asymmetric.xml",
             "networks/signal_corridor.xml",
+            "networks/orig_two_lane_cross.xml",
+            "networks/orig_three_lane_cross.xml",
+            "networks/orig_three_lane_t.xml",
+            "networks/orig_trunk_demo_a.xml",
+            "networks/orig_trunk_demo_b.xml",
+            "tools/import_orig_examples.py",
+            "benchmarks/vsl/networks/multi_entry_exit.json",
+            "benchmarks/vsl/networks/consecutive_merge_diverge.json",
             "tools/multi_io_validation.py", "tools/multi_io_validation_v6.py",
             "tools/consecutive_merge_diverge_validation.py",
             "tools/bottleneck_lane_validation.py", "tools/signal_intersection_validation.py",
@@ -61,6 +70,19 @@ class ResearchKitTest(unittest.TestCase):
         }
         self.assertLessEqual(required, set(files))
         self.assertEqual([name for name in files if not (ROOT / name).is_file()], [])
+
+    def test_every_network_profile_ships_with_its_canonical_net(self) -> None:
+        """路网口径 profile 与它绑定的 canonical 路网必须同包，否则包内 `plan.network` 装载即拒。"""
+        files = set(research_files(ROOT))
+        profiles = sorted((ROOT / "benchmarks/vsl/networks").glob("*.json"))
+        self.assertGreaterEqual(len(profiles), 2, "至少应有两条路网口径 profile")
+        for path in profiles:
+            rel = path.relative_to(ROOT).as_posix()
+            self.assertIn(rel, files, f"研究包缺 profile {rel}")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            canonical = data.get("canonical_path")
+            self.assertIsInstance(canonical, str, f"{rel} 缺 canonical_path")
+            self.assertIn(canonical, files, f"研究包缺 {rel} 引用的路网 {canonical}")
 
     def test_kit_sources_match_the_repository_byte_for_byte(self) -> None:
         sources = research_sources(ROOT)
