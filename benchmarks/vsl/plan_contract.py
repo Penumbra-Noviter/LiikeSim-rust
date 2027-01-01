@@ -27,6 +27,10 @@ __all__ = [
     "default_timing",
     "timing_cli_args",
     "validate_timing",
+    "validate_profile_timing",
+    "repo_root",
+    "load_network_profile",
+    "trainer_cli_args",
     "seed_value",
     "demand_seed_value",
     "client_seed",
@@ -67,9 +71,9 @@ def integer_bounds(name: str) -> tuple[int, int]:
     return int(bound["min"]), int(bound["max"])
 
 
-def timing_cli_args() -> list[str]:
+def timing_cli_args(timing: dict | None = None) -> list[str]:
     """Return the frozen formal timing flags shared by training-client commands."""
-    timing = default_timing()
+    timing = default_timing() if timing is None else timing
     return [
         "--time_step", str(timing["time_step"]),
         "--max_sim_time", str(timing["max_sim_time"]),
@@ -106,6 +110,158 @@ def validate_timing(raw: object) -> dict:
                 f"plan.timing.{key} is fixed at {expected_value}; timing is read-only"
             )
     return expected
+
+
+def validate_profile_timing(raw: object) -> dict:
+    """校验路网 profile 的冻结时序：键集与正式时序相同，值随路网且不可被计划覆盖。"""
+    expected = default_timing()
+    if not isinstance(raw, dict):
+        raise ValueError("network.timing must be an object")
+    if set(raw) != set(expected):
+        raise ValueError(f"network.timing keys must be exactly {sorted(expected)}")
+    out: dict = {}
+    for key, template in expected.items():
+        value = raw[key]
+        if key == "fixed":
+            if value is not True:
+                raise ValueError("network.timing.fixed must be true")
+            out[key] = True
+        elif isinstance(template, float):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                raise ValueError(f"network.timing.{key} must be a finite number")
+            out[key] = float(value)
+        elif isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"network.timing.{key} must be a positive integer")
+        else:
+            out[key] = value
+    return out
+
+
+def repo_root() -> Path:
+    """仓库根；profile 与路网的相对路径都以它为基准。"""
+    return Path(__file__).resolve().parents[2]
+
+
+_PROFILE_ROLES = ("mainline", "ramp", "merge", "downstream")
+
+
+def load_network_profile(path: Path) -> dict:
+    """读取并校验路网口径 profile，返回归一化对象。
+
+    校验失败直接抛 ValueError：路网指纹不符、拓扑角色未知、训练观测参数指向
+    不存在的道路或车道，都会让富语义的观测口径失效而不报错，所以必须在装载期拒绝。
+    """
+    import hashlib
+
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1:
+        raise ValueError("network profile schema_version must be 1")
+    network_id = data.get("network_id")
+    if not isinstance(network_id, str) or not network_id.strip():
+        raise ValueError("network profile network_id must be a non-empty string")
+
+    canonical = (repo_root() / str(data.get("canonical_path", ""))).resolve()
+    if not canonical.is_file():
+        raise ValueError(f"network profile canonical_path not found: {canonical}")
+    raw_bytes = canonical.read_bytes()
+    if len(raw_bytes) != data.get("bytes"):
+        raise ValueError(f"network profile bytes mismatch: {len(raw_bytes)} != {data.get('bytes')}")
+    if hashlib.sha256(raw_bytes).hexdigest() != data.get("sha256_file"):
+        raise ValueError("network profile sha256_file mismatch")
+
+    topology = data.get("topology")
+    if not isinstance(topology, list) or not topology:
+        raise ValueError("network profile topology must be a non-empty list")
+    lanes_by_road: dict[int, int] = {}
+    roles: set[str] = set()
+    for item in topology:
+        if not isinstance(item, dict):
+            raise ValueError("network profile topology items must be objects")
+        road, lanes, role = item.get("road"), item.get("lanes"), item.get("role")
+        if not _is_int(road) or road <= 0 or not _is_int(lanes) or lanes <= 0:
+            raise ValueError("network profile topology road/lanes must be positive integers")
+        if role not in _PROFILE_ROLES:
+            raise ValueError(f"network profile role must be one of {_PROFILE_ROLES}")
+        if road in lanes_by_road:
+            raise ValueError(f"network profile repeats road {road}")
+        lanes_by_road[road] = lanes
+        roles.add(role)
+    if roles != set(_PROFILE_ROLES):
+        raise ValueError(f"network profile topology must cover roles {_PROFILE_ROLES}")
+
+    trainer = data.get("trainer")
+    if not isinstance(trainer, dict):
+        raise ValueError("network profile trainer must be an object")
+    rsu_id = trainer.get("rsu_id")
+    if not isinstance(rsu_id, str) or not rsu_id.strip():
+        raise ValueError("network profile trainer.rsu_id must be a non-empty string")
+
+    def _roads(key: str) -> list[int]:
+        value = trainer.get(key)
+        if not isinstance(value, list) or not value:
+            raise ValueError(f"network profile trainer.{key} must be a non-empty list")
+        if any(not _is_int(item) or item <= 0 for item in value):
+            raise ValueError(f"network profile trainer.{key} values must be positive integers")
+        return list(value)
+
+    edges = _roads("edges")
+    target = _roads("target")
+    mainline_lanes = _roads("mainline_lanes")
+    referenced = set(edges) | set(target)
+    for key in ("ramp_edge", "ramp_extension_edge", "downstream_edge"):
+        value = trainer.get(key)
+        if not _is_int(value) or value <= 0:
+            raise ValueError(f"network profile trainer.{key} must be a positive integer")
+        referenced.add(value)
+    missing = sorted(referenced - set(lanes_by_road))
+    if missing:
+        raise ValueError(f"network profile trainer references unknown roads: {missing}")
+
+    extension_lane = trainer.get("ramp_extension_lane")
+    if not _is_int(extension_lane) or extension_lane <= 0:
+        raise ValueError("network profile trainer.ramp_extension_lane must be a positive integer")
+    extension_road = int(trainer["ramp_extension_edge"])
+    if extension_lane > lanes_by_road[extension_road]:
+        raise ValueError(
+            f"network profile ramp_extension_lane {extension_lane} exceeds road {extension_road} lanes"
+        )
+    widest_mainline = max(lanes_by_road[road] for road in edges)
+    if max(mainline_lanes) > widest_mainline:
+        raise ValueError("network profile mainline_lanes exceed the widest observed road")
+
+    return {
+        "network_id": network_id,
+        "canonical_path": str(canonical.relative_to(repo_root())).replace("\\", "/"),
+        "sha256_file": data["sha256_file"],
+        "rsu_id": rsu_id,
+        "edges": edges,
+        "mainline_lanes": mainline_lanes,
+        "target": target,
+        "ramp_edge": int(trainer["ramp_edge"]),
+        "ramp_extension_edge": extension_road,
+        "ramp_extension_lane": extension_lane,
+        "downstream_edge": int(trainer["downstream_edge"]),
+        "timing": validate_profile_timing(data.get("timing")),
+    }
+
+
+def trainer_cli_args(profile: dict) -> list[str]:
+    """把 profile 的路网观测口径展开成训练程序命令行参数。
+
+    训练程序已参数化这些道路/车道编号；不显式传参就会退回 highM 默认值，
+    在别的路网上表现为「通信观测道路不存在」。
+    """
+    return [
+        "--rsu_id", profile["rsu_id"],
+        "--edges", *[str(edge) for edge in profile["edges"]],
+        "--mainline_lanes", *[str(lane) for lane in profile["mainline_lanes"]],
+        "--target", *[str(edge) for edge in profile["target"]],
+        "--ramp_edge", str(profile["ramp_edge"]),
+        "--ramp_extension_edge", str(profile["ramp_extension_edge"]),
+        "--ramp_extension_lane", str(profile["ramp_extension_lane"]),
+        "--downstream_edge", str(profile["downstream_edge"]),
+        "--throughput_edge", str(profile["timing"]["throughput_edge"]),
+    ]
 
 
 def seed_value(value: object, name: str) -> str:
@@ -209,17 +365,28 @@ def normalize_plan(payload: object) -> dict:
         raise ValueError("plan.engine must be java or rust")
 
     scenario = None
+    network = payload.get("network")
     net_path = payload.get("net_path")
+    profile_timing = None
+    if network is not None:
+        if not isinstance(network, str) or not network.strip():
+            raise ValueError("plan.network must be a non-empty profile path")
+        profile = load_network_profile(repo_root() / network.strip())
+        derived = str((repo_root() / profile["canonical_path"]).resolve())
+        if net_path is not None and net_path != derived:
+            raise ValueError("plan.network and plan.net_path must not both be set")
+        net_path = derived
+        profile_timing = profile["timing"]
     if net_path is not None:
         if not isinstance(net_path, str) or not net_path.strip():
             raise ValueError("plan.net_path must be a non-empty string")
         net_path = net_path.strip()
 
     if "scenario" in payload:
-        conflicts = [key for key in ("demands", "seeds", "demand_seed", "net_path") if key in payload]
+        conflicts = [key for key in ("demands", "seeds", "demand_seed", "net_path", "network") if key in payload]
         if conflicts:
             raise ValueError(
-                "plan with scenario must not set demands, seeds, demand_seed, or net_path"
+                "plan with scenario must not set demands, seeds, demand_seed, net_path, or network"
             )
         if engine != "rust":
             raise ValueError("plan.scenario requires the rust engine")
@@ -267,7 +434,9 @@ def normalize_plan(payload: object) -> dict:
     if not _is_int(repeats) or not repeats_low <= repeats <= repeats_high:
         raise ValueError(f"plan.repeats must be an integer in {repeats_low}..{repeats_high}")
     client = client_seed(payload)
-    timing = validate_timing(payload.get("timing", default_timing()))
+    timing = profile_timing if profile_timing is not None else validate_timing(
+        payload.get("timing", default_timing())
+    )
 
     normalized = {
         "schema_version": PLAN_SCHEMA_VERSION,
@@ -285,6 +454,8 @@ def normalize_plan(payload: object) -> dict:
     normalized["repeats"] = repeats
     normalized["client_seed"] = client
     normalized["timing"] = timing
+    if network is not None:
+        normalized["network"] = network.strip()
     if net_path is not None:
         normalized["net_path"] = net_path
     return normalized
@@ -348,5 +519,6 @@ def plan_tasks(plan: dict, *, dir_style: str = "sweep") -> list[dict]:
             "seed": seed,
             "speed_kmh": speed,
             "repeat": repeat,
+            **({"network": plan["network"]} if "network" in plan else {}),
         })
     return tasks

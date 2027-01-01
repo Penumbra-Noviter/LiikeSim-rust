@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "network_id": "multi_entry_exit",
+  "canonical_path": "networks/multi_entry_exit_highway.xml",
+  "bytes": 18792,
+  "sha256_file": "4b9714852fa889363a7ce08138445f96ee9a568f20ebb83cb4db4ed2446d48c7",
+  "topology": [
+    {"road": 1, "lanes": 2, "role": "mainline"},
+    {"road": 5, "lanes": 1, "role": "ramp"},
+    {"road": 2, "lanes": 3, "role": "mainline", "acceleration_lane": 3},
+    {"road": 3, "lanes": 3, "role": "merge"},
+    {"road": 4, "lanes": 2, "role": "downstream"},
+    {"road": 6, "lanes": 1, "role": "downstream"}
+  ],
+  "trainer": {
+    "rsu_id": "RSU_1",
+    "edges": [1, 2],
+    "mainline_lanes": [1, 2],
+    "target": [3],
+    "ramp_edge": 5,
+    "ramp_extension_edge": 2,
+    "ramp_extension_lane": 3,
+    "downstream_edge": 4
+  },
+  "timing": {
+    "time_step": 0.1,
+    "preheat": 180,
+    "ctr_period": 30,
+    "max_sim_time": 3600,
+    "init_speed": 108,
+    "throughput_edge": 4,
+    "fixed": true
+  }
+}

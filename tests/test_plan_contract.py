@@ -143,3 +143,90 @@ class TestPlanContract(TestCase):
                     "ramp_pct": 100,
                 }, "speeds": [108],
             })
+
+
+class TestNetworkProfile(TestCase):
+    """自选路网口径 profile：指纹绑定、拓扑角色与训练观测参数（T-1299）。"""
+
+    PROFILE = "benchmarks/vsl/networks/multi_entry_exit.json"
+
+    def _profile(self) -> dict:
+        return pc.load_network_profile(pc.repo_root() / self.PROFILE)
+
+    def _variant(self, **changes: object) -> Path:
+        data = json.loads((pc.repo_root() / self.PROFILE).read_text(encoding="utf-8"))
+        trainer = dict(data["trainer"])
+        for key, value in changes.items():
+            if key == "timing":
+                data["timing"] = value
+            elif key == "topology":
+                data["topology"] = value
+            else:
+                trainer[key] = value
+        data["trainer"] = trainer
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "profile.json"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_profile_binds_fingerprint_and_exposes_trainer_args(self) -> None:
+        profile = self._profile()
+        self.assertEqual(profile["network_id"], "multi_entry_exit")
+        self.assertEqual(profile["canonical_path"], "networks/multi_entry_exit_highway.xml")
+        self.assertEqual(profile["edges"], [1, 2])
+        self.assertEqual(profile["timing"]["throughput_edge"], 4)
+        args = pc.trainer_cli_args(profile)
+        self.assertEqual(args[args.index("--edges"):args.index("--edges") + 3], ["--edges", "1", "2"])
+        self.assertIn("--ramp_extension_lane", args)
+
+    def test_profile_rejects_unknown_road_and_lane(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown roads"):
+            pc.load_network_profile(self._variant(edges=[99]))
+        with self.assertRaisesRegex(ValueError, "ramp_extension_lane"):
+            pc.load_network_profile(self._variant(ramp_extension_lane=9))
+        with self.assertRaisesRegex(ValueError, "mainline_lanes"):
+            pc.load_network_profile(self._variant(mainline_lanes=[1, 2, 3, 4]))
+
+    def test_profile_rejects_wrong_fingerprint(self) -> None:
+        data = json.loads((pc.repo_root() / self.PROFILE).read_text(encoding="utf-8"))
+        data["sha256_file"] = "0" * 64
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "profile.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "sha256_file"):
+            pc.load_network_profile(path)
+
+    def test_plan_with_network_uses_profile_timing(self) -> None:
+        plan = pc.normalize_plan({
+            "schema_version": 1, "experiment_id": "net-profile", "template": "highM",
+            "engine": "rust", "demands": [100], "seeds": ["default"], "demand_seed": "7",
+            "speeds": [108], "network": self.PROFILE,
+        })
+        self.assertEqual(plan["network"], self.PROFILE)
+        self.assertEqual(plan["timing"]["throughput_edge"], 4)
+        self.assertTrue(plan["net_path"].endswith("multi_entry_exit_highway.xml"))
+        tasks = pc.plan_tasks(plan, dir_style="sweep")
+        self.assertEqual([t["network"] for t in tasks], [self.PROFILE])
+        # 归一化结果再归一化必须幂等，否则 sweep 的第二次 load_plan 会炸。
+        self.assertEqual(pc.normalize_plan(plan), plan)
+
+    def test_plan_rejects_conflicting_net_path(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must not both be set"):
+            pc.normalize_plan({
+                "schema_version": 1, "experiment_id": "net-conflict", "template": "highM",
+                "engine": "rust", "demands": [100], "seeds": ["default"], "demand_seed": "7",
+                "speeds": [108], "network": self.PROFILE,
+                "net_path": str(pc.repo_root() / "networks" / "highM.xml"),
+            })
+
+    def test_highm_plan_keeps_frozen_timing_without_network(self) -> None:
+        plan = pc.normalize_plan({
+            "schema_version": 1, "experiment_id": "highm-default", "template": "highM",
+            "engine": "rust", "demands": [100], "seeds": ["default"], "demand_seed": "7",
+            "speeds": [108],
+        })
+        self.assertNotIn("network", plan)
+        self.assertNotIn("net_path", plan)
+        self.assertEqual(plan["timing"], pc.default_timing())

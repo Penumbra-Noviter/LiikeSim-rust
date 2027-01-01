@@ -225,6 +225,12 @@ def plan_tasks(plan: dict) -> list[dict]:
     return tasks
 
 
+def task_profile(task: dict) -> dict | None:
+    """按任务携带的 profile 路径加载路网口径；没有则走 highM 冻结默认。"""
+    name = task.get("network")
+    return pc.load_network_profile(pc.repo_root() / name) if name else None
+
+
 # ---------------------------------------------------------------------------
 # Validation and effective values
 # ---------------------------------------------------------------------------
@@ -274,7 +280,8 @@ def _task_record(
     build: dict,
 ) -> dict:
     net = out / task.get("net_file", f"d{task['demand_pct']}.xml")
-    timing = pc.default_timing()
+    profile = task_profile(task)
+    timing = profile["timing"] if profile else pc.default_timing()
     config = dict(
         net=str(net), net_sha256=_hash(net),
         demand_pct=task["demand_pct"], speed_kmh=task["speed_kmh"],
@@ -329,14 +336,17 @@ def _run_task(
     try:
         env = clean_env()
         env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONUTF8="1")
-        timing = pc.default_timing()
+        profile = task_profile(task)
+        timing = profile["timing"] if profile else pc.default_timing()
         server = [str(args.exe), "serve", "--net", str(net), "--port", str(port),
                   "--dt", str(timing["time_step"])]
         client = [str(args.python), "-u", str(args.trainer), "--mode", "fixed", "--net", str(net),
-                  *pc.timing_cli_args(), "--simulator_dir", str(args.simulator_dir),
+                  *pc.timing_cli_args(timing), "--simulator_dir", str(args.simulator_dir),
                   "--socket_port", str(port), "--fixed_speed_limit", str(speed),
                   "--device", "cpu", "--seed", str(record["config"]["client_seed"]),
                   "--max_episode", "1", "--output", str(folder)]
+        if profile is not None:
+            client += pc.trainer_cli_args(profile)
         meta = dict(
             demand_seed=record["config"]["demand_seed"],
             client_seed=record["config"]["client_seed"],

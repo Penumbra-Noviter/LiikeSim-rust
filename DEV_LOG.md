@@ -2,6 +2,17 @@
 
 > 批次 365 及以前已滚入 [devlog/2027-01-batches365-347.md](devlog/2027-01-batches365-347.md)；索引见 [devlog/INDEX.md](devlog/INDEX.md)。
 
+## 批次 367（2027-01-01）—— 路网口径 profile：非 highM 路网进入实验管线（T-1299）
+
+来源：用户要求「让本项目适配其它路网的实验仿真」。转译为：把实验管线对路网假设的硬编码提升为显式 profile，让计划、驱动/观测、分析、验收四面由 profile 驱动。前一轮 T-1298 的 C 段判否（`rsu_collector.py:111` 报「通信观测道路不存在」）是起点。
+
+- **调研结论**：训练程序早已参数化，九项路网口径全部是 CLI 参数（`--rsu_id`、`--edges`、`--mainline_lanes`、`--target`、`--ramp_edge`、`--ramp_extension_edge`、`--ramp_extension_lane`、`--downstream_edge`、`--throughput_edge`），默认值全是 highM。缺口在本仓 `sweep.py` 只传 `--throughput_edge`，其余靠训练程序默认值；`plan_contract` 又把 timing 冻结成 highM 一组常量。
+- **结构约束（实测）**：训练程序 `common/arguments.py:185-189` 要求五区域互不重叠且 `ramp_extension_edge ∈ edges`、`ramp_extension_lane ∉ mainline_lanes`。`ramp_merging` 只有 4 条路（主线 1、合流 2、出口 3、匝道 4），主线与合流段是同一条，映射不出互斥的 `edges/target/ramp/downstream`，实跑在 argparse 阶段 exit 2（「奖励路段不能重复」）。首样本因此改用 `multi_entry_exit_highway`（6 条路，主线入口 1 + 匝道入口 5 → 合流前 2 → 合流后 3 → 出口 4/6），与 highM 同构。
+- **实现**：新增 `benchmarks/vsl/networks/<id>.json` 口径 profile（schema v1）：绑定路网 `canonical_path`/`bytes`/`sha256_file`，`topology` 四角色（`mainline`/`ramp`/`merge`/`downstream`），`trainer` 九项观测参数，`timing` 为 per-network 冻结时序（键集与正式时序相同、`fixed` 必须为 true）。`plan_contract` 新增 `load_network_profile`/`trainer_cli_args`/`repo_root`/`validate_profile_timing`，`normalize_plan` 接受 `network` 并把 profile 的 `timing` 与 `canonical_path` 注入计划；`sweep.py` 按任务携带的 profile 生成训练程序命令行。指纹、未知道路、车道越界、角色缺失都在装载期拒绝。
+- **实测（`multi_entry_exit`）**：`sweep.py --plan`（`demands=[100]`、108 km/h、重复 1）→ 任务 `status=done`，仿真到 3600 s，114 窗（`windows.jsonl` 115 行含表头），`mean_reward=0.1167`，回合耗时 14.7 s。`--edges 1 2 --target 3 --ramp_edge 5 --ramp_extension_edge 2 --ramp_extension_lane 3 --downstream_edge 4 --throughput_edge 4` 全部由 profile 派生。证据 `.scratch/t1299/mee/`。
+- **回归**：`tests/test_plan_contract.py` 新增 6 条（指纹绑定、未知道路/车道拒绝、错误指纹、profile 计划归一化与幂等、`network` 与 `net_path` 冲突、无 profile 时 highM 冻结时序不变），`test_plan_contract.py` + `test_vsl_sweep.py` 25 passed。highM 默认路径无 `network`/`net_path` 键，`timing` 与 `plan_defaults.json` 逐字段相同。
+- **未改**：训练程序（仓外，零改动）、仿真核、协议、`LS_*`、G1。`cross_engine.py` 仍拒绝 `net_path`（自选路网暂不能跨引擎对拍）；非 highM 仍无轨迹验收带；`analyze.py` 的 114 窗判据与时序绑定，本样本仍是 114 窗因而成立，但 `max_sim_time` 改变时需同步。
+
 ## 批次 366 预研（2027-01-01）—— T-1298 自选路网可行性（已结）
 
 目标：用原版 Java GUI 画/另存一张路网，作为「编辑器产物能否被 Rust 完整读入」的样本。结论是**自动化路径不可行，必须人工产出样本**；B 段（需求倍率）已实测通过。
