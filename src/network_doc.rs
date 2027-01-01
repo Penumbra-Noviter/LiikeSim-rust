@@ -180,6 +180,11 @@ impl NetworkDoc {
                 "路网含 XML 1.0 不允许的字符（{location}）；该节点在编辑器内不可修改，请修复源文件后重新打开"
             ));
         }
+        if let Some(location) = unrepresentable_comment_location(&root) {
+            return Err(format!(
+                "路网注释无法写回（{location}）；该节点在编辑器内不可修改，请修复源文件后重新打开"
+            ));
+        }
         Ok(Self { root, wrapped })
     }
 
@@ -660,6 +665,32 @@ fn illegal_non_editable_char_location(element: &XmlElement) -> Option<String> {
     None
 }
 
+/// 在整棵子树里找第一处**写不回去的注释**（含 `--` 或以 `-` 结尾）。
+///
+/// XML 1.0 不允许注释里出现 `--`、也不允许注释以 `-` 结尾，写侧守卫
+/// （[`illegal_xml_structure_location`]）必然拒绝；而注释在编辑器里没有修改入口 ⇒
+/// 读侧就拒，否则用户「能打开、怎么改都存不了」（F1，R3 性质见
+/// `tests/network_doc_fixed_point.rs`）。
+fn unrepresentable_comment_location(element: &XmlElement) -> Option<String> {
+    for node in &element.children {
+        match node {
+            XmlNode::Element(child) => {
+                if let Some(location) = unrepresentable_comment_location(child) {
+                    return Some(location);
+                }
+            }
+            XmlNode::Comment(text) if text.contains("--") => {
+                return Some(format!("<{}> 注释含 `--`", element.name));
+            }
+            XmlNode::Comment(text) if text.ends_with('-') => {
+                return Some(format!("<{}> 注释以 `-` 结尾", element.name));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// 在整棵子树里找第一处非法字符的位置（人读串，含元素与属性/节点类别），无则 `None`。
 ///
 /// 覆盖元素名、属性名、属性值、文本、CDATA 与注释——**渲染层不会转义这些字符**
@@ -818,6 +849,33 @@ mod tests {
                 err.contains(kind),
                 "{label} 错误串应点名节点类别 {kind}: {err}"
             );
+        }
+    }
+
+    /// 注释里的 `--` 与结尾 `-` 在 XML 1.0 里不合法 ⇒ 写侧守卫必拒；注释又没有修改入口，
+    /// 所以必须在**读侧**就拒（F1：否则「能打开、怎么改都存不了」）。错误串点名元素。
+    #[test]
+    fn parse_rejects_comments_that_cannot_be_written_back() {
+        for (label, xml, needle) in [
+            ("double dash", "<root><!-- a -- b --></root>", "`--`"),
+            ("ends with dash", "<root><!-- a ---></root>", "结尾"),
+            ("nested", "<root><a><!-- x -- y --></a></root>", "<a>"),
+        ] {
+            let err = NetworkDoc::from_text(xml)
+                .expect_err(&format!("{label} 应被读侧拒绝"));
+            assert!(
+                err.contains("注释") && err.contains(needle),
+                "{label} 错误串应点名注释与原因 {needle}: {err}"
+            );
+        }
+        // 正例：单个连字符、结尾是空格/文字的注释照常可读可存。
+        for ok in [
+            "<root><!-- a - b --></root>",
+            "<root><!-- a - --></root>",
+            "<root><!--tail--></root>",
+        ] {
+            let doc = NetworkDoc::from_text(ok).expect("合法注释必须可读");
+            doc.encode();
         }
     }
 

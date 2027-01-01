@@ -13,15 +13,17 @@
 //! - **R3 接受即可保存**：`from_text(t)` 成功且不含「可编辑属性里被刻意宽容的 C0 控制字符」
 //!   ⇒ `save_to` 成功。被接受的输入若保存失败 = 死锁。
 //!
-//! 当前状态：R1/R2 全绿（2548 例生成文档 + 30 例对抗样例）；**R3 在对抗样例上红**，
-//! 见 `savability_adversarial_is_red_on_known_finding`（`#[ignore]`，不进默认 `cargo test`
-//! 门禁）。该失败即 F1：注释含 `--` 的路网读侧接受、写侧永远拒绝，编辑器无法修复。
+//! 当前状态：R1/R2/R3 全绿（2548 例生成文档 + 31 例对抗样例，无 `#[ignore]`）。
+//! 历史上的 F1（注释含 `--` 或以 `-` 结尾：读侧接受、写侧永远拒绝，编辑器无法修复）已在
+//! 批次 372 / T-1314 修复——写侧守卫补上了配对的**读侧拒绝**
+//! （`src/network_doc.rs` 的 `unrepresentable_comment_location`），所以这类输入现在连读都失败，
+//! 不再落进 R3 的范围。
 //!
 //! 边界（诚实声明）：验证的是**有限文法内的全部组合**，不是全部 XML；R3 的 C0 豁免是模块
 //! 自己的既有取舍（属性值可在表格里改），不是本检查放宽的；`from_text` 拒绝的输入不在范围。
 //!
-//! 跑法（默认两态都跑）：
-//! `cargo test --release --test network_doc_fixed_point -- --include-ignored --nocapture`
+//! 跑法：
+//! `cargo test --release --test network_doc_fixed_point -- --nocapture`
 
 use liikesim_rs::network_doc::NetworkDoc;
 
@@ -266,14 +268,10 @@ fn adversarial_documents_keep_the_read_write_fixed_point() {
     assert_group("adversarial", &adversarial_cases(), check_stability, 10);
 }
 
-/// **已知发现 F1（`#[ignore]`：不进默认 `cargo test` 门禁）**：
-/// 注释含 `--`（或结尾 `-`）的路网读侧接受、写侧永远拒绝。注释在编辑器里没有修改入口
-/// ⇒ 用户能打开、怎么改都存不了 —— 正是 ADR-21 / TD-250「读侧分层」要消灭的死锁，
-/// 结构面守卫（TD-254 / `ff3c02a`）只加在写侧，没有配对的读侧拒绝。
-///
-/// 跑：`cargo test --release --test network_doc_fixed_point -- --ignored --nocapture`
+/// R3 的对抗样例面。历史 F1（注释含 `--` / 结尾 `-`：读侧接受、写侧永远拒绝）曾靠
+/// `#[ignore]` 挂着；批次 372 / T-1314 补上读侧拒绝后，这两例在读侧就失败，本性质转绿，
+/// 因此它是常规回归的一部分。
 #[test]
-#[ignore = "已知发现 F1：注释含 `--` 读侧接受、写侧拒绝（能打开永远存不了）"]
-fn savability_adversarial_is_red_on_known_finding() {
+fn adversarial_documents_are_always_savable() {
     assert_group("adversarial", &adversarial_cases(), check_savable, 10);
 }
