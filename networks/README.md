@@ -60,6 +60,8 @@ python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
 2. **必须生成 `<carRoutes>`**。本实现对不在 `edge_order` 主链上的路段按「连接器最小边号」前进（`src/sim/routing.rs` `route_for`），真实互通会走错岔：实测 3 车道主线的车全挤进排在连接器表第一位的单车道匝道，3 车道主线一辆没进。有 `carRoute` 时才走 `route_between` 的 BFS 最短路，所以转换器为每条入口声明一个可达最远的终点。
 3. **双向用两条独立 `<route>` 表达**。`direction` 属性本实现不消费（`src/network.rs` 无引用），原版示例网用它表示四个方位。同一条 way 的正反向在路口**不互连**，否则车会掉头。
 
+`maxspeed` 认 `50` 与 `50 mph` 两种写法（mph 按 1.609344 换算），未知单位回退类型默认值而不猜。路网每条路段都有入边时（纯环状取数，或 bbox 把网围成闭环）没有入口，转换器直接报错退出，不会产出 0 需求的路网。
+
 边界：不转信号配时（SUMO `tlLogic` 的相位串与本格式两字状态未对齐）、不转行人与自行车、不做车道级的 `lanes:forward`/`turn:lanes`。转换产物不带 RSU 与数据采集点，`--max-entries` 默认只给前两条入口配需求（真实路网入口常有几十条，全配会需求爆炸）。两份 golden 样本取自 OpenStreetMap（ODbL），坐标用局部等距圆柱投影成米，1 km 量级误差可忽略。
 
 ## 训练口径 profile 与结构约束

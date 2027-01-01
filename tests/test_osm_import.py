@@ -173,3 +173,51 @@ class TestGoldenSamples(TestCase):
                     src.name.removesuffix("_rev") == dst.name.removesuffix("_rev")
                     and src.name.endswith("_rev") != dst.name.endswith("_rev"),
                     f"{name}: {src.name} → {dst.name} 是掉头")
+
+
+class TestReviewFixes(TestCase):
+    """批次 371 独立复核（T-1312）暴露的四条静默失败。"""
+
+    RING = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="r1" lat="40.0000" lon="116.0000"/>
+  <node id="r2" lat="40.0010" lon="116.0000"/>
+  <node id="r3" lat="40.0010" lon="116.0010"/>
+  <way id="w_ring">
+    <nd ref="r1"/><nd ref="r2"/><nd ref="r3"/><nd ref="r1"/>
+    <tag k="highway" v="primary"/>
+  </way>
+</osm>
+"""
+
+    def test_ring_without_source_raises(self):
+        """每条路段都有入边时没有入口，必须显式失败而不是产出 0 需求的路网。"""
+        with self.assertRaises(ValueError):
+            _convert(self.RING)
+
+    def test_maxspeed_mph_is_converted(self):
+        text = SYNTHETIC.replace('<tag k="maxspeed" v="60"/>',
+                                 '<tag k="maxspeed" v="50 mph"/>')
+        main = next(r for r in _convert(text).roads if r.name == "w_main")
+        self.assertAlmostEqual(main.lane_speeds[0], 50 * 1.609344 / 3.6, places=4)
+
+    def test_maxspeed_unknown_unit_falls_back(self):
+        text = SYNTHETIC.replace('<tag k="maxspeed" v="60"/>',
+                                 '<tag k="maxspeed" v="50 knots"/>')
+        main = next(r for r in _convert(text).roads if r.name == "w_main")
+        self.assertAlmostEqual(main.lane_speeds[0], oi.DEFAULT_KMH["primary"] / 3.6, places=4)
+
+    def test_oneway_aliases_stay_one_way(self):
+        for alias in ("1", "true", "TRUE"):
+            text = SYNTHETIC.replace('<tag k="oneway" v="yes"/>',
+                                     f'<tag k="oneway" v="{alias}"/>')
+            names = {r.name for r in _convert(text).roads}
+            self.assertIn("w_ramp", names, f"oneway={alias} 应保留路段")
+            self.assertNotIn("w_ramp_rev", names, f"oneway={alias} 不该产生幻影反向路段")
+
+    def test_oneway_reverse_alias(self):
+        text = SYNTHETIC.replace('<tag k="oneway" v="yes"/>',
+                                 '<tag k="oneway" v="reverse"/>')
+        names = {r.name for r in _convert(text).roads}
+        self.assertIn("w_ramp_rev", names, "oneway=reverse 应产生反向路段")
+        self.assertNotIn("w_ramp", names, "oneway=reverse 不应保留正向路段")

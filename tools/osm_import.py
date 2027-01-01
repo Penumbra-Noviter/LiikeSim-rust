@@ -10,7 +10,7 @@
    ``DEFAULT_KMH`` 补。
 3. **生成 OD 路由**。本实现对不在主链上的路段按「连接器最小边号」前进
    （``src/sim/routing.rs`` ``route_for``），真实互通会走错岔；有 ``<carRoutes>`` 时才用
-   ``route_between`` 的 BFS 最短路。见 ``docs`` 里的批次 371 记录。
+   ``route_between`` 的 BFS 最短路。见 ``DEV_LOG.md`` 的批次 371 记录。
 
 双向：``oneway=yes`` 生成一条路段，``oneway=-1`` 生成一条反向路段，其余（含未标注，除
 ``IMPLIED_ONEWAY`` 里的类型）生成正反两条。同一条 way 的正反向在路口**不互连**，否则车会掉头。
@@ -51,6 +51,15 @@ DEFAULT_KMH: dict[str, float] = {
 #: OSM 惯例隐含单行的类型；显式 ``oneway=no`` 可以推翻。
 IMPLIED_ONEWAY = frozenset({"motorway", "motorway_link"})
 
+#: ``oneway`` 的同义写法（OSM 里 ``yes``/``1``/``true`` 等价、``-1``/``reverse`` 等价）。
+_ONEWAY_FORWARD = frozenset({"yes", "1", "true"})
+_ONEWAY_REVERSE = frozenset({"-1", "reverse"})
+
+#: ``maxspeed`` 单位到 km/h 的换算；不在此表的单位一律回退类型默认值。
+_SPEED_UNIT_FACTORS: dict[str, float] = {
+    "": 1.0, "km/h": 1.0, "kmh": 1.0, "kph": 1.0, "mph": 1.609344,
+}
+
 #: 一条纬度对应的大致米数，用于局部等距圆柱投影。
 _METERS_PER_DEGREE = 111320.0
 
@@ -68,11 +77,16 @@ class Way:
         return self.tags.get("highway", "")
 
     def directions(self) -> tuple[tuple[bool, tuple[str, ...]], ...]:
-        """返回 ``(是否反向, 节点序列)`` 列表，按本 way 的单行语义展开。"""
-        oneway = self.tags.get("oneway")
-        if oneway == "yes" or (oneway is None and self.highway in IMPLIED_ONEWAY):
+        """返回 ``(是否反向, 节点序列)`` 列表，按本 way 的单行语义展开。
+
+        OSM 里 ``yes``/``1``/``true`` 同义、``-1``/``reverse`` 同义；只认 ``yes`` 会把
+        ``oneway=1`` 的路展开成正反两条，其中反向那条是幻影路段，还会在入口判定里拿到
+        一条 ``<carInput>``。
+        """
+        oneway = (self.tags.get("oneway") or "").strip().lower()
+        if oneway in _ONEWAY_FORWARD or (not oneway and self.highway in IMPLIED_ONEWAY):
             return ((False, self.nds),)
-        if oneway == "-1":
+        if oneway in _ONEWAY_REVERSE:
             return ((True, tuple(reversed(self.nds))),)
         return ((False, self.nds), (True, tuple(reversed(self.nds))))
 
@@ -106,16 +120,28 @@ def project(nodes: dict[str, tuple[float, float]]) -> dict[str, tuple[float, flo
 
 
 def maxspeed_kmh(tags: dict[str, str], highway: str) -> float:
-    """解析 ``maxspeed``；``none``/``walk``/非数字一律回退类型默认值。"""
+    """解析 ``maxspeed``，返回 km/h。
+
+    认形如 ``50`` 与 ``50 mph`` 的写法；``none``/``walk``/非数字/未知单位一律回退类型
+    默认值。**未知单位不猜**：``50 knots`` 回退默认而不是当 km/h，因为静默按错单位换算
+    比用保守默认值更糟（mph 按 km/h 解会偏低 38%）。
+    """
     raw = (tags.get("maxspeed") or "").strip().lower()
     if raw == "walk":
         return 5.0
-    head = raw.split()[0] if raw else ""
+    parts = raw.split()
+    if not parts:
+        return DEFAULT_KMH.get(highway, 60.0)
     try:
-        value = float(head)
+        value = float(parts[0])
     except ValueError:
         return DEFAULT_KMH.get(highway, 60.0)
-    return value if value > 0 else DEFAULT_KMH.get(highway, 60.0)
+    if value <= 0:
+        return DEFAULT_KMH.get(highway, 60.0)
+    factor = _SPEED_UNIT_FACTORS.get(parts[1] if len(parts) > 1 else "")
+    if factor is None:
+        return DEFAULT_KMH.get(highway, 60.0)
+    return value * factor
 
 
 def lanes_for(tags: dict[str, str], highway: str, *, bidirectional: bool) -> int:
@@ -240,6 +266,11 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
     # 节点」判定，两个方向会互相构成入边，入口全被判掉、OD 路由为空。
     has_incoming = {item.to_road for item in connectors}
     entries = [road for road in roads if road.road_no not in has_incoming]
+    if not entries:
+        raise ValueError(
+            f"{osm_path} 没有入口路段：每条路段都至少有一条入边，典型是纯环状路网"
+            f"（或取数范围把整个网围成了闭环）。扩大 bbox、换个取数范围，"
+            f"或在转换后手工补 <carInput>。")
     chosen = entries[:max_entries]
     demands = tuple(
         Demand(road=road.road_no, node=road.up_node, volume=volume, start=start, end=end)
