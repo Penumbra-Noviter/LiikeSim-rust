@@ -2,6 +2,20 @@
 
 > 批次 365 及以前已滚入 [devlog/2027-01-batches365-347.md](devlog/2027-01-batches365-347.md)；索引见 [devlog/INDEX.md](devlog/INDEX.md)。
 
+## 批次 370（2027-01-01）—— 更多路网进得了仿真与实验（T-1302–T-1309）
+
+来源：用户问「想和原版一样支持更多路网还能做哪些努力」，批准按下述顺序执行到完成。八票分三层：路网资产、实验接线、外部导入。
+
+- **T-1302 原版示例网入库**（d33daf0）：原版 jar 的 `BOOT-INF/classes/xml/` 有五份示例网，四份是旧版几何格式（明文 + `geom="x1,y1,x2,y2"`），本实现按 `;` 分点只剩一个点，一律判「折线点数不足 2」丢弃。新增 `tools/import_orig_examples.py` 把 4 数字扁平 geom 还原成两个 z=0 的 3D 点并包装入库，只处理 4 数字形态、其它数字个数直接报错。入库五张（`orig_two_lane_cross` / `orig_three_lane_cross` / `orig_three_lane_t` / `orig_trunk_demo_a` / `orig_trunk_demo_b`），补上路口与干线两类拓扑，两个干线示例各带一段 `trunkLine`。核对：diag 装载 8/8/6/16/12 路段；`model_validation.py` 新增五场景双跑哈希一致（38 辆 / 189 辆，max_speed 33.33）；GUI 真窗口打开 `orig_two_lane_cross` PASS（60.4 fps）；新增 Rust 测试遍历 networks/ 全 14 张做「读入 → 写出 → 再读入」幂等。
+- **T-1303 研究包补清单**（e0e6bff）：`package_research.py` 不带 `benchmarks/vsl/networks/*.json`，包内 `plan.network` 装载即拒。补两份 profile、五张示例网与三个新工具；新增护栏测试「profile 与其 `canonical_path` 同包」。
+- **T-1304 GUI 接 profile**（2ebea26）：`ExperimentConfig` 加 `network_profile`，非空时计划写 `network` 键（绝对路径），与 `net_path`/场景互斥并在 GUI 侧提前拒绝；进入场景模式清空。面板加「口径 profile」输入框。
+- **T-1305 场景目录解除 highM 硬编码**（a4f0ce0，ADR-55）：`network` 改为仓库相对路径或纯标识符并原值回写；`scaled_net` 加可选 `volumes`（缺省 `HIGHM_VOLUMES` 保持既有契约），`scenario_net` 从 source 自身读基线，条数不匹配明确报错、不做 zip 截断；GUI `ScenarioCatalog` 加 `network` 字段并在非 highM 目录提示基线口径。
+- **T-1306 观察器与台账时序参数化**（313e3b8）：`vsl_observe` 加 `--rsu-id/--exit-edge/--warm/--period/--ticks`，默认值与旧常量逐字段相同，默认输出与旧二进制逐字节一致；`analyze.py` 从 `manifest.plan` 读冻结时序与 profile 的 `rsu_id` 并显式传参，`_valid_replay` 的 114 改为派生；`run_contract` 抽出 `expected_run_shape(timing)`，`validate_run_folder` 的 36000/115/114/180+30i/300 全部改为派生。
+- **T-1307 GUI 新建空路网与体检**（de2c78e）：新增 `gui/src/net_checkup.rs`（空白模板单路段 2 车道、`check_network` 四项体检、对话框），写盘拒绝覆盖，创建后自动体检并切到新路网。
+- **T-1308 profile 生成向导**（e581c5d）：`tools/profile_wizard.py` 用 `--topology road:role:lanes[:accel=N]` 生成 profile，按训练程序口径前移三条互斥校验，写盘前用 `load_network_profile` 自检；`multi_entry_exit` 黄金回放与入库文件语义一致，`--refresh`/`--check` 支持指纹同步与核对。
+- **T-1309 SUMO 窄转换器**（dd5002b）：`tools/sumo_net_import.py` 把 SUMO net.xml 的 edge/lane/junction/connection 转本格式，跳过 id 含 `:` 的内部边，无 incoming connection 的边各生成一条 `carInput`；fixture 转换后 diag 装载 2 路段 2 连接器 1 需求，traj_diag 60 s 产出 13 辆车、875 行轨迹。
+- **边界**：五张示例网无 RSU 与采集点，不进训练驱动；`ramp_merging`、`bottleneck_lane_highway` 与两张信号网仍不能进训练（五段约束）；非 highM 仍无轨迹验收带；SUMO 转换器不转信号配时与行人；`cross_engine.py` 与 `compare_engines.py` 保持 highM 专用，新网走 `benchmarks/experiments/cli`。
+
 ## 批次 369（2027-01-01）—— GUI 发行包启动不再弹控制台黑窗（T-1301）
 
 来源：用户反馈 GUI 版发行包启动后弹黑色控制台窗口。

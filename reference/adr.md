@@ -1,7 +1,35 @@
-# 决策记录（ADR-40–ADR-54）（`PROJECT_REFERENCE.md` §6 分卷）
+# 决策记录（ADR-40–ADR-55）（`PROJECT_REFERENCE.md` §6 分卷）
 
 > 2026-12-30 分卷：原第三卷（ADR-25–ADR-51）接近 100 KB 硬顶，ADR-25–ADR-39 已逐字迁入 [adr-25-39.md](adr-25-39.md)；本卷收录 ADR-40 起的决策，编号与标题不变。
 > [第一卷](adr-1-12.md) 收录 ADR-1 至 ADR-12，[第二卷](adr-13-24.md) 收录 ADR-13 至 ADR-24。
+
+<a id="adr-55"></a>
+
+### ADR-55：场景目录的 `network` 字段与六段需求契约（2027-01-01，T-1305）
+
+> **状态**　已实施。
+
+**背景**　场景目录（`benchmarks/vsl/scenarios/catalog.json`）的 `network` 字段必须是 `"highM"`：`scenario_library.py` 与 `gui/src/scenario.rs` 各两处硬拒，保存时还重写回 `highM`。场景本身的语义是「两条入口 × 三个时段」六条 `carInput` 的百分比，与 highM 的六个需求输入一一对应；换成别的网就没有表达方式，`scaled_net` 也硬校验 `HIGHM_VOLUMES`。
+
+**最终选择**
+
+- `network` 是本仓相对路径（`networks/<id>.xml`）或纯标识符；纯标识符按旧口径映射到 `networks/<id>.xml`。保存回写原值，不再重写成 `highM`。
+- 场景语义固定为六段：`mainline_pct` 与 `ramp_pct` 各三个时段，对应路网文档顺序的前三条与后三条 `carInput`。角色分组（哪三条属主线、哪三条属匝道）由调用方按 profiling 时的顺序决定，本契约不推断拓扑。
+- `scaled_net(source, pcts, volumes=None)`：`volumes` 是期望基线，缺省沿用 `HIGHM_VOLUMES`，保持既有调用契约；`scenario_net` 改为从 `source` 自身读基线。
+- 条数不匹配时报错并指引改用 `net_path` 加需求倍率，不做 `zip` 静默截断。
+
+**理由**　把「场景只能跑 highM」换成「场景可跑任何六段网」，代价是显式声明基线来源，收益是非 highM 网能复用既有场景工作流（需求曲线、分段核对、计划生成）。首样本 `orig_trunk_demo_a`（原版示例干线一，六条 `carInput`）。
+
+**边界**
+
+- 不新增 `LS_*`；不改 socket 协议、仿真核、默认标定或 G1。
+- 场景与 `net_path` 仍互斥；`plan.scenario.network` 只在场景模式下生效。
+- GUI 场景编辑器画布基线固定按 highM 六卷值展示，非 highM 目录在面板顶部明示「绝对流量仅作参考」，需要按实际基线编辑请走实验面板的「当前地图」。
+- 两入口三时段之外的拓扑（单入口、三入口以上）不在本契约内，需另立 ADR。
+
+**验收**　生成期与装载期同口径：`plan_contract.normalize_scenario` 允许可选 `network` 并拒绝绝对路径与 `..`；`scenario_library` 把 `network` 传播进每个场景并纳入去重键；`sweep.scenario_net` 用网自身基线逐段缩放。测试覆盖非 highM catalog、按自身基线缩放、100% 逐条不变、两入口网被拒并给出方向；GUI 覆盖非 highM 目录 round-trip 与空/越界 `network` 拒绝。
+
+**证伪面**　若同一场景在非 highM 网上按 highM 基线缩放、100% 改变字节、条数不匹配被静默接受，或保存把非 highM 目录改写成 highM，票据失败。
 
 <a id="adr-54"></a>
 

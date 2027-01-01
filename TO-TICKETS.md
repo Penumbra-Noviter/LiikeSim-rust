@@ -12,14 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1302 | 原版 jar 五张示例路网入库与核对（旧格式 geom 转换工具 + 全路网不动点测试） | 🔄 进行中 | 用户批准的对齐路线第 1 条（2027-01-01） | 路网资产 |
-| T-1303 | 研究包补齐两份路网 profile 与原版示例网清单，加同包护栏测试 | 🔄 进行中 | 对齐路线第 2 条 | 发行/打包 |
-| T-1304 | GUI 实验面板发 `network` 键并接 profile 选择（profile seam 在 GUI 不可达） | 📝 已录入 | 对齐路线第 3 条 | GUI/实验 |
-| T-1305 | 场景目录解除 `network` 硬编码（`scenario_library.py` 与 `gui/src/scenario.rs` 各两处） | 📝 已录入 | 对齐路线第 4 条 | GUI/实验 |
-| T-1306 | 观察器 RSU/出口/时序参数化，`run_contract`/`analyze` 用上已有 `timing` | 📝 已录入 | 对齐路线第 5 条 | 实验管线 |
-| T-1307 | GUI 新建空路网模板与装载体检 | 📝 已录入 | 对齐路线第 6 条 | GUI/编辑器 |
-| T-1308 | 路网口径 profile 生成向导（四角色互斥校验） | 📝 已录入 | 对齐路线第 7 条 | 实验管线 |
-| T-1309 | SUMO net.xml 到本格式窄转换器与 fixture 验证 | 📝 已录入 | 对齐路线第 8 条 | 路网资产 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -31,6 +23,14 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 370 | T-1309 | SUMO net.xml 窄转换器与 fixture（内部边跳过、入口自动生成 carInput） | dd5002b |
+| 370 | T-1308 | 路网口径 profile 生成向导（四角色与训练程序互斥校验前移） | e581c5d |
+| 370 | T-1307 | GUI 新建空白路网与装载体检（拒绝覆盖，创建后自动体检并切网） | de2c78e |
+| 370 | T-1306 | 观察器与运行台账时序参数化（默认输出逐字节不变） | 313e3b8 |
+| 370 | T-1305 | 场景目录解除 highM 硬编码（ADR-55，六段需求契约） | a4f0ce0 |
+| 370 | T-1304 | GUI 实验面板发 `network` 键并接 profile 输入 | 2ebea26 |
+| 370 | T-1303 | 研究包补齐两份 profile、五张原版示例网与三个工具 | e0e6bff |
+| 370 | T-1302 | 原版 jar 五张示例路网入库与四项核对 | d33daf0 |
 | 369 | T-1301 | GUI 发行包启动不再弹控制台黑窗（release 切 GUI 子系统；打包横幅改管道捕获） | 7e98a76 |
 | 368 | T-1300 | `consecutive_merge_diverge` 口径 profile；`required_client_config` 拆纯函数，校验层接受 profile 时序与 RSU；实跑 done/114 窗 | fd23a2d |
 | 367 | T-1299 | 路网口径 profile：`benchmarks/vsl/networks/<id>.json` + `plan_contract`/`sweep` 接入；首样本 `multi_entry_exit` 实跑 done/114 窗，highM 默认零变化 | 6c0e673 |
