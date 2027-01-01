@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""verify_move —— 可复用的「纯搬移逐字节」验证器（/retro #3，2026-12-18）。
+"""verify_move —— 可复用的「纯搬移逐字节」验证器。
 
-动机：批次 125/126 每票都手写一次性脚本核对「被搬的函数体一字未变」（本轮 3 个，Neat 已删）。
+动机：纯搬移时每票都手写一次性脚本核对「被搬的函数体一字未变」，无法复用。
 本工具把同一判定收成一条命令，评审可直接复用：
 
     python tools/verify_move.py --base <rev> --fn <name> --to <file> [--rev HEAD] [--from <file>]

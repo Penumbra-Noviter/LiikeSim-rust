@@ -1,6 +1,6 @@
 """核实原版 `isTransfer` 语义：它是「入口 transfer」还是「出口连接器 transfer」。
 
-背景（2026-11-25 踩过的坑）：原版 socket 轨迹里 `is_transfer=1` 的行，`position`
+背景（易错点）：原版 socket 轨迹里 `is_transfer=1` 的行，`position`
 是 **connector 相对里程**（0..conn_len），而 `edge/lane` 仍指向上游路段。
 如果不区分这一点，会把「已经在连接器上、正要离开该路段的车」误判成
 「还在入口附近、挡住入口的车」，从而得出「原版入口永远有车却仍能注入」的反向结论。

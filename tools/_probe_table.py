@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""_probe_table.py —— 只读诊断探针共用的表格 / 行解析 / 格式化 helper（TD-212 / T-137A）。
+"""_probe_table.py —— 只读诊断探针共用的表格 / 行解析 / 格式化 helper（T-137A）。
 
-为什么需要这个模块（TD-212，架构审查 2026-12-19 候选 #2，弱强度）
+为什么需要这个模块
 ----------------------------------------------------------------------------------------
 `edge_speed_probe.py` / `merge_capacity_probe.py` / `ramp_capacity_probe.py` 三个只读探针
 各自复制了 `_fmt` / `_pct` / `_q` / `_share` / `_split_row` / `_split_arg` / `_header`

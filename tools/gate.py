@@ -578,7 +578,7 @@ def _g1(root: Path, tmp: Path, verbose: bool, expect_sha: str, expect_bytes: int
 def _proto_smoke(root: Path, tmp: Path, verbose: bool) -> Verdict:
     """`proto_smoke` 段（日志与结果目录都指临时目录：不碰 `runs/`、不碰 `C:\\simfiles\\`）。
 
-    **gate 内固定用 7061/7062 端口**（/retro #4，2026-12-18）：本段与 `corpora` 并发执行时，
+    **gate 内固定用 7061/7062 端口**：本段与 `corpora` 并发执行时，
     `proto_smoke` 的默认端口 7033/7036 会与 M4 语料 `m4_dcp` 的 7036 撞端口（服务起不来 ⇒ 假红）。
     7061/7062 在仓库内无其它消费者（语料端口 7034/7036/7037/7038/7039）。
     路网固定取仓库内的 `SMOKE_NET`，不沿用 `proto_smoke.py` 的本机默认。

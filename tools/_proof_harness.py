@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""_proof_harness.py —— 真 socket 验收工具的共用传输 / 进程 / CLI harness（TD-211 / T-136A）。
+"""_proof_harness.py —— 真 socket 验收工具的共用传输 / 进程 / CLI harness（T-136A）。
 
-为什么需要这个模块（TD-211，架构审查 2026-12-19 候选 #1）
+为什么需要这个模块
 ----------------------------------------------------------------------------------------
 `tools/proto_smoke.py`、`tools/m2_parity_diff.py`、`tools/m3_parity_diff.py` 三个「自起
 `liikesim-rs serve` → 真 socket 发命令 → 收尾杀进程复核端口」的工具，各自复制了一整套

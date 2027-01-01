@@ -55,7 +55,7 @@ MARKER_END = "<!-- doc_sync:end -->"
 
 #: 机械标记的**宿主文件**（相对仓库根）。
 #: `test_list` 单独成文件：逐项列出的测试清单会把 CODE_WIKI 正文淹没
-#: （2026-12-10 文档治理分卷，见 `DOCUMENTATION_STANDARDS.md` §二）。
+#: （分卷规则见 `DOCUMENTATION_STANDARDS.md` §二）。
 MARKER_FILES = {
     "src_size": "CODE_WIKI.md",
     "test_list": "wiki/test-list.md",
@@ -75,7 +75,7 @@ MARKER_FILES = {
 #: 标记区内是摘要（按需明细走 `--inventory`），其反引号路径同样被整块剥离。
 #: 把它列进 `DOCS` 的价值是：它自身作为被引用文件（`CODE_WIKI.md §9` 等指向它）时
 #: 仍可校验存在性；以及标记区外若新增叙述引用即被覆盖。
-#: 校验面去重对/出现次数随文档演进，不再在注释里写死手工数字（2026-12-15 清理）。
+#: 校验面去重对/出现次数随文档演进，不在此写死手工数字。
 DOCS = (
     # 根 8
     "README.md",
@@ -521,8 +521,7 @@ class DocSync:
     _SYM_DE_RE = re.compile(r"`(src/[^`\n]+\.rs)`\s*的\s*`([A-Za-z_][A-Za-z0-9_]*)`")
     #: 文档里**不允许出现**的字符：C0 控制字符（制表/换行/回车除外）与 U+FFFD 替换符。
     #: 典型来源：PowerShell 双引号内嵌含反引号的 `python -c "…"` 被当转义吞掉（`verify` → `erify`，
-    #: 或把 `\x0b`/`\x08`/`\x0c` 写进正文）；文本被错误解码成乱码。2026-12-18 由批次 126
-    #: TECH_DEBT.md 事故引入此判据（详见 DEV_LOG〈门禁调整〉/〈文档卫生与符号引用〉）。
+    #: 或把 `\x0b`/`\x08`/`\x0c` 写进正文）；文本被错误解码成乱码。
     _BAD_CHARS = frozenset(chr(i) for i in range(0x20) if chr(i) not in "\t\r\n") | {"\ufffd"}
     #: 同 `_BAD_CHARS` 的预编译正则：正常文档（无坏字符）走 C 层搜索，免逐字符 Python 循环。
     _BAD_CHARS_RE = re.compile("[" + "".join(sorted(_BAD_CHARS)) + "]")
@@ -544,10 +543,10 @@ class DocSync:
         """所有已存在文档（`docs()`：`DOCS` + `devlog/*.md` 扫描）不得含 C0 控制字符
         （`\\t`/`\\r`/`\\n` 除外）或 U+FFFD。
 
-        2026-12-18 立：批次 126 收尾用 PowerShell 双引号包 `python -c "…"` 批改 `TECH_DEBT.md`，
-        反引号被 PowerShell 当转义符吃掉（`verify_t126a.py` 变 `erify_t126a.py`、提交哈希
-        首字符被吞，并写入 `\\x0b`/`\\x08`/`\\x0c` 控制字符），当时只有 `pool_cleanup_check` 因表格列数
-        偶然报错，**正文丢字无任何门禁**。本检查按行逐字符扫原文（不剥标记区），逐个报告字符位置。
+        典型成因：PowerShell 双引号包 `python -c "…"` 批改文档时，反引号被 PowerShell 当转义符
+        吃掉（`verify_x.py` 变 `erify_x.py`、提交哈希首字符被吞，并写入 `\\x0b`/`\\x08`/`\\x0c`
+        控制字符），表格型检查可能因列数偶然报错，**正文丢字却无门禁**。本检查按行逐字符扫原文
+        （不剥标记区），逐个报告字符位置。
         """
         problems: list[str] = []
         for doc in self.docs():
@@ -580,11 +579,11 @@ class DocSync:
     def check_symbol_refs(self) -> list[str]:
         """描述性文档里的 `src/x.rs::sym` 与「`src/x.rs` 的 `sym`」必须真在该文件里**有定义**。
 
-        2026-12-18 立：`check_refs` 只校验**路径**存在；批次 125→126 的搬移后残留多处
-        「文件对了、符号已搬走」的死指针（`reference/known-differences.md` 的 `src/sim.rs::cap_zip`
-        等 8 处、`wiki/modules.md` 的 `tests.rs` 测试数、`CODE_WIKI.md` 的私有字段直读），
-        只靠四轴评审/Neat 才抓到。这里按「定义形态」判（不按词出现判——旧文件注释里仍会提到
-        搬走的符号名）。校验范围 = `docs()` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`；
+        `check_refs` 只校验**路径**存在；纯搬移后会残留「文件对了、符号已搬走」的死指针
+        （如 `reference/known-differences.md` 的 `src/sim.rs::cap_zip`、`wiki/modules.md` 的
+        `tests.rs` 测试数、`CODE_WIKI.md` 的私有字段直读），只靠四轴评审/Neat 才抓到。
+        这里按「定义形态」判（不按词出现判——旧文件注释里仍会提到搬走的符号名）。校验范围
+        = `docs()` 去掉历史叙述文档与 `SYMBOL_REF_SKIP_DOCS`；
         `devlog/` 归档、`DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` 允许保留旧坐标。
         """
         problems: list[str] = []

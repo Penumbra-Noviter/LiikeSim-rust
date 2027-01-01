@@ -175,11 +175,11 @@
 
 ## 7. 诊断工具全表
 
-> **工具数口径**（`td-cleanup` D01 建立，批次 51A 复核更新；勿混用）：`doc_sync` 的 `tools()` 计
+> **工具数口径**（勿混用）：`doc_sync` 的 `tools()` 计
 > `tools/` **顶层** `*.py` + `*.ps1`，**不含** `tools/shadow/` 与子目录
 > （`tools/golden/{m4,m5,m6}_*/derive_corpus.py` 三个只在「递归」口径里才会出现）。
-> **具体数字以 §7 末的 `tools_count` 机械标记为准，本段不写死** —— 2026-12-13（批次 58）实测本段
-> 手写的「43 = 42 + 1」已与实际（45 = 44 + 1）漂移 2，故删掉字面量、只留计数口径。
+> **具体数字以 §7 末的 `tools_count` 机械标记为准，本段不写死**：手写数字会随工具增删漂移，
+> 故删掉字面量、只留计数口径。
 
 [查看完整工具表](wiki/tools.md)（`wiki/tools.md`）
 
@@ -262,12 +262,12 @@ python scripts/doc_sync.py --check --skip-runs-refs  # CI 干净克隆：无 git
 python scripts/doc_sync.py --write    # 重算并写回机械标记
 ```
 
-> **2026-12-18 新增两段检查（`doc_sync --check` 内）**：① **文本卫生**——文档（含 `devlog/` 归档卷与开发历程
+> **两段检查（`doc_sync --check` 内）**：① **文本卫生**——文档（含 `devlog/` 归档卷与开发历程
 > 文档）不得含 C0 控制字符（`\t\r\n` 除外）或 U+FFFD；防「PowerShell 双引号内嵌 `python -c "…"` 时反引号
-> 被当转义符吞掉」（批次 126 `TECH_DEBT.md` 事故：`verify` → `erify`、提交哈希首字符被吞并写入
+> 被当转义符吞掉」（`verify` → `erify`、提交哈希首字符被吞并写入
 > `\x0b`/`\x08`/`\x0c`）。② **符号引用**——`src/<file>.rs::<sym>` 与「`src/<file>.rs` 的 `<sym>`」写法须在该文件里
 > **有定义**（`devlog/`、`DEV_LOG.md`、`TO-TICKETS.md`、`TECH_DEBT.md` 历史叙述豁免）；防搬移/改名后
-> 文档死指针（批次 126 修了 `known-differences` 8 处 `src/sim.rs::…` 与 `round4` 一处）。
+> 文档死指针（如 `known-differences` 的 `src/sim.rs::…` 与 `round4` 一处）。
 
 ---
 

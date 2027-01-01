@@ -1,4 +1,4 @@
-' start_sim.vbs —— 无窗启动 liikesim-rs 服务端（Windows，用户 2026-12-05 需求：开启仿真时不弹控制台黑窗）
+' start_sim.vbs —— 无窗启动 liikesim-rs 服务端（Windows；要求：开启仿真时不弹控制台黑窗）
 '
 ' 用法（三种等价形式，任选其一）：
 '   1) 双击本文件：默认 --net <训练程序路网> --dt 0.1 --port 7000

@@ -263,7 +263,7 @@ def analyse(rows) -> dict:
 def analyse_dual(rows) -> dict[str, dict]:
     """同一批行按**两套口径**各算一遍：`col` = 信 CSV 的 `edge/lane` 列，`geo` = 按坐标几何分类。
 
-    # 为什么必须两套（TD-140，2026-12-14 批次 66 实测）
+    为什么必须两套：
 
     两侧对**连接器样本**的 edge 归属相反：原版 `is_transfer=1` 保留**上游** `from_edge`（3），
     本实现记**下游**（4）。而 `RSU_EDGES = (2, 3)`、各区域也按 edge 过滤 ⇒ **任何「按 edge 过滤」

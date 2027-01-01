@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""api_surface_check —— 「纯搬移」偷偷收窄公共 API 的机械守卫（/retro #3，2026-12-18）。
+"""api_surface_check —— 「纯搬移」偷偷收窄公共 API 的机械守卫。
 
-事故背景（批次 126 / T-126B）：`hop_admissible` 从 `pub fn` 改成 `pub(super) fn`，
+事故背景：`hop_admissible` 从 `pub fn` 改成 `pub(super) fn`，
 票面与共识都写「纯搬移、只加 pub(super)」，四轴评审的 Standards 轴才发现这是公共契约变更、
 修复轮才改回 `pub fn`。这类「删掉/收窄一个 pub 项」是固定语法模式，完全可以机械抓。
 

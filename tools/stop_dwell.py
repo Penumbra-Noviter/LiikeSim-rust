@@ -6,7 +6,7 @@ halted (speed < 0.1 m/s) and where it did so.  This separates "how many stops"
 from "how long each stop lasts" -- the two independent halves of the halting
 fraction.
 
-**Stop-start zones** (`--zones` section, 2026-12-13 / T-60A): 每个停驶段按起点的
+**Stop-start zones** (`--zones` section): 每个停驶段按起点的
 (edge, pos, 连接器归属) 分成 `entry`（edge1/5）/ `travel`（路段）/ `merge_road`
 （edge3 最后 30 m）/ `connector`（连接器：本实现 `pos<0`，原版 `is_transfer=1`）。
 连接器判据两侧相反，见 `CODE_WIKI.md` §8.3；本段**两侧各自判**，不共用列。

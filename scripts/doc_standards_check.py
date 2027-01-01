@@ -25,11 +25,11 @@ pool_cleanup_check（清出机制），DOCUMENTATION_STANDARDS.md 作为「文�
    切词（剥注释、引号整句成一个 token），解释器 token 后跟脚本名 / 行首直接可执行才算；
    整行注释与 `echo "... scripts/x.py ..."` 这类提示语不计数（旧版按去掉注释行后的子串判，
    删掉真正调用只留 echo 提示语仍绿——假绿）。
-5. **已知差异编号一致性**（批次 92）：`PROJECT_REFERENCE.md` §4 索引表的编号集合与
+5. **已知差异编号一致性**：`PROJECT_REFERENCE.md` §4 索引表的编号集合与
    `reference/known-differences*.md`（主文件 + 分卷）的顶级编号条目集合必须**逐号相同、各自无重复、
    并集连续 1..N** —— 手工追加 #N 时漏改一侧 / 跳号 / 重号由本检查拦截
-   （此前只靠人工，2026-12-14 批次 86–91 一次性追加 #58–#65 时没有任何机械背书）。
-6. **文档体量阈值**（/retro #6，2026-12-18）：`DOCUMENTATION_STANDARDS.md` §2.1 的硬顶
+   （此前只靠人工，一次性追加多个 #N 时没有任何机械背书）。
+6. **文档体量阈值**：`DOCUMENTATION_STANDARDS.md` §2.1 的硬顶
    （≤ 2000 行且 ≤ 100 KB = 102400 B）⇒ 超限 **FAIL**；`DEV_LOG.md` 滚动阈值（500 行 / 60 KB = 61440 B）
    超限 ⇒ **提示**（不阻断，让滚动成为显式待办）；任意非 `devlog/` 归档文档 > 1600 行或 > 80 KB ⇒ **提示**「分卷候选」。
    扫描面 = 根 `*.md` + `wiki/` + `reference/` + `devlog/` + `research/` + `benchmarks/**`。
@@ -209,7 +209,7 @@ def _check_gate_scripts(text: str, root: Path) -> list[str]:
     return violations
 
 
-#: 文档体量阈值（/retro #6，2026-12-18）：单位用 KiB（1024）并在报错文案里写出字节数，避免歧义。
+#: 文档体量阈值：单位用 KiB（1024）并在报错文案里写出字节数，避免歧义。
 HARD_LINE_MAX, HARD_BYTE_MAX = 2000, 100 * 1024          # 硬顶：超限 FAIL（§2.1）
 DEVLOG_ROLL_LINES, DEVLOG_ROLL_BYTES = 500, 60 * 1024    # DEV_LOG 滚动阈值：超限提示（§2.2）
 NEAR_LINE_MAX, NEAR_BYTE_MAX = 1600, 80 * 1024           # 接近硬顶 / 分卷候选：提示
@@ -253,7 +253,7 @@ def _known_difference_ids(root: Path) -> tuple[list[tuple[int, int]], list[int],
     det_path = root / KD_DETAIL_FILE
     if not det_path.is_file():
         return index_ids, detail_ids, [f"缺少 {KD_DETAIL_FILE}（已知差异详情宿主）"]
-    # 2026-12-18（/retro #6）：主文件超 100 KB 硬顶 ⇒ 拆出 `reference/known-differences-<区间>.md` 分卷；
+    # 主文件超 100 KB 硬顶 ⇒ 拆出 `reference/known-differences-<区间>.md` 分卷；
     # 编号集合按「主文件 + 全部分卷」求并集（每份仍只认 `^N. ` 顶格条目；分卷指针行不是编号条目）。
     detail_files = sorted(root.glob(KD_DETAIL_GLOB))
     if det_path not in detail_files:

@@ -55,7 +55,7 @@ Start-Process "$opt\jre\bin\javaw.exe" -ArgumentList @(
 
 ## 已用它得到的结论
 
-### 2026-11-25（旧触发面）
+### 旧触发面
 
 原版连接器里的「1 s 停车」= **`VehicleFollower.zipperMergeVehicles`**：
 
@@ -76,7 +76,7 @@ Start-Process "$opt\jre\bin\javaw.exe" -ArgumentList @(
 因为 `zipperMergeVehicles` 用局部变量 `predVeh` 再调一次 `followSpeed`，覆盖 `nextSpeed`。
 这也是「按 `getPredVehicle()` 反推永远对不上」的原因。
 
-### 2026-12-14（批次 63 / T-63A，新触发面）
+### 新触发面（T-63A）
 
 会话 `runs/b63_probe2.log`（1200 s，2150 行；判读脚本 `.scratch/batch63-td139/analyze_zip.py`）：
 
