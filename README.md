@@ -14,7 +14,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 - **实验平台**　0.6.0 初步完成时空分析、双实验同步回放、场景管理、实验断点续跑与对比报告（详见 [DEV_LOG](DEV_LOG.md) 批次 318–326）；体验缺口按[走查盲区审计](research/gui-walkthrough-blindspot-audit-2026-12-31.md)处理，高、中与中低优先级项已在批次 356/357 修复，剩余 11 条【低】项未立项。
 - **暂缓事项**　按 [ADR-11](reference/adr-1-12.md) 保持默认标定（跨路网与合成路网验证同样不重调参数）。[多场景强化学习训练复验](TO-TICKETS.md#活跃工单)仍暂停。
 
-> 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存七份 canonical 主路网副本与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
+> 原版 Java 程序、JAR、训练程序为外部资产，不在本仓库内；仓库 `networks/` 仅保存十四份路网文件（七份 canonical 主路网、五份原版示例网、两份信号交叉口需求变体）与索引（其余测试路网 fixture 在 `tools/golden/` 与 `src/network_edit/testdata/`）。
 
 ## 背景
 
@@ -27,7 +27,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 - **仿真服务 `liikesim-rs`**：TCP 单行 JSON 协议（默认端口 7000），实现全部 68 条命令（含 11 条 legacy）；支持服务运行、轨迹导出、诊断与无窗使用。
 - **独立 GUI `gui/`**：路网查看与播放、运行期控制、结果分析与时空分析（速度时空图、排队与入口积压）、图表/CSV 导出、路网编辑与实验任务（基于 `egui` 的独立 crate）。
 - **验证与诊断**：`tools/` 提供协议冒烟、语料对拍、模型验证、性能与诊断工具；`tests/` 为 Python 回归；`benchmarks/` 保存可复现基准与报告。
-- **主路网副本**：`networks/` 放 canonical 主路网与合成研究派生网（含 highM、ramp_merging、multi_entry_exit_highway、consecutive_merge_diverge_highway、bottleneck_lane_highway、signalized_intersection、signalized_intersection_high_demand、signalized_intersection_asymmetric、signal_corridor）与索引，不搬动既有 fixture。
+- **主路网副本**：`networks/` 放 canonical 主路网与合成研究派生网（含 highM、ramp_merging、multi_entry_exit_highway、consecutive_merge_diverge_highway、bottleneck_lane_highway、signalized_intersection、signalized_intersection_high_demand、signalized_intersection_asymmetric、signal_corridor）、原版 jar 的五份示例网（`orig_*`）与索引，不搬动既有 fixture。
 - **技术文档**：协议、模块、约束、开关、数据格式与测试口径见 `CODE_WIKI.md` 与 `wiki/`；验收标准、当前状态与决策见 `PROJECT_REFERENCE.md`。
 
 ## 验收与性能基准
@@ -70,7 +70,7 @@ cargo build --release --locked
 
 ## 跨路网实验通用化（V0.4.0）
 
-研究包的运行、复核范围和依赖见[使用说明](scripts/research_usage.md)。在 Windows 仓库根执行 `python scripts/package_research.py --out dist/1.0.5`，向全新目录生成三个 ZIP。开发工作区可用 `LIIKESIM_EXPERIMENT_ROOT` 指定可信仓库绝对路径。原 highM 动态响应 v2 的严格校验保留，另可用 `python -m benchmarks.experiments.research v2-offline runs/dynamic_response_v2` 仅复算已有样本，不校验原程序。
+研究包的运行、复核范围和依赖见[使用说明](scripts/research_usage.md)。在 Windows 仓库根执行 `python scripts/package_research.py --out dist/<版本>`，向一个**尚不存在**的目录生成三个 ZIP（脚本拒绝覆盖已有目录，重打请换目录名）。开发工作区可用 `LIIKESIM_EXPERIMENT_ROOT` 指定可信仓库绝对路径。原 highM 动态响应 v2 的严格校验保留，另可用 `python -m benchmarks.experiments.research v2-offline runs/dynamic_response_v2` 仅复算已有样本，不校验原程序。
 
 - **一条命令入口**：`python -m benchmarks.experiments.cli smoke --out <输出目录>` 运行单个 Rust 单元并产出可复现报告（`report.md` / `report.json` / `metrics_by_run.csv` 与 `manifest.json`）。它是快速运行态验证，`manifest.json` 标 `formal_matrix: false`、`verdict` 预期 `invalid`，**不是**正式矩阵判定。
 - **formal 全矩阵**：`python -m benchmarks.experiments.cli formal --out <输出目录> --confirm-formal`（默认加载 v4 预注册；`--profile v3`/`v2` 可复跑冻结历史），支持输入指纹先落盘、拒绝覆盖、断点续跑与失败保留；**正式矩阵须用户明确授权**，`formal` 不进入 `gate --full`。v2 已运行且 `verdict=invalid`（T-1145）；v3 已运行且 `verdict=partial`（T-1147）；v4 已运行且 `verdict=supported`（T-1149）。
@@ -80,7 +80,7 @@ cargo build --release --locked
 
 - 默认 7 项轨迹验收带只针对 `runs/highM_decoded.xml`；其他/合成路网只做可复现性与边界对照，不作准确度声称。
 - GUI 为独立实现，不复刻原版 JavaFX 界面的每个控件；部分拓扑编辑能力仍在演进（见 `research/gui-topology-decision.md`）。
-- 训练程序与原版 JAR 需自备，不在仓库内；`networks/` 只保存七份 canonical 主路网副本（来源与哈希见索引），其余路网需自备。
+- 训练程序与原版 JAR 需自备，不在仓库内；`networks/` 只保存那十四份路网副本（来源与哈希见索引），其余路网需自备。
 
 ## 技术栈
 
@@ -100,7 +100,7 @@ tools/        协议冒烟、对拍、诊断、基准与验收工具
 scripts/      构建/打包、文档校验与启停脚本
 tests/        Python 回归测试
 benchmarks/   基准实验报告与可复现脚本
-networks/     七份 canonical 主路网 + 索引（不替代既有 fixture）
+networks/     十四份路网 + 索引（七份 canonical、五份原版示例、两份需求变体；不替代既有 fixture）
 research/     外部调研与技术设计记录
 reference/    ADR 与已知差异全文
 wiki/         技术手册明细（与 CODE_WIKI.md 章节对应）

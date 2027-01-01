@@ -104,7 +104,7 @@
 ## 8. 发一版
 
 1. 升仓库根 `VERSION`，同步 `README.md` 的当前状态行与各使用说明里的版本示例。两个 crate 的版本号各自独立，不跟着发行号走。
-2. 在干净的工作树上运行 `python scripts/package_research.py --out dist/<版本>`。它产出三个 ZIP、各自的《使用说明.md》与 `SHA256SUMS.txt`。同一目录再运行 `python scripts/package_research.py --baselines --out dist/<版本>`，产出 `liikesim-baselines-<版本>.zip`。它打包 `gate --full` 读取的两个本地产物，同样须在干净工作树上生成。
+2. 在干净的工作树上运行 `python scripts/package_research.py --out dist/<版本>`。目标目录必须**尚不存在**（脚本 `exist_ok=False`，重打换目录名）。它产出三个 ZIP、各自的《使用说明.md》与 `SHA256SUMS.txt`。同一目录再运行 `python scripts/package_research.py --baselines --out dist/<版本>`，产出 `liikesim-baselines-<版本>.zip`。它打包 `gate --full` 读取的两个本地产物，同样须在干净工作树上生成。
 3. 解压 ZIP 冒烟。至少跑一次 2.3 节的实验与 `liikesim-gui.exe --help`。
 4. 写 `dist/<版本>/RELEASE_NOTES.md`。以上一版为模板，要含发布提交、`gate --full` 结果、G1 指纹与三个 ZIP 及基准包的 SHA256。
 5. 打注解 tag，推送分支与 tag，在 GitHub 建 Release 并上传三个 ZIP 与基准包。Release 正文以上一个 GitHub Release 为基准写主要更新。

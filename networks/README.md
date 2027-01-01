@@ -1,6 +1,6 @@
 # networks —— canonical 主路网
 
-本目录保存七份 canonical 主路网、两份信号交叉口需求变体和本索引。路网文件均为 base64 包装的 `.xml`。**不搬动、不替代既有 fixture**：`tools/golden/model_validation/`、`tools/golden/m4_datacapture/`、`src/network_edit/testdata/` 下的文件保持原路径与字节，现有测试和工具仍按原路径读取。
+本目录保存十四份路网文件（七份 canonical 主路网、五份原版 jar 示例网 `orig_*`、两份信号交叉口需求变体）和本索引。路网文件均为 base64 包装的 `.xml`。**不搬动、不替代既有 fixture**：`tools/golden/model_validation/`、`tools/golden/m4_datacapture/`、`src/network_edit/testdata/` 下的文件保持原路径与字节，现有测试和工具仍按原路径读取。
 
 | 名称 | 文件 | 大小 | SHA256（文件字节） | 解码 XML SHA256 | 拓扑 | 来源/用途 |
 |---|---|---|---|---|---|---|
