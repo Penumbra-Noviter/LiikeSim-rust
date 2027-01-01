@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import sys
 from pathlib import Path
@@ -162,6 +163,21 @@ class TestGoldenSamples(TestCase):
                 for x, y, z in road.geom:
                     self.assertTrue(all(abs(v) < 1e6 for v in (x, y)), f"{name} 坐标未投影")
                     self.assertEqual(z, 0.0)
+
+    def test_existing_golden_output_is_byte_stable(self):
+        """信号/观测点的新增默认值不得改动既有样本的产物（sha256 锁定）。
+
+        两个前端共用一个渲染层，任何字段的缺省值写错都会在这里露出来。
+        """
+        for name, entries, volume, expected in (
+            ("highway_interchange.osm", 4, 300,
+             "b4e6ccc6f92d1525f51244fa845c39b3378173319f8abcb5f0231368787de87d"),
+            ("urban_bidirectional.osm", 4, 300,
+             "2c625f71f3b180077898fc913094192c50f70bde19612616006076284b7b4f83"),
+        ):
+            model = _convert_golden(name, max_entries=entries, volume=volume)
+            data = model.to_xml().encode("utf-8")
+            self.assertEqual(hashlib.sha256(data).hexdigest(), expected, name)
 
     def test_golden_has_no_u_turns(self):
         for name in ("highway_interchange.osm", "urban_bidirectional.osm"):
