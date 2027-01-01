@@ -74,11 +74,13 @@ python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm 
 样本可按下列 Overpass 查询重取（XML 输出，`out body` 才会带节点标签，`out skel` 会把 `traffic_signals` 丢掉）：
 
 ```text
-# urban_signalized_junction.osm（2027-01-01 取；东单路口一带，bbox = 南,西,北,东）
+# urban_signalized_junction.osm（2027-01-01 取；东单路口一带）
 [out:xml][timeout:90];
 way["highway"~"^(trunk|primary|secondary)$"](around:260,39.906950,116.411900);
 out body; >; out body qt;
 ```
+
+地点以样本自带的 tag 为准：节点名是 `东单路口东/北/南/西`，两条主路是 `东长安街`（trunk）与 `东单北大街`/`崇文门内大街`（primary）。样本中心到东单路口约 560 m、到西单路口约 3.3 km。
 
 ## 训练口径 profile 与结构约束
 
