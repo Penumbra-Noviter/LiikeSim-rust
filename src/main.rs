@@ -214,6 +214,15 @@ fn main() {
                     // 无该段 ⇒ 0 条。六个字段全打印 —— 既是解析诊断，也是真实运行
                     // 核对口径（统计状态在 `detector` 侧，不在路网里）。
                     println!("capture_points={}", net.capture_points.len());
+                    // 信号配时：节点数按去重计（一个路口多相位），相位总数供核对配时规模。
+                    let signal_nodes: std::collections::BTreeSet<i32> =
+                        net.signal_phases.iter().map(|p| p.node_id).collect();
+                    println!(
+                        "signal_nodes={} signal_phases={} signal_link_indices={}",
+                        signal_nodes.len(),
+                        net.signal_phases.len(),
+                        net.connectors.iter().filter(|c| c.link_index > 0).count()
+                    );
                     for cp in &net.capture_points {
                         println!(
                             "capturePoint dcNo={} name={} roadNo={} laneNo={} location={:.3} nodeId={}",

@@ -42,8 +42,8 @@ python tools/import_orig_examples.py --check
 
 | 脚本 | 输入 | 分工 |
 |---|---|---|
-| `tools/osm_import.py` | OpenStreetMap `.osm` | 自己完成打断 way、补默认车道/限速、生成 OD 路由 |
-| `tools/sumo_net_import.py` | SUMO `net.xml` | 吃 `netconvert` 的输出，边已在路口切好；不做 OD 推断 |
+| `tools/osm_import.py` | OpenStreetMap `.osm` | 自己完成打断 way、补默认车道/限速、生成 OD 路由、按 `traffic_signals` 配两相位信号 |
+| `tools/sumo_net_import.py` | SUMO `net.xml` | 吃 `netconvert` 的输出，边已在路口切好；不做 OD 推断，不转 `tlLogic` |
 
 ```powershell
 # 高速互通样本（京藏高速 G6/G110）：12 路段 / 20 连接器 / 4 需求 / 4 路由
@@ -52,6 +52,9 @@ python tools/osm_import.py --osm tools/golden/osm/highway_interchange.osm `
 # 城市双向样本：16 条 way 展开成 23 路段 / 36 连接器
 python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
     --out tmp/urban.xml --max-entries 4 --volume 300
+# 带信号的城市路口（东单路口一带）：16 路段 / 24 连接器 / 1 个受控路口两组相位
+python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm `
+    --out tmp/junction.xml --max-entries 5 --volume 300
 ```
 
 三条必须知道的规则：
@@ -62,7 +65,9 @@ python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
 
 `maxspeed` 认 `50` 与 `50 mph` 两种写法（mph 按 1.609344 换算），未知单位回退类型默认值而不猜。路网每条路段都有入边时（纯环状取数，或 bbox 把网围成闭环）没有入口，转换器直接报错退出，不会产出 0 需求的路网。
 
-边界：不转信号配时（SUMO `tlLogic` 的相位串与本格式两字状态未对齐）、不转行人与自行车、不做车道级的 `lanes:forward`/`turn:lanes`。转换产物不带 RSU 与数据采集点，`--max-entries` 默认只给前两条入口配需求（真实路网入口常有几十条，全配会需求爆炸）。两份 golden 样本取自 OpenStreetMap（ODbL），坐标用局部等距圆柱投影成米，1 km 量级误差可忽略。
+**信号**：OSM 把 `traffic_signals` 画在**进口道**上（路口前十几米），所以一个四岔口常常有四个这样的节点。转换器按行进方向取「该路段的下游端点」作为被控路口，再由进向夹角把连接器分成两轴、配两相位（各 20 s）。`phaseState` 的字符位 = `linkIndex - 1`（`src/sim/view.rs`），灯位号从 1 连续编到本路口连接器数。没有冲突 movement 的路口不配时；`--no-signals` 关掉这一段。实测：同一份带信号样本，有信号时进口道逐窗速度交替（主向 19.7 m/s、次向 9.8 m/s / 停车 46%，20 s 后对调），无信号时全场自由流。
+
+边界：不转行人与自行车、不做车道级的 `lanes:forward`/`turn:lanes`；OSM 不带配时，导入给的是等分两相位的默认值，不是真实绿信比。SUMO 前端仍不转 `tlLogic`（相位串与本格式两字状态未对齐）。`--dcp` 给每条带需求的入口路段一个采集点、`--rsu` 在第一条入口路段中点放一台 RSU；两者默认关闭，所以默认转换产物没有观测设施。`--max-entries` 默认只给前两条入口配需求（真实路网入口常有几十条，全配会需求爆炸）。三份 golden 样本取自 OpenStreetMap（ODbL），坐标用局部等距圆柱投影成米，1 km 量级误差可忽略。
 
 ## 训练口径 profile 与结构约束
 

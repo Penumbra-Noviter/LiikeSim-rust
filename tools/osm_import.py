@@ -15,12 +15,23 @@
 双向：``oneway=yes`` 生成一条路段，``oneway=-1`` 生成一条反向路段，其余（含未标注，除
 ``IMPLIED_ONEWAY`` 里的类型）生成正反两条。同一条 way 的正反向在路口**不互连**，否则车会掉头。
 
-刻意窄：不转信号配时、不转行人/自行车、不做车道级的 ``lanes:forward``/``turn:lanes``。
+信号：``highway=traffic_signals`` 节点按 OSM 惯例画在**进口道上**（路口前十几米），所以
+一个四岔口会有 4 个这样的节点。转换器取「沿行进方向该路段的下游端点」作为被控路口，再由
+进向夹角把连接器分成两轴，配两相位（各 20 s）。灯位号从 1 连续编到本路口连接器数，
+``phaseState`` 的字符位 = 灯位号 - 1（``src/sim/view.rs``）。没有冲突 movement 的路口不配时
+（宁可不控，也不生成空相位）。``--no-signals`` 关掉这一段。
+
+刻意窄：不转行人/自行车、不做车道级的 ``lanes:forward``/``turn:lanes``，也不读 OSM 的
+``traffic_signals`` 定时关系（OSM 不带配时，这里给的是等分两相位的默认值）。
 
 用法::
 
     python tools/osm_import.py --osm area.osm --out my_net.xml \\
-        [--max-entries 2] [--volume 600] [--highway motorway,motorway_link] [--wrap]
+        [--max-entries 2] [--volume 600] [--highway motorway,motorway_link] \\
+        [--no-signals] [--dcp] [--rsu] [--wrap]
+
+``--dcp`` 给每条带需求的入口路段生成一个采集点，``--rsu`` 在第一条入口路段中点放一台
+路侧单元——两者默认关闭，因为转换产物默认不带观测设施。
 """
 from __future__ import annotations
 
@@ -29,10 +40,12 @@ import base64
 import math
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from net_import_model import Connector, Demand, NetModel, Node, OdRoute, Road, fmt
+from net_import_model import (
+    CapturePoint, Connector, Demand, NetModel, Node, OdRoute, Road, Rsu, SignalPhase, fmt,
+)
 
 __all__ = ["DEFAULT_KMH", "DEFAULT_LANES", "Way", "convert", "load_osm", "project"]
 
@@ -40,12 +53,14 @@ __all__ = ["DEFAULT_KMH", "DEFAULT_LANES", "Way", "convert", "load_osm", "projec
 DEFAULT_LANES: dict[str, int] = {
     "motorway": 3, "motorway_link": 1, "trunk": 3, "trunk_link": 1,
     "primary": 2, "primary_link": 1, "secondary": 2, "secondary_link": 1,
+    "tertiary": 2, "tertiary_link": 1,
 }
 
 #: 无 ``maxspeed`` tag 时按类型补的限速（km/h）。
 DEFAULT_KMH: dict[str, float] = {
     "motorway": 120, "motorway_link": 60, "trunk": 100, "trunk_link": 60,
     "primary": 60, "primary_link": 40, "secondary": 50, "secondary_link": 40,
+    "tertiary": 50, "tertiary_link": 40,
 }
 
 #: OSM 惯例隐含单行的类型；显式 ``oneway=no`` 可以推翻。
@@ -59,6 +74,15 @@ _ONEWAY_REVERSE = frozenset({"-1", "reverse"})
 _SPEED_UNIT_FACTORS: dict[str, float] = {
     "": 1.0, "km/h": 1.0, "kmh": 1.0, "kph": 1.0, "mph": 1.609344,
 }
+
+#: 节点上表示「这里有车行信号灯」的 ``highway`` 值。``crossing`` 是行人过街，不在此列。
+_SIGNAL_VALUES = frozenset({"traffic_signals"})
+
+#: 两相位信号的时长（秒）。与仓内信号样本一致（各 20 s、offset 0）。
+_PHASE_SECONDS = 20
+
+#: 判定「同一轴向」的夹角余弦阈值 = cos(45°)：与参考轴夹角在 45° 内算同向。
+_SAME_AXIS_COS = math.cos(math.radians(45.0))
 
 #: 一条纬度对应的大致米数，用于局部等距圆柱投影。
 _METERS_PER_DEGREE = 111320.0
@@ -91,11 +115,17 @@ class Way:
         return ((False, self.nds), (True, tuple(reversed(self.nds))))
 
 
-def load_osm(path: Path) -> tuple[dict[str, tuple[float, float]], list[Way]]:
-    """读 ``.osm``，返回 ``节点 id → (lat, lon)`` 与 way 列表（保持文档顺序）。"""
+def load_osm(path: Path) -> tuple[dict[str, tuple[float, float]], list[Way], set[str]]:
+    """读 ``.osm``，返回 ``节点 id → (lat, lon)``、way 列表（文档顺序）与信号灯节点 id 集合。"""
     root = ET.parse(path).getroot()
-    nodes = {node.get("id"): (float(node.get("lat")), float(node.get("lon")))
-             for node in root.findall("node")}
+    nodes: dict[str, tuple[float, float]] = {}
+    signals: set[str] = set()
+    for node in root.findall("node"):
+        node_id = node.get("id")
+        nodes[node_id] = (float(node.get("lat")), float(node.get("lon")))
+        tags = {tag.get("k"): tag.get("v") for tag in node.findall("tag")}
+        if tags.get("highway") in _SIGNAL_VALUES:
+            signals.add(node_id)
     ways = []
     for way in root.findall("way"):
         tags = {tag.get("k"): tag.get("v") for tag in way.findall("tag")}
@@ -105,7 +135,7 @@ def load_osm(path: Path) -> tuple[dict[str, tuple[float, float]], list[Way]]:
             raise ValueError(f"way {way.get('id')} 引用了 {len(missing)} 个未提供的节点：{missing[:3]}")
         if len(nds) >= 2:
             ways.append(Way(way_id=way.get("id"), nds=nds, tags=tags))
-    return nodes, ways
+    return nodes, ways, signals
 
 
 def project(nodes: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
@@ -187,11 +217,102 @@ def _farthest(adjacency: dict[int, list[int]], start: int) -> int:
     return best
 
 
+def _heading(road: Road) -> tuple[float, float]:
+    """路段行进方向的单位向量（up 端 → down 端）。"""
+    (x0, y0, _), (x1, y1, _) = road.geom[0], road.geom[-1]
+    dx, dy = x1 - x0, y1 - y0
+    norm = math.hypot(dx, dy) or 1.0
+    return dx / norm, dy / norm
+
+
+def _split_by_axis(items: list[Connector], roads: dict[int, Road]) -> tuple[list[Connector], list[Connector]]:
+    """把同一路口的分组 movement 按进向夹角分成「主向 / 与之垂直」两组。
+
+    参考轴取第一个 movement 的进向；反向进向（南北相对）与前向一样落在主向组，因为
+    它们可以同时放行。夹角在 45° 内算同一轴向。
+    """
+    ref_x, ref_y = _heading(roads[items[0].from_road])
+    same: list[Connector] = []
+    cross: list[Connector] = []
+    for item in items:
+        dx, dy = _heading(roads[item.from_road])
+        (same if abs(dx * ref_x + dy * ref_y) >= _SAME_AXIS_COS else cross).append(item)
+    return same, cross
+
+
+def _controlled_nodes(
+    signal_ids: set[str],
+    roads: list[Road],
+    piece_nds: list[tuple[str, ...]],
+) -> set[int]:
+    """信号灯节点 → 它控制的路口节点号。
+
+    OSM 惯例是把信号灯画在**进口道上**（路口前十几米），不是画在路口节点上，所以一个
+    四岔口会有 4 个 ``traffic_signals`` 节点，分别落在 4 条进口道上。按行进方向取「这段
+    路段的 down 端」就是它控制的那个路口：反向行驶的同一条路，同一个信号节点在它身后，
+    因此只有接近方向会被配时——这正是想要的方向性。
+    """
+    controlled: set[int] = set()
+    for road, nds in zip(roads, piece_nds):
+        if any(nd in signal_ids for nd in nds):
+            controlled.add(road.down_node)
+    return controlled
+
+
+def _signal_plan(
+    controlled: set[int],
+    roads: dict[int, Road],
+    connectors: list[Connector],
+) -> tuple[list[Connector], tuple[SignalPhase, ...], set[int]]:
+    """给受控路口配两相位（各 20 s）并给连接器编灯位号。
+
+    判据：一个节点至少要有两条进向、两条出向的连接器，且两组轴向都非空——否则没有冲突
+    可控制，不生成配时（宁可不控，也不生成全红/空相位）。``phaseState`` 的字符位 =
+    ``link_index - 1``（``src/sim/view.rs``），所以灯位号必须从 1 连续编到本路口连接器数。
+    """
+    grouped: dict[int, list[Connector]] = defaultdict(list)
+    for item in connectors:
+        grouped[item.node].append(item)
+
+    numbered: dict[tuple[int, int, int, int, int], int] = {}
+    phases: list[SignalPhase] = []
+    signal_nodes: set[int] = set()
+    for number in sorted(controlled):
+        items = grouped.get(number, [])
+        if len({c.from_road for c in items}) < 2 or len({c.to_road for c in items}) < 2:
+            continue
+        same, cross = _split_by_axis(items, roads)
+        if not same or not cross:
+            continue
+        order = sorted(same, key=lambda c: (c.from_road, c.from_lane, c.to_road, c.to_lane))
+        order += sorted(cross, key=lambda c: (c.from_road, c.from_lane, c.to_road, c.to_lane))
+        for index, item in enumerate(order, 1):
+            numbered[(item.node, item.from_road, item.from_lane, item.to_road, item.to_lane)] = index
+        phases.append(SignalPhase(node=number, phase_no=1, name="主向",
+                                  state="G" * len(same) + "R" * len(cross),
+                                  next_no=2, duration=_PHASE_SECONDS))
+        phases.append(SignalPhase(node=number, phase_no=2, name="次向",
+                                  state="R" * len(same) + "G" * len(cross),
+                                  next_no=1, duration=_PHASE_SECONDS))
+        signal_nodes.add(number)
+
+    if not numbered:
+        return connectors, (), set()
+    updated = [
+        replace(item, link_index=numbered.get(
+            (item.node, item.from_road, item.from_lane, item.to_road, item.to_lane),
+            item.link_index))
+        for item in connectors
+    ]
+    return updated, tuple(phases), signal_nodes
+
+
 def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
             start: float = 0.0, end: float = 3600.0,
-            highway_types: tuple[str, ...] | None = None) -> NetModel:
+            highway_types: tuple[str, ...] | None = None,
+            signals: bool = True, dcp: bool = False, rsu: bool = False) -> NetModel:
     """读 ``.osm``，返回可直接渲染的路网模型。"""
-    nodes, ways = load_osm(osm_path)
+    nodes, ways, signal_ids = load_osm(osm_path)
     allowed = tuple(highway_types) if highway_types else tuple(DEFAULT_LANES)
     unknown = sorted({way.highway for way in ways} - set(allowed))
     ways = [way for way in ways if way.highway in allowed]
@@ -203,7 +324,8 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
 
     xy = project(nodes)
 
-    # 出现在两条以上 way 里的节点即 OSM 路口，必须成为本格式的 node。
+    # 出现在两条以上 way 里的节点即 OSM 路口，必须成为本格式的 node。信号灯节点不在此列：
+    # 它是进口道上的标记，所属路口的判据是「沿行进方向该路段的下游端点」（见 `_controlled_nodes`）。
     owners: dict[str, set[str]] = defaultdict(set)
     for way in ways:
         for nd in way.nds:
@@ -216,6 +338,7 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
         return node_no.setdefault(nd, len(node_no) + 1)
 
     roads: list[Road] = []
+    piece_nds: list[tuple[str, ...]] = []  # 与 roads 同序：该路段覆盖的 OSM 节点（行进方向）
     meta: list[tuple[Way, bool]] = []  # 与 roads 同序，记录来源 way 与方向
     for way in ways:
         directions = way.directions()
@@ -234,6 +357,7 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
                     lane_speeds=(speed,) * lanes,
                 ))
                 meta.append((way, reversed_))
+                piece_nds.append(piece)
 
     nodes_xml = tuple(
         Node(num=number, x=fmt(xy[nd][0]), y=fmt(xy[nd][1]))
@@ -261,6 +385,16 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
                     connectors.append(Connector(
                         node=number, from_road=src_no, from_lane=lane,
                         to_road=dst_no, to_lane=lane, speed=fmt(speed)))
+
+    nodes_signal: set[int] = set()
+    phases: tuple[SignalPhase, ...] = ()
+    if signals:
+        controlled = _controlled_nodes(signal_ids, roads, piece_nds)
+        connectors, phases, nodes_signal = _signal_plan(controlled, by_no, connectors)
+        if nodes_signal:
+            nodes_xml = tuple(
+                replace(node, tl=1, node_type="signal") if node.num in nodes_signal else node
+                for node in nodes_xml)
 
     # 入口按**实际连接器表**判定：双向路段的正反向在路口不互连，若用「谁的 down 落在这个
     # 节点」判定，两个方向会互相构成入边，入口全被判掉、OD 路由为空。
@@ -294,11 +428,29 @@ def convert(osm_path: Path, *, max_entries: int = 2, volume: int = 600,
             des_location=max(des_road.length - 9.0, des_road.length * 0.9),
         ))
 
+    capture_points: tuple[CapturePoint, ...] = ()
+    if dcp:
+        capture_points = tuple(
+            CapturePoint(road_no=road.road_no, lane_no=1, dc_no=index,
+                         name=f"采集点{index}", location=min(50.0, road.length / 2),
+                         node_id=road.up_node)
+            for index, road in enumerate(chosen, 1))
+
+    rsu_entry: Rsu | None = None
+    if rsu and chosen:
+        road = chosen[0]
+        (x0, y0, _), (x1, y1, _) = road.geom[0], road.geom[-1]
+        rsu_entry = Rsu(road_no=road.road_no, rsu_no=1, name="RSU_1",
+                        x=(x0 + x1) / 2, y=(y0 + y1) / 2)
+
     print(f"[STATS] ways={len(ways)} cuts={len(cuts)} roads={len(roads)} "
           f"nodes={len(node_no)} connectors={len(connectors)} entries={len(entries)} "
-          f"car_inputs={len(demands)} car_routes={len(od_routes)}")
+          f"car_inputs={len(demands)} car_routes={len(od_routes)} "
+          f"signals={len(nodes_signal)} capture_points={len(capture_points)} "
+          f"rsu={0 if rsu_entry is None else 1}")
     return NetModel(roads=tuple(roads), nodes=nodes_xml, connectors=tuple(connectors),
-                    demands=demands, od_routes=tuple(od_routes))
+                    demands=demands, od_routes=tuple(od_routes), signal_phases=phases,
+                    capture_points=capture_points, rsu=rsu_entry)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,6 +465,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--end", type=float, default=3600.0)
     ap.add_argument("--highway", default="",
                     help="纳入的 highway 类型，逗号分隔（默认用 DEFAULT_LANES 的键）")
+    ap.add_argument("--no-signals", action="store_true",
+                    help="不生成信号配时（默认给 highway=traffic_signals 节点配两相位）")
+    ap.add_argument("--dcp", action="store_true",
+                    help="给每条带需求的入口路段生成一个数据采集点")
+    ap.add_argument("--rsu", action="store_true",
+                    help="在第一条入口路段中点放一台路侧单元")
     ap.add_argument("--wrap", action="store_true", help="base64 包装输出（默认明文）")
     ap.add_argument("--force", action="store_true", help="覆盖已存在的输出文件")
     args = ap.parse_args(argv)
@@ -320,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"输出已存在，未覆盖：{args.out}（要覆盖请加 --force）")
     types = tuple(t.strip() for t in args.highway.split(",") if t.strip()) or None
     model = convert(args.osm, max_entries=args.max_entries, volume=args.volume,
-                    start=args.start, end=args.end, highway_types=types)
+                    start=args.start, end=args.end, highway_types=types,
+                    signals=not args.no_signals, dcp=args.dcp, rsu=args.rsu)
     data = model.to_xml().encode("utf-8")
     if args.wrap:
         data = base64.b64encode(data)

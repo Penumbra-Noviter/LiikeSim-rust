@@ -1,0 +1,294 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API via overpass-rust v.0.5.0">
+<note>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</note>
+<meta osm_base="2027-01-01T14:40:41Z"/>
+
+  <way id="4857383">
+    <nd ref="8835880555"/>
+    <nd ref="8835880556"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="24476177">
+    <nd ref="342821095"/>
+    <nd ref="14124105010"/>
+    <nd ref="4716204247"/>
+    <nd ref="6818718226"/>
+    <tag k="highway" v="tertiary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="121782619">
+    <nd ref="8835880558"/>
+    <nd ref="14124080780"/>
+    <nd ref="4716204016"/>
+    <nd ref="9296258009"/>
+    <nd ref="9296364404"/>
+    <nd ref="1362315797"/>
+    <nd ref="9296364402"/>
+    <nd ref="1362315798"/>
+    <nd ref="1362315799"/>
+    <nd ref="9705429910"/>
+    <nd ref="1362315800"/>
+    <nd ref="1362315801"/>
+    <nd ref="2383241724"/>
+    <nd ref="1861654993"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="朝阳门南小街"/>
+    <tag k="name:en" v="Chaoyangmen South Minor Street"/>
+    <tag k="name:zh" v="朝阳门南小街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="121782629">
+    <nd ref="8835880556"/>
+    <nd ref="4716204020"/>
+    <nd ref="9296258007"/>
+    <nd ref="12394030653"/>
+    <nd ref="1841664834"/>
+    <nd ref="1859745645"/>
+    <nd ref="6601554088"/>
+    <nd ref="31332092"/>
+    <nd ref="4716204335"/>
+    <nd ref="11059812327"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="北京站街"/>
+    <tag k="name:en" v="Beijing Railway Station Street"/>
+    <tag k="name:zh" v="北京站街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="144823260">
+    <nd ref="1583230837"/>
+    <nd ref="4716204330"/>
+    <nd ref="2668911967"/>
+    <nd ref="4716204246"/>
+    <nd ref="1583230856"/>
+    <tag k="highway" v="tertiary"/>
+    <tag k="name" v="南裱褙胡同"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="150594419">
+    <nd ref="8835880557"/>
+    <nd ref="8835880558"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="168609625">
+    <nd ref="11059812326"/>
+    <nd ref="4716204336"/>
+    <nd ref="1859745646"/>
+    <nd ref="1841664835"/>
+    <nd ref="1634945984"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="北京站街"/>
+    <tag k="name:en" v="Beijing Railway Station Street"/>
+    <tag k="name:zh" v="北京站街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="229773673">
+    <nd ref="31194145"/>
+    <nd ref="8559502659"/>
+    <nd ref="733859323"/>
+    <nd ref="31201268"/>
+    <nd ref="9705429913"/>
+    <nd ref="31201266"/>
+    <nd ref="31201265"/>
+    <nd ref="733859349"/>
+    <nd ref="8620797019"/>
+    <nd ref="9296364401"/>
+    <nd ref="266109235"/>
+    <nd ref="9296364405"/>
+    <nd ref="9705429915"/>
+    <nd ref="1362315796"/>
+    <nd ref="4716204017"/>
+    <nd ref="14124080787"/>
+    <nd ref="8835880555"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="朝阳门南小街"/>
+    <tag k="name:en" v="Chaoyangmen South Minor Street"/>
+    <tag k="name:zh" v="朝阳门南小街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="297688543">
+    <nd ref="266109232"/>
+    <nd ref="4697743027"/>
+    <nd ref="1999500518"/>
+    <nd ref="266109207"/>
+    <nd ref="266109234"/>
+    <nd ref="266109235"/>
+    <nd ref="1362315797"/>
+    <tag k="highway" v="tertiary"/>
+    <tag k="name" v="北极阁路"/>
+  </way>
+  <way id="727628433">
+    <nd ref="6818718226"/>
+    <nd ref="4716204329"/>
+    <nd ref="266109346"/>
+    <tag k="highway" v="tertiary"/>
+    <tag k="name" v="南裱褙胡同"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="1056245577">
+    <nd ref="1634945984"/>
+    <nd ref="330840055"/>
+    <nd ref="4716204019"/>
+    <nd ref="8835880557"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="北京站街"/>
+    <tag k="name:en" v="Beijing Railway Station Street"/>
+    <tag k="name:zh" v="北京站街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <node id="266109232" lat="39.9085447" lon="116.4162466"/>
+  <node id="1999500518" lat="39.9086176" lon="116.4180628"/>
+  <node id="4697743027" lat="39.9085557" lon="116.4165009"/>
+  <node id="31332092" lat="39.9038456" lon="116.4208170">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="266109346" lat="39.9037089" lon="116.4228685"/>
+  <node id="330840055" lat="39.9066995" lon="116.4209089">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="342821095" lat="39.9069815" lon="116.4227941"/>
+  <node id="1362315796" lat="39.9073939" lon="116.4206956">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="1583230837" lat="39.9037074" lon="116.4229545"/>
+  <node id="1583230856" lat="39.9069827" lon="116.4228719"/>
+  <node id="1634945984" lat="39.9054394" lon="116.4209310">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="北京站前街"/>
+    <tag k="name:zh" v="北京站前街"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="1841664834" lat="39.9052815" lon="116.4207517">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="1841664835" lat="39.9052769" lon="116.4209363">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="1859745645" lat="39.9051805" lon="116.4207533"/>
+  <node id="1859745646" lat="39.9051863" lon="116.4209416"/>
+  <node id="2668911967" lat="39.9047948" lon="116.4229256"/>
+  <node id="4716204016" lat="39.9072881" lon="116.4208927"/>
+  <node id="4716204017" lat="39.9072855" lon="116.4206964"/>
+  <node id="4716204019" lat="39.9067471" lon="116.4209080"/>
+  <node id="4716204020" lat="39.9067638" lon="116.4207014"/>
+  <node id="4716204246" lat="39.9068057" lon="116.4228762"/>
+  <node id="4716204247" lat="39.9067759" lon="116.4227988"/>
+  <node id="4716204329" lat="39.9039190" lon="116.4228641"/>
+  <node id="4716204330" lat="39.9038656" lon="116.4229484"/>
+  <node id="4716204335" lat="39.9038101" lon="116.4208205">
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="4716204336" lat="39.9038120" lon="116.4210091">
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="6601554088" lat="39.9046747" lon="116.4207738"/>
+  <node id="6818718226" lat="39.9050929" lon="116.4228373">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="北京站"/>
+    <tag k="name:zh" v="北京站"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="8835880555" lat="39.9071039" lon="116.4206977"/>
+  <node id="8835880556" lat="39.9069451" lon="116.4206952"/>
+  <node id="8835880557" lat="39.9069492" lon="116.4209042"/>
+  <node id="8835880558" lat="39.9071101" lon="116.4208961"/>
+  <node id="9296258007" lat="39.9066638" lon="116.4207048"/>
+  <node id="9296258009" lat="39.9073655" lon="116.4208913"/>
+  <node id="11059812326" lat="39.9037034" lon="116.4210090"/>
+  <node id="11059812327" lat="39.9037016" lon="116.4208233"/>
+  <node id="12394030653" lat="39.9060311" lon="116.4207263"/>
+  <node id="14124080780" lat="39.9072235" lon="116.4208939">
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="14124080787" lat="39.9072191" lon="116.4206969">
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="14124105010" lat="39.9068923" lon="116.4227961"/>
+  <node id="31194145" lat="39.9142291" lon="116.4203626">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="31201265" lat="39.9107150" lon="116.4205538">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="31201266" lat="39.9114120" lon="116.4205201">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="31201268" lat="39.9128620" lon="116.4204506"/>
+  <node id="266109207" lat="39.9086367" lon="116.4188622"/>
+  <node id="266109234" lat="39.9087740" lon="116.4193795"/>
+  <node id="266109235" lat="39.9088008" lon="116.4206856"/>
+  <node id="733859323" lat="39.9135372" lon="116.4204160"/>
+  <node id="733859349" lat="39.9102272" lon="116.4205815"/>
+  <node id="1362315797" lat="39.9088051" lon="116.4208636"/>
+  <node id="1362315798" lat="39.9096389" lon="116.4207994"/>
+  <node id="1362315799" lat="39.9106965" lon="116.4207098">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="1362315800" lat="39.9114170" lon="116.4206757">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="1362315801" lat="39.9128554" lon="116.4205834"/>
+  <node id="1861654993" lat="39.9141514" lon="116.4205025">
+    <tag k="highway" v="traffic_signals"/>
+  </node>
+  <node id="2383241724" lat="39.9135496" lon="116.4205523"/>
+  <node id="8559502659" lat="39.9141459" lon="116.4203817">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="signal"/>
+  </node>
+  <node id="8620797019" lat="39.9098763" lon="116.4206098"/>
+  <node id="9296364401" lat="39.9088905" lon="116.4206815">
+    <tag k="crossing" v="marked"/>
+    <tag k="crossing:markings" v="yes"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="9296364402" lat="39.9088939" lon="116.4208598">
+    <tag k="crossing" v="marked"/>
+    <tag k="crossing:markings" v="yes"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="9296364404" lat="39.9086955" lon="116.4208665">
+    <tag k="crossing" v="marked"/>
+    <tag k="crossing:markings" v="yes"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="9296364405" lat="39.9086929" lon="116.4206866">
+    <tag k="crossing" v="marked"/>
+    <tag k="crossing:markings" v="yes"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="9705429910" lat="39.9113459" lon="116.4206791">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="外交部街"/>
+    <tag k="name:zh" v="外交部街"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="9705429913" lat="39.9120900" lon="116.4204876">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="外交部街"/>
+    <tag k="name:zh" v="外交部街"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="9705429915" lat="39.9083845" lon="116.4206842">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="北京站口北"/>
+    <tag k="name:zh" v="北京站口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+
+</osm>

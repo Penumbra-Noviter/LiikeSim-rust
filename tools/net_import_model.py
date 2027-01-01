@@ -19,7 +19,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["Connector", "Demand", "NetModel", "Node", "OdRoute", "Road", "fmt"]
+__all__ = [
+    "CapturePoint", "Connector", "Demand", "NetModel", "Node", "OdRoute", "Road", "Rsu",
+    "SignalPhase", "fmt",
+]
 
 Point = tuple[float, float, float]
 
@@ -51,16 +54,26 @@ class Road:
 
 @dataclass(frozen=True, slots=True)
 class Node:
-    """路口/端点。``x``/``y`` 是字符串，见模块说明。"""
+    """路口/端点。``x``/``y`` 是字符串，见模块说明。
+
+    ``tl`` 与 ``node_type`` 只在信号路口取非默认值（``tl=1`` / ``signal``）；默认值
+    渲染成 ``tl="0" type="priority"``，与本层抽取前的输出逐字节一致。
+    """
 
     num: int
     x: str
     y: str
+    tl: int = 0
+    node_type: str = "priority"
 
 
 @dataclass(frozen=True, slots=True)
 class Connector:
-    """路段之间的连接器。``length`` 留 0，装载后置 pass 会按端点几何回填。"""
+    """路段之间的连接器。``length`` 留 0，装载后置 pass 会按端点几何回填。
+
+    ``link_index`` 是信号灯位号（1 基，``0`` = 无灯位）；本实现按
+    「``phaseState`` 字符位 = ``link_index - 1``」取灯色，见 ``src/sim/view.rs``。
+    """
 
     node: int
     from_road: int
@@ -68,6 +81,20 @@ class Connector:
     to_road: int
     to_lane: int
     speed: str
+    link_index: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SignalPhase:
+    """一个信号相位（``<signalTiming>``）。相位环由 ``next_no`` 闭合。"""
+
+    node: int
+    phase_no: int
+    name: str
+    state: str
+    next_no: int
+    duration: int
+    offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +121,37 @@ class OdRoute:
 
 
 @dataclass(frozen=True, slots=True)
+class CapturePoint:
+    """一个数据采集点（``<capturePoint>``）：绑在某路段某车道的某个纵向位置。"""
+
+    road_no: int
+    lane_no: int
+    dc_no: int
+    name: str
+    location: float
+    node_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class Rsu:
+    """一台路侧单元（``<rsu>``）。坐标是投影后的米制坐标。"""
+
+    road_no: int
+    rsu_no: int
+    name: str
+    x: float
+    y: float
+    radius: float = 500.0
+    height: float = 10.0
+    phy_rate: float = 6_000_000.0
+    tx_power: float = 23.0
+    sensitivity: float = -92.0
+    min_sir: float = 10.0
+    noise_floor: float = -100.0
+    interference_distance: float = 200.0
+
+
+@dataclass(frozen=True, slots=True)
 class NetModel:
     """本格式路网的完整内容，字段顺序即输出顺序。"""
 
@@ -102,6 +160,9 @@ class NetModel:
     connectors: tuple[Connector, ...] = ()
     demands: tuple[Demand, ...] = ()
     od_routes: tuple[OdRoute, ...] = ()
+    signal_phases: tuple[SignalPhase, ...] = ()
+    capture_points: tuple[CapturePoint, ...] = ()
+    rsu: Rsu | None = None
 
     def to_xml(self) -> str:
         routes: list[str] = []
@@ -127,9 +188,9 @@ class NetModel:
 
         nodes = [
             f'    <node num="{node.num}" directionNum="4" latitude="0.0" longitude="0.0" '
-            f'keepClear="true" radius="0.0" tl="0" x="{node.x}" y="{node.y}" z="0.0" '
+            f'keepClear="true" radius="0.0" tl="{node.tl}" x="{node.x}" y="{node.y}" z="0.0" '
             f'createTime="0000-00-00" updateTime="0000-00-00" fringe="default" '
-            f'rightOfWay="default" tlLayout="opposites" tlType="static" type="priority"/>'
+            f'rightOfWay="default" tlLayout="opposites" tlType="static" type="{node.node_type}"/>'
             for node in self.nodes
         ]
 
@@ -138,7 +199,7 @@ class NetModel:
             f'fromEdge="{item.from_road}" fromLane="{item.from_lane}" indirect="false" '
             f'keepClear="false" length="0.0" isLeft="false" leftlength="0.0" pass="false" '
             f'speed="{item.speed}" toEdge="{item.to_road}" toLane="{item.to_lane}" '
-            f'uncontrolled="false" visibility="0.0" linkIndex="0"/>'
+            f'uncontrolled="false" visibility="0.0" linkIndex="{item.link_index}"/>'
             for item in self.connectors
         ]
 
@@ -159,7 +220,47 @@ class NetModel:
             "  <carInputs>\n" + "\n".join(inputs) + "\n  </carInputs>\n"
         )
         text += self._car_routes_xml()
-        return text + "  <rsus></rsus>\n</root>\n"
+        text += self._rsus_xml()
+        text += self._capture_points_xml()
+        text += self._signal_timings_xml()
+        return text + "</root>\n"
+
+    def _rsus_xml(self) -> str:
+        if self.rsu is None:
+            return "  <rsus></rsus>\n"
+        rsu = self.rsu
+        return (
+            "  <rsus>\n"
+            f'    <rsu roadNo="{rsu.road_no}" rsuNo="{rsu.rsu_no}" rsuName="{rsu.name}" '
+            f'location="[{fmt(rsu.x)},{fmt(rsu.y)}]" radius="{fmt(rsu.radius)}" status="true" '
+            f'height="{fmt(rsu.height)}" phyRate="{fmt(rsu.phy_rate)}" txPower="{fmt(rsu.tx_power)}" '
+            f'sensitivityr="{fmt(rsu.sensitivity)}" minSIR="{fmt(rsu.min_sir)}" '
+            f'noiseFloor="{fmt(rsu.noise_floor)}" '
+            f'interferenceDistance="{fmt(rsu.interference_distance)}"/>\n'
+            "  </rsus>\n")
+
+    def _capture_points_xml(self) -> str:
+        if not self.capture_points:
+            return ""
+        entries = [
+            f'    <capturePoint roadNo="{item.road_no}" laneNo="{item.lane_no}" '
+            f'dcNo="{item.dc_no}" dcName="{item.name}" location="{fmt(item.location)}" '
+            f'nodeId="{item.node_id}"/>'
+            for item in self.capture_points
+        ]
+        return "  <dataCapturePoints>\n" + "\n".join(entries) + "\n  </dataCapturePoints>\n"
+
+    def _signal_timings_xml(self) -> str:
+        if not self.signal_phases:
+            return ""
+        entries = [
+            f'    <signalTiming nodeId="{phase.node}" phaseNo="{phase.phase_no}" '
+            f'phaseName="{phase.name}" phaseState="{phase.state}" pedPhaseState="" '
+            f'nxtPhaseState="{phase.next_no}" phaseDuration="{phase.duration}" '
+            f'offset="{phase.offset}"/>'
+            for phase in self.signal_phases
+        ]
+        return "  <signalTimings>\n" + "\n".join(entries) + "\n  </signalTimings>\n"
 
     def _car_routes_xml(self) -> str:
         if not self.od_routes:

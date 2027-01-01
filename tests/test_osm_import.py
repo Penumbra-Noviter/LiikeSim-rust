@@ -221,3 +221,131 @@ class TestReviewFixes(TestCase):
         names = {r.name for r in _convert(text).roads}
         self.assertIn("w_ramp_rev", names, "oneway=reverse 应产生反向路段")
         self.assertNotIn("w_ramp", names, "oneway=reverse 不应保留正向路段")
+
+
+#: 四岔口：南北、东西两条单向 primary 在 j 相交，四个进口道各有一个信号灯节点
+#: （OSM 惯例把 ``traffic_signals`` 画在路口前，不是画在路口上）。
+CROSS = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="n" lat="40.0010" lon="116.0000"/>
+  <node id="s" lat="39.9990" lon="116.0000"/>
+  <node id="w" lat="40.0000" lon="115.9990"/>
+  <node id="e" lat="40.0000" lon="116.0010"/>
+  <node id="j" lat="40.0000" lon="116.0000"/>
+  <node id="sn" lat="40.0006" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="ss" lat="39.9994" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="sw" lat="40.0000" lon="115.9994"><tag k="highway" v="traffic_signals"/></node>
+  <way id="w_ns">
+    <nd ref="n"/><nd ref="sn"/><nd ref="j"/><nd ref="ss"/><nd ref="s"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="w_ew">
+    <nd ref="w"/><nd ref="sw"/><nd ref="j"/><nd ref="e"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+</osm>
+"""
+
+
+class TestSignals(TestCase):
+    """信号灯导入：进口道上的 ``traffic_signals`` → 路口两相位 + 灯位号。"""
+
+    def test_signal_on_approach_controls_the_junction(self):
+        model = _convert(CROSS)
+        self.assertEqual(len(model.signal_phases), 2, "一个受控路口两个相位")
+        self.assertEqual({p.node for p in model.signal_phases}, {model.signal_phases[0].node})
+        self.assertEqual(model.signal_phases[0].state.__len__(),
+                         model.signal_phases[1].state.__len__())
+
+    def test_phases_are_complementary_and_closed(self):
+        phases = _convert(CROSS).signal_phases
+        first, second = phases
+        self.assertEqual((first.phase_no, first.next_no), (1, 2))
+        self.assertEqual((second.phase_no, second.next_no), (2, 1))
+        self.assertEqual(set(first.state) | set(second.state), {"G", "R"})
+        for a, b in zip(first.state, second.state):
+            self.assertEqual({a, b}, {"G", "R"}, f"同一灯位两相位必须一绿一红：{a}{b}")
+
+    def test_link_indices_are_dense_from_one(self):
+        model = _convert(CROSS)
+        indices = sorted(c.link_index for c in model.connectors if c.link_index > 0)
+        self.assertEqual(indices, list(range(1, len(indices) + 1)),
+                         "灯位号必须从 1 连续编到本路口连接器数")
+        state_len = len(model.signal_phases[0].state)
+        self.assertEqual(len(indices), state_len,
+                         "相位串长度必须等于灯位数，否则尾部灯位取不到灯色")
+        for phase in model.signal_phases:
+            self.assertEqual(len(phase.state), state_len)
+
+    def test_controlled_node_is_marked_as_signal(self):
+        model = _convert(CROSS)
+        sig = {p.node for p in model.signal_phases}
+        marked = {n.num for n in model.nodes if n.tl == 1 and n.node_type == "signal"}
+        self.assertEqual(marked, sig)
+
+    def test_no_signals_switch(self):
+        model = _convert(CROSS, signals=False)
+        self.assertEqual(model.signal_phases, ())
+        self.assertTrue(all(c.link_index == 0 for c in model.connectors))
+        self.assertTrue(all(n.tl == 0 and n.node_type == "priority" for n in model.nodes))
+
+    def test_signal_node_does_not_split_the_way(self):
+        """信号灯节点只是进口道标记，不该把路段切碎（切碎会多出无意义的节点/连接器）。"""
+        model = _convert(CROSS)
+        self.assertEqual(len(model.roads), 4, "两条单向 way 各被路口切成两段")
+        self.assertEqual(len(model.nodes), 5, "四端点加路口")
+
+    def test_golden_signalized_junction(self):
+        model = _convert_golden("urban_signalized_junction.osm", max_entries=2)
+        self.assertEqual(len(model.roads), 16)
+        self.assertEqual(len(model.connectors), 24)
+        self.assertEqual(len(model.signal_phases), 2)
+        node = model.signal_phases[0].node
+        indices = [c.link_index for c in model.connectors if c.node == node and c.link_index > 0]
+        self.assertEqual(sorted(indices), list(range(1, len(indices) + 1)))
+        for phase in model.signal_phases:
+            self.assertEqual(len(phase.state), len(indices))
+
+
+class TestObservability(TestCase):
+    """``--dcp`` / ``--rsu``：让导入网在 GUI 与统计里看得见观测点。"""
+
+    def test_dcp_emits_one_point_per_demand_entry(self):
+        model = _convert(CROSS, dcp=True)
+        self.assertEqual(len(model.capture_points), len(model.demands))
+        numbers = {c.road_no for c in model.capture_points}
+        self.assertEqual(numbers, {d.road for d in model.demands})
+        for index, point in enumerate(model.capture_points, 1):
+            self.assertEqual(point.dc_no, index, "采集点号必须唯一且连续")
+            self.assertEqual(point.lane_no, 1)
+            self.assertGreater(point.location, 0.0)
+        by_no = {r.road_no: r for r in model.roads}
+        for point in model.capture_points:
+            self.assertLessEqual(point.location, by_no[point.road_no].length)
+
+    def test_dcp_off_by_default(self):
+        self.assertEqual(_convert(CROSS).capture_points, ())
+
+    def test_rsu_sits_on_first_entry_midpoint(self):
+        model = _convert(CROSS, rsu=True)
+        self.assertIsNotNone(model.rsu)
+        first = model.demands[0].road
+        self.assertEqual(model.rsu.road_no, first)
+        road = next(r for r in model.roads if r.road_no == first)
+        (x0, y0, _), (x1, y1, _) = road.geom[0], road.geom[-1]
+        self.assertAlmostEqual(model.rsu.x, (x0 + x1) / 2, places=6)
+        self.assertAlmostEqual(model.rsu.y, (y0 + y1) / 2, places=6)
+
+    def test_rsu_off_by_default(self):
+        self.assertIsNone(_convert(CROSS).rsu)
+
+    def test_rendered_sections_only_appear_when_requested(self):
+        plain = _convert(CROSS)
+        text = plain.to_xml()
+        self.assertIn("<rsus></rsus>", text)
+        self.assertNotIn("<dataCapturePoints>", text)
+        rich = _convert(CROSS, dcp=True, rsu=True).to_xml()
+        self.assertIn("<dataCapturePoints>", rich)
+        self.assertIn('rsuName="RSU_1"', rich)
