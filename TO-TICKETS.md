@@ -13,6 +13,7 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
+| T-1300 | `consecutive_merge_diverge` 口径 profile + 校验层认 profile 时序（`validate_run_folder` 曾硬校验 highM 的 `throughput_edge`，`throughput_edge≠4` 的路网被判配置错误） | 🔄 | 2027-01-01 用户要求；T-1299 残留 | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。

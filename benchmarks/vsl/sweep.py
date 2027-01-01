@@ -236,9 +236,11 @@ def task_profile(task: dict) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def _validate(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
+def _validate(folder: Path, speed: int, expected_client_seed: int = 42,
+              *, timing: dict | None = None, rsu_id: str = "RSU_1") -> dict:
     """Compatibility adapter to the shared run contract."""
-    return rc.validate_run_folder(folder, speed, expected_client_seed)
+    return rc.validate_run_folder(folder, speed, expected_client_seed,
+                                  timing=timing, rsu_id=rsu_id)
 
 
 def _effective(folder: Path, *, sim_seed_controlled: bool) -> tuple[dict, dict]:
@@ -368,7 +370,8 @@ def _run_task(
                 client_rc = done.returncode
         publish("validating")
         try:
-            row = _validate(folder, speed, record["config"]["client_seed"])
+            row = _validate(folder, speed, record["config"]["client_seed"],
+                            timing=timing, rsu_id=(profile or {}).get("rsu_id", "RSU_1"))
         except Exception as exc:
             validation = {"ok": False, "errors": [str(exc)], "checked_at": tr.now_iso()}
             publish("failed", exit_code=client_rc, error=f"validation: {exc}", validation=validation,

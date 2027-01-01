@@ -156,3 +156,24 @@ class TestRunContract(TestCase):
             self.assertEqual(saved["status"], "done")
             self.assertTrue(saved["validation"]["ok"])
             self.assertEqual(saved["effective"], {"windows": 114})
+
+
+class TestRequiredClientConfig(TestCase):
+    """自选路网把 profile 时序传进校验层（T-1300）。"""
+
+    def test_defaults_are_the_formal_highm_schedule(self) -> None:
+        required = rc.required_client_config(108)
+        self.assertEqual(required["throughput_edge"], 4)
+        self.assertEqual(required["rsu_id"], "RSU_1")
+        self.assertEqual(required["fixed_speed_limit"], 108)
+
+    def test_profile_timing_and_rsu_override_highm_defaults(self) -> None:
+        timing = dict(rc.pc.default_timing(), throughput_edge=6)
+        required = rc.required_client_config(108, timing=timing, rsu_id="RSU_7")
+        self.assertEqual(required["throughput_edge"], 6)
+        self.assertEqual(required["rsu_id"], "RSU_7")
+        self.assertEqual(required["time_step"], rc.pc.default_timing()["time_step"])
+
+    def test_missing_timing_falls_back_without_mutating_defaults(self) -> None:
+        required = rc.required_client_config(108, timing=None)
+        self.assertEqual(required["throughput_edge"], rc.pc.default_timing()["throughput_edge"])

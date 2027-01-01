@@ -2,6 +2,17 @@
 
 > 批次 365 及以前已滚入 [devlog/2027-01-batches365-347.md](devlog/2027-01-batches365-347.md)；索引见 [devlog/INDEX.md](devlog/INDEX.md)。
 
+## 批次 368（2027-01-01）—— 第二张非 highM 路网与校验层缺陷（T-1300）
+
+来源：用户要求把 `consecutive_merge_diverge` 也加进 profile 跑一个原型。首跑暴露了 T-1299 的残留缺陷：校验层仍在硬校验 highM 的吞吐出口。
+
+- **profile**：`benchmarks/vsl/networks/consecutive_merge_diverge.json`（9 条路、三入口三出口）。映射 `edges=[1,2]`、`target=[3]`、`ramp_edge=7`、`ramp_extension_edge=2`/`lane=3`、`downstream_edge=6`、`throughput_edge=6`。第二匝道 8 与两个侧出口 9/10 记在 topology 里但不进训练观测（训练 schema 只支持一组 ramp/downstream）。
+- **缺陷（实测）**：首跑 `wrong client configuration`。`run_contract.validate_run_folder` 的必填字段里 `throughput_edge` 取 `pc.default_timing()`（highM 的 4），`rsu_id` 写死 `RSU_1`。`multi_entry_exit` 的吞吐出口恰好也是 4，所以 T-1299 没暴露这一层。
+- **修复**：拆出纯函数 `required_client_config(speed, seed, *, timing, rsu_id)`；`validate_run_folder` 接受 `timing`/`rsu_id` 关键字；`sweep._validate` 传 profile 的冻结时序与 RSU 编号。highM 路径不传时仍取默认，行为不变。
+- **实测（`consecutive_merge_diverge`）**：`status=done`，仿真到 3600 s，114 窗，`mean_reward=0.0507`，回合耗时 22.0 s；`throughput_edge=6` 写入任务 config。证据 `.scratch/t1299/cmd2/`。
+- **测试**：`TestRequiredClientConfig` 3 条（默认 highM、profile 覆盖、缺省回退）；`test_every_shipped_profile_loads` 遍历 `networks/*.json`，坏 profile 不得入库。`test_run_contract` + `test_plan_contract` + `test_vsl_sweep` 37 passed。
+- **边界**：`consecutive_merge_diverge` 的 RSU 圆（r=500）只覆盖 road1 末端约 60 m，vsl 区域样本稀疏；这是路网几何与 RSU 位置的既有事实，不是本票改动引入。`cross_engine.py` 仍拒 `net_path`；非 highM 仍无轨迹验收带。
+
 ## 批次 367（2027-01-01）—— 路网口径 profile：非 highM 路网进入实验管线（T-1299）
 
 来源：用户要求「让本项目适配其它路网的实验仿真」。转译为：把实验管线对路网假设的硬编码提升为显式 profile，让计划、驱动/观测、分析、验收四面由 profile 驱动。前一轮 T-1298 的 C 段判否（`rsu_collector.py:111` 报「通信观测道路不存在」）是起点。

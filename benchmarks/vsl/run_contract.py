@@ -33,6 +33,7 @@ __all__ = [
     "hash_file",
     "git_head",
     "seed_env",
+    "required_client_config",
     "validate_run_folder",
     "effective_summary",
     "write_task_status",
@@ -67,19 +68,35 @@ def seed_env(task: dict) -> dict[str, str]:
     ) if value != "default"}
 
 
-def validate_run_folder(folder: Path, speed: int, expected_client_seed: int = 42) -> dict:
-    """Validate one completed highM run folder and return its episode row."""
+def required_client_config(
+    speed: int, expected_client_seed: int = 42,
+    *, timing: dict | None = None, rsu_id: str = "RSU_1",
+) -> dict:
+    """客户端 config.json 必须匹配的字段；timing 与 rsu_id 由调用方按路网给出。"""
+    timing = pc.default_timing() if timing is None else timing
+    return dict(mode="fixed", throughput_edge=timing["throughput_edge"],
+                time_step=timing["time_step"], preheat=timing["preheat"],
+                ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
+                fixed_speed_limit=speed, init_speed=timing["init_speed"],
+                seed=expected_client_seed, rsu_id=rsu_id)
+
+
+def validate_run_folder(
+    folder: Path, speed: int, expected_client_seed: int = 42,
+    *, timing: dict | None = None, rsu_id: str = "RSU_1",
+) -> dict:
+    """Validate one completed run folder and return its episode row.
+
+    ``timing`` 与 ``rsu_id`` 默认取正式时序与 highM 的 RSU；自选路网必须传入
+    profile 的冻结时序，否则吞吐出口不同的路网会被误判成配置错误。
+    """
     folder = Path(folder)
     status, = folder.rglob("status.json")
     run = status.parent
     info = json.loads(status.read_text(encoding="utf-8-sig"))
     config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
-    timing = pc.default_timing()
-    required = dict(mode="fixed", throughput_edge=timing["throughput_edge"],
-                    time_step=timing["time_step"], preheat=timing["preheat"],
-                    ctr_period=timing["ctr_period"], max_sim_time=timing["max_sim_time"],
-                    fixed_speed_limit=speed, init_speed=timing["init_speed"],
-                    seed=expected_client_seed, rsu_id="RSU_1")
+    required = required_client_config(speed, expected_client_seed,
+                                      timing=timing, rsu_id=rsu_id)
     if any(config.get(k) != v for k, v in required.items()):
         raise ValueError("wrong client configuration")
     if info["status"] != "complete" or info["episodes"] != 1 or info["episodes_total"] != 1:

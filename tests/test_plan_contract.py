@@ -221,6 +221,14 @@ class TestNetworkProfile(TestCase):
                 "net_path": str(pc.repo_root() / "networks" / "highM.xml"),
             })
 
+    def test_every_shipped_profile_loads(self) -> None:
+        """networks/ 下每个 profile 都必须能装载；坏 profile 不允许入库。"""
+        profiles = sorted((pc.repo_root() / "benchmarks/vsl/networks").glob("*.json"))
+        self.assertTrue(profiles)
+        for path in profiles:
+            with self.subTest(profile=path.name):
+                self.assertTrue(pc.load_network_profile(path)["network_id"])
+
     def test_highm_plan_keeps_frozen_timing_without_network(self) -> None:
         plan = pc.normalize_plan({
             "schema_version": 1, "experiment_id": "highm-default", "template": "highM",
