@@ -13,6 +13,10 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
+| T-1313 | GUI 图文手册与架构图入库（13 章 / 12 张截图 / 结构图） | 🔄 进行中 | 用户「从各个方面完善」/ `.scratch/batch372/batch.md` | 文档/教学 |
+| T-1314 | NetworkDoc 读侧拒注释 `--`：消灭「能打开、永远存不了」死锁（F1） | 🔄 进行中 | ADR-21 / TD-250 读侧分层 / `.scratch/batch372/batch.md` | 正确性 |
+| T-1315 | OSM 信号导入：`highway=traffic_signals` → 节点信号 + 两相位配时 + `linkIndex` 轴向分组 | 🔄 进行中 | 批次 371 边界「不转信号配时」/ `.scratch/batch372/batch.md` | 功能/路网导入 |
+| T-1316 | OSM 导入器 `--dcp` / `--rsu`：采集点与路侧单元 | 🔄 进行中 | 批次 371 边界「转换产物无 RSU 与采集点」/ `.scratch/batch372/batch.md` | 功能/路网导入 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
