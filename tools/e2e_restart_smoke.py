@@ -43,37 +43,12 @@ except ImportError:  # 作为模块从仓库根导入时
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _resolve_default(candidates: tuple[Path, ...], env_name: str | None = None) -> Path:
-    """Resolve a runtime dependency: explicit env override, existing sibling/repo copy, else first."""
-    if env_name:
-        override = os.environ.get(env_name)
-        if override:
-            return Path(override)
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return candidates[0]
-
-
-_EXTERNAL_COURSE = Path(r"D:\Desktop\ai-course")
 _TRAINING_DIR = Path("高速公路_RSU_学生版（本科）") / "训练程序"
 DEFAULT_EXE = ROOT / "target" / "release" / "liikesim-rs.exe"
-DEFAULT_NET = _resolve_default((
-    ROOT / "networks" / "highM.xml",
-    _EXTERNAL_COURSE / _TRAINING_DIR / "roadNet" / "ramp_merge_2_zadao_highM.xml",
-))
-DEFAULT_TRAINER = _resolve_default((
-    ROOT.parent / _TRAINING_DIR / "main.py",
-    _EXTERNAL_COURSE / _TRAINING_DIR / "main.py",
-), "LIIKESIM_TRAINER")
-DEFAULT_PYTHON = _resolve_default((
-    ROOT.parent / "venv38" / "Scripts" / "python.exe",
-    _EXTERNAL_COURSE / "venv38" / "Scripts" / "python.exe",
-), "LIIKESIM_TRAINER_PYTHON")
-DEFAULT_SIMULATOR_DIR = _resolve_default((
-    ROOT.parent if (ROOT.parent / "simapp-socket.jar").is_file() else _EXTERNAL_COURSE,
-    _EXTERNAL_COURSE,
-), "LIIKESIM_SIMULATOR_DIR")
+DEFAULT_NET = ROOT / "networks" / "highM.xml"
+DEFAULT_TRAINER = Path(os.environ.get("LIIKESIM_TRAINER") or ROOT.parent / _TRAINING_DIR / "main.py")
+DEFAULT_PYTHON = Path(os.environ.get("LIIKESIM_TRAINER_PYTHON") or ROOT.parent / "venv38" / "Scripts" / "python.exe")
+DEFAULT_SIMULATOR_DIR = Path(os.environ.get("LIIKESIM_SIMULATOR_DIR") or ROOT.parent)
 DEFAULT_PORT = 7103
 
 #: 两回合必然不同、不参与逐位比较的字段（身份 / 计时）。

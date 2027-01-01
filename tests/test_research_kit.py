@@ -160,17 +160,6 @@ class ResearchKitTest(unittest.TestCase):
                         missing.append(target)
         self.assertEqual(missing, [])
 
-    def test_runtime_defaults_use_canonical_network_and_env_override(self) -> None:
-        self.assertEqual(smoke.DEFAULT_NET, ROOT / "networks" / "highM.xml")
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            first, second = base / "first.py", base / "second.py"
-            second.write_text("x", encoding="utf8")
-            self.assertEqual(smoke._resolve_default((base / "missing", second)), second)
-            with patch.dict(os.environ, {"LIIKESIM_TEST_TRAINER": str(first)}):
-                self.assertEqual(
-                    smoke._resolve_default((base / "missing", second), "LIIKESIM_TEST_TRAINER"), first)
-
     def test_java_and_jar_paths_share_one_resolver_across_modules(self) -> None:
         """`execution` 是 Java/JAR 解析的唯一 owner；preflight 与 cross_engine 只引用它。"""
         from benchmarks.experiments import execution as ex
@@ -229,3 +218,71 @@ class ResearchKitTest(unittest.TestCase):
             self.assertFalse(any("Java 运行时" in item for item in missing), missing)
             self.assertFalse(any("原版仿真 JAR" in item for item in missing), missing)
             self.assertEqual(Path(ex.java_path(env, root)), home / "bin" / "java.exe")
+
+    def test_resolvers_name_the_sibling_layout_when_nothing_exists(self) -> None:
+        import types
+
+        from benchmarks.experiments import execution as ex
+        import preflight as pf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            kit = base / "kit"
+            kit.mkdir()
+            java = base / "jre" / "bin" / "java.exe"
+            jar = base / "simapp-socket.jar"
+            self.assertEqual(Path(ex.java_path({}, kit)), java)
+            self.assertEqual(Path(ex.jar_path({}, kit)), jar)
+            defaults = types.SimpleNamespace(
+                DEFAULT_EXE=str(base / "missing.exe"),
+                DEFAULT_NET=str(base / "missing.xml"),
+                DEFAULT_TRAINER=str(base / "missing.py"),
+                DEFAULT_PYTHON=str(base / "missing-python.exe"),
+                DEFAULT_SIMULATOR_DIR=str(base / "missing-sim"),
+            )
+            missing, _optional = pf.dependency_report("cross-engine", defaults=defaults, root=kit, env={})
+            self.assertTrue(any(str(java) in item for item in missing), missing)
+            self.assertTrue(any(str(jar) in item for item in missing), missing)
+
+    def test_runtime_defaults_follow_sibling_layout_and_env_overrides(self) -> None:
+        """训练侧默认值只认仓库上一级的同级布局与环境变量，不认任何固定课程目录。"""
+        source = (ROOT / "tools" / "e2e_restart_smoke.py").read_text(encoding="utf8")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "repo"
+            trainer = base / "custom" / "main.py"
+            namespace: dict[str, object] = {
+                "__file__": str(repo / "tools" / "e2e_restart_smoke.py"),
+                "__name__": "e2e_restart_smoke_layout",
+            }
+            with patch.dict(os.environ, {"LIIKESIM_TRAINER": str(trainer)}):
+                exec(compile(source, str(namespace["__file__"]), "exec"), namespace)
+            self.assertEqual(namespace["DEFAULT_NET"], repo / "networks" / "highM.xml")
+            self.assertEqual(namespace["DEFAULT_TRAINER"], trainer)
+            self.assertEqual(namespace["DEFAULT_PYTHON"], base / "venv38" / "Scripts" / "python.exe")
+            self.assertEqual(namespace["DEFAULT_SIMULATOR_DIR"], base)
+
+    def test_preflight_prints_one_summary_line_when_required_dependencies_exist(self) -> None:
+        import contextlib
+        import io
+        import types
+
+        import preflight as pf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "networks").mkdir()
+            (root / "networks" / "ramp_merging_into_the_road_network.xml").write_bytes(b"x")
+            exe = root / "liikesim-rs.exe"
+            exe.write_bytes(b"x")
+            defaults = types.SimpleNamespace(DEFAULT_EXE=str(exe))
+            out = io.StringIO()
+            with (
+                patch.object(pf.sweep, "ROOT", root),
+                patch.object(pf.sweep, "smoke", defaults),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                code = pf.main(["--feature", "ramp"])
+            self.assertEqual(code, 0)
+            self.assertEqual(out.getvalue().splitlines(), ["依赖齐全（--feature ramp）"])

@@ -93,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         print("缺少以下依赖\n" + "\n".join(missing), file=sys.stderr)
     if optional:
         print("\n".join(optional), file=sys.stderr)
+    if not missing:
+        print(f"依赖齐全（--feature {args.feature}）")
     return int(bool(missing))
 
 

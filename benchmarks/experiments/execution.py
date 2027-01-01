@@ -21,8 +21,6 @@ from .profile import (
 
 __all__ = [
     "DEFAULT_EXE",
-    "DEFAULT_JAR",
-    "DEFAULT_JAVA",
     "DEFAULT_PORT",
     "MAX_JOBS",
     "SMOKE_ARM",
@@ -53,8 +51,6 @@ __all__ = [
 ]
 
 DEFAULT_EXE = "target/release/liikesim-rs.exe"
-DEFAULT_JAR = "D:\\Desktop\\ai-course\\simapp-socket.jar"
-DEFAULT_JAVA = "D:\\Desktop\\ai-course\\jre\\bin\\java.exe"
 DEFAULT_PORT, MAX_JOBS = 7200, 5
 SMOKE_DEMAND, SMOKE_ARM, SMOKE_SEED = "d_low", "fixed-108", "default"
 
@@ -69,7 +65,7 @@ def java_path(env: Mapping[str, str] | None = None, root: Path | str | None = No
     """Java 可执行文件路径的唯一解析（调用时读 env，不缓存模块级结果）。
 
     优先级：`LIIKESIM_JAVA` → `JAVA_HOME/bin/java(.exe)`（存在才算）→
-    `<root>.parent/jre/bin/java.exe`（研究包同级布局）→ 本机默认。
+    `<root>.parent/jre/bin/java.exe`（研究包同级布局；不存在也返回它，缺失提示据此指向约定位置）。
     `root` 缺省为仓库根（`__file__` 上两级）。
     """
     env = os.environ if env is None else env
@@ -82,22 +78,16 @@ def java_path(env: Mapping[str, str] | None = None, root: Path | str | None = No
             candidate = Path(java_home) / "bin" / name
             if candidate.is_file():
                 return str(candidate)
-    sibling = _runtime_root(root).parent / "jre" / "bin" / "java.exe"
-    if sibling.exists():
-        return str(sibling)
-    return DEFAULT_JAVA
+    return str(_runtime_root(root).parent / "jre" / "bin" / "java.exe")
 
 
 def jar_path(env: Mapping[str, str] | None = None, root: Path | str | None = None) -> str:
-    """原版 jar 路径的唯一解析：`LIIKESIM_JAR` → `<root>.parent/simapp-socket.jar` → 本机默认。"""
+    """原版 jar 路径的唯一解析：`LIIKESIM_JAR` → `<root>.parent/simapp-socket.jar`（不存在也返回它）。"""
     env = os.environ if env is None else env
     override = env.get("LIIKESIM_JAR")
     if override:
         return override
-    sibling = _runtime_root(root).parent / "simapp-socket.jar"
-    if sibling.exists():
-        return str(sibling)
-    return DEFAULT_JAR
+    return str(_runtime_root(root).parent / "simapp-socket.jar")
 
 
 def default_jar_path() -> str:

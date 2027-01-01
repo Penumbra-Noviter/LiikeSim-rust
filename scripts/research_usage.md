@@ -30,7 +30,7 @@
 双击 `liikesim-gui.exe`，打开「实验任务」：
 
 - **ramp_merging 研究包**（默认）：选 v4（v2/v3 用于历史对照），固定使用自带的匝道合流路网、低需求、108 km/h 和默认种子，使用新目录并点击「新建并运行」，完成后查看 `data/report.md`。归档目录可整体搬移。
-- **highM 实验**：配置需求/限速/种子或场景后点击开始；启动前自动运行 `benchmarks/vsl/preflight.py` 检查训练程序、训练 Python、路网、观察器等依赖，缺少时显示具体路径与对应的 `LIIKESIM_*`/命令行配置方式。可按功能单独检查：`--feature highm`（默认，Rust）、`--feature cross-engine`（追加 JRE/JAR）、`--feature ramp`（仅 Rust 快速实验）、`--feature all`。
+- **highM 实验**：配置需求/限速/种子或场景后点击开始；启动前自动运行 `benchmarks/vsl/preflight.py` 检查训练程序、训练 Python、路网、观察器等依赖，缺少时显示具体路径与对应的 `LIIKESIM_*`/命令行配置方式。可按功能单独检查：`--feature highm`（默认，Rust）、`--feature cross-engine`（追加 JRE/JAR）、`--feature ramp`（仅 Rust 快速实验）、`--feature all`。提示里的路径是没有设置环境变量时的默认查找位置，也就是解压目录的同级。
 
 在 **highM 实验** 中将场景设为「无」，填写「当前地图」或点击「打开任意路网需求编辑」保存派生副本。可同时选择 75%、100%、125%。每档都按文件中每条 `carInput` 的非负整数流量独立四舍五入。若已在编辑器中调整流量，想直接使用保存值，实验只选 100%。
 

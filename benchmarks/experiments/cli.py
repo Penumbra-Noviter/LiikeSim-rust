@@ -9,8 +9,6 @@ from pathlib import Path
 from .demand import DemandError
 from .execution import (
     DEFAULT_EXE,
-    DEFAULT_JAR,
-    DEFAULT_JAVA,
     DEFAULT_PORT,
     MAX_JOBS,
     SMOKE_ARM,
@@ -81,10 +79,12 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--profile", default=DEFAULT_PROFILE, help=f"预注册 profile（默认 {DEFAULT_PROFILE}）")
     common.add_argument("--exe", default=DEFAULT_EXE, help="Rust 可执行文件（相对仓库根）")
     common.add_argument(
-        "--jar", default=default_jar_path(), help=f"原版 jar 路径（默认 {DEFAULT_JAR} 或 LIIKESIM_JAR；formal/Java 用）"
+        "--jar", default=default_jar_path(),
+        help="原版 jar 路径（默认 LIIKESIM_JAR，其次上一级目录的 simapp-socket.jar；formal/Java 用）",
     )
     common.add_argument(
-        "--java", default=default_java_path(), help=f"java 可执行文件路径（默认 {DEFAULT_JAVA}、JAVA_HOME 或 LIIKESIM_JAVA）"
+        "--java", default=default_java_path(),
+        help="java 可执行文件路径（默认 LIIKESIM_JAVA、JAVA_HOME/bin，其次上一级目录的 jre/bin/java.exe）",
     )
     common.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"基础端口（默认 {DEFAULT_PORT}）")
     common.add_argument("--jobs", type=int, default=1, help=f"formal 并行 worker 数（1..{MAX_JOBS}）")
