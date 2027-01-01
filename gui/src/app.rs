@@ -249,6 +249,8 @@ pub struct GuiApp {
     editor: RoadEditor,
     /// 加密/解密路网文件对话框状态。
     cipher: CipherDialog,
+    /// 新建空白路网对话框状态。
+    new_network: crate::net_checkup::NewNetworkDialog,
     /// 最近打开/最近编辑持久化快照（与当前列表不一致时防抖写盘）。
     prefs_saved: Prefs,
     /// 偏好列表首次发现变化的时间（用于防抖写盘）。
@@ -379,6 +381,7 @@ impl GuiApp {
             compare: ComparePanel::default(),
             editor,
             cipher: CipherDialog::default(),
+            new_network: crate::net_checkup::NewNetworkDialog::default(),
             prefs_saved: loaded_prefs,
             prefs_dirty_since: None,
             prefs_note: None,
@@ -717,6 +720,10 @@ impl GuiApp {
                 self.picker.open_with_current(&self.net_path);
             }
             ui.menu_button("文件工具", |ui| {
+                if ui.button("新建空白路网…").clicked() {
+                    self.new_network.open = true;
+                    ui.close();
+                }
                 if ui.button("加密/解密…").clicked() {
                     self.cipher.open_with_current(&self.net_path);
                     ui.close();
@@ -1292,6 +1299,11 @@ impl GuiApp {
         }
         // 加密/解密路网文件对话框（浮在上层）。
         netfile::cipher_dialog_ui(ui.ctx(), &mut self.cipher);
+        // 新建空白路网对话框（写盘后立即体检；创建成功即切到新路网）。
+        crate::net_checkup::new_network_dialog_ui(ui.ctx(), &mut self.new_network);
+        if let Some(path) = self.new_network.created.take() {
+            self.request_picker_load(path);
+        }
         // 最近打开/最近编辑：列表变化后防抖写盘到应用配置目录。
         let now = ui.ctx().input(|i| i.time);
         self.persist_prefs_if_due(now);

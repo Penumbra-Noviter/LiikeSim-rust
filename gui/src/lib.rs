@@ -21,6 +21,7 @@ pub mod fonts;
 pub mod geom;
 pub mod inspect;
 pub mod interp;
+pub mod net_checkup;
 pub mod net_picker;
 pub mod netfile;
 pub mod plot;
