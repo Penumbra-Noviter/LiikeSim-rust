@@ -13,7 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
-| T-1299 | 路网口径 profile：自选路网的训练观测参数与 per-network 冻结时序（`benchmarks/vsl/networks/<id>.json`；首样本 `ramp_merging`；highM 默认路径零变化） | 🔄 | 2027-01-01 用户要求；T-1298 C 段结论；ADR-53 | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 367 | T-1299 | 路网口径 profile：`benchmarks/vsl/networks/<id>.json` + `plan_contract`/`sweep` 接入；首样本 `multi_entry_exit` 实跑 done/114 窗，highM 默认零变化 | 6c0e673 |
 | 366 | T-1298 | 自选路网作实验/训练资源可行性：B 需求派生与 `diag` 装载通过；C 训练程序对 highM 拓扑写死（`rsu_collector.py:111` 缺道路 5）判否；A 段用户裁决去掉；原型在 `prototype/t1298-net-readback` | ad04904/1483947 |
 | 365 | T-1297 | [基准包打包 `gate --full` 读取的两个本地产物（含门禁两段改用入库路网）](scripts/package_research.py) | d3a4650/9757d12 |
 | 365 | T-1296 | [依赖解析去掉维护机固定课程目录回退，预检齐全时打印一行摘要](benchmarks/experiments/execution.py) | 3d38f26/9757d12 |
