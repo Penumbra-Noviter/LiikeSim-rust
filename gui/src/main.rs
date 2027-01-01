@@ -2,6 +2,12 @@
 //!
 //! 先校验路网可读再打开窗口；缺文件/参数错误非零退出而不 panic。
 
+// release 切到 Windows GUI 子系统：双击或从资源管理器启动不再附带控制台黑窗。
+// debug 构建保留 console 子系统，`cargo run` 时仍能直接看输出。stdout 在被管道捕获时
+// 照常可用（打包的 `--help` 横幅校验、`--bench`/`--smoke` 诊断与 `gui_smoke_check.py`
+// 都走管道）；PowerShell 的赋值捕获与 `>` 文件重定向取不到输出，别用它们读这个 exe。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 const USAGE: &str = "用法: liikesim-gui [--net <路网.xml>] [--dt 0.1] [--bench <N>] [--smoke-seconds <秒>] [--smoke-speed <倍率>] [--help]\n\

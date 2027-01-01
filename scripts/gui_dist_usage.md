@@ -38,6 +38,16 @@
 
 也可以直接双击 `liikesim-gui.exe`：默认打开随包样例路网。
 
+### 没有控制台黑窗
+
+发行版是 Windows GUI 子系统程序：双击或从资源管理器启动只出现界面窗口，不会附带黑色控制台窗口。
+
+`--help`、`--bench`、`--smoke-seconds` 的命令行输出照常可用，只是不再恒定挂着一个控制台：
+
+- PowerShell 里直接运行（上文示例）能直接看到输出；
+- 需要存成文件时走管道：`.\liikesim-gui.exe --help | Out-File help.txt`。
+  `>` 重定向和 `$out = & .\liikesim-gui.exe --help` 在 GUI 子系统程序上取不到输出。
+
 ### 版本横幅
 
 `--help` 首行、启动行（`liikesim-gui <横幅>：打开路网 …`）与 `--bench` 标题行

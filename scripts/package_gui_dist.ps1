@@ -103,9 +103,11 @@ foreach ($f in $files) {
 }
 
 # 验证 exe 烘焙的版本横幅与本次 BUILD_INFO 期望一致；-SkipBuild 复用旧 exe 时防静默失配。
-$bannerOutput = & $exeSrc --help 2>&1
+# 该 exe 是 Windows GUI 子系统程序：PowerShell 的赋值捕获（$o = & exe）与 > 文件重定向拿不到它的
+# 输出，必须走管道显式捕获（Out-String 会等待进程并收集 stdout/stderr），退出码仍由 $LASTEXITCODE 读。
+$bannerText = (& $exeSrc --help 2>&1 | Out-String)
 $bannerExit = $LASTEXITCODE
-$banner = @($bannerOutput)[0]
+$banner = @($bannerText -split "`r?`n" | Where-Object { $_.Trim() -ne '' })[0]
 if ($bannerExit -ne 0) { throw "读取 exe 版本横幅失败（exit $bannerExit）：$banner" }
 $bannerPattern = '^liikesim-gui 发行版 ' + [regex]::Escape($Version) + ' / crate \S+ / commit ' + [regex]::Escape($buildCommit) + '$'
 if ("$banner" -notmatch $bannerPattern) {
