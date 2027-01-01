@@ -40,6 +40,8 @@ python tools/import_orig_examples.py --check
 
 `benchmarks/vsl/sweep.py` 用每张路网一份口径 profile 把训练程序的观测参数显式化。profile 放在 `benchmarks/vsl/networks/<id>.json`，schema 与校验在 `benchmarks/vsl/plan_contract.py` 的 `load_network_profile`；计划用 `"network": "benchmarks/vsl/networks/<id>.json"` 引用，`net_path` 由 profile 注入。profile 绑定路网的 `bytes` 与 `sha256_file`，改路网必须同步 profile，否则装载即拒。
 
+手写 profile 容易漏字段，用 `tools/profile_wizard.py` 生成：四类角色用 `--topology "road:role:lanes[:accel=N]"` 描述，工具会核对道路与车道存在、四角色齐全、加速车道不落在主线车道、`ramp_edge ≠ downstream_edge`，写盘前再用 `load_network_profile` 自检。`--refresh <profile>` 重算指纹（网改了要同步时用），`--check <profile>` 只核对指纹不写盘。
+
 **训练程序只接受五段结构**（`common/arguments.py` 的区域校验）：主线入口、匝道入口、含加速车道的合流前主路、合流后道路、下游出口。四组观测道路必须互不重叠，且 `ramp_extension_edge ∈ edges`、`ramp_extension_lane ∉ mainline_lanes`、`ramp_edge ≠ downstream_edge`。不满足的路网在训练程序的 argparse 阶段直接退出，进不了 `sweep`。
 
 | 路网 | 能否进训练驱动 | 说明 |

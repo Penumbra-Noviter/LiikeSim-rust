@@ -190,9 +190,9 @@
 - §7.6–7.8 协议平价、全量门禁、代码搬移和公共 API 守卫
 
 <!-- doc_sync:begin tools_count -->
-`tools/` 下脚本共 **58** 个，主文档与 §7 分册合计登记 **57** 个。
+`tools/` 下脚本共 **59** 个，主文档与 §7 分册合计登记 **57** 个。
 
-**未登记**：`import_orig_examples.py`
+**未登记**：`import_orig_examples.py`, `profile_wizard.py`
 <!-- doc_sync:end -->
 
 ---

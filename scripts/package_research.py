@@ -32,6 +32,7 @@ def research_files(root: Path) -> list[str]:
         "networks/orig_trunk_demo_a.xml",
         "networks/orig_trunk_demo_b.xml",
         "tools/import_orig_examples.py",
+        "tools/profile_wizard.py",
         "tools/_spawn.py",
         "tools/_proof_harness.py",
         "tools/e2e_restart_smoke.py",
