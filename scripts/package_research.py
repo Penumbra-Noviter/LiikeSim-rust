@@ -7,7 +7,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-__all__ = ["main", "research_files", "research_sources"]
+__all__ = ["baseline_files", "main", "research_files", "research_sources", "write_baselines"]
 _ROOT = Path(__file__).resolve().parents[1]
 _OBSERVER = Path("target/release/examples/vsl_observe.exe")
 
@@ -87,6 +87,57 @@ def research_sources(root: Path) -> dict[str, bytes]:
     return sources
 
 
+def baseline_files() -> list[str]:
+    """Repository-relative local inputs that `tools/gate.py --full` reads and a fresh clone lacks.
+
+    `g1` reads the network and `bands` reads the original-engine trajectory. Everything else a
+    clone misses is historical evidence that only `doc_sync` names, and `--skip-runs-refs` covers it.
+    """
+    return ["runs/highM_decoded.xml", "runs/orig_sock_highM/traj.csv"]
+
+
+def write_baselines(root: Path, out: Path) -> Path:
+    """Write the gate-input archive into ``out`` and verify it reads back; return the archive path.
+
+    Refuses when an input is missing or tracked files have uncommitted changes, so the archive
+    always names the commit whose gate run it reproduces. An existing archive is never overwritten.
+    """
+    missing = [name for name in baseline_files() if not (root / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "缺少 gate 输入，无法生成基准包：\n" + "\n".join(missing)
+            + "\n处置：解压上一个发行版的基准包，把其中的 runs/ 复制到仓库根。")
+    git = ["git", "-C", str(root)]
+    dirty = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"],
+                           check=True, capture_output=True, text=True).stdout.strip()
+    if dirty:
+        raise RuntimeError("工作区的已跟踪文件有未提交改动：基准包须在干净提交上生成")
+    version = (root / "VERSION").read_text(encoding="utf8").strip()
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assets = {name: (root / name).read_bytes() for name in baseline_files()}
+    assets["BUILD_INFO.txt"] = (
+        "liikesim-rs 基准包\n"
+        f"版本: {version}\n"
+        f"git commit: {commit}（干净）\n"
+        "内容: tools/gate.py --full --skip-runs-refs 读取的本地产物\n"
+        "用法: 把本目录下的 runs/ 复制到仓库根\n"
+    ).encode("utf8")
+    assets["SHA256SUMS.txt"] = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(assets.items())
+    ).encode()
+    prefix = f"liikesim-baselines-{version}"
+    path = out / f"{prefix}.zip"
+    out.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in assets.items():
+            archive.writestr(f"{prefix}/{name}", data)
+    with zipfile.ZipFile(path) as archive:
+        for name, data in assets.items():
+            if archive.read(f"{prefix}/{name}") != data:
+                raise ValueError(f"archive mismatch: {name}")
+    return path
+
+
 def _read_package(out: Path, version: str, product: str, names: list[str]) -> dict[str, bytes]:
     base = f"liikesim-{product}-{version}-win64"
     with zipfile.ZipFile(out / f"{base}.zip") as archive:
@@ -97,7 +148,14 @@ def main() -> None:
     """Build into an unused directory and verify the compressed payload."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--baselines", action="store_true",
+                        help="只生成基准包：打包 tools/gate.py --full 读取的本地产物，须在干净提交上运行")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if args.baselines:
+        path = write_baselines(_ROOT, out)
+        print(path, hashlib.sha256(path.read_bytes()).hexdigest())
+        return
     out.mkdir(parents=True, exist_ok=False)
     version = (_ROOT / "VERSION").read_text(encoding="utf8").strip()
     for script in ("package_dist.ps1", "package_gui_dist.ps1"):

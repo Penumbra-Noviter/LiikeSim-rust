@@ -18,6 +18,7 @@
 
 每个包解压后都有《使用说明.md》、《后来者指南.md》、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。三个包的文件清单以 `scripts/package_dist.ps1`、`scripts/package_gui_dist.ps1` 和 `scripts/package_research.py` 为准。研究包根目录另有 `server-build.txt`，记录服务端 `liikesim-rs.exe` 的构建信息。
 先用 `SHA256SUMS.txt` 核对文件，再确认 `BUILD_INFO.txt` 的提交号与下载页一致。
+下载页另有 `liikesim-baselines-<版本>.zip`，只有接手维护的人需要，用法见第 6 节。它只有 `runs/`、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。
 
 ## 2. 第一回合
 
@@ -57,12 +58,12 @@
 本实现对齐的 jar 版本以 `PROJECT_REFERENCE.md` §7 的 SHA256 为准。
 研究包默认解压到与 `jre`、`simapp-socket.jar`、`venv38`、训练程序目录同级的子目录，这样不用配置。
 放在别处时，用 `LIIKESIM_TRAINER`、`LIIKESIM_TRAINER_PYTHON`、`LIIKESIM_SIMULATOR_DIR`、`LIIKESIM_JAR`、`LIIKESIM_JAVA` 指定路径。
-不确定缺什么时先跑 `python -B benchmarks/vsl/preflight.py --feature all`。依赖齐全时它不输出任何内容并以 0 退出。有缺失时它列出缺失项与对应的配置方式，并以非 0 退出。
+不确定缺什么时先跑 `python -B benchmarks/vsl/preflight.py --feature all`。依赖齐全时它打印一行 `依赖齐全` 并以 0 退出。有缺失时它列出缺失项与对应的配置方式，并以非 0 退出。缺失项里的路径是没有设置环境变量时的默认查找位置，也就是本包所在目录的同级。
 
 ## 4. 不要动的东西
 
 - 默认轨迹指纹 G1。改动不应改变默认路径行为时，它必须逐字节不变。权威值在 `PROJECT_REFERENCE.md` §2.3。
-- `runs/` 下的基准文件：`highM_decoded.xml`、`orig_sock_highM/`、`orig_dist/`、`r5/base.csv`、`r5/final.csv`、`b37_stopped_hold*.csv`。它们是 G1 与轨迹验收的输入和证据，不在 Git 里，删了要重新采集。完整保护表在 `AGENTS.md` §6。
+- `runs/` 下的基准文件：`highM_decoded.xml`、`orig_sock_highM/`、`orig_dist/`、`r5/base.csv`、`r5/final.csv`、`b37_stopped_hold*.csv`。它们是 G1 与轨迹验收的输入和证据，不在 Git 里。`runs/highM_decoded.xml` 与 `runs/orig_sock_highM/traj.csv` 可从发行版基准包恢复，其余删了要重新采集。完整保护表在 `AGENTS.md` §6。
 - `networks/` 下的主路网与索引。指纹记录在 `networks/README.md`。
 - `LS_*` 环境变量开关。清单在 `CODE_WIKI.md` §6。新增开关要仓库负责人批准，默认关闭。
 - `Cargo.toml` 与 `Cargo.lock` 里的依赖。gate 的 `deps` 段会拦下新增依赖。
@@ -76,7 +77,7 @@
 - **原版跑到一半 `getSimulationTime` 回到 0**。原版换道时发生 NPE，整场景被重置。每次 `simulationStep` 后用 `getEdgeIdList` 判断，返回 `[]` 就丢弃该段并重 `start`。
 - **原版 jar 在启动目录写出 `communication_log/` 与 `conf/`**。启动 jar 时把工作目录设到 `runs/`。
 - **`JAVA_HOME` 指向别的 JDK**。跨引擎工具优先用 `JAVA_HOME` 下的 java。原版按 Java 8 运行，用 `LIIKESIM_JAVA` 显式指向 `jre/bin/java.exe`。
-- **在原开发机上预检恒通过**。依赖解析会把维护机上的课程目录当最终回退，换到别的机器才报缺失。要验证学生视角，把 `LIIKESIM_*` 变量显式指到空目录再跑预检。
+- **合成路网验证工具的 `--with-java` 要显式传 `--jar` 与 `--java`**。`tools/multi_io_validation.py` 和引用其默认值的验证工具，这两个参数的默认值是一个固定路径，在别的机器上不存在。这些文件的字节被 v1–v7 预注册的哈希锁定，改动会让 `check.py --check` 失败，所以保留。
 - **改了 `src/` 下的 `.rs` 文件后提交被拒**。`CODE_WIKI.md` 的行数标记漂移了。先跑 `python scripts/doc_sync.py --write` 再提交。
 - **提交被文档门禁拒绝**。pre-commit 会跑 `doc_sync`、`doc_standards_check`、`pool_cleanup_check`、`kickoff_gate`，清单以 `scripts/pre-commit.sh` 为准。按报错指出的文件与行号改。改代码前 `TO-TICKETS.md` 活跃表里要先有 🔄 工单。
 
@@ -90,8 +91,8 @@
 2. 构建。`cargo build --release`。GUI 是独立的 crate，在 `gui/` 下执行 `cargo build --release --locked`。
 3. 测试。`cargo test --release`。两套 Cargo 测试一次跑完用 `python tools/local_verify.py`。
 4. 提交前跑 `python tools/gate.py --fast`。
-5. 发布前，或改了仿真机理后，跑 `python tools/gate.py --full`。要求全部段 PASS，且 G1 逐字节不变。
-6. 新克隆没有 `runs/`。向上一任维护者取第 4 节列出的基准文件。只验文档一致性时给 gate 加 `--skip-runs-refs`。
+5. 发布前，或改了仿真机理后，跑 `python tools/gate.py --full --skip-runs-refs`。要求全部段 PASS，且 G1 逐字节不变。`--skip-runs-refs` 跳过文档里对历史批次证据文件的引用检查，那些文件不随任何包分发。
+6. 新克隆没有 `runs/`。从下载页取上一个发行版的基准包，解压并核对 `SHA256SUMS.txt`，再把其中的 `runs/` 复制到仓库根。它只有两个文件，是第 5 步里 G1 与 `bands` 两段读取的输入。
 
 ## 7. 规则与记录在哪
 
@@ -103,10 +104,10 @@
 ## 8. 发一版
 
 1. 升仓库根 `VERSION`，同步 `README.md` 的当前状态行与各使用说明里的版本示例。两个 crate 的版本号各自独立，不跟着发行号走。
-2. 在干净的工作树上运行 `python scripts/package_research.py --out dist/<版本>`。它产出三个 ZIP、各自的《使用说明.md》与 `SHA256SUMS.txt`。
+2. 在干净的工作树上运行 `python scripts/package_research.py --out dist/<版本>`。它产出三个 ZIP、各自的《使用说明.md》与 `SHA256SUMS.txt`。同一目录再运行 `python scripts/package_research.py --baselines --out dist/<版本>`，产出 `liikesim-baselines-<版本>.zip`。它打包 `gate --full` 读取的两个本地产物，同样须在干净工作树上生成。
 3. 解压 ZIP 冒烟。至少跑一次 2.3 节的实验与 `liikesim-gui.exe --help`。
-4. 写 `dist/<版本>/RELEASE_NOTES.md`。以上一版为模板，要含发布提交、`gate --full` 结果、G1 指纹与三个 ZIP 的 SHA256。
-5. 打注解 tag，推送分支与 tag，在 GitHub 建 Release 并上传三个 ZIP。Release 正文以上一个 GitHub Release 为基准写主要更新。
+4. 写 `dist/<版本>/RELEASE_NOTES.md`。以上一版为模板，要含发布提交、`gate --full` 结果、G1 指纹与三个 ZIP 及基准包的 SHA256。
+5. 打注解 tag，推送分支与 tag，在 GitHub 建 Release 并上传三个 ZIP 与基准包。Release 正文以上一个 GitHub Release 为基准写主要更新。
 
 ## 9. 已知边界
 
