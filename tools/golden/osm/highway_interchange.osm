@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API via overpass-rust v.0.5.0">
+<note>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</note>
+<meta osm_base="2027-01-01T12:55:51Z"/>
+
+  <way id="48044479">
+    <nd ref="610848026"/>
+    <nd ref="14059861395"/>
+    <nd ref="14059861394"/>
+    <nd ref="14059861396"/>
+    <nd ref="14059861393"/>
+    <nd ref="14059861392"/>
+    <nd ref="610848051"/>
+    <nd ref="610848053"/>
+    <nd ref="610848056"/>
+    <nd ref="13742066908"/>
+    <nd ref="13742066909"/>
+    <nd ref="13742066910"/>
+    <nd ref="13742066912"/>
+    <nd ref="13742066911"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="48044482">
+    <nd ref="610848059"/>
+    <nd ref="14059861304"/>
+    <nd ref="14059861305"/>
+    <nd ref="610848143"/>
+    <nd ref="610848115"/>
+    <nd ref="14059861306"/>
+    <nd ref="610848121"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="127693605">
+    <nd ref="610848058"/>
+    <nd ref="13742213050"/>
+    <nd ref="13742213051"/>
+    <nd ref="13742213052"/>
+    <nd ref="13742213049"/>
+    <nd ref="1412740649"/>
+    <nd ref="13742213045"/>
+    <nd ref="13742213046"/>
+    <nd ref="1412740644"/>
+    <nd ref="13742213047"/>
+    <nd ref="13742213048"/>
+    <nd ref="269424776"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="127693607">
+    <nd ref="269427397"/>
+    <nd ref="14059861311"/>
+    <nd ref="14059861310"/>
+    <nd ref="14059861309"/>
+    <nd ref="14059861308"/>
+    <nd ref="1412740640"/>
+    <nd ref="1412740648"/>
+    <nd ref="13745636384"/>
+    <nd ref="1412740642"/>
+    <nd ref="13745636385"/>
+    <nd ref="13745636383"/>
+    <nd ref="14059861307"/>
+    <nd ref="13745636382"/>
+    <nd ref="1412740643"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="127693611">
+    <nd ref="1412740645"/>
+    <nd ref="14059861313"/>
+    <nd ref="14059861312"/>
+    <nd ref="13742213011"/>
+    <nd ref="1412740646"/>
+    <nd ref="13742213010"/>
+    <nd ref="1412740650"/>
+    <nd ref="1412740647"/>
+    <nd ref="13742165458"/>
+    <nd ref="13742165459"/>
+    <nd ref="13742165461"/>
+    <nd ref="13742165463"/>
+    <nd ref="13742165462"/>
+    <nd ref="269423363"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="174512032">
+    <nd ref="1851825879"/>
+    <nd ref="13754240127"/>
+    <nd ref="269424776"/>
+    <tag k="alt_name" v="八达岭高速"/>
+    <tag k="alt_name:en" v="Badaling Expressway"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="lanes" v="3"/>
+    <tag k="name" v="京藏高速"/>
+    <tag k="name:en" v="Beijing-Lasa Expwy"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="ref" v="G6;G110"/>
+    <tag k="short_name" v="京藏高速"/>
+  </way>
+  <way id="174512033">
+    <nd ref="269427397"/>
+    <nd ref="610848026"/>
+    <nd ref="1412740645"/>
+    <nd ref="610847908"/>
+    <tag k="alt_name" v="八达岭高速"/>
+    <tag k="alt_name:en" v="Badaling Expressway"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="lanes" v="3"/>
+    <tag k="name" v="京藏高速"/>
+    <tag k="name:en" v="Beijing-Lasa Expwy"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="ref" v="G6;G110"/>
+    <tag k="short_name" v="京藏高速"/>
+  </way>
+  <way id="1502742523">
+    <nd ref="269424776"/>
+    <nd ref="610848121"/>
+    <nd ref="607865564"/>
+    <tag k="alt_name" v="八达岭高速"/>
+    <tag k="alt_name:en" v="Badaling Expressway"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="lanes" v="3"/>
+    <tag k="name" v="京藏高速"/>
+    <tag k="name:en" v="Beijing-Lasa Expwy"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="ref" v="G6;G110"/>
+    <tag k="short_name" v="京藏高速"/>
+  </way>
+  <way id="1531906536">
+    <nd ref="607865598"/>
+    <nd ref="269427397"/>
+    <tag k="alt_name" v="八达岭高速"/>
+    <tag k="alt_name:en" v="Badaling Expressway"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="lanes" v="3"/>
+    <tag k="name" v="京藏高速"/>
+    <tag k="name:en" v="Beijing-Lasa Expwy"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="ref" v="G6;G110"/>
+    <tag k="short_name" v="京藏高速"/>
+  </way>
+  <node id="269424776" lat="40.0694312" lon="116.3106384"/>
+  <node id="610848026" lat="40.0692624" lon="116.3110647"/>
+  <node id="610848051" lat="40.0702233" lon="116.3106001"/>
+  <node id="610848053" lat="40.0703967" lon="116.3104611"/>
+  <node id="610848056" lat="40.0708751" lon="116.3100776"/>
+  <node id="610848058" lat="40.0709671" lon="116.3092656"/>
+  <node id="610848059" lat="40.0691511" lon="116.3101670"/>
+  <node id="610848115" lat="40.0682947" lon="116.3114803"/>
+  <node id="610848121" lat="40.0681236" lon="116.3116674"/>
+  <node id="610848143" lat="40.0685641" lon="116.3110508"/>
+  <node id="1412740644" lat="40.0697736" lon="116.3101678"/>
+  <node id="1412740645" lat="40.0709925" lon="116.3097456"/>
+  <node id="1412740646" lat="40.0716819" lon="116.3094700"/>
+  <node id="1412740649" lat="40.0700231" lon="116.3099484"/>
+  <node id="13742066908" lat="40.0709466" lon="116.3100372"/>
+  <node id="13742066909" lat="40.0710229" lon="116.3100068"/>
+  <node id="13742066910" lat="40.0713857" lon="116.3099161"/>
+  <node id="13742066911" lat="40.0715648" lon="116.3098194"/>
+  <node id="13742066912" lat="40.0714831" lon="116.3098731"/>
+  <node id="13742213010" lat="40.0717427" lon="116.3094336"/>
+  <node id="13742213011" lat="40.0716160" lon="116.3094972"/>
+  <node id="13742213045" lat="40.0699245" lon="116.3100199"/>
+  <node id="13742213046" lat="40.0698425" lon="116.3100871"/>
+  <node id="13742213047" lat="40.0695289" lon="116.3105224"/>
+  <node id="13742213048" lat="40.0694830" lon="116.3105843"/>
+  <node id="13742213049" lat="40.0706508" lon="116.3095221"/>
+  <node id="13742213050" lat="40.0708823" lon="116.3093295"/>
+  <node id="13742213051" lat="40.0708167" lon="116.3093846"/>
+  <node id="13742213052" lat="40.0707171" lon="116.3094717"/>
+  <node id="13754240127" lat="40.0698853" lon="116.3102878"/>
+  <node id="14059861304" lat="40.0690773" lon="116.3102478"/>
+  <node id="14059861305" lat="40.0690017" lon="116.3103533"/>
+  <node id="14059861306" lat="40.0682103" lon="116.3115831"/>
+  <node id="14059861312" lat="40.0711838" lon="116.3096372"/>
+  <node id="14059861313" lat="40.0710849" lon="116.3096852"/>
+  <node id="14059861392" lat="40.0701573" lon="116.3106411"/>
+  <node id="14059861393" lat="40.0700807" lon="116.3106775"/>
+  <node id="14059861394" lat="40.0694360" lon="116.3109511"/>
+  <node id="14059861395" lat="40.0693487" lon="116.3110036"/>
+  <node id="14059861396" lat="40.0695018" lon="116.3109176"/>
+  <node id="269427397" lat="40.0642558" lon="116.3149197"/>
+  <node id="607865564" lat="40.0595497" lon="116.3182858"/>
+  <node id="607865598" lat="40.0598883" lon="116.3182735"/>
+  <node id="1412740640" lat="40.0651721" lon="116.3144914"/>
+  <node id="14059861308" lat="40.0650867" lon="116.3145417"/>
+  <node id="14059861309" lat="40.0649985" lon="116.3145820"/>
+  <node id="14059861310" lat="40.0644478" lon="116.3148079"/>
+  <node id="14059861311" lat="40.0643485" lon="116.3148584"/>
+  <node id="1412740642" lat="40.0658674" lon="116.3139744"/>
+  <node id="1412740643" lat="40.0663779" lon="116.3138186"/>
+  <node id="1412740648" lat="40.0654551" lon="116.3142736"/>
+  <node id="13745636382" lat="40.0663158" lon="116.3138581"/>
+  <node id="13745636383" lat="40.0661739" lon="116.3139045"/>
+  <node id="13745636384" lat="40.0657813" lon="116.3140226"/>
+  <node id="13745636385" lat="40.0659583" lon="116.3139395"/>
+  <node id="14059861307" lat="40.0662470" lon="116.3138863"/>
+  <node id="269423363" lat="40.0729580" lon="116.3086756"/>
+  <node id="1412740647" lat="40.0723927" lon="116.3089451"/>
+  <node id="1412740650" lat="40.0720627" lon="116.3091931"/>
+  <node id="13742165458" lat="40.0724719" lon="116.3088991"/>
+  <node id="13742165459" lat="40.0725549" lon="116.3088599"/>
+  <node id="13742165461" lat="40.0727625" lon="116.3087744"/>
+  <node id="13742165462" lat="40.0728929" lon="116.3087120"/>
+  <node id="13742165463" lat="40.0728292" lon="116.3087442"/>
+  <node id="610847908" lat="40.0829345" lon="116.3004682"/>
+  <node id="1851825879" lat="40.0825102" lon="116.3005392"/>
+
+</osm>

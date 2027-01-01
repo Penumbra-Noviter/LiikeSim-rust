@@ -36,6 +36,32 @@ python tools/import_orig_examples.py --check
 
 边界：五张示例网都不带 RSU 与数据采集点，所以只做装载、可复现性与物理边界核对（`tools/model_validation.py` 的 `orig_*` 场景），没有 7 项验收带，也不进训练驱动（无匝道合流段，见下节五段约束）。两个干线示例各自带一段 `trunkLine`，是本仓唯一覆盖干线协调段的样本。
 
+## 从 OSM / SUMO 导入路网
+
+两个窄转换器把外部路网落到本格式，共用 `tools/net_import_model.py` 的渲染层（本格式的字面量只在那一个文件里出现一份）：
+
+| 脚本 | 输入 | 分工 |
+|---|---|---|
+| `tools/osm_import.py` | OpenStreetMap `.osm` | 自己完成打断 way、补默认车道/限速、生成 OD 路由 |
+| `tools/sumo_net_import.py` | SUMO `net.xml` | 吃 `netconvert` 的输出，边已在路口切好；不做 OD 推断 |
+
+```powershell
+# 高速互通样本（京藏高速 G6/G110）：12 路段 / 20 连接器 / 4 需求 / 4 路由
+python tools/osm_import.py --osm tools/golden/osm/highway_interchange.osm `
+    --out tmp/highway.xml --max-entries 4 --volume 300
+# 城市双向样本：16 条 way 展开成 23 路段 / 36 连接器
+python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
+    --out tmp/urban.xml --max-entries 4 --volume 300
+```
+
+三条必须知道的规则：
+
+1. **必须在共享节点处打断 way**。真实互通立交的匝道常接在主线 way 的中间节点上，而本格式的连接器只能接路段端点，不打断就一条连接器也生成不出来。`osm_import.py` 把「出现在两条以上 way 里的节点」当路口。
+2. **必须生成 `<carRoutes>`**。本实现对不在 `edge_order` 主链上的路段按「连接器最小边号」前进（`src/sim/routing.rs` `route_for`），真实互通会走错岔：实测 3 车道主线的车全挤进排在连接器表第一位的单车道匝道，3 车道主线一辆没进。有 `carRoute` 时才走 `route_between` 的 BFS 最短路，所以转换器为每条入口声明一个可达最远的终点。
+3. **双向用两条独立 `<route>` 表达**。`direction` 属性本实现不消费（`src/network.rs` 无引用），原版示例网用它表示四个方位。同一条 way 的正反向在路口**不互连**，否则车会掉头。
+
+边界：不转信号配时（SUMO `tlLogic` 的相位串与本格式两字状态未对齐）、不转行人与自行车、不做车道级的 `lanes:forward`/`turn:lanes`。转换产物不带 RSU 与数据采集点，`--max-entries` 默认只给前两条入口配需求（真实路网入口常有几十条，全配会需求爆炸）。两份 golden 样本取自 OpenStreetMap（ODbL），坐标用局部等距圆柱投影成米，1 km 量级误差可忽略。
+
 ## 训练口径 profile 与结构约束
 
 `benchmarks/vsl/sweep.py` 用每张路网一份口径 profile 把训练程序的观测参数显式化。profile 放在 `benchmarks/vsl/networks/<id>.json`，schema 与校验在 `benchmarks/vsl/plan_contract.py` 的 `load_network_profile`；计划用 `"network": "benchmarks/vsl/networks/<id>.json"` 引用，`net_path` 由 profile 注入。profile 绑定路网的 `bytes` 与 `sha256_file`，改路网必须同步 profile，否则装载即拒。
