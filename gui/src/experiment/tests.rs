@@ -1536,3 +1536,48 @@
         assert!(error.contains("逐窗") && error.contains("可用分析范围") && error.contains("不支持逐车回放"));
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    /// 仓库根：GUI crate 的上一级。
+    fn repo() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    }
+
+    #[test]
+    fn plan_emits_network_key_when_profile_is_set() {
+        let root = repo();
+        let mut config = ExperimentConfig::default();
+        config.network_profile = "benchmarks/vsl/networks/multi_entry_exit.json".into();
+        config.validate_in(&root).expect("profile 存在，应通过校验");
+        let plan = config.plan_json_in("t-profile", &root).expect("计划可生成");
+        assert!(plan.get("net_path").is_none(), "profile 模式不应写 net_path");
+        let network = plan["network"].as_str().expect("计划应带 network 键");
+        assert!(
+            std::path::Path::new(network).is_absolute(),
+            "network 应写绝对路径：{network}"
+        );
+        assert!(network.ends_with("multi_entry_exit.json"), "{network}");
+    }
+
+    #[test]
+    fn profile_and_current_map_are_mutually_exclusive() {
+        let root = repo();
+        let mut config = ExperimentConfig::default();
+        config.network_profile = "benchmarks/vsl/networks/multi_entry_exit.json".into();
+        config.net_path = "networks/highM.xml".into();
+        let err = config.validate_in(&root).err().expect("两者同设应被拒绝");
+        assert!(err.contains("不能同时设置"), "{err}");
+    }
+
+    #[test]
+    fn entering_scenario_mode_clears_profile() {
+        let mut config = ExperimentConfig::default();
+        config.network_profile = "benchmarks/vsl/networks/multi_entry_exit.json".into();
+        config.switch_scenario("highM-7".into());
+        assert!(
+            config.network_profile.is_empty(),
+            "进入场景模式应清空 profile，避免互斥把禁用控件锁死"
+        );
+    }

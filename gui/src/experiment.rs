@@ -267,6 +267,23 @@ fn find_scenario(id: &str) -> Result<Option<crate::scenario::ScenarioRow>, Strin
     Ok(experiment_catalog()?.scenarios.into_iter().find(|scene| scene.id == id))
 }
 
+/// 相对路径按 `base_dir` 解析为绝对路径；空串返回 `None`。
+///
+/// 计划里的 `net_path` 与 `network` 都写这份绝对路径：子进程切 cwd 后仍读取 GUI
+/// 校验过的同一份字节。
+fn resolve_rel(raw: &str, base_dir: &Path) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = Path::new(raw);
+    Some(if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base_dir.join(path)
+    })
+}
+
 fn plan_defaults() -> &'static PlanDefaults {
     static DEFAULTS: OnceLock<Result<PlanDefaults, String>> = OnceLock::new();
     match DEFAULTS.get_or_init(|| PlanDefaults::parse(PLAN_DEFAULTS_JSON)) {
@@ -307,6 +324,11 @@ pub struct ExperimentConfig {
     pub port: u16,
     /// 留空使用 highM，否则以文件中的各条 carInput 为基准。
     pub net_path: String,
+    /// 路网口径 profile（`benchmarks/vsl/networks/<id>.json`）；空 = 不用。
+    ///
+    /// 非空时计划写 `network` 键，由 `plan_contract` 注入 `net_path` 与训练观测参数；
+    /// 与 `net_path`、场景模式互斥（`plan_contract` 同约束，GUI 侧提前拒绝）。
+    pub network_profile: String,
     /// 多场景 id（`benchmarks/vsl/scenarios/catalog.json`）；空 = 既有 demands 模式。
     pub scenario_id: String,
 }
@@ -325,6 +347,7 @@ impl Default for ExperimentConfig {
             jobs: 1,
             port: 7210,
             net_path: String::new(),
+            network_profile: String::new(),
             scenario_id: String::new(),
         }
     }
@@ -362,6 +385,7 @@ impl ExperimentConfig {
         self.scenario_id = id;
         if entering_scenario {
             self.net_path.clear();
+            self.network_profile.clear();
         }
     }
 
@@ -376,16 +400,12 @@ impl ExperimentConfig {
     /// 当前地图路径以 `base_dir`（GUI 进程当前目录）为基准解析为绝对路径；空串返回 `None`。
     /// 计划里写统一写这份绝对路径，子进程切 cwd 后仍读取 GUI 校验的同一份字节。
     fn net_path_in(&self, base_dir: &Path) -> Option<PathBuf> {
-        let raw = self.net_path.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let path = Path::new(raw);
-        Some(if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            base_dir.join(path)
-        })
+        resolve_rel(&self.net_path, base_dir)
+    }
+
+    /// 路网口径 profile 路径按 `base_dir` 解析为绝对路径；空串返回 `None`。
+    fn network_profile_in(&self, base_dir: &Path) -> Option<PathBuf> {
+        resolve_rel(&self.network_profile, base_dir)
     }
 
     /// 本地校验；输出中文错误串。相对路网路径按当前工作目录解析。
@@ -402,6 +422,18 @@ impl ExperimentConfig {
         let raw_net_path = self.net_path.trim();
         if scenario_mode && !raw_net_path.is_empty() {
             return Err("多场景模式与当前地图 net_path 不能同时设置".into());
+        }
+        let raw_profile = self.network_profile.trim();
+        if scenario_mode && !raw_profile.is_empty() {
+            return Err("多场景模式与路网口径 profile 不能同时设置".into());
+        }
+        if !raw_net_path.is_empty() && !raw_profile.is_empty() {
+            return Err("当前地图 net_path 与路网口径 profile 不能同时设置".into());
+        }
+        if let Some(path) = self.network_profile_in(base_dir) {
+            if !path.is_file() {
+                return Err(format!("路网口径 profile 不存在：{raw_profile}"));
+            }
         }
         if scenario_mode {
             match find_scenario(&self.scenario_id) {
@@ -501,7 +533,9 @@ impl ExperimentConfig {
             plan["demands"] = json!(self.demands);
             plan["seeds"] = json!(self.seeds);
             plan["demand_seed"] = json!(self.demand_seed);
-            if let Some(path) = self.net_path_in(base_dir) {
+            if let Some(path) = self.network_profile_in(base_dir) {
+                plan["network"] = json!(path.to_string_lossy());
+            } else if let Some(path) = self.net_path_in(base_dir) {
                 plan["net_path"] = json!(path.to_string_lossy());
             }
         }
@@ -1818,6 +1852,21 @@ impl ExperimentPanel {
                         "场景模式：需求倍率、交互种子与当前地图已禁用；需求与种子由 catalog 场景决定（进入场景模式已自动清空当前地图）",
                     );
                 } else {
+                    ui.horizontal(|ui| {
+                        ui.label("口径 profile");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.config.network_profile)
+                                .desired_width(420.0)
+                                .hint_text(
+                                    "空 = 不用；例 benchmarks/vsl/networks/multi_entry_exit.json",
+                                ),
+                        );
+                    });
+                    if !self.config.network_profile.trim().is_empty() {
+                        ui.small(
+                            "profile 注入 net_path 与训练观测参数；不能与当前地图或场景同时设置。",
+                        );
+                    }
                     if ui.button("打开任意路网需求编辑").clicked() {
                         network_demand_requested = true;
                     }
