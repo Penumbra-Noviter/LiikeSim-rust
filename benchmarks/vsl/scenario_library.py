@@ -21,7 +21,12 @@ DEFAULT_CATALOG = Path(__file__).with_name("scenarios") / "catalog.json"
 
 
 def validate_catalog(payload: object) -> dict:
-    """Validate catalog schema, ids and effective-input uniqueness."""
+    """Validate catalog schema, ids and effective-input uniqueness.
+
+    ``network`` 是本仓相对路径（如 ``networks/highM.xml``）或纯标识符；不再限定
+    highM。场景只会写在 ``network`` 指定的网上，``network`` 同时进入场景对象，
+    使 ``plan.scenario.network`` 可被 ``sweep.py`` 解析。
+    """
     if not isinstance(payload, dict):
         raise ValueError("catalog must be a JSON object")
     unknown = sorted(set(payload) - {"schema_version", "network", "scenarios"})
@@ -29,8 +34,12 @@ def validate_catalog(payload: object) -> dict:
         raise ValueError(f"catalog has unknown keys: {', '.join(unknown)}")
     if payload.get("schema_version") != 1:
         raise ValueError("catalog schema_version must be 1")
-    if payload.get("network") != "highM":
-        raise ValueError("catalog network must be 'highM'")
+    network = payload.get("network")
+    if not isinstance(network, str) or not network.strip():
+        raise ValueError("catalog network must be a non-empty string")
+    network = network.strip()
+    if network.startswith(("/", "\\")) or ".." in network.split("/"):
+        raise ValueError("catalog network 须为仓库相对路径且不得含 ..")
     raw = payload.get("scenarios")
     if not isinstance(raw, list) or not raw:
         raise ValueError("catalog scenarios must be a non-empty list")
@@ -38,11 +47,18 @@ def validate_catalog(payload: object) -> dict:
     seen_inputs: dict[tuple, tuple[str, str]] = {}
     scenarios: list[dict] = []
     for item in raw:
+        if isinstance(item, dict) and "network" not in item:
+            item = {**item, "network": network}
         scene = pc.normalize_scenario(item)
+        if scene["network"] != network:
+            raise ValueError(
+                f"scenario {scene['id']} 的 network 与 catalog 不一致："
+                f"{scene['network']} != {network}"
+            )
         scene_id = scene["id"]
         if scene_id in seen_ids:
             raise ValueError(f"duplicate scenario id: {scene_id}")
-        signature = scenario_signature(scene)
+        signature = (network, scenario_signature(scene))
         if signature in seen_inputs:
             prev_id, prev_split = seen_inputs[signature]
             raise ValueError(f"duplicate scenario input: {prev_split}/{prev_id} vs "
@@ -50,7 +66,7 @@ def validate_catalog(payload: object) -> dict:
         seen_ids[scene_id] = scene
         seen_inputs[signature] = (scene_id, scene["split"])
         scenarios.append(scene)
-    return {"schema_version": 1, "network": "highM", "scenarios": scenarios}
+    return {"schema_version": 1, "network": network, "scenarios": scenarios}
 
 
 def load_catalog(path: str | Path = DEFAULT_CATALOG) -> dict:
@@ -59,7 +75,12 @@ def load_catalog(path: str | Path = DEFAULT_CATALOG) -> dict:
 
 
 def scenario_signature(scenario: dict) -> tuple[tuple[int, ...], str, str]:
-    """Return (effective carInput volumes, demand seed, interaction seed)."""
+    """Return (effective carInput volumes, demand seed, interaction seed).
+
+    Volume-based and highM-scoped: it answers "do these two scenarios ask the same
+    demand of the same shape". Catalogs additionally key deduplication by network, so
+    two different networks may legitimately share one signature.
+    """
     scene = pc.normalize_scenario(scenario)
     return (pc.scenario_volumes(scene), scene["demand_seed"], scene["interaction_seed"])
 

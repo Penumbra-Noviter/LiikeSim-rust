@@ -495,3 +495,40 @@ class TestScenarioAnalysis(TestCase):
             tr.write_task_atomic(folder / "task.json", record)
             with self.assertRaisesRegex(ValueError, "scenario"):
                 compare_engines.scan_tasks(root)
+
+
+class TestScenarioNonHighMNetwork(TestCase):
+    """场景目录不再限定 highM：六条 carInput 的任意网都能承场景。"""
+
+    SCENE = {
+        "id": "t1", "split": "train", "mainline_pct": 100, "ramp_pct": 100,
+        "demand_seed": "default", "interaction_seed": "default",
+    }
+
+    def test_catalog_carries_the_network_into_each_scenario(self) -> None:
+        net = "networks/orig_trunk_demo_a.xml"
+        catalog = sl.validate_catalog(
+            {"schema_version": 1, "network": net,
+             "scenarios": [dict(self.SCENE, network=net)]})
+        self.assertEqual(catalog["network"], net)
+        self.assertEqual(catalog["scenarios"][0]["network"], net)
+
+    def test_scenario_scales_a_non_highm_network_by_its_own_baselines(self) -> None:
+        net = "networks/orig_trunk_demo_a.xml"
+        source = (ROOT / net).read_bytes()
+        base = sweep.car_input_volumes(source)
+        self.assertEqual(len(base), 6, "该示例网应有六条 carInput（两条入口 × 三时段）")
+        scene = dict(self.SCENE, network=net)
+        # 100% 逐条不变
+        self.assertEqual(sweep.car_input_volumes(sweep.scenario_net(source, scene)), base)
+        # 逐段百分比按 carInput 文档顺序生效
+        scaled_scene = dict(scene, mainline_pct=[50, 100, 200])
+        got = sweep.car_input_volumes(sweep.scenario_net(source, scaled_scene))
+        expect = tuple((v * p + 50) // 100 for v, p in zip(base, [50, 100, 200, 100, 100, 100]))
+        self.assertEqual(got, expect)
+
+    def test_network_without_six_inputs_is_rejected_with_direction(self) -> None:
+        net = "networks/multi_entry_exit_highway.xml"  # 两条 carInput
+        scene = dict(self.SCENE, network=net)
+        with self.assertRaisesRegex(ValueError, "6 条 carInput"):
+            sweep.scenario_net((ROOT / net).read_bytes(), scene)

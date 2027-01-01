@@ -292,10 +292,15 @@ def client_seed(plan: dict) -> int:
 
 
 def normalize_scenario(value: object) -> dict:
-    """Validate and normalize one policy-independent highM scenario definition."""
+    """Validate and normalize one policy-independent scenario definition.
+
+    场景的 pct 语义是「两条入口 × 三个时段」共 6 条 carInput。``network`` 可选，
+    给出时是本仓相对路径（如 ``networks/multi_entry_exit_highway.xml``）；缺省时
+    由调用方沿用 highM。
+    """
     if not isinstance(value, dict):
         raise ValueError("plan.scenario must be an object")
-    allowed = {"id", "split", "mainline_pct", "ramp_pct", "demand_seed", "interaction_seed"}
+    allowed = {"id", "split", "mainline_pct", "ramp_pct", "demand_seed", "interaction_seed", "network"}
     unknown = sorted(set(value) - allowed)
     if unknown:
         raise ValueError(f"plan.scenario has unknown keys: {', '.join(unknown)}")
@@ -305,6 +310,13 @@ def normalize_scenario(value: object) -> dict:
     split = value.get("split")
     if split not in SCENARIO_SPLITS:
         raise ValueError(f"plan.scenario.split must be one of {SCENARIO_SPLITS}")
+    network = value.get("network")
+    if network is not None:
+        if not isinstance(network, str) or not network.strip():
+            raise ValueError("plan.scenario.network must be a non-empty string")
+        network = network.strip()
+        if network.startswith(("/", "\\")) or ".." in network.split("/"):
+            raise ValueError("plan.scenario.network 须为仓库相对路径且不得含 ..")
 
     def pct_list(raw: object, name: str) -> list[int]:
         if _is_int(raw) and raw > 0:
@@ -332,14 +344,25 @@ def normalize_scenario(value: object) -> dict:
         "ramp_pct": ramp,
         "demand_seed": demand_seed,
         "interaction_seed": interaction_seed,
+        "network": network,
     }
 
 
-def scenario_volumes(scenario: dict) -> tuple[int, ...]:
-    """Return effective carInput volumes after rounding for a scenario."""
+def scenario_volumes(scenario: dict, volumes: object = None) -> tuple[int, ...]:
+    """Return effective carInput volumes after rounding for a scenario.
+
+    ``volumes`` 是依据路网实际 carInput 顺序的基准卷值；缺省沿用 highM 六卷值。
+    条数必须与场景 pct 总数（6）一致，不做 zip 静默截断。
+    """
     scene = normalize_scenario(scenario)
     pcts = scene["mainline_pct"] + scene["ramp_pct"]
-    return tuple((v * p + 50) // 100 for v, p in zip(HIGHM_VOLUMES, pcts))
+    base = HIGHM_VOLUMES if volumes is None else tuple(volumes)
+    if len(base) != len(pcts):
+        raise ValueError(
+            f"场景模式要求路网恰有 {len(pcts)} 条 carInput（两条入口 × 三个时段），"
+            f"实际 {len(base)} 条；请改用 net_path 加需求倍率"
+        )
+    return tuple((v * p + 50) // 100 for v, p in zip(base, pcts))
 
 
 def scenario_seed(plan: dict) -> str:

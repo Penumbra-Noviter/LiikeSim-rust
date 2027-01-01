@@ -103,6 +103,11 @@ impl ScenarioRow {
 /// 一份已验证的场景目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioCatalog {
+    /// 场景所属的路网：本仓相对路径（如 `networks/highM.xml`）或纯标识符（`highM`）。
+    ///
+    /// 数值编辑的基线仍按 highM 六卷值展示，因此非 highM 目录在面板上为只读；
+    /// 需要改其它网的需求请走实验面板的 `net_path` 路径。
+    pub network: String,
     pub scenarios: Vec<ScenarioRow>,
 }
 
@@ -231,6 +236,9 @@ pub fn validate_scenario(row: &ScenarioRow) -> Result<(), String> {
 
 /// 校验整个目录：场景非空、逐场景合法、id 唯一、有效输入（六段流量 + 两种子）唯一。
 pub fn validate_catalog(catalog: &ScenarioCatalog) -> Result<(), String> {
+    if catalog.network.trim().is_empty() {
+        return Err("场景目录 network 不能为空".to_string());
+    }
     if catalog.scenarios.is_empty() {
         return Err("场景目录至少需要一个场景".to_string());
     }
@@ -275,8 +283,15 @@ pub fn parse_catalog(text: &str) -> Result<ScenarioCatalog, String> {
         Some(1) => {}
         _ => return Err("场景目录 schema_version 必须为 1".to_string()),
     }
-    if object.get("network").and_then(Value::as_str) != Some("highM") {
-        return Err("场景目录 network 必须为 \"highM\"".to_string());
+    let network = object
+        .get("network")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "场景目录 network 必须为非空字符串".to_string())?
+        .to_string();
+    if network.starts_with('/') || network.starts_with('\\') || network.split('/').any(|seg| seg == "..") {
+        return Err("场景目录 network 须为仓库相对路径且不得含 ..".to_string());
     }
     let scenes = object
         .get("scenarios")
@@ -289,7 +304,7 @@ pub fn parse_catalog(text: &str) -> Result<ScenarioCatalog, String> {
     for (index, raw) in scenes.iter().enumerate() {
         rows.push(parse_scenario_row(raw, index)?);
     }
-    let catalog = ScenarioCatalog { scenarios: rows };
+    let catalog = ScenarioCatalog { network, scenarios: rows };
     validate_catalog(&catalog)?;
     Ok(catalog)
 }
@@ -363,7 +378,7 @@ pub fn normalize_scenario_row(value: &Value) -> Result<ScenarioRow, String> {
 pub fn catalog_to_json(catalog: &ScenarioCatalog) -> String {
     let doc = json!({
         "schema_version": 1,
-        "network": "highM",
+        "network": catalog.network,
         "scenarios": catalog.scenarios.iter().map(ScenarioRow::to_json).collect::<Vec<_>>(),
     });
     format!(
@@ -619,6 +634,18 @@ impl ScenarioPanel {
         if load_clicked {
             let path = PathBuf::from(self.path.trim());
             self.load_path(&path);
+        }
+        if let Some(catalog) = &self.catalog {
+            if catalog.network != "highM" {
+                ui.colored_label(
+                    egui::Color32::from_rgb(255, 200, 90),
+                    format!(
+                        "目录网：{}。画布基线固定按 highM 六卷值展示，非 highM 网的绝对流量仅作参考；\
+                         需要按实际基线编辑请用实验面板的「当前地图」路径。",
+                        catalog.network
+                    ),
+                );
+            }
         }
         if embedded_clicked {
             self.load_embedded();
@@ -1496,6 +1523,7 @@ mod tests {
 
     fn sample_catalog() -> ScenarioCatalog {
         ScenarioCatalog {
+            network: "highM".into(),
             scenarios: vec![
                 ScenarioRow {
                     id: "base".into(),
@@ -2036,6 +2064,28 @@ mod tests {
             assert_eq!(catalog.scenarios.len(), 17);
             let message = panel.message.clone().unwrap_or_default();
             assert!(message.contains("内嵌") && message.contains("保存"), "{message}");
+        }
+    }
+
+    /// 非 highM 目录可读可写：`network` 原值回写，不被重写成 `"highM"`。
+    #[test]
+    fn non_highm_catalog_keeps_its_network_on_round_trip() {
+        let text = r#"{"schema_version":1,"network":"networks/orig_trunk_demo_a.xml","scenarios":[{"id":"a","split":"train","mainline_pct":100,"ramp_pct":100,"demand_seed":"default","interaction_seed":"default"}]}"#;
+        let catalog = parse_catalog(text).expect("非 highM 目录应可解析");
+        assert_eq!(catalog.network, "networks/orig_trunk_demo_a.xml");
+        let again = parse_catalog(&catalog_to_json(&catalog)).expect("回写结果应可再读");
+        assert_eq!(again.network, catalog.network);
+        assert_eq!(again.scenarios[0].mainline_pct, [100, 100, 100]);
+    }
+
+    /// 空 `network` 与含 `..` 的路径在解析期拒绝。
+    #[test]
+    fn catalog_rejects_blank_or_escaping_network() {
+        for bad in ["", "../networks/highM.xml", "/abs/highM.xml"] {
+            let text = format!(
+                r#"{{"schema_version":1,"network":"{bad}","scenarios":[{{"id":"a","split":"train","mainline_pct":100,"ramp_pct":100,"demand_seed":"default","interaction_seed":"default"}}]}}"#
+            );
+            assert!(parse_catalog(&text).is_err(), "{bad:?} 应被拒绝");
         }
     }
 }

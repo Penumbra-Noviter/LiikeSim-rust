@@ -57,25 +57,48 @@ def _git_head() -> str:
     return rc.git_head(ROOT)
 
 
-def scaled_net(source: bytes, pcts: list[int] | tuple[int, ...]) -> bytes:
-    """Scale the six highM carInput volumes by period-specific percentages.
+_CAR_INPUT_VOLUME = rb'(<carInput\s[^>]*?\bvolume=")(\d+)(?=")'
 
-    ``pcts`` order is fixed: mainline road 1 periods 0/1/2 then ramp road 5
-    periods 0/1/2.  Each volume uses the existing half-up integer rounding
-    ``(volume * pct + 50) // 100``; all-100 returns the original source bytes.
+
+def car_input_volumes(source: bytes) -> tuple[int, ...]:
+    """Return every ``carInput.volume`` in document order (plain or base64 input)."""
+    source = bytes(source)
+    raw = (
+        source
+        if source.lstrip().startswith(b"<")
+        else base64.b64decode(b"".join(source.split()), validate=True)
+    )
+    return tuple(int(match[2]) for match in re.finditer(_CAR_INPUT_VOLUME, raw))
+
+
+def scaled_net(
+    source: bytes, pcts: list[int] | tuple[int, ...], volumes: object = None
+) -> bytes:
+    """Scale the network's ``carInput`` volumes by period-specific percentages.
+
+    ``pcts`` order is mainline periods 0/1/2 then ramp periods 0/1/2 (six values).
+    ``volumes`` is the expected baseline in the same order and defaults to the highM
+    volumes, so existing callers keep their contract. Each volume uses the existing
+    half-up integer rounding ``(volume * pct + 50) // 100``; all-100 returns the
+    original source bytes unchanged.
     """
     if not isinstance(pcts, (list, tuple)) or len(pcts) != len(HIGHM_VOLUMES):
         raise ValueError(f"pcts must be {len(HIGHM_VOLUMES)} positive integers")
     if any(not _is_int(v) or v <= 0 for v in pcts):
         raise ValueError("pcts must be positive integers")
+    expected = HIGHM_VOLUMES if volumes is None else tuple(volumes)
+    if len(expected) != len(pcts):
+        raise ValueError(
+            f"场景模式要求路网恰有 {len(pcts)} 条 carInput（两条入口 × 三个时段），"
+            f"实际 {len(expected)} 条；请改用 net_path 加需求倍率"
+        )
     source = bytes(source)
     raw = base64.b64decode(b"".join(source.split()), validate=True)
-    volumes = []
-    pattern = rb'(<carInput\s[^>]*?\bvolume=")(\d+)(?=")'
-    for match in re.finditer(pattern, raw):
-        volumes.append(int(match[2]))
-    if tuple(volumes) != HIGHM_VOLUMES:
-        raise ValueError(f"unexpected highM volumes {volumes}")
+    found = [int(match[2]) for match in re.finditer(_CAR_INPUT_VOLUME, raw)]
+    if tuple(found) != expected:
+        raise ValueError(
+            f"unexpected carInput volumes {found}（期望 {list(expected)}）"
+        )
     if all(pct == 100 for pct in pcts):
         return source
     factors = iter(pcts)
@@ -85,7 +108,7 @@ def scaled_net(source: bytes, pcts: list[int] | tuple[int, ...]) -> bytes:
         pct = next(factors)
         return match[1] + str((value * pct + 50) // 100).encode()
 
-    changed = re.sub(pattern, replace, raw)
+    changed = re.sub(_CAR_INPUT_VOLUME, replace, raw)
     return base64.b64encode(changed)
 
 
@@ -160,15 +183,25 @@ def normalize_scenario(value: object) -> dict:
     return pc.normalize_scenario(value)
 
 
-def scenario_volumes(scenario: dict) -> tuple[int, ...]:
+def scenario_volumes(scenario: dict, volumes: object = None) -> tuple[int, ...]:
     """Compatibility adapter to the single plan contract owner."""
-    return pc.scenario_volumes(scenario)
+    return pc.scenario_volumes(scenario, volumes)
 
 
 def scenario_net(source: bytes, scenario: dict) -> bytes:
-    """Return the scenario-specific highM network bytes."""
+    """Return the scenario-specific network bytes.
+
+    The pct contract is fixed at two entries by three periods, so any network with
+    exactly six ``carInput`` values can carry a scenario. Baselines are read from
+    ``source`` itself, which lets a catalog point at a non-highM network through
+    ``plan.scenario.network``.
+    """
     scene = normalize_scenario(scenario)
-    return scaled_net(source, scene["mainline_pct"] + scene["ramp_pct"])
+    return scaled_net(
+        source,
+        scene["mainline_pct"] + scene["ramp_pct"],
+        volumes=car_input_volumes(source),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +512,14 @@ def main() -> int:
     cases = [((t["demand_pct"], t["seed"], t["speed_kmh"]), t) for t in tasks]
 
     plan_net = plan.get("net_path") if plan is not None else None
-    source = Path(plan_net or args.net).resolve(strict=True).read_bytes()
+    # 场景可自带网：`plan.scenario.network` 是本仓相对路径（catalog 的 network 字段）。
+    # 场景模式与 net_path 互斥，所以这里二者不会同时出现。
+    scenario_net_path = None
+    if plan_net is None and scenario is not None and scenario.get("network"):
+        name = scenario["network"]
+        # 纯标识符沿用旧口径映射到 networks/<id>.xml；否则按仓库相对路径解析。
+        scenario_net_path = ROOT / name if "/" in name else ROOT / "networks" / f"{name}.xml"
+    source = Path(plan_net or scenario_net_path or args.net).resolve(strict=True).read_bytes()
     paths["net"] = sha256_hex(source)
     if plan_net:
         files = {task["demand_pct"]: task["net_file"] for task in tasks}
