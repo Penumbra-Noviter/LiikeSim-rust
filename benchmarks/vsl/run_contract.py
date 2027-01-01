@@ -34,6 +34,7 @@ __all__ = [
     "git_head",
     "seed_env",
     "required_client_config",
+    "expected_run_shape",
     "validate_run_folder",
     "effective_summary",
     "write_task_status",
@@ -81,6 +82,24 @@ def required_client_config(
                 seed=expected_client_seed, rsu_id=rsu_id)
 
 
+def expected_run_shape(timing: dict | None = None) -> tuple[int, int, int, float, float]:
+    """Return ``(steps, windows, sampled_steps, preheat_s, period_s)`` for one frozen timing.
+
+    Single source for the step/window arithmetic that used to be the literals 36000,
+    114, 300, 180 and 30. Callers pass a per-network timing; ``None`` means the highM
+    formal timing.
+    """
+    timing = pc.default_timing() if timing is None else timing
+    step_s = float(timing["time_step"])
+    preheat_s = float(timing["preheat"])
+    period_s = float(timing["ctr_period"])
+    horizon_s = float(timing["max_sim_time"])
+    steps = int(round(horizon_s / step_s))
+    windows = int(round((horizon_s - preheat_s) / period_s))
+    sampled = int(round(period_s / step_s))
+    return steps, windows, sampled, preheat_s, period_s
+
+
 def validate_run_folder(
     folder: Path, speed: int, expected_client_seed: int = 42,
     *, timing: dict | None = None, rsu_id: str = "RSU_1",
@@ -93,6 +112,8 @@ def validate_run_folder(
     folder = Path(folder)
     status, = folder.rglob("status.json")
     run = status.parent
+    timing = pc.default_timing() if timing is None else timing
+    expected_steps, expected_windows, sampled_steps, preheat_s, period_s = expected_run_shape(timing)
     info = json.loads(status.read_text(encoding="utf-8-sig"))
     config = json.loads((run / "config.json").read_text(encoding="utf-8-sig"))
     required = required_client_config(speed, expected_client_seed,
@@ -110,20 +131,22 @@ def validate_run_folder(
                     or not math.isclose(float(step["simulation_time_after_s"]), steps / 10, abs_tol=1e-5)):
                 raise ValueError(f"bad step {steps}")
     records = [json.loads(line) for line in (run / "windows.jsonl").read_text(encoding="utf-8-sig").splitlines()]
-    if steps != 36000 or len(records) != 115 or records[0].get("event") != "reset":
+    if steps != expected_steps or len(records) != expected_windows + 1 or records[0].get("event") != "reset":
         raise ValueError("step/window count")
     exits = 0
     for i, w in enumerate(records[1:]):
+        window_start = preheat_s + period_s * i
+        window_end = window_start + period_s
         if (w["action"] != sorted(pc.SPEEDS).index(speed) or w["speed_limit_kmh"] != speed
-                or w["window_start"] != 180 + 30 * i
-                or w["window_end"] != 210 + 30 * i or w["sampled_sim_steps"] != 300):
+                or w["window_start"] != window_start
+                or w["window_end"] != window_end or w["sampled_sim_steps"] != sampled_steps):
             raise ValueError(f"bad action/window {i}")
         target = (w.get("observation") or {}).get("lastTargetSpeedLimitKmh")
         rsu = w.get("rsu_status") or w.get("observation", {}).get("rsuStatus") or {}
         if target != speed or rsu.get("targetSpeedLimitKmh") != speed:
             raise ValueError(f"target limit mismatch at window {i}")
         exits += w["downstream_exit_count"]
-    if exits <= 0 or exits != int(row["downstream_exit_count"]) or int(row["windows"]) != 114:
+    if exits <= 0 or exits != int(row["downstream_exit_count"]) or int(row["windows"]) != expected_windows:
         raise ValueError("exit count or window total")
     for key in ("mean_reward", "merge_speed_ms", "stop_event_count_sum", "downstream_mean_travel_time_s"):
         if not math.isfinite(float(row[key])):

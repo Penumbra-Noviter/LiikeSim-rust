@@ -177,3 +177,21 @@ class TestRequiredClientConfig(TestCase):
     def test_missing_timing_falls_back_without_mutating_defaults(self) -> None:
         required = rc.required_client_config(108, timing=None)
         self.assertEqual(required["throughput_edge"], rc.pc.default_timing()["throughput_edge"])
+
+
+class TestExpectedRunShape(TestCase):
+    """Step/window arithmetic follows the frozen timing instead of literals."""
+
+    def test_highm_defaults_match_the_formal_timing(self) -> None:
+        steps, windows, sampled, preheat, period = rc.expected_run_shape()
+        self.assertEqual((steps, windows, sampled), (36000, 114, 300))
+        self.assertEqual((preheat, period), (180.0, 30.0))
+
+    def test_custom_timing_shifts_every_count(self) -> None:
+        timing = {
+            "time_step": 0.1, "preheat": 600, "ctr_period": 60,
+            "max_sim_time": 3000, "throughput_edge": 6, "init_speed": 108,
+        }
+        steps, windows, sampled, preheat, period = rc.expected_run_shape(timing)
+        self.assertEqual((steps, windows, sampled), (30000, 40, 600))
+        self.assertEqual((preheat, period), (600.0, 60.0))

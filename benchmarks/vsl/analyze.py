@@ -92,27 +92,65 @@ def _tasks(root: Path) -> tuple[list[dict], dict]:
     return tasks, meta
 
 
+def _plan_frozen(root: Path) -> tuple[dict, str]:
+    """读取运行台账冻结的时序与 RSU 编号。
+
+    时序取 `plan.timing`，RSU 取 `plan.network` 指向的路网口径 profile（缺省 RSU_1）。
+    二者都由计划固化，不由观察器默认值决定。
+    """
+    manifest_path = root / "manifest.json"
+    plan = {}
+    if manifest_path.is_file():
+        plan = json.loads(manifest_path.read_text(encoding="utf-8-sig")).get("plan") or {}
+    timing = plan.get("timing") or pc.default_timing()
+    rsu_id = "RSU_1"
+    name = plan.get("network")
+    if name:
+        path = Path(name)
+        if not path.is_absolute():
+            path = pc.repo_root() / path
+        rsu_id = pc.load_network_profile(path)["rsu_id"]
+    return timing, rsu_id
+
+
+def _expected_windows(root: Path) -> int:
+    timing, _ = _plan_frozen(root)
+    return int(round((float(timing["max_sim_time"]) - float(timing["preheat"]))
+                     / float(timing["ctr_period"])))
+
+
 def _replay(root: Path, task: dict) -> None:
     if task.get("engine", "rust") != "rust" or task.get("profile", "formal") != "formal":
         raise ValueError(f"observer only supports formal rust tasks: {task['dir']}")
     demand, speed = task["demand_pct"], task["speed_kmh"]
     net = root / task.get("net_file", f"d{demand}.xml")
+    timing, rsu_id = _plan_frozen(root)
+    step = float(timing["time_step"])
+    # 观察器按 tick 计窗口；把冻结时序换算成 tick 后显式传入，避免默认值漂移。
+    warm = int(round(float(timing["preheat"]) / step))
+    period = int(round(float(timing["ctr_period"]) / step))
+    ticks = int(round(float(timing["max_sim_time"]) / step))
+    exit_edge = int(timing["throughput_edge"])
     env = dict(clean_env(), **rc.seed_env(task))
-    result = subprocess.run([str(OBSERVER), str(net), str(speed)], check=True, env=env,
-                            stdout=subprocess.PIPE, timeout=300, **no_window())
+    result = subprocess.run(
+        [str(OBSERVER), str(net), str(speed),
+         "--rsu-id", rsu_id, "--exit-edge", str(exit_edge),
+         "--warm", str(warm), "--period", str(period), "--ticks", str(ticks)],
+        check=True, env=env, stdout=subprocess.PIPE, timeout=300, **no_window(),
+    )
     with (root / "replay" / (task["dir"] + ".jsonl")).open("xb") as f:
         f.write(result.stdout)
     print(task["dir"], flush=True)
 
 
-def _valid_replay(path: Path) -> bool:
-    """A completed observer output has exactly 114 parsed window objects for highM."""
+def _valid_replay(path: Path, windows: int) -> bool:
+    """A completed observer output has exactly ``windows`` parsed window objects."""
     try:
         rows = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()
                 if line.strip()]
     except (OSError, ValueError):
         return False
-    return (len(rows) == 114
+    return (len(rows) == windows
             and all(isinstance(row, dict) and "end" in row and "count" in row for row in rows))
 
 
@@ -308,7 +346,7 @@ def main() -> int:
         for task in selected:
             target = directory / (task["dir"] + ".jsonl")
             if args.resume and target.exists():
-                if _valid_replay(target):
+                if _valid_replay(target, _expected_windows(root)):
                     skipped_replay += 1
                     continue
                 _backup_path(target, "incomplete")
