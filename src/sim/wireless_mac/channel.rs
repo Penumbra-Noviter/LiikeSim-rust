@@ -145,7 +145,6 @@ pub(super) enum AppContent {
 #[derive(Debug, Clone)]
 pub(in crate::sim) struct MacFrame {
     /// 帧类型（MAC 状态机消费）。
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) frame_type: FrameType,
     /// 发送者 id。
     pub(super) sender_id: String,

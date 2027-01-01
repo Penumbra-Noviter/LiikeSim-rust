@@ -2,6 +2,8 @@
 //!
 //! 目的：与 `tools/orig_traj.py` 抓到的**原版真实轨迹**做逐车级对照。
 //! 用法：`traj_diag <路网.xml> <end_time> <out.csv>`
+//!
+//! 退出码：0 = 写完；1 = 路网/输出文件错误（信息可读，不 panic）；2 = 命令行用法错误。
 
 use std::fmt::Write as FmtWrite;
 use std::fs::File;
@@ -75,19 +77,36 @@ fn main() {
         eprintln!("用法: traj_diag <路网.xml> <end_time> <out.csv>");
         std::process::exit(2);
     }
-    let net_path = &args[1];
-    let end_time: f64 = args[2].parse().unwrap_or(3700.0);
-    let out_path = &args[3];
+    let end_time: f64 = match args[2].parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => value,
+        _ => {
+            eprintln!("非法 end_time：{:?}（要正数秒）", args[2]);
+            std::process::exit(2);
+        }
+    };
+    if let Err(message) = run(&args[1], end_time, &args[3]) {
+        eprintln!("{message}");
+        std::process::exit(1);
+    }
+}
 
-    let net = load_network(std::path::Path::new(net_path)).expect("解析路网失败");
+/// 跑满 `end_time` 并把逐车轨迹写进 `out_path`。
+///
+/// 读取、解析、建目录或磁盘写入失败都转成可读中文错误（与 `parse_diag`/`sim_diag`/`common`
+/// 的「绝不 panic」约定同口径）——CLI 输入与环境问题不该表现为 panic 回溯。
+fn run(net_path: &str, end_time: f64, out_path: &str) -> Result<(), String> {
+    let net = load_network(std::path::Path::new(net_path))
+        .map_err(|e| format!("路网加载失败（{net_path}）: {e}"))?;
     let mut sim = Simulator::new(net, 0.1);
     let profiling = liikesim_rs::prof::enabled();
     if profiling {
         liikesim_rs::prof::reset();
     }
-    let f = File::create(out_path).expect("创建输出失败");
+    let f = File::create(out_path)
+        .map_err(|e| format!("创建输出失败（{out_path}）: {e}"))?;
     let mut w = BufWriter::with_capacity(1 << 20, f);
-    writeln!(w, "sim_time,vehicle_id,x,y,speed,lane,edge,pos").unwrap();
+    let io_err = |e: std::io::Error| format!("写出轨迹失败（{out_path}）: {e}");
+    writeln!(w, "sim_time,vehicle_id,x,y,speed,lane,edge,pos").map_err(io_err)?;
 
     let steps = (end_time / sim.dt()).round() as i64;
     let mut io_ns: u64 = 0;
@@ -120,7 +139,7 @@ fn main() {
             line.push(',');
             push_fixed(&mut line, v.pos, 3, 1_000);
             line.push('\n');
-            w.write_all(line.as_bytes()).unwrap();
+            w.write_all(line.as_bytes()).map_err(io_err)?;
         }
         if let Some(t0) = io_t0 {
             io_ns += t0.elapsed().as_nanos() as u64;
@@ -136,7 +155,7 @@ fn main() {
             );
         }
     }
-    w.flush().unwrap();
+    w.flush().map_err(io_err)?;
     if profiling {
         eprintln!("[profile] csv_write,{:.2},{}", io_ns as f64 / 1e6, steps);
         eprint!("{}", liikesim_rs::prof::report());
@@ -147,6 +166,7 @@ fn main() {
         sim.spawn_stats().deferred_peak, sim.spawn_stats().per_road
     );
     eprintln!("[done] -> {out_path}");
+    Ok(())
 }
 
 #[cfg(test)]

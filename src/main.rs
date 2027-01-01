@@ -12,7 +12,8 @@
 //!   使 `训练程序/main.py` 零改动接入；`serve` 子命令即服务入口。
 //! - 诊断：`diag` 子命令打印路网解析摘要；`src/bin/` 另有轨迹导出等诊断二进制。
 //!
-//! 尚未实现：原版 JavaFX GUI（GUI 不再作为项目排除项，后续按需演进）；e2e 第 8 项已冻结（ADR-11）。
+//! 图形界面在独立 crate `gui/`（eframe/egui）：路网查看与播放、运行期控制、结果分析、
+//! 路网编辑与实验任务；本 crate 只提供仿真内核与 socket 服务。e2e 第 8 项已冻结（ADR-11）。
 //!
 //! 用法：
 //!   liikesim-rs serve --net <路网.xml> --dt 0.1 --port 7000 [--result-dir <落盘根>]

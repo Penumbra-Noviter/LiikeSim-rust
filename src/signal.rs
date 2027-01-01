@@ -234,7 +234,8 @@ impl Intersection {
     ///    手算示例（节点 1，`phase_time{1:20, 2:40}`、两相位 `duration=20`）：
     ///    切相位 2 ⇒ `40 − 20 = 20`；切相位 1 ⇒ `20 − 20 = 0`。
     /// 3. **命令内**调 `connectionSignalChange(phaseId, dto)`（`:37`）⇒ `now_light` 立即换成
-    ///    该相位的映射；`lampChange()`（`:38`）只改 JavaFX 画笔，当前无 GUI 渲染消费者未实现（GUI 不再排除，后续按原版补齐）。
+    ///    该相位的映射；`lampChange()`（`:38`）在原版只改 JavaFX 画笔，本实现无对应绘制，
+    ///    灯色经 `src/sim/view.rs` 的视图接口交给 GUI。
     ///
     /// 与 [`Self::apply_state`] 的关键差异：**本方法立刻对车辆生效**，`apply_state` 不。
     ///
