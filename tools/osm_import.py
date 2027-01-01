@@ -15,11 +15,12 @@
 双向：``oneway=yes`` 生成一条路段，``oneway=-1`` 生成一条反向路段，其余（含未标注，除
 ``IMPLIED_ONEWAY`` 里的类型）生成正反两条。同一条 way 的正反向在路口**不互连**，否则车会掉头。
 
-信号：``highway=traffic_signals`` 节点按 OSM 惯例画在**进口道上**（路口前十几米），所以
-一个四岔口会有 4 个这样的节点。转换器取「沿行进方向该路段的下游端点」作为被控路口，再由
-进向夹角把连接器分成两轴，配两相位（各 20 s）。灯位号从 1 连续编到本路口连接器数，
-``phaseState`` 的字符位 = 灯位号 - 1（``src/sim/view.rs``）。没有冲突 movement 的路口不配时
-（宁可不控，也不生成空相位）。``--no-signals`` 关掉这一段。
+信号：``highway=traffic_signals`` 节点按 OSM 惯例画在**进口道上**（路口前十几米，本转换器
+只认距进口道下游端点 60 m 以内的信号），所以一个四岔口会有 4 个这样的节点。转换器取「沿
+行进方向该路段的下游端点」作为被控路口，再由进向夹角把连接器分成两轴，配两相位（各 20 s）。
+灯位号从 1 连续编到本路口连接器数，``phaseState`` 的字符位 = 灯位号 - 1（``src/sim/view.rs``）。
+没有冲突 movement 的路口、以及斜交到配不出两个不冲突相位的路口都不配时（宁可不控，也不生成
+会撞车的配时）。``--no-signals`` 关掉这一段。
 
 刻意窄：不转行人/自行车、不做车道级的 ``lanes:forward``/``turn:lanes``，也不读 OSM 的
 ``traffic_signals`` 定时关系（OSM 不带配时，这里给的是等分两相位的默认值）。
@@ -53,14 +54,12 @@ __all__ = ["DEFAULT_KMH", "DEFAULT_LANES", "Way", "convert", "load_osm", "projec
 DEFAULT_LANES: dict[str, int] = {
     "motorway": 3, "motorway_link": 1, "trunk": 3, "trunk_link": 1,
     "primary": 2, "primary_link": 1, "secondary": 2, "secondary_link": 1,
-    "tertiary": 2, "tertiary_link": 1,
 }
 
 #: 无 ``maxspeed`` tag 时按类型补的限速（km/h）。
 DEFAULT_KMH: dict[str, float] = {
     "motorway": 120, "motorway_link": 60, "trunk": 100, "trunk_link": 60,
     "primary": 60, "primary_link": 40, "secondary": 50, "secondary_link": 40,
-    "tertiary": 50, "tertiary_link": 40,
 }
 
 #: OSM 惯例隐含单行的类型；显式 ``oneway=no`` 可以推翻。
@@ -83,6 +82,14 @@ _PHASE_SECONDS = 20
 
 #: 判定「同一轴向」的夹角余弦阈值 = cos(45°)：与参考轴夹角在 45° 内算同向。
 _SAME_AXIS_COS = math.cos(math.radians(45.0))
+
+#: 同一相位组内允许的最大夹角余弦 = cos(20°)。组间阈值宽（45°）是为了容忍斜交路口，
+#: 组内必须紧（20°）：否则两个相距 40° 的进向会落进同一组、同时拿到绿灯。
+_GROUP_COS = math.cos(math.radians(20.0))
+
+#: 信号灯节点距进口道下游端点（= 它控制的路口）的最大距离（米）。超过它就不算这条进口道的
+#: 信号——真实数据里长路段会沿途挂多个信号，不设上限会把它们全塌到段尾路口。
+_SIGNAL_MAX_APPROACH_M = 60.0
 
 #: 一条纬度对应的大致米数，用于局部等距圆柱投影。
 _METERS_PER_DEGREE = 111320.0
@@ -225,11 +232,17 @@ def _heading(road: Road) -> tuple[float, float]:
     return dx / norm, dy / norm
 
 
-def _split_by_axis(items: list[Connector], roads: dict[int, Road]) -> tuple[list[Connector], list[Connector]]:
+def _split_by_axis(
+    items: list[Connector], roads: dict[int, Road]
+) -> tuple[list[Connector], list[Connector]] | None:
     """把同一路口的分组 movement 按进向夹角分成「主向 / 与之垂直」两组。
 
-    参考轴取第一个 movement 的进向；反向进向（南北相对）与前向一样落在主向组，因为
-    它们可以同时放行。夹角在 45° 内算同一轴向。
+    参考轴取第一个 movement 的进向；反向进向（南北相对）与前向一样落在主向组，因为它们
+    可以同时放行。夹角在 45° 内算同一轴向。
+
+    **组内必须各自共线**（`_GROUP_COS` = 20°）：斜交路口（例如进向 0°/90°/130°）里「与之
+    垂直」那一组可能装进两个相距 40° 的进向，同一相位同时放行就是放行冲突 movement。这种
+    情况返回 `None` ——宁可不控这个路口，也不生成会撞车的配时。
     """
     ref_x, ref_y = _heading(roads[items[0].from_road])
     same: list[Connector] = []
@@ -237,6 +250,14 @@ def _split_by_axis(items: list[Connector], roads: dict[int, Road]) -> tuple[list
     for item in items:
         dx, dy = _heading(roads[item.from_road])
         (same if abs(dx * ref_x + dy * ref_y) >= _SAME_AXIS_COS else cross).append(item)
+    for group in (same, cross):
+        if not group:
+            continue
+        dx0, dy0 = _heading(roads[group[0].from_road])
+        if any(abs(_heading(roads[item.from_road])[0] * dx0
+                   + _heading(roads[item.from_road])[1] * dy0) < _GROUP_COS
+               for item in group):
+            return None
     return same, cross
 
 
@@ -251,11 +272,22 @@ def _controlled_nodes(
     四岔口会有 4 个 ``traffic_signals`` 节点，分别落在 4 条进口道上。按行进方向取「这段
     路段的 down 端」就是它控制的那个路口：反向行驶的同一条路，同一个信号节点在它身后，
     因此只有接近方向会被配时——这正是想要的方向性。
+
+    **只有距路段下游端点 ``_SIGNAL_MAX_APPROACH_M`` 以内的信号才算数**。没有这条距离判据时，
+    一段长路会把沿途所有信号都塌到段尾那个路口上（实测样本里一段 605 m 的 way 含 4 个信号，
+    全都距段尾 213–605 m，结果给一个 157 m 内没有信号的路口配了时，真正的四个信号路口全被丢掉）。
     """
     controlled: set[int] = set()
     for road, nds in zip(roads, piece_nds):
-        if any(nd in signal_ids for nd in nds):
-            controlled.add(road.down_node)
+        points = road.geom
+        for index, nd in enumerate(nds):
+            if nd not in signal_ids:
+                continue
+            # 沿行进方向到路段下游端点的折线长；够近才算这条进口道被它控制。
+            to_end = sum(
+                math.dist(points[i], points[i + 1]) for i in range(index, len(points) - 1))
+            if to_end <= _SIGNAL_MAX_APPROACH_M:
+                controlled.add(road.down_node)
     return controlled
 
 
@@ -282,7 +314,7 @@ def _signal_plan(
         if len({c.from_road for c in items}) < 2 or len({c.to_road for c in items}) < 2:
             continue
         same, cross = _split_by_axis(items, roads)
-        if not same or not cross:
+        if same is None or not same or not cross:
             continue
         order = sorted(same, key=lambda c: (c.from_road, c.from_lane, c.to_road, c.to_lane))
         order += sorted(cross, key=lambda c: (c.from_road, c.from_lane, c.to_road, c.to_lane))

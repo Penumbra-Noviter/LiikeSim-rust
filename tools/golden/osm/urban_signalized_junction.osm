@@ -1,293 +1,578 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="Overpass API via overpass-rust v.0.5.0">
 <note>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</note>
-<meta osm_base="2027-01-01T14:40:41Z"/>
+<meta osm_base="2027-01-01T15:13:05Z"/>
 
-  <way id="4857383">
-    <nd ref="8835880555"/>
+  <way id="4484630">
+    <nd ref="8835880545"/>
+    <nd ref="9296258002"/>
+    <nd ref="2382659522"/>
+    <nd ref="733859240"/>
+    <nd ref="2382659526"/>
+    <nd ref="2382659525"/>
+    <nd ref="733860100"/>
+    <nd ref="26535595"/>
+    <nd ref="9296258001"/>
+    <nd ref="9296258000"/>
+    <tag k="bicycle" v="no"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="name" v="东长安街"/>
+    <tag k="name:en" v="East Chang'an Street"/>
+    <tag k="name:ru" v="улица Дун-Чанъаньцзе"/>
+    <tag k="name:vi" v="Đường Đông Trường An"/>
+    <tag k="name:zh" v="东长安街"/>
+    <tag k="name:zh-Hans" v="东长安街"/>
+    <tag k="name:zh-Latn-pinyin" v="Dōng-Cháng'ān-jiē"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="30042084">
+    <nd ref="8835880546"/>
+    <nd ref="8835880547"/>
+    <tag k="cycleway:right" v="lane"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843727">
+    <nd ref="8835880548"/>
+    <nd ref="14124080786"/>
+    <nd ref="9296258005"/>
+    <nd ref="2911259189"/>
+    <nd ref="3070068353"/>
+    <nd ref="2056622400"/>
+    <tag k="highway" v="primary"/>
+    <tag k="int_name" v="Dongdan Beidajie"/>
+    <tag k="name" v="东单北大街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843731">
+    <nd ref="8835880547"/>
+    <nd ref="8835880548"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843739">
+    <nd ref="8835880548"/>
+    <nd ref="8835880545"/>
+    <tag k="cycleway:right" v="lane"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843740">
+    <nd ref="8835880545"/>
+    <nd ref="8835880546"/>
+    <tag k="highway" v="primary"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843742">
+    <nd ref="8835880546"/>
+    <nd ref="14124105005"/>
+    <nd ref="9296258003"/>
+    <nd ref="3070071375"/>
+    <nd ref="3070071382"/>
+    <nd ref="9049469471"/>
+    <nd ref="9063921189"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="崇文门内大街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="127843745">
+    <nd ref="8835880547"/>
+    <nd ref="9296258004"/>
+    <nd ref="9317086734"/>
+    <nd ref="733967370"/>
+    <nd ref="733967376"/>
+    <nd ref="330840058"/>
+    <nd ref="9317086731"/>
+    <nd ref="31018236"/>
     <nd ref="8835880556"/>
-    <tag k="highway" v="secondary"/>
+    <tag k="cycleway:right" v="lane"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="int_name" v="Jianguomennei Dajie"/>
+    <tag k="name" v="建国门内大街"/>
+    <tag k="name:en" v="Jianguomen Inner Avenue"/>
     <tag k="oneway" v="yes"/>
     <tag k="surface" v="asphalt"/>
   </way>
-  <way id="24476177">
-    <nd ref="342821095"/>
-    <nd ref="14124105010"/>
-    <nd ref="4716204247"/>
-    <nd ref="6818718226"/>
-    <tag k="highway" v="tertiary"/>
+  <way id="162382435">
+    <nd ref="12492811785"/>
+    <nd ref="3070068336"/>
+    <nd ref="2382659523"/>
+    <nd ref="2382659524"/>
+    <nd ref="3071645955"/>
+    <nd ref="3071645957"/>
+    <nd ref="2382659521"/>
+    <nd ref="533652025"/>
+    <tag k="bicycle" v="yes"/>
+    <tag k="cycleway:right" v="lane"/>
+    <tag k="foot" v="no"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="horse" v="no"/>
+    <tag k="lanes" v="5"/>
+    <tag k="name" v="东长安街"/>
+    <tag k="name:en" v="East Chang'an Street"/>
+    <tag k="name:ru" v="улица Дун-Чанъаньцзе"/>
+    <tag k="name:vi" v="Đường Đông Trường An"/>
+    <tag k="name:zh" v="东长安街"/>
+    <tag k="name:zh-Hans" v="东长安街"/>
+    <tag k="name:zh-Latn-pinyin" v="Dōng-Cháng'ān-jiē"/>
     <tag k="oneway" v="yes"/>
     <tag k="surface" v="asphalt"/>
   </way>
-  <way id="121782619">
-    <nd ref="8835880558"/>
-    <nd ref="14124080780"/>
-    <nd ref="4716204016"/>
-    <nd ref="9296258009"/>
-    <nd ref="9296364404"/>
-    <nd ref="1362315797"/>
-    <nd ref="9296364402"/>
-    <nd ref="1362315798"/>
-    <nd ref="1362315799"/>
-    <nd ref="9705429910"/>
-    <nd ref="1362315800"/>
-    <nd ref="1362315801"/>
-    <nd ref="2383241724"/>
-    <nd ref="1861654993"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="name" v="朝阳门南小街"/>
-    <tag k="name:en" v="Chaoyangmen South Minor Street"/>
-    <tag k="name:zh" v="朝阳门南小街"/>
+  <way id="173319135">
+    <nd ref="1362315775"/>
+    <nd ref="10885563873"/>
+    <nd ref="10885563871"/>
+    <nd ref="3070071383"/>
+    <nd ref="3070071384"/>
+    <nd ref="3070071385"/>
+    <nd ref="2056622408"/>
+    <nd ref="533651946"/>
+    <nd ref="2056622413"/>
+    <nd ref="14232203066"/>
+    <nd ref="6137239386"/>
+    <nd ref="9120014685"/>
+    <nd ref="9063921188"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="崇文门内大街"/>
+    <tag k="name:en" v="Inner Chongwenmen Street"/>
+    <tag k="name:zh" v="崇文门内大街"/>
+    <tag k="name:zh-Hans" v="崇文门内大街"/>
+    <tag k="name:zh-Hant" v="崇文門內大街"/>
     <tag k="oneway" v="yes"/>
     <tag k="surface" v="asphalt"/>
+    <tag k="trolley_wire" v="yes"/>
   </way>
-  <way id="121782629">
-    <nd ref="8835880556"/>
-    <nd ref="4716204020"/>
-    <nd ref="9296258007"/>
-    <nd ref="12394030653"/>
-    <nd ref="1841664834"/>
-    <nd ref="1859745645"/>
-    <nd ref="6601554088"/>
-    <nd ref="31332092"/>
-    <nd ref="4716204335"/>
-    <nd ref="11059812327"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="name" v="北京站街"/>
-    <tag k="name:en" v="Beijing Railway Station Street"/>
-    <tag k="name:zh" v="北京站街"/>
-    <tag k="oneway" v="yes"/>
-    <tag k="surface" v="asphalt"/>
-  </way>
-  <way id="144823260">
-    <nd ref="1583230837"/>
-    <nd ref="4716204330"/>
-    <nd ref="2668911967"/>
-    <nd ref="4716204246"/>
-    <nd ref="1583230856"/>
-    <tag k="highway" v="tertiary"/>
-    <tag k="name" v="南裱褙胡同"/>
-    <tag k="oneway" v="yes"/>
-    <tag k="surface" v="asphalt"/>
-  </way>
-  <way id="150594419">
-    <nd ref="8835880557"/>
-    <nd ref="8835880558"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="oneway" v="yes"/>
-    <tag k="surface" v="asphalt"/>
-  </way>
-  <way id="168609625">
-    <nd ref="11059812326"/>
-    <nd ref="4716204336"/>
-    <nd ref="1859745646"/>
-    <nd ref="1841664835"/>
-    <nd ref="1634945984"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="name" v="北京站街"/>
-    <tag k="name:en" v="Beijing Railway Station Street"/>
-    <tag k="name:zh" v="北京站街"/>
-    <tag k="oneway" v="yes"/>
-    <tag k="surface" v="asphalt"/>
-  </way>
-  <way id="229773673">
-    <nd ref="31194145"/>
-    <nd ref="8559502659"/>
-    <nd ref="733859323"/>
-    <nd ref="31201268"/>
-    <nd ref="9705429913"/>
-    <nd ref="31201266"/>
-    <nd ref="31201265"/>
-    <nd ref="733859349"/>
-    <nd ref="8620797019"/>
-    <nd ref="9296364401"/>
-    <nd ref="266109235"/>
-    <nd ref="9296364405"/>
-    <nd ref="9705429915"/>
-    <nd ref="1362315796"/>
-    <nd ref="4716204017"/>
-    <nd ref="14124080787"/>
+  <way id="173319136">
     <nd ref="8835880555"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="name" v="朝阳门南小街"/>
-    <tag k="name:en" v="Chaoyangmen South Minor Street"/>
-    <tag k="name:zh" v="朝阳门南小街"/>
+    <nd ref="9296258006"/>
+    <nd ref="266109208"/>
+    <nd ref="8809675571"/>
+    <nd ref="4697743009"/>
+    <nd ref="733859411"/>
+    <nd ref="9317086732"/>
+    <nd ref="3141754808"/>
+    <nd ref="332263279"/>
+    <nd ref="8835880548"/>
+    <tag k="cycleway:right" v="lane"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="int_name" v="Jianguomennei Dajie"/>
+    <tag k="name" v="建国门内大街"/>
+    <tag k="name:en" v="Jianguomen Inner Avenue"/>
     <tag k="oneway" v="yes"/>
     <tag k="surface" v="asphalt"/>
   </way>
-  <way id="297688543">
-    <nd ref="266109232"/>
-    <nd ref="4697743027"/>
-    <nd ref="1999500518"/>
-    <nd ref="266109207"/>
-    <nd ref="266109234"/>
-    <nd ref="266109235"/>
-    <nd ref="1362315797"/>
-    <tag k="highway" v="tertiary"/>
-    <tag k="name" v="北极阁路"/>
-  </way>
-  <way id="727628433">
-    <nd ref="6818718226"/>
-    <nd ref="4716204329"/>
-    <nd ref="266109346"/>
-    <tag k="highway" v="tertiary"/>
-    <tag k="name" v="南裱褙胡同"/>
+  <way id="195186211">
+    <nd ref="2056622400"/>
+    <nd ref="2382665118"/>
+    <nd ref="733859706"/>
+    <nd ref="2382672727"/>
+    <nd ref="2911259185"/>
+    <nd ref="14232203067"/>
+    <nd ref="6784215641"/>
+    <tag k="highway" v="primary"/>
+    <tag k="int_name" v="Dongdan Beidajie"/>
+    <tag k="name" v="东单北大街"/>
     <tag k="oneway" v="yes"/>
+    <tag k="trolley_wire" v="yes"/>
   </way>
-  <way id="1056245577">
-    <nd ref="1634945984"/>
-    <nd ref="330840055"/>
-    <nd ref="4716204019"/>
-    <nd ref="8835880557"/>
-    <tag k="highway" v="secondary"/>
-    <tag k="name" v="北京站街"/>
-    <tag k="name:en" v="Beijing Railway Station Street"/>
-    <tag k="name:zh" v="北京站街"/>
+  <way id="195186212">
+    <nd ref="3070071379"/>
+    <nd ref="330840061"/>
+    <nd ref="14124105006"/>
+    <nd ref="8835880547"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="崇文门内大街"/>
     <tag k="oneway" v="yes"/>
     <tag k="surface" v="asphalt"/>
   </way>
-  <node id="266109232" lat="39.9085447" lon="116.4162466"/>
-  <node id="1999500518" lat="39.9086176" lon="116.4180628"/>
-  <node id="4697743027" lat="39.9085557" lon="116.4165009"/>
-  <node id="31332092" lat="39.9038456" lon="116.4208170">
-    <tag k="highway" v="traffic_signals"/>
-    <tag k="traffic_signals:direction" v="forward"/>
-  </node>
-  <node id="266109346" lat="39.9037089" lon="116.4228685"/>
-  <node id="330840055" lat="39.9066995" lon="116.4209089">
-    <tag k="highway" v="traffic_signals"/>
-    <tag k="traffic_signals:direction" v="forward"/>
-  </node>
-  <node id="342821095" lat="39.9069815" lon="116.4227941"/>
-  <node id="1362315796" lat="39.9073939" lon="116.4206956">
-    <tag k="highway" v="traffic_signals"/>
-    <tag k="traffic_signals:direction" v="forward"/>
-  </node>
-  <node id="1583230837" lat="39.9037074" lon="116.4229545"/>
-  <node id="1583230856" lat="39.9069827" lon="116.4228719"/>
-  <node id="1634945984" lat="39.9054394" lon="116.4209310">
+  <way id="195186213">
+    <nd ref="9063921188"/>
+    <nd ref="733967409"/>
+    <nd ref="9049469472"/>
+    <nd ref="3070071380"/>
+    <nd ref="3070071379"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="崇文门内大街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="trolley_wire" v="yes"/>
+  </way>
+  <way id="302881844">
+    <nd ref="6784215641"/>
+    <nd ref="14232203068"/>
+    <nd ref="3071645956"/>
+    <nd ref="12067245600"/>
+    <nd ref="2382672728"/>
+    <nd ref="2382665113"/>
+    <nd ref="3071645960"/>
+    <nd ref="3070068356"/>
+    <nd ref="3070066022"/>
+    <nd ref="332263280"/>
+    <nd ref="2010523632"/>
+    <nd ref="8835880545"/>
+    <tag k="highway" v="primary"/>
+    <tag k="int_name" v="Dongdan Beidajie"/>
+    <tag k="name" v="东单北大街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="723293438">
+    <nd ref="6784215641"/>
+    <nd ref="1038275237"/>
+    <nd ref="8809675555"/>
+    <nd ref="2056636797"/>
+    <nd ref="4697742924"/>
+    <nd ref="266109027"/>
+    <nd ref="7825512429"/>
+    <nd ref="12067245596"/>
+    <nd ref="266108997"/>
+    <nd ref="8809675554"/>
+    <nd ref="266109063"/>
+    <nd ref="14232203071"/>
+    <nd ref="8245510087"/>
+    <nd ref="2383241732"/>
+    <nd ref="2383241731"/>
+    <nd ref="266109099"/>
+    <nd ref="12543078098"/>
+    <nd ref="4166633991"/>
+    <nd ref="14232203104"/>
+    <nd ref="31194144"/>
+    <tag k="highway" v="primary"/>
+    <tag k="int_name" v="Dongdan Beidajie"/>
+    <tag k="name" v="东单北大街"/>
+    <tag k="name:en" v="North Dongdan Street"/>
+    <tag k="name:zh" v="东单北大街"/>
+    <tag k="trolley_wire" v="yes"/>
+  </way>
+  <way id="1060946273">
+    <nd ref="9063921189"/>
+    <nd ref="26535596"/>
+    <nd ref="9742777739"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="崇文门内大街"/>
+    <tag k="name:en" v="Inner Chongwenmen Street"/>
+    <tag k="name:zh" v="崇文门内大街"/>
+    <tag k="name:zh-Hans" v="崇文门内大街"/>
+    <tag k="name:zh-Hant" v="崇文門內大街"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="1060946275">
+    <nd ref="533652025"/>
+    <nd ref="26535594"/>
+    <nd ref="8835880546"/>
+    <tag k="bicycle" v="yes"/>
+    <tag k="cycleway:right" v="track"/>
+    <tag k="foot" v="no"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="horse" v="no"/>
+    <tag k="lanes" v="5"/>
+    <tag k="name" v="东长安街"/>
+    <tag k="name:en" v="East Chang'an Street"/>
+    <tag k="name:ru" v="улица Дун-Чанъаньцзе"/>
+    <tag k="name:vi" v="Đường Đông Trường An"/>
+    <tag k="name:zh" v="东长安街"/>
+    <tag k="name:zh-Hans" v="东长安街"/>
+    <tag k="name:zh-Latn-pinyin" v="Dōng-Cháng'ān-jiē"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <node id="1362315775" lat="39.8997998" lon="116.4123152"/>
+  <node id="2056622408" lat="39.9015620" lon="116.4121763">
     <tag k="bus" v="yes"/>
-    <tag k="name" v="北京站前街"/>
-    <tag k="name:zh" v="北京站前街"/>
+    <tag k="name" v="崇文门内"/>
+    <tag k="name:zh" v="崇文门内"/>
+    <tag k="name:zh-Hans" v="崇文门内"/>
+    <tag k="name:zh-Hant" v="崇文門內"/>
     <tag k="public_transport" v="stop_position"/>
   </node>
-  <node id="1841664834" lat="39.9052815" lon="116.4207517">
-    <tag k="crossing" v="traffic_signals"/>
-    <tag k="highway" v="crossing"/>
+  <node id="3070071383" lat="39.9004163" lon="116.4122575"/>
+  <node id="3070071384" lat="39.9007088" lon="116.4122014"/>
+  <node id="3070071385" lat="39.9011091" lon="116.4121836"/>
+  <node id="10885563871" lat="39.9000316" lon="116.4122681"/>
+  <node id="10885563873" lat="39.8999922" lon="116.4122748"/>
+  <node id="26535594" lat="39.9067703" lon="116.4115082">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+    <tag k="traffic_signals:direction" v="forward"/>
   </node>
-  <node id="1841664835" lat="39.9052769" lon="116.4209363">
-    <tag k="crossing" v="traffic_signals"/>
-    <tag k="highway" v="crossing"/>
+  <node id="26535595" lat="39.9067616" lon="116.4054561">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+    <tag k="traffic_signals:direction" v="forward"/>
   </node>
-  <node id="1859745645" lat="39.9051805" lon="116.4207533"/>
-  <node id="1859745646" lat="39.9051863" lon="116.4209416"/>
-  <node id="2668911967" lat="39.9047948" lon="116.4229256"/>
-  <node id="4716204016" lat="39.9072881" lon="116.4208927"/>
-  <node id="4716204017" lat="39.9072855" lon="116.4206964"/>
-  <node id="4716204019" lat="39.9067471" lon="116.4209080"/>
-  <node id="4716204020" lat="39.9067638" lon="116.4207014"/>
-  <node id="4716204246" lat="39.9068057" lon="116.4228762"/>
-  <node id="4716204247" lat="39.9067759" lon="116.4227988"/>
-  <node id="4716204329" lat="39.9039190" lon="116.4228641"/>
-  <node id="4716204330" lat="39.9038656" lon="116.4229484"/>
-  <node id="4716204335" lat="39.9038101" lon="116.4208205">
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="4716204336" lat="39.9038120" lon="116.4210091">
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="6601554088" lat="39.9046747" lon="116.4207738"/>
-  <node id="6818718226" lat="39.9050929" lon="116.4228373">
+  <node id="533652025" lat="39.9067127" lon="116.4098236"/>
+  <node id="733859240" lat="39.9068643" lon="116.4092757"/>
+  <node id="733860100" lat="39.9068048" lon="116.4070765"/>
+  <node id="2382659521" lat="39.9067000" lon="116.4093833">
     <tag k="bus" v="yes"/>
-    <tag k="name" v="北京站"/>
-    <tag k="name:zh" v="北京站"/>
+    <tag k="name" v="东单路口西"/>
+    <tag k="name:zh" v="东单路口西"/>
     <tag k="public_transport" v="stop_position"/>
   </node>
+  <node id="2382659522" lat="39.9068892" lon="116.4099651">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口西"/>
+    <tag k="name:zh" v="东单路口西"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382659523" lat="39.9066218" lon="116.4067637">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="王府井"/>
+    <tag k="name:zh" v="王府井"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382659524" lat="39.9066285" lon="116.4069966">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="王府井"/>
+    <tag k="name:zh" v="王府井"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382659525" lat="39.9068217" lon="116.4077025">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="王府井"/>
+    <tag k="name:zh" v="王府井"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382659526" lat="39.9068269" lon="116.4078918">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="王府井"/>
+    <tag k="name:zh" v="王府井"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="3070068336" lat="39.9066055" lon="116.4061394"/>
+  <node id="3071645955" lat="39.9066747" lon="116.4085069"/>
+  <node id="3071645957" lat="39.9066934" lon="116.4091535"/>
+  <node id="9296258000" lat="39.9067559" lon="116.4052298"/>
+  <node id="9296258001" lat="39.9067589" lon="116.4053102"/>
+  <node id="9296258002" lat="39.9069412" lon="116.4115150"/>
+  <node id="12492811785" lat="39.9065710" lon="116.4052181"/>
+  <node id="26535596" lat="39.9046356" lon="116.4118528">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="330840061" lat="39.9066255" lon="116.4119062">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="332263279" lat="39.9069543" lon="116.4120358">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="332263280" lat="39.9070743" lon="116.4116490">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="533651946" lat="39.9028926" lon="116.4121222"/>
+  <node id="733859411" lat="39.9070405" lon="116.4161178"/>
+  <node id="733967370" lat="39.9068317" lon="116.4150101"/>
+  <node id="733967376" lat="39.9068657" lon="116.4166094"/>
+  <node id="733967409" lat="39.9050471" lon="116.4120198">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="2010523632" lat="39.9070318" lon="116.4116512"/>
+  <node id="2056622400" lat="39.9075843" lon="116.4118590"/>
+  <node id="2056622413" lat="39.9030602" lon="116.4121136">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="崇文门内"/>
+    <tag k="name:zh" v="崇文门内"/>
+    <tag k="name:zh-Hans" v="崇文门内"/>
+    <tag k="name:zh-Hant" v="崇文門內"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382665118" lat="39.9076606" lon="116.4118543">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口北"/>
+    <tag k="name:zh" v="东单路口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2911259189" lat="39.9072660" lon="116.4118834"/>
+  <node id="3070066022" lat="39.9074434" lon="116.4116198"/>
+  <node id="3070068353" lat="39.9074715" lon="116.4118664"/>
+  <node id="3070068356" lat="39.9079212" lon="116.4116052"/>
+  <node id="3070071375" lat="39.9062225" lon="116.4116963"/>
+  <node id="3070071379" lat="39.9061976" lon="116.4119370"/>
+  <node id="3070071380" lat="39.9058243" lon="116.4119601">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口南"/>
+    <tag k="name:zh" v="东单路口南"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="3070071382" lat="39.9057988" lon="116.4117323"/>
+  <node id="3141754808" lat="39.9070198" lon="116.4146174"/>
+  <node id="4697743009" lat="39.9070664" lon="116.4171606"/>
+  <node id="6137239386" lat="39.9031947" lon="116.4121057"/>
+  <node id="8835880545" lat="39.9069450" lon="116.4116534"/>
+  <node id="8835880546" lat="39.9067736" lon="116.4116624"/>
+  <node id="8835880547" lat="39.9067791" lon="116.4119033"/>
+  <node id="8835880548" lat="39.9069503" lon="116.4119000"/>
+  <node id="9049469471" lat="39.9052653" lon="116.4117910">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口南"/>
+    <tag k="name:zh" v="东单路口南"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="9049469472" lat="39.9052305" lon="116.4120005"/>
+  <node id="9063921188" lat="39.9049032" lon="116.4120474"/>
+  <node id="9063921189" lat="39.9048115" lon="116.4118297"/>
+  <node id="9120014685" lat="39.9034595" lon="116.4120979"/>
+  <node id="9296258003" lat="39.9066088" lon="116.4116727"/>
+  <node id="9296258004" lat="39.9067820" lon="116.4120257"/>
+  <node id="9296258005" lat="39.9070775" lon="116.4118976"/>
+  <node id="9317086732" lat="39.9070313" lon="116.4154512">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口东"/>
+    <tag k="name:zh" v="东单路口东"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="9317086734" lat="39.9068153" lon="116.4140241">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口东"/>
+    <tag k="name:zh" v="东单路口东"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="9742777739" lat="39.9041193" lon="116.4118731">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口南"/>
+    <tag k="name:zh" v="东单路口南"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="14124080786" lat="39.9070340" lon="116.4118984"/>
+  <node id="14124105005" lat="39.9066539" lon="116.4116699"/>
+  <node id="14124105006" lat="39.9066627" lon="116.4119055"/>
+  <node id="14232203066" lat="39.9030983" lon="116.4121114">
+    <tag k="crossing" v="uncontrolled"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="31194144" lat="39.9141607" lon="116.4115736">
+    <tag k="was:highway" v="traffic_signals"/>
+  </node>
+  <node id="2382665113" lat="39.9082690" lon="116.4115914">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口北"/>
+    <tag k="name:zh" v="东单路口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382672728" lat="39.9085512" lon="116.4115859">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口北"/>
+    <tag k="name:zh" v="东单路口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="3071645956" lat="39.9089301" lon="116.4115874"/>
+  <node id="3071645960" lat="39.9082038" lon="116.4115947"/>
+  <node id="12067245600" lat="39.9089014" lon="116.4115802"/>
+  <node id="14232203104" lat="39.9140287" lon="116.4115781">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="266108997" lat="39.9106517" lon="116.4116696"/>
+  <node id="266109027" lat="39.9100914" lon="116.4116839"/>
+  <node id="266109063" lat="39.9113427" lon="116.4116518"/>
+  <node id="266109099" lat="39.9127672" lon="116.4116151"/>
+  <node id="733859706" lat="39.9082750" lon="116.4118050"/>
+  <node id="1038275237" lat="39.9092138" lon="116.4117064">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+  </node>
+  <node id="2056636797" lat="39.9095655" lon="116.4116974">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口北"/>
+    <tag k="name:zh" v="东单路口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2382672727" lat="39.9084641" lon="116.4117980">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="东单路口北"/>
+    <tag k="name:zh" v="东单路口北"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2383241731" lat="39.9124662" lon="116.4116231">
+    <tag k="bus" v="yes"/>
+    <tag k="highway" v="bus_stop"/>
+    <tag k="name" v="米市大街"/>
+    <tag k="name:zh" v="米市大街"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2383241732" lat="39.9117190" lon="116.4116422">
+    <tag k="bus" v="yes"/>
+    <tag k="highway" v="bus_stop"/>
+    <tag k="name" v="米市大街"/>
+    <tag k="name:zh" v="米市大街"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <node id="2911259185" lat="39.9089458" lon="116.4117893"/>
+  <node id="4166633991" lat="39.9134500" lon="116.4115978"/>
+  <node id="4697742924" lat="39.9100532" lon="116.4116849"/>
+  <node id="6784215641" lat="39.9091476" lon="116.4117081">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals" v="traffic_lights"/>
+  </node>
+  <node id="7825512429" lat="39.9101223" lon="116.4116831">
+    <tag k="crossing" v="marked"/>
+    <tag k="crossing:markings" v="yes"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="8245510087" lat="39.9115198" lon="116.4116473"/>
+  <node id="8809675554" lat="39.9107302" lon="116.4116675"/>
+  <node id="8809675555" lat="39.9093079" lon="116.4117040">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="12067245596" lat="39.9106294" lon="116.4116701">
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="12543078098" lat="39.9130013" lon="116.4116092"/>
+  <node id="14232203067" lat="39.9089854" lon="116.4117734">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="14232203068" lat="39.9089879" lon="116.4116195">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="14232203071" lat="39.9114378" lon="116.4116494">
+    <tag k="crossing" v="uncontrolled"/>
+    <tag k="crossing:island" v="no"/>
+    <tag k="crossing:markings" v="zebra"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="31018236" lat="39.9069382" lon="116.4203175">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="266109208" lat="39.9070814" lon="116.4189377"/>
+  <node id="330840058" lat="39.9069007" lon="116.4182618"/>
+  <node id="8809675571" lat="39.9070754" lon="116.4182233"/>
   <node id="8835880555" lat="39.9071039" lon="116.4206977"/>
   <node id="8835880556" lat="39.9069451" lon="116.4206952"/>
-  <node id="8835880557" lat="39.9069492" lon="116.4209042"/>
-  <node id="8835880558" lat="39.9071101" lon="116.4208961"/>
-  <node id="9296258007" lat="39.9066638" lon="116.4207048"/>
-  <node id="9296258009" lat="39.9073655" lon="116.4208913"/>
-  <node id="11059812326" lat="39.9037034" lon="116.4210090"/>
-  <node id="11059812327" lat="39.9037016" lon="116.4208233"/>
-  <node id="12394030653" lat="39.9060311" lon="116.4207263"/>
-  <node id="14124080780" lat="39.9072235" lon="116.4208939">
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="14124080787" lat="39.9072191" lon="116.4206969">
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="14124105010" lat="39.9068923" lon="116.4227961"/>
-  <node id="31194145" lat="39.9142291" lon="116.4203626">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="31201265" lat="39.9107150" lon="116.4205538">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="31201266" lat="39.9114120" lon="116.4205201">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="31201268" lat="39.9128620" lon="116.4204506"/>
-  <node id="266109207" lat="39.9086367" lon="116.4188622"/>
-  <node id="266109234" lat="39.9087740" lon="116.4193795"/>
-  <node id="266109235" lat="39.9088008" lon="116.4206856"/>
-  <node id="733859323" lat="39.9135372" lon="116.4204160"/>
-  <node id="733859349" lat="39.9102272" lon="116.4205815"/>
-  <node id="1362315797" lat="39.9088051" lon="116.4208636"/>
-  <node id="1362315798" lat="39.9096389" lon="116.4207994"/>
-  <node id="1362315799" lat="39.9106965" lon="116.4207098">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="1362315800" lat="39.9114170" lon="116.4206757">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="1362315801" lat="39.9128554" lon="116.4205834"/>
-  <node id="1861654993" lat="39.9141514" lon="116.4205025">
-    <tag k="highway" v="traffic_signals"/>
-  </node>
-  <node id="2383241724" lat="39.9135496" lon="116.4205523"/>
-  <node id="8559502659" lat="39.9141459" lon="116.4203817">
-    <tag k="highway" v="traffic_signals"/>
-    <tag k="traffic_signals" v="signal"/>
-  </node>
-  <node id="8620797019" lat="39.9098763" lon="116.4206098"/>
-  <node id="9296364401" lat="39.9088905" lon="116.4206815">
-    <tag k="crossing" v="marked"/>
-    <tag k="crossing:markings" v="yes"/>
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="9296364402" lat="39.9088939" lon="116.4208598">
-    <tag k="crossing" v="marked"/>
-    <tag k="crossing:markings" v="yes"/>
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="9296364404" lat="39.9086955" lon="116.4208665">
-    <tag k="crossing" v="marked"/>
-    <tag k="crossing:markings" v="yes"/>
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="9296364405" lat="39.9086929" lon="116.4206866">
-    <tag k="crossing" v="marked"/>
-    <tag k="crossing:markings" v="yes"/>
-    <tag k="highway" v="crossing"/>
-  </node>
-  <node id="9705429910" lat="39.9113459" lon="116.4206791">
+  <node id="9296258006" lat="39.9070978" lon="116.4203217"/>
+  <node id="9317086731" lat="39.9069175" lon="116.4190748">
     <tag k="bus" v="yes"/>
-    <tag k="name" v="外交部街"/>
-    <tag k="name:zh" v="外交部街"/>
-    <tag k="public_transport" v="stop_position"/>
-  </node>
-  <node id="9705429913" lat="39.9120900" lon="116.4204876">
-    <tag k="bus" v="yes"/>
-    <tag k="name" v="外交部街"/>
-    <tag k="name:zh" v="外交部街"/>
-    <tag k="public_transport" v="stop_position"/>
-  </node>
-  <node id="9705429915" lat="39.9083845" lon="116.4206842">
-    <tag k="bus" v="yes"/>
-    <tag k="name" v="北京站口北"/>
-    <tag k="name:zh" v="北京站口北"/>
+    <tag k="name" v="北京站口西"/>
+    <tag k="name:zh" v="北京站口西"/>
     <tag k="public_transport" v="stop_position"/>
   </node>
 

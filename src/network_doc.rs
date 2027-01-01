@@ -601,11 +601,8 @@ fn illegal_xml_structure_location(element: &XmlElement) -> Option<String> {
                 }
             }
             XmlNode::Comment(text) => {
-                if text.contains("--") {
-                    return Some(format!("<{}> 注释含 `--`", element.name));
-                }
-                if text.ends_with('-') {
-                    return Some(format!("<{}> 注释以 `-` 结尾", element.name));
+                if let Some(reason) = comment_structure_error(text) {
+                    return Some(format!("<{}> {reason}", element.name));
                 }
             }
             XmlNode::CData(text) => {
@@ -665,6 +662,20 @@ fn illegal_non_editable_char_location(element: &XmlElement) -> Option<String> {
     None
 }
 
+/// 注释里不能出现的结构（XML 1.0：`--` 与结尾 `-`），返回人读原因。
+///
+/// 读侧（[`unrepresentable_comment_location`]）与写侧（[`illegal_xml_structure_location`]）
+/// **共用这一份判据**——F1 的成因正是两侧判据不同步（写侧拒、读侧放行）。
+fn comment_structure_error(text: &str) -> Option<&'static str> {
+    if text.contains("--") {
+        return Some("注释含 `--`");
+    }
+    if text.ends_with('-') {
+        return Some("注释以 `-` 结尾");
+    }
+    None
+}
+
 /// 在整棵子树里找第一处**写不回去的注释**（含 `--` 或以 `-` 结尾）。
 ///
 /// XML 1.0 不允许注释里出现 `--`、也不允许注释以 `-` 结尾，写侧守卫
@@ -679,11 +690,10 @@ fn unrepresentable_comment_location(element: &XmlElement) -> Option<String> {
                     return Some(location);
                 }
             }
-            XmlNode::Comment(text) if text.contains("--") => {
-                return Some(format!("<{}> 注释含 `--`", element.name));
-            }
-            XmlNode::Comment(text) if text.ends_with('-') => {
-                return Some(format!("<{}> 注释以 `-` 结尾", element.name));
+            XmlNode::Comment(text) => {
+                if let Some(reason) = comment_structure_error(text) {
+                    return Some(format!("<{}> {reason}", element.name));
+                }
             }
             _ => {}
         }

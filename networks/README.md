@@ -52,9 +52,9 @@ python tools/osm_import.py --osm tools/golden/osm/highway_interchange.osm `
 # 城市双向样本：16 条 way 展开成 23 路段 / 36 连接器
 python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
     --out tmp/urban.xml --max-entries 4 --volume 300
-# 带信号的城市路口（东单路口一带）：16 路段 / 24 连接器 / 1 个受控路口两组相位
+# 带信号的城市路口群（西单路口一带 primary × trunk）：19 路段 / 53 连接器 / 4 个受控路口共 8 相位
 python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm `
-    --out tmp/junction.xml --max-entries 5 --volume 300
+    --out tmp/junction.xml --max-entries 4 --volume 300
 ```
 
 三条必须知道的规则：
@@ -65,9 +65,20 @@ python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm 
 
 `maxspeed` 认 `50` 与 `50 mph` 两种写法（mph 按 1.609344 换算），未知单位回退类型默认值而不猜。路网每条路段都有入边时（纯环状取数，或 bbox 把网围成闭环）没有入口，转换器直接报错退出，不会产出 0 需求的路网。
 
-**信号**：OSM 把 `traffic_signals` 画在**进口道**上（路口前十几米），所以一个四岔口常常有四个这样的节点。转换器按行进方向取「该路段的下游端点」作为被控路口，再由进向夹角把连接器分成两轴、配两相位（各 20 s）。`phaseState` 的字符位 = `linkIndex - 1`（`src/sim/view.rs`），灯位号从 1 连续编到本路口连接器数。没有冲突 movement 的路口不配时；`--no-signals` 关掉这一段。实测：同一份带信号样本，有信号时进口道逐窗速度交替（主向 19.7 m/s、次向 9.8 m/s / 停车 46%，20 s 后对调），无信号时全场自由流。
+**信号**：OSM 把 `traffic_signals` 画在**进口道**上（路口前十几米），所以一个四岔口常常有四个这样的节点。转换器只认距进口道下游端点 60 m 以内的信号（不设这个上限时，长路段沿途的信号会全塌到段尾那个路口上——实测一段 605 m 的 way 含 4 个信号、距段尾 213–605 m），再按行进方向把它算给该路段的下游端点路口，然后按进向夹角把连接器分成两轴、配两相位（各 20 s）。`phaseState` 的字符位 = `linkIndex - 1`（`src/sim/view.rs`），灯位号从 1 连续编到本路口连接器数。没有冲突 movement 的路口、以及斜交到配不出两个不冲突相位的路口都不配时；`--no-signals` 关掉这一段。
+
+实测（同一份样本 `--max-entries 4 --volume 300`，`traj_diag` 300 s）：有信号全样本均速 7.77 m/s、45.0% 采样点速度 <0.5 m/s；`--no-signals` 为 20.73 m/s、0.0%。两版的车步数 117,955 vs 53,890。
 
 边界：不转行人与自行车、不做车道级的 `lanes:forward`/`turn:lanes`；OSM 不带配时，导入给的是等分两相位的默认值，不是真实绿信比。SUMO 前端仍不转 `tlLogic`（相位串与本格式两字状态未对齐）。`--dcp` 给每条带需求的入口路段一个采集点、`--rsu` 在第一条入口路段中点放一台 RSU；两者默认关闭，所以默认转换产物没有观测设施。`--max-entries` 默认只给前两条入口配需求（真实路网入口常有几十条，全配会需求爆炸）。三份 golden 样本取自 OpenStreetMap（ODbL），坐标用局部等距圆柱投影成米，1 km 量级误差可忽略。
+
+样本可按下列 Overpass 查询重取（XML 输出，`out body` 才会带节点标签，`out skel` 会把 `traffic_signals` 丢掉）：
+
+```text
+# urban_signalized_junction.osm（2027-01-01 取；西单路口一带，bbox = 南,西,北,东）
+[out:xml][timeout:90];
+way["highway"~"^(trunk|primary|secondary)$"](around:260,39.906950,116.411900);
+out body; >; out body qt;
+```
 
 ## 训练口径 profile 与结构约束
 
