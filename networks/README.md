@@ -16,6 +16,23 @@
 - 验证：highM 的 7 项验收带与 G1 以 `PROJECT_REFERENCE.md` §2.2–§2.3 为准；`ramp_merging` 的 120 s 可复现记录见 `benchmarks/model_validation/REPORT.md`（无 7 项带，不声称准确度）；其跨引擎验证的[方案与预注册](../benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md)已冻结（ADR-35，v4 正式报告见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md`）。`multi_entry_exit_highway` 的加载/守恒/特有行为/控制响应/跨引擎核对见 `benchmarks/model_validation/MULTI_IO_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`consecutive_merge_diverge_highway` 的对应核对见 `benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`bottleneck_lane_highway` 的对应核对见 `benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`signalized_intersection` 的对应核对见 `benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。
 - 同族 highM 变体与其它测试路网仍留在既有 fixture 目录。
 
+## 训练口径 profile 与结构约束
+
+`benchmarks/vsl/sweep.py` 用每张路网一份口径 profile 把训练程序的观测参数显式化。profile 放在 `benchmarks/vsl/networks/<id>.json`，schema 与校验在 `benchmarks/vsl/plan_contract.py` 的 `load_network_profile`；计划用 `"network": "benchmarks/vsl/networks/<id>.json"` 引用，`net_path` 由 profile 注入。profile 绑定路网的 `bytes` 与 `sha256_file`，改路网必须同步 profile，否则装载即拒。
+
+**训练程序只接受五段结构**（`common/arguments.py` 的区域校验）：主线入口、匝道入口、含加速车道的合流前主路、合流后道路、下游出口。四组观测道路必须互不重叠，且 `ramp_extension_edge ∈ edges`、`ramp_extension_lane ∉ mainline_lanes`、`ramp_edge ≠ downstream_edge`。不满足的路网在训练程序的 argparse 阶段直接退出，进不了 `sweep`。
+
+| 路网 | 能否进训练驱动 | 说明 |
+|---|---|---|
+| `highM` | 能，默认路径 | 五段齐全，不需要 profile |
+| `multi_entry_exit_highway` | 能 | `multi_entry_exit.json`：edges=1,2、target=3、ramp=5、downstream=4 |
+| `consecutive_merge_diverge_highway` | 能 | `consecutive_merge_diverge.json`：只映射第一匝道 7 与出口 6；第二匝道 8、侧出口 9/10 只参与仿真，不进观测 |
+| `ramp_merging_into_the_road_network` | 不能 | 只有 4 段，主线 1 与合流段 2 是同一条，映射不出互斥的 edges/target/ramp/downstream |
+| `bottleneck_lane_highway` | 不能 | 3 段，没有匝道与合流段 |
+| `signalized_intersection` / `signal_corridor` | 不能 | 信号交叉口拓扑，没有匝道与合流段 |
+
+单匝道/单出口的 profile 只能观测一组区域；路网上其余入口与出口仍参与仿真与守恒，但不出现在训练奖励与观测里。
+
 ## 单信号交叉口需求变体
 
 两份变体沿用 `signalized_intersection.xml` 的拓扑与信号配置，仅调整 road1 / road3 在 0–200 s 的输入量。文件及解码 XML 的指纹见各自预注册。
