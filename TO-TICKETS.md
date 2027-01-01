@@ -13,8 +13,6 @@
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
-| T-1296 | 依赖解析去掉维护机绝对路径回退，预检齐全时打印一行摘要（TD-359；`tools/multi_io_validation.py` 被 v1–v7 profile 哈希锁定，不随本票修改） | 🔄 进行中 | `TECH_DEBT.md` TD-359，1.0.5 候选包走查（T-1295） | 交接/可移植性 |
-| T-1297 | 基准证据包：干净 checkout 解压后可复跑 `gate --full`（`scripts/package_research.py --baselines`，维护线指南同步） | 🔄 进行中 | 2027-01-01 只读咨询：发行物未附带重跑 gate 的输入，CI 不跑 `bands` 段 | 交接/可复现 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
 > 历史立项、路线图共同注意事项与数量闭合流水已归入下方归档、`DEV_LOG.md` 与 `devlog/INDEX.md`，此处只保留当前状态与指针。
@@ -25,6 +23,8 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 365 | T-1297 | [基准包打包 `gate --full` 读取的两个本地产物（含门禁两段改用入库路网）](scripts/package_research.py) | d3a4650/9757d12 |
+| 365 | T-1296 | [依赖解析去掉维护机固定课程目录回退，预检齐全时打印一行摘要](benchmarks/experiments/execution.py) | 3d38f26/9757d12 |
 | 364 | T-1295 | 发布 1.0.5 交接版（VERSION 升版、候选包解压走查、三 ZIP、tag 与 GitHub Release） | f5bec9c |
 | 364 | T-1294 | crate 版本升 1.0.0，deps 判据收窄为「除本 crate 自身 version 外零 diff」（ADR-54） | 005163d/0eb31b2 |
 | 364 | T-1293 | 《后来者指南》与包内说明事实修订（指南进三个发行包） | a455b54/b662997 |

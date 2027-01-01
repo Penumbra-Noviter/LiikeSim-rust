@@ -1,5 +1,16 @@
 # DEV_LOG —— liikesim-rs 开发记录
 
+## 批次 365（2027-01-01）—— 交接可复现：预检去维护机路径与基准包（T-1296/T-1297）
+
+基线 `ca0f918`，立项 `5086b12`，文案 `3312761`，实现 `3d38f26`（T-1296）与 `d3a4650`（T-1297），复核修复 `9757d12`。来源为 2027-01-01 `/poteto-mode` 只读咨询结论，经用户确认继续执行。咨询认定 1.0.5 已覆盖交接三件收尾，剩余可开发项只有一票已登记的修复、一件未登记的基准输入缺口、两处过时文案。
+
+- **T-1296（`3d38f26`）**：`execution.java_path`/`jar_path` 去掉 `D:\Desktop\ai-course` 末级回退，同级布局不存在时返回约定位置（缺失提示据此指向）；`DEFAULT_JAR`/`DEFAULT_JAVA` 从模块与 `__all__` 移除，`cli.py` 的 help 改述解析顺序；`tools/e2e_restart_smoke.py` 删 `_EXTERNAL_COURSE` 与 `_resolve_default`，四个默认值只认 `LIIKESIM_*` 与仓库上一级；`preflight.main` 依赖齐全时打印一行摘要。`tools/multi_io_validation.py` 的同类常量被 v1–v7 共 12 个 profile 以 SHA256 锁定，不改，改由 `HANDOFF.md` §5 说明其 `--with-java` 需显式传参。同一表面实测：课程目录外的包上修复前零输出 exit 0，修复后列五项缺失 exit 1。顺带消除一处隐式替换——仓库缺 `networks/highM.xml` 时旧代码会静默改用训练程序目录里的另一个路网。
+- **T-1297（`d3a4650`）**：`scripts/package_research.py` 新增 `baseline_files()`（两个文件）、`write_baselines()` 与 `--baselines`，打包 `gate --full` 读取的本地产物；缺输入、已跟踪文件有未提交改动、ZIP 已存在三种情况拒绝。`HANDOFF.md` §1/§4/§6/§8、`README.md` 与使用说明同步。ZIP `liikesim-baselines-1.0.5.zip` 32,250,519 B（内容 104,561,810 B），`BUILD_INFO` 记生成提交且标干净。按后来者步骤解压、核对三个校验和、把 `runs/` 复制到全新 worktree 全部通过。
+- **复核修复（`9757d12`）**：独立复核 1 Important + 3 Minor。**Important**：`gate --full` 的 `proto_smoke` 与 `corpora` 段沿用各自工具的本机默认路网（`proto_smoke.py` 的 `--net` 默认是维护机路径，`m3_parity_diff.py` 同名常量同源），换机器后两段变「无法判定」与 FAIL——本批此前「干净 checkout 可复跑」的声称在非维护机上不成立，两次端到端实验都在维护机上，绝对路径照样解析，证明不了别的机器（CI 从不跑整条 `gate --full`，它直接调工具并传 `--net clean.xml`）。修法为 gate 显式传 `--net`，默认取入库的 `networks/highM.xml`：它与 `proto_smoke` 的本机默认、与 CI 从 golden 派生的无检测器路网字节相同（20,864 B，`a71a9ab5…`）。验证：`--verbose` 显示七个 `--net` 参数指向仓库内文件；隐藏该文件后两段变「无法判定」而非 PASS（证明未回落到本机默认）；恢复后 worktree 与主树各跑完整 gate 均 15/15。Minor：README/HANDOFF/DS 对 `gate --full` 与 `--skip-runs-refs` 的说法不一致（改为默认不带、仅在缺 `runs/` 时加）；三条变异能穿过新测试（三个 env 覆盖只测一个、基准包不覆盖未测、预检有缺失时是否仍打摘要未测），补齐后副本上实测 5/5 被杀；「缺失项路径即同级」只对包外依赖成立，分句改写。
+- **流程失误（如实记录）**：`3d38f26` 提交前那次测试运行用了 `python -m unittest tests.test_research_kit`（`tests/` 不是可导入包，`ModuleNotFoundError`），且命令以 `;` 连接后续动作，失败退出码被吞，两次提交在无效证据下落地。提交后以 `discover` 方式在 HEAD 上重跑确认真实状态为绿。教训：验证命令不与后续动作串在一条会吞失败码的命令里。
+- **验证**（`9757d12`）：worktree（`runs/` 仅含基准包两文件，`--skip-runs-refs`）`gate --full --jobs 4` 15/15 PASS；主树（完整 `runs/`，不加 skip）15/15 PASS。两项均 G1 `447232A8…AB920EAB` / 89,437,420 B 逐字节不变、proto 211/211、corpora 7/7、bands 7 项进带、`LS_*` 36、deps 空、churn 人写 87 行、api_surface exit 0。Python unittest `Ran 471 tests`、OK（skipped=4）。`gate.py --self-test` 通过。未改 `src/`、默认仿真路径、协议与 `LS_*`。
+- **残留缺口**：`tools/proto_smoke.py`、`tools/m3_parity_diff.py`、`tools/m1_parity_diff.py`（经 `orig_cmd_probe`）等门禁工具自身的默认路网仍是维护机绝对路径，直接运行这些工具在别的机器上需显式传 `--net`；gate 已不依赖它们。基准包尚未上传到 GitHub Release，待用户裁决。
+
 ## 批次 364（2027-01-01）—— 交接收尾与 1.0.5 发布（T-1293–T-1295）
 
 基线 `dc76501`，立项 `9f82fdc`，开工 `ddb78b8`。来源为 2027-01-01 用户裁决：版本号 1.0.5、交付后回访机制关闭、两个 crate 版本升 1.0.0，其余按当日后续开发建议执行。同批纯文档提交：`4c2cca2`（回访机制关闭，20 行逐字归档 `devlog/2026-12-tickets-revisit-226-147.md`，规则落 `DOCUMENTATION_STANDARDS.md` §2.5）、`2181e91`（roadmap 1.0.0 检查表的走查表述追加更正，README 体验候选改为引用盲区审计）。

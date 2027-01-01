@@ -14,7 +14,6 @@
 |---|---|---|---|---|---|
 | TD-356 | **P2** 跨路网的方向证据不能证明数值等价 | [第二路网 v4](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)、[单路口 v4](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 中 | 📝 待立项 | 模型精度 |
 | TD-357 | **P2** highM 已知偏差对策略迁移的影响未量化 | [验收 §2.2](PROJECT_REFERENCE.md)、[ADR-11](reference/adr-1-12.md#adr-11) | 中 | 📝 待立项 | 策略迁移 |
-| TD-359 | **P2** 研究包依赖预检把维护机的绝对路径当最终回退 | `tools/e2e_restart_smoke.py`、`benchmarks/experiments/execution.py`、`tools/multi_io_validation.py` | 中 | 📝 待立项 | 交接/可移植性 |
 
 ### P2 · 模型和策略结论的适用范围
 
@@ -22,17 +21,13 @@
 
 **TD-357**　平均在网车辆数和端到端奖励均未进带，当前值和目标带只查项目事实 §2.2。出现候选策略后，先用固定策略对照，在同一需求和观测定义下分别统计两端的停车、拥堵惩罚、出口量、奖励差及策略排序。报告相对收益的方向、区间及排序反转场景。轨迹与端到端口径分开，沿用 ADR-11，不重开调参或改带工作。2026-12-30 复核：当前无候选策略（T-1058 保持暂停），前置不成立；最小候选门槛、偏差量级与两端统计定义见 [方案](research/remaining-tech-debt-plans-2026-12-30.md)；[零仿真预分析](benchmarks/vsl/DEVIATION_SCALE_PREANALYSIS.md)显示 `mean_vehicle_count` 偏差 −4.05 辆、e2e reward 偏差 −2.83 与已归档策略效应同量级，跨引擎同速差 0.39–3.12、出口方向在 Java n=3/n=9 间变号，强分离臂排序一致但不足以支撑 1% 附近候选迁移。
 
-
-### P2 · 交接与可移植性
-
-**TD-359**　研究包在课程目录之外干净解压后，`python benchmarks/vsl/preflight.py --feature all` 零输出并以 0 退出。原因是 `tools/e2e_restart_smoke.py` 的 `_EXTERNAL_COURSE`、`benchmarks/experiments/execution.py` 的 `DEFAULT_JAR`/`DEFAULT_JAVA` 与 `tools/multi_io_validation.py` 的同名常量把 `D:\Desktop\ai-course` 当最终回退，维护机上恒命中。学生机器上预期得到指向不存在路径的缺失提示（推断）。复核方法：把 `LIIKESIM_*` 变量指向空目录后跑预检，应报缺失并以非 0 退出（已实测）。完成条件：三处绝对路径回退移除或改为显式配置；依赖齐全时预检打印一行摘要；仓库外干净解压的包对缺失依赖给出包内可用的配置方式。2027-01-01 的 1.0.5 候选包走查发现（T-1295），本批不修。
-
 ## 复核关闭
 
 > 完整关闭表（60 条数据行 + 表头）已逐字迁入 `devlog/2026-12-private-history-2.md`（原表逐字搬移、编号不变）。本表保留最小表头供后续关闭项登记；60 行上限由 `scripts/pool_cleanup_check.py` 的 J2 执行，超限时先把最旧行逐字迁 `devlog/` 归档再移出（本文件自 2026-12-25 起已入 Git，可经 `git log -- TECH_DEBT.md` 回溯）。
 
 | 编号 | 条目 | 关闭理由（可由源码/文档事实复核） | 日期 |
 |---|---|---|---|
+| TD-359 | P2 研究包依赖预检把维护机的绝对路径当最终回退 | ✅ 已消费（T-1296/T-1297，复核修复 `9757d12`）：预检链（`execution.java_path`/`jar_path`、`tools/e2e_restart_smoke.py`）不再以固定课程目录为末级回退，同级布局不存在时返回约定位置，课程目录外的包上修复前零输出 exit 0、修复后列五项缺失 exit 1（实测）；依赖齐全时打印一行摘要；`gate --full` 的 `proto_smoke`/`corpora` 段改由 gate 显式传 `--net networks/highM.xml`，隐藏该文件后两段变无法判定（实测），门禁输入由 `scripts/package_research.py --baselines` 提供。`tools/multi_io_validation.py` 的同类常量被 v1–v7 profile 哈希锁定，保留并由 `HANDOFF.md` §5 说明 | 2027-01-01 |
 | TD-358 | P2 现有控制权限下未识别稳定收益机会 | ✅ 已消费（T-1233）：[现有权限审计](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md) 复核 63 组 0 组成本 CI 下界 >1%（48 个干预臂中 43 有响应、32 出口≤2% 但无交集）；决策时特征可分性未超多数类基线；停止同权限网格，扩展权限另行 ADR 与批准 | 2026-12-30 |
 | TD-346 | P1 多入口多出口高速的限速响应不稳定 | ✅ 已消费：新增 v6 预注册/采样/组级评估，正式矩阵 12 会话清空、判定 supported（[报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)、[ADR-49](reference/adr.md#adr-49)） | 2026-12-30 |
 | TD-347 | P1 双路口基线恢复窗缺少下游支路穿越 | ✅ 已消费：新增 v7 预注册/逐周期恢复评估，正式矩阵 18 会话清空、判定 supported（[报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V7_REPORT.md)、[ADR-49](reference/adr.md#adr-49)） | 2026-12-30 |
