@@ -2,6 +2,17 @@
 
 > 批次 365 及以前已滚入 [devlog/2027-01-batches365-347.md](devlog/2027-01-batches365-347.md)；索引见 [devlog/INDEX.md](devlog/INDEX.md)。
 
+## 批次 369（2027-01-01）—— GUI 发行包启动不再弹控制台黑窗（T-1301）
+
+来源：用户反馈 GUI 版发行包启动后弹黑色控制台窗口。
+
+- **根因**：`gui/src/main.rs` 没有 `#![windows_subsystem]`，release exe 是 console 子系统，双击或从资源管理器启动都附带控制台窗口。
+- **改动**：加 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`。release 变 GUI 子系统（PE 可选头 subsystem=2，实测），debug 仍 console（`cargo run` 看输出）。
+- **实测坑**：GUI 子系统 exe 在 PowerShell 的**赋值捕获**（`$o = & exe ...`）与 `>`/`*>` 文件重定向下拿不到任何输出（PowerShell 对 GUI 子系统程序不等待、不建重定向）；直连调用、管道（`| Out-String` / `| Out-File`）与 Python `subprocess` 管道正常。`package_gui_dist.ps1` 原来正是赋值捕获取 `--help` 横幅，首跑直接 throw「横幅与版本不一致：；」。改为 `(& $exeSrc --help 2>&1 | Out-String)` + 切行取首行。
+- **验收**：`package_gui_dist.ps1 -OutputDirectory <tmp>` 五步通过（横幅 1.0.5 / commit e63658c、zip 7 条目与哈希）；`tools/gui_smoke_check.py --archive <zip>` 对最终 zip 真窗口冒烟 PASS（557 帧、`avg_fps=72.1`、18 辆车、peak 109.9 MB、growth 0.99 MB）；GUI crate 510 测试全过；四道文档门禁绿。
+- **文档**：`scripts/gui_dist_usage.md` 增「没有控制台黑窗」一节，写明 PowerShell 直连与管道有输出、`>` 与赋值捕获取不到。
+- **边界**：只改 release 的 PE 子系统与打包取横幅方式；仿真核、协议、`LS_*`、G1 零变化。cmd 直连运行 `--help` 看不到输出（GUI 子系统不附加控制台），改用 PowerShell 或管道。
+
 ## 批次 368（2027-01-01）—— 第二张非 highM 路网与校验层缺陷（T-1300）
 
 来源：用户要求把 `consecutive_merge_diverge` 也加进 profile 跑一个原型。首跑暴露了 T-1299 的残留缺陷：校验层仍在硬校验 highM 的吞吐出口。

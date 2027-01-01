@@ -12,7 +12,6 @@
 
 | 编号 | 标题 | 状态 | 来源 | 归属方向 |
 |---|---|---|---|---|
-| T-1301 | GUI 发行包启动不再弹控制台黑窗（release 切 Windows GUI 子系统，保留管道/重定向输出） | 🔄 进行中 | 用户请求 2027-01-01 | GUI/发行 |
 | T-1058 | 多场景 RL 训练方法复验（T-1052 剩余；路线图六条恢复条件目前只有一条满足） | ⏸ 暂停（2026-12-26 用户确认；重启需新 ADR） | ADR-32 / `research/roadmap-0.5-to-1.0.md` / `research/control-research-0.5.0-conclusion-2026-12-30.md` | 实验/训练 |
 
 > 编号规则：百位 = 批次（M1 = `T-1xx` … M6 = `T-6xx`），`T-8xx` 为独立工程。
@@ -24,6 +23,7 @@
 
 | 批次 | 票 | 标题 | commit |
 |---|---|---|---|
+| 369 | T-1301 | GUI 发行包启动不再弹控制台黑窗（release 切 GUI 子系统；打包横幅改管道捕获） | 7e98a76 |
 | 368 | T-1300 | `consecutive_merge_diverge` 口径 profile；`required_client_config` 拆纯函数，校验层接受 profile 时序与 RSU；实跑 done/114 窗 | fd23a2d |
 | 367 | T-1299 | 路网口径 profile：`benchmarks/vsl/networks/<id>.json` + `plan_contract`/`sweep` 接入；首样本 `multi_entry_exit` 实跑 done/114 窗，highM 默认零变化 | 6c0e673 |
 | 366 | T-1298 | 自选路网作实验/训练资源可行性：B 需求派生与 `diag` 装载通过；C 训练程序对 highM 拓扑写死（`rsu_collector.py:111` 缺道路 5）判否；A 段用户裁决去掉；原型在 `prototype/t1298-net-readback` | ad04904/1483947 |
