@@ -66,7 +66,7 @@ MARKER_FILES = {
 #: 会被扫描到的**活跃文档**（README 只做导航，但仍校验它的链接）。
 #: **活跃文档显式列举，不用 glob 动态发现**——动态发现会让「新增一份活跃分卷文档」变成
 #: 静默扩面（没人 review 过覆盖面变化），且 `--root` 探针会随目录内容抖动。
-#: 覆盖面的单一规则：根 8 + `reference/` 6 + `wiki/` 12 显式列在这里；`devlog/*.md`
+#: 根文档与 `reference/`、`wiki/` 活跃文档显式列在这里，`devlog/*.md`
 #: 由 `DocSync.docs()` 目录扫描自动纳入（不递归子目录；目录不存在时只扫本元组）。
 #: 新增活跃文档时必须在此显式追加一行；新增 `devlog/` 归档卷无需登记（目录即登记）。
 #:
@@ -95,6 +95,7 @@ DOCS = (
     "reference/adr-13-24.md",
     "reference/adr-25-39.md",
     # wiki/ 分卷文档
+    "wiki/gui-guide.md",
     "wiki/socket-api.md",
     "wiki/tools.md",
     "wiki/switches.md",

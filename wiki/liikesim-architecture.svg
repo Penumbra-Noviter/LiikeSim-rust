@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1420" viewBox="0 0 1800 1420" role="img" aria-labelledby="title desc">
+<title id="title">LiikeSim-rust 项目架构与实验能力</title>
+<desc id="desc">桌面界面在进程内运行仿真，外部客户端通过 TCP 使用服务。批量实验另起进程。两种 Rust 入口复用同一套仿真代码，分别维护各自的状态。下部列出数据产物与验证边界。</desc>
+<defs>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",sans-serif} .id{font-family:Consolas,monospace;letter-spacing:1px}</style>
+<marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="M0 0L6 3 0 6Z" fill="#506a7e"/></marker>
+</defs>
+<rect x="0" y="0" width="1800" height="1420" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1.6"/>
+<text x="57" y="56" font-size="21" font-weight="700" fill="#006e63" class="id">LIIKESIM-RUST　 /　 SYSTEM MAP　 /　 WINDOWS 1.0.5</text>
+<text x="54" y="125" font-size="55" font-weight="700" fill="#102f43" class="">项目架构与实验能力</text>
+<text x="59" y="171" font-size="24" font-weight="400" fill="#2b465a" class="">桌面仿真和服务端复用 Rust 内核，各自维护运行状态。批量实验另起进程，主地图的播放与暂停只作用于当前回合。</text>
+<g fill="none" stroke-linecap="round"><path d="M1360 97H1740 M1378 38C1511 38 1466 97 1590 97 M1550 97C1644 97 1630 38 1739 38" stroke="#cee4e9" stroke-width="32"/><path d="M1360 97H1740 M1378 38C1511 38 1466 97 1590 97 M1550 97C1644 97 1630 38 1739 38" stroke="#398587" stroke-width="2.4" stroke-dasharray="13 11"/></g><g fill="#147769"><rect x="1420" y="86" width="31" height="10" rx="3"/><rect x="1670" y="99" width="31" height="10" rx="3"/></g><rect x="1530" y="99" width="28" height="10" rx="3" fill="#c76523"/>
+<rect x="56" y="210" width="520" height="145" rx="17" fill="#e4efff" stroke="none" stroke-width="1.6"/>
+<rect x="80" y="231" width="42" height="37" rx="8" fill="#1955a6" stroke="none" stroke-width="1.6"/>
+<text x="93" y="258" font-size="24" font-weight="700" fill="#fff" class="id">A</text>
+<text x="136" y="259" font-size="29" font-weight="700" fill="#1955a6" class="">桌面操作  ·  GUI</text>
+<text x="81" y="301" font-size="22" font-weight="400" fill="#2b465a" class="">观察与播放、选中对象、运行期控制</text>
+<text x="81" y="334" font-size="22" font-weight="400" fill="#2b465a" class="">编辑路网与信号配时，查看统计快照</text>
+<rect x="640" y="210" width="520" height="145" rx="17" fill="#d8f4ee" stroke="none" stroke-width="1.6"/>
+<rect x="664" y="231" width="42" height="37" rx="8" fill="#006e63" stroke="none" stroke-width="1.6"/>
+<text x="677" y="258" font-size="24" font-weight="700" fill="#fff" class="id">B</text>
+<text x="720" y="259" font-size="29" font-weight="700" fill="#006e63" class="">外部客户端  ·  TCP</text>
+<text x="665" y="301" font-size="22" font-weight="400" fill="#2b465a" class="">课程训练程序、脚本或自编客户端</text>
+<text x="665" y="334" font-size="22" font-weight="400" fill="#2b465a" class="">逐步推进，查询状态，发送控制命令</text>
+<rect x="1224" y="210" width="520" height="145" rx="17" fill="#ffedd9" stroke="none" stroke-width="1.6"/>
+<rect x="1248" y="231" width="42" height="37" rx="8" fill="#9e480c" stroke="none" stroke-width="1.6"/>
+<text x="1261" y="258" font-size="24" font-weight="700" fill="#fff" class="id">C</text>
+<text x="1304" y="259" font-size="29" font-weight="700" fill="#9e480c" class="">实验任务  ·  GUI 或脚本</text>
+<text x="1249" y="301" font-size="22" font-weight="400" fill="#2b465a" class="">选择路网、需求、限速和种子</text>
+<text x="1249" y="334" font-size="22" font-weight="400" fill="#2b465a" class="">创建实验计划，指定端口和输出目录</text>
+<path d="M103 360V413" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="127" y="394" font-size="20" font-weight="400" fill="#466173" class="">进程内命令与视图</text>
+<path d="M687 360V413" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="711" y="394" font-size="20" font-weight="400" fill="#466173" class="">单行 JSON  ·  默认端口 7000</text>
+<path d="M1271 360V413" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" />
+<text x="1295" y="394" font-size="20" font-weight="400" fill="#466173" class="">启动 Python 3.12</text>
+<rect x="56" y="420" width="520" height="169" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="81" y="469" font-size="29" font-weight="700" fill="#1955a6" class="">原生界面与仿真线程</text>
+<text x="81" y="511" font-size="22" font-weight="400" fill="#2b465a" class="">egui 绘图，WorkerCore 推进回合</text>
+<text x="81" y="544" font-size="22" font-weight="400" fill="#2b465a" class="">编辑器校验 XML 并在保存后重载</text>
+<text x="81" y="569" font-size="19" font-weight="500" fill="#466173" class="id">gui/src/app.rs   ·   controller.rs</text>
+<rect x="640" y="420" width="520" height="169" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="665" y="469" font-size="29" font-weight="700" fill="#006e63" class="">Rust 仿真服务</text>
+<text x="665" y="511" font-size="22" font-weight="400" fill="#2b465a" class="">服务端解析请求，分派 68 条命令</text>
+<text x="665" y="544" font-size="22" font-weight="400" fill="#2b465a" class="">ServerState 持有本进程的仿真回合</text>
+<text x="665" y="569" font-size="19" font-weight="500" fill="#466173" class="id">src/server.rs   ·   protocol.rs</text>
+<rect x="1224" y="420" width="520" height="169" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="1249" y="469" font-size="29" font-weight="700" fill="#9e480c" class="">批量运行与归档</text>
+<text x="1249" y="511" font-size="22" font-weight="400" fill="#2b465a" class="">脚本调度独立仿真服务并收集样本</text>
+<text x="1249" y="544" font-size="22" font-weight="400" fill="#2b465a" class="">训练客户端、Java 对照按任务另备</text>
+<text x="1249" y="569" font-size="19" font-weight="500" fill="#466173" class="id">benchmarks/experiments   ·   vsl</text>
+<path d="M1217 505H1167" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M316 594V638" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M900 594V638" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M1484 594V638" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" />
+<rect x="56" y="645" width="1104" height="313" rx="17" fill="#10394a" stroke="none" stroke-width="1.6"/>
+<text x="82" y="696" font-size="32" font-weight="700" fill="#fff" class="">Rust 仿真内核</text>
+<text x="351" y="695" font-size="23" font-weight="500" fill="#bcece2" class="">SimRound  ·  每个仿真步推进 Simulator 并记录一次结果</text>
+<path d="M82 721H1134 M418 745V884 M783 745V884" stroke="#426575" stroke-width="1.5"/>
+<text x="83" y="770" font-size="27" font-weight="700" fill="#80e0ce" class="">路网与几何</text>
+<text x="83" y="811" font-size="22" font-weight="400" fill="#fff" class="">读取明文或 Base64 XML</text>
+<text x="83" y="845" font-size="22" font-weight="400" fill="#fff" class="">路段、车道、节点与连接器</text>
+<text x="83" y="879" font-size="22" font-weight="400" fill="#fff" class="">车辆输入、路径与配时</text>
+<text x="83" y="924" font-size="18" font-weight="400" fill="#b7d8df" class="id">network  /  network_edit</text>
+<text x="445" y="770" font-size="27" font-weight="700" fill="#80e0ce" class="">车辆运动与交互</text>
+<text x="445" y="811" font-size="22" font-weight="400" fill="#fff" class="">按需求发车，选择路径</text>
+<text x="445" y="845" font-size="22" font-weight="400" fill="#fff" class="">跟驰、换道、合流与停车</text>
+<text x="445" y="879" font-size="22" font-weight="400" fill="#fff" class="">信号约束，更新车辆位置</text>
+<text x="445" y="924" font-size="18" font-weight="400" fill="#b7d8df" class="id">sim  /  signal  /  halt</text>
+<text x="810" y="770" font-size="27" font-weight="700" fill="#80e0ce" class="">设施、观测与记录</text>
+<text x="810" y="811" font-size="22" font-weight="400" fill="#fff" class="">路侧单元、可变限速、通信</text>
+<text x="810" y="845" font-size="22" font-weight="400" fill="#fff" class="">行人、非机动车、采集点</text>
+<text x="810" y="879" font-size="22" font-weight="400" fill="#fff" class="">记录轨迹、排队和周期统计</text>
+<text x="810" y="924" font-size="18" font-weight="400" fill="#b7d8df" class="id">detector  /  result_stats</text>
+<rect x="1224" y="645" width="520" height="313" rx="17" fill="#fff" stroke="#cfdbe1" stroke-width="1.6"/>
+<text x="1249" y="695" font-size="29" font-weight="700" fill="#9e480c" class="">实验范围</text>
+<rect x="1249" y="719" width="69" height="32" rx="6" fill="#fff0df" stroke="none" stroke-width="1.6"/>
+<text x="1263" y="742" font-size="19" font-weight="700" fill="#9e480c" class="">GUI</text>
+<text x="1333" y="743" font-size="21" font-weight="400" fill="#2b465a" class="">匝道合流 v4 单次验证</text>
+<rect x="1249" y="762" width="69" height="32" rx="6" fill="#fff0df" stroke="none" stroke-width="1.6"/>
+<text x="1263" y="785" font-size="19" font-weight="700" fill="#9e480c" class="">GUI</text>
+<text x="1333" y="786" font-size="21" font-weight="400" fill="#2b465a" class="">highM 固定限速与需求对比</text>
+<rect x="1249" y="805" width="69" height="32" rx="6" fill="#fff0df" stroke="none" stroke-width="1.6"/>
+<text x="1263" y="828" font-size="19" font-weight="700" fill="#9e480c" class="">脚本</text>
+<text x="1333" y="829" font-size="21" font-weight="400" fill="#2b465a" class="">多进多出、连续合分流、瓶颈</text>
+<rect x="1249" y="848" width="69" height="32" rx="6" fill="#fff0df" stroke="none" stroke-width="1.6"/>
+<text x="1263" y="871" font-size="19" font-weight="700" fill="#9e480c" class="">脚本</text>
+<text x="1333" y="872" font-size="21" font-weight="400" fill="#2b465a" class="">单路口与双路口信号控制</text>
+<rect x="1249" y="891" width="69" height="32" rx="6" fill="#fff0df" stroke="none" stroke-width="1.6"/>
+<text x="1263" y="914" font-size="19" font-weight="700" fill="#9e480c" class="">研究</text>
+<text x="1333" y="915" font-size="21" font-weight="400" fill="#2b465a" class="">动态、分段、逐车限速与匝道控制</text>
+<path d="M316 963V1012" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" />
+<path d="M900 963V1012" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" />
+<path d="M1484 963V1012" fill="none" stroke="#506a7e" stroke-width="3" marker-end="url(#arrow)" />
+<rect x="56" y="1019" width="520" height="185" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="81" y="1068" font-size="29" font-weight="700" fill="#1955a6" class="">看地图，提取本轮数据</text>
+<text x="81" y="1110" font-size="22" font-weight="400" fill="#2b465a" class="">静态路网与动态帧送回 GUI</text>
+<text x="81" y="1143" font-size="22" font-weight="400" fill="#2b465a" class="">实时曲线、时空图与 12 类统计图</text>
+<text x="81" y="1176" font-size="22" font-weight="400" fill="#2b465a" class="">导出排队、轨迹、周期 CSV 和图像</text>
+<rect x="640" y="1019" width="520" height="185" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="665" y="1068" font-size="29" font-weight="700" fill="#006e63" class="">读响应，核对服务结果</text>
+<text x="665" y="1110" font-size="22" font-weight="400" fill="#2b465a" class="">状态、控制回执与统计结果返回客户端</text>
+<text x="665" y="1143" font-size="22" font-weight="400" fill="#2b465a" class="">结果文件写到服务端指定目录</text>
+<text x="665" y="1176" font-size="22" font-weight="400" fill="#2b465a" class="">诊断工具可另行导出轨迹并对拍</text>
+<rect x="1224" y="1019" width="520" height="185" rx="17" fill="#fff" stroke="#cfdae1" stroke-width="1.6"/>
+<text x="1249" y="1068" font-size="29" font-weight="700" fill="#9e480c" class="">按文件类型复核</text>
+<text x="1249" y="1110" font-size="22" font-weight="400" fill="#2b465a" class="">单次记录与逐车样本用于双实验回放</text>
+<text x="1249" y="1143" font-size="22" font-weight="400" fill="#2b465a" class="">批次表用于配对分析和对比报告</text>
+<text x="1249" y="1176" font-size="22" font-weight="400" fill="#2b465a" class="">清单与指纹用于校验、复算和追溯</text>
+<rect x="56" y="1239" width="1688" height="133" rx="14" fill="#dfebef" stroke="none" stroke-width="1.6"/>
+<text x="82" y="1286" font-size="26" font-weight="700" fill="#102f43" class="">验证边界</text>
+<text x="252" y="1285" font-size="23" font-weight="400" fill="#102f43" class="">协议冒烟与语料对拍检查接口。轨迹验收带只适用于 highM。跨引擎方向和排序一致，不能推出数值等价。</text>
+<text x="252" y="1331" font-size="22" font-weight="400" fill="#2b465a" class="">单次 Rust 快速验证只检查本次运行。正式矩阵另需预注册方案、外部资产和授权。</text>
+<text x="60" y="1400" font-size="18" font-weight="400" fill="#466173" class="">来源    gui/src     ·     src/sim_round.rs     ·     benchmarks     ·     tools     ·     PROJECT_REFERENCE.md §2.2</text>
+<text x="1436" y="1400" font-size="18" font-weight="400" fill="#466173" class="">双向箭头表示请求与返回</text>
+</svg>

@@ -27,6 +27,7 @@
 
 **分卷产物 / 二级文档（不入根级登记集合，只做引用存在性校验）**：
 
+- [GUI 图文手册](wiki/gui-guide.md) 面向图形版用户，维护逐步操作、截图和练习。配套[结构图](wiki/liikesim-architecture.svg)说明程序与实验数据的流向。包内简明说明和交接指南仍负责启动与交接，技术细节和验收状态沿用上表来源。
 - `devlog/` —— 历史归档卷 + `devlog/INDEX.md`（归档索引：按批次/轮次列出所在归档）。来源 = `DEV_LOG.md` / `TO-TICKETS.md` / `TECH_DEBT.md` / `AGENTS.md` 的历史迁出段（正文逐字搬移、编号不变）；**当前卷清单、批次归档与最新迁移状态只查 `devlog/INDEX.md`**，本文件不抄固定卷数或最新批次号。`devlog/*.md` 由 `scripts/doc_sync.py` 的 `DocSync.docs()` 目录扫描自动纳入校验（新卷只落 `devlog/`，无需登记 `DOCS`）。
 - `reference/`、`wiki/` —— 长表与技术明细分卷；各文件归属与编号见上表 `PROJECT_REFERENCE.md` / `CODE_WIKI.md` 行的「唯一来源」列。
 - `research/*.md` —— 外部生态调研（对标物能力/许可/可借鉴项、一次性研究产物），不写进核心文档。
