@@ -248,9 +248,9 @@ CROSS = """<?xml version="1.0" encoding="UTF-8"?>
   <node id="w" lat="40.0000" lon="115.9990"/>
   <node id="e" lat="40.0000" lon="116.0010"/>
   <node id="j" lat="40.0000" lon="116.0000"/>
-  <node id="sn" lat="40.0006" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
-  <node id="ss" lat="39.9994" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
-  <node id="sw" lat="40.0000" lon="115.9994"><tag k="highway" v="traffic_signals"/></node>
+  <node id="sn" lat="40.0002" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="ss" lat="39.9998" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="sw" lat="40.0000" lon="115.9998"><tag k="highway" v="traffic_signals"/></node>
   <way id="w_ns">
     <nd ref="n"/><nd ref="sn"/><nd ref="j"/><nd ref="ss"/><nd ref="s"/>
     <tag k="highway" v="primary"/>
@@ -314,7 +314,7 @@ class TestSignals(TestCase):
         self.assertEqual(len(model.nodes), 5, "四端点加路口")
 
     def test_golden_signalized_junction(self):
-        """真实样本（西单路口一带 primary × trunk）：四个有信号的路口都被配时。"""
+        """真实样本（东单路口一带 primary × trunk）：四个有信号的路口都被配时。"""
         model = _convert_golden("urban_signalized_junction.osm", max_entries=2)
         self.assertEqual(len(model.roads), 19)
         self.assertEqual(len(model.connectors), 53)
@@ -340,9 +340,9 @@ class TestSignals(TestCase):
         真正的四个信号路口全被丢掉。
         """
         # 把信号节点挪到距路口 100 m 处（0.0009° 纬度 ≈ 100 m）
-        far = CROSS.replace('<node id="sn" lat="40.0006"', '<node id="sn" lat="40.0009"')
-        far = far.replace('<node id="ss" lat="39.9994"', '<node id="ss" lat="39.9991"')
-        far = far.replace('<node id="sw" lat="40.0000" lon="115.9994"',
+        far = CROSS.replace('<node id="sn" lat="40.0002"', '<node id="sn" lat="40.0009"')
+        far = far.replace('<node id="ss" lat="39.9998"', '<node id="ss" lat="39.9991"')
+        far = far.replace('<node id="sw" lat="40.0000" lon="115.9998"',
                           '<node id="sw" lat="40.0000" lon="115.9991"')
         self.assertEqual(_convert(far).signal_phases, (), "超出 60 m 的信号不得配时")
 
@@ -426,6 +426,50 @@ class TestSignals(TestCase):
             self.assertTrue(
                 any(d <= oi._SIGNAL_MAX_APPROACH_M for d in distances),
                 f"路口 {node} 被配时，但进口道上最近的信号距离 {min(distances, default=0):.0f} m")
+
+    def test_signal_is_not_shared_between_two_near_junctions(self):
+        """短块上同一个信号不得同时算给前后两个路口。
+
+        块长 50 m、信号距 J 15 m：对反向 piece 它距 N 端 35 m，仍在 60 m 窗口内。只判距离
+        上限时 N 与 J 会同时被配时（复核在 50 m 块上复现过）。真实进口道信号总在本段靠后的
+        半幅，所以再加「离下游端点比离上游端点近」。
+        """
+        text = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="n" lat="40.000449" lon="116.0000"/>
+  <node id="jn" lat="40.000135" lon="116.0000"><tag k="highway" v="traffic_signals"/></node>
+  <node id="j" lat="40.000000" lon="116.0000"/>
+  <node id="w1" lat="40.000000" lon="115.9985"/>
+  <node id="e1" lat="40.000000" lon="116.0015"/>
+  <node id="w2" lat="40.000449" lon="115.9985"/>
+  <node id="e2" lat="40.000449" lon="116.0015"/>
+  <way id="w_ns"><nd ref="n"/><nd ref="jn"/><nd ref="j"/><tag k="highway" v="primary"/></way>
+  <way id="w_ew1"><nd ref="w1"/><nd ref="j"/><nd ref="e1"/><tag k="highway" v="secondary"/></way>
+  <way id="w_ew2"><nd ref="w2"/><nd ref="n"/><nd ref="e2"/><tag k="highway" v="secondary"/></way>
+</osm>
+"""
+        model = _convert(text)
+        self.assertEqual(len(model.signal_phases), 2, "只该有一个路口被配时")
+        self.assertEqual(len({p.node for p in model.signal_phases}), 1)
+
+    def test_three_approaches_in_one_cone_are_rejected(self):
+        """三枚进向挤在 36° 锥里时，只比「各成员 vs 组首」会放过外侧两枚（相差 36°）。
+
+        实现必须两两比较：0°、+18°、-18° 落在同一轴向组，外侧两枚相距 36° > 20° ⇒ 判负。
+        """
+        import math
+
+        j = 9
+
+        def road(no, heading):
+            x = -100.0 * math.cos(math.radians(heading))
+            y = -100.0 * math.sin(math.radians(heading))
+            return oi.Road(road_no=no, name=str(no), length=100.0, up_node=no, down_node=j,
+                           geom=((x, y, 0.0), (0.0, 0.0, 0.0)), lane_speeds=(10.0,))
+        roads = {r.road_no: r for r in (road(1, 0.0), road(2, 18.0), road(3, -18.0), road(4, 90.0))}
+        items = [oi.Connector(node=j, from_road=n, from_lane=1, to_road=n, to_lane=1,
+                              speed="10.00") for n in (1, 2, 3, 4)]
+        self.assertIsNone(oi._split_by_axis(items, roads))
 
     def test_group_tolerance_rejects_non_collinear_pair(self):
         """同一组内相距 40° 的进向必须被判为不能同相（否则同时放行会撞车）。"""

@@ -240,9 +240,10 @@ def _split_by_axis(
     参考轴取第一个 movement 的进向；反向进向（南北相对）与前向一样落在主向组，因为它们
     可以同时放行。夹角在 45° 内算同一轴向。
 
-    **组内必须各自共线**（`_GROUP_COS` = 20°）：斜交路口（例如进向 0°/90°/130°）里「与之
-    垂直」那一组可能装进两个相距 40° 的进向，同一相位同时放行就是放行冲突 movement。这种
-    情况返回 `None` ——宁可不控这个路口，也不生成会撞车的配时。
+    **组内必须两两共线**（`_GROUP_COS` = 20°）：斜交路口（例如进向 0°/90°/130°）里「与之
+    垂直」那一组可能装进两个相距 40° 的进向，同一相位同时放行就是放行冲突 movement。三枚
+    落在同一 36° 锥里的进向也要判负——只比「各成员 vs 组首」会让锚点居中时两端相差 36°。
+    这种情况返回 `None` ——宁可不控这个路口，也不生成会撞车的配时。
     """
     ref_x, ref_y = _heading(roads[items[0].from_road])
     same: list[Connector] = []
@@ -251,13 +252,12 @@ def _split_by_axis(
         dx, dy = _heading(roads[item.from_road])
         (same if abs(dx * ref_x + dy * ref_y) >= _SAME_AXIS_COS else cross).append(item)
     for group in (same, cross):
-        if not group:
-            continue
-        dx0, dy0 = _heading(roads[group[0].from_road])
-        if any(abs(_heading(roads[item.from_road])[0] * dx0
-                   + _heading(roads[item.from_road])[1] * dy0) < _GROUP_COS
-               for item in group):
-            return None
+        headings = [_heading(roads[item.from_road]) for item in group]
+        for i in range(len(headings)):
+            for j in range(i + 1, len(headings)):
+                dot = abs(headings[i][0] * headings[j][0] + headings[i][1] * headings[j][1])
+                if dot < _GROUP_COS:
+                    return None
     return same, cross
 
 
@@ -270,23 +270,28 @@ def _controlled_nodes(
 
     OSM 惯例是把信号灯画在**进口道上**（路口前十几米），不是画在路口节点上，所以一个
     四岔口会有 4 个 ``traffic_signals`` 节点，分别落在 4 条进口道上。按行进方向取「这段
-    路段的 down 端」就是它控制的那个路口：反向行驶的同一条路，同一个信号节点在它身后，
-    因此只有接近方向会被配时——这正是想要的方向性。
+    路段的 down 端」就是它控制的那个路口。
 
-    **只有距路段下游端点 ``_SIGNAL_MAX_APPROACH_M`` 以内的信号才算数**。没有这条距离判据时，
-    一段长路会把沿途所有信号都塌到段尾那个路口上（实测样本里一段 605 m 的 way 含 4 个信号，
-    全都距段尾 213–605 m，结果给一个 157 m 内没有信号的路口配了时，真正的四个信号路口全被丢掉）。
+    三条判据一起用，缺一条都会把信号配错路口：
+
+    1. **距下游端点 ≤ ``_SIGNAL_MAX_APPROACH_M``**。没有它，一段长路会把沿途所有信号都塌到
+       段尾那个路口（实测样本里一段 605 m 的 way 含 4 个信号、距段尾 213–605 m，结果给一个
+       157 m 内没有信号的路口配了时，真正的四个信号路口全被丢掉）。
+    2. **离下游端点比离上游端点近**（``to_end * 2 < 全长``）。双向路段上同一个信号节点在
+       正反两个 piece 里各有一个 ``to_end``：只判距离上限时，块长 ≤ 120 m 会让两侧都进窗口，
+       于是信号被同时算给前一个和后一个路口。真实进口道信号总在本段靠后的半幅。
+    3. 每条 piece 只在命中时加一次它的 ``down_node``（集合去重）。
     """
     controlled: set[int] = set()
     for road, nds in zip(roads, piece_nds):
         points = road.geom
+        total = sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
         for index, nd in enumerate(nds):
             if nd not in signal_ids:
                 continue
-            # 沿行进方向到路段下游端点的折线长；够近才算这条进口道被它控制。
             to_end = sum(
                 math.dist(points[i], points[i + 1]) for i in range(index, len(points) - 1))
-            if to_end <= _SIGNAL_MAX_APPROACH_M:
+            if to_end <= _SIGNAL_MAX_APPROACH_M and to_end * 2.0 < total:
                 controlled.add(road.down_node)
     return controlled
 
@@ -298,9 +303,11 @@ def _signal_plan(
 ) -> tuple[list[Connector], tuple[SignalPhase, ...], set[int]]:
     """给受控路口配两相位（各 20 s）并给连接器编灯位号。
 
-    判据：一个节点至少要有两条进向、两条出向的连接器，且两组轴向都非空——否则没有冲突
-    可控制，不生成配时（宁可不控，也不生成全红/空相位）。``phaseState`` 的字符位 =
-    ``link_index - 1``（``src/sim/view.rs``），所以灯位号必须从 1 连续编到本路口连接器数。
+    判据：一个节点至少要有两条进向、两条出向的连接器；`_split_by_axis` 能分出两个非空且
+    组内两两共线的轴向组（斜交到分不出来的路口返回 `None`，整个路口不配时）——否则没有
+    可安全门控的冲突 movement，不生成配时（宁可不控，也不生成会撞车或全红的相位）。
+    ``phaseState`` 的字符位 = ``link_index - 1``（``src/sim/view.rs``），所以灯位号必须从 1
+    连续编到本路口连接器数。
     """
     grouped: dict[int, list[Connector]] = defaultdict(list)
     for item in connectors:

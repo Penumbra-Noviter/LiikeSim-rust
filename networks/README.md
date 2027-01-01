@@ -52,7 +52,7 @@ python tools/osm_import.py --osm tools/golden/osm/highway_interchange.osm `
 # 城市双向样本：16 条 way 展开成 23 路段 / 36 连接器
 python tools/osm_import.py --osm tools/golden/osm/urban_bidirectional.osm `
     --out tmp/urban.xml --max-entries 4 --volume 300
-# 带信号的城市路口群（西单路口一带 primary × trunk）：19 路段 / 53 连接器 / 4 个受控路口共 8 相位
+# 带信号的城市路口群（东单路口一带 primary × trunk）：19 路段 / 53 连接器 / 4 个受控路口共 8 相位
 python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm `
     --out tmp/junction.xml --max-entries 4 --volume 300
 ```
@@ -74,7 +74,7 @@ python tools/osm_import.py --osm tools/golden/osm/urban_signalized_junction.osm 
 样本可按下列 Overpass 查询重取（XML 输出，`out body` 才会带节点标签，`out skel` 会把 `traffic_signals` 丢掉）：
 
 ```text
-# urban_signalized_junction.osm（2027-01-01 取；西单路口一带，bbox = 南,西,北,东）
+# urban_signalized_junction.osm（2027-01-01 取；东单路口一带，bbox = 南,西,北,东）
 [out:xml][timeout:90];
 way["highway"~"^(trunk|primary|secondary)$"](around:260,39.906950,116.411900);
 out body; >; out body qt;
