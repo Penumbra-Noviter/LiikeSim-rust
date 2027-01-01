@@ -83,6 +83,10 @@ jobs:
       - name: Check pool cleanup rules self-tests
         run: python scripts/pool_cleanup_check.py --self-test
 
+      # kickoff 门禁第二道（分派/裁决）：批次清单里「谁实现」与「拒绝谁裁决」的机械检查。
+      - name: Check kickoff gate self-tests
+        run: python scripts/kickoff_gate.py --self-test
+
   gui:
     name: GUI build, tests and headless UI benchmark (windows-latest)
     runs-on: windows-latest

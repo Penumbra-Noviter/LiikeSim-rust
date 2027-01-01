@@ -14,6 +14,8 @@
 |---|---|---|---|---|---|
 | TD-356 | **P2** 跨路网的方向证据不能证明数值等价 | [第二路网 v4](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)、[单路口 v4](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 中 | 📝 待立项 | 模型精度 |
 | TD-357 | **P2** highM 已知偏差对策略迁移的影响未量化 | [验收 §2.2](PROJECT_REFERENCE.md)、[ADR-11](reference/adr-1-12.md#adr-11) | 中 | 📝 待立项 | 策略迁移 |
+| TD-360 | **P2** 图形版内没有通向文档的入口 | 批次 372 候选 C5，`.scratch/batch372/batch.md`；`gui/src/` 无「帮助/手册」字样，手册只在仓库与 README | 弱 | 📝 待立项 | 可用性/教学 |
+| TD-361 | **P2** 1.0.5 之后的成果未进任何发行包 | 批次 370–372（OSM 导入、GUI 手册、信号导入、诊断修复）均在 `v1.0.5` 之后；`VERSION` 仍 1.0.5 | 中 | 📝 待立项 | 发布 |
 
 ### P2 · 模型和策略结论的适用范围
 
