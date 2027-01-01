@@ -1,0 +1,14 @@
+<net version="1.16.0">
+  <edge id="e1" from="j0" to="j1" priority="1" type="highway" numLanes="2" speed="30" length="100" shape="0,0 100,0">
+    <lane id="e1_0" index="0" speed="30" length="100" shape="0,0 100,0"/>
+    <lane id="e1_1" index="1" speed="30" length="100" shape="0,3.5 100,3.5"/>
+  </edge>
+  <edge id="e2" from="j1" to="j2" priority="1" type="highway" numLanes="1" speed="30" length="100" shape="100,0 200,0">
+    <lane id="e2_0" index="0" speed="30" length="100" shape="100,0 200,0"/>
+  </edge>
+  <junction id="j0" type="priority" x="0" y="0"/>
+  <junction id="j1" type="priority" x="100" y="0"/>
+  <junction id="j2" type="dead_end" x="200" y="0"/>
+  <connection from="e1" to="e2" fromLane="0" toLane="0" dir="s" state="M"/>
+  <connection from="e1" to="e2" fromLane="1" toLane="0" dir="s" state="M"/>
+</net>
