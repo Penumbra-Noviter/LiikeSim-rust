@@ -66,6 +66,31 @@ _SCENARIOS = (
         "description": "匝道合流小规模路网：4 路段/11 车道/2 节点/1 RSU，100 s 需求",
         "model_accuracy": "无 7 项带；真实小规模合流拓扑可复现性",
     },
+    {
+        "id": "orig_two_lane_cross", "path": ROOT / "networks" / "orig_two_lane_cross.xml",
+        "description": "原版示例：标准两车道十字路口（8 路段/16 车道/1 节点/8 信号相位）",
+        "model_accuracy": "无 7 项带；原版示例资产装载与可复现性",
+    },
+    {
+        "id": "orig_three_lane_cross", "path": ROOT / "networks" / "orig_three_lane_cross.xml",
+        "description": "原版示例：标准三车道十字路口（8 路段/24 车道/1 节点/8 信号相位）",
+        "model_accuracy": "无 7 项带；原版示例资产装载与可复现性",
+    },
+    {
+        "id": "orig_three_lane_t", "path": ROOT / "networks" / "orig_three_lane_t.xml",
+        "description": "原版示例：标准三车道 T 型路口（6 路段/18 车道/1 节点/6 信号相位）",
+        "model_accuracy": "无 7 项带；原版示例资产装载与可复现性",
+    },
+    {
+        "id": "orig_trunk_demo_a", "path": ROOT / "networks" / "orig_trunk_demo_a.xml",
+        "description": "原版示例：示例干线一（16 路段/48 车道/2 节点/6 需求输入，含干线协调段）",
+        "model_accuracy": "无 7 项带；原版示例资产装载与可复现性",
+    },
+    {
+        "id": "orig_trunk_demo_b", "path": ROOT / "networks" / "orig_trunk_demo_b.xml",
+        "description": "原版示例：示例干线二（12 路段/36 车道/2 节点/5 需求输入，原版新格式网）",
+        "model_accuracy": "无 7 项带；原版示例资产装载与可复现性",
+    },
 )
 SCENARIOS = tuple(_SCENARIOS)
 

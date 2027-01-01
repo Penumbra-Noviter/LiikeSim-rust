@@ -737,6 +737,36 @@ pub(crate) fn escape_attr(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// 全库随包路网（含原版示例网）都满足「读入 → 写出 → 再读入」幂等。
+    ///
+    /// 这是编辑器保存路径的回归底线：`to_xml` 的输出必须能被 `from_text` 原样再吃下，
+    /// 且第二次输出与第一次逐字节相同。base64 包装在 `from_text` 内解码，写出为明文 XML。
+    #[test]
+    fn shipped_networks_round_trip_is_idempotent() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("networks");
+        let mut checked = 0usize;
+        for entry in std::fs::read_dir(&dir).expect("networks/ 应存在") {
+            let path = entry.expect("目录项可读").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("xml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("路网可读");
+            let doc =
+                NetworkDoc::from_text(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let first = doc.to_xml();
+            let again = NetworkDoc::from_text(&first)
+                .unwrap_or_else(|e| panic!("{} 写出后二次读入失败: {e}", path.display()));
+            assert_eq!(first, again.to_xml(), "{} round-trip 不幂等", path.display());
+            assert!(
+                first.contains("<route"),
+                "{} 写出结果应为含路段表的明文 XML",
+                path.display()
+            );
+            checked += 1;
+        }
+        assert!(checked >= 14, "networks/ 至少应有 14 张路网，实际 {checked}");
+    }
+
     const SAMPLE: &str = r#"<root>
   <routes>
     <route roadNo="1" name="主路 &amp; 辅路" laneNum="2" length="100.5" geom="[0,0,0;100,0,0]"/>

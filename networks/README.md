@@ -11,10 +11,30 @@
 | bottleneck_lane_highway | `bottleneck_lane_highway.xml` | 10684 B | `a55f9ddbe6ec6ecb96142b6715c4683d74b1ca469fc20fea3635e2586ac70d3a` | `7a5d86e90eb095847a4c03e6b1e580bc3b30f81b6d3e40c05aace9ca8a79be56` | 3 路段/7 车道/2 节点/4 信号/0 采集点/1 需求输入/1 RSU | 合成 canonical 样本（0.7.0 第三类瓶颈车道缩减与临时封闭）：上游 road1（3 车道）在 node1 缩减为瓶颈 road2（2 车道；lane3 经渐变连接器并入 lane2），下游 road3（2 车道）为唯一出口；单入口 road1、单出口 road3、单静态路径 road1→road3 100%；验证臂 t=60 s `setLaneOpen` 关闭 road2 lane1、t=150 s 重开；由 `tools/bottleneck_lane_validation.py --write-network` 生成 |
 | signalized_intersection | `signalized_intersection.xml` | 9284 B | `6c24daca337709bb2e90ef2eec6b2bce859cc43050ef675846e7f640b48039e3` | `13f80e23d2f92166778cac83b78e0a07b676add6315eda7edecab4ad54140895` | 4 路段/4 车道/1 节点/2 信号/0 采集点/2 需求输入/1 RSU | 合成 canonical 样本（0.7.0 第四类单个信号交叉口）：东西向 road1→node1→road2 与南北向 road3→node1→road4 两条冲突直行连接器（linkIndex 1/2），节点 `tl="1"` `type="signal"`，相位 1 `GR`（东西绿/南北红）与相位 2 `RG`（东西红/南北绿）各 20 s；双入口 road1/road3、双出口 road2/road4、静态路径各 100%；验证臂 t=60 s `setPhaseState(1, 1, "RR")`、t=150 s 恢复 `GR`；由 `tools/signal_intersection_validation.py --write-network` 生成 |
 | signal_corridor | `signal_corridor.xml` | 15228 B | `f3311b64ded9afbfea3a05711dd74e3ca9dafd0c9a19f34ef826aa2b9ead0f72` | `8e4872e173012145ee5446270fa2be0d9ba46d4a468095616fb6280ce8cea7a5` | 7 路段/7 车道/2 节点/4 信号/0 采集点/3 需求输入/1 RSU | [多交叉口协调控制](../benchmarks/model_validation/SIGNAL_CORRIDOR_REPORT.md)（0.7.0 第五类）。干线 1→2→3 和支路 4→5、6→7。两路口各两相位，周期 40 s。由 `tools/signal_corridor_validation.py --write-network` 生成，10 s 偏移对照网仅在运行时生成 |
+| orig_two_lane_cross | `orig_two_lane_cross.xml` | 21100 B | `abd601a88270ba029545970ba7b62598a505352a087b7773792ad00a72fd81e8` | `9f0e756551433298bba3768cded6c60fc77e0439963675c3b46b92353fae184b` | 8 路段/16 车道/1 节点/8 信号/0 采集点/4 需求输入/0 RSU | 原版示例「标准两车道十字路口」（jar `xml/typic2leansnode.xml`）；旧格式 geom 经 `tools/import_orig_examples.py` 转换 |
+| orig_three_lane_cross | `orig_three_lane_cross.xml` | 24008 B | `abe8ea27147d7c4730148f54e75bc14a6027b886f7b6621c8aab73205de3d854` | `cfe67bed24242f8ac188fdb600896b2ddf89a1516022cb02d7f19ef11111e14c` | 8 路段/24 车道/1 节点/8 信号/0 采集点/4 需求输入/0 RSU | 原版示例「标准三车道十字路口」（jar `xml/typic3leansnode.xml`）；同上转换 |
+| orig_three_lane_t | `orig_three_lane_t.xml` | 17484 B | `8d8f762c23078e2aa8ef8ff5a370772c8449f79d169921e4ab542df3fe51d758` | `a3d2d3f04d8651e44f888436657731cb06259623162445de80dd357bd334320d` | 6 路段/18 车道/1 节点/6 信号/0 采集点/3 需求输入/0 RSU | 原版示例「标准三车道 T 型路口」（jar `xml/typic3Tnode.xml`）；同上转换 |
+| orig_trunk_demo_a | `orig_trunk_demo_a.xml` | 47424 B | `db7ea1d222f2bbe84d516d3b456e6bdb1d442c8655ed8d87d4200c4333822aca` | `23c6210ba77ae0b8229f102fd24e5d174f06fd679abac12ba9a757901ec22706` | 16 路段/48 车道/2 节点/8 信号/0 采集点/6 需求输入/0 RSU | 原版示例「示例干线一」（jar `xml/trunkdemo.xml`，含 1 段干线协调 `trunkLine`）；同上转换 |
+| orig_trunk_demo_b | `orig_trunk_demo_b.xml` | 41804 B | `3b66178780f2c07ef0c57c4f1862d017d1204a35e58632d08adf6d83e7d6ad3d` | `82dd45c4b1d9e14fce390294d488b3bbe1027fe628e974ff570d06db94f31c70` | 12 路段/36 车道/2 节点/10 信号/0 采集点/5 需求输入/0 RSU | 原版示例「示例干线二」（jar `xml/trunk-demo-1.xml`，含 1 段干线协调）；原版本就是新格式，仅重包装 |
 
-- 七份文件都是 base64 包装的原始格式，`src/network.rs` / `network_doc` 自动识别；`highM.xml` 解码后与本机 `runs/highM_decoded.xml`（15646 B）字节相同。
+- 十四份文件都是 base64 包装的原始格式，`src/network.rs` / `network_doc` 自动识别；`highM.xml` 解码后与本机 `runs/highM_decoded.xml`（15646 B）字节相同。
 - 验证：highM 的 7 项验收带与 G1 以 `PROJECT_REFERENCE.md` §2.2–§2.3 为准；`ramp_merging` 的 120 s 可复现记录见 `benchmarks/model_validation/REPORT.md`（无 7 项带，不声称准确度）；其跨引擎验证的[方案与预注册](../benchmarks/model_validation/RAMP_CROSS_ENGINE_PLAN.md)已冻结（ADR-35，v4 正式报告见 `benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md`）。`multi_entry_exit_highway` 的加载/守恒/特有行为/控制响应/跨引擎核对见 `benchmarks/model_validation/MULTI_IO_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`consecutive_merge_diverge_highway` 的对应核对见 `benchmarks/model_validation/CONSECUTIVE_MERGE_DIVERGE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`bottleneck_lane_highway` 的对应核对见 `benchmarks/model_validation/BOTTLENECK_LANE_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。`signalized_intersection` 的对应核对见 `benchmarks/model_validation/SIGNAL_INTERSECTION_REPORT.md`（合成样本、无 7 项带，不声称数值等价）。
 - 同族 highM 变体与其它测试路网仍留在既有 fixture 目录。
+
+## 原版示例路网（jar 内 `xml/`）
+
+原版 `simapp-1.0.2.jar` 的 `BOOT-INF/classes/xml/` 带五个示例网，由 `tools/import_orig_examples.py` 转成当前格式并包装入库（上表 `orig_*` 五行）。`ExampleLoadUtils.java:46-140` 是原版菜单「创建典型路口 / 入门案例」的加载入口。
+
+原版示例有两代几何格式。`trunk-demo-1` 是新版（base64 包装、`geom="[x,y,z;x,y,z]"`），本实现直接可读；另外四份是旧版（明文、`geom="x1,y1,x2,y2"` 扁平 2D）。原版 `Route.getHeightList`（`Route.java:1053-1065`）与本实现 `parse_geom` 都按 `;` 分点，对扁平值只剩一个点，本实现据此判「折线点数不足 2」并丢弃路段。转换只针对 4 数字形态，把两个 2D 点还原成 `z=0` 的 3D 点；工具对其它数字个数直接报错，不在 6 数字（2×3D 还是 3×2D）上猜分组。
+
+```powershell
+# 重新提取与转换（需要原版 jar；写入前会打印逐张改写条数与拓扑统计）
+python tools/import_orig_examples.py --jar <simapp-1.0.2.jar> --write
+# 回归：校验入库副本已是当前格式且再转换无改动（不需要 jar）
+python tools/import_orig_examples.py --check
+```
+
+边界：五张示例网都不带 RSU 与数据采集点，所以只做装载、可复现性与物理边界核对（`tools/model_validation.py` 的 `orig_*` 场景），没有 7 项验收带，也不进训练驱动（无匝道合流段，见下节五段约束）。两个干线示例各自带一段 `trunkLine`，是本仓唯一覆盖干线协调段的样本。
 
 ## 训练口径 profile 与结构约束
 

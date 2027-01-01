@@ -49,7 +49,7 @@
 | `src/lib.rs` | 305 |
 | `src/main.rs` | 432 |
 | `src/network.rs` | 2810 |
-| `src/network_doc.rs` | 1116 |
+| `src/network_doc.rs` | 1146 |
 | `src/network_edit/table_family.rs` | 2116 |
 | `src/network_edit.rs` | 10956 |
 | `src/nmv_api.rs` | 1027 |
@@ -114,7 +114,7 @@
 | `src/sim_round.rs` | 653 |
 | `src/vehicle_api.rs` | 3416 |
 | `src/vehicle_attrs.rs` | 338 |
-| **合计** | **78759** |
+| **合计** | **78789** |
 <!-- doc_sync:end -->
 
 ### 模块职责边界
@@ -190,9 +190,9 @@
 - §7.6–7.8 协议平价、全量门禁、代码搬移和公共 API 守卫
 
 <!-- doc_sync:begin tools_count -->
-`tools/` 下脚本共 **57** 个，主文档与 §7 分册合计登记 **57** 个。
+`tools/` 下脚本共 **58** 个，主文档与 §7 分册合计登记 **57** 个。
 
-登记完整。
+**未登记**：`import_orig_examples.py`
 <!-- doc_sync:end -->
 
 ---
