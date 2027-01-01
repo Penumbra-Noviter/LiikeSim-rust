@@ -62,7 +62,7 @@ cargo build --release --locked
 .\target\release\liikesim-gui.exe --net ..\runs\highM_decoded.xml
 ```
 
-完整验证：`python tools/gate.py --full --skip-runs-refs`（新克隆先按 [HANDOFF.md](HANDOFF.md) 第 6 节放回两个门禁输入）；本地两套 Cargo 测试入口（根 crate + GUI）：`python tools/local_verify.py`（`--gui-debug` 追加 GUI debug）；只检查文档一致性：`python scripts/doc_sync.py --check --skip-runs-refs`。
+完整验证：`python tools/gate.py --full`。新克隆没有完整的 `runs/`，先按 [HANDOFF.md](HANDOFF.md) 第 6 节放回两个门禁输入，并给命令加 `--skip-runs-refs`；本地两套 Cargo 测试入口（根 crate + GUI）：`python tools/local_verify.py`（`--gui-debug` 追加 GUI debug）；只检查文档一致性：`python scripts/doc_sync.py --check`。
 
 验证与诊断工具按「日常入口 / 兼容对拍 / 历史复验」分层索引：见 `wiki/tools.md` 顶部〈使用导航〉。
 

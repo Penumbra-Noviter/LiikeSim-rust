@@ -247,20 +247,26 @@ class ResearchKitTest(unittest.TestCase):
     def test_runtime_defaults_follow_sibling_layout_and_env_overrides(self) -> None:
         """训练侧默认值只认仓库上一级的同级布局与环境变量，不认任何固定课程目录。"""
         source = (ROOT / "tools" / "e2e_restart_smoke.py").read_text(encoding="utf8")
+        variables = ("LIIKESIM_TRAINER", "LIIKESIM_TRAINER_PYTHON", "LIIKESIM_SIMULATOR_DIR")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             repo = base / "repo"
-            trainer = base / "custom" / "main.py"
-            namespace: dict[str, object] = {
-                "__file__": str(repo / "tools" / "e2e_restart_smoke.py"),
-                "__name__": "e2e_restart_smoke_layout",
-            }
-            with patch.dict(os.environ, {"LIIKESIM_TRAINER": str(trainer)}):
-                exec(compile(source, str(namespace["__file__"]), "exec"), namespace)
-            self.assertEqual(namespace["DEFAULT_NET"], repo / "networks" / "highM.xml")
-            self.assertEqual(namespace["DEFAULT_TRAINER"], trainer)
-            self.assertEqual(namespace["DEFAULT_PYTHON"], base / "venv38" / "Scripts" / "python.exe")
-            self.assertEqual(namespace["DEFAULT_SIMULATOR_DIR"], base)
+
+            def defaults(overrides: dict[str, str]) -> tuple[Path, Path, Path]:
+                namespace: dict[str, object] = {
+                    "__file__": str(repo / "tools" / "e2e_restart_smoke.py"),
+                    "__name__": "e2e_restart_smoke_layout",
+                }
+                with patch.dict(os.environ, {name: "" for name in variables} | overrides):
+                    exec(compile(source, str(namespace["__file__"]), "exec"), namespace)
+                self.assertEqual(namespace["DEFAULT_NET"], repo / "networks" / "highM.xml")
+                return (namespace["DEFAULT_TRAINER"], namespace["DEFAULT_PYTHON"],
+                        namespace["DEFAULT_SIMULATOR_DIR"])
+
+            self.assertEqual(defaults({}), (base / smoke._TRAINING_DIR / "main.py",
+                                           base / "venv38" / "Scripts" / "python.exe", base))
+            custom = (base / "a" / "main.py", base / "b" / "python.exe", base / "c")
+            self.assertEqual(defaults(dict(zip(variables, (str(path) for path in custom)))), custom)
 
     def test_preflight_prints_one_summary_line_when_required_dependencies_exist(self) -> None:
         import contextlib
@@ -286,3 +292,27 @@ class ResearchKitTest(unittest.TestCase):
                 code = pf.main(["--feature", "ramp"])
             self.assertEqual(code, 0)
             self.assertEqual(out.getvalue().splitlines(), ["依赖齐全（--feature ramp）"])
+
+    def test_preflight_keeps_stdout_empty_when_something_is_missing(self) -> None:
+        import contextlib
+        import io
+        import types
+
+        import preflight as pf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "networks").mkdir()
+            (root / "networks" / "ramp_merging_into_the_road_network.xml").write_bytes(b"x")
+            missing = types.SimpleNamespace(DEFAULT_EXE=str(root / "missing.exe"))
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.object(pf.sweep, "ROOT", root),
+                patch.object(pf.sweep, "smoke", missing),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                code = pf.main(["--feature", "ramp"])
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("Rust 服务", err.getvalue())

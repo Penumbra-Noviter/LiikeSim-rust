@@ -85,6 +85,11 @@ G1_SHA256 = "447232A8E869E9EF03A76674C119223303E93D9254E70B9DE29FD424AB920EAB"
 G1_BYTES = 89_437_420
 G1_NET, G1_SECONDS = "runs/highM_decoded.xml", 3700
 
+#: `proto_smoke` 与 `corpora` 段的路网：入库的 canonical 主路网，任何克隆都有。它与
+#: `tools/proto_smoke.py` 的本机默认路网、与 CI 从 golden 派生的无检测器路网字节相同，所以门禁不依赖
+#: 任何本机绝对路径；CI 可用 `--corpora-net` 覆盖。
+SMOKE_NET = "networks/highM.xml"
+
 #: `bands` 段的**带定义指纹**：`r5_accept.bands_fingerprint()` = 目标带边界 + 指标口径分配的内容哈希。
 #: `band_selfcheck.py` 只防「原版自己出带」，防不住「为了让我们的配置通过而单侧放宽带」——
 #: 那种情况下原版仍进带、门禁仍绿。指纹让任何带改动都必须同步改这里：合法重锚会同时更新两处；
@@ -576,25 +581,35 @@ def _proto_smoke(root: Path, tmp: Path, verbose: bool) -> Verdict:
     **gate 内固定用 7061/7062 端口**（/retro #4，2026-12-18）：本段与 `corpora` 并发执行时，
     `proto_smoke` 的默认端口 7033/7036 会与 M4 语料 `m4_dcp` 的 7036 撞端口（服务起不来 ⇒ 假红）。
     7061/7062 在仓库内无其它消费者（语料端口 7034/7036/7037/7038/7039）。
+    路网固定取仓库内的 `SMOKE_NET`，不沿用 `proto_smoke.py` 的本机默认。
     """
     exe = _exe(root, "liikesim-rs")
     if not exe.exists():
         return Verdict("proto_smoke", UNDETERMINED, f"exit 0 且 {PROTO_SMOKE_ASSERTS} 项通过",
                        f"缺 {exe}", "先 cargo build --release")
+    net = root / SMOKE_NET
+    if not net.exists():
+        return Verdict("proto_smoke", UNDETERMINED, f"exit 0 且 {PROTO_SMOKE_ASSERTS} 项通过",
+                       f"缺路网 {net}", "路网缺失 ⇒ 无法判定")
     return judge_smoke(*_run(
         [sys.executable, str(root / "tools" / "proto_smoke.py"), "--exe", str(exe),
+         "--net", str(net),
          "--port", "7061", "--port-dcp", "7062",
          "--log", str(tmp / "proto_smoke.log"), "--result-dir", str(tmp / "simfiles")],
         root, verbose))
 
 
 def _corpora(root: Path, tmp: Path, verbose: bool, clean_net: Path | None = None) -> Verdict:
-    """七份语料全部 exit 0 才通过。CI 可指定从 DCP 路网派生的无检测器路网。"""
+    """七份语料全部 exit 0 才通过。无检测器语料的路网默认取仓库内 `SMOKE_NET`，`clean_net` 可覆盖。"""
     missing = [rel for rel in CORPORA if not (root / rel).exists()]
     if missing:
         return Verdict("corpora", UNDETERMINED, f"{CORPUS_COUNT} 份语料各 exit 0",
                        f"缺 {len(missing)} 份语料：{', '.join(missing)}",
                        "缺语料 ⇒ 无法判定（既不是 PASS 也不是 FAIL）")
+    net = clean_net if clean_net is not None else root / SMOKE_NET
+    if not net.exists():
+        return Verdict("corpora", UNDETERMINED, f"{CORPUS_COUNT} 份语料各 exit 0",
+                       f"缺路网 {net}", "路网缺失 ⇒ 无法判定")
     failed: list[str] = []
     for index, rel in enumerate(CORPORA, start=1):
         label = Path(rel).name
@@ -608,8 +623,8 @@ def _corpora(root: Path, tmp: Path, verbose: bool, clean_net: Path | None = None
         else:
             script = "m2_parity_diff.py"
             options = ["--golden", str(root / rel)]
-        if clean_net is not None and rel != _DCP:
-            options.extend(["--net", str(clean_net)])
+        if rel != _DCP:
+            options.extend(["--net", str(net)])
         cmd = [sys.executable, "-X", "utf8", str(root / "tools" / script),
                "--log", str(tmp / f"{Path(rel).stem}.log"), *options]
         rc, out = _run(cmd, root, verbose)

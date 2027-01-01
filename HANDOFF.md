@@ -58,7 +58,7 @@
 本实现对齐的 jar 版本以 `PROJECT_REFERENCE.md` §7 的 SHA256 为准。
 研究包默认解压到与 `jre`、`simapp-socket.jar`、`venv38`、训练程序目录同级的子目录，这样不用配置。
 放在别处时，用 `LIIKESIM_TRAINER`、`LIIKESIM_TRAINER_PYTHON`、`LIIKESIM_SIMULATOR_DIR`、`LIIKESIM_JAR`、`LIIKESIM_JAVA` 指定路径。
-不确定缺什么时先跑 `python -B benchmarks/vsl/preflight.py --feature all`。依赖齐全时它打印一行 `依赖齐全` 并以 0 退出。有缺失时它列出缺失项与对应的配置方式，并以非 0 退出。缺失项里的路径是没有设置环境变量时的默认查找位置，也就是本包所在目录的同级。
+不确定缺什么时先跑 `python -B benchmarks/vsl/preflight.py --feature all`。依赖齐全时它打印一行 `依赖齐全` 并以 0 退出。有缺失时它列出缺失项与对应的配置方式，并以非 0 退出。包外依赖缺失时给出的路径，是没有设置环境变量时的默认查找位置，也就是本包所在目录的同级。包内文件缺失时给出的是包内路径。
 
 ## 4. 不要动的东西
 
@@ -91,7 +91,7 @@
 2. 构建。`cargo build --release`。GUI 是独立的 crate，在 `gui/` 下执行 `cargo build --release --locked`。
 3. 测试。`cargo test --release`。两套 Cargo 测试一次跑完用 `python tools/local_verify.py`。
 4. 提交前跑 `python tools/gate.py --fast`。
-5. 发布前，或改了仿真机理后，跑 `python tools/gate.py --full --skip-runs-refs`。要求全部段 PASS，且 G1 逐字节不变。`--skip-runs-refs` 跳过文档里对历史批次证据文件的引用检查，那些文件不随任何包分发。
+5. 发布前，或改了仿真机理后，跑 `python tools/gate.py --full`。要求全部段 PASS，且 G1 逐字节不变。按第 6 步只放回两个文件的克隆没有历史批次证据，给命令加 `--skip-runs-refs`，它跳过文档里对那些文件的引用检查。
 6. 新克隆没有 `runs/`。从下载页取上一个发行版的基准包，解压并核对 `SHA256SUMS.txt`，再把其中的 `runs/` 复制到仓库根。它只有两个文件，是第 5 步里 G1 与 `bands` 两段读取的输入。
 
 ## 7. 规则与记录在哪

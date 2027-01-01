@@ -90,7 +90,8 @@ def research_sources(root: Path) -> dict[str, bytes]:
 def baseline_files() -> list[str]:
     """Repository-relative local inputs that `tools/gate.py --full` reads and a fresh clone lacks.
 
-    `g1` reads the network and `bands` reads the original-engine trajectory. Everything else a
+    `g1` reads the network and `bands` reads the original-engine trajectory. `proto_smoke` and
+    `corpora` read the tracked `networks/highM.xml`, so they need nothing from here. Everything else a
     clone misses is historical evidence that only `doc_sync` names, and `--skip-runs-refs` covers it.
     """
     return ["runs/highM_decoded.xml", "runs/orig_sock_highM/traj.csv"]

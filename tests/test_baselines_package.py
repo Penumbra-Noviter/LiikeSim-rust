@@ -41,6 +41,15 @@ class BaselinesPackageTest(unittest.TestCase):
             expected = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
                                for name, data in sorted(payload.items()))
             self.assertIn(expected, sums)
+            before = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                write_baselines(repo, out)
+            self.assertEqual(path.read_bytes(), before)
+            fresh = Path(tmp) / "dist-existing"
+            fresh.mkdir()
+            (fresh / "neighbor.txt").write_bytes(b"kept")
+            self.assertEqual(write_baselines(repo, fresh).parent, fresh)
+            self.assertEqual((fresh / "neighbor.txt").read_bytes(), b"kept")
             (repo / "VERSION").write_text("10.0\n", encoding="utf8")
             with self.assertRaises(RuntimeError):
                 write_baselines(repo, Path(tmp) / "dist-dirty")

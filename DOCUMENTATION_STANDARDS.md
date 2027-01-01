@@ -93,8 +93,8 @@
 
 - 核心构建和测试用 `cargo build --release` 与 `cargo test --release`（测试数以 `wiki/test-list.md` 与
   `CODE_WIKI.md` §9 的机械标记为准，不写死）。
-- 一键门禁：`python tools/gate.py --full`；`--fast`（提交前）覆盖 build/warnings/tests/test_names/doc_sync，`--full` 的段清单、并发与早停语义以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 常量为唯一权威处（不在此抄固定段数与清单）。
-- 协议面：`python tools/proto_smoke.py --exe target/release/liikesim-rs.exe` 与
+- 一键门禁：`python tools/gate.py --full`；新克隆没有 `runs/` 时加 `--skip-runs-refs`，门禁输入的取法见 `HANDOFF.md` §6；`--fast`（提交前）覆盖 build/warnings/tests/test_names/doc_sync，`--full` 的段清单、并发与早停语义以 `tools/gate.py` 的 `SEGMENTS_FAST` / `SEGMENTS_FULL` 常量为唯一权威处（不在此抄固定段数与清单）。
+- 协议面：`python tools/proto_smoke.py --exe target/release/liikesim-rs.exe --net networks/highM.xml` 与
   `python tools/gate.py --full --only corpora`（7 份语料），两者是**独立于被测代码的第三方断言**。
 
 ## 四、机械门禁
@@ -102,7 +102,7 @@
 | 门禁 | 挂载点 | 作用（概述） |
 |------|--------|--------------|
 | `scripts/pool_cleanup_check.py --check --candidate-section "## 技术债候选区"` | pre-commit（`scripts/pre-commit.sh`） | TO-TICKETS / TECH_DEBT 清出机制（候选区、复核关闭表、活跃表、归档索引上限、表格与脚注格式）；成功也打印判定面；`--self-test` |
-| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用、G1 / `LS_*` 副本一致性；扫描面 = `DOCS` + `devlog/*.md`（`DocSync.docs()`）；`--self-test`；`--skip-runs-refs` 供无 `runs/` 的 CI |
+| `scripts/doc_sync.py --check` | pre-commit、CI、gate | 机械标记防漂移（`src_size` / `test_list` / `env_switch_count` / `tools_count`）、反引号引用存在性、文本卫生（C0 控制字符 / U+FFFD）、符号引用、G1 / `LS_*` 副本一致性；扫描面 = `DOCS` + `devlog/*.md`（`DocSync.docs()`）；`--self-test`；`--skip-runs-refs` 供无 `runs/` 的 CI 与新克隆 |
 | `scripts/doc_standards_check.py --check` | pre-commit | 本总表合规：登记表与根目录 `.md` 双向覆盖、门禁脚本存在、pre-commit 实际调用、已知差异编号一致、文档体量阈值；`--self-test` |
 | `scripts/kickoff_gate.py --check` | pre-commit | 暂存区含 `src/`/`gui/src/`/`benchmarks/`/`tools/`/`scripts/`/`tests/` 路径时，`TO-TICKETS.md` 活跃表须有 🔄 工单（纯文档提交放行；紧急修复用 `LIIKESIM_KICKOFF_SKIP=1`，会打印警告）；`--self-test` 正反例 |
 | `scripts/api_surface_check.py --base HEAD^ --head HEAD` | `tools/gate.py --full` 的 `api_surface` 段 | 公共 API 面收窄/删除守卫（`src/` 显式 `pub` 项集合差；须在提交说明用 `API-SURFACE:` 声明或在本次提交新增 `.api-surface-allow` 行，否则 exit 1；不覆盖 `pub use` 重导出 / trait 隐式公开方法 / 宏生成项） |
