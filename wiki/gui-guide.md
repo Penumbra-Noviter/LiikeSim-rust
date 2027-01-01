@@ -1,6 +1,6 @@
 # LiikeSim-rust 图形版用户手册
 
-适用于 Windows 64 位 1.0.5。第一次用，按第 01 章做完一轮，得到排队和轨迹两份 CSV。做实验时，先按第 11 章跑通不依赖课程训练程序的匝道合流案例，再决定是否准备 highM 环境。
+适用于 Windows 64 位 1.1.0（界面与 1.0.5 相同，1.1.0 多三处入口，见第 12 章末「1.1.0 新增的入口」）。第一次用，按第 01 章做完一轮，得到排队和轨迹两份 CSV。做实验时，先按第 11 章跑通不依赖课程训练程序的匝道合流案例，再决定是否准备 highM 环境。
 
 ![LiikeSim-rust 项目架构与实验能力，三列分别是桌面操作、外部客户端和独立实验任务](liikesim-architecture.svg)
 
@@ -35,7 +35,7 @@
 
 ### 选包并准备练习目录
 
-1. 在仓库的发行目录 `dist\1.0.5` 或[项目发布页](https://github.com/Penumbra-Noviter/LiikeSim-rust/releases)选一个 ZIP。只看地图和编辑，选 `liikesim-gui-1.0.5-win64.zip`。打算做实验，直接选 `liikesim-research-1.0.5-win64.zip`，里面也有同一个 GUI。名字里只有 `rs` 的服务包和 `baselines` 基准包都没有图形主程序。
+1. 在仓库的发行目录 `dist\1.1.0` 或[项目发布页](https://github.com/Penumbra-Noviter/LiikeSim-rust/releases)选一个 ZIP。只看地图和编辑，选 `liikesim-gui-1.1.0-win64.zip`。打算做实验，直接选 `liikesim-research-1.1.0-win64.zip`，里面也有同一个 GUI。名字里只有 `rs` 的服务包和 `baselines` 基准包都没有图形主程序。
 2. 右击 ZIP，选「全部提取」，解压到有写权限的新文件夹。进入含 `liikesim-gui.exe` 的那一层。确认旁边有 `sample` 文件夹和 `BUILD_INFO.txt`。不要在压缩包预览里直接运行，也不要只拷走 EXE。
 3. 在自己的磁盘建一个练习目录。以下用 `D:\LiikeLab` 举例。没有 D 盘时，用文档目录下的 `LiikeLab` 代替，后面所有示例路径一起替换。保留原始样例，改动另存。
 4. 双击 `liikesim-gui.exe`。初次看图、编辑和导出不需要 Python、Java 或 Rust。若同时出现一个控制台窗口，让它保持打开，退出时关闭带地图的窗口。
@@ -471,8 +471,8 @@
 
 ### 准备研究包和两套 Python
 
-1. 完整解压 `liikesim-research-1.0.5-win64.zip`。确认 `liikesim-gui.exe` 旁边有 `benchmarks`、`networks` 和 `target` 三个文件夹。在这个目录打开 PowerShell，输入 `python --version`，核对版本为 3.12。GUI 用它调用实验脚本。
-2. 把解压后的研究包文件夹与下表中的课程资产放在同一父目录。例如父目录为 `D:\Course`，研究包为 `D:\Course\liikesim-research-1.0.5-win64`。保留课程原有目录结构和装好依赖的 Python 3.8 训练环境。
+1. 完整解压 `liikesim-research-1.1.0-win64.zip`。确认 `liikesim-gui.exe` 旁边有 `benchmarks`、`networks` 和 `target` 三个文件夹。在这个目录打开 PowerShell，输入 `python --version`，核对版本为 3.12。GUI 用它调用实验脚本。
+2. 把解压后的研究包文件夹与下表中的课程资产放在同一父目录。例如父目录为 `D:\Course`，研究包为 `D:\Course\liikesim-research-1.1.0-win64`。保留课程原有目录结构和装好依赖的 Python 3.8 训练环境。
 3. 若文件放在别处，用表中环境变量指定其完整路径。可在 Windows 搜索「编辑帐户的环境变量」，在「用户变量」下点「新建」或「编辑」。保存后重新启动 GUI。启动随包实验时，避免让 `LIIKESIM_EXPERIMENT_ROOT` 指向别的代码目录。
 4. 回到研究包目录，新开 PowerShell，输入 `python benchmarks/vsl/preflight.py` 检查依赖。缺哪一项就按提示核对路径。GUI 点「启动」也会自动检查。没有输出且 `$LASTEXITCODE` 为 0 表示预检通过。若只提示缺少可选的跨引擎依赖，也可以继续本练习。
 
@@ -609,14 +609,25 @@ python benchmarks/model_validation/synthetic/v1/check.py --check
 
 ### 判断自己用的是哪个版本
 
-看包内 `BUILD_INFO.txt` 的构建提交。本手册截图取自 `a62ae5e` 的 Windows 1.0.5。这个版本启动时可能另有控制台。源码从 `7e98a76` 起在发行构建中取消了常驻控制台。看不到控制台时可按第 02 章把帮助输出保存到文件。
+看包内 `BUILD_INFO.txt` 的构建提交。本手册截图取自 `a62ae5e` 的 Windows 1.0.5；1.1.0 的界面与这些截图一致，差别只在第 12 章末列出的三处入口。1.0.5 启动时可能另有控制台。源码从 `7e98a76` 起在发行构建中取消了常驻控制台。看不到控制台时可按第 02 章把帮助输出保存到文件。
 
-**仅适用于带「口径 profile」的源码版。** 在 `2ebea26` 的「实验任务」中，切到「highM 实验」，选择「无（demands 模式）」。若使用这项功能，请先确认实验根目录下有对应 JSON、配套路网和同版实验脚本。
+**1.1.0 起，「口径 profile」随发行包提供。** 在「实验任务」里切到「highM 实验」，选择「无（demands 模式）」。使用前先确认实验根目录下有对应 JSON、配套路网和同版实验脚本。
 
 1. 清空「当前地图」。在「口径 profile」填写 `benchmarks\vsl\networks\multi_entry_exit.json` 或 `consecutive_merge_diverge.json` 的完整绝对路径。这种配置把路网与训练程序要观测的路段、车道等参数绑定起来。
 2. 按第 10 章选择需求、限速、种子和输出目录。先只选一组检查输入和产物。核对 `plan.json` 中的 `network` 路径和实际任务日志。分别检查运行、回放和校验状态。只有生成计划不能证明后续阶段成功。
 3. 要切换到普通路网，用「当前地图」前先清空「口径 profile」。两者和命名场景不能同时使用。切到场景模式会清空两个路径。
-4. 该源码版本还包含 `orig_two_lane_cross`、`orig_three_lane_cross`、`orig_three_lane_t`、`orig_trunk_demo_a`、`orig_trunk_demo_b` 五张示例网。它们只做装载和复现练习。本次核对的旧 ZIP 没有这些文件和这个输入框。
+
+### 1.1.0 新增的入口
+
+1.0.5 及更早的包里没有下面三处，1.1.0 都有，位置固定，不需要额外配置。
+
+| 入口 | 在哪里 | 注意 |
+|---|---|---|
+| 新建空白路网… | 「文件工具」菜单 | 会**写盘**。填一个尚不存在的路径，已存在会被拒绝，不覆盖。建好自动做四项体检并切到新路网 |
+| 口径 profile | 「实验任务」→「highM 实验」 | 见上一节。填绝对路径，与「当前地图」和命名场景互斥 |
+| 场景目录的 `network` 字段 | 「场景管理」写出的 `catalog.json` | 新格式必填，写仓库相对路径或网名。旧目录没有这个字段会被拒，按提示补 |
+
+该版本还含 `orig_two_lane_cross`、`orig_three_lane_cross`、`orig_three_lane_t`、`orig_trunk_demo_a`、`orig_trunk_demo_b` 五张原版示例网，只做装载和复现练习。
 
 ### 需要接入训练客户端时
 
