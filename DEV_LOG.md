@@ -2,6 +2,21 @@
 
 > 批次 365 及以前已滚入 [devlog/2027-01-batches365-347.md](devlog/2027-01-batches365-347.md)；索引见 [devlog/INDEX.md](devlog/INDEX.md)。
 
+## 批次 371（2027-01-01）—— OSM 路网导入正式化（T-1310/T-1311）
+
+来源：用户先问「SUMO 生态更完善，它用什么语言和架构，值得学还是复刻」，结论是读它的设计、不复刻它、把它当上游格式源；随后批准把「OSM → 本格式」走成一个实验，再批准按实验结论继续投入开发。
+
+- **实验（`.scratch/osm_chain/`，未入库）**：Overpass 直拉北京京藏高速（G6/G110）一个真实互通立交，8,341 B / 66 node / 9 way。一次性原型转换后 `diag` 装载 12 路段 20 连接器，`traj_diag` 300 s 跑出 47,508 车步，GUI 真窗口 866 帧 / `avg_fps=43.3` / 15 辆车，NetworkDoc round-trip 幂等通过。实验暴露三个缺口：匝道接在主线 way 的中间节点（必须在共享节点打断）、匝道无 `lanes` 且全网无 `maxspeed`（必须补默认值）、无 `<carRoutes>` 时车流走错岔。
+- **走错岔的实测**：无 OD 路由时 `route_for` 对不在 `edge_order` 主链上的路段取「连接器最小边号」（`src/sim/routing.rs:37`）。该互通 `road 12` 有两条出边（1 车道匝道 4、3 车道主线 7），`min(4,7)=4`，30 辆车**全部**进了单车道匝道，3 车道主线一辆没进；补 OD 后路径变为 `12 → 7 → 8 → 5`，覆盖从 7/12 升到 9/12。有 `carRoute` 时走的是 `route_between` 的 BFS 最短路（`routing.rs:93`），所以前端只需声明起点路与终点路，不必生成逐跳路径。
+- **SUMO 那一段未验证**：`netconvert` 在本机拿不到。winget 下载源 `sumo.dlr.de` 报 `0x80072efd`，SourceForge 的 win64 msi 返回 404，GitHub releases 无 Windows 二进制，PyPI `eclipse-sumo` 只有 manylinux wheel，本机无 WSL/docker，该域直连与 7897 代理均不通。因此验证的是「OSM → 本格式」，不是「OSM → SUMO → 本格式」；`net.xml → 本格式` 仍只有 `tools/golden/sumo/mini_network.net.xml` 这一份合成 fixture 的证据。
+- **T-1310 渲染层**（`9335f50`）：新增 `tools/net_import_model.py`，把本格式的全部字面量收进 `NetModel.to_xml`，`sumo_net_import` 改为构造 `NetModel`。抽取前后对 fixture 的输出**逐字节一致**（sha256 `52ce8bb3…`，3,398 B）。`Node.x`/`Node.y` 与 `Connector.speed` 刻意用字符串透传，就是为了保住这一点。
+- **T-1311 OSM 前端**（同一提交）：新增 `tools/osm_import.py`。在共享节点处打断 way；`DEFAULT_LANES`/`DEFAULT_KMH` 按类型补默认值，双向路的 `lanes` 视为双向合计、每向取一半；`IMPLIED_ONEWAY` 让 motorway 与 motorway_link 未标注时按单行处理。双向用两条独立 `<route>` 表达（`direction` 属性本实现不消费），路口处排除同一条 way 正反向的掉头连接。
+- **入口判定的真 bug（测试抓到）**：最初用「谁的 `down_node` 落在这个节点」判入口。双向路段的正反向虽被掉头规则排除，却仍互为「入边」，两端都不算入口、OD 路由为空。改为按**实际生成的连接器表**判定（`has_incoming = {c.to_road}`），修复后城市样本入口从 2 变成 7。
+- **真实样本入库**：`tools/golden/osm/highway_interchange.osm`（8,341 B）与 `urban_bidirectional.osm`（17,258 B），均取自 OpenStreetMap（ODbL）。规模：高速 12 路段/20 连接器/4 需求/4 路由；城市 16 条 way 展开成 23 路段/36 连接器（跳过双向只剩 11 路段且碎成 2 块）。车流实测城市网能走 10 段长链 `13→12→4→3→11→15→5→6→22→14`，掉头 0 辆。
+- **测试**：`tests/test_osm_import.py` 13 条。合成样本锁双向展开、geom 点序反转、匝道中途接入、无掉头、默认车道与限速、白名单外类型丢弃、OD 可达；真实样本锁 12/20/14/4/4 与 23 路段、几何可读性、无掉头；边界锁缺节点与全身白名单外类型都必须显式报错。
+- **两票一个提交**：T-1310 的渲染层抽取会让 `tools_count` 单独漂移，中间态过不了 doc_sync 门禁，所以合成一个可独立验证的提交。
+- **边界**：不转信号配时（SUMO `tlLogic` 相位串与本格式两字状态未对齐）、不转行人与自行车、不做车道级 `lanes:forward`/`turn:lanes`；转换产物无 RSU 与采集点，不进训练驱动；非 highM 仍无轨迹验收带。
+
 ## 批次 370（2027-01-01）—— 更多路网进得了仿真与实验（T-1302–T-1309）
 
 来源：用户问「想和原版一样支持更多路网还能做哪些努力」，批准按下述顺序执行到完成。八票分三层：路网资产、实验接线、外部导入。
