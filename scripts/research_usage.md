@@ -27,7 +27,7 @@
   - 仿真模拟器目录（训练程序只检查其中的 `simapp-socket.jar` 是否存在）；
   - 跨引擎（Java）另需 `simapp-socket.jar` 与 JRE（`jre\bin\java.exe`）；
   - `policy_runner.py` 另需系统 Python 3.12 环境中有 `numpy`。
-- 默认把研究包解压到上述外部资产所在目录的**同级子目录**（例如 `D:\Desktop\ai-course\liikesim-research-1.1.0-win64`，与 `jre`、`simapp-socket.jar`、`venv38`、`高速公路_RSU_学生版（本科）` 同级）即可直接运行，无需额外配置。若放在其它位置，可用环境变量 `LIIKESIM_TRAINER`、`LIIKESIM_TRAINER_PYTHON`、`LIIKESIM_SIMULATOR_DIR`、`LIIKESIM_JAR`、`LIIKESIM_JAVA` 覆盖，或在命令行用对应参数指定（Java 也接受 `JAVA_HOME/bin/java.exe`，优先于同级 `jre/`；预检与正式运行同一解析）。
+- 默认把研究包解压到上述外部资产所在目录的**同级子目录**（例如 `D:\Desktop\ai-course\liikesim-research-1.1.1-win64`，与 `jre`、`simapp-socket.jar`、`venv38`、`高速公路_RSU_学生版（本科）` 同级）即可直接运行，无需额外配置。若放在其它位置，可用环境变量 `LIIKESIM_TRAINER`、`LIIKESIM_TRAINER_PYTHON`、`LIIKESIM_SIMULATOR_DIR`、`LIIKESIM_JAR`、`LIIKESIM_JAVA` 覆盖，或在命令行用对应参数指定（Java 也接受 `JAVA_HOME/bin/java.exe`，优先于同级 `jre/`；预检与正式运行同一解析）。
 
 ## GUI
 
