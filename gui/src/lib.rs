@@ -19,6 +19,7 @@ pub mod events;
 pub mod experiment;
 pub mod fonts;
 pub mod geom;
+pub mod help;
 pub mod inspect;
 pub mod interp;
 pub mod net_checkup;

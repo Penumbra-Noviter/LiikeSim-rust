@@ -23,6 +23,7 @@ use crate::events;
 use crate::experiment::ExperimentPanel;
 use crate::fonts;
 use crate::data_list::BottomTab;
+use crate::help::{self, HelpDocument};
 use crate::inspect::{self, InspectorReport, Target};
 use crate::interp;
 use crate::net_picker::{self, NetworkPicker, PickerAction};
@@ -257,6 +258,8 @@ pub struct GuiApp {
     prefs_dirty_since: Option<f64>,
     /// 偏好写盘失败等提示（不阻塞界面）。
     prefs_note: Option<String>,
+    /// 帮助菜单的提示（文档缺失或打开失败；不阻塞界面）。
+    help_note: Option<String>,
     /// G0-3 可复现窗口冒烟跟踪器（`--smoke-seconds` 时启用）。
     smoke: Option<SmokeTracker>,
     /// 本次冒烟已接受的仿真帧数。
@@ -385,6 +388,7 @@ impl GuiApp {
             prefs_saved: loaded_prefs,
             prefs_dirty_since: None,
             prefs_note: None,
+            help_note: None,
             smoke: smoke.map(SmokeTracker::new),
             smoke_accepted_frames: 0,
             allow_close: false,
@@ -687,6 +691,17 @@ impl GuiApp {
         )
     }
 
+    fn open_help_document(&mut self, document: HelpDocument) {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        let repo_root = crate::experiment::repo_root();
+        self.help_note = match help::resolve(document, exe_dir.as_deref(), &repo_root) {
+            Ok(path) => help::open_with_system(&path).err(),
+            Err(message) => Some(message),
+        };
+    }
+
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (mode, label) in [
@@ -765,6 +780,14 @@ impl GuiApp {
             if ui.button("对比报告").clicked() {
                 self.compare.visible = !self.compare.visible;
             }
+            ui.menu_button("帮助", |ui| {
+                for document in [HelpDocument::Manual, HelpDocument::Usage] {
+                    if ui.button(document.label()).clicked() {
+                        self.open_help_document(document);
+                        ui.close();
+                    }
+                }
+            });
             ui.separator();
             ui.menu_button("图层/标注", |ui| {
                 ui.checkbox(&mut self.layers.lane_overlays, "车道覆盖层（封闭/限行/限速）");
@@ -856,6 +879,10 @@ impl GuiApp {
             ui.separator();
             ui.label(format!("epoch {}", self.session.epoch()));
             if let Some(note) = &self.prefs_note {
+                ui.separator();
+                ui.colored_label(Color32::from_rgb(255, 160, 80), note);
+            }
+            if let Some(note) = &self.help_note {
                 ui.separator();
                 ui.colored_label(Color32::from_rgb(255, 160, 80), note);
             }
