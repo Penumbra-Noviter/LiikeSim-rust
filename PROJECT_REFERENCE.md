@@ -375,7 +375,7 @@ runtime 恒未绑定 ⇒ 5 条命令一律 `请求失败：非机动车运行管
 
 ### 5.11 研究包 highM/训练实验链
 
-研究包与 GUI 实验面板现已接入 highM 固定限速/训练客户端实验链（`sweep.py`/`analyze.py`/`preflight.py`）、固定/反馈策略（`policy_runner.py`）、跨引擎工具与实验 CLI，并携带 canonical `highM.xml` 与 `vsl_observe.exe` 观察器；外部 Python 3.12、训练程序目录/venv38、Java jar/JRE 仅在包内使用说明注明并按同级目录或 `LIIKESIM_*` 环境变量解析，不随包分发。详见 [ADR-41](reference/adr.md#adr-41) 与 [使用说明](scripts/research_usage.md)。
+研究包与 GUI 实验面板现已接入 highM 固定限速/训练客户端实验链（`sweep.py`/`analyze.py`/`preflight.py`）、固定/反馈策略（`policy_runner.py`）、跨引擎工具与实验 CLI，并携带 canonical `highM.xml`、`vsl_observe.exe` 观察器、OSM/SUMO 路网导入器与 GUI 图文手册；外部 Python 3.12、训练程序目录/venv38、Java jar/JRE 仅在包内使用说明注明并按同级目录或 `LIIKESIM_*` 环境变量解析，不随包分发。详见 [ADR-41](reference/adr.md#adr-41) 与 [使用说明](scripts/research_usage.md)。
 
 ### 5.12 无线 M5 验证（T-1177–T-1179）
 

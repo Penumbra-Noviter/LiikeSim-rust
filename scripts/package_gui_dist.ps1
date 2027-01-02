@@ -6,7 +6,7 @@
 #                                                        # （打包前校验 exe 横幅版本/提交与本次一致，不一致即失败）
 #
 # 产物（dist\）：
-#   liikesim-gui-<版本>-win64.zip         交付压缩包（内含同名根目录）
+#   liikesim-gui-<版本>-win64.zip         交付压缩包（内含同名根目录；含 wiki\gui-guide.md 手册与配图）
 #   liikesim-gui-使用说明.md              与 zip 内同名文件一致的副本（不解压即可阅读）
 #   liikesim-gui-SHA256SUMS.txt           zip / zip 内 exe / 样例路网 的 SHA256
 #
@@ -50,6 +50,9 @@ $usageMd   = Join-Path $root 'scripts\gui_dist_usage.md'
 $guideMd   = Join-Path $root 'HANDOFF.md'
 $ofl       = Join-Path $root 'gui\assets\OFL.txt'
 $sampleNet = Join-Path $root 'tools\golden\m4_datacapture\m4_with_dcp.xml'
+$manualMd  = Join-Path $root 'wiki\gui-guide.md'
+$manualSvg = Join-Path $root 'wiki\liikesim-architecture.svg'
+$manualImgs = @(Get-ChildItem -LiteralPath (Join-Path $root 'wiki\gui-guide') -Filter *.jpeg | Sort-Object Name)
 $pkgName   = "liikesim-gui-$Version-win64"
 
 $files = @(
@@ -57,8 +60,10 @@ $files = @(
   @{ Src = $usageMd;   Dest = '使用说明.md' },
   @{ Src = $guideMd;   Dest = '后来者指南.md' },
   @{ Src = $ofl;       Dest = 'licenses\OFL.txt' },
-  @{ Src = $sampleNet; Dest = 'sample\m4_with_dcp.xml' }
-)
+  @{ Src = $sampleNet; Dest = 'sample\m4_with_dcp.xml' },
+  @{ Src = $manualMd;  Dest = 'wiki\gui-guide.md' },
+  @{ Src = $manualSvg; Dest = 'wiki\liikesim-architecture.svg' }
+) + @($manualImgs | ForEach-Object { @{ Src = $_.FullName; Dest = "wiki\gui-guide\$($_.Name)" } })
 
 function Get-ZipEntrySha256 {
   param([System.IO.Compression.ZipArchiveEntry]$Entry)
@@ -178,6 +183,9 @@ try {
     "$pkgName/后来者指南.md",
     "$pkgName/licenses/OFL.txt",
     "$pkgName/sample/m4_with_dcp.xml",
+    "$pkgName/wiki/gui-guide.md",
+    "$pkgName/wiki/liikesim-architecture.svg",
+    "$pkgName/wiki/gui-guide/start.jpeg",
     "$pkgName/BUILD_INFO.txt",
     "$pkgName/SHA256SUMS.txt"
   )

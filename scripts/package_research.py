@@ -32,6 +32,8 @@ def research_files(root: Path) -> list[str]:
         "networks/orig_trunk_demo_a.xml",
         "networks/orig_trunk_demo_b.xml",
         "tools/import_orig_examples.py",
+        "tools/net_import_model.py",
+        "tools/osm_import.py",
         "tools/profile_wizard.py",
         "tools/sumo_net_import.py",
         "tools/_spawn.py",
@@ -86,6 +88,9 @@ def research_files(root: Path) -> list[str]:
         "analyze", "compare_engines", "control_policy", "cross_engine", "plan_contract",
         "policy_runner", "preflight", "run_contract", "scenario_library", "sweep",
         "task_executor", "task_record"))
+    files.extend(["wiki/gui-guide.md", "wiki/liikesim-architecture.svg"])
+    files.extend(f"wiki/gui-guide/{path.name}"
+                 for path in sorted((root / "wiki" / "gui-guide").glob("*.jpeg")))
     return sorted(files)
 
 

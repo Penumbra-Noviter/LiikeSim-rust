@@ -39,7 +39,7 @@ LiikeSim-rust 用 Rust 重写了 LiikeSim（`com.nj.simapp`）微观交通仿真
 
 ## 快速开始
 
-第一次使用图形版，请看仓库中的 [GUI 图文手册](wiki/gui-guide.md) 和 [项目架构与实验能力图](wiki/liikesim-architecture.svg)。第 01 章带你运行样例并导出 CSV。已有研究包和 Python 3.12 时，可直接按第 11 章运行匝道合流实验。
+第一次使用图形版，请看 [GUI 图文手册](wiki/gui-guide.md) 和 [项目架构与实验能力图](wiki/liikesim-architecture.svg)。图形版包与研究包里也带这份手册，顶栏「帮助」菜单可直接打开。第 01 章带你运行样例并导出 CSV。已有研究包和 Python 3.12 时，可直接按第 11 章运行匝道合流实验。
 
 学生与第一次接手的人先读 [HANDOFF.md](HANDOFF.md)。它说明三个发行包怎么选、第一回合怎么跑、哪些资产在仓库之外、哪些东西不能动。下面是从源码构建的路径。
 

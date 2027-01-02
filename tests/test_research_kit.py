@@ -48,6 +48,11 @@ class ResearchKitTest(unittest.TestCase):
             "networks/orig_trunk_demo_a.xml",
             "networks/orig_trunk_demo_b.xml",
             "tools/import_orig_examples.py",
+            "tools/net_import_model.py",
+            "tools/osm_import.py",
+            "tools/sumo_net_import.py",
+            "wiki/gui-guide.md",
+            "wiki/liikesim-architecture.svg",
             "benchmarks/vsl/networks/multi_entry_exit.json",
             "benchmarks/vsl/networks/consecutive_merge_diverge.json",
             "tools/multi_io_validation.py", "tools/multi_io_validation_v6.py",
@@ -180,6 +185,39 @@ class ResearchKitTest(unittest.TestCase):
                     target = f"{package}/{node.module.replace('.', '/')}.py"
                     if target not in files:
                         missing.append(target)
+        self.assertEqual(missing, [])
+
+    def test_packaged_tools_ship_their_sibling_imports(self) -> None:
+        """包内 `tools/*.py` 以同目录模块名直接 import 的依赖必须同包，否则脚本一导入就失败。"""
+        files = set(research_files(ROOT))
+        siblings = {path.stem for path in (ROOT / "tools").glob("*.py")}
+        missing = []
+        for name in sorted(files):
+            path = ROOT / name
+            if path.suffix != ".py" or Path(name).parent != Path("tools"):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf8"))
+            imported = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in siblings:
+                    imported.add(node.module)
+                elif isinstance(node, ast.Import):
+                    imported.update(alias.name for alias in node.names if alias.name in siblings)
+            for module in sorted(imported):
+                target = f"tools/{module}.py"
+                if target not in files:
+                    missing.append(f"{name} -> {target}")
+        self.assertEqual(missing, [])
+
+    def test_packaged_gui_manual_references_only_packaged_files(self) -> None:
+        """手册与配图、架构图必须同包：包内 Markdown 的本地图片链接逐条可解析。"""
+        import re
+
+        files = set(research_files(ROOT))
+        manual = (ROOT / "wiki" / "gui-guide.md").read_text(encoding="utf8")
+        links = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", manual)
+        self.assertGreaterEqual(len(links), 13, links)
+        missing = [link for link in links if f"wiki/{link}" not in files]
         self.assertEqual(missing, [])
 
     def test_java_and_jar_paths_share_one_resolver_across_modules(self) -> None:

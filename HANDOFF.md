@@ -16,7 +16,7 @@
 | `liikesim-rs-<版本>-win64.zip` | 用训练程序跑实验，用法与原版 jar 相同 | `liikesim-rs.exe` socket 服务、启停脚本、`docs/` |
 | `liikesim-research-<版本>-win64.zip` | 跑跨引擎、合成路网和 highM 实验 | 前两个包的可执行文件，加观察器、七张主路网、实验脚本与预注册 |
 
-每个包解压后都有《使用说明.md》、《后来者指南.md》、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。三个包的文件清单以 `scripts/package_dist.ps1`、`scripts/package_gui_dist.ps1` 和 `scripts/package_research.py` 为准。研究包根目录另有 `server-build.txt`，记录服务端 `liikesim-rs.exe` 的构建信息。
+每个包解压后都有《使用说明.md》、《后来者指南.md》、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。图形版包与研究包另带 `wiki/gui-guide.md` 图形版图文手册及配图。三个包的文件清单以 `scripts/package_dist.ps1`、`scripts/package_gui_dist.ps1` 和 `scripts/package_research.py` 为准。研究包根目录另有 `server-build.txt`，记录服务端 `liikesim-rs.exe` 的构建信息。
 先用 `SHA256SUMS.txt` 核对文件，再确认 `BUILD_INFO.txt` 的提交号与下载页一致。
 下载页另有 `liikesim-baselines-<版本>.zip`，只有接手维护的人需要，用法见第 6 节。它只有 `runs/`、`BUILD_INFO.txt` 和 `SHA256SUMS.txt`。
 
