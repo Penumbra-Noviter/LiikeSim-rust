@@ -10,7 +10,7 @@
 - **T-1323 打包补齐**（`bbdf7cb`）：`research_files` 增 OSM 两个模块与手册 14 个文件；`package_gui_dist.ps1` 的 `$files`/`$required` 增手册、架构图与全部 jpeg。新增三条包内行为测试（tools 同级 import 必须同包、手册本地图片逐条落在包内、required 覆盖 OSM/手册）。红先绿：修复前 3 条失败，修复后 14 条全过。实测 `python scripts/package_research.py --out D:/tmp/ls_pkg_374`：GUI zip 7→21 条目、研究包 124→140 条目，打包脚本自校验条目与 SHA256 通过；解压研究包后两个导入器 `--help` 可用，真实 OSM 样本转出 23 路段/36 连接器（39,454 B）。
 - **T-1324 GUI 帮助菜单**（`ca208dd`）：新增 `gui/src/help.rs`，候选顺序为程序目录 `wiki/gui-guide.md`/`使用说明.md`，回落仓库 `wiki/gui-guide.md`/`scripts/gui_dist_usage.md`；缺失时状态栏列出查过的路径；Windows 用 `cmd /C start` 并 `CREATE_NO_WINDOW`。单测 4 条（候选顺序、源码树解析、缺失列路径、pick 语义）。GUI debug 521 条目测与 release 套件全过。
 - **验证**：`tools/gui_smoke_check.py --archive` 对 GUI 发行包真窗口 PASS（447 帧、`avg_fps=55.7`、18 辆车、peak 112.08 MB、growth 35.23 MB）；`doc_sync --check`、`doc_standards_check --check`、`pool_cleanup_check --check` 全过。
-- **边界**：帮助菜单「点击后拉起默认程序」未做自动化点击验证；验证到候选解析、包内文件存在与 GUI 冒烟。Windows 无 `.md` 关联时由系统弹选择打开方式。已发布的 1.1.0 资产不回填，补齐项随下一次发行生效。
+- **边界**：帮助菜单已用 Computer Use 真机验证：先点「帮助」再点两项（按下-移 1 像素-松开），默认程序夸克分别打开 `wiki/gui-guide.md` 与 `scripts/gui_dist_usage.md`。验证用的是仓库构建 exe，走仓库回落；包内路径由单测与包内容核对覆盖。Windows 无 `.md` 关联时由系统弹选择打开方式。已发布的 1.1.0 资产不回填，补齐项随下一次发行生效。
 - **行尾修正**：`scripts/gui_dist_usage.md` 的 git 对象原为 CRCRLF（异常），本次编辑归一为 LF，提交含一次性整文件 diff（内容改动仅包内文件表与帮助节）。
 
 ## 批次 372（2027-01-01）—— 全面完善：手册入库、F1 死锁、OSM 信号与工具健壮性（T-1313–T-1318）
