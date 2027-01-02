@@ -14,8 +14,6 @@
 |---|---|---|---|---|---|
 | TD-356 | **P2** 跨路网的方向证据不能证明数值等价 | [第二路网 v4](benchmarks/model_validation/RAMP_CROSS_ENGINE_REPORT_V4.md)、[单路口 v4](benchmarks/model_validation/synthetic/matrix/FORMAL_V4_REPORT.md) | 中 | 📝 待立项 | 模型精度 |
 | TD-357 | **P2** highM 已知偏差对策略迁移的影响未量化 | [验收 §2.2](PROJECT_REFERENCE.md)、[ADR-11](reference/adr-1-12.md#adr-11) | 中 | 📝 待立项 | 策略迁移 |
-| TD-360 | **P2** 图形版内没有通向文档的入口 | 批次 372 候选 C5，`.scratch/batch372/batch.md`；`gui/src/` 无「帮助/手册」字样，手册只在仓库与 README | 弱 | 📝 待立项 | 可用性/教学 |
-| TD-361 | **P2** 1.0.5 之后的成果未进任何发行包 | 批次 370–372（OSM 导入、GUI 手册、信号导入、诊断修复）均在 `v1.0.5` 之后；`VERSION` 仍 1.0.5 | 中 | 📝 待立项 | 发布 |
 
 ### P2 · 模型和策略结论的适用范围
 
@@ -29,6 +27,8 @@
 
 | 编号 | 条目 | 关闭理由（可由源码/文档事实复核） | 日期 |
 |---|---|---|---|
+| TD-361 | P2 1.0.5 之后的成果未进任何发行包 | ✅ 已消费（T-1323）：1.1.0 发布已携带信号导入与诊断修复；残余两项（`tools/osm_import.py` + `tools/net_import_model.py`、GUI 图文手册 `wiki/gui-guide.md` + 12 图 + 架构 SVG）已进研究包与图形版包清单。`python scripts/package_research.py --out D:/tmp/ls_pkg_374` 实测：图形版 zip 7→21 条目、研究包 124→140 条目，GUI 打包脚本自校验条目与 SHA256 通过；解压研究包后 `python tools/osm_import.py` 与 `sumo_net_import.py --help` 均可用，真实 OSM 样本转出 23 路段/36 连接器（39,454 B）。已发布的 1.1.0 资产不回填，用户可见生效随下一次发行 | 2027-01-03 |
+| TD-360 | P2 图形版内没有通向文档的入口 | ✅ 已消费（T-1324）：顶栏新增「帮助」菜单（图形版手册、使用说明），`gui/src/help.rs` 按「程序目录 `wiki/gui-guide.md`/`使用说明.md` → 仓库 `wiki/gui-guide.md`/`scripts/gui_dist_usage.md`」解析，缺失时状态栏列出查过的路径；单测覆盖候选顺序、源码树解析与缺失提示；GUI debug/release 测试全过，图形版包内实测含手册与 12 图。菜单点击后的外部程序拉起未做自动化点击验证（边界见批次 374 日志） | 2027-01-03 |
 | TD-359 | P2 研究包依赖预检把维护机的绝对路径当最终回退 | ✅ 已消费（T-1296/T-1297，复核修复 `9757d12`）：预检链（`execution.java_path`/`jar_path`、`tools/e2e_restart_smoke.py`）不再以固定课程目录为末级回退，同级布局不存在时返回约定位置，课程目录外的包上修复前零输出 exit 0、修复后列五项缺失 exit 1（实测）；依赖齐全时打印一行摘要；`gate --full` 的 `proto_smoke`/`corpora` 段改由 gate 显式传 `--net networks/highM.xml`，隐藏该文件后两段变无法判定（实测），门禁输入由 `scripts/package_research.py --baselines` 提供。`tools/multi_io_validation.py` 的同类常量被 v1–v7 profile 哈希锁定，保留并由 `HANDOFF.md` §5 说明 | 2027-01-01 |
 | TD-358 | P2 现有控制权限下未识别稳定收益机会 | ✅ 已消费（T-1233）：[现有权限审计](benchmarks/vsl/EXISTING_PERMISSIONS_AUDIT.md) 复核 63 组 0 组成本 CI 下界 >1%（48 个干预臂中 43 有响应、32 出口≤2% 但无交集）；决策时特征可分性未超多数类基线；停止同权限网格，扩展权限另行 ADR 与批准 | 2026-12-30 |
 | TD-346 | P1 多入口多出口高速的限速响应不稳定 | ✅ 已消费：新增 v6 预注册/采样/组级评估，正式矩阵 12 会话清空、判定 supported（[报告](benchmarks/model_validation/synthetic/matrix/FORMAL_V6_REPORT.md)、[ADR-49](reference/adr.md#adr-49)） | 2026-12-30 |
